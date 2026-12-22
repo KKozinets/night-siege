@@ -248,7 +248,7 @@ fn figures(
     c.all.retain(|who, f| {
         let keep = match *who {
             Who::Body(i) => now.body(i).is_some_and(|b| near(b.p)),
-            Who::Person(k) => k < now.people.len(),
+            Who::Person(k) => now.people.get(k).is_some_and(|p| p.here),
         };
         if !keep {
             commands.entity(f.root).despawn();
@@ -300,7 +300,7 @@ fn figures(
         };
         show(Who::Body(b.id), p, b.hit, None, &mut commands, &mut joints);
     }
-    for (k, b) in now.people.iter().enumerate().filter(|(k, _)| *k != s.me()) {
+    for (k, b) in now.people.iter().enumerate().filter(|(k, p)| *k != s.me() && p.here) {
         let at = Vec3::from(b.p);
         // Стрелковое держат перед собой.
         let far = b.weapon.is_some_and(|w| !melee(w));

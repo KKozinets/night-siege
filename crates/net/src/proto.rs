@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 2;
+pub const PROTO: u16 = 3;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -42,6 +42,10 @@ pub enum Packet {
     Welcome { nonce: u64, key: u64, token: u64 },
     Data(Data),
     Bye { key: u64, why: Why },
+    /// «Где моё место?» — игрок с этим постоянным номером ищет партию, в которой уже играл.
+    Seek { id: u64 },
+    /// Его место свободно в партии с этим номером лобби.
+    Yours { lobby: u64 },
 }
 const HELLO: u8 = 2;
 
@@ -62,6 +66,8 @@ pub struct Hello {
     /// Отличает повтор того же входа от нового.
     pub nonce: u64,
     pub name: String,
+    /// Постоянный номер игрока на его компьютере: по нему он узнаётся в продолженной партии.
+    pub id: u64,
     /// Жетон прошлого входа: вернуться на своё место.
     pub token: Option<u64>,
     pub gen_version: u32,
@@ -84,6 +90,7 @@ pub enum Why {
     Broken,
     Left,
     Crashed,
+    Start,
 }
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -100,6 +107,7 @@ impl std::fmt::Display for Why {
             Why::Broken => "Пришли повреждённые данные",
             Why::Left => "Вы вышли из партии",
             Why::Crashed => "Сервер партии остановился из-за ошибки",
+            Why::Start => "Партия не началась",
         })
     }
 }
@@ -261,6 +269,7 @@ fn flags(p: &Player, here: bool) -> u16 {
 fn set_flags(p: &mut Player, f: u16) {
     let on = |i: usize| f >> i & 1 == 1;
     (p.ground, p.crouch, p.running, p.moving, p.wet, p.light, p.down, p.prone) = (on(0), on(1), on(2), on(3), on(4), on(5), on(6), on(7));
+    p.away = (!on(HERE)).then_some(0.0);
     p.asleep = on(8).then_some(Sleep { t: 0.0, faint: false, rest: 0.0 });
 }
 
@@ -408,8 +417,9 @@ impl BodyState {
 /// Сообщения сервера в надёжном потоке.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub enum Msg {
-    /// Список лобби целиком, при каждом изменении. open — партия ещё не началась.
-    Roster { host: u8, you: u8, open: bool, list: Vec<Member> },
+    /// Список лобби целиком, при каждом изменении. open — партия ещё не началась, saved — будет продолжена
+    /// с сохранения, и настройки уже не поменять.
+    Roster { host: u8, you: u8, open: bool, saved: bool, list: Vec<Member> },
     /// Настройки партии: при входе и когда создатель их поменял.
     Setup(Setup),
     /// Построить мир. Остальные настройки уже пришли.
@@ -473,6 +483,8 @@ impl<T: Clone + PartialEq> Patch<T> {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub name: String,
+    /// На связи. В продолженной партии место ждёт и того, кто ещё не зашёл.
+    pub here: bool,
     pub ready: bool,
     /// Мир построен и сверен.
     pub built: bool,

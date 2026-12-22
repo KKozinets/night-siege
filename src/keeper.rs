@@ -2,7 +2,7 @@
 //! Всё это живёт на сервере, гостям по сети о разуме не приходит ничего, кроме слов, которые говорят тела (U-13).
 use hive::{Claude, Limit, Local, Mind, Model};
 use net::Hosting;
-use save::{AUTO_EVERY, Blocks, Meta, Records, Shelf};
+use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf};
 use sim::{End, Game, Mode, Rules, Setup, Summary};
 use std::{
     sync::{Arc, Mutex, MutexGuard},
@@ -63,9 +63,9 @@ impl Brain {
     }
 }
 
-/// Последнее сохранение, которое открывается.
-pub fn latest() -> Option<(String, Meta)> {
-    Shelf::default().list().ok()?.into_iter().find_map(|s| Some((s.slot, s.meta.ok()?)))
+/// Последнее сохранение, которое открывается: партии по сети или на одного.
+pub fn latest(lan: bool) -> Option<(String, Meta)> {
+    Shelf::default().list().ok()?.into_iter().filter_map(|s| Some((s.slot, s.meta.ok()?))).find(|s| lan != s.1.seats.is_empty())
 }
 
 /// Что видно создателю на паузе.
@@ -90,19 +90,25 @@ struct Desk {
     memory: Option<Vec<u8>>,
     /// Когда сохраняли, секунды прожитого.
     saved: f64,
+    /// Ячейка этой партии. Свободная берётся при первой записи.
+    slot: Option<String>,
 }
 
-/// Строка о городе и времени: ею подписано сохранение в списке.
+/// Строка о городе и времени: ею подписано сохранение в списке. В сетевой партии ещё и с кем играли.
 pub fn label(m: &Meta) -> String {
-    format!("Город № {}, день {}", m.setup.seed, m.day)
+    let city = format!("Город № {}, день {}", m.setup.seed, m.day);
+    // Создатель в списке первый, и это он сам.
+    let mates: Vec<&str> = m.seats.iter().skip(1).map(|s| s.name.as_str()).collect();
+    if mates.is_empty() { city } else { format!("{city}, с вами {}", mates.join(", ")) }
 }
 
-fn write(g: &Game, d: &mut Desk, slot: &str, report: &Shared) {
+fn write(g: &Game, seats: &[Seat], d: &mut Desk, shelf: &Shelf, report: &Shared) {
     let mut blocks = Blocks::new();
     if let Some(m) = &d.mind {
         blocks.insert(BLOCK.into(), m.store());
     }
-    let r = Shelf::default().write(slot, g, "", &blocks);
+    let slot = d.slot.get_or_insert_with(|| shelf.free());
+    let r = shelf.write(slot, g, "", seats, &blocks);
     d.saved = g.lived;
     lock(report).save = match r {
         Ok(()) => "Партия сохранена".into(),
@@ -115,31 +121,43 @@ fn speak(g: &mut Game, v: &str) {
     for k in 0..g.players.len() {
         let me = g.players[k].p;
         let near = |p: world::V3| (0..3).map(|i| (p[i] - me[i]).powi(2)).sum::<f32>() < EARSHOT * EARSHOT;
-        if !g.players[k].down && g.horde.bodies.iter().any(|b| b.mode != Mode::Dead && near(b.p)) {
+        if g.players[k].up() && g.horde.bodies.iter().any(|b| b.mode != Mode::Dead && near(b.p)) {
             g.say(k, format!("Они говорят: «{}»", v.trim_matches(['«', '»', '"', ' '])));
         }
     }
 }
 
-/// Какую партию держать. `load` — ячейка сохранения, с которого продолжаем; сохраняется только партия на одного.
-pub fn hosting(name: &str, setup: Setup, brain: &Brain, solo: bool, load: Option<String>, report: &Shared) -> Hosting {
+/// Какую партию держать. Сохраняется и одиночная, и сетевая: раз в `AUTO_EVERY` секунд, на паузе и при выходе.
+/// `load` — ячейка и описание сохранения, с которого продолжаем.
+pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<(String, Meta)>, shelf: Shelf, report: &Shared) -> Hosting {
     *lock(report) = Report::default();
-    let desk = Arc::new(Mutex::new(Desk::default()));
-    let slot = solo.then(|| load.clone().unwrap_or_else(|| Shelf::default().free()));
-    let resume = load.map(|slot| {
-        let desk = desk.clone();
-        Box::new(move |rules: Rules| {
-            let l = Shelf::default().read(&slot, rules).map_err(|e| e.to_string())?;
+    let desk = Arc::new(Mutex::new(Desk { slot: load.as_ref().map(|l| l.0.clone()), ..Desk::default() }));
+    let resume = load.map(|(slot, meta)| {
+        let (desk, shelf) = (desk.clone(), shelf.clone());
+        let open = move |rules: Rules| {
+            let l = shelf.read(&slot, rules).map_err(|e| e.to_string())?;
             let mut d = lock(&desk);
             d.memory = l.blocks.get(BLOCK).cloned();
-            d.saved = l.game.lived;
             Ok(l.game)
-        }) as net::Resume
+        };
+        net::Resume { seats: meta.seats, open: Arc::new(open) }
     });
-    let keep = slot.clone().map(|slot| {
+    let keep: net::Keep = {
         let (desk, report) = (desk.clone(), report.clone());
-        Box::new(move |g: &Game| write(g, &mut lock(&desk), &slot, &report)) as net::Keep
-    });
+        Box::new(move |g: &Game, seats: &[Seat], stop: bool| {
+            let mut d = lock(&desk);
+            // У партии на одного мест нет: по ним сохранения и различаются.
+            let seats = if lan { seats } else { &[] };
+            if g.summary().is_some() {
+                // Конченую партию продолжать нечем.
+                if let Some(slot) = d.slot.take() {
+                    _ = shelf.remove(&slot);
+                }
+            } else if stop || g.lived - d.saved > AUTO_EVERY {
+                write(g, seats, &mut d, &shelf, &report);
+            }
+        })
+    };
     let (brain, report) = (brain.clone(), report.clone());
     let mind: net::MakeMind = Box::new(move |g| {
         let (model, mut trouble) = match brain.model() {
@@ -147,6 +165,7 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, solo: bool, load: Option
             Err(e) => (None, Some(e)),
         };
         let mut d = lock(&desk);
+        d.saved = g.lived;
         let mut m = match d.memory.take() {
             // Память не подошла: партия важнее, улей начнёт поиск заново.
             Some(b) => Mind::restore(g, model, &b).unwrap_or_else(|e| {
@@ -161,7 +180,7 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, solo: bool, load: Option
         }
         d.mind = Some(m);
         drop(d);
-        let (desk, slot, report, head) = (desk.clone(), slot.clone(), report.clone(), brain.head);
+        let (desk, report, head) = (desk.clone(), report.clone(), brain.head);
         let mut turns = None;
         Box::new(move |g| {
             let mut d = lock(&desk);
@@ -176,19 +195,9 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, solo: bool, load: Option
                 let text = describe(head, m, trouble.as_deref());
                 lock(&report).mind = text;
             }
-            let Some(slot) = &slot else { return };
-            if g.summary().is_some() {
-                // Конченую партию продолжать нечем.
-                if d.saved.is_finite() {
-                    d.saved = f64::INFINITY;
-                    _ = Shelf::default().remove(slot);
-                }
-            } else if g.lived - d.saved > AUTO_EVERY {
-                write(g, &mut d, slot, &report);
-            }
         })
     });
-    Hosting { name: name.into(), setup, mind: Some(mind), resume, keep, ..Default::default() }
+    Hosting { name: name.into(), setup, mind: Some(mind), resume, keep: Some(keep), ..Default::default() }
 }
 fn begin(g: &Game, model: Option<Box<dyn Model>>) -> Mind {
     match model {

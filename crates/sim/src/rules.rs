@@ -356,6 +356,7 @@ pub struct Revive {
     pub work: f32,
     pub bandage: f32,
     pub medkit: f32,
+    pub wait: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct HealthRules {
