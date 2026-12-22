@@ -5,6 +5,7 @@ use crate::proto::*;
 use crate::wire::{Pipe, Udp, Wire};
 use crate::{DT, HZ, SIGHT, find};
 use citygen::City;
+use save::Seat;
 use sim::{Body as Ghoul, Drop as Lying, Fire, Game, Input, Item, MAX_PLAYERS, Mode, Rules, Thing, Trap};
 use std::collections::VecDeque;
 use std::io;
@@ -32,6 +33,8 @@ const PAST: usize = 20;
 const EXTRA: usize = 8;
 /// Партию без единого игрока на связи сервер держит столько.
 const ABANDONED: Duration = Duration::from_secs(600);
+/// Сколько ждать сервер при закрытии: за это время партия успевает сохраниться и на медленный диск.
+const CLOSE: Duration = Duration::from_secs(4);
 /// Объявление лобби: в лобби раз в секунду, во время партии реже.
 const CALL: Duration = Duration::from_secs(1);
 
@@ -40,10 +43,17 @@ pub type Mind = Box<dyn FnMut(&mut Game) + Send>;
 /// Создаёт разум к началу партии. Для крейта hive:
 /// `Box::new(|g| { let mut m = Mind::new(связь, g); Box::new(move |g| m.tick(g)) })`.
 pub type MakeMind = Box<dyn FnMut(&Game) -> Mind + Send>;
-/// Готовая партия вместо новой: продолжение с сохранения. Ошибка — готовый текст для экрана.
-pub type Resume = Box<dyn FnOnce(Rules) -> Result<Game, String> + Send>;
-/// Партия встала: одиночная на паузе или сервер закрывается посреди игры. Самое время сохранить.
-pub type Keep = Box<dyn FnMut(&Game) + Send>;
+/// Готовая партия вместо новой: продолжение с сохранения.
+#[derive(Clone)]
+pub struct Resume {
+    /// Места из сохранения по номерам игроков. Пусто — партия на одного.
+    pub seats: Vec<Seat>,
+    /// Прочитать партию. Ошибка — готовый текст для экрана. Зовётся ещё раз, если старт сорвался.
+    pub open: Arc<dyn Fn(Rules) -> Result<Game, String> + Send + Sync>,
+}
+/// Хранит партию: вызывается после каждого шага, а с true — когда она встала (одиночная на паузе или сервер
+/// закрывается посреди игры) и сохранить надо сейчас. Места — чтобы после загрузки каждый получил своего человека.
+pub type Keep = Box<dyn FnMut(&Game, &[Seat], bool) + Send>;
 
 /// Какую партию держать и как.
 pub struct Hosting {
@@ -116,7 +126,7 @@ impl Server {
         }
         let (stop, stats) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Stats::default())));
         let now = Instant::now();
-        let host = Host {
+        let mut host = Host {
             id: random(),
             hosting,
             wires,
@@ -132,6 +142,7 @@ impl Server {
             second: (now, [0; MAX_PLAYERS]),
             share: stats.clone(),
         };
+        host.vacate();
         let flag = stop.clone();
         let thread = std::thread::Builder::new().name("партия".into()).spawn(move || host.run(&flag))?;
         Ok(Server { stop, stats, thread: Some(thread), port })
@@ -151,10 +162,10 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        // Поток прощается с игроками и выходит за один тик. Дольше ждать нельзя: разум улья мог
+        // Поток прощается с игроками, сохраняет партию и выходит. Дольше ждать нельзя: разум улья мог
         // застрять, а это закрытие игры. Тогда поток закончится сам, когда разум ответит.
         let t0 = Instant::now();
-        while self.alive() && t0.elapsed() < Duration::from_secs(1) {
+        while self.alive() && t0.elapsed() < CLOSE {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -260,6 +271,8 @@ impl Conn {
 /// Место в партии. Номер места — номер игрока.
 struct Slot {
     name: String,
+    /// Постоянный номер игрока.
+    id: u64,
     token: u64,
     ready: bool,
     built: Option<u64>,
@@ -267,6 +280,18 @@ struct Slot {
     conn: Option<Conn>,
     /// Последние сообщения игроку: нужны, если он вернётся.
     log: VecDeque<(f32, String)>,
+}
+impl Slot {
+    fn new(name: String, id: u64, conn: Option<Conn>) -> Self {
+        Slot { name, id, token: random(), ready: false, built: None, conn, log: VecDeque::new() }
+    }
+    fn here(&self) -> bool {
+        self.conn.is_some()
+    }
+    /// Видит партию на экране.
+    fn live(&self) -> bool {
+        self.conn.as_ref().is_some_and(|c| c.live)
+    }
 }
 
 /// Партия и сверка её города.
@@ -285,6 +310,7 @@ struct Party {
     past: VecDeque<Vec<V3>>,
     breaking: Vec<bool>,
     ended: bool,
+    seats: Vec<Seat>,
 }
 enum Stage {
     Lobby,
@@ -339,7 +365,7 @@ impl Host {
         if let (Stage::Play(p), Some(f)) = (&self.stage, &mut self.hosting.keep)
             && !p.ended
         {
-            f(&p.game);
+            f(&p.game, &p.seats, true);
         }
     }
 
@@ -352,7 +378,7 @@ impl Host {
                 let Some((addr, b)) = self.wires[w].recv() else { break };
                 self.packet((w, addr), &b, now);
             }
-            if self.local && self.slots.is_empty() {
+            if self.local && !self.slots.iter().any(|s| s.conn.as_ref().is_some_and(|c| c.from.0 == 0)) {
                 // Создатель входит первым.
                 return;
             }
@@ -370,6 +396,9 @@ impl Host {
             Packet::Find if self.lan => {
                 let l = self.lobby();
                 self.send(from, &l);
+            }
+            Packet::Seek { id } if self.lan && self.slots.iter().any(|s| s.id == id && !s.here()) => {
+                self.send(from, &Packet::Yours { lobby: self.id });
             }
             Packet::Hello(h) => match self.hello(from, &h, now) {
                 Ok(k) => {
@@ -399,7 +428,20 @@ impl Host {
         self.slots.iter().position(|s| s.conn.as_ref().is_some_and(|c| c.key == key))
     }
 
-    /// Вход: повтор того же пакета, возвращение по жетону или новый игрок в лобби.
+    /// Свободное место, на котором этот человек уже играл. В идущую партию пускает только постоянный номер,
+    /// в лобби хватит и имени: компьютер мог смениться.
+    fn own_seat(&self, from: From, id: u64, name: &str) -> Option<usize> {
+        let free = |f: &dyn Fn(&Slot) -> bool| self.slots.iter().position(|s| !s.here() && f(s));
+        let lobby = matches!(self.stage, Stage::Lobby);
+        // Две игры на одном компьютере делят номер, их различает имя.
+        free(&|s| s.id == id && s.name == name)
+            .or_else(|| free(&|s| s.id == id))
+            .or_else(|| free(&|s| lobby && s.name == name))
+            // Партия сохранена на этом компьютере, создатель в ней первый.
+            .or_else(|| free(&|_| lobby && self.local && from.0 == 0))
+    }
+
+    /// Вход: повтор того же пакета, возвращение на своё место или новый игрок в лобби.
     fn hello(&mut self, from: From, h: &Hello, now: Instant) -> Result<usize, Why> {
         if let Some(k) = self.slots.iter().position(|s| s.conn.as_ref().is_some_and(|c| c.nonce == h.nonce && c.from == from)) {
             return Ok(k);
@@ -410,7 +452,13 @@ impl Host {
         if h.rules != self.hosting.rules.print {
             return Err(Why::Rules);
         }
-        if let Some(k) = self.slots.iter().position(|s| Some(s.token) == h.token) {
+        let lobby = matches!(self.stage, Stage::Lobby);
+        let mut name = clean_name(&h.name, "Игрок");
+        if let Some(k) = self.slots.iter().position(|s| Some(s.token) == h.token).or_else(|| self.own_seat(from, h.id, &name)) {
+            if lobby {
+                self.slots[k].name = self.free_name(name, Some(k));
+                self.slots[k].id = h.id;
+            }
             let s = &mut self.slots[k];
             s.built = None;
             let mut c = Conn::new(from, h.nonce, now);
@@ -422,21 +470,24 @@ impl Host {
             self.roster();
             return Ok(k);
         }
-        if !matches!(self.stage, Stage::Lobby) {
+        if !lobby {
             return Err(Why::Started);
         }
         if self.slots.len() >= MAX_PLAYERS {
             return Err(Why::Full);
         }
-        let mut name = clean_name(&h.name, "Игрок");
-        if self.slots.iter().any(|s| s.name == name) {
-            name = (2..).map(|n| format!("{name} {n}")).find(|n| self.slots.iter().all(|s| s.name != *n)).expect("свободное имя");
-        }
+        name = self.free_name(name, None);
         let mut c = Conn::new(from, h.nonce, now);
         c.link.push(&Msg::Setup(self.hosting.setup));
-        self.slots.push(Slot { name, token: random(), ready: false, built: None, conn: Some(c), log: VecDeque::new() });
+        self.slots.push(Slot::new(name, h.id, Some(c)));
         self.roster();
         Ok(self.slots.len() - 1)
+    }
+
+    /// Имя, которого нет у остальных, кроме места own.
+    fn free_name(&self, name: String, own: Option<usize>) -> String {
+        let busy = |n: &str| self.slots.iter().enumerate().any(|(k, s)| Some(k) != own && s.name == n);
+        if busy(&name) { (2..).map(|n| format!("{name} {n}")).find(|n| !busy(n)).expect("свободное имя") } else { name }
     }
 
     fn data(&mut self, k: usize, from: From, d: Data, now: Instant) -> Result<(), crate::link::Broken> {
@@ -461,7 +512,7 @@ impl Host {
                 self.roster();
             }
             Ask::Setup(setup) if matches!(self.stage, Stage::Lobby) => {
-                if k == self.host() && setup.check(&self.hosting.rules).is_ok() {
+                if k == self.host() && self.hosting.resume.is_none() && setup.check(&self.hosting.rules).is_ok() {
                     self.hosting.setup = setup;
                     self.tell_setup(Some(k));
                     // Соглашались на другие условия.
@@ -471,7 +522,7 @@ impl Host {
                     c.link.push(&Msg::Setup(self.hosting.setup));
                 }
             }
-            Ask::Start if k == self.host() && matches!(self.stage, Stage::Lobby) && self.slots.iter().all(|s| s.ready) => self.build(now),
+            Ask::Start if k == self.host() && matches!(self.stage, Stage::Lobby) && self.slots.iter().filter(|s| s.here()).all(|s| s.ready) => self.build(now),
             Ask::Built { seed: s, hash } if self.slots[k].built.is_none() => {
                 match &mut self.stage {
                     Stage::Building { seed, .. } if *seed == s => self.slots[k].built = Some(hash),
@@ -511,11 +562,11 @@ impl Host {
     /// Всем текущий список игроков.
     fn roster(&mut self) {
         let host = self.host() as u8;
-        let open = matches!(self.stage, Stage::Lobby);
-        let list: Vec<Member> = self.slots.iter().map(|s| Member { name: s.name.clone(), ready: s.ready, built: s.built.is_some() }).collect();
+        let (open, saved) = (matches!(self.stage, Stage::Lobby), self.hosting.resume.is_some());
+        let list: Vec<Member> = self.slots.iter().map(|s| Member { name: s.name.clone(), here: s.here(), ready: s.ready, built: s.built.is_some() }).collect();
         for (k, s) in self.slots.iter_mut().enumerate() {
             if let Some(c) = &mut s.conn {
-                c.link.push(&Msg::Roster { host, you: k as u8, open, list: list.clone() });
+                c.link.push(&Msg::Roster { host, you: k as u8, open, saved, list: list.clone() });
             }
         }
     }
@@ -540,7 +591,7 @@ impl Host {
         }
     }
 
-    /// Игрок ушёл или пропал. Во время партии место и человек остаются, он может вернуться.
+    /// Игрок ушёл или пропал. Место в начатой или сохранённой партии остаётся за ним, он может вернуться.
     fn leave(&mut self, k: usize, why: Option<Why>) {
         match why {
             Some(w) => self.bye(k, w),
@@ -549,6 +600,8 @@ impl Host {
         if matches!(self.stage, Stage::Play(_)) {
             self.slots[k].built = None;
             self.tell(k, "не на связи");
+        } else if k < self.saved() {
+            (self.slots[k].ready, self.slots[k].built) = (false, None);
         } else {
             self.slots.remove(k);
         }
@@ -563,7 +616,7 @@ impl Host {
         while let Some(k) = self.slots.iter().position(|s| s.conn.as_ref().is_some_and(|c| !here(c) && now.saturating_duration_since(c.link.seen) > TIMEOUT)) {
             self.leave(k, Some(Why::Silent));
         }
-        if self.slots.iter().any(|s| s.conn.is_some()) {
+        if self.slots.iter().any(Slot::here) {
             self.alone = now;
             return;
         }
@@ -573,10 +626,20 @@ impl Host {
             Stage::Play(p) => p.ended || now.saturating_duration_since(self.alone) > ABANDONED,
         };
         if over {
-            self.slots.clear();
+            self.vacate();
             self.next_city();
             self.reset();
         }
+    }
+
+    /// Мест из сохранения, которое ещё не продолжили: они первые в списке.
+    fn saved(&self) -> usize {
+        self.hosting.resume.as_ref().map_or(0, |r| r.seats.len())
+    }
+    /// Никого нет; у сохранённой партии ждут прежние места.
+    fn vacate(&mut self) {
+        let seats = self.hosting.resume.iter().flat_map(|r| &r.seats);
+        self.slots = seats.map(|s| Slot::new(s.name.clone(), s.id, None)).collect();
     }
 
     /// Настройки партии всем, кроме того, кто их только что прислал.
@@ -589,7 +652,7 @@ impl Host {
         }
     }
     fn next_city(&mut self) {
-        if !self.hosting.same_city {
+        if !self.hosting.same_city && self.hosting.resume.is_none() {
             // Номер города игроки видят и диктуют друг другу, поэтому он короткий.
             self.hosting.setup.seed = random() % 1_000_000;
             self.tell_setup(None);
@@ -615,10 +678,16 @@ impl Host {
     fn build(&mut self, now: Instant) {
         let (setup, rules) = (self.hosting.setup, self.hosting.rules.clone());
         let seed = setup.seed;
-        let resume = self.hosting.resume.take();
+        let resume = self.hosting.resume.clone();
         let job = std::thread::spawn(move || {
             let g = match resume {
-                Some(f) => f(rules)?,
+                Some(r) => {
+                    let g = (r.open)(rules)?;
+                    if g.players.len() != r.seats.len().max(1) {
+                        return Err("В сохранении другое число игроков".into());
+                    }
+                    g
+                }
                 None => Game::start(setup, rules)?,
             };
             let hash = print(g.origin.blocks, g.origin.city);
@@ -657,7 +726,7 @@ impl Host {
                 let late = now.saturating_duration_since(*since) > BUILD;
                 let hash = game.as_ref().map(|g| g.1);
                 // Кто построил другой мир или не успел, уходит, остальные решают в лобби, начинать ли без него.
-                let bad = self.slots.iter().position(|s| match (s.built, hash) {
+                let bad = self.slots.iter().position(|s| s.here() && match (s.built, hash) {
                     (Some(a), Some(b)) => a != b,
                     (None, _) => late,
                     _ => false,
@@ -668,7 +737,7 @@ impl Host {
                     let text = if why == Why::World { "город построился другим, версии игры различаются" } else { "город строится слишком долго" };
                     return self.cancel(format!("{name}: {text}"));
                 }
-                if hash.is_some() && self.slots.iter().all(|s| s.built.is_some()) {
+                if hash.is_some() && self.slots.iter().filter(|s| s.here()).all(|s| s.built.is_some()) {
                     self.begin();
                 }
             }
@@ -679,10 +748,17 @@ impl Host {
     fn begin(&mut self) {
         let Stage::Building { game: Some(b), seed, .. } = std::mem::replace(&mut self.stage, Stage::Lobby) else { return };
         let (mut game, hash) = *b;
-        // Первый игрок уже есть, остальные встают рядом с ним.
+        // Партия продолжена, следующая будет новой.
+        self.hosting.resume = None;
+        for (k, s) in self.slots.iter().enumerate().take(game.players.len()) {
+            if !s.here() {
+                game.leave(k, false);
+            }
+        }
+        // Первый игрок уже есть, новые встают рядом с тем, кто играет.
         while game.players.len() < self.slots.len() && game.join().is_some() {}
         let mind = self.hosting.mind.as_mut().map(|m| m(&game));
-        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, game: Box::new(game) };
+        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
         for k in 0..self.slots.len() {
             enter(&mut party, &mut self.slots, k);
         }
@@ -696,18 +772,20 @@ impl Host {
     fn play(&mut self) {
         let Stage::Play(p) = &mut self.stage else { return };
         p.tick += 1;
-        // Кто не на связи, стоит в той же позе.
-        let inputs: Vec<Input> = self.slots.iter_mut().zip(&p.game.players).map(|(s, me)| s.conn.as_mut().filter(|c| c.live).map_or_else(|| Input { crouch: me.crouch, crawl: me.prone, ..Input::idle(me) }, |c| c.input())).collect();
-        let alone = self.slots.iter().all(|s| s.conn.as_ref().is_none_or(|c| !c.live));
+        // Кто не на связи, того в городе нет.
+        for (k, s) in self.slots.iter().enumerate() {
+            match (s.live(), p.game.players[k].away) {
+                (false, None) => p.game.leave(k, true),
+                (true, Some(_)) => p.game.back(k),
+                _ => {}
+            }
+        }
+        let inputs: Vec<Input> = self.slots.iter_mut().zip(&p.game.players).map(|(s, me)| s.conn.as_mut().filter(|c| c.live).map_or_else(|| Input::idle(me), |c| c.input())).collect();
+        let alone = !self.slots.iter().any(Slot::live);
         let t0 = Instant::now();
         if !alone && !(self.paused && self.slots.len() == 1) {
             // Время на экране каждого, сколько тиков назад: по нему бьют его руки.
             let ago: Vec<f64> = self.slots.iter().map(|s| s.conn.as_ref().map_or(0.0, |c| (p.tick as f64 - 1.0 - c.done as f64 - c.behind).clamp(0.0, REWIND))).collect();
-            for (k, s) in self.slots.iter().enumerate() {
-                if s.conn.as_ref().is_none_or(|c| !c.live) {
-                    p.game.tuck(k);
-                }
-            }
             let (past, mut now) = (&p.past, Vec::<(usize, V3)>::new());
             p.game.step_around(DT, &inputs, &mut |g, k, before| {
                 if !before {
@@ -722,6 +800,9 @@ impl Host {
                 Some(m) => m(&mut p.game),
                 None => p.game.events.clear(),
             }
+            if let Some(f) = &mut self.hosting.keep {
+                f(&p.game, &p.seats, false);
+            }
         }
         self.stats.step_avg = (self.stats.step_avg * self.stats.ticks + t0.elapsed()) / (self.stats.ticks + 1);
         p.news(&mut self.slots);
@@ -735,7 +816,7 @@ impl Host {
 
     fn flush(&mut self, now: Instant) {
         for k in 0..self.slots.len() {
-            let here: Vec<bool> = self.slots.iter().map(|s| s.conn.is_some()).collect();
+            let here: Vec<bool> = self.slots.iter().map(Slot::here).collect();
             let Some(c) = &mut self.slots[k].conn else { continue };
             let mut out = vec![];
             if let (Stage::Play(p), true) = (&self.stage, c.live) {
@@ -763,7 +844,7 @@ impl Host {
         Packet::Lobby(Lobby {
             id: self.id,
             name: self.title(),
-            players: self.slots.len() as u8,
+            players: self.slots.iter().filter(|s| s.here()).count() as u8,
             max: MAX_PLAYERS as u8,
             open: matches!(self.stage, Stage::Lobby),
             gen_version: GEN,
@@ -807,7 +888,7 @@ impl Host {
             s.tick_max = s.tick_max.max(spent);
             s.tick_avg = (s.tick_avg * (s.ticks - 1) + spent) / s.ticks;
         }
-        self.stats.players = self.slots.len() as u8;
+        self.stats.players = self.slots.iter().filter(|s| s.here()).count() as u8;
         self.stats.playing = playing;
         *self.share.lock().unwrap_or_else(|e| e.into_inner()) = self.stats;
     }

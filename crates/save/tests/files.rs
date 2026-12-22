@@ -17,10 +17,10 @@ fn shelf_keeps_the_previous_file() {
     assert!(s.list().unwrap().is_empty(), "папки ещё нет, это не ошибка");
     let mut g = Game::new(3);
     let slot = s.free();
-    s.write(&slot, &g, "Утро", &Blocks::new()).unwrap();
+    s.write(&slot, &g, "Утро", &[], &Blocks::new()).unwrap();
     assert_ne!(s.free(), slot);
     g.step(0.05, &[]);
-    s.write(&slot, &g, "Полдень", &Blocks::new()).unwrap();
+    s.write(&slot, &g, "Полдень", &[], &Blocks::new()).unwrap();
     let l = s.read(&slot, Rules::standard()).unwrap();
     assert_eq!((l.meta.name.as_str(), l.older, l.game.digest()), ("Полдень", false, g.digest()));
     // Последний файл испорчен: берётся прошлый.
@@ -35,7 +35,7 @@ fn shelf_keeps_the_previous_file() {
     assert!(s.list().unwrap().is_empty());
     assert!(matches!(s.read(&slot, Rules::standard()), Err(Error::Io(_))));
     for bad in ["", "../x", "a/b", "a\\b", "C:x"] {
-        assert!(s.write(bad, &g, "", &Blocks::new()).is_err(), "{bad:?}");
+        assert!(s.write(bad, &g, "", &[], &Blocks::new()).is_err(), "{bad:?}");
     }
     fs::remove_dir_all(&d).unwrap();
 }

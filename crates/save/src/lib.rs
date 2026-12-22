@@ -15,7 +15,7 @@ pub use layout::layout;
 pub use record::{Recorder, Replay, Verdict};
 pub use records::{Entry, Place, Records, TOP};
 pub use shelf::{AUTO, AUTO_EVERY, Loaded, Shelf, Slot, home, now};
-pub use state::{Blocks, Meta, VERSION, meta, pack, unpack};
+pub use state::{Blocks, Meta, Seat, VERSION, meta, pack, unpack};
 
 use std::fmt;
 

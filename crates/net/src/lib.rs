@@ -45,6 +45,7 @@ pub use client::{BodyView, Client, Flying, Mate, News, Phase, Ticket, Traffic, V
 pub use find::{Finder, Found, addresses};
 pub use proto::{GEN, Member, PROTO, Why, random};
 pub use puppet::Puppet;
+pub use save::Seat;
 pub use server::{Hosting, Keep, MakeMind, Mind, Resume, Server, Stats};
 pub use sim::{Input, MAX_PLAYERS};
 pub use wire::{Faults, Noisy, Udp, Wire, pipe};

@@ -67,13 +67,19 @@ pub struct Found {
     pub open: bool,
     /// Версия игры та же.
     pub same_version: bool,
+    /// Когда лобби последний раз ответило, что держит ваше место.
+    kept: Option<Instant>,
     seen: Instant,
     /// Когда последний раз отвечал именно `addr`.
     heard: Instant,
 }
 impl Found {
     pub fn can_join(&self) -> bool {
-        self.open && self.same_version && self.players < self.max
+        self.same_version && (self.open && self.players < self.max || self.yours())
+    }
+    /// Вы уже играли в этой партии, и место за вами: войти можно, даже если она идёт.
+    pub fn yours(&self) -> bool {
+        self.kept.is_some_and(|t| self.seen.saturating_duration_since(t) < GONE)
     }
 }
 
@@ -85,10 +91,17 @@ pub struct Finder {
     asked: Option<Instant>,
     /// Адреса, введённые руками.
     hosts: Vec<Ipv4Addr>,
+    /// Постоянный номер игрока.
+    id: Option<u64>,
 }
 impl Finder {
     pub fn new() -> io::Result<Self> {
-        Ok(Finder { wire: Udp::bind(EARS)?, list: vec![], nets: vec![], asked: None, hosts: vec![] })
+        Ok(Finder { wire: Udp::bind(EARS)?, list: vec![], nets: vec![], asked: None, hosts: vec![], id: None })
+    }
+    /// Узнавать ещё и партии, где за игроком с этим номером осталось место (`Client::known_as`).
+    pub fn known_as(mut self, id: u64) -> Self {
+        self.id = Some(id);
+        self
     }
     /// Спрашивать ещё и по этому адресу: найденное там лобби появится в общем списке. Порт не нужен.
     /// Ошибка — готовый текст для экрана.
@@ -110,10 +123,12 @@ impl Finder {
         if self.asked.is_none_or(|t| now - t > Duration::from_secs(1)) {
             self.asked = Some(now);
             self.nets = networks();
-            let b = pack(&Packet::Find);
+            let all: Vec<Vec<u8>> = [Packet::Find].into_iter().chain(self.id.map(|id| Packet::Seek { id })).map(|p| pack(&p)).collect();
             for net in self.nets.iter().chain(&self.hosts) {
                 for port in PORTS {
-                    self.wire.send((*net, port).into(), &b);
+                    for b in &all {
+                        self.wire.send((*net, port).into(), b);
+                    }
                 }
             }
         }
@@ -121,6 +136,10 @@ impl Finder {
             let Some((addr, b)) = self.wire.recv() else { break };
             let (l, same) = match unpack(&b) {
                 Got::Ours(Packet::Lobby(l)) => (l, true),
+                Got::Ours(Packet::Yours { lobby }) => {
+                    self.list.iter_mut().filter(|f| f.id == lobby).for_each(|f| f.kept = Some(now));
+                    continue;
+                }
                 Got::Foreign { packet: Some(Packet::Lobby(l)), .. } => (l, false),
                 _ => continue,
             };
@@ -141,7 +160,7 @@ impl Finder {
         let name = clean_name(&l.name, "Без имени");
         let same = same && l.gen_version == GEN;
         if self.list.len() < 64 {
-            self.list.push(Found { id: l.id, name, addr, players: l.players, max: l.max, open: l.open, same_version: same, seen: now, heard });
+            self.list.push(Found { id: l.id, name, addr, players: l.players, max: l.max, open: l.open, same_version: same, kept: old.and_then(|o| o.kept), seen: now, heard });
             self.list.sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
         }
     }

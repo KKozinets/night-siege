@@ -1,5 +1,5 @@
 //! Папка сохранений: запись без риска потерять старое, список, загрузка.
-use crate::{Blocks, Error, Meta, meta, pack, unpack};
+use crate::{Blocks, Error, Meta, Seat, meta, pack, unpack};
 use sim::{Game, Rules};
 use std::fs;
 use std::io::Write;
@@ -15,6 +15,7 @@ const EXT: &str = "nsave";
 /// Прошлая запись той же ячейки.
 const OLD: &str = "nsave-old";
 
+#[derive(Clone)]
 pub struct Shelf {
     dir: PathBuf,
 }
@@ -91,9 +92,10 @@ impl Shelf {
         (1..).map(|n| format!("save-{n}")).find(|s| !self.dir.join(s).with_extension(EXT).exists()).expect("номеров хватает")
     }
 
-    /// Сохранить партию. name — подпись, которую видит игрок.
-    pub fn write(&self, slot: &str, g: &Game, name: &str, blocks: &Blocks) -> Result<(), Error> {
-        let data = pack(g, &Meta::new(g, name, now()), blocks)?;
+    /// Сохранить партию. name — подпись, которую видит игрок, seats — места игроков, если партия сетевая.
+    pub fn write(&self, slot: &str, g: &Game, name: &str, seats: &[Seat], blocks: &Blocks) -> Result<(), Error> {
+        let meta = Meta { seats: seats.to_vec(), ..Meta::new(g, name, now()) };
+        let data = pack(g, &meta, blocks)?;
         write_whole(&self.path(slot, EXT)?, &data, Some(&self.path(slot, OLD)?))
     }
 

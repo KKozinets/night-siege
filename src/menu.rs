@@ -101,9 +101,9 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Ba
         p.spawn((Page::Home, full())).with_children(|p| {
             p.spawn(at(LEFT, TOP - 4.0)).with_child(stencil(&f, "NIGHT SIEGE", 110.0, 600, BONE));
             p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
-                if let Some((_, m)) = latest() {
+                if let Some((_, m)) = latest(false) {
                     p.spawn(row(28.0)).with_children(|p| {
-                        p.spawn(item(&f, "Продолжить", ITEM, Press::Load));
+                        p.spawn(item(&f, "Продолжить", ITEM, Press::Load(false)));
                         p.spawn(text(&f, label(&m), TEXT, DIM));
                     });
                 }

@@ -88,7 +88,7 @@ pub enum Press {
     Volume(Group, i32),
     /// Графика: на вариант дальше или ближе.
     Graphic(Opt, i32),
-    /// Закончить партию и выйти в главное меню.
+    /// Выйти в главное меню. Партию создателя при этом сохраняет сервер.
     Leave,
     /// К настройкам новой партии после итога.
     Again,
@@ -115,8 +115,8 @@ pub enum Press {
     Escape(bool),
     Seed,
     Start,
-    /// Последнее сохранение.
-    Load,
+    /// Последнее сохранение: true — партии по сети, false — на одного.
+    Load(bool),
 }
 /// Пункт выбран и так: выделен без курсора.
 #[derive(Component)]
@@ -275,11 +275,13 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Escape(on) => menu.setup.escape = on,
         Press::Seed => menu.shuffle(),
         Press::Start => next.set(Phase::Loading),
-        Press::Load => {
-            if let Some((slot, m)) = latest() {
+        Press::Load(lan) => {
+            if let Some((slot, m)) = latest(lan) {
+                save_name(&l);
                 menu.setup = m.setup;
-                menu.error = l.load(slot, m.setup).err();
-                if menu.error.is_none() {
+                menu.error = l.load(slot, m).err();
+                // Сетевая партия сначала собирается в лобби.
+                if menu.error.is_none() && !lan {
                     next.set(Phase::Loading);
                 }
             }

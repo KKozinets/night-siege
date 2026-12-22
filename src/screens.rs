@@ -50,6 +50,9 @@ enum Body {
 /// Слова сервера на паузе: сохранено ли, отвечает ли модель.
 #[derive(Component)]
 struct Said;
+/// Выход в меню на паузе. Хранит партию создатель, поэтому у гостя пункт про сохранение не говорит.
+#[derive(Component)]
+struct Exit;
 #[derive(Component)]
 struct SleepClock;
 /// Раненая часть тела: под курсором предлагает лекарство.
@@ -102,8 +105,11 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     commands.spawn(veil(Sheet::Pause, 4)).with_children(|p| {
         p.spawn(title(&f, "ПАУЗА"));
         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT, BODY) }).with_children(|p| {
-            for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Настройки", Press::Settings), ("Закончить партию", Press::Leave), ("Выйти из игры", Press::Quit)] {
-                p.spawn(item(&f, t, ITEM, press));
+            for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Настройки", Press::Settings), ("", Press::Leave), ("Выйти из игры", Press::Quit)] {
+                let mut e = p.spawn(item(&f, t, ITEM, press));
+                if press == Press::Leave {
+                    e.insert(Exit);
+                }
             }
             p.spawn((Said, text(&f, "", TEXT, DIM)));
         });
@@ -385,6 +391,15 @@ fn said(l: Res<crate::lobby::Lobby>, mut t: Single<&mut Text, With<Said>>) {
     t.set_if_neq(Text(all.join("\n")));
 }
 
+fn exit(s: Res<Session>, all: Query<&Children, With<Exit>>, mut texts: Query<&mut Text>) {
+    let label = if s.pausable() || s.can_gather() { "Сохранить и выйти в меню" } else { "Выйти в меню" };
+    for k in all.iter().flatten() {
+        if let Ok(mut t) = texts.get_mut(*k) {
+            t.set_if_neq(Text(label.into()));
+        }
+    }
+}
+
 fn clock(h: f32) -> String {
     format!("{:02}:{:02}", h as u32, (h.fract() * 60.0) as u32)
 }
@@ -622,7 +637,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Reading>()
         .add_systems(Startup, setup)
         .add_systems(OnExit(Phase::Play), hide)
-        .add_systems(Update, (keys, visible, point, fill, mark, sleep_clock, said).chain().run_if(in_state(Phase::Play)))
+        .add_systems(Update, (keys, visible, point, fill, mark, sleep_clock, said, exit).chain().run_if(in_state(Phase::Play)))
         .add_observer(click)
         .add_observer(turn);
 }
