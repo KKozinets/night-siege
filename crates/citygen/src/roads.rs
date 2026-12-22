@@ -5,6 +5,7 @@
 //! кольцо. Потом каждый большой кусок между ними делится улицами поперёк своей длинной стороны, пока кварталы не станут
 //! такими, как положено району; в частном секторе внутрь квартала заходят тупики. Поэтому решётки нигде нет.
 use crate::city::*;
+use std::hash::Hash;
 use world::*;
 
 /// Вид улицы: от него зависят ширина, покрытие и что стоит вдоль неё.
@@ -134,6 +135,24 @@ impl Plan {
     pub fn new() -> Self {
         let n = (NX * NZ) as usize;
         Plan { roads: vec![], part: vec![Part::None; n], owner: vec![0; n], side: vec![(0.0, 0.0); n], inner: vec![false; n], zone: vec![NOWHERE; n], blocks: vec![], square: ([0.0; 2], 0.0) }
+    }
+    /// Город построен: разметка клеток больше не нужна, остаются улицы и кварталы.
+    pub fn fold(&mut self) {
+        (self.part, self.owner, self.side) = (vec![], vec![], vec![]);
+    }
+    /// Сверка улиц и кварталов: в партии они не меняются.
+    pub fn digest(&self, d: &mut Digest) {
+        // Без «..»: см. City::digest. part, owner и side в готовом городе пустые.
+        let Plan { roads, part: _, owner: _, side: _, inner, zone, blocks, square } = self;
+        for Road { way, name, line, main, bridge } in roads {
+            (*way as u8, name, main, bridge).hash(d);
+            line.iter().flatten().for_each(|v| d.put(v.to_bits() as u64));
+        }
+        for Block { id, r, area, mid } in blocks {
+            (id, r, area, mid).hash(d);
+        }
+        [square.0[0], square.0[1], square.1].iter().for_each(|v| d.put(v.to_bits() as u64));
+        (inner, zone).hash(d);
     }
     pub fn part(&self, x: i32, z: i32) -> Part {
         if inside([x, 0, z]) { self.part[at(x, z)] } else { Part::None }

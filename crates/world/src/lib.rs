@@ -3,9 +3,8 @@
 //! вносятся отдельными небольшими PR; список блоков `B` только дополняется в конце.
 pub mod math;
 
-use serde::Deserialize;
-
-use std::collections::{HashMap, HashSet, VecDeque};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::BuildHasherDefault;
 
 pub const NX: i32 = 1024;
@@ -22,7 +21,7 @@ pub type Cell = [i32; 3];
 pub type V3 = [f32; 3];
 
 /// Тип блока. Номера идут в сохранения и в сверку состояния, поэтому новые блоки добавляются только в конец.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum B {
     Air,
@@ -86,12 +85,14 @@ pub enum B {
     Locker,
     Trunk,
     Boards,
+    /// Доски на окне. На двери — `Boards`.
+    Planks,
 }
 
 impl B {
     /// Сквозь блок проходят тела. Дверь они открывают сами.
     pub fn pass(self) -> bool {
-        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Ladder | B::Candle)
+        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle)
     }
     /// Блок останавливает игрока.
     pub fn solid(self) -> bool {
@@ -135,7 +136,7 @@ pub fn mid(c: Cell) -> V3 {
     [c[0] as f32 + 0.5, c[1] as f32, c[2] as f32 + 0.5]
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rng(pub u64);
 impl Rng {
     pub fn new(seed: u64) -> Self {
@@ -170,12 +171,15 @@ pub struct World {
     pub b: Vec<B>,
     /// Изменённые блоки: графика забирает их и перестраивает куски мира.
     pub dirty: Vec<Cell>,
+    /// Клетки, которые изменились после постройки города. Сохранение и сеть передают только их.
+    pub edits: Set<Cell>,
 }
 
 impl World {
     pub fn get(&self, c: Cell) -> B {
         if inside(c) { self.b[idx(c)] } else if c[1] >= NY { B::Air } else { B::Concrete }
     }
+    /// Для генератора. В партии блоки меняет только `set`: он помнит изменения.
     pub fn put(&mut self, x: i32, y: i32, z: i32, b: B) {
         if inside([x, y, z]) {
             self.b[idx([x, y, z])] = b;
@@ -190,7 +194,13 @@ impl World {
         if inside(c) && self.b[idx(c)] != b {
             self.b[idx(c)] = b;
             self.dirty.push(c);
+            self.edits.insert(c);
         }
+    }
+    /// Город построен: дальше изменения считаются от этого состояния.
+    pub fn settle(&mut self) {
+        self.dirty.clear();
+        self.edits.clear();
     }
     pub fn stand(&self, c: Cell) -> bool {
         inside(c) && c[1] > 0 && self.get(c).pass() && self.get([c[0], c[1] + 1, c[2]]).pass() && {
@@ -232,6 +242,17 @@ pub struct Nav {
     extra: HashMap<Cell, u32>,
     pub cells: Vec<Cell>,
     pub near: Vec<[u32; 4]>,
+    /// Сколько клеток было при постройке: дальше идут добавленные.
+    base: usize,
+    /// Клетки, у которых связи изменились после постройки.
+    touched: BTreeSet<u32>,
+}
+
+/// Чем граф отличается от построенного по целому городу. Номера клеток те же.
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
+pub struct NavPatch {
+    cells: Vec<Cell>,
+    near: Vec<(u32, [u32; 4])>,
 }
 
 impl Nav {
@@ -266,7 +287,7 @@ impl Nav {
             cells.extend(c);
         }
         col.push(cells.len() as u32);
-        let mut nav = Nav { col, extra: Default::default(), cells, near: vec![] };
+        let mut nav = Nav { col, extra: Default::default(), base: cells.len(), cells, near: vec![], touched: Default::default() };
         let (n, r) = (nav.cells.len(), &nav);
         let near: Vec<[u32; 4]> = std::thread::scope(|s| {
             let jobs: Vec<_> = (0..8).map(|k| s.spawn(move || r.cells[n * k / 8..n * (k + 1) / 8].iter().map(|&c| r.links(w, c)).collect::<Vec<_>>())).collect();
@@ -300,18 +321,50 @@ impl Nav {
                 new.push(n);
                 self.cells.push(c);
                 self.near.push([NONE; 4]);
+                self.touched.insert(n);
             }
         }
         for x in -1..=1 {
             for y in -2..=2 {
                 for z in -1..=1 {
                     if let Some(n) = self.at([at[0] + x, at[1] + y, at[2] + z]) {
-                        self.near[n as usize] = self.links(w, self.cells[n as usize]);
+                        let near = self.links(w, self.cells[n as usize]);
+                        if self.near[n as usize] != near {
+                            self.near[n as usize] = near;
+                            self.touched.insert(n);
+                        }
                     }
                 }
             }
         }
         new
+    }
+    /// Число клеток, с которыми граф построен.
+    pub fn base(&self) -> usize {
+        self.base
+    }
+    /// Всё, что изменилось после постройки.
+    pub fn patch(&self) -> NavPatch {
+        // Без «..»: новое поле графа заставит решить, меняется ли оно в партии и нужно ли его сохранять.
+        let Nav { col: _, extra: _, cells, near, base, touched } = self;
+        NavPatch { cells: cells[*base..].to_vec(), near: touched.iter().map(|&n| (n, near[n as usize])).collect() }
+    }
+    /// Повторить изменения на только что построенном графе.
+    pub fn apply(&mut self, p: NavPatch) -> Result<(), String> {
+        let n = self.cells.len() + p.cells.len();
+        if self.cells.len() != self.base || p.near.iter().any(|(k, v)| *k as usize >= n || v.iter().any(|&m| m != NONE && m as usize >= n)) {
+            return Err("изменения графа путей не подходят к этому городу".into());
+        }
+        for c in p.cells {
+            self.extra.insert(c, self.cells.len() as u32);
+            self.cells.push(c);
+            self.near.push([NONE; 4]);
+        }
+        for (k, v) in p.near {
+            self.near[k as usize] = v;
+            self.touched.insert(k);
+        }
+        Ok(())
     }
     pub fn at(&self, c: Cell) -> Option<u32> {
         if !inside(c) {
@@ -378,6 +431,16 @@ pub enum Fx {
     Spotted,
     Engine,
     Drink,
+    /// Тетива.
+    Bow,
+    Reload,
+    /// Щелчок вместо выстрела.
+    Click,
+    Blast,
+    Fire,
+    Pop,
+    Trap,
+    Alarm,
 }
 
 /// Хеш-таблица с одинаковым порядком обхода в любом процессе и на любой машине.
@@ -415,6 +478,17 @@ impl Default for Digest {
         Digest(0xcbf29ce484222325)
     }
 }
+/// Через `Hash` в сверку идут целые структуры.
+impl std::hash::Hasher for Digest {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, b: &[u8]) {
+        for &x in b {
+            self.put(x as u64);
+        }
+    }
+}
 impl Digest {
     pub fn put(&mut self, v: u64) {
         self.0 = (self.0 ^ v).wrapping_mul(0x100000001b3);
@@ -433,7 +507,7 @@ impl Digest {
 impl World {
     /// Пустой мир, только воздух.
     pub fn empty() -> Self {
-        World { b: vec![B::Air; (NX * NY * NZ) as usize], dirty: vec![] }
+        World { b: vec![B::Air; (NX * NY * NZ) as usize], dirty: vec![], edits: Set::default() }
     }
     /// Все непустые блоки с их местом.
     pub fn digest(&self, d: &mut Digest) {

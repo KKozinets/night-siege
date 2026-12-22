@@ -1,9 +1,10 @@
 //! Город целиком: рельеф и вода, окрестности, дома с комнатами и мебелью, старт и машина.
 //! Улицы и кварталы лежат в roads.rs, застройка кварталов в quarters.rs.
 use crate::roads::*;
+use std::hash::Hash;
 use world::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Flat,
     Shop,
@@ -20,7 +21,7 @@ pub enum Kind {
 }
 
 /// Кто жил в квартире: от этого зависит мебель и добыча.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Theme {
     Plain,
     Doctor,
@@ -35,7 +36,7 @@ pub enum Theme {
     Parts,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum District {
     Center,
     Old,
@@ -51,7 +52,7 @@ impl District {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Hash)]
 pub struct Rect {
     pub x0: i32,
     pub z0: i32,
@@ -74,7 +75,7 @@ impl Rect {
 }
 
 /// Здание, которое улей и карта называют по имени.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub struct Place {
     pub r: Rect,
     pub kind: Kind,
@@ -172,7 +173,23 @@ impl City {
         c.number_flats();
         c.stories();
         c.finish();
+        // Разметка стройки больше не нужна.
+        (c.built, c.busy) = (vec![], vec![]);
+        c.plan.fold();
         c
+    }
+
+    /// Сверка всего, что в городе постоянно, кроме блоков: у них своя (`World::digest`), и они в партии меняются.
+    /// По ней сохранение узнаёт, что генератор изменился или что партия поменяла в городе то, о чём сохранение не знает.
+    pub fn digest(&self, d: &mut Digest) {
+        // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
+        // built и busy нужны только стройке, в готовом городе они пустые.
+        let City { w: _, boxes, flats, places, blocks, bridges, start, car, notes: _, nests, gates, river, shore, built: _, plan, busy: _, core, theme, r } = self;
+        let mut flats: Vec<_> = flats.iter().collect();
+        flats.sort();
+        (boxes, flats, places, blocks, bridges, start, car).hash(d);
+        (nests, gates, river, shore, core, theme, r.0).hash(d);
+        plan.digest(d);
     }
 
     pub(crate) fn put(&mut self, p: Pen, u: i32, y: i32, v: i32, b: B) {

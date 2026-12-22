@@ -1,0 +1,16 @@
+[package]
+name = "save"
+version.workspace = true
+edition.workspace = true
+description = "Сохранение и загрузка партии, рекорды, запись и повтор."
+
+[dependencies]
+world.workspace = true
+horde.workspace = true
+sim.workspace = true
+serde.workspace = true
+ron.workspace = true
+postcard.workspace = true
+
+[lints]
+workspace = true
