@@ -4,7 +4,7 @@ use crate::{
     about::cures,
     icons::{CUT, Glyph, Icons},
     input::{Controls, HELP},
-    session::{Cargo, End, Row, Session, Sign, capital},
+    session::{Cargo, End, Row, Session, Sign, View, capital},
     shot::Shots,
     ui::*,
 };
@@ -42,6 +42,8 @@ enum Body {
     Notes,
     Page,
     End,
+    /// Что делать после итога.
+    After,
 }
 #[derive(Component)]
 struct SleepClock;
@@ -109,7 +111,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     commands.spawn(veil(Sheet::End, 5)).with_children(|p| {
         p.spawn((Body::End, Node { flex_direction: FlexDirection::Column, row_gap: px(16), ..at(LEFT, TOP - 4.0) }));
         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
-            p.spawn(item(&f, "Новая партия", ITEM, Press::Again));
+            p.spawn((Body::After, column(26.0)));
             p.spawn(item(&f, "Выйти из игры", ITEM, Press::Quit));
         });
     });
@@ -345,7 +347,8 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
     if shown.end != v.summary {
         shown.end = v.summary.clone();
         if let Some(e) = &v.summary {
-            rebuild(Body::End, &mut |p| summary(p, &f, e, s.me()));
+            rebuild(Body::After, &mut |p| after(p, &f, s.can_gather(), v.people.len() > 1));
+            rebuild(Body::End, &mut |p| summary(p, &f, e, v));
         }
     }
 }
@@ -531,7 +534,18 @@ fn man(p: &mut ChildSpawnerCommands, f: &Fonts, wounds: &[Wound]) {
     }
 }
 
-fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, me: usize) {
+/// Что делать после итога. По сети новую партию собирает создатель, остальных переносит в лобби вместе с ним.
+fn after(p: &mut ChildSpawnerCommands, f: &Fonts, gather: bool, many: bool) {
+    if gather {
+        p.spawn(item(f, "Собрать всех снова", ITEM, Press::Gather));
+    } else if many {
+        p.spawn(text(f, "Новую партию собирает создатель", TEXT, DIM));
+    }
+    p.spawn(if many { item(f, "Выйти из партии", ITEM, Press::Leave) } else { item(f, "Новая партия", ITEM, Press::Again) });
+}
+
+fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, v: &View) {
+    let me = v.k;
     let (title, why) = match e.end {
         End::Won => ("ВЫ УЕХАЛИ ИЗ ГОРОДА", None),
         End::Taken => ("ВЫ ПОГИБЛИ", e.players.get(me).and_then(|p| p.cause)),
@@ -554,7 +568,7 @@ fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, me: usize) {
     if e.players.len() > 1 {
         for (k, x) in e.players.iter().enumerate() {
             let how = x.cause.map_or("на ногах".into(), |c| c.name().to_string());
-            line(if k == me { "Вы".into() } else { format!("Игрок {}", k + 1) }, format!("{}, {how}, убито {}", span(x.lived), x.kills));
+            line(if k == me { "Вы".into() } else { v.name(k) }, format!("{}, {how}, убито {}", span(x.lived), x.kills));
         }
     }
 }

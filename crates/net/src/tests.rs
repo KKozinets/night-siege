@@ -510,6 +510,31 @@ fn crowd_fits_the_wire() {
     assert!(steady, "тела идут не с той скоростью");
 }
 
+/// Продолжение с сохранения: игрок видит изменённый мир и своё место. При паузе и закрытии партию зовут сохранить.
+#[test]
+fn solo_goes_on_from_a_save() {
+    let mut old = sim::Game::new(3);
+    old.time = 500.0;
+    let me = old.players[0].p;
+    let c = cell(me);
+    let wall = [c[0], c[1] + 1, c[2] - 2];
+    old.c.w.set(wall, B::Planks);
+    let saved = Arc::new(Mutex::new(vec![]));
+    let into = saved.clone();
+    let hosting = Hosting { setup: old.setup, resume: Some(Box::new(move |_| Ok(old))), keep: Some(Box::new(move |g| into.lock().unwrap().push(g.time))), ..Default::default() };
+    let mut cs = vec![Client::solo("Один", hosting).unwrap()];
+    wait(&mut cs, "партия продолжилась", |cs| cs[0].phase() == Phase::Playing && cs[0].view().time > 500.3);
+    wait(&mut cs, "доска на месте", |cs| cs[0].city().is_some_and(|w| w.w.get(wall) == B::Planks));
+    let p = cs[0].view().me.p;
+    assert!((p[0] - me[0]).abs() < 0.5 && (p[2] - me[2]).abs() < 0.5, "{p:?} вместо {me:?}");
+    cs[0].pause(true);
+    spin(&mut cs, 0.3, still, |_| false);
+    assert_eq!(saved.lock().unwrap().len(), 1, "сохранено на паузе");
+    drop(cs);
+    let times = saved.lock().unwrap();
+    assert!(times.len() == 2 && times.iter().all(|t| *t > 500.0), "{times:?}");
+}
+
 /// Одиночная игра через память: старт без лобби, пауза, конец и новая партия.
 #[test]
 fn solo_in_memory() {

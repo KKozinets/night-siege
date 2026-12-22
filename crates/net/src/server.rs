@@ -40,6 +40,10 @@ pub type Mind = Box<dyn FnMut(&mut Game) + Send>;
 /// Создаёт разум к началу партии. Для крейта hive:
 /// `Box::new(|g| { let mut m = Mind::new(связь, g); Box::new(move |g| m.tick(g)) })`.
 pub type MakeMind = Box<dyn FnMut(&Game) -> Mind + Send>;
+/// Готовая партия вместо новой: продолжение с сохранения. Ошибка — готовый текст для экрана.
+pub type Resume = Box<dyn FnOnce(Rules) -> Result<Game, String> + Send>;
+/// Партия встала: одиночная на паузе или сервер закрывается посреди игры. Самое время сохранить.
+pub type Keep = Box<dyn FnMut(&Game) + Send>;
 
 /// Какую партию держать и как.
 pub struct Hosting {
@@ -54,12 +58,15 @@ pub struct Hosting {
     pub port: Option<u16>,
     /// None — улей живёт рефлексами тел.
     pub mind: Option<MakeMind>,
+    /// Первая партия — эта. `setup` должен быть её же.
+    pub resume: Option<Resume>,
+    pub keep: Option<Keep>,
 }
 impl Default for Hosting {
     /// Обычные настройки в случайном городе.
     fn default() -> Self {
         let rules = Rules::standard();
-        Hosting { name: String::new(), setup: sim::Setup::new(random(), &rules), same_city: false, rules, port: None, mind: None }
+        Hosting { name: String::new(), setup: sim::Setup::new(random(), &rules), same_city: false, rules, port: None, mind: None, resume: None, keep: None }
     }
 }
 
@@ -326,6 +333,14 @@ impl Host {
         for k in 0..self.slots.len() {
             self.bye(k, Why::Closed);
         }
+        self.keep();
+    }
+    fn keep(&mut self) {
+        if let (Stage::Play(p), Some(f)) = (&self.stage, &mut self.hosting.keep)
+            && !p.ended
+        {
+            f(&p.game);
+        }
     }
 
     // Приём
@@ -477,7 +492,12 @@ impl Host {
                 self.next_city();
                 self.reset();
             }
-            Ask::Pause(on) => self.paused = on,
+            Ask::Pause(on) => {
+                if on && !self.paused && self.slots.len() == 1 {
+                    self.keep();
+                }
+                self.paused = on;
+            }
             _ => {}
         }
     }
@@ -570,7 +590,8 @@ impl Host {
     }
     fn next_city(&mut self) {
         if !self.hosting.same_city {
-            self.hosting.setup.seed = random();
+            // Номер города игроки видят и диктуют друг другу, поэтому он короткий.
+            self.hosting.setup.seed = random() % 1_000_000;
             self.tell_setup(None);
         }
     }
@@ -594,8 +615,12 @@ impl Host {
     fn build(&mut self, now: Instant) {
         let (setup, rules) = (self.hosting.setup, self.hosting.rules.clone());
         let seed = setup.seed;
+        let resume = self.hosting.resume.take();
         let job = std::thread::spawn(move || {
-            let g = Game::start(setup, rules)?;
+            let g = match resume {
+                Some(f) => f(rules)?,
+                None => Game::start(setup, rules)?,
+            };
             let hash = print(g.origin.blocks, g.origin.city);
             Ok((g, hash))
         });

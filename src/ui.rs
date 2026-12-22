@@ -1,6 +1,13 @@
 //! Общее для всех экранов: краски, шрифты, клавиша в рамке, пункты меню, списки с прокруткой.
 //! Размеры даны для экрана высотой 1080 точек, на другом всё растёт и сжимается вместе с ним.
-use crate::{Menu, Phase, Quit, icons::PAD, input::Controls, menu::Page};
+use crate::{
+    Menu, Phase, Quit,
+    icons::PAD,
+    input::Controls,
+    lobby::{Lobby, Seek, save_name},
+    menu::Page,
+    session::Session,
+};
 use bevy::{
     input::mouse::{MouseScrollUnit, MouseWheel},
     picking::hover::Hovered,
@@ -11,6 +18,7 @@ use bevy::{
     ui_widgets::{Activate, Button},
 };
 use sim::{Difficulty, Item};
+use std::net::SocketAddr;
 
 pub const BONE: Color = Color::srgb(0.914, 0.882, 0.812);
 pub const DIM: Color = Color::srgb(0.659, 0.624, 0.549);
@@ -78,8 +86,15 @@ pub enum Press {
     Quit,
     /// Страница главного меню.
     Page(Page),
-    /// Игра по сети. Пункт ждёт экрана, где собираются игроки.
-    Net,
+    /// Лобби: создать, зайти, вернуться в партию, искать по адресу, готовность, начать.
+    Host,
+    Join(SocketAddr),
+    Rejoin,
+    Ask,
+    Ready,
+    Go,
+    /// Собрать всех снова после итога.
+    Gather,
     /// Вещь в сумке: левая кнопка — главное действие, правая — положить.
     Thing(Item),
     /// Записка по порядку в списке.
@@ -195,7 +210,8 @@ fn tint(all: Query<(&Hovered, &Press, &Children, Has<Chosen>, Has<InteractionDis
     }
 }
 
-fn pressed(e: On<Activate>, all: Query<&Press>, mut screen: ResMut<Screen>, mut menu: ResMut<Menu>, mut c: ResMut<Controls>, mut next: ResMut<NextState<Phase>>, mut quit: MessageWriter<Quit>) {
+#[allow(clippy::too_many_arguments)]
+fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut screen: ResMut<Screen>, mut menu: ResMut<Menu>, mut c: ResMut<Controls>, mut l: ResMut<Lobby>, s: Option<ResMut<Session>>, mut next: ResMut<NextState<Phase>>, mut quit: MessageWriter<Quit>) {
     let Ok(p) = all.get(e.entity) else { return };
     match *p {
         Press::Resume => *screen = Screen::Game,
@@ -208,9 +224,26 @@ fn pressed(e: On<Activate>, all: Query<&Press>, mut screen: ResMut<Screen>, mut 
         Press::Quit => {
             quit.write(Quit::Success);
         }
-        Press::Page(to) => menu.page = to,
+        Press::Page(to) => (menu.page, menu.error) = (to, None),
+        Press::Host => {
+            save_name(&l);
+            menu.error = l.host(menu.setup).err();
+        }
+        Press::Join(to) => {
+            save_name(&l);
+            menu.error = l.join(to).err();
+        }
+        Press::Rejoin => menu.error = l.rejoin().err(),
+        Press::Ask => commands.trigger(Seek),
+        Press::Ready => l.ready(),
+        Press::Go => l.start(),
+        Press::Gather => {
+            if let Some(mut s) = s {
+                s.gather();
+            }
+        }
         // Записку открывает свой экран.
-        Press::Net | Press::Note(_) => {}
+        Press::Note(_) => {}
         Press::Thing(i) => c.apply(i),
         Press::Day(d) => menu.day(d),
         Press::Density(d) => menu.density(d),

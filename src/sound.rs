@@ -347,7 +347,7 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, mut bank: ResM
     if bank.crackle < 0.0 {
         bank.crackle = 0.8;
         for f in &s.now().fires {
-            emit(&mut commands, &mut bank, Kind::Crackle, Vec3::from(f.0), eye);
+            emit(&mut commands, &mut bank, Kind::Crackle, Vec3::from(*f), eye);
         }
     }
     // Тела поблизости шаркают и стонут: их слышно раньше, чем видно.

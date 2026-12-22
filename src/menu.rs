@@ -1,10 +1,9 @@
 //! Главное меню, создание партии (город, сутки, улей, сложность, режим, P-03) и экран загрузки.
-use crate::{Phase, ui::*};
+use crate::{Phase, lobby::{Lobby, save_name}, ui::*};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
     prelude::*,
-    ui::InteractionDisabled,
 };
 use sim::{DIFFICULTIES, Rules, Setup};
 
@@ -67,6 +66,10 @@ pub enum Page {
     Home,
     New,
     Help,
+    /// Поиск лобби.
+    Net,
+    /// Сбор игроков.
+    Lobby,
 }
 
 #[derive(Component)]
@@ -84,7 +87,7 @@ enum Label {
 }
 /// Размытый снимок города под меню: пока партии нет, показать нечего.
 #[derive(Resource)]
-struct Back(Handle<Image>);
+pub struct Back(Handle<Image>);
 impl FromWorld for Back {
     fn from_world(w: &mut World) -> Self {
         let i = Image::from_buffer(include_bytes!("../assets/menu.png"), ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD).expect("картинка меню зашита в программу");
@@ -92,18 +95,20 @@ impl FromWorld for Back {
     }
 }
 
-fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Back>) {
+pub fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Back>, l: Res<Lobby>) {
     commands.spawn((Root, full(), ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }, GlobalZIndex(10))).with_children(|p| {
         p.spawn((Page::Home, full())).with_children(|p| {
             p.spawn(at(LEFT, TOP - 4.0)).with_child(stencil(&f, "NIGHT SIEGE", 110.0, 600, BONE));
             p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
                 p.spawn(item(&f, "Новая партия", ITEM, Press::Page(Page::New)));
-                p.spawn((item(&f, "Игра по сети", ITEM, Press::Net), InteractionDisabled));
+                p.spawn(item(&f, "Игра по сети", ITEM, Press::Page(Page::Net)));
                 p.spawn(item(&f, "Управление", ITEM, Press::Page(Page::Help)));
                 p.spawn(item(&f, "Выйти", ITEM, Press::Quit));
             });
         });
         p.spawn((Page::Help, full())).with_children(|p| crate::screens::help(p, &f));
+        p.spawn((Page::Net, full())).with_children(|p| crate::lobby::search(p, &f, &l));
+        p.spawn((Page::Lobby, full())).with_children(|p| crate::lobby::gathering(p, &f, &menu));
         p.spawn((Page::New, full())).with_children(|p| {
             p.spawn(title(&f, "НОВАЯ ПАРТИЯ"));
             p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(34), ..at(LEFT, BODY) }).with_children(|p| fields(p, &f, &menu));
@@ -120,7 +125,7 @@ fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Back>)
 }
 
 /// Настройки партии: слева название, справа значение и то, чем его меняют.
-fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
+pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     const SIZE: f32 = 32.0;
     let line = |p: &mut ChildSpawnerCommands, name: &str, fill: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
         p.spawn(Node { align_items: AlignItems::FlexStart, ..row(0.0) }).with_children(|p| {
@@ -199,12 +204,21 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
     }
 }
 
-fn keys(keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut next: ResMut<NextState<Phase>>) {
+fn keys(keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut l: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>) {
     use KeyCode::*;
     if keys.just_pressed(Escape) {
-        menu.page = Page::Home;
+        if menu.page == Page::Net {
+            save_name(&l);
+        }
+        // Из лобби — назад к поиску, оттуда — в начало.
+        menu.page = if menu.page == Page::Lobby { Page::Net } else { Page::Home };
+        menu.error = None;
+        if l.client.is_some() {
+            l.leave();
+        }
     }
-    if menu.page != Page::New {
+    let host = menu.page == Page::Lobby && l.client.as_ref().is_some_and(net::Client::can_choose);
+    if menu.page != Page::New && !host {
         return;
     }
     let digits = [(Digit0, Numpad0), (Digit1, Numpad1), (Digit2, Numpad2), (Digit3, Numpad3), (Digit4, Numpad4), (Digit5, Numpad5), (Digit6, Numpad6), (Digit7, Numpad7), (Digit8, Numpad8), (Digit9, Numpad9)];
@@ -216,7 +230,7 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut next: ResMu
     if keys.just_pressed(Backspace) {
         menu.type_in(None);
     }
-    if keys.any_just_pressed([Enter, NumpadEnter]) {
+    if menu.page == Page::New && keys.any_just_pressed([Enter, NumpadEnter]) {
         next.set(Phase::Loading);
     }
 }

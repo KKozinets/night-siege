@@ -4,7 +4,7 @@ use crate::{
     arms::{muzzle, weapon},
     props::flying,
     input::Controls,
-    session::{Person, Session, View, melee},
+    session::{Session, melee},
     shapes::{Block, model},
 };
 use bevy::{
@@ -16,7 +16,6 @@ use bevy::{
 };
 use sim::{ALL_ITEMS, Item};
 use std::f32::consts::PI;
-use world::V3;
 
 /// Камера игрока.
 #[derive(Component)]
@@ -40,8 +39,8 @@ struct Glove(Handle<StandardMaterial>);
 pub struct Rig {
     /// Насколько глаза отстают по высоте после шага на ступеньку.
     lag: f32,
-    /// Последний шаг партии поднял игрока на ступеньку.
-    stepped: bool,
+    /// Высота ног в прошлом кадре.
+    feet: Option<f32>,
     /// Насколько глаза ниже роста стоя.
     low: f32,
     bob: f32,
@@ -54,17 +53,6 @@ pub const FOV: f32 = 1.22;
 const STAND: f32 = 1.62;
 const SIT: f32 = 1.05;
 const LIE: f32 = 0.45;
-
-/// Место между двумя шагами партии.
-pub fn between(a: V3, b: V3, t: f32) -> Vec3 {
-    let (a, b) = (Vec3::from(a), Vec3::from(b));
-    // Перенос на другое место не растягиваем.
-    if a.distance_squared(b) > 9.0 { b } else { a.lerp(b, t) }
-}
-/// Тот же человек шагом раньше.
-pub fn before(v: &View, k: usize, now: &Person) -> Person {
-    v.people.get(k).copied().unwrap_or(*now)
-}
 
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let look = mats.add(StandardMaterial { perceptual_roughness: 0.75, reflectance: 0.3, ..default() });
@@ -115,24 +103,14 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
         .add_children(&[hand, torch]);
 }
 
-/// Отметить шаг на ступеньку: по высоте камера догоняет плавно.
-fn after_step(s: Res<Session>, mut rig: ResMut<Rig>) {
-    let k = s.me();
-    let now = &s.now().people[k];
-    let up = now.p[1] - before(s.was(), k, now).p[1];
-    rig.stepped = (0.45..1.3).contains(&up);
-    if rig.stepped {
+pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMut<Rig>, mut eye: Single<&mut Transform, With<Eye>>) {
+    let dt = time.delta_secs();
+    let now = &s.now().people[s.me()];
+    let mut p = Vec3::from(now.p);
+    // Ступеньку партия проходит рывком в полблока, глаза поднимаются плавно.
+    let up = now.p[1] - rig.feet.replace(now.p[1]).unwrap_or(now.p[1]);
+    if (0.08..1.3).contains(&up) && dt > 0.0 && up / dt > 7.0 {
         rig.lag -= up;
-    }
-}
-
-pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, fixed: Res<Time<Fixed>>, mut rig: ResMut<Rig>, mut eye: Single<&mut Transform, With<Eye>>) {
-    let (k, dt) = (s.me(), time.delta_secs());
-    let now = &s.now().people[k];
-    let was = before(s.was(), k, now);
-    let mut p = between(was.p, now.p, fixed.overstep_fraction());
-    if rig.stepped {
-        p.y = now.p[1];
     }
     rig.lag *= (-14.0 * dt).exp();
     let low = STAND - if now.prone { LIE } else if now.crouch { SIT } else { STAND };
@@ -192,6 +170,6 @@ fn shade(s: Res<Session>, time: Res<Time>, glove: Res<Glove>, mut mats: ResMut<A
 pub fn plugin(app: &mut App) {
     app.init_resource::<Rig>()
         .add_systems(Startup, setup)
-        .add_systems(FixedUpdate, after_step.after(crate::step).run_if(in_state(Phase::Play)))
+        .add_systems(OnEnter(Phase::Play), |mut rig: ResMut<Rig>| *rig = Rig::default())
         .add_systems(Update, (camera, torch, hand, shade).chain().run_if(in_state(Phase::Play)));
 }

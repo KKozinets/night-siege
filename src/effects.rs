@@ -63,12 +63,12 @@ struct Tongue {
 }
 impl Tongue {
     /// Как язык стоит сейчас. Два несогласных колебания: пламя дрожит, но не мигает разом.
-    fn sway(&self, time: f32, power: f32) -> Transform {
+    fn sway(&self, time: f32) -> Transform {
         let a = time * 9.0 + self.phase;
-        let (wide, high) = (0.4 + 0.6 * power, power.max(0.02) * (0.78 + 0.16 * a.sin() + 0.12 * (a * 2.3 + 1.0).sin()));
+        let high = 0.78 + 0.16 * a.sin() + 0.12 * (a * 2.3 + 1.0).sin();
         Transform::from_translation(self.at)
             .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.12 * (a * 0.7).sin(), self.phase, 0.12 * (a * 0.9).cos()))
-            .with_scale(Vec3::new(self.size.x * wide, self.size.y * high, self.size.x * wide))
+            .with_scale(Vec3::new(self.size.x, self.size.y * high, self.size.x))
     }
 }
 /// Языков на одно горящее место и радиус круга, где они стоят.
@@ -279,22 +279,20 @@ fn burn(mut commands: Commands, s: Res<Session>, time: Res<Time>, mut k: ResMut<
     let dt = time.delta_secs();
     let mut free = CROWD.saturating_sub(motes.iter().len());
     let mut old = lights.iter_mut();
-    for &(p, left) in &v.fires {
+    for &p in &v.fires {
         let p = Vec3::from(p);
-        // К концу пламя опадает.
-        let power = (left / 4.0).clamp(0.0, 1.0);
         for b in [&SPARK, &REEK] {
-            let n = ((b.n as f32 * dt * power + k.r.f()) as usize).min(free);
+            let n = ((b.n as f32 * dt + k.r.f()) as usize).min(free);
             free -= n;
             throw(&mut commands, &mut k, b, n, p + Vec3::Y * 0.6, SPREAD * 0.6);
         }
-        let intensity = 900_000.0 * power * (0.8 + 0.2 * (v.time * 17.0).sin() * (v.time * 7.3).cos());
+        let intensity = 900_000.0 * (0.8 + 0.2 * (v.time * 17.0).sin() * (v.time * 7.3).cos());
         let at = Transform::from_translation(p + Vec3::Y * 0.9);
         match old.next() {
             Some((e, mut l, mut t)) => {
                 (l.intensity, *t) = (intensity, at);
                 for (g, _, mut t) in tongues.iter_mut().filter(|t| t.1.parent() == e) {
-                    *t = g.sway(v.time, power);
+                    *t = g.sway(v.time);
                 }
             }
             None => {
@@ -304,7 +302,7 @@ fn burn(mut commands: Commands, s: Res<Session>, time: Res<Time>, mut k: ResMut<
                         let (r, a) = (k.r.f().sqrt(), k.r.f() * TAU);
                         let size = Vec2::new(0.36 + 0.2 * k.r.f(), (1.6 - 0.95 * r) * (0.75 + 0.5 * k.r.f()));
                         let tongue = Tongue { at: Vec3::new(a.cos() * r * SPREAD, -0.9, a.sin() * r * SPREAD), size, phase: k.r.f() * TAU };
-                        let at = tongue.sway(v.time, power);
+                        let at = tongue.sway(v.time);
                         c.spawn((tongue, Mesh3d(k.tongue.clone()), MeshMaterial3d(k.looks[Stuff::Flame as usize].clone()), at, NotShadowCaster));
                     }
                 });

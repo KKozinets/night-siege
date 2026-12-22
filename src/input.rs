@@ -1,6 +1,5 @@
-//! Мышь и клавиатура: копит нажатия между шагами партии и отдаёт готовый `sim::Input`.
-//! Кадров бывает больше, чем шагов, и наоборот, поэтому разовое нажатие хранится до ближайшего шага
-//! и достаётся ровно одному шагу.
+//! Мышь и клавиатура: собирает нажатия и каждый кадр отдаёт готовый `sim::Input`.
+//! Разовое нажатие отдаётся ровно один раз, дальше до шага партии его хранит `net::Client`.
 use crate::session::{Me, QUICK, Session};
 use bevy::{input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll}, prelude::*};
 use sim::{Input, Item};
@@ -9,6 +8,9 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Поворот на точку движения мыши.
 const TURN: f32 = 0.0022;
+
+/// За один шаг партия принимает одну вещь. Два шага между ними хватает, чтобы вторая не затёрла первую.
+const GAP: f32 = 0.07;
 
 /// Быстрые клавиши по порядку `Me::quick`.
 pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];
@@ -62,6 +64,8 @@ pub struct Controls {
     // Их ставит в очередь и экран сумки, поэтому `release` их не трогает.
     items: VecDeque<Item>,
     drops: VecDeque<(Item, u32)>,
+    /// Сколько ещё ждать следующей вещи из очереди.
+    gap: f32,
 }
 
 impl Controls {
@@ -114,9 +118,14 @@ impl Controls {
         self.drops.push_back((i, n));
     }
 
-    /// Ввод для одного шага партии. Разовые нажатия после этого погашены.
-    pub fn take(&mut self) -> Input {
+    /// Ввод за кадр длиной `dt` секунд. Разовые нажатия после этого погашены.
+    pub fn take(&mut self, dt: f32) -> Input {
         use std::mem::take;
+        self.gap -= dt;
+        let next = self.gap <= 0.0;
+        if next && (!self.items.is_empty() || !self.drops.is_empty()) {
+            self.gap = GAP;
+        }
         Input {
             go: self.go,
             yaw: self.yaw,
@@ -134,15 +143,15 @@ impl Controls {
             reload: take(&mut self.reload),
             trigger: take(&mut self.trigger),
             light: self.light,
-            item: self.items.pop_front(),
-            drop: self.drops.pop_front(),
+            item: if next { self.items.pop_front() } else { None },
+            drop: if next { self.drops.pop_front() } else { None },
         }
     }
 
     /// Отпустить клавиши: открыт экран или окно потеряло фокус. Взгляд, фонарик и поза остаются.
     pub fn release(&mut self) {
         let (items, drops) = (std::mem::take(&mut self.items), std::mem::take(&mut self.drops));
-        *self = Controls { yaw: self.yaw, pitch: self.pitch, light: self.light, crouch: self.crouch, crawl: self.crawl, items, drops, ..default() };
+        *self = Controls { yaw: self.yaw, pitch: self.pitch, light: self.light, crouch: self.crouch, crawl: self.crawl, items, drops, gap: self.gap, ..default() };
     }
 }
 
@@ -204,9 +213,9 @@ mod tests {
         d.mouse.release(MouseButton::Left);
         d.frame();
         d.frame();
-        let i = d.c.take();
+        let i = d.c.take(1.0);
         assert!(i.press && i.attack && i.sleep && !i.hold);
-        let i = d.c.take();
+        let i = d.c.take(1.0);
         assert!(!i.press && !i.attack && !i.sleep);
     }
 
@@ -219,7 +228,7 @@ mod tests {
         d.keys.press(KeyCode::KeyC);
         d.mouse.press(MouseButton::Right);
         d.frame();
-        let (a, b) = (d.c.take(), d.c.take());
+        let (a, b) = (d.c.take(1.0), d.c.take(1.0));
         assert!(a.press && a.hold && a.board && a.throw && a.crawl);
         assert!(!b.press && b.hold && !b.board && !b.throw && b.crawl);
     }
@@ -232,9 +241,20 @@ mod tests {
             d.keys.press(k);
             d.frame();
         }
-        assert_eq!(d.c.take().item, Some(Item::Can));
-        assert_eq!(d.c.take().item, Some(Item::Water));
-        assert_eq!(d.c.take().item, None);
+        assert_eq!(d.c.take(1.0).item, Some(Item::Can));
+        assert_eq!(d.c.take(1.0).item, Some(Item::Water));
+        assert_eq!(d.c.take(1.0).item, None);
+    }
+
+    /// Очередь не идёт быстрее шагов партии, иначе вторая вещь затёрла бы первую.
+    #[test]
+    fn queue_waits_for_steps() {
+        let mut c = Controls::default();
+        c.apply(Item::Can);
+        c.apply(Item::Water);
+        let got: Vec<_> = (0..30).filter_map(|k| c.take(1.0 / 144.0).item.map(|i| (k, i))).collect();
+        assert_eq!((got.len(), got[0], got[1].1), (2, (0, Item::Can), Item::Water));
+        assert!(got[1].0 as f32 / 144.0 > 2.0 / 30.0);
     }
 
     /// Лук и автомат видят удержание и отпускание, пистолет стреляет раз на щелчок.
@@ -245,11 +265,11 @@ mod tests {
             d.me.repeat = repeat;
             d.mouse.press(MouseButton::Left);
             d.frame();
-            assert!(d.c.take().attack);
-            assert_eq!(d.c.take().attack, repeat);
+            assert!(d.c.take(1.0).attack);
+            assert_eq!(d.c.take(1.0).attack, repeat);
             d.mouse.release(MouseButton::Left);
             d.frame();
-            assert!(!d.c.take().attack);
+            assert!(!d.c.take(1.0).attack);
         }
     }
 
@@ -260,7 +280,7 @@ mod tests {
         d.me.toss = Some(Item::Stone);
         d.mouse.press(MouseButton::Right);
         d.frame();
-        let i = d.c.take();
+        let i = d.c.take(1.0);
         assert_eq!((i.throw, i.item), (true, Some(Item::Stone)));
     }
 
@@ -271,11 +291,11 @@ mod tests {
         let mut me = Me { quick: [q(Item::Knife), None, q(Item::Rifle), q(Item::Can), None, None, None], ..default() };
         let mut c = Controls::default();
         c.roll(true, &Me::default());
-        assert_eq!(c.take().item, None);
+        assert_eq!(c.take(1.0).item, None);
         for (held, up, want) in [(None, false, Item::Knife), (Some(Item::Knife), false, Item::Rifle), (Some(Item::Rifle), false, Item::Knife), (Some(Item::Knife), true, Item::Rifle)] {
             me.weapon = held;
             c.roll(up, &me);
-            assert_eq!(c.take().item, Some(want));
+            assert_eq!(c.take(1.0).item, Some(want));
         }
     }
 
@@ -286,9 +306,9 @@ mod tests {
         c.apply(Item::Bandage);
         c.put_down(Item::Boards, 2);
         c.release();
-        let i = c.take();
+        let i = c.take(1.0);
         assert_eq!((i.item, i.drop), (Some(Item::Bandage), Some((Item::Boards, 2))));
-        assert_eq!(c.take().drop, None);
+        assert_eq!(c.take(1.0).drop, None);
     }
 
     #[test]
@@ -300,12 +320,12 @@ mod tests {
         d.frame();
         d.frame();
         d.c.feed(&d.keys, &d.mouse, Vec2::new(100.0, -1e6), &d.me);
-        let i = d.c.take();
+        let i = d.c.take(1.0);
         assert_eq!(i.go, [1.0, 1.0]);
         assert!(i.light && i.pitch < FRAC_PI_2 && i.pitch > 1.5 && i.yaw > 6.0);
         // Пауза отпускает клавиши, но не гасит фонарик.
         d.c.release();
-        let i = d.c.take();
+        let i = d.c.take(1.0);
         assert!(i.go == [0.0, 0.0] && i.light);
     }
 }

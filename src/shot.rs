@@ -6,7 +6,7 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--row` (показать быстрые клавиши). `--menu home|new|help` (страница главного меню, такие снимки идут первыми).
+//! `--row` (показать быстрые клавиши). `--menu home|new|help|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--size 1920x1080` — размер окна.
 use crate::{
     Phase, Quit,
@@ -124,7 +124,9 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     "home" => Page::Home,
                     "new" => Page::New,
                     "help" => Page::Help,
-                    v => return Err(format!("--menu: home, new или help, а не {v}")),
+                    "net" => Page::Net,
+                    "lobby" => Page::Lobby,
+                    v => return Err(format!("--menu: home, new, help, net или lobby, а не {v}")),
                 });
             }
             "--sleep" => s.stage.sleep = true,
@@ -196,7 +198,7 @@ fn run(
         }
         // Фонарик и сообщения появляются после шага партии.
         for _ in 0..shot.steps.max(1) {
-            let mut i = c.take();
+            let mut i = c.take(1.0);
             i.yaw = me.yaw;
             i.pitch = me.pitch;
             (i.crouch, i.crawl, i.attack) = (shot.crouch, shot.crawl, shot.attack);

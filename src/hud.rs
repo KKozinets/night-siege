@@ -234,7 +234,9 @@ fn lines(v: &View) -> Vec<(&str, f32)> {
 fn fallen(s: &Session) -> String {
     let v = s.now();
     let own = &v.people[s.me()];
-    if v.summary.is_some() {
+    if s.phase() == net::Phase::Returning {
+        "Связь пропала, возвращаемся в партию".into()
+    } else if v.summary.is_some() {
         String::new()
     } else if v.me.down {
         "Вы погибли, остальные ещё держатся".into()
@@ -243,7 +245,7 @@ fn fallen(s: &Session) -> String {
     } else {
         // Кому времени осталось меньше, к тому и бежать.
         let mates = v.people.iter().enumerate().filter_map(|(k, p)| Some((p.fallen?, k, p.p)));
-        mates.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(String::new(), |(t, k, p)| format!("Игрок {} упал, осталось {:.0} с: {}", k + 1, t.ceil(), s.place(world::cell(p))))
+        mates.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(String::new(), |(t, k, p)| format!("{} без сил, осталось {:.0} с: {}", v.name(k), t.ceil(), s.place(world::cell(p))))
     }
 }
 

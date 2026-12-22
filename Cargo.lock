@@ -3828,6 +3828,9 @@ name = "night-siege"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "citygen",
+ "net",
+ "save",
  "sim",
  "world",
 ]

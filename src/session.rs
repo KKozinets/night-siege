@@ -1,12 +1,13 @@
-//! Партия глазами клиента. Единственный модуль, который знает о `sim::Game`: вызывает шаг и меняет игру.
-//! Остальные модули берут отсюда снимки `View`, изменённые блоки и события звука. Чтобы играть по сети,
-//! достаточно заполнять те же снимки тем, что прислал сервер: `me`, `signs`, `quick` и `rows` считают всё
-//! по одному `sim::Player` и правилам.
+//! Партия глазами клиента. Единственный модуль, который знает, откуда она берётся: игру всегда ведёт сервер
+//! (`net::Client`), в одиночной партии он работает в этой же программе. Остальные модули берут отсюда снимок
+//! `View`, изменённые блоки и события звука.
 use crate::{
     about::{Deed, about, deed},
     icons::Glyph,
 };
 use bevy::prelude::Resource;
+use citygen::City;
+use net::Client;
 use sim::{ALL_ITEMS, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing, Wound};
 use world::{Cell, FLOOR, Fx, G, V3, World};
 
@@ -38,7 +39,8 @@ pub struct Walker {
     pub id: u32,
     pub p: V3,
     pub yaw: f32,
-    pub hp: f32,
+    /// Только что ранено.
+    pub hit: bool,
     /// Фаза шага.
     pub walk: f32,
     pub speed: f32,
@@ -123,25 +125,32 @@ pub struct Me {
 /// Снимок партии после шага.
 #[derive(Clone, Debug, Default)]
 pub struct View {
+    /// Номер своего игрока в `people`.
+    pub k: usize,
     pub time: f32,
     /// Часы 0..24.
     pub clock: f32,
     /// Какой идёт день, с первого.
     pub day: u32,
     pub people: Vec<Person>,
+    /// Имена людей по номерам. Пусто, если играют не по сети.
+    pub names: Vec<String>,
     pub bodies: Vec<Walker>,
     /// Бутылки, камни, гранаты, стрелы в полёте.
     pub flying: Vec<Flyer>,
     /// Вещи на земле и поставленные ловушки.
     pub drops: Vec<(Item, V3)>,
     pub traps: Vec<(Item, V3)>,
-    /// Горящие места и сколько секунд ещё гореть.
-    pub fires: Vec<(V3, f32)>,
+    /// Горящие места.
+    pub fires: Vec<V3>,
     pub me: Me,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
 }
 impl View {
+    pub fn name(&self, k: usize) -> String {
+        self.names.get(k).filter(|n| !n.is_empty()).cloned().unwrap_or(format!("Игрок {}", k + 1))
+    }
     pub fn body(&self, id: u32) -> Option<&Walker> {
         // Обычно список идёт по порядку, и искать не нужно.
         self.bodies.get(id as usize).filter(|b| b.id == id).or_else(|| self.bodies.iter().find(|b| b.id == id))
@@ -205,76 +214,127 @@ pub struct Stage {
     pub end: bool,
 }
 
+/// Откуда берётся партия.
+enum Source {
+    /// Сервер: в этой же программе или на другом компьютере.
+    Net(Box<Client>),
+    /// Партия в руках у проверочных снимков: им нужно расставлять всё самим.
+    Here(Box<Game>),
+}
+
 #[derive(Resource)]
 pub struct Session {
-    game: Game,
-    me: usize,
-    was: View,
+    from: Source,
     now: View,
 }
 
 impl Session {
-    /// Новая партия на одного. Город строится несколько секунд, поэтому зовут из фонового потока.
+    /// Партия, которая уже идёт на сервере. Город к этому времени построен.
+    pub fn net(c: Client) -> Self {
+        let now = net_view(&c);
+        Session { from: Source::Net(Box::new(c)), now }
+    }
+    /// Партия для снимков. Город строится несколько секунд, поэтому зовут из фонового потока.
     /// Ошибка — текст для экрана.
-    pub fn start(setup: Setup) -> Result<Self, String> {
+    pub fn here(setup: Setup) -> Result<Self, String> {
         let game = Game::start(setup, Rules::standard())?;
-        let now = view(&game, 0);
-        Ok(Session { game, me: 0, was: now.clone(), now })
+        let now = view(&game);
+        Ok(Session { from: Source::Here(Box::new(game)), now })
     }
 
-    /// Шаг партии с вводом своего игрока.
+    /// Кадр: отдать ввод, забрать новое состояние.
     pub fn step(&mut self, dt: f32, i: Input) {
-        let mut inputs: Vec<Input> = self.game.players.iter().map(Input::idle).collect();
-        inputs[self.me] = i;
-        self.game.step(dt, &inputs);
-        // События для разума улья забирает hive; без него список не должен расти.
-        self.game.events.clear();
-        self.was = std::mem::replace(&mut self.now, view(&self.game, self.me));
+        match &mut self.from {
+            Source::Net(c) => {
+                c.poll(dt, &i);
+                // Пока связи нет, картинка стоит.
+                if c.phase() == net::Phase::Playing {
+                    self.now = net_view(c);
+                }
+            }
+            Source::Here(g) => {
+                g.step(dt, &[i]);
+                // События для разума улья забирает hive; без него список не должен расти.
+                g.events.clear();
+                self.now = view(g);
+            }
+        }
+    }
+    /// Что со связью. У партии для снимков её нет.
+    pub fn phase(&self) -> net::Phase {
+        if let Source::Net(c) = &self.from { c.phase() } else { net::Phase::Playing }
+    }
+    /// Остановить партию. Получится, только пока в ней один человек.
+    pub fn pause(&mut self, on: bool) {
+        if let Source::Net(c) = &mut self.from {
+            c.pause(on);
+        }
+    }
+    /// Забрать связь: все вернулись в лобби или партия потеряна.
+    pub fn into_client(self) -> Option<Client> {
+        if let Source::Net(c) = self.from { Some(*c) } else { None }
+    }
+    /// Собрать всех снова после итога может только создатель партии.
+    pub fn can_gather(&self) -> bool {
+        matches!(&self.from, Source::Net(c) if self.now.people.len() > 1 && c.host_index() == c.my_index())
+    }
+    pub fn gather(&mut self) {
+        if let Source::Net(c) = &mut self.from {
+            c.again();
+        }
+    }
+    fn parts(&self) -> (&Player, &Rules, &City) {
+        match &self.from {
+            Source::Net(c) => (&c.view().me, c.rules(), c.city().expect("партия идёт, город построен")),
+            Source::Here(g) => (&g.players[0], &g.rules, &g.c),
+        }
     }
 
     /// Номер своего игрока в `View::people`.
     pub fn me(&self) -> usize {
-        self.me
+        self.now.k
     }
-    /// Состояние после последнего шага.
     pub fn now(&self) -> &View {
         &self.now
     }
-    /// Состояние шагом раньше: кадры между шагами рисуют плавный переход.
-    pub fn was(&self) -> &View {
-        &self.was
-    }
     pub fn world(&self) -> &World {
-        &self.game.c.w
+        &self.parts().2.w
     }
     /// Забрать изменённые блоки.
     pub fn take_dirty(&mut self) -> Vec<Cell> {
-        std::mem::take(&mut self.game.c.w.dirty)
+        match &mut self.from {
+            Source::Net(c) => c.take_dirty(),
+            Source::Here(g) => std::mem::take(&mut g.c.w.dirty),
+        }
     }
     /// Забрать звуки и вспышки.
     pub fn take_fx(&mut self) -> Vec<(Fx, V3)> {
-        std::mem::take(&mut self.game.fx)
+        match &mut self.from {
+            Source::Net(c) => c.take_fx(),
+            Source::Here(g) => std::mem::take(&mut g.fx),
+        }
     }
     /// Имя предмета, как его видит игрок.
     pub fn item_name(&self, i: Item) -> &str {
-        &self.game.rules.item(i).name
+        &self.parts().1.item(i).name
     }
     /// Раны своего человека: для рисунка тела.
     pub fn wounds(&self) -> &[Wound] {
-        &self.game.players[self.me].health.wounds
+        &self.parts().0.health.wounds
     }
     /// Ячейки сумки: оружие, еда, лекарства, ловушки, снаряжение.
     pub fn rows(&self) -> Vec<Row> {
-        rows(&self.game.players[self.me], &self.game.rules, self.game.time, |i| self.game.helps(self.me, i))
+        let (p, r, _) = self.parts();
+        rows(p, r, self.now.time, |i| p.helps(i, r))
     }
     pub fn cargo(&self) -> Cargo {
-        let (p, r) = (&self.game.players[self.me], &self.game.rules);
+        let (p, r, _) = self.parts();
         Cargo { litres: p.litres(r), room: p.room(r), kg: p.kg(r), easy: r.needs.load.easy }
     }
     /// Место из записки словами: дом, этаж, сколько идти и куда.
     pub fn place(&self, c: Cell) -> String {
-        let city = &self.game.c;
-        let me = self.now.people[self.me].p;
+        let city = self.parts().2;
+        let me = self.now.people[self.me()].p;
         let (dx, dz) = (c[0] as f32 - me[0], c[2] as f32 - me[2]);
         let side = ["восток", "юго-восток", "юг", "юго-запад", "запад", "северо-запад", "север", "северо-восток"];
         let k = (dz.atan2(dx) / std::f32::consts::FRAC_PI_4).round().rem_euclid(8.0) as usize % 8;
@@ -287,16 +347,16 @@ impl Session {
     }
     /// Останавливается ли партия на паузе. По сети остальные продолжают играть.
     pub fn pausable(&self) -> bool {
-        self.game.players.len() == 1
+        self.now.people.len() == 1
     }
 
     /// Расставить партию для проверочного снимка.
     pub fn stage(&mut self, s: &Stage) {
-        let g = &mut self.game;
+        let Source::Here(g) = &mut self.from else { return };
         if let Some(h) = s.hour {
             g.clock = h;
         }
-        let p = &mut g.players[self.me];
+        let p = &mut g.players[0];
         if let Some([x, y, z, yaw, pitch]) = s.at {
             (p.p, p.yaw, p.pitch) = ([x, y, z], yaw, pitch);
         }
@@ -331,7 +391,7 @@ impl Session {
             p.put(Item::Can, 2, None);
             p.put(Item::Antibiotic, 1, None);
         }
-        let p = &g.players[self.me];
+        let p = &g.players[0];
         let (fx, fz) = (-p.yaw.sin(), -p.yaw.cos());
         let at = p.p;
         let put = |f: f32, r: f32| [at[0] + fx * f - fz * r, at[1], at[2] + fz * f + fx * r];
@@ -353,14 +413,14 @@ impl Session {
         if s.traps {
             use Item::*;
             for (k, i) in [Tripwire, Snare, Charge, Alarm, Boombox, GasTank, Siren].into_iter().enumerate() {
-                g.traps.push(sim::Trap { item: i, p: put(2.4 + (k % 2) as f32 * 0.9, k as f32 * 0.75 - 2.2), by: self.me, t: 0.0 });
+                g.traps.push(sim::Trap { item: i, p: put(2.4 + (k % 2) as f32 * 0.9, k as f32 * 0.75 - 2.2), by: 0, t: 0.0 });
             }
-            g.fires.push(sim::Fire { p: put(6.0, 0.5), t: 9.0, by: self.me });
+            g.fires.push(sim::Fire { p: put(6.0, 0.5), t: 9.0, by: 0 });
             let p = put(2.2, -0.6);
-            g.shafts.push(sim::Shaft { p: [p[0], p[1] + 1.6, p[2]], v: [fx * 1.5 - fz * 1.5, 0.2, fz * 1.5 + fx * 1.5], item: Arrow, damage: 0.0, stealth: 0.0, by: self.me });
+            g.shafts.push(sim::Shaft { p: [p[0], p[1] + 1.6, p[2]], v: [fx * 1.5 - fz * 1.5, 0.2, fz * 1.5 + fx * 1.5], item: Arrow, damage: 0.0, stealth: 0.0, by: 0 });
         }
         if let Some(i) = s.hold {
-            let p = &mut g.players[self.me];
+            let p = &mut g.players[0];
             if p.has(i) == 0 {
                 let w = g.rules.weapon(i).cloned();
                 let ammo = w.as_ref().and_then(|w| w.ammo.first().copied());
@@ -383,14 +443,13 @@ impl Session {
             }
         }
         if s.sleep {
-            g.players[self.me].asleep = Some(sim::Sleep { t: 0.0, faint: true, rest: 1.0 });
-            g.players[self.me].tired = 99.0;
+            g.players[0].asleep = Some(sim::Sleep { t: 0.0, faint: true, rest: 1.0 });
+            g.players[0].tired = 99.0;
         }
         if s.end {
-            g.harm(self.me, 1000.0, sim::Cause::Thirst);
+            g.harm(0, 1000.0, sim::Cause::Thirst);
         }
-        self.now = view(&self.game, self.me);
-        self.was = self.now.clone();
+        self.now = view(g);
     }
 }
 
@@ -559,70 +618,110 @@ pub fn capital(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-fn view(g: &Game, me: usize) -> View {
-    let (p, r) = (&g.players[me], &g.rules);
+fn person(p: &Player) -> Person {
+    Person {
+        p: p.p,
+        yaw: p.yaw,
+        pitch: p.pitch,
+        crouch: p.crouch,
+        prone: p.prone || p.asleep.is_some(),
+        moving: p.moving,
+        running: p.running,
+        light: p.light,
+        down: p.down,
+        fallen: p.fallen,
+        weapon: p.weapon,
+        swing: p.swing,
+    }
+}
+
+/// Свой человек для интерфейса.
+fn me(p: &Player, r: &Rules, time: f32, visible: f32, hint: Option<String>) -> Me {
+    let cold = r.needs.cold.shiver + 0.1;
+    Me {
+        hp: p.hp,
+        food: p.food,
+        water: p.water,
+        stamina: p.stamina,
+        hurt: p.hurt,
+        visible,
+        signs: signs(p, r),
+        asleep: p.asleep.is_some(),
+        weapon: p.weapon,
+        cold: ((cold - p.heat) / (cold - r.needs.cold.freeze)).clamp(0.0, 1.0),
+        sleepy: ((p.tired - r.needs.sleep.sleepy) / (100.0 - r.needs.sleep.sleepy)).clamp(0.0, 1.0),
+        bleeding: p.health.bleeding(),
+        ammo: ammo(p, r),
+        jammed: p.armed().is_some_and(|t| t.jammed),
+        bag: p.bag.to_vec(),
+        boards: p.has(Item::Boards) > 0,
+        spread: spread(p, r),
+        draw: p.draw,
+        repeat: p.weapon.and_then(|w| r.weapon(w)).is_none_or(|w| w.melee() || w.draw > 0.0 || w.gun() && w.cooldown < 0.15),
+        toss: toss(p, r).filter(|t| *t != p.toss),
+        quick: quick(p, r, time, |i| p.helps(i, r)),
+        act: p.act.map(|a| (a.job.label(r).to_string(), (a.done / a.need).clamp(0.0, 1.0))),
+        hint: hint.filter(|_| p.up() && p.asleep.is_none()),
+        log: p.log.iter().cloned().collect(),
+        journal: p.journal.clone(),
+        down: p.down,
+    }
+}
+
+fn view(g: &Game) -> View {
+    let p = &g.players[0];
     View {
+        k: 0,
         time: g.time,
         clock: g.clock,
         day: g.day,
-        people: g
-            .players
-            .iter()
-            .map(|p| Person {
-                p: p.p,
-                yaw: p.yaw,
-                pitch: p.pitch,
-                crouch: p.crouch,
-                prone: p.prone || p.asleep.is_some(),
-                moving: p.moving,
-                running: p.running,
-                light: p.light,
-                down: p.down,
-                fallen: p.fallen,
-                weapon: p.weapon,
-                swing: p.swing,
-            })
-            .collect(),
+        people: g.players.iter().map(person).collect(),
+        names: vec![],
         bodies: g
             .horde
             .bodies
             .iter()
             .enumerate()
-            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hp: b.hp, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, dead: !b.alive() })
+            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, dead: !b.alive() })
             .collect(),
         flying: g.bottles.iter().map(|b| Flyer { item: b.item, p: b.p, v: b.v }).chain(g.shafts.iter().map(|s| Flyer { item: s.item, p: s.p, v: s.v })).collect(),
         traps: g.traps.iter().map(|t| (t.item, t.p)).collect(),
-        fires: g.fires.iter().map(|f| (f.p, f.t)).collect(),
+        fires: g.fires.iter().map(|f| f.p).collect(),
         drops: g.drops.iter().map(|d| (d.item, d.p)).collect(),
-        me: Me {
-            hp: p.hp,
-            food: p.food,
-            water: p.water,
-            stamina: p.stamina,
-            hurt: p.hurt,
-            visible: g.visible(me),
-            signs: signs(p, r),
-            asleep: p.asleep.is_some(),
-            weapon: p.weapon,
-            cold: ((r.needs.cold.shiver + 0.1 - p.heat) / (r.needs.cold.shiver + 0.1 - r.needs.cold.freeze)).clamp(0.0, 1.0),
-            sleepy: ((p.tired - r.needs.sleep.sleepy) / (100.0 - r.needs.sleep.sleepy)).clamp(0.0, 1.0),
-            bleeding: p.health.bleeding(),
-            ammo: ammo(p, r),
-            jammed: p.armed().is_some_and(|t| t.jammed),
-            bag: p.bag.to_vec(),
-            boards: p.has(Item::Boards) > 0,
-            spread: spread(p, r),
-            draw: p.draw,
-            repeat: p.weapon.and_then(|w| r.weapon(w)).is_none_or(|w| w.melee() || w.draw > 0.0 || w.gun() && w.cooldown < 0.15),
-            toss: toss(p, r).filter(|t| *t != p.toss),
-            quick: quick(p, r, g.time, |i| g.helps(me, i)),
-            act: p.act.map(|a| (a.job.label(r).to_string(), (a.done / a.need).clamp(0.0, 1.0))),
-            hint: if p.down || p.asleep.is_some() { None } else { g.hint(me) },
-            log: p.log.iter().cloned().collect(),
-            journal: p.journal.clone(),
-            down: p.down,
-        },
+        me: me(p, &g.rules, g.time, g.visible(0), g.hint(0)),
         summary: g.summary(),
+    }
+}
+
+/// То же самое из того, что прислал сервер. Места уже сглажены между тиками.
+fn net_view(c: &Client) -> View {
+    let v = c.view();
+    let mut people = vec![(v.k, person(&v.me), String::new())];
+    people.extend(v.others.iter().map(|m| (m.k, person(&m.player), m.name.clone())));
+    people.sort_by_key(|p| p.0);
+    let mut own = me(&v.me, c.rules(), v.time, v.visible, v.hint.clone());
+    // Партия зовёт людей номерами, а на экране у них имена.
+    for (k, _, name) in people.iter().filter(|p| p.0 != v.k) {
+        own.log.iter_mut().for_each(|l| l.1 = l.1.replace(&format!("Игрок {} ", k + 1), &format!("{name} ")));
+    }
+    View {
+        k: v.k,
+        time: v.time,
+        clock: v.clock,
+        day: v.day,
+        names: people.iter().map(|p| p.2.clone()).collect(),
+        people: people.into_iter().map(|p| p.1).collect(),
+        bodies: v
+            .bodies
+            .iter()
+            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, dead: !b.alive })
+            .collect(),
+        flying: v.bottles.iter().chain(&v.shafts).map(|f| Flyer { item: f.item, p: f.p, v: f.v }).collect(),
+        traps: v.traps.iter().map(|t| (t.item, t.p)).collect(),
+        fires: v.fires.iter().map(|f| f.p).collect(),
+        drops: v.drops.iter().map(|d| (d.item, d.p)).collect(),
+        me: own,
+        summary: v.summary.clone(),
     }
 }
 

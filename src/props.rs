@@ -157,10 +157,9 @@ fn lay(mut commands: Commands, s: Res<Session>, g: Res<Goods>, mut shown: Local<
     *shown = near;
 }
 
-/// Стрелы, бутылки, камни, гранаты. Прошлое место берём по скорости: номеров у них нет, а живут они секунду.
-fn fly(mut commands: Commands, s: Res<Session>, g: Res<Goods>, fixed: Res<Time<Fixed>>, mut all: Query<(Entity, &mut Transform, &mut Mesh3d), With<Airborne>>) {
+/// Стрелы, бутылки, камни, гранаты.
+fn fly(mut commands: Commands, s: Res<Session>, g: Res<Goods>, mut all: Query<(Entity, &mut Transform, &mut Mesh3d), With<Airborne>>) {
     let v = s.now();
-    let back = (1.0 - fixed.overstep_fraction()) * fixed.timestep().as_secs_f32();
     let place = |f: &crate::session::Flyer| {
         let (p, u) = (Vec3::from(f.p), Vec3::from(f.v));
         let arrow = matches!(f.item, Item::Arrow | Item::Bolt);
@@ -170,7 +169,7 @@ fn fly(mut commands: Commands, s: Res<Session>, g: Res<Goods>, fixed: Res<Time<F
             None => Quat::IDENTITY,
         };
         let mesh = if arrow { &g.arrow } else { &g.all[f.item as usize] };
-        (Transform::from_translation(p - u * back).with_rotation(turn), mesh)
+        (Transform::from_translation(p).with_rotation(turn), mesh)
     };
     let mut old = all.iter_mut();
     for f in &v.flying {

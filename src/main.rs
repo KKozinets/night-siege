@@ -12,6 +12,7 @@ mod effects;
 mod hud;
 mod icons;
 mod input;
+mod lobby;
 mod look;
 mod menu;
 mod mesher;
@@ -33,6 +34,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PresentMode},
 };
 use input::{Captured, Controls};
+use lobby::Lobby;
 use look::{BlockMaterial, Looks};
 use session::Session;
 use ui::Screen;
@@ -40,12 +42,9 @@ use ui::Screen;
 pub use bevy::app::AppExit as Quit;
 pub use menu::Menu;
 
-/// Шагов партии в секунду.
-const TICK: f64 = 30.0;
-
 #[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Phase {
-    /// Настройки новой партии.
+    /// Настройки новой партии, поиск лобби, сбор игроков.
     #[default]
     Menu,
     /// Строится город.
@@ -53,51 +52,63 @@ pub enum Phase {
     Play,
 }
 
-/// Фоновая подготовка: город и, один раз за запуск, текстуры.
+/// Фоновая подготовка: партия для снимков и, один раз за запуск, текстуры. Город игры строит `net::Client`.
 #[derive(Resource, Default)]
 struct Loading {
+    /// Игра запущена ради снимков.
+    auto: bool,
     city: Option<Task<Result<Session, String>>>,
     paint: Option<Task<(Image, Image)>>,
 }
 
-fn load(mut l: ResMut<Loading>, menu: Res<Menu>, looks: Option<Res<Looks>>) {
+fn load(mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>) {
     let (pool, setup) = (AsyncComputeTaskPool::get(), menu.setup);
     info!("город {}", setup.seed);
-    l.city = Some(pool.spawn(async move { Session::start(setup) }));
+    if l.auto {
+        l.city = Some(pool.spawn(async move { Session::here(setup) }));
+    } else if lobby.client.is_none()
+        && let Err(e) = lobby.solo(setup)
+    {
+        (menu.error, menu.page) = (Some(e), menu::Page::New);
+        next.set(Phase::Menu);
+    }
     if looks.is_none() {
         l.paint = Some(pool.spawn(async { textures::paint_all() }));
     }
 }
 
-fn loaded(mut commands: Commands, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut c: ResMut<Controls>, mut menu: ResMut<Menu>, mut next: ResMut<NextState<Phase>>) {
+fn loaded(mut commands: Commands, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut c: ResMut<Controls>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>) {
     if let Some((a, b)) = l.paint.as_mut().and_then(check_ready) {
         l.paint = None;
         commands.insert_resource(Looks::new(a, b, &mut images, &mut mats));
     }
-    if l.paint.is_none()
-        && let Some(s) = l.city.as_mut().and_then(check_ready) {
+    // Пока красок нет, показывать партию нечем.
+    if l.paint.is_some() {
+        return;
+    }
+    let s = match l.city.as_mut().map(check_ready) {
+        None => lobby::arrived(&mut lobby),
+        Some(None) => None,
+        Some(Some(s)) => {
             l.city = None;
-            menu.error = s.as_ref().err().cloned();
-            let Ok(s) = s else {
-                menu.page = menu::Page::New;
+            s.inspect_err(|e| {
+                (menu.error, menu.page) = (Some(e.clone()), menu::Page::New);
                 next.set(Phase::Menu);
-                return;
-            };
-            let me = s.now().people[s.me()];
-            *c = Controls::default();
-            (c.yaw, c.pitch) = (me.yaw, me.pitch);
-            commands.insert_resource(s);
-            next.set(Phase::Play);
+            })
+            .ok()
         }
-}
-
-/// Шаг партии с тем, что нажато с прошлого шага.
-pub fn step(mut s: ResMut<Session>, mut c: ResMut<Controls>) {
-    s.step((1.0 / TICK) as f32, c.take());
+    };
+    if let Some(s) = s {
+        let me = s.now().people[s.me()];
+        *c = Controls::default();
+        (c.yaw, c.pitch) = (me.yaw, me.pitch);
+        commands.insert_resource(s);
+        next.set(Phase::Play);
+    }
 }
 
 /// Курсор принадлежит игре, пока поверх неё ничего не открыто.
-fn capture(screen: Res<Screen>, s: Option<Res<Session>>, phase: Res<State<Phase>>, mut on: ResMut<Captured>, mut cursor: Single<(&mut CursorOptions, &Window)>, mut time: ResMut<Time<Virtual>>) {
+fn capture(screen: Res<Screen>, s: Option<ResMut<Session>>, phase: Res<State<Phase>>, mut on: ResMut<Captured>, mut cursor: Single<(&mut CursorOptions, &Window)>, mut time: ResMut<Time<Virtual>>) {
     let playing = *phase.get() == Phase::Play && s.as_ref().is_some_and(|s| s.now().summary.is_none());
     let want = playing && *screen == Screen::Game && cursor.1.focused;
     if on.0 != want {
@@ -106,9 +117,12 @@ fn capture(screen: Res<Screen>, s: Option<Res<Session>>, phase: Res<State<Phase>
         cursor.0.grab_mode = if want { CursorGrabMode::Locked } else { CursorGrabMode::None };
     }
     // Одиночная партия на паузе стоит. Пока строится город, время тоже не копится.
-    let still = playing && matches!(*screen, Screen::Pause | Screen::Help) && s.is_some_and(|s| s.pausable());
+    let still = playing && matches!(*screen, Screen::Pause | Screen::Help) && s.as_ref().is_some_and(|s| s.pausable());
     if still != time.is_paused() {
         if still { time.pause() } else { time.unpause() }
+        if let Some(mut s) = s {
+            s.pause(still);
+        }
     }
 }
 
@@ -127,17 +141,16 @@ fn main() -> AppExit {
     let window = Window { title: "Night Siege".into(), resolution: args.size.into(), present_mode: PresentMode::AutoVsync, ..default() };
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
-        .insert_resource(Time::<Fixed>::from_hz(TICK))
         .insert_resource(Menu::new(seed))
-        .init_resource::<Loading>()
+        .insert_resource(Loading { auto, ..default() })
         .init_resource::<Controls>()
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
-        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), ui::plugin, menu::plugin, hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
+        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), ui::plugin, (menu::plugin, lobby::plugin), hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     if !auto {
-        app.add_systems(PreUpdate, (capture, input::gather).chain().after(bevy::input::InputSystems)).add_systems(FixedUpdate, step.run_if(in_state(Phase::Play)));
+        app.add_systems(PreUpdate, (capture, input::gather, lobby::play.run_if(in_state(Phase::Play)), lobby::drive.run_if(not(in_state(Phase::Play)))).chain().after(bevy::input::InputSystems));
     }
     app.run()
 }

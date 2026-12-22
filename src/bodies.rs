@@ -2,8 +2,7 @@
 use crate::{
     Phase,
     blocks::full,
-    player::{before, between},
-    session::{Session, Walker, melee},
+    session::{Session, melee},
     shapes::{Block, model},
 };
 use bevy::{
@@ -12,7 +11,7 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI};
 use sim::{ALL_ITEMS, Item};
 use world::{NY, cell};
 
@@ -45,7 +44,8 @@ struct Figure {
     stride: f32,
     reach: f32,
     fall: f32,
-    hp: f32,
+    /// Ранение прошлого кадра: вспышка бывает один раз.
+    hit: bool,
     flash: f32,
     /// Кадров с появления: первые позы ставим сразу, иначе старые трупы падали бы заново.
     age: u32,
@@ -166,12 +166,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, who: Who) -> Figure {
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
     commands.entity(arms[1]).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_children(&[torso, legs[0], legs[1]]).id();
-    Figure { root, torso, head, arms, legs, skin: [torso, head, arms[0], arms[1], legs[0], legs[1]], look: 0, held, weapon: None, stride: 0.0, reach: 0.0, fall: 0.0, hp: f32::MAX, flash: 0.0, age: 0 }
-}
-
-/// Кратчайший поворот от a к b.
-fn turn(a: f32, b: f32, t: f32) -> f32 {
-    a + ((b - a + PI).rem_euclid(TAU) - PI) * t
+    Figure { root, torso, head, arms, legs, skin: [torso, head, arms[0], arms[1], legs[0], legs[1]], look: 0, held, weapon: None, stride: 0.0, reach: 0.0, fall: 0.0, hit: false, flash: 0.0, age: 0 }
 }
 
 /// Что фигура делает сейчас.
@@ -241,13 +236,12 @@ fn figures(
     s: Res<Session>,
     w: Res<Wardrobe>,
     time: Res<Time>,
-    fixed: Res<Time<Fixed>>,
     mut crowd: ResMut<Crowd>,
     mut joints: Query<&mut Transform>,
     mut lamps: Query<(&Lamp, &mut SpotLight)>,
 ) {
-    let (dt, t) = (time.delta_secs(), fixed.overstep_fraction());
-    let (now, was) = (s.now(), s.was());
+    let dt = time.delta_secs();
+    let now = s.now();
     let eye = Vec3::from(now.people[s.me()].p);
     let near = |p: [f32; 3]| Vec3::from(p).distance_squared(eye) < FAR * FAR;
     let c = &mut *crowd;
@@ -262,11 +256,10 @@ fn figures(
         keep
     });
 
-    let mut show = |who: Who, p: Pose, hp: f32, held: Option<Item>, commands: &mut Commands, joints: &mut Query<&mut Transform>| {
+    let mut show = |who: Who, p: Pose, hit: bool, held: Option<Item>, commands: &mut Commands, joints: &mut Query<&mut Transform>| {
         let f = c.all.entry(who).or_insert_with(|| spawn(commands, &w, who));
-        // Вспышка, когда здоровье упало.
-        f.flash = if hp < f.hp - 0.5 && f.hp < f32::MAX { 1.0 } else { (f.flash - dt * 5.0).max(0.0) };
-        f.hp = hp;
+        f.flash = if hit && !f.hit { 1.0 } else { (f.flash - dt * 5.0).max(0.0) };
+        f.hit = hit;
         let look = usize::from(roofed(&s, p.at)) + 2 * usize::from(f.flash > 0.25);
         if look != f.look {
             f.look = look;
@@ -291,12 +284,11 @@ fn figures(
     };
 
     for b in now.bodies.iter().filter(|b| near(b.p)) {
-        let o: Walker = was.body(b.id).copied().unwrap_or(*b);
         let p = Pose {
-            at: between(o.p, b.p, t),
-            yaw: turn(o.yaw, b.yaw, t),
+            at: b.p.into(),
+            yaw: b.yaw,
             pitch: 0.0,
-            walk: o.walk + (b.walk - o.walk) * t,
+            walk: b.walk,
             stride: (b.speed / 2.2).clamp(0.0, 1.0),
             reach: if b.hunting { 1.0 } else { 0.0 },
             // Замах длится полсекунды.
@@ -306,16 +298,15 @@ fn figures(
             seed: b.id as usize,
             flat: b.dead,
         };
-        show(Who::Body(b.id), p, b.hp, None, &mut commands, &mut joints);
+        show(Who::Body(b.id), p, b.hit, None, &mut commands, &mut joints);
     }
     for (k, b) in now.people.iter().enumerate().filter(|(k, _)| *k != s.me()) {
-        let o = before(was, k, b);
-        let at = between(o.p, b.p, t);
+        let at = Vec3::from(b.p);
         // Стрелковое держат перед собой.
         let far = b.weapon.is_some_and(|w| !melee(w));
         let p = Pose {
             at,
-            yaw: turn(o.yaw, b.yaw, t),
+            yaw: b.yaw,
             pitch: b.pitch,
             // Своей фазы шага у людей нет: считаем по пройденному месту.
             walk: (at.x + at.z) * 2.4,
@@ -328,7 +319,7 @@ fn figures(
             seed: k * 2 + 1,
             flat: b.down || b.prone,
         };
-        show(Who::Person(k), p, 0.0, b.weapon, &mut commands, &mut joints);
+        show(Who::Person(k), p, false, b.weapon, &mut commands, &mut joints);
     }
     for (l, mut spot) in &mut lamps {
         let on = now.people.get(l.0).is_some_and(|p| p.light && !p.down);
@@ -347,15 +338,4 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, setup)
         .add_systems(Update, figures.after(crate::player::camera).run_if(in_state(Phase::Play)))
         .add_systems(OnExit(Phase::Play), clear);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn turn_takes_short_way() {
-        assert!((turn(0.1, TAU - 0.1, 0.5)).abs() < 1e-5);
-        assert!((turn(3.0, -3.0, 0.5) - PI).abs() < 1e-5);
-    }
 }
