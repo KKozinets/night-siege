@@ -36,7 +36,8 @@ pub struct Brain {
 impl Brain {
     /// Три строки: кто, адрес, имя модели.
     pub fn parse(s: &str) -> Self {
-        let mut l = s.lines().map(|l| l.trim().to_string());
+        // Блокнот иногда ставит в начало файла невидимый знак.
+        let mut l = s.trim_start_matches('\u{feff}').lines().map(|l| l.trim().to_string());
         let head = match l.next().as_deref() {
             Some("local") => Head::Local,
             Some("claude") => Head::Claude,

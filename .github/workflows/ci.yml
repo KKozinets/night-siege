@@ -49,5 +49,15 @@ jobs:
           key: client
       - name: Сборка
         run: cargo build --release -p night-siege
+        env:
+          # Игра не требует установленного Visual C++ на чужом компьютере.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+      - name: Папка с игрой
+        shell: bash
+        run: mkdir -p "game/Night Siege" && cp target/release/night-siege.exe dist/* "game/Night Siege/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: night-siege
+          path: game
       - name: Clippy
         run: cargo clippy --release -p night-siege -- -D warnings

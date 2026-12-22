@@ -57,11 +57,18 @@ fn keep(name: &str, text: &str) {
     }
 }
 
+/// Кто думает за улей: файл рядом с игрой, иначе в профиле.
+fn choice() -> Brain {
+    let near = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("brain.txt")));
+    let text = near.into_iter().chain([file("brain.txt")]).find_map(|p| std::fs::read_to_string(p).ok());
+    text.map(|t| Brain::parse(&t)).unwrap_or_default()
+}
+
 impl Lobby {
     pub fn new() -> Self {
         let name = std::fs::read_to_string(file("name.txt")).ok().or_else(|| std::env::var("USERNAME").ok()).unwrap_or_default();
         let ticket = std::fs::read_to_string(file("ticket.txt")).ok().and_then(|t| t.parse().ok());
-        Lobby { client: None, solo: false, finder: None, asked: None, name: name.trim().chars().take(24).collect(), told: None, news: String::new(), ticket, brain: std::fs::read_to_string(file("brain.txt")).map(|t| Brain::parse(&t)).unwrap_or_default(), report: default() }
+        Lobby { client: None, solo: false, finder: None, asked: None, name: name.trim().chars().take(24).collect(), told: None, news: String::new(), ticket, brain: choice(), report: default() }
     }
     fn begin(&mut self, c: std::io::Result<Client>, solo: bool) -> Result<(), String> {
         // Прошлая связь закрывается раньше, чем начнётся новая.
