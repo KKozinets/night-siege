@@ -7,11 +7,13 @@ mod hands;
 mod health;
 mod item;
 mod loot;
+mod mode;
 mod needs;
 mod player;
 pub mod rules;
 
 pub use horde::{Body, Event, Group, Horde, Mode, Task};
+pub use mode::{DIFFICULTIES, Difficulty, Fate, Setup, Summary, span};
 pub use health::{Cause, Health, Hurt, Part, Wound};
 pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
 pub use needs::Sleep;
@@ -26,7 +28,7 @@ use world::*;
 
 /// Сколько людей может быть в одной партии.
 pub const MAX_PLAYERS: usize = 4;
-/// Секунд на игровой час.
+/// Секунд на игровой час при обычной длине суток. На неё рассчитаны числа в data/*.ron; в партии — `Setup::hour`.
 pub const HOUR: f32 = 50.0;
 
 /// Что игрок делает в этот кадр. По сети передаётся именно это.
@@ -67,13 +69,17 @@ pub struct Bottle {
     pub v: V3,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, Deserialize)]
 pub enum End {
+    /// Уехали из города (только в режиме «Побег»).
     Won,
+    /// Схвачены все.
     Taken,
 }
 
 pub struct Game {
+    pub setup: Setup,
+    /// Данные игры с поправкой на сложность партии.
     pub rules: Rules,
     pub c: City,
     pub nav: Nav,
@@ -93,8 +99,12 @@ pub struct Game {
     /// Для графики и звука: что случилось за кадр. Забирает клиент.
     pub fx: Vec<(Fx, V3)>,
     pub time: f32,
+    /// Прожитое время в секундах: счётчик на экране, итог и рекорд. Точное и через сутки игры, в отличие от `time`.
+    pub lived: f64,
     /// Часы: 0..24.
     pub clock: f32,
+    /// День по игровому календарю, счёт с первого.
+    pub day: u32,
     /// Сколько каждой детали из `rules.car` уже стоит в машине.
     pub parts: Vec<u32>,
     pub engine: f32,
@@ -107,13 +117,17 @@ pub struct Game {
 }
 
 impl Game {
-    /// Партия на одного человека со стандартными правилами.
+    /// Партия на одного человека с обычными настройками и стандартными правилами.
     pub fn new(seed: u64) -> Self {
-        Self::with_rules(seed, Rules::standard())
+        let rules = Rules::standard();
+        Self::start(Setup::new(seed, &rules), rules).expect("обычные настройки подходят")
     }
 
-    pub fn with_rules(seed: u64, rules: Rules) -> Self {
-        let c = City::new(seed);
+    /// Партия с этими настройками, в ней один человек; остальных добавляет `join`.
+    pub fn start(setup: Setup, mut rules: Rules) -> Result<Self, String> {
+        setup.check(&rules)?;
+        rules.tune(&setup);
+        let c = City::new(setup.seed);
         let nav = Nav::new(&c.w);
         let start = mid(c.start);
         let mut g = Game {
@@ -127,22 +141,25 @@ impl Game {
             events: vec![],
             fx: vec![],
             time: 0.0,
+            lived: 0.0,
             clock: 9.0,
+            day: 1,
             parts: vec![0; rules.car.len()],
             engine: 0.0,
             end: None,
             key_at: (0, 0),
             links: vec![],
-            rng: Rng::new(seed ^ 0xBEE),
+            rng: Rng::new(setup.seed ^ 0xBEE),
+            setup,
             rules,
             nav,
             c,
         };
         g.links = g.nav.field(g.nav.snap(g.c.start).unwrap_or(0), FAR - 1);
         g.fill();
-        g.hive(|h, env| h.populate(env, start));
+        g.hive(|h, env| h.populate(env, start, setup.groups()));
         g.join().expect("первый игрок");
-        g
+        Ok(g)
     }
 
     /// Новый человек в партии, рядом с остальными. None, если мест нет.
@@ -162,6 +179,7 @@ impl Game {
         };
         self.players.push(Player::new(p, &self.rules));
         self.horde.join();
+        self.say(k, self.goal().to_string());
         Some(k)
     }
 
@@ -216,8 +234,7 @@ impl Game {
             return;
         }
         let dt = dt.min(0.05);
-        self.time += dt;
-        self.clock = (self.clock + dt / HOUR) % 24.0;
+        self.pass(dt);
         self.horde.waves(&self.nav);
         for k in 0..self.players.len() {
             if self.players[k].down {
@@ -235,23 +252,15 @@ impl Game {
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
+        let bite = self.rules.level.bite;
         for (k, d) in hits {
-            self.bitten(k, d);
+            self.bitten(k, d * bite);
             self.wake(k, "Вас ударили во сне");
         }
         self.hear_horde(from);
         let Game { horde, events, nav, .. } = self;
         horde.progress(events, nav);
-        for k in 0..self.players.len() {
-            if self.players[k].hp <= 0.0 && !self.players[k].down {
-                self.players[k].down = true;
-                self.players[k].asleep = None;
-                self.spill_all(k);
-            }
-        }
-        if self.players.iter().all(|p| p.down) {
-            self.end = Some(End::Taken);
-        }
+        self.settle();
     }
 
     /// Тела сами шумят: ломают доски, хлопают дверьми. Это слышат другие тела и спящие.
@@ -279,7 +288,7 @@ impl Game {
         Human {
             p: p.p,
             eye: p.eye(),
-            vis: self.visible(k),
+            vis: self.visible(k) * self.rules.level.notice,
             slime: p.slime > 0.0,
             loud: p.running || p.swing > 0.0,
             gun: p.weapon.and_then(|w| self.rules.weapon(w)).is_some_and(|w| w.ammo.is_some()),

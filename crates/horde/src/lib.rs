@@ -15,7 +15,7 @@ pub use path::around;
 use citygen::{A, City, E};
 use world::*;
 
-/// Стай в начале партии.
+/// Стай в начале партии при обычной плотности.
 pub const GROUPS: usize = 56;
 /// Тел в стае.
 pub const PER: usize = 8;
@@ -126,9 +126,10 @@ pub struct Horde {
 
 impl Horde {
     /// Расставляет стаи по городу: часть в гнёздах, остальные по улицам подальше от старта.
-    pub fn populate(&mut self, env: &mut Env, start: V3) {
+    /// groups — сколько стай, обычно `GROUPS`.
+    pub fn populate(&mut self, env: &mut Env, start: V3, groups: usize) {
         let r = &mut *env.rng;
-        for g in 0..GROUPS {
+        for g in 0..groups {
             let nest = env.city.nests.get(g * 3).filter(|n| g < 12 && dist(mid(**n), start) > 60.0).and_then(|n| env.nav.at(*n)).filter(|&n| env.links[n as usize] != FAR);
             let at = loop {
                 if let Some(n) = nest {

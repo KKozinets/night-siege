@@ -1,6 +1,6 @@
 //! Данные игры из data/*.ron: предметы, оружие, потребности, шум, добыча.
 //! Файлы встроены в программу при сборке; `Rules::load` читает их из папки, чтобы подбирать баланс без пересборки.
-use crate::{Hurt, Item, Part};
+use crate::{DIFFICULTIES, Difficulty, HOUR, Hurt, Item, Part, Setup};
 use citygen::{Kind, Theme};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -325,6 +325,41 @@ pub struct Loot {
     pub start: Vec<Item>,
 }
 
+/// Границы настройки и обычное значение.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Scale {
+    pub min: f32,
+    pub max: f32,
+    pub usual: f32,
+}
+/// Уровень сложности: множители к числам из остальных файлов.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Level {
+    pub name: String,
+    pub bite: f32,
+    pub needs: f32,
+    pub loot: f32,
+    pub notice: f32,
+    pub hearing: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Modes {
+    goal: String,
+    goal_escape: String,
+    pub day: Scale,
+    pub density: Scale,
+    levels: HashMap<Difficulty, Level>,
+}
+impl Modes {
+    /// Цель партии словами.
+    pub fn goal(&self, escape: bool) -> &str {
+        if escape { &self.goal_escape } else { &self.goal }
+    }
+    pub fn level(&self, d: Difficulty) -> &Level {
+        &self.levels[&d]
+    }
+}
+
 /// Все данные игры.
 #[derive(Clone, Debug)]
 pub struct Rules {
@@ -341,15 +376,21 @@ pub struct Rules {
     /// По номеру звука.
     pub sounds: Vec<SoundSpec>,
     pub loot: Loot,
+    pub modes: Modes,
+    /// Уровень сложности этой партии, до её начала — обычный.
+    pub level: Level,
+    /// Секунд на игровой час в этой партии.
+    pub hour: f32,
 }
 
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
     ("needs.ron", include_str!("../data/needs.ron")),
     ("health.ron", include_str!("../data/health.ron")),
     ("noise.ron", include_str!("../data/noise.ron")),
     ("loot.ron", include_str!("../data/loot.ron")),
+    ("modes.ron", include_str!("../data/modes.ron")),
 ];
 
 impl Rules {
@@ -376,6 +417,10 @@ impl Rules {
         }
         let sounds: HashMap<Sound, SoundSpec> = get(&read, "noise.ron")?;
         let loot: Loot = get(&read, "loot.ron")?;
+        let modes: Modes = get(&read, "modes.ron")?;
+        if let Some(d) = DIFFICULTIES.iter().find(|d| !modes.levels.contains_key(d)) {
+            return Err(format!("modes.ron: нет уровня сложности {d:?}"));
+        }
         let all = |what: &str, have: usize| if have == crate::ALL_ITEMS.len() { Ok(()) } else { Err(format!("{what}: описаны не все предметы")) };
         all("items.ron", items.items.len())?;
         let mut by_item = vec![];
@@ -399,7 +444,44 @@ impl Rules {
             health,
             sounds: list,
             loot,
+            level: modes.level(Difficulty::Normal).clone(),
+            modes,
+            hour: HOUR,
         })
+    }
+
+    /// Поправка на сложность и длину суток. Делается один раз, в начале партии.
+    pub(crate) fn tune(&mut self, s: &Setup) {
+        let l = self.modes.level(s.difficulty).clone();
+        let n = &mut self.needs;
+        for v in [&mut n.hunger, &mut n.thirst, &mut n.thirst_run] {
+            *v *= l.needs;
+        }
+        // То, что идёт сутками, идёт по игровым часам: воды хватает на двое суток, какой бы длины они ни были.
+        // Бег, кровь, холод и яд считаются в секундах и от длины суток не зависят.
+        let slow = HOUR / s.hour();
+        let h = &mut self.health;
+        let mend = [&mut h.cut, &mut h.fracture, &mut h.bruise, &mut h.burn].into_iter().flat_map(|m| [&mut m.dressed, &mut m.bare]);
+        let days = [&mut n.hunger, &mut n.thirst, &mut n.thirst_run, &mut n.parch, &mut n.starve, &mut n.heal, &mut n.sleep.tire, &mut n.sleep.restore, &mut h.germ, &mut h.illness_fade];
+        for v in days.into_iter().chain(mend) {
+            *v *= slow;
+        }
+        n.tap /= slow;
+        self.items.iter_mut().for_each(|i| i.fresh /= slow);
+        self.hour = s.hour();
+        for s in &mut self.sounds {
+            s.radius *= l.hearing;
+            s.crouch = s.crouch.map(|r| r * l.hearing);
+        }
+        for w in &mut self.locks {
+            w.noise *= l.hearing;
+        }
+        let tables = self.loot.tables.iter_mut().map(|t| &mut t.items).chain(self.loot.themes.iter_mut().map(|t| &mut t.items));
+        for (_, chance) in tables.flatten() {
+            *chance *= l.loot;
+        }
+        self.loot.pick.chance *= l.loot;
+        self.level = l;
     }
 
     pub fn item(&self, i: Item) -> &ItemSpec {

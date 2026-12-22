@@ -88,6 +88,8 @@ pub struct Player {
     pub hurt: f32,
     /// Выбыл: здоровье кончилось. Остальные играют дальше.
     pub down: bool,
+    /// Когда выбыл, по `Game::lived`.
+    pub fell: Option<f64>,
     pub act: Option<Act>,
     pub kills: u32,
     /// Последние сообщения игроку.
@@ -130,6 +132,7 @@ impl Player {
             swing: 0.0,
             hurt: 0.0,
             down: false,
+            fell: None,
             act: None,
             kills: 0,
             log: VecDeque::new(),

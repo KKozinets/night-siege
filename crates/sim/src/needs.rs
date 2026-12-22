@@ -109,7 +109,7 @@ impl Game {
     /// Почему сейчас не уснуть. None — можно ложиться.
     pub fn cannot_sleep(&self, k: usize) -> Option<&'static str> {
         let (n, me) = (&self.rules.needs, &self.players[k]);
-        if me.tired < n.sleep.tire * HOUR * 4.0 {
+        if me.tired < n.sleep.tire * self.rules.hour * 4.0 {
             Some("Спать не хочется")
         } else if me.wet || !me.ground {
             Some("Здесь не лечь")
@@ -148,7 +148,7 @@ impl Game {
             self.wake(k, "Вы выспались");
         } else if stir && s.t > 0.5 {
             self.wake(k, "");
-        } else if me.water <= 0.0 && s.t > HOUR && self.time as i32 % 25 == 0 {
+        } else if me.water <= 0.0 && s.t > self.rules.hour && self.time as i32 % 25 == 0 {
             self.wake(k, "Вас разбудила жажда");
         }
     }
