@@ -13,7 +13,7 @@ fn number(v: &Value) -> Option<i64> {
 /// Приказ разума одной стае: проверить, понять место, превратить в задание.
 pub(crate) fn command(g: &mut Game, o: &Value) -> Result<String, String> {
         let k = number(&o["стая"]).ok_or("нет номера стаи")? - 1;
-        if k < 0 || k as usize >= g.horde.groups.len() || g.horde.count(k as usize) == 0 {
+        if k < 0 || k as usize >= g.horde.groups.len() || g.horde.felt(k as usize) == 0 {
             return Err("такой стаи нет".into());
         }
         let k = k as usize;
@@ -25,7 +25,7 @@ pub(crate) fn command(g: &mut Game, o: &Value) -> Result<String, String> {
         // Русские буквы вместо похожих латинских.
         let at: String = at.chars().map(|c| match c { 'А' => 'A', 'В' => 'B', 'С' => 'C', 'Е' => 'E', 'М' => 'M', 'Н' => 'H', 'Д' => 'D', c => c }).collect();
         if act.starts_with("раздел") {
-            let n = g.horde.count(k);
+            let n = g.horde.felt(k);
             if n < 2 {
                 return Err("делить некого".into());
             }
@@ -33,7 +33,7 @@ pub(crate) fn command(g: &mut Game, o: &Value) -> Result<String, String> {
             return Ok(format!("стая {} разделилась, новая стая {}", k + 1, new + 1));
         }
         if act.starts_with("сли") {
-            let to = at.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&t| t < g.horde.groups.len() && t != k && g.horde.count(t) > 0).ok_or("не к кому присоединять")?;
+            let to = at.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&t| t < g.horde.groups.len() && t != k && g.horde.felt(t) > 0).ok_or("не к кому присоединять")?;
             g.horde.merge(k, to);
             return Ok(format!("стая {} влилась в {}", k + 1, to + 1));
         }

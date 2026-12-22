@@ -1,4 +1,4 @@
-//! Данные игры из data/*.ron: предметы, оружие, потребности, шум, добыча.
+//! Данные игры из data/*.ron: предметы, оружие, потребности, шум, добыча, поведение улья.
 //! Файлы встроены в программу при сборке; `Rules::load` читает их из папки, чтобы подбирать баланс без пересборки.
 use crate::Item;
 use citygen::{Kind, Theme};
@@ -204,14 +204,17 @@ pub struct Rules {
     /// По номеру звука.
     pub sounds: Vec<SoundSpec>,
     pub loot: Loot,
+    /// Поведение тел улья.
+    pub horde: horde::Tuning,
 }
 
-const FILES: [(&str, &str); 5] = [
+const FILES: [(&str, &str); 6] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
     ("needs.ron", include_str!("../data/needs.ron")),
     ("noise.ron", include_str!("../data/noise.ron")),
     ("loot.ron", include_str!("../data/loot.ron")),
+    ("horde.ron", include_str!("../data/horde.ron")),
 ];
 
 impl Rules {
@@ -234,6 +237,7 @@ impl Rules {
         let needs: Needs = get(&read, "needs.ron")?;
         let sounds: HashMap<Sound, SoundSpec> = get(&read, "noise.ron")?;
         let loot: Loot = get(&read, "loot.ron")?;
+        let horde: horde::Tuning = get(&read, "horde.ron")?;
         let all = |what: &str, have: usize| if have == crate::ALL_ITEMS.len() { Ok(()) } else { Err(format!("{what}: описаны не все предметы")) };
         all("items.ron", items.items.len())?;
         let mut by_item = vec![];
@@ -256,6 +260,7 @@ impl Rules {
             needs,
             sounds: list,
             loot,
+            horde,
         })
     }
 

@@ -200,14 +200,9 @@ impl Mind {
                     }
                 }
                 Event::Trace { g: k, at, what } => format!("след: {what}. {} (стая {})", spot(g, at), k + 1),
-                Event::Silent { g: k, at, told } => {
-                    if told {
-                        format!("тело стаи {} убито человеком: {}", k + 1, spot(g, at))
-                    } else {
-                        format!("тело стаи {} замолчало, что случилось, не видели; было в квадрате {}", k + 1, square(at[0], at[2]))
-                    }
-                }
-                Event::Done { g: k, what, search } => format!("стая {} {}: {what}", k + 1, if search { "обыскала и никого не нашла" } else { "на месте" }),
+                Event::Silent { g: k, at, .. } => format!("тело стаи {} убито человеком: {}", k + 1, spot(g, at)),
+                Event::Corpse { g: k, at, age } => format!("найден труп нашего тела, убит примерно {} с назад: {} (стая {})", age as i32 / 10 * 10, spot(g, at), k + 1),
+                Event::Done { g: k, what, search, .. } => format!("стая {} {}: {what}", k + 1, if search { "обыскала и никого не нашла" } else { "на месте" }),
             };
             s += &format!("\n- {} с назад: {what}", ago(t));
         }
@@ -224,7 +219,7 @@ impl Mind {
         s += "\nСТАИ (номер: тел, где, что делает):";
         let h = &g.horde;
         for k in 0..h.groups.len() {
-            let n = h.count(k);
+            let n = h.felt(k);
             if n == 0 {
                 continue;
             }

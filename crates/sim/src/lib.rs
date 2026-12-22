@@ -126,7 +126,7 @@ impl Game {
         let start = mid(c.start);
         let mut g = Game {
             players: vec![],
-            horde: Horde::default(),
+            horde: Horde::new(rules.horde.clone()),
             loot: Map::default(),
             opened: Set::default(),
             boards: Map::default(),

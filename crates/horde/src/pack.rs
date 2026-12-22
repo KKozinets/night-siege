@@ -91,7 +91,7 @@ impl Horde {
                 self.groups[g].arrived = true;
                 let what = self.groups[g].what.clone();
                 let search = matches!(self.groups[g].task, Task::Search { .. });
-                events.push(Event::Done { g, what, search });
+                events.push(Event::Done { g, what, search, place: self.groups[g].place });
                 if search {
                     self.groups[g].task = Task::Guard;
                 }

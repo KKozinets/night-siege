@@ -4,12 +4,16 @@ use crate::*;
 impl Horde {
     pub(crate) fn bodies_step(&mut self, env: &mut Env, humans: &[Human], dt: f32, hits: &mut Vec<(usize, f32)>) {
         self.budget = 70_000;
-        // Поле расстояний до каждого человека, за которым гонятся.
+        // Поле расстояний до каждого человека, за которым гонятся. Пока его видит хоть одно тело, погоня знает, где он;
+        // потом она идёт к месту, где его видели последний раз.
         for (k, h) in humans.iter().enumerate() {
             self.chase[k].t -= dt;
             let chased = self.bodies.iter().any(|b| b.mode == Mode::Chase && b.target == Some(k));
+            if self.bodies.iter().any(|b| b.mode == Mode::Chase && b.target == Some(k) && b.sees) {
+                self.chase[k].last = h.p;
+            }
             if chased && h.alive && self.chase[k].t <= 0.0
-                && let Some(n) = env.nav.snap(cell(h.p)) {
+                && let Some(n) = env.nav.snap(cell(self.chase[k].last)) {
                     let c = &mut self.chase[k];
                     c.t = 0.2;
                     if n != c.at || c.field.is_empty() {
@@ -23,6 +27,7 @@ impl Horde {
             if b.mode == Mode::Chase && b.target.is_none_or(|k| !humans[k].alive) {
                 b.mode = Mode::Duty;
                 b.target = None;
+                b.told = false;
                 b.path.clear();
                 b.want = None;
             }
@@ -77,6 +82,9 @@ impl Horde {
                     let hp = humans[who].p;
                     let b = &mut self.bodies[i];
                     b.sees = sees;
+                    if sees {
+                        b.saw = hp;
+                    }
                     b.aware = (b.aware + rate * k).clamp(0.0, 1.3);
                     if sees && b.aware > 0.35 && b.mode == Mode::Duty {
                         b.turn = yaw_to(p, hp);
@@ -86,7 +94,7 @@ impl Horde {
                         b.mode = Mode::Chase;
                         b.target = Some(who);
                         b.path.clear();
-                        b.sending = 1.3;
+                        b.sending = self.tuning.send;
                         env.fx.push((Fx::Spotted, p));
                     }
                 }
@@ -166,7 +174,8 @@ impl Horde {
             }
         } else if lost && time - self.seen[k].t > 2.5 && self.bodies.iter().all(|b| !mine(b) || !b.sees) {
             let told = self.bodies.iter().any(|b| mine(b) && b.told);
-            let at = if told { self.seen[k].at } else { me };
+            // Не успели передать — ищут там, где видели сами.
+            let at = if told { self.seen[k].at } else { self.bodies.iter().find(|b| mine(b)).map_or(self.chase[k].last, |b| b.saw) };
             let n = env.nav.snap(cell(at)).unwrap_or(0);
             let spots = around(env.nav, n, 30, 4);
             let mut i = 0;
@@ -174,10 +183,8 @@ impl Horde {
                 if mine(b) {
                     let goal = spots[i % spots.len()];
                     i += 1;
-                    b.mode = Mode::Look { at: goal, t: 9.0, lost: true };
+                    b.check(goal, 9.0, true);
                     b.target = None;
-                    b.want = Some(goal);
-                    b.path.clear();
                     b.told = false;
                 }
             }
@@ -188,7 +195,7 @@ impl Horde {
         }
     }
 
-    /// Шум: ближайшие тела идут проверить, разуму уходит событие. quiet — тихий звук (шаги, скрип),
+    /// Шум: ближайшие тела сразу идут проверить и передают услышанное улью. quiet — тихий звук (шаги, скрип),
     /// его слышат только в радиусе и не считают срочным.
     pub fn noise(&mut self, env: &mut Env, at: V3, r: f32, what: &str, quiet: bool) {
         let mut near: Vec<(f32, usize)> = vec![];
@@ -216,24 +223,28 @@ impl Horde {
             let goal = env.nav.snap(k).unwrap_or(n);
             let b = &mut self.bodies[i];
             if b.mode == Mode::Duty || matches!(b.mode, Mode::Look { lost: false, .. }) {
-                b.mode = Mode::Look { at: goal, t: 6.0, lost: false };
-                b.path.clear();
-                b.want = Some(goal);
+                b.check(goal, 6.0, false);
                 b.aware = b.aware.max(0.15);
                 sent += 1;
             }
         }
         if env.time - self.noise_t > 4.0 || r > 20.0 {
             self.noise_t = env.time;
-            let (d, i) = near[0];
-            let g = self.bodies[i].group;
-            env.events.push(Event::Noise { what: what.to_string(), quiet, at: cell(at), g, near: d < 8.0 });
+            self.noises += 1;
+            // Передают трое ближайших: убьют одного, дойдёт от другого.
+            for &(d, i) in near.iter().take(3) {
+                let err = d * 0.12;
+                let (k, c) = (err as i32, cell(at));
+                let at = [c[0] + env.rng.range(-k, k + 1), c[1], c[2] + env.rng.range(-k, k + 1)];
+                self.note(i, News::Noise { id: self.noises, what: what.to_string(), quiet, at, near: d < 8.0, err });
+            }
         }
     }
 
-    /// Раз в секунду тела замечают открытые двери и выпотрошенные ящики.
+    /// Раз в секунду тела замечают открытые двери, выпотрошенные ящики и убитых сородичей, проверяют место и передают улью.
     fn evidence(&mut self, env: &mut Env) {
         let tick = (env.time * 20.0) as usize;
+        let missed: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].missed).collect();
         for i in (0..self.bodies.len()).filter(|i| (i + tick).is_multiple_of(20)) {
             if !self.bodies[i].alive() {
                 continue;
@@ -241,28 +252,36 @@ impl Horde {
             let p = self.bodies[i].p;
             let from = [p[0], p[1] + 1.6, p[2]];
             let w = &env.city.w;
-            let see = |c: Cell| {
+            let see = |c: Cell, far: f32| {
                 let m = mid(c);
-                dist(m, p) < 9.0 && (m[1] - p[1]).abs() < 2.5 && {
+                dist(m, p) < far && (m[1] - p[1]).abs() < 2.5 && {
                     let l = dist([m[0], m[1] + 0.5, m[2]], from);
                     let d = std::array::from_fn(|a| ([m[0], m[1] + 0.5, m[2]][a] - from[a]) / l);
                     w.ray(from, d, l - 0.9, |b| !b.clear()).is_none()
                 }
             };
-            let g = self.bodies[i].group;
-            let t = &mut self.traces;
-            if let Some(k) = t.doors.iter().position(|&c| see(c)) {
-                let c = t.doors.swap_remove(k);
+            let far = self.tuning.trace;
+            let mut found = vec![];
+            if let Some(&c) = self.traces.doors.iter().find(|&&c| see(c, far) && !self.sent(|n| matches!(n, News::Door(d) if *d == c))) {
                 self.doors.push((c, 3.0));
-                env.events.push(Event::Trace { g, at: c, what: "открытая дверь, улей такие закрывает" });
+                found.push((News::Door(c), c));
             }
-            if let Some(k) = t.boxes.iter().position(|&c| see(c)) {
-                let c = t.boxes.swap_remove(k);
-                env.events.push(Event::Trace { g, at: c, what: "выпотрошенный ящик" });
+            if let Some(&c) = self.traces.boxes.iter().find(|&&c| see(c, far) && !self.sent(|n| matches!(n, News::Box(d) if *d == c))) {
+                found.push((News::Box(c), c));
+            }
+            if let Some(&k) = missed.iter().find(|&&k| see(cell(self.bodies[k].p), self.tuning.corpse) && !self.sent(|n| matches!(n, News::Corpse(d) if *d == k))) {
+                found.push((News::Corpse(k), cell(self.bodies[k].p)));
             }
             let car = env.city.car;
-            if t.car_work && see(car) && env.rng.chance(0.2) {
-                env.events.push(Event::Trace { g, at: car, what: "машина, которую кто-то чинит" });
+            if self.traces.car_work && see(car, far) && env.rng.chance(0.2) && !self.sent(|n| matches!(n, News::Car)) {
+                found.push((News::Car, car));
+            }
+            for (news, c) in found {
+                self.note(i, news);
+                if self.bodies[i].mode == Mode::Duty
+                    && let Some(n) = env.nav.snap(c) {
+                        self.bodies[i].check(n, 6.0, false);
+                    }
             }
         }
     }
