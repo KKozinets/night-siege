@@ -407,3 +407,14 @@ fn guns_are_rare() {
     assert!((4..=24).contains(&out), "за 4 города вне оружейных мест {out}");
     assert!(auto <= 8, "автоматов и пулемётов за 4 города {auto}");
 }
+
+#[test]
+fn own_blast_hurts_the_thrower_but_not_a_mate() {
+    let mut g = field(&[]);
+    g.join().unwrap();
+    let p = g.players[0].p;
+    g.players[1].p = [p[0] + 1.0, p[1], p[2]];
+    g.traps.push(Trap { item: Item::Charge, p: [p[0], p[1], p[2] + 5.0], by: 0, t: 0.0 });
+    g.step(DT, &[Input { trigger: true, ..Default::default() }]);
+    assert!(g.players[0].hp < 80.0 && g.players[1].hp > 99.0, "{} и {}", g.players[0].hp, g.players[1].hp);
+}

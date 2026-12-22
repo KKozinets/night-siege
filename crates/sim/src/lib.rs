@@ -12,6 +12,7 @@ mod loot;
 mod mode;
 mod needs;
 mod player;
+mod revive;
 pub mod rules;
 mod shelter;
 
@@ -256,7 +257,7 @@ impl Game {
         self.pass(dt);
         self.horde.waves(&self.nav);
         for k in 0..self.players.len() {
-            if self.players[k].down {
+            if !self.players[k].up() {
                 continue;
             }
             let i = inputs.get(k).copied().unwrap_or_else(|| Input::idle(&self.players[k]));
@@ -288,7 +289,7 @@ impl Game {
         self.hear_horde(from);
         let Game { horde, events, nav, .. } = self;
         horde.progress(events, nav);
-        self.settle();
+        self.settle(dt);
     }
 
     /// Тела сами шумят: ломают доски, хлопают дверьми. Это слышат другие тела и спящие.
@@ -320,7 +321,8 @@ impl Game {
             slime: p.slime > 0.0,
             loud: p.running || p.swing > 0.0,
             gun: p.weapon.and_then(|w| self.rules.weapon(w)).is_some_and(|w| w.gun()),
-            alive: !p.down,
+            alive: p.up(),
+            lying: p.fallen.is_some(),
         }
     }
 
@@ -372,6 +374,8 @@ impl Game {
                 d.f(t.muffler.unwrap_or(0.0));
             }
             d.put(p.asleep.is_some() as u64);
+            d.put(p.down as u64);
+            d.f(p.fallen.unwrap_or(-1.0));
         }
         // По порядку клеток: после загрузки сохранения порядок в таблице другой.
         let mut boards: Vec<(usize, f32)> = self.boards.iter().map(|(c, hp)| (idx(*c), *hp)).collect();

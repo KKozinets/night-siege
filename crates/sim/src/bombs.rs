@@ -168,7 +168,8 @@ impl Game {
                     }
                 }
                 for k in 0..self.players.len() {
-                    if !self.players[k].down && inside(self.players[k].p) {
+                    // Товарищей свой огонь не трогает (M-01), самого бросившего — да.
+                    if k == f.by && self.players[k].up() && inside(self.players[k].p) {
                         self.hurt(k, r.player * 0.5);
                         self.players[k].health.cause = Some(Cause::Fire);
                         let leg = if self.rng.chance(0.5) { Part::LegL } else { Part::LegR };
@@ -212,7 +213,8 @@ impl Game {
         }
         for k in 0..self.players.len() {
             let f = force(self, self.players[k].p) * 0.7;
-            if f > 0.0 && !self.players[k].down {
+            // Игроки не ранят друг друга (M-01), но себя подорвать можно.
+            if k == by && f > 0.0 && self.players[k].up() {
                 self.hurt(k, f);
                 self.players[k].health.cause = Some(Cause::Blast);
                 self.wound(k, Part::Chest, Hurt::Cut, (f / 90.0).min(1.0));
