@@ -120,7 +120,7 @@ impl Horde {
             }
             Mode::Look { at, t, lost } => {
                 if b.path.is_empty() && b.want.is_none() {
-                    b.yaw += (env.time * 0.9 + i as f32).sin() * dt * 1.8;
+                    b.yaw += math::sin(env.time * 0.9 + i as f32) * dt * 1.8;
                     if t <= 0.0 {
                         b.mode = Mode::Duty;
                         b.rest = 0.5;
@@ -224,7 +224,7 @@ impl Horde {
         b.speed = run;
         b.walk += s * 2.4;
         if b.mode != Mode::Chase || !b.sees {
-            b.yaw = turn_to(b.yaw, (-v[0]).atan2(-v[1]), dt * 8.0);
+            b.yaw = turn_to(b.yaw, math::atan2(-v[0], -v[1]), dt * 8.0);
         }
         if l <= s.max(0.05) {
             b.p = [to[0], b.p[1], to[2]];

@@ -196,7 +196,7 @@ impl City {
     fn ground(&mut self, xs: &[i32], zs: &[i32]) -> Vec<Rect> {
         let base = self.r.range(NX * 2 / 5, NX * 3 / 5) as f32;
         let p: Vec<f32> = (0..12).map(|_| self.r.f() * 6.3).collect();
-        self.river = (0..NZ).map(|z| (base + 38.0 * (z as f32 * 0.011 + p[0]).sin() + 7.0 * (z as f32 * 0.043 + p[1]).sin()) as i32).collect();
+        self.river = (0..NZ).map(|z| (base + 38.0 * math::sin(z as f32 * 0.011 + p[0]) + 7.0 * math::sin(z as f32 * 0.043 + p[1])) as i32).collect();
         let mut water = vec![false; (NX * NZ) as usize];
         let at = |x: i32, z: i32| (z * NX + x) as usize;
         for z in 0..NZ {
@@ -209,7 +209,7 @@ impl City {
         let bz = if north { self.r.range(70, 130) } else { self.r.range(NZ - 130, NZ - 70) } as f32;
         let left = self.r.chance(0.5);
         for x in 0..NX {
-            let z = (bz + 26.0 * (x as f32 * 0.013 + p[2]).sin() + 6.0 * (x as f32 * 0.051 + p[3]).sin()) as i32;
+            let z = (bz + 26.0 * math::sin(x as f32 * 0.013 + p[2]) + 6.0 * math::sin(x as f32 * 0.051 + p[3])) as i32;
             if (x < self.river[z as usize]) == left {
                 (z - 3..=z + 3).for_each(|z| water[at(x, z)] = true);
             }
@@ -246,8 +246,8 @@ impl City {
             lakes += 1;
             for dx in -r..=r {
                 for dz in -r..=r {
-                    let a = (dz as f32).atan2(dx as f32);
-                    let e = r as f32 * (0.78 + 0.13 * (a * 3.0 + p[4]).sin() + 0.09 * (a * 5.0 + p[5]).sin());
+                    let a = math::atan2(dz as f32, dx as f32);
+                    let e = r as f32 * (0.78 + 0.13 * math::sin(a * 3.0 + p[4]) + 0.09 * math::sin(a * 5.0 + p[5]));
                     if ((dx * dx + dz * dz) as f32).sqrt() < e && (2..NX - 2).contains(&(x + dx)) && (2..NZ - 2).contains(&(z + dz)) {
                         water[at(x + dx, z + dz)] = true;
                     }
@@ -271,7 +271,7 @@ impl City {
             for x in 0..NX {
                 let i = at(x, z);
                 let (a, b) = (x as f32, z as f32);
-                let hill = 7.0 + 6.0 * (a * 0.031 + p[6]).sin() * (b * 0.027 + p[7]).cos() + 5.0 * (a * 0.013 - b * 0.017 + p[8]).sin() + 1.5 * (a * 0.09 + b * 0.07 + p[9]).sin();
+                let hill = 7.0 + 6.0 * math::sin(a * 0.031 + p[6]) * math::cos(b * 0.027 + p[7]) + 5.0 * math::sin(a * 0.013 - b * 0.017 + p[8]) + 1.5 * math::sin(a * 0.09 + b * 0.07 + p[9]);
                 let h = G + (hill.max(0.0)).min((far[i] as f32 - 2.0).max(0.0) * 0.45) as i32;
                 let d = self.shore[i] as i32;
                 for y in 0..=h.max(G) {
@@ -389,7 +389,7 @@ impl City {
                 if x > A - 10 && x < E + 10 && z > A - 10 && z < E + 10 {
                     continue;
                 }
-                let thick = 0.36 + 0.3 * (x as f32 * 0.021 + p[0]).sin() * (z as f32 * 0.024 + p[1]).cos();
+                let thick = 0.36 + 0.3 * math::sin(x as f32 * 0.021 + p[0]) * math::cos(z as f32 * 0.024 + p[1]);
                 if !self.r.chance(thick) {
                     continue;
                 }

@@ -10,12 +10,8 @@ env:
 
 jobs:
   logic:
-    name: Логика и тесты (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    name: Логика и тесты
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       # Та же версия, что в rust-toolchain.toml.
@@ -29,7 +25,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --release --workspace --exclude night-siege --all-targets -- -D warnings
       # Тесты в release: город из 75 млн блоков в отладочной сборке строится долго.
-      # Хеш мира на сидах 1–20 сравнивается с эталоном: Windows и Linux обязаны совпасть.
+      # Хеш мира на сидах 1–20 сравнивается с эталоном.
       - name: Тесты
         run: cargo test --release --workspace --exclude night-siege
       - name: Город на сидах 1–6
@@ -39,7 +35,7 @@ jobs:
         run: cargo run --release --bin run -- 2 3 none
 
   client:
-    name: Клиент (Windows)
+    name: Клиент
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

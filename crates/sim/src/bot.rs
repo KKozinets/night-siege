@@ -73,8 +73,8 @@ impl Bot {
         let near = dist(e, at) < 2.6 && g.target(k).is_some_and(|t| if car { g.at_car(t.0) } else { t.0 == c || t.0 == [c[0], c[1] + 1, c[2]] });
         let aim = |i: &mut Input, p: V3| {
             let v = [p[0] - e[0], p[1] - e[1], p[2] - e[2]];
-            i.yaw = (-v[0]).atan2(-v[2]);
-            i.pitch = v[1].atan2((v[0] * v[0] + v[2] * v[2]).sqrt());
+            i.yaw = math::atan2(-v[0], -v[2]);
+            i.pitch = math::atan2(v[1], (v[0] * v[0] + v[2] * v[2]).sqrt());
         };
         let Some(here) = g.nav.snap(cell(me.p)) else { return Drive::Lift(i) };
         let goal = [(1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (0, 4), (-1, 1), (2, 1)].iter().flat_map(|(x, z)| [0, -1].map(|y| [c[0] + x, c[1] + y, c[2] + z])).filter_map(|c| g.nav.at(c)).find(|&n| g.main(n));

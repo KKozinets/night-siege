@@ -100,8 +100,8 @@ impl Player {
         [self.p[0], self.p[1] + if self.crouch { 1.05 } else { 1.62 }, self.p[2]]
     }
     pub fn dir(&self) -> V3 {
-        let (s, c) = self.yaw.sin_cos();
-        let (ps, pc) = self.pitch.sin_cos();
+        let (s, c) = math::sin_cos(self.yaw);
+        let (ps, pc) = math::sin_cos(self.pitch);
         [-s * pc, ps, -c * pc]
     }
     pub fn has(&self, i: Item) -> u32 {
@@ -169,7 +169,7 @@ impl Game {
         let use_up = if me.running { s.run } else if wet { s.swim } else if me.moving { s.walk } else { s.rest };
         me.stamina = (me.stamina + use_up * dt).clamp(0.0, 100.0);
         if me.moving {
-            let (s, c) = i.yaw.sin_cos();
+            let (s, c) = math::sin_cos(i.yaw);
             let (r, f) = (i.go[0] / len.max(1.0), i.go[1] / len.max(1.0));
             let v = [(c * r - s * f) * speed * dt, (-s * r - c * f) * speed * dt];
             for a in 0..2 {

@@ -253,5 +253,5 @@ pub(crate) fn turn_to(a: f32, b: f32, max: f32) -> f32 {
     a + d.clamp(-max, max)
 }
 pub(crate) fn yaw_to(a: V3, b: V3) -> f32 {
-    (-(b[0] - a[0])).atan2(-(b[2] - a[2]))
+    math::atan2(-(b[0] - a[0]), -(b[2] - a[2]))
 }
