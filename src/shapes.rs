@@ -1,55 +1,307 @@
-//! Простые модели из цветных брусков: тела, руки, оружие. Цвет лежит в вершинах, материал один на всех.
+//! Модели из простых тел: бруски со снятой фаской, трубки, шары. Из них собраны оружие и вещи.
+//! Живые фигуры лепит `sculpt`. Цвет, вещество и место точки лежат в вершинах, материал `look::ModelMaterial` один на всех.
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
+use std::f32::consts::TAU;
 
-/// Брусок: середина, размер, цвет в линейном пространстве.
+/// Из чего сделано: шейдер по номеру рисует плетение, царапины, волокно и блеск.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Stuff {
+    Paint,
+    Cloth,
+    Flesh,
+    Steel,
+    Wood,
+    Rubber,
+    /// Мокрое: кровь, глаза, слизистая.
+    Wet,
+}
+
+/// Краска точки: цвет в линейном пространстве, вещество, шероховатость.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Ink {
+    pub color: [f32; 3],
+    pub stuff: Stuff,
+    pub rough: f32,
+}
+impl Ink {
+    pub const fn new(color: [f32; 3], stuff: Stuff) -> Self {
+        let rough = match stuff {
+            Stuff::Paint => 0.62,
+            Stuff::Cloth => 0.95,
+            Stuff::Flesh => 0.6,
+            Stuff::Steel => 0.38,
+            Stuff::Wood => 0.68,
+            Stuff::Rubber => 0.8,
+            Stuff::Wet => 0.16,
+        };
+        Ink { color, stuff, rough }
+    }
+    pub const fn rough(self, rough: f32) -> Self {
+        Ink { rough, ..self }
+    }
+    pub fn dim(self, k: f32) -> Self {
+        Ink { color: self.color.map(|v| v * k), ..self }
+    }
+}
+impl From<[f32; 3]> for Ink {
+    fn from(c: [f32; 3]) -> Self {
+        Ink::new(c, Stuff::Paint)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    /// Брусок с фаской такой ширины.
+    Bar(f32),
+    /// Трубка вдоль оси 0..3; во сколько раз дальний конец толще ближнего.
+    Tube(usize, f32),
+    Ball,
+}
+
+/// Простое тело: середина, размер по осям, поворот, краска.
 #[derive(Clone, Copy)]
 pub struct Block {
     at: Vec3,
     size: Vec3,
-    color: [f32; 3],
+    turn: Quat,
+    form: Form,
+    ink: Ink,
 }
 impl Block {
-    pub fn new(at: [f32; 3], size: [f32; 3], color: [f32; 3]) -> Self {
-        Block { at: at.into(), size: size.into(), color }
+    pub fn new(at: [f32; 3], size: [f32; 3], ink: impl Into<Ink>) -> Self {
+        let size = Vec3::from(size);
+        Block { at: at.into(), size, turn: Quat::IDENTITY, form: Form::Bar((size.min_element() * 0.22).min(0.012)), ink: ink.into() }
+    }
+    /// Круглая вдоль оси 0..3.
+    pub fn tube(mut self, axis: usize) -> Self {
+        self.form = Form::Tube(axis, 1.0);
+        self
+    }
+    /// Круглая и сходящаяся: дальний конец толще ближнего в k раз.
+    pub fn cone(mut self, axis: usize, k: f32) -> Self {
+        self.form = Form::Tube(axis, k);
+        self
+    }
+    pub fn ball(mut self) -> Self {
+        self.form = Form::Ball;
+        self
+    }
+    /// Повернуть вокруг своей середины.
+    pub fn turn(mut self, q: Quat) -> Self {
+        self.turn = q * self.turn;
+        self
+    }
+    pub fn tip(self, axis: usize, a: f32) -> Self {
+        self.turn(Quat::from_axis_angle([Vec3::X, Vec3::Y, Vec3::Z][axis], a))
+    }
+    pub fn bevel(mut self, r: f32) -> Self {
+        self.form = Form::Bar(r);
+        self
+    }
+    /// Всё тело целиком повернуть и сдвинуть.
+    pub fn moved(mut self, q: Quat, by: Vec3) -> Self {
+        self.at = q * self.at + by;
+        self.turn = q * self.turn;
+        self
     }
 }
 
-/// Грань бруска: углы по кругу, нормаль, краска бруска и она же с тенью по углам.
-pub struct Face {
-    pub at: [Vec3; 4],
-    pub normal: Vec3,
-    pub paint: [f32; 3],
-    pub color: [[f32; 3]; 4],
+/// Готовая модель: вершины с нормалями и красками.
+#[derive(Default, Clone)]
+pub struct Solid {
+    pub at: Vec<Vec3>,
+    pub normal: Vec<Vec3>,
+    pub ink: Vec<Ink>,
+    pub index: Vec<u32>,
 }
-pub fn faces(blocks: &[Block]) -> impl Iterator<Item = Face> {
-    blocks.iter().flat_map(|b| {
-        [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z].map(|n| {
-            let u = if n.y == 0.0 { Vec3::Y } else { Vec3::Z };
-            let v = n.cross(u);
-            let corners = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
-            // Низ темнее верха: форма читается и без тени.
-            Face { at: corners.map(|(a, c)| b.at + (n * 0.5 + u * a + v * c) * b.size), normal: n, paint: b.color, color: corners.map(|(a, _)| b.color.map(|x| x * (0.82 + 0.18 * n.y + 0.1 * a * u.y))) }
-        })
-    })
+impl Solid {
+    fn push(&mut self, p: Vec3, n: Vec3, ink: Ink) -> u32 {
+        self.at.push(p);
+        self.normal.push(n);
+        self.ink.push(ink);
+        self.at.len() as u32 - 1
+    }
+    /// Треугольник, повёрнутый лицом туда, куда смотрят его нормали.
+    fn tri(&mut self, a: u32, b: u32, c: u32) {
+        let [p, q, r] = [a, b, c].map(|i| self.at[i as usize]);
+        let out = (q - p).cross(r - p);
+        if out.length_squared() < 1e-16 {
+            return;
+        }
+        let n = self.normal[a as usize] + self.normal[b as usize] + self.normal[c as usize];
+        self.index.extend(if out.dot(n) >= 0.0 { [a, b, c] } else { [a, c, b] });
+    }
+    fn quad(&mut self, q: [u32; 4]) {
+        self.tri(q[0], q[1], q[2]);
+        self.tri(q[0], q[2], q[3]);
+    }
+
+    fn block(&mut self, b: &Block) {
+        let put = |s: &mut Self, p: Vec3, n: Vec3, k: f32| s.push(b.at + b.turn * p, (b.turn * n).normalize_or(Vec3::Y), b.ink.dim(k));
+        match b.form {
+            Form::Bar(r) => {
+                let half = b.size * 0.5;
+                let r = r.min(half.min_element() * 0.9);
+                // У каждого угла по вершине на каждую из трёх граней, между ними фаски.
+                let sign = |c: usize, a: usize| if c >> a & 1 == 1 { 1.0 } else { -1.0 };
+                let v: [[u32; 3]; 8] = std::array::from_fn(|c| {
+                    std::array::from_fn(|f| {
+                        let p = Vec3::from_array(std::array::from_fn(|a| sign(c, a) * (half[a] - if a == f { 0.0 } else { r })));
+                        let mut n = Vec3::ZERO;
+                        n[f] = sign(c, f);
+                        // Низ темнее верха: форма читается и в тени.
+                        put(self, p, n, 0.9 + 0.1 * (b.turn * p).y.signum())
+                    })
+                });
+                for f in 0..3 {
+                    let (u, w) = ((f + 1) % 3, (f + 2) % 3);
+                    for side in 0..2 {
+                        let c = |a: usize, b: usize| side << f | a << u | b << w;
+                        self.quad([v[c(0, 0)][f], v[c(1, 0)][f], v[c(1, 1)][f], v[c(0, 1)][f]]);
+                        // Фаска вдоль оси f между гранями u и w.
+                        let e = |a: usize, b: usize| a << f | side << u | b << w;
+                        for b in 0..2 {
+                            self.quad([v[e(0, b)][u], v[e(1, b)][u], v[e(1, b)][w], v[e(0, b)][w]]);
+                        }
+                    }
+                }
+                for c in v {
+                    self.tri(c[0], c[1], c[2]);
+                }
+            }
+            Form::Tube(axis, k) => {
+                let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
+                let (ru, rw, half) = (b.size[u] * 0.5, b.size[w] * 0.5, b.size[axis] * 0.5);
+                let thick = ru.max(rw);
+                let sides = if thick < 0.008 { 6 } else if thick < 0.03 { 10 } else { 16 };
+                let lip = (thick * 0.25).min(half * 0.5).min(0.01);
+                // Торец, фаска, стенка, фаска, торец.
+                let rings = [(-half, 1.0, 0.8, -1.0), (-half, 1.0, 0.86, -0.7), (-half + lip, 1.0, 1.0, 0.0), (half - lip, k, 1.0, 0.0), (half, k, 0.86, 0.7), (half, k, 0.8, 1.0)];
+                let mut old: Vec<u32> = vec![];
+                for (z, grow, r, lean) in rings {
+                    let ring: Vec<u32> = (0..sides)
+                        .map(|i| {
+                            let (s, c) = (i as f32 / sides as f32 * TAU).sin_cos();
+                            let (mut p, mut n) = (Vec3::ZERO, Vec3::ZERO);
+                            let shrink = 1.0 - (1.0 - r) * (lip / thick.max(1e-5) * 5.0).min(1.0);
+                            (p[axis], p[u], p[w]) = (z, c * ru * grow * shrink, s * rw * grow * shrink);
+                            let flat = 1.0 - f32::abs(lean);
+                            (n[axis], n[u], n[w]) = (lean, c * flat * rw.max(1e-4), s * flat * ru.max(1e-4));
+                            if flat > 0.0 {
+                                let len = (n[u] * n[u] + n[w] * n[w]).sqrt();
+                                (n[u], n[w]) = (n[u] / len * flat, n[w] / len * flat);
+                            }
+                            put(self, p, n, 1.0)
+                        })
+                        .collect();
+                    for i in 0..old.len() {
+                        let j = (i + 1) % sides;
+                        self.quad([old[i], old[j], ring[j], ring[i]]);
+                    }
+                    if f32::abs(lean) == 1.0 {
+                        for i in 1..sides - 1 {
+                            self.tri(ring[0], ring[i], ring[i + 1]);
+                        }
+                    }
+                    old = ring;
+                }
+            }
+            Form::Ball => {
+                const ROWS: usize = 8;
+                const COLS: usize = 12;
+                let mut old: Vec<u32> = vec![];
+                for r in 0..=ROWS {
+                    let (sr, cr) = (r as f32 / ROWS as f32 * TAU / 2.0).sin_cos();
+                    let ring: Vec<u32> = (0..COLS)
+                        .map(|i| {
+                            let (s, c) = (i as f32 / COLS as f32 * TAU).sin_cos();
+                            let n = Vec3::new(c * sr, cr, s * sr);
+                            put(self, n * b.size * 0.5, n / b.size.max(Vec3::splat(1e-4)), 1.0)
+                        })
+                        .collect();
+                    for i in 0..old.len() {
+                        let j = (i + 1) % COLS;
+                        self.quad([old[i], old[j], ring[j], ring[i]]);
+                    }
+                    old = ring;
+                }
+            }
+        }
+    }
+
+    pub fn add(&mut self, o: &Solid) {
+        let k = self.at.len() as u32;
+        self.at.extend(&o.at);
+        self.normal.extend(&o.normal);
+        self.ink.extend(&o.ink);
+        self.index.extend(o.index.iter().map(|i| i + k));
+    }
+    pub fn moved(mut self, t: Transform) -> Solid {
+        self.at.iter_mut().for_each(|p| *p = t.transform_point(*p));
+        self.normal.iter_mut().for_each(|n| *n = t.rotation * *n);
+        self
+    }
+
+    /// Сетка для материала моделей: место точки уходит в развёртку, вещество рядом с ним, шероховатость в четвёртый канал цвета.
+    pub fn mesh(&self) -> Mesh {
+        let color: Vec<[f32; 4]> = self.ink.iter().map(|i| [i.color[0], i.color[1], i.color[2], i.rough]).collect();
+        let uv: Vec<[f32; 2]> = self.at.iter().map(|p| [p.x, p.y]).collect();
+        let more: Vec<[f32; 2]> = self.at.iter().zip(&self.ink).map(|(p, i)| [p.z, i.stuff as u8 as f32]).collect();
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.at.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normal.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, more)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, color)
+            .with_inserted_indices(Indices::U32(self.index.clone()))
+    }
 }
 
-/// Сетка из брусков.
+/// Модель из тел.
+pub fn solid(blocks: &[Block]) -> Solid {
+    let mut s = Solid::default();
+    blocks.iter().for_each(|b| s.block(b));
+    s
+}
 pub fn model(blocks: &[Block]) -> Mesh {
-    let (mut pos, mut normal, mut color, mut index) = (vec![], vec![], vec![], vec![]);
-    for f in faces(blocks) {
-        let k = pos.len() as u32;
-        pos.extend(f.at);
-        normal.extend([f.normal; 4]);
-        color.extend(f.color.map(|c| [c[0], c[1], c[2], 1.0]));
-        index.extend([0, 1, 2, 0, 2, 3].map(|i| i + k));
+    solid(blocks).mesh()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Замкнутая поверхность: каждое ребро встречается в обе стороны поровну, если склеить совпавшие вершины.
+    fn closed(s: &Solid) -> bool {
+        let key = |i: u32| s.at[i as usize].to_array().map(|v| (v * 1e5).round() as i32);
+        let mut edges = std::collections::BTreeMap::<_, i32>::new();
+        for t in s.index.chunks(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (a, b) = (key(a), key(b));
+                if a != b {
+                    *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+                }
+            }
+        }
+        edges.values().all(|n| *n == 0)
     }
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normal)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, color)
-        .with_inserted_indices(Indices::U32(index))
+
+    #[test]
+    fn bodies_are_closed_and_fit() {
+        for b in [Block::new([0.0; 3], [0.2, 0.1, 0.3], [0.5; 3]), Block::new([0.0; 3], [0.2, 0.1, 0.3], [0.5; 3]).tube(2), Block::new([0.0; 3], [0.2, 0.1, 0.3], [0.5; 3]).ball()] {
+            let s = solid(&[b]);
+            assert!(closed(&s));
+            assert!(s.at.iter().all(|p| p.x.abs() <= 0.1001 && p.y.abs() <= 0.0501 && p.z.abs() <= 0.1501));
+            // Лицо каждого треугольника смотрит наружу.
+            for t in s.index.chunks(3) {
+                let [p, q, r] = [0, 1, 2].map(|k| s.at[t[k] as usize]);
+                assert!((q - p).cross(r - p).dot(p + q + r) > 0.0);
+            }
+        }
+    }
 }

@@ -1,5 +1,9 @@
-//! Настройки игрока: громкости. Экран один для главного меню и паузы, хранится всё в `settings.txt` в папке игры.
-use crate::ui::*;
+//! Экран настроек, один для главного меню и паузы: звук и графика.
+//! Громкости живут здесь и хранятся в `settings.txt` в папке игры, графика — в `quality`.
+use crate::{
+    quality::{Opt, Quality},
+    ui::*,
+};
 use bevy::prelude::*;
 use std::path::PathBuf;
 
@@ -100,17 +104,40 @@ impl Settings {
 
 /// Значение рядом с ручкой.
 #[derive(Component)]
-struct Value(Group);
+enum Value {
+    Sound(Group),
+    Graphic(Opt),
+}
 
-/// Содержимое экрана настроек.
+/// Содержимое экрана настроек: слева звук, справа графика.
 pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
     p.spawn(title(f, "НАСТРОЙКИ"));
-    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(22), ..at(LEFT, BODY) }).with_children(|p| {
-        p.spawn((Node { margin: UiRect::bottom(px(8)), ..default() }, children![stencil(f, "Звук", 32.0, 500, BONE)]));
+    let list = |p: &mut ChildSpawnerCommands, left: f32, head: &str, rows: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
+        // Двенадцать строк графики должны уместиться на экране без прокрутки.
+        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..at(left, BODY - 20.0) }).with_children(|p| {
+            p.spawn((Node { margin: UiRect::bottom(px(8)), ..default() }, children![stencil(f, head, 32.0, 500, BONE)]));
+            rows(p);
+        });
+    };
+    let name = |p: &mut ChildSpawnerCommands, width: f32, s: &str| {
+        p.spawn(Node { width: px(width), flex_shrink: 0.0, ..default() }).with_child((text(f, s, TEXT, DIM), TextLayout::no_wrap()));
+    };
+    list(p, LEFT, "Звук", &mut |p| {
         for g in GROUPS {
             p.spawn(row(0.0)).with_children(|p| {
-                p.spawn(Node { width: px(260), flex_shrink: 0.0, ..default() }).with_child(text(f, g.name(), TEXT, DIM));
-                steps(p, f, Value(g), Press::Volume(g, -1), Press::Volume(g, 1));
+                name(p, 220.0, g.name());
+                steps(p, f, Value::Sound(g), 150.0, Press::Volume(g, -1), Press::Volume(g, 1));
+            });
+        }
+    });
+    list(p, 760.0, "Графика", &mut |p| {
+        for o in Opt::ALL {
+            p.spawn(row(0.0)).with_children(|p| {
+                name(p, 350.0, o.name());
+                steps(p, f, Value::Graphic(o), 230.0, Press::Graphic(o, -1), Press::Graphic(o, 1));
+                if !o.about().is_empty() {
+                    p.spawn(Node { margin: UiRect::left(px(24)), max_width: px(380), ..default() }).with_child(text(f, o.about(), 22.0, DIM));
+                }
             });
         }
     });
@@ -120,9 +147,12 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
     });
 }
 
-fn write(set: Res<Settings>, mut all: Query<(&Value, &mut Text)>) {
+fn write(set: Res<Settings>, quality: Res<Quality>, mut all: Query<(&Value, &mut Text)>) {
     for (v, mut t) in &mut all {
-        let new = set.shown(v.0);
+        let new = match *v {
+            Value::Sound(g) => set.shown(g),
+            Value::Graphic(o) => o.values()[quality.get(o)].into(),
+        };
         if t.0 != new {
             t.0 = new;
         }

@@ -162,8 +162,8 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
             p.spawn((Label::About, text(f, "", TEXT, DIM)));
         });
     });
-    line(p, "Сутки длятся", &mut |p| steps(p, f, Label::Day, Press::Day(-1), Press::Day(1)));
-    line(p, "Зомби в городе", &mut |p| steps(p, f, Label::Density, Press::Density(-1), Press::Density(1)));
+    line(p, "Сутки длятся", &mut |p| steps(p, f, Label::Day, 150.0, Press::Day(-1), Press::Day(1)));
+    line(p, "Зомби в городе", &mut |p| steps(p, f, Label::Density, 150.0, Press::Density(-1), Press::Density(1)));
     line(p, "Город", &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             p.spawn(row(40.0)).with_children(|p| {

@@ -1,7 +1,6 @@
 //! Звуки партии. Каждый собирается кодом при старте: шум, удары и тоны, без чужих файлов.
 use crate::{
     Phase,
-    bodies::roofed,
     effects::News,
     player::Eye,
     session::Session,
@@ -583,7 +582,7 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
 
 /// Ветер звучит всегда, под крышей тише. Громкость меняется плавно.
 fn breeze(s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, time: Res<Time<Real>>, mut wind: Query<&mut AudioSink, With<Breeze>>, mut now: Local<f32>) {
-    let roof = s.is_some_and(|s| roofed(&s, eye.translation - Vec3::Y));
+    let roof = s.is_some_and(|s| s.world().ray(eye.translation.into(), [0.0, 1.0, 0.0], world::NY as f32, |b| !b.clear()).is_some());
     let to = Kind::Wind.level().0 * if roof { 0.4 } else { 1.0 } * set.volume(Group::Air);
     *now += (to - *now) * (1.0 - (-3.0 * time.delta_secs()).exp());
     for mut w in &mut wind {

@@ -1,8 +1,8 @@
 //! Небо, солнце, луна и туман по часам партии.
-use crate::{Phase, chunks::REACH, mesher::S, player::Eye, session::Session};
+use crate::{Phase, mesher::S, player::Eye, quality::Quality, session::Session};
 use bevy::{
     asset::embedded_asset,
-    light::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver},
+    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, FogVolume, NotShadowCaster, NotShadowReceiver, VolumetricFog, VolumetricLight},
     prelude::*,
     render::render_resource::{AsBindGroup, ShaderType},
     shader::ShaderRef,
@@ -34,6 +34,10 @@ struct Dome(Handle<SkyMaterial>);
 /// Единственный направленный свет: днём солнце, ночью луна. Меняются местами, когда оба погашены.
 #[derive(Component)]
 struct Beam;
+
+/// Воздух с пылью вокруг игрока: в нём видны лучи.
+#[derive(Component)]
+struct Haze;
 
 /// Освещение на данный час.
 #[derive(Clone, Copy, Debug)]
@@ -79,15 +83,32 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     commands.spawn((
         Beam,
         DirectionalLight { illuminance: 0.0, shadow_maps_enabled: true, shadow_depth_bias: 0.04, shadow_normal_bias: 1.4, ..default() },
-        CascadeShadowConfigBuilder { num_cascades: 4, first_cascade_far_bound: 12.0, maximum_distance: 180.0, ..default() }.build(),
+        VolumetricLight,
+        CascadeShadowConfigBuilder::default().build(),
     ));
+    commands.spawn((Haze, FogVolume { density_factor: 0.0, absorption: 0.02, scattering: 0.5, scattering_asymmetry: 0.72, ..default() }, Transform::from_scale(Vec3::new(160.0, 70.0, 160.0))));
+}
+
+/// Тени по настройкам: размер карты, дальность, число ступеней.
+fn shadows(quality: Res<Quality>, mut map: ResMut<DirectionalLightShadowMap>, mut commands: Commands, mut beam: Single<(Entity, &mut DirectionalLight), With<Beam>>) {
+    if !quality.is_changed() {
+        return;
+    }
+    beam.1.shadow_maps_enabled = quality.shadows().is_some();
+    if let Some((size, far)) = quality.shadows() {
+        map.size = size;
+        let config = CascadeShadowConfigBuilder { num_cascades: if size > 1024 { 4 } else { 3 }, first_cascade_far_bound: 9.0, maximum_distance: far, ..default() };
+        commands.entity(beam.0).insert(config.build());
+    }
 }
 
 fn update(
     session: Res<Session>,
+    quality: Res<Quality>,
     mut dome: Single<(&Dome, &mut Transform, &mut Visibility), Without<Beam>>,
     mut beam: Single<(&mut DirectionalLight, &mut Transform), With<Beam>>,
-    mut eye: Single<(&GlobalTransform, &mut DistanceFog), With<Eye>>,
+    mut eye: Single<(&GlobalTransform, &mut DistanceFog, Option<&mut VolumetricFog>), With<Eye>>,
+    mut haze: Single<(&mut Transform, &mut FogVolume), (With<Haze>, Without<Beam>, Without<Dome>)>,
     mut mats: ResMut<Assets<SkyMaterial>>,
     mut ambient: ResMut<GlobalAmbientLight>,
 ) {
@@ -95,9 +116,9 @@ fn update(
     // Общая светлота: и солнце над горизонтом, и заря.
     let light = (h.day * 0.85 + h.dusk * 0.15).clamp(0.0, 1.0);
     let night = mix(Vec3::new(0.004, 0.006, 0.013), Vec3::new(0.007, 0.010, 0.022), h.night);
-    let zenith = mix(night, mix(Vec3::new(0.10, 0.12, 0.24), Vec3::new(0.12, 0.27, 0.58), h.day), light);
+    let zenith = mix(night, mix(Vec3::new(0.10, 0.12, 0.24), Vec3::new(0.13, 0.25, 0.47), h.day), light);
     let night_edge = mix(Vec3::new(0.008, 0.010, 0.016), Vec3::new(0.018, 0.024, 0.040), h.night);
-    let edge = mix(night_edge, mix(Vec3::new(0.62, 0.34, 0.22), Vec3::new(0.62, 0.70, 0.78), h.day * (1.0 - h.dusk * 0.6)), light.max(h.dusk * 0.7));
+    let edge = mix(night_edge, mix(Vec3::new(0.62, 0.34, 0.22), Vec3::new(0.55, 0.61, 0.66), h.day * (1.0 - h.dusk * 0.6)), light.max(h.dusk * 0.7));
     let glow = mix(Vec3::new(1.0, 0.42, 0.14), Vec3::new(1.0, 0.92, 0.76), h.day * (1.0 - h.dusk));
 
     let (dome, at, seen) = &mut *dome;
@@ -108,7 +129,7 @@ fn update(
     }
 
     let (beam, dir) = &mut *beam;
-    let (to, lux, color) = if h.day > 0.0 { (h.sun, 11_000.0 * h.day, mix(glow, Vec3::ONE, 0.25)) } else { (h.moon, 95.0 * h.night, Vec3::new(0.62, 0.74, 1.0)) };
+    let (to, lux, color) = if h.day > 0.0 { (h.sun, 15_500.0 * h.day, mix(glow, Vec3::ONE, 0.12)) } else { (h.moon, 120.0 * h.night, Vec3::new(0.62, 0.74, 1.0)) };
     dir.look_to(-to, Vec3::Y);
     beam.illuminance = lux;
     beam.color = Color::linear_rgb(color.x, color.y, color.z);
@@ -119,17 +140,28 @@ fn update(
     let sky = mix(sky, Vec3::splat(bright), 0.4);
     ambient.color = Color::linear_rgb(sky.x / bright, sky.y / bright, sky.z / bright);
     // Ночью глаз привыкает: силуэты видно и без фонарика.
-    ambient.brightness = 30.0 + 2900.0 * light;
+    ambient.brightness = 30.0 + 1750.0 * light;
 
-    let reach = (REACH * S) as f32;
+    let reach = (quality.reach() * S) as f32;
+    // Пыль в воздухе: гуще на заре, ночью её освещает только луна.
+    haze.0.translation = eye.0.translation().with_y(33.0);
+    haze.1.density_factor = 0.008 + 0.02 * h.dusk;
+    haze.1.light_tint = Color::WHITE;
+    haze.1.light_intensity = 0.5;
+    if let Some(v) = &mut eye.2 {
+        v.ambient_intensity = 0.0;
+    }
     let fog = &mut eye.1;
+    // У солнца дымка светлее и теплее.
+    fog.directional_light_color = Color::linear_rgba(glow.x, glow.y, glow.z, 0.35 * h.day.max(h.dusk * 0.8));
+    fog.directional_light_exponent = 14.0;
     fog.color = Color::linear_rgb(edge.x, edge.y, edge.z);
-    fog.falloff = FogFalloff::Linear { start: reach * (0.12 + 0.2 * light), end: reach * (0.62 + 0.3 * light) };
+    fog.falloff = FogFalloff::Linear { start: reach * (0.10 + 0.14 * light), end: reach * (0.62 + 0.36 * light) };
 }
 
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/sky.wesl");
-    app.add_plugins(MaterialPlugin::<SkyMaterial>::default()).add_systems(Startup, setup).add_systems(Update, update.after(crate::player::camera).run_if(in_state(Phase::Play)));
+    app.add_plugins(MaterialPlugin::<SkyMaterial>::default()).add_systems(Startup, setup).add_systems(Update, shadows).add_systems(Update, update.after(crate::player::camera).run_if(in_state(Phase::Play)));
 }
 
 #[cfg(test)]

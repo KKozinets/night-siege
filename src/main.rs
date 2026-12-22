@@ -7,8 +7,10 @@ mod about;
 mod arms;
 mod blocks;
 mod bodies;
+mod cars;
 mod chunks;
 mod effects;
+mod figure;
 mod hud;
 mod icons;
 mod input;
@@ -19,7 +21,9 @@ mod menu;
 mod mesher;
 mod player;
 mod props;
+mod quality;
 mod screens;
+mod sculpt;
 mod session;
 mod settings;
 mod shapes;
@@ -63,7 +67,7 @@ struct Loading {
     paint: Option<Task<(Image, Image)>>,
 }
 
-fn load(mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>) {
+fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>) {
     let (pool, setup) = (AsyncComputeTaskPool::get(), menu.setup);
     info!("город {}", setup.seed);
     if l.auto {
@@ -74,8 +78,10 @@ fn load(mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>
         (menu.error, menu.page) = (Some(e), menu::Page::New);
         next.set(Phase::Menu);
     }
-    if looks.is_none() {
-        l.paint = Some(pool.spawn(async { textures::paint_all() }));
+    // Текстуры рисуются один раз и ещё раз, если сменилась их подробность.
+    let side = quality.texels();
+    if looks.is_none_or(|l| l.side != side) {
+        l.paint = Some(pool.spawn(async move { textures::paint_all(side) }));
     }
 }
 
@@ -148,7 +154,8 @@ fn main() -> AppExit {
         .init_resource::<Controls>()
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
-        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
+        .insert_resource(args.quality)
+        .add_plugins((quality::plugin, look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     if !auto {

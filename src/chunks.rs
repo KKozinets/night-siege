@@ -3,7 +3,8 @@
 use crate::{
     Phase,
     look::Looks,
-    mesher::{Buf, LEVELS, PAD, Region, S, build},
+    quality::Quality,
+    mesher::{Buf, Detail, LEVELS, PAD, Region, S, build},
     session::Session,
 };
 use bevy::{
@@ -18,8 +19,6 @@ use bevy::{
 use std::time::Instant;
 use world::{NX, NZ};
 
-/// Дальность прорисовки в чанках: 288 блоков.
-pub const REACH: i32 = 9;
 /// До скольких чанков строить со всей мебелью и плавным светом. Дальше сетки проще.
 const FINE: i32 = 4;
 /// Сколько столбов чанков ставить за кадр: больше — заметны рывки.
@@ -29,18 +28,20 @@ const PER_FRAME: usize = 6;
 const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
 
 type Key = (i32, i32);
-type Ready = [[Option<(Mesh, Aabb)>; 3]; LEVELS];
+/// Видов сеток в чанке: сплошное, дырявое, прозрачное, трава.
+const KINDS: usize = 4;
+type Ready = [[Option<(Mesh, Aabb)>; KINDS]; LEVELS];
 
 /// Столб чанков: сущности по высоте и виду сетки.
 #[derive(Default)]
 struct Column {
-    parts: [[Option<Entity>; 3]; LEVELS],
-    fine: bool,
+    parts: [[Option<Entity>; KINDS]; LEVELS],
+    detail: Detail,
 }
 
 struct Job {
     key: Key,
-    fine: bool,
+    detail: Detail,
     task: Task<(Ready, Built)>,
 }
 /// Цена одного столба: время сборки и число граней.
@@ -92,11 +93,11 @@ fn mesh(b: Buf) -> Option<(Mesh, Aabb)> {
     Some((m, Aabb::from_min_max(lo, hi)))
 }
 
-fn compute(r: Region, fine: bool) -> (Ready, Built) {
+fn compute(r: Region, detail: Detail) -> (Ready, Built) {
     let t = Instant::now();
-    let m = build(&r, fine);
-    let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads()).sum();
-    let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear)]);
+    let m = build(&r, detail);
+    let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads()).sum();
+    let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear), mesh(m.grass)]);
     (ready, Built { secs: t.elapsed().as_secs_f32(), quads })
 }
 
@@ -115,10 +116,10 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
                 commands.entity(e).insert((m, aabb));
                 continue;
             }
-            let look = [&looks.solid, &looks.cut, &looks.clear][kind].clone();
+            let look = [&looks.solid, &looks.cut, &looks.clear, &looks.cut][kind].clone();
             let at = Transform::from_xyz((key.0 * S) as f32, (level as i32 * S) as f32, (key.1 * S) as f32);
             let mut e = commands.spawn((m, aabb, MeshMaterial3d(look), at));
-            if kind == 2 {
+            if kind >= 2 {
                 e.insert(NotShadowCaster);
             }
             *slot = Some(e.id());
@@ -126,8 +127,8 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
     }
 }
 
-fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>) {
-    let c = &mut *chunks;
+fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>) {
+    let (c, reach) = (&mut *chunks, quality.reach());
     // Готовое: ставим по нескольку столбов за кадр.
     let mut placed = 0;
     c.jobs.retain_mut(|j| {
@@ -136,7 +137,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         }
         let Some((ready, b)) = check_ready(&mut j.task) else { return true };
         let col = c.done.entry(j.key).or_default();
-        col.fine = j.fine;
+        col.detail = j.detail;
         place(&mut commands, &mut meshes, &looks, col, j.key, ready);
         placed += 1;
         c.built += 1;
@@ -154,7 +155,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         c.stale.extend(touched(d[0], d[2]).filter(|k| c.done.contains_key(k) || c.jobs.iter().any(|j| j.key == *k)));
     }
     // Далёкое убираем с запасом в чанк, чтобы на границе не строить туда-сюда.
-    let gone: Vec<Key> = c.done.keys().filter(|k| far(k) > (REACH + 1).pow(2)).copied().collect();
+    let gone: Vec<Key> = c.done.keys().filter(|k| far(k) > (reach + 1).pow(2)).copied().collect();
     for k in gone {
         for e in c.done.remove(&k).into_iter().flat_map(|c| c.parts).flatten().flatten() {
             commands.entity(e).despawn();
@@ -162,10 +163,13 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         c.stale.remove(&k);
     }
 
+    // Квадрат расстояния до столба решает, насколько он подробный.
+    let lush = quality.grass();
+    let detail = |d: i32| if lush.is_some_and(|g| d <= g * g) { Detail::Lush } else if d <= FINE.pow(2) { Detail::Fine } else { Detail::Far };
     // Подошли ближе — нужны подробности, отошли с запасом — лишние убираем.
     for (k, col) in &c.done {
         let d = far(k);
-        if !col.fine && d <= FINE.pow(2) || col.fine && d > (FINE + 1).pow(2) {
+        if col.detail < detail(d) || col.detail > detail(((d as f32).sqrt() - 1.0).max(0.0).powi(2) as i32) {
             c.stale.insert(*k);
         }
     }
@@ -178,11 +182,11 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     let busy = |k: &Key| c.jobs.iter().any(|j| j.key == *k);
     // Сначала перестройка того, что уже видно, потом новое по близости.
     let mut want: Vec<(bool, i32, Key)> = c.stale.iter().filter(|k| !busy(k)).map(|k| (false, far(k), *k)).collect();
-    for x in -REACH..=REACH {
-        for z in -REACH..=REACH {
+    for x in -reach..=reach {
+        for z in -reach..=reach {
             let k = (here.0 + x, here.1 + z);
             let on_map = (0..NX / S).contains(&k.0) && (0..NZ / S).contains(&k.1);
-            if on_map && x * x + z * z <= REACH * REACH && !c.done.contains_key(&k) && !busy(&k) {
+            if on_map && x * x + z * z <= reach * reach && !c.done.contains_key(&k) && !busy(&k) {
                 want.push((true, x * x + z * z, k));
             }
         }
@@ -191,8 +195,8 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
         let r = Region::cut(session.world(), key.0 * S, key.1 * S);
-        let fine = d <= FINE.pow(2);
-        c.jobs.push(Job { key, fine, task: pool.spawn(async move { compute(r, fine) }) });
+        let detail = detail(d);
+        c.jobs.push(Job { key, detail, task: pool.spawn(async move { compute(r, detail) }) });
     }
 }
 

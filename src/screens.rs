@@ -80,9 +80,10 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
         p.spawn(frame()).with_children(|p| {
             p.spawn(title(&f, "СУМКА"));
             p.spawn((Body::Load, Node { width: px(486), ..at(360.0, 90.0) }));
-            // Запас по краям, чтобы рамка выбранной ячейки не обрезалась.
+            // Запас по краям, чтобы рамка выбранной ячейки не обрезалась, и ещё немного: на экране ниже 1080 точек
+            // размеры округляются, и шестая ячейка уходила на новую строку.
             let side = |n: usize| n as f32 * (CELL + GAP) - GAP + 8.0;
-            p.spawn((Body::Grid, Scroll, Node { width: px(side(COLS)), height: px(side(ROWS)), padding: UiRect::all(px(4)), flex_wrap: FlexWrap::Wrap, column_gap: px(GAP), row_gap: px(GAP), align_content: AlignContent::FlexStart, overflow: Overflow::scroll_y(), ..at(LEFT - 4.0, BODY - 4.0) }));
+            p.spawn((Body::Grid, Scroll, Node { width: px(side(COLS) + 4.0), height: px(side(ROWS)), padding: UiRect::all(px(4)), flex_wrap: FlexWrap::Wrap, column_gap: px(GAP), row_gap: px(GAP), align_content: AlignContent::FlexStart, overflow: Overflow::scroll_y(), ..at(LEFT - 4.0, BODY - 4.0) }));
             p.spawn((Body::State, Node { width: px(726), flex_direction: FlexDirection::Column, row_gap: px(16), ..at(LEFT, 838.0) }));
             p.spawn((Body::Tag, Node { flex_direction: FlexDirection::Column, row_gap: px(16), width: px(420), ..at(930.0, BODY) }));
             p.spawn((Body::Man, Node { width: px(420), height: px(690), ..at(1390.0, 176.0) }));

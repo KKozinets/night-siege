@@ -2,6 +2,8 @@
 use crate::{
     Phase,
     arms::weapon,
+    bodies::sky_at,
+    look::{ModelMaterial, ModelSkin, tag},
     session::Session,
     shapes::{Block, model},
 };
@@ -18,7 +20,7 @@ struct Goods {
     all: Vec<Handle<Mesh>>,
     wire: Handle<Mesh>,
     arrow: Handle<Mesh>,
-    look: Handle<StandardMaterial>,
+    look: Handle<ModelMaterial>,
 }
 #[derive(Component)]
 struct Lying;
@@ -125,12 +127,12 @@ pub fn flying() -> Vec<Block> {
     vec![b([0.0; 3], [0.012, 0.012, 0.62], PALE), b([0.0, 0.0, 0.27], [0.004, 0.05, 0.08], RED), b([0.0, 0.0, 0.27], [0.05, 0.004, 0.08], RED), b([0.0, 0.0, -0.32], [0.018, 0.018, 0.04], STEEL)]
 }
 
-fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, skin: Res<ModelSkin>) {
     commands.insert_resource(Goods {
         all: ALL_ITEMS.iter().map(|i| meshes.add(model(&blocks(*i)))).collect(),
         wire: meshes.add(model(&stretched())),
         arrow: meshes.add(model(&flying())),
-        look: mats.add(StandardMaterial { perceptual_roughness: 0.8, reflectance: 0.3, ..default() }),
+        look: skin.0.clone(),
     });
 }
 
@@ -152,7 +154,7 @@ fn lay(mut commands: Commands, s: Res<Session>, g: Res<Goods>, mut shown: Local<
         let mesh = if *set && *i == Item::Tripwire { &g.wire } else { &g.all[*i as usize] };
         // Оружие ложится на бок.
         let (lie, up) = if weapon(*i).is_some() { (Quat::from_rotation_z(FRAC_PI_2), 0.03) } else { (Quat::IDENTITY, 0.0) };
-        commands.spawn((Lying, Mesh3d(mesh.clone()), MeshMaterial3d(g.look.clone()), Transform::from_translation(at + Vec3::Y * up).with_rotation(Quat::from_rotation_y(turn) * lie)));
+        commands.spawn((Lying, Mesh3d(mesh.clone()), MeshMaterial3d(g.look.clone()), tag(sky_at(&s, at), 0.0, 0), Transform::from_translation(at + Vec3::Y * up).with_rotation(Quat::from_rotation_y(turn) * lie)));
     }
     *shown = near;
 }
@@ -182,7 +184,7 @@ fn fly(mut commands: Commands, s: Res<Session>, g: Res<Goods>, mut all: Query<(E
                 }
             }
             None => {
-                commands.spawn((Airborne, Mesh3d(mesh.clone()), MeshMaterial3d(g.look.clone()), at));
+                commands.spawn((Airborne, Mesh3d(mesh.clone()), MeshMaterial3d(g.look.clone()), tag(sky_at(&s, f.p.into()), 0.0, 0), at));
             }
         }
     }

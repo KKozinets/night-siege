@@ -638,6 +638,36 @@ mod tests {
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(e));
     }
 
+    /// G доходит до сервера: топор из рук ложится на землю, и в сумке его больше нет.
+    #[test]
+    fn drop_key_puts_the_axe_down() {
+        let rules = Rules::standard();
+        let setup = Setup::new(1, &rules);
+        let mut g = sim::Game::start(setup, rules).unwrap();
+        g.players[0].put(sim::Item::Axe, 1, Some(sim::Thing::new(sim::Item::Axe)));
+        g.players[0].weapon = Some(sim::Item::Axe);
+        let hosting = net::Hosting { setup, resume: Some(Box::new(move |_| Ok(g))), ..default() };
+        let mut c = Client::solo("Один", hosting).unwrap();
+        let t = Instant::now();
+        while !(c.phase() == net::Phase::Playing && c.view().time > 0.0 && c.view().me.weapon.is_some()) {
+            assert!(t.elapsed() < Duration::from_secs(90), "{:?}", c.phase());
+            c.poll(0.016, &Input::default());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut s = Session::net(c);
+        s.step(0.016, Input::default());
+        assert_eq!(s.now().me.weapon, Some(sim::Item::Axe));
+        let (mut keys, mut ctl) = (ButtonInput::<KeyCode>::default(), Controls::default());
+        keys.press(KeyCode::KeyG);
+        ctl.feed(&keys, &ButtonInput::default(), Vec2::ZERO, &s.now().me);
+        for _ in 0..30 {
+            s.step(0.016, ctl.take(0.016));
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        assert_eq!((s.now().me.weapon, s.now().me.bag[sim::Item::Axe as usize]), (None, 0));
+        assert!(s.now().drops.iter().any(|d| d.0 == sim::Item::Axe));
+    }
+
     /// Клавиши доходят до сервера: человек уходит с места, а после паузы снова идёт.
     #[test]
     fn keys_move_the_player() {

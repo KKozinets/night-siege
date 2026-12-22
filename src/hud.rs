@@ -4,7 +4,7 @@ use crate::{
     Phase,
     icons::{Glyph, Icons, LIDS, RING, frame},
     input::DIGITS,
-    player::FOV,
+    quality::Quality,
     session::{Me, QUICK, Session, View, melee},
     shot::Shots,
     ui::*,
@@ -560,10 +560,10 @@ fn cells(s: Res<Session>, mut cells: Query<(&Cell, &mut BackgroundColor, &mut Bo
 }
 
 /// Прицел показывает настоящий разброс: пуля ляжет между чёрточками.
-fn aim(s: Res<Session>, hud: Res<Hud>, window: Single<&Window>, scale: Res<UiScale>, mut ticks: Query<(&Tick, &mut UiTransform, &mut Visibility)>) {
+fn aim(s: Res<Session>, hud: Res<Hud>, window: Single<&Window>, scale: Res<UiScale>, quality: Res<Quality>, mut ticks: Query<(&Tick, &mut UiTransform, &mut Visibility)>) {
     let me = &s.now().me;
     let gun = me.weapon.is_some_and(|w| !melee(w));
-    let gap = 14.0 + me.spread.tan() / (FOV / 2.0).tan() * window.height() / 2.0 / scale.0;
+    let gap = 14.0 + me.spread.tan() / (quality.fov() / 2.0).tan() * window.height() / 2.0 / scale.0;
     for (t, mut at, mut seen) in &mut ticks {
         let to = (t.0 * gap).round();
         at.set_if_neq(UiTransform::from_translation(Val2::px(to.x, to.y)));
