@@ -207,7 +207,7 @@ pub fn draw(c: &City) -> Vec<u8> {
         k = mix(k, LINE, (1.0 - (drive - 0.42).abs() * 5.0).max(0.0) * 0.22);
         k = mix(k, ROAD, step(0.4, 0.65, drive));
         // Железная дорога: шпалы поперёк видны как пунктир.
-        k = mix(k, RAIL, on(&rail) * if (px + pz) / 5 % 2 == 0 { 0.9 } else { 0.35 });
+        k = mix(k, RAIL, on(&rail) * if ((px + pz) / 5).is_multiple_of(2) { 0.9 } else { 0.35 });
         let (px, pz) = (px as i32, pz as i32);
         let own = tall(px, pz);
         if own > 0 {
