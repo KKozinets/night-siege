@@ -7,6 +7,7 @@ mod brief;
 mod builtin;
 mod know;
 mod link;
+mod models;
 mod orders;
 pub mod play;
 mod report;
@@ -15,7 +16,8 @@ mod view;
 pub use brief::{SQ, briefing, spot, square};
 pub use builtin::Builtin;
 pub use know::{Contact, Field, Knowledge, Mark, RUN, STEP, Site, center, flat};
-pub use link::{Files, Model};
+pub use link::{Answer, Files, Limit, Model, Spend, Usage};
+pub use models::{Claude, Local};
 pub use orders::{Act, Order, Reply, schema};
 pub use report::{Memory, report};
 pub use view::{Pack, View};
@@ -45,8 +47,9 @@ pub struct Mind {
     pub voice: Option<String>,
     /// Кто принял последнее решение.
     pub author: &'static str,
-    /// Не пусто, если модель не отвечает.
+    /// Не пусто, если модель не отвечает или её нельзя больше спрашивать.
     pub error: String,
+    pub limit: Limit,
     /// Отказов подряд.
     pub fails: u32,
     /// Сколько ходов сделала модель и сколько встроенный разум.
@@ -82,6 +85,7 @@ impl Mind {
             voice: None,
             author: BUILTIN,
             error: String::new(),
+            limit: Limit::default(),
             fails: 0,
             turns: (0, 0),
             took: 0.0,
@@ -101,6 +105,19 @@ impl Mind {
     pub fn with_model(g: &Game, model: Box<dyn Model>) -> Self {
         let brief = briefing(&g.c, g.players.len());
         Mind { line: Some(Line::new(model, brief)), ..Self::new(g) }
+    }
+
+    /// Claude через API. Без ключа улей ведёт встроенный разум, причина в `error`.
+    pub fn claude(g: &Game) -> Self {
+        match Claude::from_env() {
+            Ok(c) => Self::with_model(g, Box::new(c)),
+            Err(error) => Mind { error, ..Self::new(g) },
+        }
+    }
+
+    /// Расход модели за партию.
+    pub fn spend(&self) -> Spend {
+        self.line.as_ref().map(|l| l.spend).unwrap_or_default()
     }
 
     /// Ждём ли ответа модели.
@@ -132,9 +149,9 @@ impl Mind {
         self.tell(g);
     }
 
-    /// Решает встроенный разум: модели нет или последнее донесение осталось без ответа.
+    /// Решает встроенный разум: модели нет, последнее донесение осталось без ответа или кончился лимит партии.
     fn alone(&self) -> bool {
-        self.line.is_none() || self.fails > 0
+        self.fails > 0 || self.line.as_ref().is_none_or(|l| !l.waiting() && self.limit.reached(&l.spend))
     }
 
     /// Ответ модели на прошлое донесение.
@@ -180,6 +197,10 @@ impl Mind {
             QUIET
         };
         let Some(line) = self.line.as_mut().filter(|l| !l.waiting() && due(g.time, self.last, gap)) else { return };
+        if self.limit.reached(&line.spend) {
+            self.error = format!("лимит модели на партию исчерпан: {}", line.spend.text());
+            return;
+        }
         // Старое уже на карте знаний, помнить его дословно незачем.
         let extra = self.events.len().saturating_sub(40);
         self.events.drain(..extra);

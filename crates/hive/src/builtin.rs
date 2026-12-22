@@ -42,6 +42,8 @@ enum Goal {
     Bridge(usize),
     Ambush(usize),
     Patrol(Cell),
+    /// Приказ модели: пусть стая сперва дойдёт.
+    Other,
 }
 
 struct Plan {
@@ -68,15 +70,19 @@ struct Need {
 pub struct Builtin {
     /// По номеру стаи: чем занята по решению встроенного разума.
     plans: Vec<Option<Plan>>,
+    /// Последний свой приказ каждой стае: по нему видно чужие.
+    mine: Vec<Option<Order>>,
     /// Куда послать не вышло (туда не дойти): больше не пробуем.
     bad: Vec<Goal>,
 }
 
 impl Builtin {
-    /// Решить, что делать. jobs — последний принятый приказ каждой стае: если его отдал кто-то другой, прежний план забыт.
+    /// Решить, что делать. jobs — последний принятый приказ каждой стае. Чужой приказ, который стая ещё выполняет, не перебивается без нужды:
+    /// иначе при каждом сбое связи стаи поворачивали бы на полпути.
     pub fn think(&mut self, v: &View, k: &Knowledge, jobs: &[Option<Order>]) -> Reply {
         let packs = v.packs();
         self.plans.resize_with(v.horde.groups.len(), || None);
+        self.mine.resize(v.horde.groups.len(), None);
         self.forget(v, k, jobs);
         let mut out = vec![];
         let mut why = vec![];
@@ -109,6 +115,16 @@ impl Builtin {
     fn forget(&mut self, v: &View, k: &Knowledge, jobs: &[Option<Order>]) {
         let hot: Vec<_> = k.fields.iter().zip(&v.taken).filter(|(_, t)| !**t).filter_map(|(f, _)| f.seen).filter(|s| v.time - s.t < HOT).collect();
         for (g, slot) in self.plans.iter_mut().enumerate() {
+            let job = jobs.get(g).and_then(|j| j.as_ref());
+            if job.is_some() && job != self.mine[g].as_ref() {
+                let known = slot.as_ref().is_some_and(|p| p.goal == Goal::Other && Some(&p.order) == job);
+                if v.horde.groups[g].arrived {
+                    *slot = None;
+                } else if !known {
+                    *slot = job.map(|o| Plan { order: o.clone(), goal: Goal::Other, value: SEARCH, since: v.time, until: f32::INFINITY });
+                }
+                continue;
+            }
             let Some(p) = slot else { continue };
             let done = match p.goal {
                 Goal::Site(_) => v.horde.groups[g].arrived,
@@ -117,7 +133,7 @@ impl Builtin {
                 Goal::Meet(c) => v.time - p.since > SETTLE && !hot.iter().any(|h| h.now && flat(mid(h.at), mid(c)) < 60.0),
                 _ => false,
             };
-            if done || v.time > p.until || jobs.get(g).is_none_or(|j| j.as_ref() != Some(&p.order)) {
+            if done || v.time > p.until || job != Some(&p.order) {
                 *slot = None;
             }
         }
@@ -270,9 +286,11 @@ impl Builtin {
             Goal::Bridge(i) => Order::new(g, Act::Guard, format!("M{}", i + 1)),
             Goal::Meet(c) => Order::new(g, Act::Go, point(c)),
             Goal::Patrol(c) => Order::new(g, Act::Guard, point(c)),
+            Goal::Other => return,
         };
         // Время на дорогу не входит в срок дела.
         let way = route(v, p.at, target(v, k, goal)) / PACE;
+        self.mine[g] = Some(order.clone());
         self.plans[g] = Some(Plan { order: order.clone(), goal, value, since: v.time, until: v.time + hold + way });
         out.push(order);
     }
@@ -304,6 +322,8 @@ fn target(v: &View, k: &Knowledge, goal: Goal) -> V3 {
         Goal::Site(i) | Goal::Ring(i) | Goal::Ambush(i) => k.sites[i].mid(),
         Goal::Bridge(i) => mid(v.c.bridges[i]),
         Goal::Meet(c) | Goal::Patrol(c) => mid(c),
+        // У чужого приказа место знает только он сам, путь к нему не нужен.
+        Goal::Other => [0.0; 3],
     }
 }
 

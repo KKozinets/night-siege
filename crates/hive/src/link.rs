@@ -11,7 +11,68 @@ pub trait Model: Send {
         Duration::from_secs(20)
     }
     /// brief — постоянная часть, report — донесение. Вызывается в отдельном потоке, по одному запросу за раз.
-    fn ask(&mut self, brief: &str, report: &str) -> Result<String, String>;
+    fn ask(&mut self, brief: &str, report: &str) -> Answer;
+}
+
+/// Ответ модели или причина, почему его нет, и сколько он стоил: оборванный ответ тоже стоит денег.
+pub struct Answer {
+    pub text: Result<String, String>,
+    pub usage: Usage,
+}
+impl From<Result<String, String>> for Answer {
+    fn from(text: Result<String, String>) -> Self {
+        Answer { text, usage: Usage::default() }
+    }
+}
+
+/// Расход одного запроса. input — все токены запроса, из них cached прочитано из кэша модели.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Usage {
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+    pub usd: f64,
+}
+
+/// Расход за партию.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Spend {
+    pub requests: u32,
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+    /// Примерно, по ценам на день, когда писался код. Своя модель бесплатна.
+    pub usd: f64,
+}
+impl Spend {
+    fn add(&mut self, u: Usage) {
+        self.input += u.input;
+        self.cached += u.cached;
+        self.output += u.output;
+        self.usd += u.usd;
+    }
+    pub fn text(&self) -> String {
+        format!("запросов {}, токенов {} (из кэша {}) и {} в ответах, примерно ${:.3}", self.requests, self.input, self.cached, self.output, self.usd)
+    }
+}
+
+/// Сколько можно потратить за партию (U-12). Дальше решает встроенный разум.
+#[derive(Clone, Copy, Debug)]
+pub struct Limit {
+    pub requests: u32,
+    pub tokens: u64,
+    pub usd: f64,
+}
+impl Default for Limit {
+    /// Часовая партия без перерыва в погонях укладывается с запасом.
+    fn default() -> Self {
+        Limit { requests: 1000, tokens: 12_000_000, usd: 1.0 }
+    }
+}
+impl Limit {
+    pub fn reached(&self, s: &Spend) -> bool {
+        s.requests >= self.requests || s.input + s.output >= self.tokens || s.usd >= self.usd
+    }
 }
 
 /// Модель в своём потоке. Одновременно не больше одного запроса.
@@ -19,7 +80,8 @@ pub(crate) struct Line {
     pub name: &'static str,
     timeout: Duration,
     ask: Sender<(u32, String)>,
-    got: Receiver<(u32, Result<String, String>)>,
+    got: Receiver<(u32, Answer)>,
+    pub spend: Spend,
     n: u32,
     wait: Option<(u32, Instant)>,
 }
@@ -36,13 +98,14 @@ impl Line {
                 }
             }
         });
-        Line { name, timeout, ask, got, n: 0, wait: None }
+        Line { name, timeout, ask, got, spend: Spend::default(), n: 0, wait: None }
     }
     pub fn waiting(&self) -> bool {
         self.wait.is_some()
     }
     pub fn send(&mut self, report: String) {
         self.n += 1;
+        self.spend.requests += 1;
         self.wait = Some((self.n, Instant::now()));
         // Поток жив, пока жив Line. Если модель в нём упала, это заметит poll.
         let _ = self.ask.send((self.n, report));
@@ -52,11 +115,14 @@ impl Line {
         let (n, since) = self.wait?;
         loop {
             match self.got.try_recv() {
-                Ok((k, r)) if k == n => {
-                    self.wait = None;
-                    return Some(r);
+                // Опоздавший ответ уже не нужен, но в расход идёт.
+                Ok((k, r)) => {
+                    self.spend.add(r.usage);
+                    if k == n {
+                        self.wait = None;
+                        return Some(r.text);
+                    }
                 }
-                Ok(_) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.wait = None;
                     return Some(Err("связь с моделью оборвалась".into()));
@@ -92,7 +158,12 @@ impl Model for Files {
     fn timeout(&self) -> Duration {
         self.timeout
     }
-    fn ask(&mut self, brief: &str, report: &str) -> Result<String, String> {
+    fn ask(&mut self, brief: &str, report: &str) -> Answer {
+        self.turn(brief, report).into()
+    }
+}
+impl Files {
+    fn turn(&mut self, brief: &str, report: &str) -> Result<String, String> {
         let (dir, orders) = (&self.dir, self.dir.join("orders.json"));
         let put = |name: &str, text: &str| {
             let tmp = dir.join("write.tmp");

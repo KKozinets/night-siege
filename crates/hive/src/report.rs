@@ -71,7 +71,7 @@ pub fn report(v: &View, k: &Knowledge, events: &[(f32, Event)], m: &Memory) -> S
         }
         s += ". В зданиях:";
         for (i, p) in top(&f.inn, LIKELY).into_iter().filter(|q| q.1 > 0.003) {
-            s += &format!("\n  {:.0}%: {}{}", p * 100.0, house(v.c, i), k.searched[i].map(|t| format!(", обыскано {} с назад", ago(t))).unwrap_or_default());
+            s += &format!("\n  {:.1}%: {}{}", p * 100.0, house(v.c, i), k.searched[i].map(|t| format!(", обыскано {} с назад", ago(t))).unwrap_or_default());
         }
     }
     // Здания рядом с последними вестями: чтобы было куда послать стаю.

@@ -1,6 +1,9 @@
 //! Охота без графики: выживший-программа против улья.
-//! run <сид> <минут> <none|builtin|files> <ускорение>
-//! none — улей без разума, только рефлексы; builtin — встроенный разум; files — ходы делает сессия Claude Code (бинарник hive).
+//! run <сид> <минут> <none|builtin|claude|local|files> <ускорение>
+//! none — улей без разума, только рефлексы; builtin — встроенный разум;
+//! claude — Claude Haiku через API, ключ в переменной ANTHROPIC_API_KEY;
+//! local — своя модель за адресом, совместимым с OpenAI (HIVE_MODEL_URL и HIVE_MODEL);
+//! files — ходы делает сессия Claude Code (бинарник hive).
 use hive::play::Play;
 use hive::*;
 use std::time::*;
@@ -15,16 +18,16 @@ fn main() {
     let mut p = Play::new(seed);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hive");
     // С моделью игра идёт в темпе часов: ответ приходит через настоящие секунды.
-    let mut live = false;
+    let live = matches!(who.as_str(), "claude" | "local" | "files");
     p.mind = match who.as_str() {
         "none" => None,
         "builtin" => Some(Mind::new(&p.g)),
-        "files" => {
-            live = true;
-            Some(Mind::with_model(&p.g, Box::new(Files::new(dir, Duration::from_secs(120)))))
-        }
-        _ => panic!("разум «{who}» неизвестен: none, builtin или files"),
+        "claude" => Some(Mind::claude(&p.g)),
+        "local" => Some(Mind::with_model(&p.g, Box::new(Local::from_env()))),
+        "files" => Some(Mind::with_model(&p.g, Box::new(Files::new(dir, Duration::from_secs(120))))),
+        _ => panic!("разум «{who}» неизвестен: none, builtin, claude, local или files"),
     };
+    let mut trouble = String::new();
     let (mut spent, mut worst) = (Duration::ZERO, Duration::ZERO);
     let mut hunted = false;
     let t0 = Instant::now();
@@ -38,6 +41,10 @@ fn main() {
         worst = worst.max(e);
         let g = &mut p.g;
         if let Some(m) = &mut p.mind {
+            if m.error != trouble {
+                trouble = m.error.clone();
+                println!("[{:4.0} с] СВЯЗЬ: {}", g.time, if trouble.is_empty() { "модель снова отвечает" } else { &trouble });
+            }
             if m.turns != shown && !m.orders.is_empty() {
                 println!("[{:4.0} с] УЛЕЙ ({}): {}\n      приказы: {}", g.time, m.author, m.thought, m.orders.join("; "));
                 if let Some(v) = m.voice.take() {
@@ -69,7 +76,7 @@ fn main() {
     }
     let (g, me) = (&p.g, &p.g.players[0]);
     if let Some(m) = &p.mind {
-        println!("РАЗУМ ходов модели {}, встроенного {}{}", m.turns.0, m.turns.1, if m.error.is_empty() { String::new() } else { format!(", последняя ошибка: {}", m.error) });
+        println!("РАЗУМ ходов модели {}, встроенного {}; {}", m.turns.0, m.turns.1, m.spend().text());
     }
     println!("СВЕРКА {:016x}", g.digest());
     println!("ИТОГ {} за {:.0} с, hp {:.0}, еда {:.0}, вода {:.0}, детали {:?}, погонь {}, убито {}, кадр в среднем {:?}, худший {:?}", p.fate().name(), g.time, me.hp, me.food, me.water, g.parts, p.chases.len(), g.kills(), spent / p.steps.max(1), worst);
