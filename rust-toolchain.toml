@@ -1,0 +1,5 @@
+# Версия Rust для всех: Bevy 0.20.1 требует 1.97.1; одна версия — одинаковые замечания clippy локально и в CI.
+[toolchain]
+channel = "1.97.1"
+components = ["clippy"]
+profile = "minimal"

@@ -8,8 +8,8 @@ impl Horde {
         for (k, h) in humans.iter().enumerate() {
             self.chase[k].t -= dt;
             let chased = self.bodies.iter().any(|b| b.mode == Mode::Chase && b.target == Some(k));
-            if chased && h.alive && self.chase[k].t <= 0.0 {
-                if let Some(n) = env.nav.snap(cell(h.p)) {
+            if chased && h.alive && self.chase[k].t <= 0.0
+                && let Some(n) = env.nav.snap(cell(h.p)) {
                     let c = &mut self.chase[k];
                     c.t = 0.2;
                     if n != c.at || c.field.is_empty() {
@@ -17,7 +17,6 @@ impl Horde {
                         c.at = n;
                     }
                 }
-            }
         }
         // Погоня за тем, кого больше нет, кончается.
         for b in &mut self.bodies {
@@ -235,7 +234,7 @@ impl Horde {
     /// Раз в секунду тела замечают открытые двери и выпотрошенные ящики.
     fn evidence(&mut self, env: &mut Env) {
         let tick = (env.time * 20.0) as usize;
-        for i in (0..self.bodies.len()).filter(|i| (i + tick) % 20 == 0) {
+        for i in (0..self.bodies.len()).filter(|i| (i + tick).is_multiple_of(20)) {
             if !self.bodies[i].alive() {
                 continue;
             }

@@ -278,11 +278,10 @@ impl Nav {
                 let n = [c[0] + dx, c[1] + dy, c[2] + dz];
                 // Вверх можно шагнуть, если над головой свободно у нижней из двух клеток.
                 let low = if dy > 0 { c } else { n };
-                if let Some(i) = self.at(n) {
-                    if dy == 0 || w.get([low[0], low[1] + 2, low[2]]).pass() {
+                if let Some(i) = self.at(n)
+                    && (dy == 0 || w.get([low[0], low[1] + 2, low[2]]).pass()) {
                         return i;
                     }
-                }
             }
             NONE
         })

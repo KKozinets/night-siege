@@ -25,8 +25,6 @@ world = { path = "crates/world" }
 citygen = { path = "crates/citygen" }
 horde = { path = "crates/horde" }
 sim = { path = "crates/sim" }
-hive = { path = "crates/hive" }
-net = { path = "crates/net" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ron = "0.12"
@@ -39,6 +37,8 @@ unsafe_code = "forbid"
 many_single_char_names = "allow"
 type_complexity = "allow"
 too_many_arguments = "allow"
+needless_range_loop = "allow"
+should_implement_trait = "allow"
 
 [profile.release]
 opt-level = 3

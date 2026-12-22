@@ -89,8 +89,8 @@ impl Game {
             self.attack(k);
         }
         let t = self.target(k);
-        if i.board {
-            if let Some((c, B::Door)) = t {
+        if i.board
+            && let Some((c, B::Door)) = t {
                 if self.players[k].has(Item::Boards) > 0 {
                     let c = self.door_base(c);
                     self.players[k].bag[Item::Boards as usize] -= 1;
@@ -102,7 +102,6 @@ impl Game {
                     self.say(k, "Нет досок");
                 }
             }
-        }
         if i.press {
             match t {
                 Some((c, B::Door)) => {
@@ -186,13 +185,12 @@ impl Game {
             Job::Lock(w) => {
                 let l = self.rules.locks[w].clone();
                 // Инструмент иногда ломается, но замок уже открыт.
-                if let Some(tool) = l.tool.filter(|_| l.breaks > 0.0) {
-                    if self.rng.chance(l.breaks) {
+                if let Some(tool) = l.tool.filter(|_| l.breaks > 0.0)
+                    && self.rng.chance(l.breaks) {
                         self.players[k].bag[tool as usize] -= 1;
                         let name = self.rules.item(tool).name.clone();
                         self.say(k, format!("{name} сломалась, но замок открыт"));
                     }
-                }
                 if l.open {
                     self.c.w.set_door(c, B::DoorOpen);
                     self.horde.traces.doors.push(c);
@@ -309,12 +307,11 @@ impl Game {
             if s.dead {
                 self.players[k].kills += 1;
             }
-        } else if let Some((c, _, _)) = wall {
-            if self.c.w.get(c) == B::Glass {
+        } else if let Some((c, _, _)) = wall
+            && self.c.w.get(c) == B::Glass {
                 self.smash(c);
                 self.sound(mid(c), Sound::Window);
             }
-        }
     }
 
     /// Окно разбито: теперь через него пролезет и человек, и улей.

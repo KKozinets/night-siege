@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  logic:
+    name: Логика и тесты (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # Та же версия, что в rust-toolchain.toml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: logic
+      - name: Clippy
+        run: cargo clippy --release --workspace --exclude night-siege --all-targets -- -D warnings
+      # Тесты в release: город из 75 млн блоков в отладочной сборке строится долго.
+      # Хеш мира на сидах 1–20 сравнивается с эталоном: Windows и Linux обязаны совпасть.
+      - name: Тесты
+        run: cargo test --release --workspace --exclude night-siege
+      - name: Город на сидах 1–6
+        shell: bash
+        run: mkdir -p out && cargo run --release -p citygen --bin map -- out
+      - name: Короткая партия с ботом
+        run: cargo run --release -p hive --bin run -- 2 3 none
+
+  client:
+    name: Клиент (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Та же версия, что в rust-toolchain.toml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: client
+      - name: Сборка
+        run: cargo build --release -p night-siege
+      - name: Clippy
+        run: cargo clippy --release -p night-siege -- -D warnings

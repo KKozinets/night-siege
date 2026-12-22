@@ -39,6 +39,8 @@ pub struct Body {
     pub(crate) turn: f32,
 }
 impl Body {
+    // 6.28 вместо TAU оставлено намеренно: смена числа меняет все партии на всех сидах.
+    #[allow(clippy::approx_constant)]
     pub(crate) fn new(p: V3, group: usize, node: u32, r: &mut Rng) -> Self {
         // Порядок вызовов r важен: от него зависит вся партия на этом сиде.
         Body {
@@ -79,12 +81,11 @@ impl Horde {
         if b.hit > 0.0 {
             // Замах: ударит, если человек не отскочил.
             b.hit -= dt;
-            if b.hit <= 0.0 && b.stun <= 0.0 && d < 1.75 {
-                if let Some((_, k)) = near {
+            if b.hit <= 0.0 && b.stun <= 0.0 && d < 1.75
+                && let Some((_, k)) = near {
                     hits.push((k, BITE));
                     env.fx.push((Fx::Hurt, humans[k].p));
                 }
-            }
             return;
         }
         if b.stun > 0.0 {
