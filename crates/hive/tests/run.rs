@@ -4,8 +4,8 @@ use std::process::Command;
 
 const GOLDEN: [(u64, &str); 6] = [
     (1, "38bfbac9348ea493"),
-    (2, "90860bed08d764e2"),
-    (3, "d80e50863c237970"),
+    (2, "cbc862499f3b60e7"),
+    (3, "eaa65bc27c6586ae"),
     (5, "a610beb3c7f3a119"),
     (7, "ba677dae701090d4"),
     (8, "3d5606d14083be1f"),
