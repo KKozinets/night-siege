@@ -88,7 +88,7 @@ pub fn weapon(i: Item) -> Option<Vec<Block>> {
             b([0.0, 0.0, 0.05], [0.036, 0.1, 0.06], WOOD),
         ],
         Item::Carbine => long(WOOD, 0.42, 0.02, Some([0.1, 0.06])),
-        Item::Rifle => long(GREY, 0.32, 0.02, Some([0.2, 0.06])),
+        Item::Rifle => long([0.15, 0.06, 0.03], 0.32, 0.02, Some([0.2, 0.06])),
         Item::MachineGun => {
             let mut v = long(WOOD, 0.5, 0.028, None);
             v.push(b([-0.02, -0.03, -0.14], [0.1, 0.14, 0.12], [0.06, 0.07, 0.04]));

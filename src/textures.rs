@@ -113,6 +113,20 @@ fn planks(u: f32, v: f32, n: i32, a: Rgb, b: Rgb, s: u32) -> Px {
     let c = mix(a, b, grain * 0.7 + id * 0.4);
     px(mul(c, 0.35 + 0.65 * gap), gap * 0.012 + grain * 0.003, 0.75)
 }
+/// Три доски поперёк окна, как их кладёт форма блока.
+fn board(u: f32, v: f32) -> Px {
+    let k = (v * 3.0).floor();
+    let grain = noise(u, v, 3, 60, 91) * 0.6 + noise(u, v, 7, 120, 92) * 0.4;
+    let mut c = mul(mix(rgb(0x85633a), rgb(0xb48f5e), grain), 0.84 + 0.2 * hash(k as i32, 0, 93));
+    // Середины досок: верх текстуры — верх клетки.
+    let mid = 1.0 - [0.825, 0.495, 0.165][(k as usize).min(2)];
+    for x in [0.1, 0.9] {
+        if (u - x).powi(2) + (v - mid).powi(2) < 0.0003 {
+            c = rgb(0x2a2a2a);
+        }
+    }
+    px(c, grain * 0.004, 0.8)
+}
 /// Обои: рисунок поверх бумаги, выцветшие пятна и грязь.
 fn paper(u: f32, v: f32, base: Rgb, print: Rgb, k: f32, s: u32) -> Px {
     let worn = fbm(u, v, 3, 4, s);
@@ -320,6 +334,7 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         }
         L::Stucco => plaster(u, v, rgb(0xd0b27a), 24),
         L::StuccoG => plaster(u, v, rgb(0x93a58c), 25),
+        L::Board => board(u, v),
         L::Wood => planks(u, v, 8, rgb(0x9a7446), rgb(0xc09a66), 26),
         L::WoodD => planks(u, v, 8, rgb(0x4d3421), rgb(0x79573a), 27),
         L::Roof => {

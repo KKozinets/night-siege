@@ -326,7 +326,10 @@ impl Session {
         if let Some(i) = s.hold {
             let p = &mut g.players[self.me];
             if p.has(i) == 0 {
-                p.put(i, 1, g.rules.tracked(i).then(|| Thing::new(i)));
+                let w = g.rules.weapon(i).cloned();
+                let ammo = w.as_ref().and_then(|w| w.ammo.first().copied());
+                p.put(i, 1, g.rules.tracked(i).then(|| Thing { load: w.map_or(0, |w| w.mag), round: ammo, ..Thing::new(i) }));
+                ammo.into_iter().for_each(|a| p.put(a, 24, None));
             }
             p.weapon = Some(i);
         }
@@ -498,8 +501,15 @@ pub fn rows(p: &Player, r: &Rules, time: f32) -> Vec<Row> {
             let mut note = match p.pick_thing(i, time).map(|k| p.things[k]) {
                 Some(t) if t.rotten(time) => "испорчено".into(),
                 Some(t) if weapon => {
-                    let load = if t.load > 0 { format!(", заряжен {}", t.load) } else { String::new() };
-                    format!("износ {:.0}%{load}", (1.0 - t.wear) * 100.0)
+                    let mut s = vec![];
+                    if t.load > 0 {
+                        s.push(format!("заряжен {}", t.load));
+                    }
+                    // Целое оружие износом не хвалим.
+                    if t.wear < 0.95 {
+                        s.push(format!("износ {:.0}%", (1.0 - t.wear) * 100.0));
+                    }
+                    s.join(", ")
                 }
                 Some(t) if s.uses > 0 => format!("хватит на {:.0}", (t.wear * s.uses as f32).round()),
                 Some(t) if t.until < f32::MAX => format!("годится ещё {:.0} ч", ((t.until - time) / r.hour).ceil()),
@@ -508,7 +518,7 @@ pub fn rows(p: &Player, r: &Rules, time: f32) -> Vec<Row> {
                 _ => String::new(),
             };
             if p.weapon == Some(i) {
-                note = format!("в руках, {note}");
+                note = if note.is_empty() { "в руках".into() } else { format!("в руках, {note}") };
             }
             let n = p.has(i);
             Row { item: i, group, name: s.name.clone(), n, note, kg: s.kg * n as f32, verb }

@@ -2,6 +2,7 @@
 use crate::{
     Phase,
     arms::{muzzle, weapon},
+    props::flying,
     input::Controls,
     session::{Person, Session, View, melee},
     shapes::{Block, model},
@@ -27,6 +28,9 @@ struct Torch;
 struct Held(Option<Item>);
 #[derive(Component)]
 struct Hand;
+/// Стрела на натянутой тетиве.
+#[derive(Component)]
+struct Nock;
 /// Материал рук: под крышей темнеет вместе с комнатой.
 #[derive(Resource)]
 struct Glove(Handle<StandardMaterial>);
@@ -75,7 +79,8 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
         // Длинное держат второй рукой за цевьё.
         if muzzle(Some(i)) > 0.5 || i == Item::Crossbow {
             m.push(Block::new([0.0, 0.03, -0.3], [0.075, 0.05, 0.09], skin));
-            m.push(Block::new([-0.05, -0.02, -0.26], [0.08, 0.075, 0.1], sleeve));
+            // Рукав уходит уступами вниз и влево, за край экрана.
+            m.extend((0..5).map(|k| k as f32).map(|k| Block::new([-0.05 - k * 0.055, -0.02 - k * 0.05, -0.25 + k * 0.09], [0.09, 0.085, 0.13], sleeve)));
         }
         Some((Some(i), with(&m)))
     }));
@@ -84,6 +89,8 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
         let m = commands.spawn((Held(item), Mesh3d(meshes.add(model(&blocks))), MeshMaterial3d(look.clone()), NotShadowCaster, Visibility::Hidden)).id();
         commands.entity(hand).add_child(m);
     }
+    let nock = commands.spawn((Nock, Mesh3d(meshes.add(model(&flying()))), MeshMaterial3d(look), NotShadowCaster, Transform::default(), Visibility::Hidden)).id();
+    commands.entity(hand).add_child(nock);
     let torch = commands
         .spawn((
             Torch,
@@ -146,7 +153,7 @@ fn torch(s: Res<Session>, mut light: Single<&mut SpotLight, With<Torch>>) {
     light.intensity = if me.light && !me.down { 2_400_000.0 } else { 0.0 };
 }
 
-fn hand(s: Res<Session>, rig: Res<Rig>, time: Res<Time>, mut hand: Single<&mut Transform, With<Hand>>, mut held: Query<(&Held, &mut Visibility)>, mut blow: Local<(f32, f32)>) {
+fn hand(s: Res<Session>, rig: Res<Rig>, time: Res<Time>, mut hand: Single<&mut Transform, With<Hand>>, mut held: Query<(&Held, &mut Visibility)>, mut nock: Single<(&mut Transform, &mut Visibility), (With<Nock>, Without<Hand>, Without<Held>)>, mut blow: Local<(f32, f32)>) {
     let me = &s.now().people[s.me()];
     for (h, mut v) in &mut held {
         let on = h.0 == me.weapon && !me.down;
@@ -162,6 +169,8 @@ fn hand(s: Res<Session>, rig: Res<Rig>, time: Res<Time>, mut hand: Single<&mut T
     let gun = me.weapon.is_some_and(|w| !melee(w));
     // Натянутый лук подтягивают к лицу.
     let draw = s.now().me.draw;
+    nock.0.translation = Vec3::new(0.02, 0.03, -0.2 + 0.24 * draw);
+    nock.1.set_if_neq(if draw > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
     let k = (*t * PI).sin();
     let sway = Vec3::new((rig.time * 0.5).cos() * 0.012, (rig.time).sin().abs() * -0.012, 0.0) * rig.bob;
     let rest = Transform::from_xyz(0.25, -0.27, -0.55).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.08, 0.06, 0.0));

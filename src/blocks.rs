@@ -80,8 +80,10 @@ pub enum L {
     Books,
     Crate,
     LockerFront,
+    /// Доски на окне: волокно вдоль, по два гвоздя на доску.
+    Board,
 }
-pub const LAYERS: usize = L::LockerFront as usize + 1;
+pub const LAYERS: usize = L::Board as usize + 1;
 
 /// Все слои по порядку номеров: номер уходит в вершины.
 pub const ALL: [L; LAYERS] = {
@@ -89,7 +91,7 @@ pub const ALL: [L; LAYERS] = {
     [
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
-        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront,
+        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board,
     ]
 };
 
@@ -103,7 +105,7 @@ impl L {
     pub fn span(self) -> f32 {
         use L::*;
         match self {
-            GrassSide | MarkX | MarkZ | Rail | Glass | Fence | Ladder | LogEnd => 1.0,
+            GrassSide | MarkX | MarkZ | Rail | Glass | Fence | Ladder | LogEnd | Board => 1.0,
             Grass | Dirt | Sand | Asphalt | Water | Snow | Moss | Burnt | Slime => 4.0,
             _ => 2.0,
         }
@@ -425,7 +427,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             put([0.86, 0.0, 0.46], [0.94, 1.0, 0.52], L::WoodD);
             for (k, y) in [0.03, 0.36, 0.69].into_iter().enumerate() {
                 let z = 0.40 + ((c[0] + c[1] + c[2]) as usize + k) as f32 % 2.0 * 0.012;
-                put([0.0, y, z], [1.0, y + 0.27, z + 0.06], L::Wood);
+                put([0.0, y, z], [1.0, y + 0.27, z + 0.06], L::Board);
             }
         }
         B::Fence => {

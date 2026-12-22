@@ -31,7 +31,7 @@ struct Mote {
     fall: f32,
     t: f32,
     life: f32,
-    size: f32,
+    size: Vec3,
     /// Во сколько раз вырастет к концу; у огня и осколков меньше единицы.
     grow: f32,
 }
@@ -91,9 +91,9 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     let looks = STUFF.map(|s| {
         // Свечение не зависит от экспозиции: больше единицы — ярче белого листа.
         let (color, glow, alpha) = match s {
-            Stuff::Flame => ([1.0, 0.5, 0.1], [7.0, 2.6, 0.35], 1.0),
-            Stuff::Ember => ([1.0, 0.3, 0.05], [5.0, 1.0, 0.1], 1.0),
-            Stuff::Smoke => ([0.05, 0.05, 0.05], [0.0; 3], 0.35),
+            Stuff::Flame => ([1.0, 0.5, 0.1], [1.25, 0.27, 0.02], 1.0),
+            Stuff::Ember => ([1.0, 0.3, 0.05], [2.6, 0.4, 0.03], 1.0),
+            Stuff::Smoke => ([0.05, 0.05, 0.05], [0.0; 3], 0.24),
             Stuff::Blood => ([0.12, 0.006, 0.004], [0.0; 3], 1.0),
             Stuff::Shard => ([0.55, 0.65, 0.68], [0.0; 3], 1.0),
             Stuff::Chip => ([0.32, 0.2, 0.09], [0.0; 3], 1.0),
@@ -114,13 +114,15 @@ fn throw(commands: &mut Commands, k: &mut Kit, b: &Burst, n: usize, at: Vec3, sp
         let mut r = || k.r.f() * 2.0 - 1.0;
         let way = Vec3::new(r(), r(), r());
         let from = at + Vec3::new(r(), 0.0, r()) * spread;
-        let turn = Quat::from_euler(EulerRot::XYZ, r() * 3.0, r() * 3.0, r() * 3.0);
+        // Языки пламени стоят прямо и вытянуты вверх, остальное кувыркается.
+        let flame = b.stuff == Stuff::Flame;
+        let turn = if flame { Quat::from_rotation_y(r() * 3.0) } else { Quat::from_euler(EulerRot::XYZ, r() * 3.0, r() * 3.0, r() * 3.0) };
         let (life, size) = (b.life * (0.8 + 0.4 * r()), b.size * (1.0 + 0.45 * r()));
         commands.spawn((
-            Mote { v: way * b.speed + Vec3::Y * b.up, fall: b.fall, t: 0.0, life, size, grow: b.grow },
+            Mote { v: way * b.speed + Vec3::Y * b.up, fall: b.fall, t: 0.0, life, size: Vec3::new(size, if flame { size * 2.2 } else { size }, size), grow: b.grow },
             Mesh3d(k.cube.clone()),
             MeshMaterial3d(k.looks[b.stuff as usize].clone()),
-            Transform::from_translation(from).with_rotation(turn).with_scale(Vec3::splat(size)),
+            Transform::from_translation(from).with_rotation(turn).with_scale(Vec3::splat(size * 0.1)),
             NotShadowCaster,
         ));
     }
@@ -170,7 +172,7 @@ fn drift(mut commands: Commands, time: Res<Time>, mut motes: Query<(Entity, &mut
         }
         m.v.y -= m.fall * dt;
         t.translation += m.v * dt;
-        t.scale = Vec3::splat(m.size * (1.0 + (m.grow - 1.0) * m.t / m.life));
+        t.scale = m.size * (1.0 + (m.grow - 1.0) * m.t / m.life);
     }
     for (e, mut f, mut l) in &mut flashes {
         f.t += dt;
@@ -184,8 +186,8 @@ fn drift(mut commands: Commands, time: Res<Time>, mut motes: Query<(Entity, &mut
 
 /// Огонь на полу: языки пламени по всему кругу, дым и мерцающий свет.
 fn burn(mut commands: Commands, s: Res<Session>, time: Res<Time>, mut k: ResMut<Kit>, motes: Query<(), With<Mote>>, mut lights: Query<(Entity, &mut PointLight, &mut Transform), With<Blaze>>) {
-    const TONGUE: Burst = Burst { stuff: Stuff::Flame, n: 70, speed: 0.25, up: 1.5, fall: -1.0, life: 0.6, size: 0.24, grow: 0.15 };
-    const REEK: Burst = Burst { stuff: Stuff::Smoke, n: 9, speed: 0.3, up: 1.3, fall: -0.3, life: 1.8, size: 0.25, grow: 2.6 };
+    const TONGUE: Burst = Burst { stuff: Stuff::Flame, n: 150, speed: 0.2, up: 1.2, fall: -1.0, life: 0.6, size: 0.17, grow: 0.15 };
+    const REEK: Burst = Burst { stuff: Stuff::Smoke, n: 9, speed: 0.3, up: 1.3, fall: -0.3, life: 1.8, size: 0.2, grow: 1.8 };
     let v = s.now();
     let dt = time.delta_secs();
     let mut free = CROWD.saturating_sub(motes.iter().len());

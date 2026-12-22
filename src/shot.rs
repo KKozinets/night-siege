@@ -3,7 +3,7 @@
 //! `--seed 1` — номер города. Каждый `--shot путь.png` начинает новый кадр, следующие за ним ключи относятся к нему:
 //! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
 //! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
-//! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--crawl`, `--sleep`, `--end`,
+//! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса).
 use crate::{
     Phase, Quit,
@@ -26,6 +26,7 @@ pub struct Shot {
     light: bool,
     crouch: bool,
     crawl: bool,
+    attack: bool,
     screen: Screen,
     bare: bool,
     steps: u32,
@@ -76,6 +77,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--kit" => s.stage.kit = true,
             "--light" => s.light = true,
             "--crouch" => s.crouch = true,
+            "--attack" => s.attack = true,
             "--pause" => s.screen = Screen::Pause,
             "--journal" => s.screen = Screen::Journal,
             "--bag" => s.screen = Screen::Bag,
@@ -127,7 +129,7 @@ fn run(
             let mut i = c.take();
             i.yaw = me.yaw;
             i.pitch = me.pitch;
-            (i.crouch, i.crawl) = (shot.crouch, shot.crawl);
+            (i.crouch, i.crawl, i.attack) = (shot.crouch, shot.crawl, shot.attack);
             s.step(1.0 / 30.0, i);
         }
         q.wait = Some(0);
