@@ -566,3 +566,45 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, (typing, enter, write).chain().run_if(in_state(Phase::Menu)))
         .add_observer(seek);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Клавиши доходят до сервера: человек уходит с места, а после паузы снова идёт.
+    #[test]
+    fn keys_move_the_player() {
+        let setup = Setup::new(1, &Rules::standard());
+        let hosting = keeper::hosting("Один", setup, &Brain::default(), false, None, &Shared::default());
+        let mut c = Client::solo("Один", hosting).unwrap();
+        let t = Instant::now();
+        while !(c.phase() == net::Phase::Playing && c.view().time > 0.0) {
+            assert!(t.elapsed() < Duration::from_secs(90), "{:?}", c.phase());
+            c.poll(0.016, &Input::default());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut s = Session::net(c);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        for _ in 0..2 {
+            s.pause(true);
+            s.step(0.016, Input::default());
+            s.pause(false);
+            let from = s.now().people[s.me()].p;
+            let mut far = 0f32;
+            for k in [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD] {
+                keys.reset_all();
+                keys.press(k);
+                let mut ctl = Controls::default();
+                for _ in 0..50 {
+                    ctl.feed(&keys, &ButtonInput::default(), Vec2::ZERO, &s.now().me);
+                    s.step(0.016, ctl.take(0.016));
+                    let p = s.now().people[s.me()].p;
+                    far = far.max((p[0] - from[0]).hypot(p[2] - from[2]));
+                    std::thread::sleep(Duration::from_millis(16));
+                }
+            }
+            assert!(far > 0.8, "сдвинулся на {far}");
+        }
+    }
+}
