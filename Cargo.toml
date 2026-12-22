@@ -25,8 +25,6 @@ world = { path = "crates/world" }
 citygen = { path = "crates/citygen" }
 horde = { path = "crates/horde" }
 sim = { path = "crates/sim" }
-hive = { path = "crates/hive" }
-net = { path = "crates/net" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ron = "0.12"

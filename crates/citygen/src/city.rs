@@ -1362,10 +1362,8 @@ impl City {
             // Шахта лифта в конце коридора: ствол с лестницей от первого этажа до крыши.
             for y in G + 1..=G + 1 + floors * FLOOR {
                 self.put(p, w - 2, y, c + 1, B::Ladder);
-                for h in [(w - 3, c + 1)] {
-                    if (y - G - 1) % FLOOR == FLOOR - 1 {
-                        self.put(p, h.0, y, h.1, wall);
-                    }
+                if (y - G - 1) % FLOOR == FLOOR - 1 {
+                    self.put(p, w - 3, y, c + 1, wall);
                 }
             }
             for f in 0..floors {
