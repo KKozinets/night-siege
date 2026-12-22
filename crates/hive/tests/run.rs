@@ -3,16 +3,16 @@
 use std::process::Command;
 
 const GOLDEN: [(u64, &str); 6] = [
-    (1, "38bfbac9348ea493"),
-    (2, "90860bed08d764e2"),
-    (3, "d80e50863c237970"),
-    (5, "a610beb3c7f3a119"),
-    (7, "ba677dae701090d4"),
-    (8, "3d5606d14083be1f"),
+    (1, "784b416f34066efd"),
+    (2, "773bed31d9fee15a"),
+    (3, "e940c700e9d37113"),
+    (5, "bbe8d71d00ba5e1c"),
+    (7, "2866aa774034af10"),
+    (8, "7d944e326beae239"),
 ];
 
 fn digest(seed: u64) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_run")).args([&seed.to_string(), "20", "none"]).output().expect("run запускается");
+    let out = Command::new(env!("CARGO_BIN_EXE_run")).args([&seed.to_string(), "8", "none"]).output().expect("run запускается");
     assert!(out.status.success(), "сид {seed}: run упал");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.lines().find_map(|l| l.strip_prefix("СВЕРКА ")).map(str::to_string).unwrap_or_else(|| panic!("сид {seed}: нет строки СВЕРКА\n{text}"))

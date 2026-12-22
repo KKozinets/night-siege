@@ -45,3 +45,141 @@ fn at_most_four_players() {
     let start = g.players[0].p;
     assert!(g.players.iter().all(|p| world::dist(p.p, start) < 12.0), "все появляются рядом со стартом");
 }
+
+fn setup(seed: u64) -> Setup {
+    Setup::new(seed, &Rules::standard())
+}
+fn start(s: Setup) -> Game {
+    Game::start(s, Rules::standard()).expect("настройки подходят")
+}
+fn has(g: &Game, i: Item) -> bool {
+    g.loot.values().any(|v| v.contains(&i))
+}
+
+#[test]
+fn setup_limits() {
+    let r = Rules::standard();
+    let s = setup(1);
+    assert!(s.check(&r).is_ok());
+    assert!(!s.escape, "побег по умолчанию выключен");
+    for bad in [Setup { day: 1.0, ..s }, Setup { day: f32::NAN, ..s }, Setup { density: 50.0, ..s }, Setup { density: 0.0, ..s }] {
+        assert!(bad.check(&r).is_err(), "{bad:?}");
+        assert!(Game::start(bad, r.clone()).is_err());
+    }
+}
+
+/// Стаи не ставятся вплотную, поэтому на самой большой плотности место может кончиться: проверяем, что его хватает.
+#[test]
+fn density_changes_the_horde() {
+    let r = Rules::standard();
+    let few = start(Setup { density: r.modes.density.min, ..setup(4) });
+    let many = start(Setup { density: r.modes.density.max, ..setup(4) });
+    assert_eq!(few.horde.groups.len(), 14);
+    assert_eq!(many.horde.groups.len(), 112);
+    assert_eq!(many.horde.bodies.len(), 112 * horde::PER);
+}
+
+#[test]
+fn difficulty_scales_the_rules() {
+    let normal = start(setup(3));
+    let hard = start(Setup { difficulty: Difficulty::Hard, ..setup(3) });
+    let easy = start(Setup { difficulty: Difficulty::Easy, ..setup(3) });
+    let things = |g: &Game| g.loot.values().map(Vec::len).sum::<usize>();
+    assert!(things(&easy) > things(&normal) && things(&normal) > things(&hard));
+    assert!(hard.rules.needs.hunger > normal.rules.needs.hunger);
+    assert!(hard.rules.sound(Sound::Shot).radius > normal.rules.sound(Sound::Shot).radius);
+    assert!(easy.rules.level.bite < 1.0 && hard.rules.level.bite > 1.0);
+}
+
+#[test]
+fn escape_is_off_unless_asked() {
+    let car = [Item::Key, Item::Battery, Item::Fuel];
+    let hold = start(setup(3));
+    assert!(car.iter().all(|&i| !has(&hold, i)), "без побега деталей машины в городе нет");
+    assert!(hold.players[0].log.iter().any(|l| l.1 == hold.goal()), "цель названа в начале партии");
+    let escape = start(Setup { escape: true, ..setup(3) });
+    assert!(car.iter().all(|&i| has(&escape, i)));
+    assert_ne!(hold.goal(), escape.goal());
+}
+
+/// Игрок со всеми деталями у машины: в режиме «Побег» уезжает, в обычном машина не заводится.
+#[test]
+fn car_works_only_in_escape() {
+    for escape in [true, false] {
+        let mut g = start(Setup { escape, ..setup(3) });
+        g.horde.bodies.clear();
+        let (car, need) = (g.c.car, g.rules.car.clone());
+        for (i, n) in need {
+            g.players[0].bag[i as usize] = n;
+        }
+        // Встать рядом с машиной и смотреть на неё.
+        let at = [car[0] as f32 - 0.8, car[1] as f32, car[2] as f32 + 1.5];
+        g.players[0].p = at;
+        let look = |press| Input { yaw: -std::f32::consts::FRAC_PI_2, pitch: -0.5, press, hold: true, ..Default::default() };
+        g.step(0.03, &[look(false)]);
+        assert!(g.target(0).is_some_and(|t| g.at_car(t.0)), "игрок смотрит на машину");
+        for n in 0..900 {
+            g.step(0.03, &[look(n < 10)]);
+        }
+        assert_eq!(g.end, escape.then_some(End::Won));
+        assert_eq!(g.parts, if escape { vec![1, 1, 2] } else { vec![0, 0, 0] });
+    }
+}
+
+#[test]
+fn party_ends_when_everyone_is_down() {
+    let mut g = start(Setup { day: 10.0, ..setup(2) });
+    g.join();
+    g.horde.bodies.clear();
+    let step = |g: &mut Game, secs: f64| {
+        let till = g.lived + secs;
+        while g.lived < till && g.end.is_none() {
+            g.step(0.05, &[]);
+        }
+    };
+    assert!(g.summary().is_none(), "партия ещё идёт");
+    step(&mut g, 10.0);
+    g.players[1].hp = -5.0;
+    step(&mut g, 5.0);
+    assert!(g.players[1].down && g.end.is_none(), "второй выбыл, первый играет дальше");
+    // Сутки 10 минут, начало в 9 утра: полночь через 375 с.
+    for _ in 0..38 {
+        (g.players[0].food, g.players[0].water) = (90.0, 90.0);
+        step(&mut g, 10.0);
+    }
+    assert_eq!(g.day, 2);
+    g.players[0].hp = -5.0;
+    step(&mut g, 1.0);
+    let s = g.summary().expect("партия кончилась");
+    assert_eq!((s.end, s.day), (End::Taken, 2));
+    assert!((s.lived - 395.0).abs() < 1.0, "{}", s.lived);
+    assert_eq!(s.players.iter().filter(|p| p.cause.is_none()).count(), 2, "здоровье отнял тест, а не игра");
+    assert!((s.players[1].lived - 10.0).abs() < 0.2, "{}", s.players[1].lived);
+    let t = g.lived;
+    g.step(0.05, &[]);
+    assert_eq!(g.lived, t, "после конца время стоит");
+}
+
+#[test]
+fn span_in_words() {
+    assert_eq!(span(42.9), "42 с");
+    assert_eq!(span(429.0), "7 мин 09 с");
+    assert_eq!(span(7500.0), "2 ч 05 мин");
+}
+
+/// Полная шкала воды уходит за одно и то же число игровых суток, какой бы длины они ни были.
+#[test]
+fn needs_follow_the_calendar() {
+    let left = |day: f32| {
+        let mut g = start(Setup { day, ..setup(2) });
+        g.horde.bodies.clear();
+        for _ in 0..(g.setup.hour() * 6.0 / 0.05) as u32 {
+            g.step(0.05, &[]);
+        }
+        let p = &g.players[0];
+        (p.water, p.food, p.tired)
+    };
+    let (a, b) = (left(20.0), left(60.0));
+    assert!((a.0 - b.0).abs() < 0.2 && (a.1 - b.1).abs() < 0.2 && (a.2 - b.2).abs() < 0.2, "{a:?} {b:?}");
+    assert!(a.0 < 60.0 && a.2 > 5.0);
+}

@@ -254,15 +254,15 @@ impl Horde {
             if let Some(k) = t.doors.iter().position(|&c| see(c)) {
                 let c = t.doors.swap_remove(k);
                 self.doors.push((c, 3.0));
-                env.events.push(Event::Trace { g, at: c, what: "открытая дверь, улей такие закрывает" });
+                env.events.push(Event::Trace { g, at: c, what: "открытая дверь, улей такие закрывает".into() });
             }
             if let Some(k) = t.boxes.iter().position(|&c| see(c)) {
                 let c = t.boxes.swap_remove(k);
-                env.events.push(Event::Trace { g, at: c, what: "выпотрошенный ящик" });
+                env.events.push(Event::Trace { g, at: c, what: "выпотрошенный ящик".into() });
             }
             let car = env.city.car;
             if t.car_work && see(car) && env.rng.chance(0.2) {
-                env.events.push(Event::Trace { g, at: car, what: "машина, которую кто-то чинит" });
+                env.events.push(Event::Trace { g, at: car, what: "машина, которую кто-то чинит".into() });
             }
         }
     }

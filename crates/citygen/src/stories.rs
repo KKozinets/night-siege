@@ -325,7 +325,7 @@ impl City {
             S::Workshop => {
                 let cells: Vec<Cell> = self.floor_cells(i, 0);
                 let c = self.scatter(&cells, &[(B::Crate, Theme::Master), (B::Crate, Theme::Master), (B::Locker, Theme::Parts)], kind);
-                self.note(i, c.first().copied(), "Накладная: «Аккумуляторы и канистры сложены в железный шкаф. Лишнего не брать, всё посчитано».".into(), c.first().copied());
+                self.note(i, c.first().copied(), "Накладная: «Топоры и инструмент сложены в железный шкаф. Лишнего не брать, всё посчитано».".into(), c.first().copied());
             }
         }
     }
