@@ -301,6 +301,10 @@ fn stamp(frames: usize, solid: bool, d: impl Fn(usize, P) -> f32) -> Image {
 }
 fn sign(g: Glyph, solid: bool) -> Image {
     let (add, cut) = outline(g);
+    drawn(add, cut, solid)
+}
+/// Силуэт по контуру: `solid` — белая заливка, которую красят, иначе тёмная подложка с тенью под неё.
+pub fn drawn(add: &str, cut: &str, solid: bool) -> Image {
     let (add, cut) = (path(add), path(cut));
     let nearest = |p: P, v: &[Vec<P>]| v.iter().map(|v| poly(p, v)).fold(f32::MAX, f32::min);
     stamp(1, solid, |_, p| nearest(p, &add).max(-nearest(p, &cut)))

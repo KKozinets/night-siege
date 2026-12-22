@@ -75,6 +75,7 @@ pub enum Screen {
     Settings,
     Bag,
     Journal,
+    Map,
 }
 
 /// Что делает пункт.
