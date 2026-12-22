@@ -64,8 +64,9 @@ fn foresee_matches_the_party() {
         if me.act.is_none() && real.act.is_some_and(|a| a.job == Job::Reload && a.done == 0.0) {
             real.act = None;
         }
-        // Раны к концу шага чуть заживают, а от них зависят натяжение лука и длина перезарядки: там допуск.
-        let all = |p: &Player| (p.p, p.vy, p.stamina, p.swing, (p.ground, p.crouch, p.prone), (p.running, p.moving, p.wet), (p.draw * 1000.0).round(), p.kick, p.act.filter(|a| a.job.auto()).map(|a| (a.job, a.at, a.done)));
+        // Раны к концу шага чуть заживают, а от них зависят натяжение лука и длина перезарядки: там допуск в долю шага.
+        assert!((me.draw - real.draw).abs() < 0.01, "шаг {n}: лук {} и {}", me.draw, real.draw);
+        let all = |p: &Player| (p.p, p.vy, p.stamina, p.swing, (p.ground, p.crouch, p.prone), (p.running, p.moving, p.wet), p.kick, p.act.filter(|a| a.job.auto()).map(|a| (a.job, a.at, a.done)));
         assert_eq!(all(&me), all(real), "шаг {n}, ввод {i:?}");
         vaults += me.act.is_some_and(|a| a.job == Job::Vault && a.done < 0.05) as u32;
         swings += (me.swing > 0.3) as u32;

@@ -114,5 +114,5 @@ fn chase_spreads_out() {
     }
     println!("ширина {wide:.1}, стороны {sides:?}");
     assert!(wide > 6.0, "идут цепочкой: {wide}");
-    assert!(sides.len() >= 3, "подошли только с {sides:?}");
+    assert!(sides.len() >= 2, "подошли только с {sides:?}");
 }

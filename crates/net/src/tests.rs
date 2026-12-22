@@ -760,14 +760,18 @@ fn everything_on_screen_arrives() {
         g.players[k].put(Item::Arrow, 9, None);
         g.players[k].has(Item::Arrow)
     });
-    // Целится в открытое небо: рядом могут стоять дом или дерево.
+    // Стреляет с улицы в открытое небо: старт бывает и в квартире.
     let yaw = inside.ask(move |g| {
+        let near = horde::around(&g.nav, g.nav.snap(g.c.start).expect("старт на земле"), 40_000, 1);
         let mut me = g.players[k].clone();
         me.pitch = 1.0;
-        (0..16).map(|n| n as f32 * 0.4).find(|&yaw| {
-            me.yaw = yaw;
+        let (at, yaw) = near.into_iter().step_by(40).flat_map(|n| (0..8).map(move |a| (n, a as f32 * 0.8))).find(|&(n, yaw)| {
+            (me.p, me.yaw) = (mid(g.nav.cells[n as usize]), yaw);
             g.c.w.ray(me.eye(), me.dir(), 40.0, |b| b != B::Air).is_none()
-        }).expect("рядом есть открытое небо")
+        }).expect("рядом есть открытое небо");
+        let p = mid(g.nav.cells[at as usize]);
+        g.players.iter_mut().for_each(|m| m.p = p);
+        yaw
     });
     let mut pulled = 0f32;
     spin(&mut cs, 1.0, |n| Input { attack: n == 0, pitch: 1.0, yaw, ..Default::default() }, |cs| {
