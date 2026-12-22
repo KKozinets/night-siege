@@ -6,7 +6,8 @@
 //! net-check rejoin <пропуск>        вернуться в партию после обрыва
 //! net-check solo                    одиночная игра через память
 //!
-//! Ключи: --name имя, --secs секунд игры, --seed сид, --lobby часть названия,
+//! Ключи: --name имя, --secs секунд игры, --lobby часть названия,
+//! --seed сид, --day минут в сутках, --density плотность улья, если партию создаёте вы,
 //! --players сколько ждать, если создатель вы (на отдельном сервере это первый вошедший),
 //! --loss процент потерь, --lag задержка в одну сторону в мс.
 use net::*;
@@ -17,6 +18,8 @@ struct Args {
     name: String,
     secs: f32,
     seed: Option<u64>,
+    day: Option<f32>,
+    density: Option<f32>,
     lobby: String,
     players: usize,
     faults: Faults,
@@ -26,7 +29,7 @@ fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let what = args.next().unwrap_or("find".into());
     let ticket = if what == "rejoin" { Some(args.next().ok_or("нужен пропуск")?.parse::<Ticket>()?) } else { None };
-    let mut a = Args { name: "Проверка".into(), secs: 60.0, seed: None, lobby: String::new(), players: 2, faults: Faults::default() };
+    let mut a = Args { name: "Проверка".into(), secs: 60.0, seed: None, day: None, density: None, lobby: String::new(), players: 2, faults: Faults::default() };
     while let Some(k) = args.next() {
         let v = args.next().ok_or(format!("после {k} нужно значение"))?;
         let num = || v.parse::<f32>().map_err(|_| format!("{k}: {v} — не число"));
@@ -34,6 +37,8 @@ fn main() -> Result<(), String> {
             "--name" => a.name = v,
             "--secs" => a.secs = num()?,
             "--seed" => a.seed = Some(v.parse().map_err(|_| format!("{v} — не сид"))?),
+            "--day" => a.day = Some(num()?),
+            "--density" => a.density = Some(num()?),
             "--lobby" => a.lobby = v,
             "--players" => a.players = num()? as usize,
             "--loss" => a.faults.loss = num()? / 100.0,
@@ -45,13 +50,17 @@ fn main() -> Result<(), String> {
         }
     }
     let io = |e: std::io::Error| e.to_string();
-    let setup = Setup { seed: a.seed, ..Default::default() };
+    let mut hosting = Hosting::default();
+    let s = &mut hosting.setup;
+    s.seed = a.seed.unwrap_or(s.seed);
+    s.day = a.day.unwrap_or(s.day);
+    s.density = a.density.unwrap_or(s.density);
     let client = match what.as_str() {
         "find" => return find(&a, 5.0).map(|_| ()),
-        "host" => Client::host(&a.name, setup).map_err(io)?,
+        "host" => Client::host(&a.name, hosting).map_err(io)?,
         "solo" => {
             a.players = 1;
-            Client::solo(&a.name, setup).map_err(io)?
+            Client::solo(&a.name, hosting).map_err(io)?
         }
         "join" => enter(&a, find(&a, 15.0)?.ok_or("подходящего лобби не слышно")?.addr, None)?,
         "rejoin" => ticket.map_or(Err("нужен пропуск".into()), |t| enter(&a, t.addr, Some(t.token)))?,
@@ -135,8 +144,9 @@ fn play(mut c: Client, a: &Args) -> Result<(), String> {
                 fx += c.take_fx().len();
                 // Свою копию города бот строит, когда сид уже известен.
                 if bot.is_none()
-                    && let Some(seed) = c.seed() {
-                        bot = Some(Puppet::new(seed, c.members().len()));
+                    && c.seed().is_some() {
+                        println!("настройки: {:?}, цель: {}", c.setup(), c.goal());
+                        bot = Some(Puppet::new(*c.setup(), c.members().len())?);
                     }
                 if let Some(b) = &mut bot {
                     b.changed(dirty);
@@ -161,8 +171,8 @@ fn play(mut c: Client, a: &Args) -> Result<(), String> {
                     println!("              сервер: тик в среднем {:.2} мс, худший {:.1} мс, самая полная секунда {:.0} кбит", s.tick_avg.as_secs_f32() * 1e3, s.tick_max.as_secs_f32() * 1e3, s.peak as f32 * 8.0 / 1000.0);
                 }
             }
-            if t > a.secs || v.end.is_some() {
-                println!("ИТОГ конец {:?}, журнал: {:?}", v.end, v.me.log.iter().map(|l| l.1.as_str()).collect::<Vec<_>>());
+            if t > a.secs || v.summary.is_some() {
+                println!("ИТОГ день {}, прожито {}, {:?}, журнал: {:?}", v.day, sim::span(v.lived), v.summary, v.me.log.iter().map(|l| l.1.as_str()).collect::<Vec<_>>());
                 return Ok(());
             }
         }

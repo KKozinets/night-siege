@@ -4,7 +4,7 @@
 //! из сети, недоверенное: длина пакета и сообщений ограничена, числа проверяются здесь, а углы и
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 use serde::{Deserialize, Serialize};
-use sim::{ALL_ITEMS, Act, Input, Item, Job, MAX_PLAYERS, Player};
+use sim::{Act, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, Summary, Thing, Trap};
 use std::collections::hash_map::RandomState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{BuildHasher, Hasher};
@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 1;
+pub const PROTO: u16 = 2;
 /// Версия генератора города. Поднимай, когда меняются эталоны в crates/citygen/tests/world.rs:
 /// тогда игрок со старой сборкой получит понятный отказ сразу, а не после постройки мира.
 pub const GEN: u32 = 1;
@@ -26,6 +26,8 @@ pub const MAX_ASK: usize = 64;
 pub const MAX_PENDING: usize = 64;
 /// Записей в одном сообщении об изменении мира.
 pub const MAX_BLOCKS: usize = 1000;
+/// Вещей в одном сообщении: каждая до 60 байт.
+pub const MAX_THINGS: usize = 200;
 
 const MAGIC: [u8; 2] = *b"NS";
 
@@ -133,7 +135,9 @@ pub struct Move {
     yaw: u16,
     pitch: i16,
     keys: u16,
-    item: Option<u8>,
+    /// Предметы едут номером через serde: список растёт в sim, протокол о нём не знает.
+    item: Option<Item>,
+    drop: Option<(Item, u16)>,
 }
 /// Биты `keys`. Те, что в ONCE, срабатывают один раз и не повторяются, если следующий ввод опоздал.
 const RUN: u16 = 1;
@@ -145,19 +149,26 @@ const PRESS: u16 = 32;
 const ATTACK: u16 = 64;
 const THROW: u16 = 128;
 const BOARD: u16 = 256;
-const ONCE: u16 = JUMP | PRESS | ATTACK | THROW | BOARD;
+const CRAWL: u16 = 512;
+const SLEEP: u16 = 1024;
+const RELOAD: u16 = 2048;
+const TRIGGER: u16 = 4096;
+const ONCE: u16 = JUMP | PRESS | THROW | BOARD | SLEEP | RELOAD | TRIGGER;
 
 impl Move {
     pub fn new(i: &Input) -> Self {
-        let bit = |on: bool, b: u16| if on { b } else { 0 };
-        let len = math::hypot(i.go[0], i.go[1]).max(1.0);
+        // Без «..»: новое поле ввода не должно молча потеряться.
+        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, crawl, sleep, drop, reload, trigger } = *i;
+        let keys = [(run, RUN), (crouch, CROUCH), (hold, HOLD), (light, LIGHT), (jump, JUMP), (press, PRESS), (attack, ATTACK), (throw, THROW), (board, BOARD), (crawl, CRAWL), (sleep, SLEEP), (reload, RELOAD), (trigger, TRIGGER)];
+        let len = math::hypot(go[0], go[1]).max(1.0);
         Move {
             // Приведение NaN к целому даёт 0.
-            go: i.go.map(|v| (v / len * 127.0).round() as i8),
-            yaw: ((i.yaw / TAU).rem_euclid(1.0) * 65536.0) as u32 as u16,
-            pitch: (i.pitch.clamp(-FRAC_PI_2, FRAC_PI_2) / FRAC_PI_2 * 32767.0) as i16,
-            keys: bit(i.run, RUN) | bit(i.crouch, CROUCH) | bit(i.hold, HOLD) | bit(i.light, LIGHT) | bit(i.jump, JUMP) | bit(i.press, PRESS) | bit(i.attack, ATTACK) | bit(i.throw, THROW) | bit(i.board, BOARD),
-            item: i.item.map(|i| i as u8),
+            go: go.map(|v| (v / len * 127.0).round() as i8),
+            yaw: ((yaw / TAU).rem_euclid(1.0) * 65536.0) as u32 as u16,
+            pitch: (pitch.clamp(-FRAC_PI_2, FRAC_PI_2) / FRAC_PI_2 * 32767.0) as i16,
+            keys: keys.iter().filter(|k| k.0).map(|k| k.1).sum(),
+            item,
+            drop: drop.map(|(i, n)| (i, n.min(u16::MAX as u32) as u16)),
         }
     }
     pub fn input(&self) -> Input {
@@ -177,20 +188,29 @@ impl Move {
             throw: on(THROW),
             board: on(BOARD),
             light: on(LIGHT),
-            item: self.item.and_then(item),
+            item: self.item,
+            crawl: on(CRAWL),
+            sleep: on(SLEEP),
+            drop: self.drop.map(|(i, n)| (i, n as u32)),
+            reload: on(RELOAD),
+            trigger: on(TRIGGER),
         }
     }
     /// В этом тике есть одноразовое нажатие: пропускать его нельзя.
     pub fn once(&self) -> bool {
-        self.keys & ONCE != 0 || self.item.is_some()
+        self.keys & ONCE != 0 || self.item.is_some() || self.drop.is_some()
+    }
+    /// Этот тик можно пропустить, если сразу за ним идёт next: ни одно нажатие не потеряется.
+    pub fn idle(&self, next: &Move) -> bool {
+        !self.once() && self.keys & ATTACK & !next.keys == 0
     }
     /// То же самое без одноразовых нажатий: чем заменить опоздавший ввод.
     pub fn again(self) -> Self {
-        Move { keys: self.keys & !ONCE, item: None, ..self }
+        Move { keys: self.keys & !ONCE, item: None, drop: None, ..self }
     }
     /// Стоять, где стоял: связи нет слишком долго.
     pub fn still(self) -> Self {
-        Move { go: [0; 2], keys: self.keys & (CROUCH | LIGHT), item: None, ..self }
+        Move { go: [0; 2], keys: self.keys & (CROUCH | CRAWL | LIGHT), item: None, drop: None, ..self }
     }
 }
 
@@ -203,13 +223,17 @@ pub struct State {
     /// Сколько его тиков ещё ждёт; меньше нуля — ввод опаздывает.
     pub lead: i8,
     pub time: f32,
+    pub lived: f64,
     pub clock: f32,
+    pub day: u32,
     /// Свет 0..1 и насколько этот игрок заметен: считает сервер, чтобы формула была одна.
     pub sun: f32,
     pub visible: f32,
     pub me: Me,
     pub mates: Vec<MateState>,
-    pub bottles: Vec<BottleState>,
+    /// Брошенное и стрелы.
+    pub bottles: Vec<Flight>,
+    pub shafts: Vec<Flight>,
     /// Тела подряд, по `BODY` байт.
     pub bodies: Vec<u8>,
 }
@@ -219,27 +243,23 @@ pub struct State {
 pub struct Me {
     p: V3,
     vy: f32,
-    /// Здоровье, еда, вода, силы, слизь, замах, вспышка боли, путь до звука шага.
-    v: [f32; 8],
-    flags: u8,
+    /// Здоровье, еда, вода, силы, слизь, замах, вспышка боли, путь до звука шага, усталость, тепло, мокрая одежда, натяжение лука, увод ствола.
+    v: [f32; 13],
+    flags: u16,
     kills: u32,
-    act: Option<ActState>,
+    act: Option<Act>,
+    asleep: Option<Sleep>,
+    health: Health,
+    fell: Option<f64>,
 }
-#[derive(Serialize, Deserialize, Debug)]
-struct ActState {
-    at: u32,
-    job: u8,
-    done: f32,
-    need: f32,
+const HERE: usize = 9;
+fn flags(p: &Player, here: bool) -> u16 {
+    [p.ground, p.crouch, p.running, p.moving, p.wet, p.light, p.down, p.prone, p.asleep.is_some(), here].iter().enumerate().map(|(i, b)| (*b as u16) << i).sum()
 }
-
-fn flags(p: &Player, here: bool) -> u8 {
-    [p.ground, p.crouch, p.running, p.moving, p.wet, p.light, p.down, here].iter().enumerate().map(|(i, b)| (*b as u8) << i).sum()
-}
-fn set_flags(p: &mut Player, f: u8) -> bool {
-    let on = |i: u8| f >> i & 1 == 1;
-    (p.ground, p.crouch, p.running, p.moving, p.wet, p.light, p.down) = (on(0), on(1), on(2), on(3), on(4), on(5), on(6));
-    on(7)
+fn set_flags(p: &mut Player, f: u16) {
+    let on = |i: usize| f >> i & 1 == 1;
+    (p.ground, p.crouch, p.running, p.moving, p.wet, p.light, p.down, p.prone) = (on(0), on(1), on(2), on(3), on(4), on(5), on(6), on(7));
+    p.asleep = on(8).then_some(Sleep { t: 0.0, faint: false, rest: 0.0 });
 }
 
 impl Me {
@@ -247,33 +267,27 @@ impl Me {
         Me {
             p: p.p,
             vy: p.vy,
-            v: [p.hp, p.food, p.water, p.stamina, p.slime, p.swing, p.hurt, p.step],
+            v: [p.hp, p.food, p.water, p.stamina, p.slime, p.swing, p.hurt, p.step, p.tired, p.heat, p.soaked, p.draw, p.kick],
             flags: flags(p, true),
             kills: p.kills,
-            act: p.act.map(|a| ActState { at: idx(a.at) as u32, job: job_code(a.job), done: a.done, need: a.need }),
+            act: p.act,
+            asleep: p.asleep,
+            health: p.health.clone(),
+            fell: p.fell,
         }
     }
-    pub fn put(&self, p: &mut Player) {
+    pub fn put(&self, p: &mut Player, r: &Rules) {
         p.p = self.p;
         p.vy = self.vy;
-        [p.hp, p.food, p.water, p.stamina, p.slime, p.swing, p.hurt, p.step] = self.v;
+        [p.hp, p.food, p.water, p.stamina, p.slime, p.swing, p.hurt, p.step, p.tired, p.heat, p.soaked, p.draw, p.kick] = self.v;
         set_flags(p, self.flags);
         p.kills = self.kills;
-        p.act = self.act.as_ref().and_then(|a| Some(Act { at: place(a.at)?, job: job(a.job), done: a.done, need: a.need }));
+        // Подпись действия берётся из правил по номеру.
+        p.act = self.act.filter(|a| inside(a.at) && !matches!(a.job, Job::Lock(n) if n >= r.locks.len()));
+        p.asleep = self.asleep;
+        p.health.clone_from(&self.health);
+        p.fell = self.fell;
     }
-}
-
-/// Действия по номерам: сначала простые, потом способы открыть замок.
-const JOBS: [Job; 4] = [Job::StartCar, Job::Unboard, Job::Search, Job::Smear];
-fn job_code(j: Job) -> u8 {
-    match j {
-        Job::Lock(k) => (JOBS.len() + k) as u8,
-        j => JOBS.iter().position(|x| *x == j).expect("простое действие есть в списке") as u8,
-    }
-}
-fn job(n: u8) -> Job {
-    let n = n as usize;
-    JOBS.get(n).copied().unwrap_or_else(|| Job::Lock(n - JOBS.len()))
 }
 
 /// Другой игрок.
@@ -283,10 +297,11 @@ pub struct MateState {
     p: Point,
     yaw: u8,
     pitch: i8,
-    flags: u8,
+    flags: u16,
     hp: u8,
     swing: u8,
-    weapon: Option<u8>,
+    draw: u8,
+    weapon: Option<Item>,
     kills: u32,
 }
 impl MateState {
@@ -299,7 +314,8 @@ impl MateState {
             flags: flags(p, here),
             hp: p.hp.clamp(0.0, 100.0).ceil() as u8,
             swing: (p.swing * 50.0) as u8,
-            weapon: p.weapon.map(|w| w as u8),
+            draw: (p.draw * 100.0) as u8,
+            weapon: p.weapon,
             kills: p.kills,
         }
     }
@@ -310,27 +326,38 @@ impl MateState {
         p.pitch = self.pitch as f32 / 127.0 * FRAC_PI_2;
         p.hp = self.hp as f32;
         p.swing = self.swing as f32 / 50.0;
-        p.weapon = self.weapon.and_then(item);
+        p.draw = self.draw as f32 / 100.0;
+        p.weapon = self.weapon;
         p.kills = self.kills;
-        set_flags(p, self.flags)
+        set_flags(p, self.flags);
+        self.flags >> HERE & 1 == 1
     }
 }
 
+/// Летящая вещь.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
-pub struct BottleState {
+pub struct Flight {
     p: Point,
     /// См/с.
     v: [i16; 3],
+    pub item: Item,
 }
-impl BottleState {
-    pub fn new(b: &sim::Bottle) -> Self {
-        BottleState { p: point(b.p), v: b.v.map(|v| (v * 100.0) as i16) }
+impl Flight {
+    pub fn new(p: V3, v: V3, item: Item) -> Self {
+        Flight { p: point(p), v: v.map(|v| (v * 100.0) as i16), item }
     }
-    /// Место и скорость.
-    pub fn get(&self) -> (V3, V3) {
-        (spot(self.p), self.v.map(|v| v as f32 / 100.0))
+    /// Место и скорость через t секунд после снимка. Лежащее лежит.
+    pub fn after(&self, t: f32, gravity: f32) -> (V3, V3) {
+        let (p, v) = (spot(self.p), self.v.map(|v| v as f32 / 100.0));
+        if self.v == [0; 3] {
+            return (p, v);
+        }
+        ([p[0] + v[0] * t, p[1] + v[1] * t - gravity / 2.0 * t * t, p[2] + v[2] * t], v)
     }
 }
+
+/// Стрел и брошенных вещей в снимке, самых близких.
+pub const MAX_FLIGHTS: usize = 6;
 
 /// Байт на тело в снимке.
 pub const BODY: usize = 9;
@@ -375,7 +402,9 @@ impl BodyState {
 pub enum Msg {
     /// Список лобби целиком, при каждом изменении. open — партия ещё не началась.
     Roster { host: u8, you: u8, open: bool, list: Vec<Member> },
-    /// Построить мир.
+    /// Настройки партии: при входе и когда создатель их поменял.
+    Setup(Setup),
+    /// Построить мир. Остальные настройки уже пришли.
     Load { seed: u64 },
     /// Старт не состоялся, все снова в лобби.
     Cancel(String),
@@ -384,13 +413,55 @@ pub enum Msg {
     Blocks(Vec<(u32, u8)>),
     Opened(Vec<u32>),
     Parts(Vec<u32>),
-    Bag { bag: Vec<u32>, weapon: Option<u8> },
+    /// Сумка: чего сколько, что в руках и что полетит при броске.
+    Bag { bag: Vec<(Item, u32)>, weapon: Option<Item>, toss: Item },
+    /// Состояние вещей в сумке, вещи на земле, ловушки, огонь.
+    Things(Patch<Thing>),
+    Drops(Patch<Drop>),
+    Traps(Patch<Trap>),
+    Fires(Patch<Fire>),
     Hint(Option<String>),
     Say(f32, String),
     Note(String, Option<u32>),
     Fx(Vec<(u8, Point)>),
-    End { won: bool },
+    End(Summary),
 }
+/// Отличие нового списка от старого: с места at убрать cut записей и вставить put.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Patch<T> {
+    at: u32,
+    cut: u32,
+    put: Vec<T>,
+}
+impl<T: Clone + PartialEq> Patch<T> {
+    /// Чем из old сделать new; old становится new. Длинное отличие — несколькими частями по порядку.
+    pub fn update(old: &mut Vec<T>, new: &[T]) -> Vec<Self> {
+        if old == new {
+            return vec![];
+        }
+        let at = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let tail = old[at..].iter().rev().zip(new[at..].iter().rev()).take_while(|(a, b)| a == b).count();
+        let (mut at, mut cut, put) = (at as u32, (old.len() - at - tail) as u32, &new[at..new.len() - tail]);
+        let mut out = vec![];
+        loop {
+            let part = &put[(out.len() * MAX_THINGS).min(put.len())..];
+            let part = &part[..part.len().min(MAX_THINGS)];
+            if part.is_empty() && cut == 0 {
+                break;
+            }
+            out.push(Patch { at, cut, put: part.to_vec() });
+            (at, cut) = (at + part.len() as u32, 0);
+        }
+        *old = new.to_vec();
+        out
+    }
+    pub fn apply(self, v: &mut Vec<T>) {
+        let at = (self.at as usize).min(v.len());
+        let to = at.saturating_add(self.cut as usize).min(v.len());
+        v.splice(at..to, self.put);
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub name: String,
@@ -403,6 +474,8 @@ pub struct Member {
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Ask {
     Ready(bool),
+    /// Настройки партии, пока все в лобби. Слушаются только создателя.
+    Setup(Setup),
     Start,
     /// Мир из этого сида построен, вот его хеш.
     Built { seed: u64, hash: u64 },
@@ -469,11 +542,8 @@ pub fn block(n: u8) -> Option<B> {
     static ALL: LazyLock<Vec<B>> = LazyLock::new(|| (0..=u8::MAX).map_while(|n| postcard::to_stdvec(&(n as u32)).ok().and_then(|b| postcard::from_bytes(&b).ok())).collect());
     ALL.get(n as usize).copied()
 }
-pub fn item(n: u8) -> Option<Item> {
-    ALL_ITEMS.get(n as usize).copied()
-}
 
-const FX: [Fx; 12] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink];
+const FX: [Fx; 20] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm];
 /// Номер звука и как далеко он слышен. Новый `Fx` добавь сюда и в конец списка `FX`.
 pub fn fx_code(f: Fx) -> (u8, f32) {
     match f {
@@ -489,6 +559,14 @@ pub fn fx_code(f: Fx) -> (u8, f32) {
         Fx::Spotted => (9, 100.0),
         Fx::Engine => (10, SHOT),
         Fx::Drink => (11, 30.0),
+        Fx::Bow => (12, 30.0),
+        Fx::Reload => (13, 30.0),
+        Fx::Click => (14, 20.0),
+        Fx::Blast => (15, SHOT),
+        Fx::Fire => (16, 60.0),
+        Fx::Pop => (17, 120.0),
+        Fx::Trap => (18, 50.0),
+        Fx::Alarm => (19, 200.0),
     }
 }
 const SHOT: f32 = 250.0;
@@ -504,13 +582,6 @@ pub fn clean_name(s: &str, empty: &str) -> String {
 /// Текст не длиннее n байт.
 pub fn clip(s: &str, n: usize) -> String {
     s[..s.floor_char_boundary(n)].into()
-}
-
-/// Сверка данных игры: предсказание движения сходится только с одинаковыми.
-pub fn rules_hash(r: &sim::Rules) -> u64 {
-    let mut d = Digest::default();
-    format!("{r:?}").bytes().for_each(|b| d.put(b as u64));
-    d.value()
 }
 
 /// Случайное число от системы: соль хеш-таблиц std берётся из её генератора.
@@ -534,6 +605,7 @@ const _: () = assert!(MAX_PLAYERS <= u8::MAX as usize);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sim::ALL_ITEMS;
 
     #[test]
     fn input_is_always_sane() {
@@ -542,12 +614,79 @@ mod tests {
             assert!(i.yaw.is_finite() && i.pitch.abs() <= 1.571 && math::hypot(i.go[0], i.go[1]) <= 1.0001, "{bad}: {i:?}");
         }
         // Любые байты в ввода дают допустимый ввод.
-        let i = Move { go: [-128, 127], yaw: 65535, pitch: i16::MIN, keys: u16::MAX, item: Some(255) }.input();
-        assert!(math::hypot(i.go[0], i.go[1]) <= 1.0001 && i.pitch >= -1.571 && i.item.is_none());
+        let i = Move { go: [-128, 127], yaw: 65535, pitch: i16::MIN, keys: u16::MAX, item: None, drop: None }.input();
+        assert!(math::hypot(i.go[0], i.go[1]) <= 1.0001 && i.pitch >= -1.571);
         // Квантование устойчиво: повторное сжатие ничего не меняет.
         let m = Move::new(&Input { go: [0.6, -0.8], yaw: 2.5, pitch: -0.3, press: true, item: Some(Item::Can), ..Default::default() });
         assert!(m.once() && !m.again().once());
         assert_eq!(m.input().item, Some(Item::Can));
+        // Удержание удара не рвётся, если ввод опоздал, но отпускание и короткое нажатие не теряются.
+        let (on, off) = (Move::new(&Input { attack: true, ..Default::default() }), Move::default());
+        assert!(on.again().input().attack && !on.still().input().attack);
+        assert!(on.idle(&on) && off.idle(&on) && !on.idle(&off));
+    }
+
+    /// Каждое поле ввода и каждый предмет доходят целыми; список предметов протокол не знает.
+    #[test]
+    fn whole_input_arrives() {
+        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, crawl: true, sleep: true, drop: None, reload: true, trigger: true };
+        for item in ALL_ITEMS {
+            let i = Input { item: Some(item), drop: Some((item, 700)), ..all };
+            let b = postcard::to_stdvec(&Move::new(&i)).unwrap();
+            assert_eq!(exact::<Move>(&b).unwrap().input(), i);
+        }
+        assert_eq!(Move::new(&all).input(), all);
+    }
+
+    #[test]
+    fn patches_rebuild_the_list() {
+        let mut r = Rng::new(5);
+        let (mut new, mut known, mut far): (Vec<u32>, Vec<u32>, Vec<u32>) = (vec![], vec![], vec![]);
+        for n in 0..500 {
+            for _ in 0..r.range(0, 4) {
+                let k = r.range(0, new.len() as i32 + 1) as usize;
+                if r.chance(0.5) && k < new.len() {
+                    new.remove(k);
+                } else {
+                    new.insert(k, n);
+                }
+            }
+            if n % 100 == 50 {
+                new.extend(0..900);
+            }
+            let list = Patch::update(&mut known, &new);
+            assert!(list.iter().all(|p| p.put.len() <= MAX_THINGS));
+            list.into_iter().for_each(|p| p.apply(&mut far));
+            assert_eq!((&far, &known), (&new, &new));
+        }
+        // Чужие числа не роняют.
+        Patch { at: u32::MAX, cut: u32::MAX, put: vec![1] }.apply(&mut far);
+    }
+
+    /// Самый тяжёлый снимок: ранено всё, что можно, трое товарищей, всё летит. Он обязан влезть в пакет.
+    #[test]
+    fn worst_state_fits() {
+        use sim::{Hurt, Part, Wound};
+        let rules = Rules::standard();
+        let mut p = Player::new([1000.3, 60.0, 1000.3], &rules);
+        for part in [Part::Head, Part::Chest, Part::Belly, Part::ArmL, Part::ArmR, Part::LegL, Part::LegR] {
+            for kind in [Hurt::Cut, Hurt::Fracture, Hurt::Bruise, Hurt::Burn] {
+                p.health.wounds.push(Wound { part, kind, size: 0.7, dressed: false, tied: 100.0 });
+            }
+        }
+        p.kills = 9999;
+        p.fell = Some(1e6);
+        p.weapon = Some(Item::Siren);
+        p.act = Some(Act { at: [1000, 60, 1000], job: Job::Use(Item::Siren), done: 1.0, need: 2.0 });
+        p.asleep = Some(Sleep { t: 1.0, faint: true, rest: 1.0 });
+        let f = Flight::new(p.p, [-150.0; 3], Item::Siren);
+        let s = State { tick: u32::MAX, ack: u32::MAX, lead: -1, time: 1e5, lived: 1e5, clock: 1.0, day: 300, sun: 1.0, visible: 1.0, me: Me::new(&p), mates: vec![MateState::new(3, &p, true); 3], bottles: vec![f; MAX_FLIGHTS], shafts: vec![f; MAX_FLIGHTS], bodies: vec![] };
+        let n = postcard::to_stdvec(&s).unwrap().len();
+        println!("худший снимок без тел {n} байт");
+        assert!(n + crate::link::HEAD + 100 < MTU, "{n} байт");
+        let mut q = Player::new([0.0; 3], &rules);
+        s.me.put(&mut q, &rules);
+        assert_eq!((q.p, q.act, q.asleep, q.health.wounds.len(), q.fell, q.kick), (p.p, p.act, p.asleep, 28, p.fell, p.kick));
     }
 
     #[test]
@@ -561,9 +700,6 @@ mod tests {
             assert_eq!(place(idx(c) as u32), Some(c));
         }
         assert_eq!(place(u32::MAX), None);
-        for j in [Job::StartCar, Job::Unboard, Job::Search, Job::Smear, Job::Lock(0), Job::Lock(3)] {
-            assert_eq!(job(job_code(j)), j);
-        }
         let b = BodyState { id: 2000, p: [1000.5, 71.0, 3.25], yaw: 0.0, mode: 2, hit: true, stun: false, breaking: true };
         assert_eq!(BodyState::unpack(&b.pack()), b);
     }

@@ -4,19 +4,21 @@
 //! игроков и рассылает состояние. Мир не передаётся: каждый строит его из сида и сверяет хеш,
 //! дальше приходят изменённые блоки. Одиночная игра — тот же сервер в своём потоке внутри
 //! программы, пакеты идут через память.
+//! Свой игрок ходит сразу: клиент считает его той же `sim::foresee`, что сервер, и сверяет с ответом.
+//! Раны, голод, вещи и всё случайное решает сервер.
 //!
 //! Клиент на Bevy работает только с `Client` и `Finder`, оба опрашиваются раз в кадр и не ждут:
 //!
 //! ```no_run
-//! use net::{Client, Phase, Setup};
-//! let mut c = Client::solo("Аня", Setup::default()).expect("поток сервера");
+//! use net::{Client, Hosting, Phase};
+//! let mut c = Client::solo("Аня", Hosting::default()).expect("поток сервера");
 //! // В каждом кадре:
 //! let (dt, input) = (1.0 / 60.0, sim::Input::default());
 //! c.poll(dt, &input);
 //! if c.phase() == Phase::Playing {
 //!     for cell in c.take_dirty() { /* перестроить кусок мира вокруг cell по c.city() */ }
 //!     for (fx, at) in c.take_fx() { /* звук */ }
-//!     let v = c.view(); // v.me, v.others, v.bodies, v.bottles, v.hint, v.clock, v.end
+//!     let v = c.view(); // v.me, v.others, v.bodies, v.drops, v.hint, v.clock, v.summary
 //! }
 //! ```
 //!
@@ -39,11 +41,11 @@ mod server;
 mod tests;
 mod wire;
 
-pub use client::{BodyView, Client, Mate, News, Phase, Ticket, Traffic, View};
+pub use client::{BodyView, Client, Flying, Mate, News, Phase, Ticket, Traffic, View};
 pub use find::{Finder, Found};
-pub use proto::{GEN, Member, PROTO, Why};
+pub use proto::{GEN, Member, PROTO, Why, random};
 pub use puppet::Puppet;
-pub use server::{MakeMind, Mind, Server, Setup, Stats};
+pub use server::{Hosting, MakeMind, Mind, Server, Stats};
 pub use sim::{Input, MAX_PLAYERS};
 pub use wire::{Faults, Noisy, Udp, Wire, pipe};
 
