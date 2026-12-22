@@ -2,6 +2,7 @@
 //! Город строит `citygen`, тела улья живут в `horde`, стратегию улья решает `hive`.
 //! Числа баланса лежат в data/*.ron (см. `rules`).
 mod arms;
+mod away;
 mod bombs;
 pub mod bot;
 mod deeds;
@@ -64,6 +65,8 @@ pub struct Input {
     pub sleep: bool,
     /// Положить на землю столько штук.
     pub drop: Option<(Item, u32)>,
+    /// Уничтожить столько штук: их уже никто не поднимет.
+    pub scrap: Option<(Item, u32)>,
     /// Перезарядить или убрать осечку.
     pub reload: bool,
     /// Подорвать свои заряды с пульта.
@@ -194,8 +197,9 @@ impl Game {
         let p = if k == 0 {
             mid(start)
         } else {
-            // Свободные клетки вокруг старта, через одну, чтобы не стоять друг в друге.
-            let n = self.nav.snap(start).unwrap_or(0);
+            // Свободные клетки вокруг того, кто уже играет, через одну, чтобы не стоять друг в друге.
+            let near = self.players.iter().find(|p| p.up()).map_or(start, |p| cell(p.p));
+            let n = self.nav.snap(near).unwrap_or(0);
             let spots = horde::around(&self.nav, n, MAX_PLAYERS * 2, 2);
             mid(self.nav.cells[spots[k % spots.len()] as usize])
         };
@@ -335,7 +339,7 @@ impl Game {
             loud: p.running || p.swing > 0.0,
             gun: p.weapon.and_then(|w| self.rules.weapon(w)).is_some_and(|w| w.gun()),
             alive: p.up(),
-            lying: p.fallen.is_some(),
+            lying: p.fallen.is_some() && p.away.is_none(),
         }
     }
 

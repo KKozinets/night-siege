@@ -395,7 +395,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
     c.all.retain(|who, f| {
         let keep = match *who {
             Who::Body(i) => now.body(i).is_some_and(|b| near(b.p)) || parade.0 && i >= SHOW,
-            Who::Person(k) => k < now.people.len() || parade.0 && k >= 90,
+            Who::Person(k) => now.people.get(k).is_some_and(|p| p.here) || parade.0 && k >= 90,
         };
         if !keep {
             if let Some(e) = f.pool {
@@ -515,7 +515,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
         };
         show(Who::Body(b.id), p, b.hit, None, b.walk, &mut commands, &mut places);
     }
-    for (k, b) in now.people.iter().enumerate().filter(|(k, _)| *k != s.me()) {
+    for (k, b) in now.people.iter().enumerate().filter(|(k, p)| *k != s.me() && p.here) {
         let p = Pose {
             at: b.p.into(),
             yaw: b.yaw,

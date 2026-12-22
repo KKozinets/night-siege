@@ -16,7 +16,7 @@ const GAP: f32 = 0.07;
 pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];
 
 /// Управление для экрана помощи. Подсказки партии называют те же клавиши.
-pub const HELP: [(&[&str], &str); 20] = [
+pub const HELP: [(&[&str], &str); 21] = [
     (&["W", "A", "S", "D"], "Идти"),
     (&["Shift"], "Бежать: быстро устаёте, вас слышно"),
     (&["Ctrl"], "Пригнуться: хуже видно, шагов не слышно"),
@@ -35,6 +35,7 @@ pub const HELP: [(&[&str], &str); 20] = [
     (&["Колесо"], "Сменить оружие"),
     (&["4", "5", "6"], "Поесть, попить, лечиться"),
     (&["Tab"], "Сумка: время идёт, пока она открыта"),
+    (&["G"], "Выбросить то, что в руках или выбрано в сумке"),
     (&["J"], "Записки"),
     (&["Esc"], "Пауза"),
 ];
@@ -64,6 +65,7 @@ pub struct Controls {
     // Их ставит в очередь и экран сумки, поэтому `release` их не трогает.
     items: VecDeque<Item>,
     drops: VecDeque<(Item, u32)>,
+    scraps: VecDeque<(Item, u32)>,
     /// Сколько ещё ждать следующей вещи из очереди.
     gap: f32,
 }
@@ -86,6 +88,9 @@ impl Controls {
         self.sleep |= keys.just_pressed(KeyCode::KeyZ);
         self.reload |= keys.just_pressed(KeyCode::KeyR);
         self.trigger |= keys.just_pressed(KeyCode::KeyT);
+        if keys.just_pressed(KeyCode::KeyG) {
+            self.drops.extend(me.weapon.map(|w| (w, 1)));
+        }
         self.attack |= mouse.just_pressed(MouseButton::Left);
         self.strike = me.repeat && mouse.pressed(MouseButton::Left);
         if mouse.just_pressed(MouseButton::Right) {
@@ -117,13 +122,17 @@ impl Controls {
     pub fn put_down(&mut self, i: Item, n: u32) {
         self.drops.push_back((i, n));
     }
+    /// Уничтожить насовсем.
+    pub fn scrap(&mut self, i: Item, n: u32) {
+        self.scraps.push_back((i, n));
+    }
 
     /// Ввод за кадр длиной `dt` секунд. Разовые нажатия после этого погашены.
     pub fn take(&mut self, dt: f32) -> Input {
         use std::mem::take;
         self.gap -= dt;
         let next = self.gap <= 0.0;
-        if next && (!self.items.is_empty() || !self.drops.is_empty()) {
+        if next && (!self.items.is_empty() || !self.drops.is_empty() || !self.scraps.is_empty()) {
             self.gap = GAP;
         }
         Input {
@@ -145,13 +154,14 @@ impl Controls {
             light: self.light,
             item: if next { self.items.pop_front() } else { None },
             drop: if next { self.drops.pop_front() } else { None },
+            scrap: if next { self.scraps.pop_front() } else { None },
         }
     }
 
     /// Отпустить клавиши: открыт экран или окно потеряло фокус. Взгляд, фонарик и поза остаются.
     pub fn release(&mut self) {
-        let (items, drops) = (std::mem::take(&mut self.items), std::mem::take(&mut self.drops));
-        *self = Controls { yaw: self.yaw, pitch: self.pitch, light: self.light, crouch: self.crouch, crawl: self.crawl, items, drops, gap: self.gap, ..default() };
+        let (items, drops, scraps) = (std::mem::take(&mut self.items), std::mem::take(&mut self.drops), std::mem::take(&mut self.scraps));
+        *self = Controls { yaw: self.yaw, pitch: self.pitch, light: self.light, crouch: self.crouch, crawl: self.crawl, items, drops, scraps, gap: self.gap, ..default() };
     }
 }
 
@@ -217,6 +227,22 @@ mod tests {
         assert!(i.press && i.attack && i.sleep && !i.hold);
         let i = d.c.take(1.0);
         assert!(!i.press && !i.attack && !i.sleep);
+    }
+
+    /// G выбрасывает то, что в руках, один раз за нажатие; с пустыми руками — ничего.
+    #[test]
+    fn drop_key_empties_the_hand() {
+        let mut d = Desk::new();
+        d.keys.press(KeyCode::KeyG);
+        d.frame();
+        assert_eq!(d.c.take(1.0).drop, None);
+        d.keys.release(KeyCode::KeyG);
+        d.me.weapon = Some(Item::Axe);
+        d.keys.press(KeyCode::KeyG);
+        d.frame();
+        d.frame();
+        assert_eq!(d.c.take(1.0).drop, Some((Item::Axe, 1)));
+        assert_eq!(d.c.take(1.0).drop, None);
     }
 
     /// Два шага за один кадр: разовое нажатие достаётся первому, удержание — обоим.

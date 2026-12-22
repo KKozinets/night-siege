@@ -35,7 +35,7 @@ impl Puppet {
         self.left -= dt;
         if self.left > 0.0 || !v.me.up() || v.summary.is_some() {
             // Между решениями нажатия не повторяются.
-            return Input { press: false, throw: false, board: false, jump: false, item: None, sleep: false, drop: None, reload: false, trigger: false, ..self.last };
+            return Input { press: false, throw: false, board: false, jump: false, item: None, sleep: false, drop: None, scrap: None, reload: false, trigger: false, ..self.last };
         }
         self.left += DT;
         let g = &mut *self.game;

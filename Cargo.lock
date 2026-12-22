@@ -3887,6 +3887,7 @@ dependencies = [
  "horde",
  "if-addrs",
  "postcard",
+ "save",
  "serde",
  "sim",
  "world",
