@@ -55,8 +55,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         c *= mix(vec3(1.0), 0.7 + 0.6 * tint, step(0.5, seed) * 0.6);
         c *= 0.72 + 0.5 * spot;
         if near > 0.0 {
+            // Нити видно только вплотную, иначе по экрану идёт рябь.
             let w = q * 1500.0;
-            h = (sin(w.x + w.z) * sin(w.y)) * 0.00016 * near + noise(q * 60.0) * 0.0012 * near;
+            let thread = 1.0 - smoothstep(0.0003, 0.0009, wide);
+            h = (sin(w.x + w.z) * sin(w.y)) * 0.00010 * thread + noise(q * 60.0) * 0.0012 * near;
         }
     } else if stuff == 2 {
         // Кожа: пятна, поры, вены.

@@ -534,7 +534,7 @@ fn paint(l: L, u: f32, v: f32) -> Px {
                     let wide = 0.026 * (1.0 - (l / 0.052).powi(2)).max(0.0);
                     if w.abs() < wide {
                         let vein = step(0.0, 0.004, w.abs());
-                        p = px(mul(mix(mix(rgb(0x36531d), rgb(0x83a043), q(1)), rgb(0xa08c3c), step(0.86, 0.95, q(2))), (0.62 + 0.38 * vein) * (0.75 + 0.5 * at)), 0.02 * (1.0 - w.abs() / 0.03), 0.7);
+                        p = px(mul(mix(mix(rgb(0x344c20), rgb(0x718741), q(1)), rgb(0xa08c3c), step(0.86, 0.95, q(2))), (0.62 + 0.38 * vein) * (0.75 + 0.5 * at)), 0.02 * (1.0 - w.abs() / 0.03), 0.7);
                     }
                 }
             }
