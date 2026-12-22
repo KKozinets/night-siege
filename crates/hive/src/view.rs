@@ -15,6 +15,8 @@ pub struct View<'a> {
     pub sun: f32,
     /// По номеру человека: схвачен. Остальные ещё на свободе.
     pub taken: Vec<bool>,
+    /// Какой долей стай командует встроенный разум: улей набирает силу со временем (P-01).
+    pub share: f32,
 }
 
 /// Стая глазами улья.
@@ -30,7 +32,9 @@ pub struct Pack {
 
 impl<'a> View<'a> {
     pub fn new(g: &'a Game) -> Self {
-        View { c: &g.c, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
+        let growth = &g.rules.horde.growth;
+        let share = growth.mind + (1.0 - growth.mind) * growth.power(g.lived);
+        View { share, c: &g.c, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
     }
 
     /// Все стаи, в которых кто-то есть. Молчащее тело улей числит там, где оно было.

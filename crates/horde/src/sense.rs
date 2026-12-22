@@ -194,7 +194,7 @@ impl Horde {
         let mut near: Vec<(f32, usize)> = vec![];
         for (i, b) in self.bodies.iter().enumerate() {
             let d = dist([b.p[0], at[1], b.p[2]], at) + (b.p[1] - at[1]).abs() * 2.2;
-            let k = if matches!(self.groups[b.group].task, Task::Ambush) { 1.4 } else { 1.0 };
+            let k = if matches!(self.groups[b.group].task, Task::Ambush) { 1.4 } else { 1.0 } * (1.0 + self.sharp);
             if b.alive() && d < r * k {
                 near.push((d, i));
             }

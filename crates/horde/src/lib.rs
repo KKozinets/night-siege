@@ -5,6 +5,7 @@
 //! улей отвечает событиями для разума, вспышками для графики и ударами по людям.
 mod body;
 mod crowd;
+mod grow;
 mod news;
 mod pack;
 mod path;
@@ -16,7 +17,7 @@ pub use body::{Body, Mode};
 pub use pack::{Group, Order, Task};
 pub use path::around;
 pub use save::Flow;
-pub use tuning::{Eyes, Reflex, Tuning};
+pub use tuning::{Eyes, Growth, Reflex, Tuning};
 
 use citygen::{A, City, E};
 use news::{News, Note};
@@ -148,6 +149,10 @@ pub struct Horde {
     /// Сколько шумов уже передано: номер следующего.
     noises: u32,
     noise_t: f32,
+    /// Сколько стай уже прибыло за партию.
+    grown: u32,
+    /// На сколько слух острее, чем в начале партии: 0,2 — на пятую часть.
+    sharp: f32,
     /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
     #[serde(skip)]
     pub said: Vec<Order>,
@@ -164,8 +169,8 @@ impl Horde {
     /// Расставляет стаи по городу: часть в гнёздах, остальные по улицам подальше от старта.
     /// groups — сколько стай, обычно `GROUPS`.
     pub fn populate(&mut self, env: &mut Env, start: V3, groups: usize) {
-        let r = &mut *env.rng;
         for g in 0..groups {
+            let r = &mut *env.rng;
             let nest = env.city.nests.get(g * 3).filter(|n| g < 12 && dist(mid(**n), start) > 60.0).and_then(|n| env.nav.at(*n)).filter(|&n| env.links[n as usize] != FAR);
             // Когда стай много, места на всех не хватает: чем дольше ищем, тем ближе друг к другу их ставим.
             let mut gap = 45.0f32;
@@ -180,13 +185,18 @@ impl Horde {
                         break n;
                     }
             };
-            let spots = around(env.nav, at, PER * 3, 1);
-            for k in 0..PER {
-                let n = spots[(k * 3) % spots.len()];
-                self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, r));
-            }
-            self.groups.push(Group::new(if nest.is_some() { Task::Ambush } else { Task::Rest }, String::new(), spots, None, true));
+            self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest });
         }
+    }
+
+    /// Новая стая у клетки at.
+    fn pack(&mut self, env: &mut Env, at: u32, task: Task) {
+        let (g, spots) = (self.groups.len(), around(env.nav, at, PER * 3, 1));
+        for k in 0..PER {
+            let n = spots[(k * 3) % spots.len()];
+            self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng));
+        }
+        self.groups.push(Group::new(task, String::new(), spots, None, true));
     }
 
     /// Новый человек в партии: место в списках «где видели» и «поле погони».

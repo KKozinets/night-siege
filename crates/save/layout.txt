@@ -21,7 +21,7 @@ Fire: p (f32, f32, f32), t f32, by u64
 Flow: goal u32, len u32, done u32, fix [(u32, u16)], wave ?[u32]
 Group: task Task, what str, spots [u32], place ?u64, arrived bool, wait bool
 Health: wounds [Wound], germ f32, poison f32, illness f32, numb f32, cause ?Cause
-Horde: bodies [Body], groups [Group], seen [Sighting], traces Traces, doors [((i32, i32, i32), f32)], chase [Chase], notes [Note], noises u32, noise_t f32, budget i32, roads i32
+Horde: bodies [Body], groups [Group], seen [Sighting], traces Traces, doors [((i32, i32, i32), f32)], chase [Chase], notes [Note], noises u32, noise_t f32, grown u32, sharp f32, budget i32, roads i32
 Hurt = Cut | Fracture | Bruise | Burn
 Item = Can | Water | Bandage | Medkit | Bottle | Boards | Knife | Axe | Pistol | Ammo | Key | Battery | Fuel | Pick | Grain | Rusk | Bread | Sausage | RawWater | Burner | Tablets | Tourniquet | Splint | Antibiotic | Painkiller | Charcoal | Jacket | SleepBag | Backpack | Vest | Bat | Crowbar | Machete | Sledge | SportBow | CompoundBow | Crossbow | Arrow | Bolt | Pistol45 | Revolver | Shotgun | Sawnoff | Carbine | Rifle | MachineGun | Ammo45 | Buck | Slug | Ammo545 | Ammo762 | Silencer | Stone | Firecracker | Molotov | Grenade | Tripwire | Snare | Charge | Alarm | Boombox | GasTank | Siren
 Job = StartCar | Lock | Unboard | Search | Smear | Use | Fill | Sip | Vault | Reload | Place | Board | Stone
