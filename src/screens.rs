@@ -469,9 +469,9 @@ fn mark(mut commands: Commands, point: Res<Point>, mut cells: Query<(Entity, &Pr
 /// Складская бирка с описанием и под ней то, что сделают кнопки мыши.
 fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row) {
     let slices = TextureSlicer { border: BorderRect::all(CUT), ..default() };
-    p.spawn((Node { width: px(372), padding: UiRect { left: px(30), right: px(30), top: px(25), bottom: px(24) }, margin: UiRect::bottom(px(40)), ..column(0.0) }, ImageNode { image: icons.tag.clone(), image_mode: NodeImageMode::Sliced(slices), visual_box: VisualBox::BorderBox, ..default() })).with_children(|p| {
+    p.spawn((Node { width: px(372), padding: UiRect { left: px(30), right: px(30), top: px(25), bottom: px(24) }, margin: UiRect::bottom(px(20)), ..column(0.0) }, ImageNode { image: icons.tag.clone(), image_mode: NodeImageMode::Sliced(slices), visual_box: VisualBox::BorderBox, ..default() })).with_children(|p| {
         p.spawn((Node { width: px(32), height: px(32), border: UiRect::all(px(5)), border_radius: BorderRadius::MAX, align_self: AlignSelf::Center, margin: UiRect::bottom(px(10)), ..default() }, BackgroundColor(Color::srgb(0.082, 0.075, 0.059)), BorderColor::all(Color::srgb(0.627, 0.557, 0.408))));
-        p.spawn((Node { align_self: AlignSelf::Center, margin: UiRect::bottom(px(6)), ..picture(150.0) }, ImageNode { color: Color::srgb(0.95, 0.95, 0.95), image: icons.item(r.item), ..default() }));
+        p.spawn((Node { align_self: AlignSelf::Center, margin: UiRect::bottom(px(6)), ..picture(112.0) }, ImageNode { color: Color::srgb(0.95, 0.95, 0.95), image: icons.item(r.item), ..default() }));
         let long = r.name.split(' ').map(|w| w.chars().count()).max().unwrap_or(0) > 11 || r.name.chars().count() > 22;
         p.spawn(head(f, r.name.to_uppercase(), if long { 32.0 } else { 42.0 }, 600, INK));
         p.spawn((text(f, r.about.clone(), 25.0, INK), Node { margin: UiRect::top(px(8)), ..default() }));
@@ -481,21 +481,24 @@ fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row) {
         p.spawn((Node { width: percent(100), height: px(2), margin: UiRect::vertical(px(14)), ..default() }, BackgroundColor(INK.with_alpha(0.45))));
         p.spawn((Node { justify_content: JustifyContent::SpaceBetween, ..row(0.0) }, children![stencil(f, format!("{} шт.", r.n), 25.0, 400, INK), stencil(f, format!("{} кг", weight(r.kg)), 25.0, 400, INK)]));
     });
-    let mut deed = |keys: &[&str], what: &str, color: Color| {
-        p.spawn(row(12.0)).with_children(|p| {
-            for k in keys {
-                p.spawn(key(f, *k, color));
-            }
-            p.spawn(text(f, what, 25.0, color));
-        });
-    };
     if let Some(d) = &r.deed {
-        deed(&["ЛКМ"], &d.text, if d.ready { BONE } else { DIM.with_alpha(0.55) });
+        let color = if d.ready { BONE } else { DIM.with_alpha(0.55) };
+        p.spawn(row(12.0)).with_children(|p| {
+            p.spawn(key(f, "ЛКМ", color));
+            p.spawn(text(f, d.text.clone(), 25.0, color));
+        });
     }
-    deed(&["G", "ПКМ"], "Выбросить", BONE);
-    if r.n > 1 {
-        deed(&["Shift", "G"], "Выбросить все", BONE);
-    }
+    // Одной строкой: под самым длинным описанием должно хватить места до «На землю» и «В мусор».
+    p.spawn(row(12.0)).with_children(|p| {
+        for k in ["G", "ПКМ"] {
+            p.spawn(key(f, k, BONE));
+        }
+        p.spawn(text(f, "Выбросить", 25.0, BONE));
+        if r.n > 1 {
+            p.spawn(key(f, "Shift", BONE));
+            p.spawn(text(f, "все", 25.0, BONE));
+        }
+    });
 }
 /// Вес мелочи: патрон не весит «0 кг».
 fn weight(kg: f32) -> String {

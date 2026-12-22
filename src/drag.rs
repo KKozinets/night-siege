@@ -102,10 +102,10 @@ fn free(d: &Drag, bag: &[u32], i: Item) -> u32 {
 
 /// Два места справа от сетки, под биркой.
 pub fn zones(p: &mut ChildSpawnerCommands, f: &Fonts) {
-    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..at(930.0, 868.0) }).with_children(|p| {
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..at(930.0, 884.0) }).with_children(|p| {
         p.spawn(row(20.0)).with_children(|p| {
             for z in [Zone::Ground, Zone::Trash] {
-                let node = Node { width: px(200), height: px(116), padding: UiRect::axes(px(16), px(12)), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, ..column(2.0) };
+                let node = Node { width: px(200), height: px(104), padding: UiRect::axes(px(16), px(8)), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, ..column(2.0) };
                 p.spawn((z, node, BorderColor::all(DIM), BackgroundColor(Color::NONE))).with_children(|p| {
                     p.spawn((Line::Title(z), stencil(f, "", 30.0, 500, BONE)));
                     p.spawn((Line::Note(z), text(f, "", 22.0, DIM)));
@@ -204,7 +204,7 @@ fn show_all(
             (Line::Title(Zone::Trash), None) => "В мусор".into(),
             (Line::Note(Zone::Trash), None) => "Насовсем".into(),
             (Line::Title(Zone::Trash), Some(_)) => "Вернуть".into(),
-            (Line::Note(Zone::Trash), Some(t)) => format!("Щёлкните, ещё {:.0} с", t.2.ceil()),
+            (Line::Note(Zone::Trash), Some(t)) => format!("Осталось {:.0} с", t.2.ceil()),
         }));
     }
     // Ячейка, из которой забрали всё, тускнеет.
