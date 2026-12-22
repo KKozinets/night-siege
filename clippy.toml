@@ -1,0 +1,16 @@
+# Эти функции берутся из системной библиотеки и дают разные последние биты на разных машинах: партия по сети расходится.
+# В логике игры вместо них world::math. Клиенту (картинка и звук) они разрешены отдельно в src/main.rs.
+disallowed-methods = [
+    { path = "f32::sin", reason = "world::math::sin" },
+    { path = "f32::cos", reason = "world::math::cos" },
+    { path = "f32::tan", reason = "добавь в world::math" },
+    { path = "f32::sin_cos", reason = "world::math::sin_cos" },
+    { path = "f32::atan2", reason = "world::math::atan2" },
+    { path = "f32::atan", reason = "добавь в world::math" },
+    { path = "f32::asin", reason = "добавь в world::math" },
+    { path = "f32::acos", reason = "добавь в world::math" },
+    { path = "f32::hypot", reason = "world::math::hypot" },
+    { path = "f32::exp", reason = "добавь в world::math" },
+    { path = "f32::ln", reason = "добавь в world::math" },
+    { path = "f32::powf", reason = "добавь в world::math" },
+]

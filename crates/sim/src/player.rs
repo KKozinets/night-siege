@@ -173,8 +173,8 @@ impl Player {
         [self.p[0], self.p[1] + if self.prone { 0.45 } else if self.crouch { 1.05 } else { 1.62 }, self.p[2]]
     }
     pub fn dir(&self) -> V3 {
-        let (s, c) = self.yaw.sin_cos();
-        let (ps, pc) = self.pitch.sin_cos();
+        let (s, c) = math::sin_cos(self.yaw);
+        let (ps, pc) = math::sin_cos(self.pitch);
         [-s * pc, ps, -c * pc]
     }
     /// На ногах: не лежит и не умер.
@@ -260,7 +260,7 @@ impl Game {
         let use_up = if use_up > 0.0 { use_up * vigor } else { use_up * (1.0 + over) };
         me.stamina = (me.stamina + use_up * dt).clamp(0.0, 100.0);
         if me.moving {
-            let (s, c) = i.yaw.sin_cos();
+            let (s, c) = math::sin_cos(i.yaw);
             let (r, f) = (i.go[0] / len.max(1.0), i.go[1] / len.max(1.0));
             let v = [(c * r - s * f) * speed * dt, (-s * r - c * f) * speed * dt];
             for a in 0..2 {
