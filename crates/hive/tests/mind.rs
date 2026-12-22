@@ -80,10 +80,11 @@ fn river_holds_the_probability() {
     let z = (g.c.bridges[0][2] + g.c.bridges[1][2]) / 2;
     let x = g.c.river_x(z);
     k.update(&View::new(&g), &[sight([x - 14, G + 1, z])], &[]);
-    g.time = 14.0;
+    // До ближайшего моста 60 клеток: бегом больше десяти секунд. А сама река вплавь — пять.
+    g.time = 10.0;
     k.update(&View::new(&g), &[], &[]);
     let over = |k: &Knowledge| k.fields[0].out.iter().enumerate().filter(|(i, _)| center(*i)[0] > (g.c.river_x(center(*i)[2] as i32) + 10) as f32).map(|(_, p)| p).sum::<f32>();
-    assert!(over(&k) < 0.05, "за 14 с на другом берегу уже {}", over(&k));
+    assert!(over(&k) < 0.05, "за 10 с на другом берегу уже {}", over(&k));
 }
 
 #[test]

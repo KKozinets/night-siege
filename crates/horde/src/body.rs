@@ -182,7 +182,7 @@ impl Horde {
                     b.yaw += math::sin(env.time * 0.9 + i as f32) * dt * 1.8;
                     // Осмотрелся и идёт дальше по округе: человек где-то рядом.
                     if t > 0.0 && (t / SNOOP) as i32 != ((t - dt) / SNOOP) as i32 {
-                        b.path = stroll(env.nav, env.rng, b.node, if lost { 12 } else { 7 });
+                        b.path = stroll(&env.city.w, env.nav, env.rng, b.node, if lost { 12 } else { 7 });
                     }
                     if t <= 0.0 {
                         b.mode = Mode::Duty;
@@ -249,7 +249,7 @@ impl Horde {
                 }
             }
             if self.budget > 0 {
-                let r = self.path(env.nav, a, w, i as u32);
+                let r = self.path(&env.city.w, env.nav, a, w, i as u32);
                 let b = &mut self.bodies[i];
                 b.want = None;
                 b.path = r.unwrap_or_default();
@@ -261,7 +261,7 @@ impl Horde {
         let next = b.path[b.path.len() - 1];
         let c = env.nav.cells[next as usize];
         let block = env.city.w.get(c);
-        if matches!(block, B::Boards | B::Locked | B::Planks | B::Glass) {
+        if shut(block) {
             b.walk += dt * 6.0;
             let hp = env.boards.entry(c).or_insert(if block == B::Glass { 2.0 } else { 16.0 });
             let old = *hp;
@@ -356,7 +356,7 @@ impl Horde {
                     return;
                 }
                 if !far && r < 0.65 {
-                    b.path = stroll(env.nav, env.rng, b.node, 14);
+                    b.path = stroll(&env.city.w, env.nav, env.rng, b.node, 14);
                     return;
                 }
                 (any, b.rest, r * 21.0)

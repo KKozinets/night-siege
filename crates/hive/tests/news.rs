@@ -109,7 +109,7 @@ fn trace_survives_its_finder() {
 #[test]
 fn pack_checks_a_broken_window_without_a_mind() {
     let mut g = scene(3);
-    let b = g.horde.bodies.iter().find(|b| (190.0..830.0).contains(&b.p[0])).map(|b| b.p).expect("тело в городе");
+    let b = g.horde.bodies.iter().find(|b| (190.0..830.0).contains(&b.p[0]) && b.p[1] < 10.0).map(|b| b.p).expect("тело на улице");
     let n = horde::around(&g.nav, g.nav.snap(cell(b)).expect("тело стоит на графе"), 1200, 1);
     let at = mid(g.nav.cells[*n.last().expect("улица") as usize]);
     g.sound(at, Sound::Window);

@@ -56,7 +56,11 @@ fn hearing_sharpens_with_time() {
             b.p = [8.5, 9.0, 8.5];
         }
         let r = g.rules.sound(Sound::Window).radius;
-        g.sound([at[0] + r * 1.2, at[1], at[2]], Sound::Window);
+        // Звон с той стороны, где есть куда идти: не в стене и не в реке.
+        let far = r * 1.2;
+        let to = [[far, 0.0], [-far, 0.0], [0.0, far], [0.0, -far]].map(|d| [at[0] + d[0], at[1], at[2] + d[1]]);
+        let to = to.into_iter().find(|p| g.nav.snap(cell(*p)).is_some()).expect("рядом есть улица");
+        g.sound(to, Sound::Window);
         matches!(g.horde.bodies[0].mode, Mode::Look { .. })
     };
     assert!(!heard(0.0) && heard(3600.0));

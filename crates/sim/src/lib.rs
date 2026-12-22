@@ -262,7 +262,7 @@ impl Game {
         }
         let dt = dt.min(0.05);
         self.pass(dt);
-        self.horde.waves(&self.nav);
+        self.horde.waves(&self.c.w, &self.nav);
         for k in 0..self.players.len() {
             if !self.players[k].up() {
                 continue;
