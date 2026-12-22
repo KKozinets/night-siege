@@ -32,6 +32,7 @@ impl Horde {
                 b.want = None;
             }
         }
+        let eyes = self.tuning.eyes.clone();
         let mut sees_any = vec![false; humans.len()];
         let mut lost = vec![false; humans.len()];
         for i in 0..self.bodies.len() {
@@ -47,7 +48,8 @@ impl Horde {
             };
             self.bodies[i].since += dt;
             // Зрение: пять раз в секунду и только рядом с людьми.
-            let close = humans.iter().any(|h| h.alive && dist(p, h.p) < 48.0);
+            let reach = |h: &Human| if chase { h.far.max(eyes.chase) } else { h.far };
+            let close = humans.iter().any(|h| h.alive && dist(p, h.p) < h.far.max(eyes.chase));
             if close && self.bodies[i].since > 0.2 {
                 let k = self.bodies[i].since;
                 self.bodies[i].since = 0.0;
@@ -56,14 +58,17 @@ impl Horde {
                 let mut look: Vec<(usize, bool, f32)> = vec![];
                 for (n, h) in humans.iter().enumerate() {
                     let d = dist(p, h.p);
-                    if !h.alive || d >= 48.0 {
+                    if !h.alive || d >= h.far.max(eyes.chase) {
                         continue;
                     }
                     let side = turn_to(self.bodies[i].yaw, yaw_to(p, h.p), 9.0) - self.bodies[i].yaw;
-                    let far = if chase { 48.0 } else { 40.0 * h.vis.clamp(0.3, 1.0) };
                     let chest = [h.p[0], h.p[1] + 0.7, h.p[2]];
-                    let sees = d < far && (side.abs() < 1.15 || d < 1.6 || (chase && side.abs() < 1.8)) && (env.city.w.sees(from, h.eye) || env.city.w.sees(from, chest));
+                    let ahead = side.abs() < eyes.cone;
+                    let sees = d < reach(h) && (ahead || d < eyes.touch || (chase && side.abs() < eyes.cone_chase)) && ((!h.crouch && env.city.w.sees(from, h.eye)) || env.city.w.sees(from, chest));
                     let mut rate = if sees { h.vis * (9.0 / d.max(2.0)).min(3.0) } else { -0.25 };
+                    if sees && ahead && d < eyes.touch {
+                        rate = rate.max(eyes.sure);
+                    }
                     if sees && h.slime && !chase {
                         // Своего улей не разглядывает, пока тот не бежит и не вплотную.
                         rate *= if h.loud { 0.8 } else if d < 2.5 { 0.35 } else { 0.03 };

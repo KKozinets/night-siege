@@ -189,6 +189,25 @@ pub struct Loot {
     pub start: Vec<Item>,
 }
 
+/// Насколько человек заметен для тел: смысл чисел описан в data/sight.ron.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Sight {
+    pub far: f32,
+    pub night: f32,
+    pub roof: f32,
+    pub dark: f32,
+    pub crouch: f32,
+    pub run: f32,
+    pub wet: f32,
+    pub least: f32,
+    pub lamp: Lamp,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Lamp {
+    pub far: f32,
+    pub vis: f32,
+}
+
 /// Все данные игры.
 #[derive(Clone, Debug)]
 pub struct Rules {
@@ -204,16 +223,18 @@ pub struct Rules {
     /// По номеру звука.
     pub sounds: Vec<SoundSpec>,
     pub loot: Loot,
+    pub sight: Sight,
     /// Поведение тел улья.
     pub horde: horde::Tuning,
 }
 
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
     ("needs.ron", include_str!("../data/needs.ron")),
     ("noise.ron", include_str!("../data/noise.ron")),
     ("loot.ron", include_str!("../data/loot.ron")),
+    ("sight.ron", include_str!("../data/sight.ron")),
     ("horde.ron", include_str!("../data/horde.ron")),
 ];
 
@@ -237,6 +258,7 @@ impl Rules {
         let needs: Needs = get(&read, "needs.ron")?;
         let sounds: HashMap<Sound, SoundSpec> = get(&read, "noise.ron")?;
         let loot: Loot = get(&read, "loot.ron")?;
+        let sight: Sight = get(&read, "sight.ron")?;
         let horde: horde::Tuning = get(&read, "horde.ron")?;
         let all = |what: &str, have: usize| if have == crate::ALL_ITEMS.len() { Ok(()) } else { Err(format!("{what}: описаны не все предметы")) };
         all("items.ron", items.items.len())?;
@@ -260,6 +282,7 @@ impl Rules {
             needs,
             sounds: list,
             loot,
+            sight,
             horde,
         })
     }
