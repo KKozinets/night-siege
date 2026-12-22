@@ -68,7 +68,7 @@ fn rest(i: Option<Item>) -> Transform {
         return Transform::from_xyz(0.13, -0.16, -0.52).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.06, 0.02, -0.42));
     }
     let two = support(i).is_some();
-    Transform::from_translation(if two { Vec3::new(0.15, -0.205, -0.31) } else { Vec3::new(0.12, -0.18, -0.50) }).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.045, 0.02, 0.0))
+    Transform::from_translation(if two { Vec3::new(0.15, -0.205, -0.31) + if matches!(i, Item::Shotgun | Item::Carbine) { Vec3::new(0.01, -0.01, -0.13) } else { Vec3::ZERO } } else { Vec3::new(0.12, -0.18, -0.50) }).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.045, 0.02, 0.0))
 }
 
 const SKIN: Ink = Ink::new([0.46, 0.265, 0.18], Stuff::Flesh);

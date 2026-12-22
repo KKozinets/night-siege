@@ -43,7 +43,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let layer = i32(round(in.color.a * 255.0));
     let water = abs(f32(layer) - special.x) < 0.5;
     let glass = abs(f32(layer) - special.y) < 0.5;
-    let street = abs(f32(layer) - special.z) < 0.5 || abs(f32(layer) - more.z) < 0.5;
+    // Асфальт, два слоя разметки и тротуар идут подряд.
+    let street = f32(layer) > special.z - 0.5 && f32(layer) < more.z + 0.5;
     let green = f32(layer) > more.x - 0.5;
     let p = in.world_position.xyz;
     let n = pbr.world_normal;
@@ -89,7 +90,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             c *= 1.0 - 0.45 * wet;
             rough = mix(mix(rough, 0.55, wet), 0.07, pool);
             slope *= 1.0 - pool;
-            pbr.specular_occlusion *= 1.0 - 0.6 * pool;
+            pbr.specular_occlusion *= 1.0 - pool * (1.0 - 0.5 * smoothstep(0.03, 0.45, abs(pbr.V.y)));
         }
     }
     pbr.material.base_color = alpha_discard(pbr.material.flags, pbr.material.alpha_cutoff, vec4(c, color.a));
@@ -122,7 +123,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let edge = pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 4.0);
         let up = reflect(-pbr.V, pbr.N);
         let cloud = 0.75 + 0.5 * noise(vec3(up.xz / (abs(up.y) + 0.25) * 2.0 + p.xz * 0.05, 1.0));
-        let shine = clamp(edge * select(0.42, 0.85, mirror) + 0.05, 0.0, 1.0) * smoothstep(0.4, 1.0, sky) * cloud;
+        let shine = clamp(edge * select(0.42, 0.85, mirror) + 0.05, 0.0, 1.0) * smoothstep(0.4, 1.0, sky) * cloud * select(0.15 + 0.85 * smoothstep(0.03, 0.4, up.y), 1.0, mirror);
         pbr.material.emissive += vec4(fog.base_color.rgb * shine * select(0.4, 1.0, mirror), 0.0);
         if mirror {
             pbr.material.base_color.a = max(pbr.material.base_color.a, shine);
