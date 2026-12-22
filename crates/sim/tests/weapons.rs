@@ -1,0 +1,406 @@
+//! Оружие, стрелы, метательное и ловушки на площадке с одним или несколькими телами.
+use sim::*;
+use world::{B, V3, dist, math, mid};
+
+const DT: f32 = 0.05;
+
+fn run(g: &mut Game, secs: f32, i: Input) {
+    let end = g.time + secs;
+    while g.time < end && g.end.is_none() {
+        g.step(DT, &[i]);
+        g.fx.clear();
+        g.players[0].hp = 100.0;
+        g.players[0].stamina = 100.0;
+    }
+}
+fn give(g: &mut Game, it: Item, n: u32) {
+    for _ in 0..n {
+        let t = g.rules.tracked(it).then(|| Thing::new(it));
+        g.players[0].put(it, 1, t);
+    }
+}
+/// Крыша мира: ровная площадка под открытым небом, игрок в середине, тела на заданных местах и не двигаются.
+fn field(at: &[(f32, f32)]) -> Game {
+    let mut g = Game::new(5);
+    let c = [g.c.start[0], world::NY - 12, g.c.start[2]];
+    for x in -30..=30 {
+        for z in -30..=30 {
+            g.c.w.set([c[0] + x, c[1] - 1, c[2] + z], B::Concrete);
+            for y in 0..11 {
+                g.c.w.set([c[0] + x, c[1] + y, c[2] + z], B::Air);
+            }
+        }
+    }
+    g.players[0].p = mid(c);
+    g.horde.bodies.truncate(at.len());
+    for (b, (x, z)) in g.horde.bodies.iter_mut().zip(at) {
+        b.p = [c[0] as f32 + 0.5 + x, c[1] as f32, c[2] as f32 + 0.5 + z];
+        b.stun = 1e6;
+        // Спиной к игроку: он стоит с юга.
+        b.yaw = 0.0;
+    }
+    g.players[0].put(Item::Jacket, 1, None);
+    g
+}
+/// Взгляд на точку на высоте h над ногами тела.
+fn aim(g: &Game, i: usize, h: f32) -> Input {
+    let (e, p) = (g.players[0].eye(), g.horde.bodies[i].p);
+    look(e, [p[0], p[1] + h, p[2]])
+}
+fn look(e: V3, p: V3) -> Input {
+    let v = [p[0] - e[0], p[1] - e[1], p[2] - e[2]];
+    Input { yaw: math::atan2(-v[0], -v[2]), pitch: math::atan2(v[1], math::hypot(v[0], v[2])), ..Default::default() }
+}
+fn armed(g: &mut Game, w: Item, ammo: Item, n: u32) {
+    give(g, w, 1);
+    give(g, ammo, n);
+    g.players[0].weapon = Some(w);
+    run(g, 0.1, Input::default());
+    g.step(DT, &[Input { reload: true, ..Default::default() }]);
+    run(g, 8.0, Input::default());
+}
+fn hit(g: &mut Game, i: Input) {
+    g.step(DT, &[i]);
+    g.step(DT, &[Input { attack: true, ..i }]);
+}
+fn load(g: &Game) -> u32 {
+    g.players[0].armed().map_or(0, |t| t.load)
+}
+
+#[test]
+fn head_kills_body_does_not_leg_slows() {
+    let mut g = field(&[(0.0, -8.0)]);
+    armed(&mut g, Item::Pistol, Item::Ammo, 60);
+    let (mut dead, mut shots) = (0, 0);
+    while shots < 30 {
+        g.horde.bodies[0].hp = 60.0;
+        g.horde.bodies[0].mode = Mode::Duty;
+        g.players[0].kick = 0.0;
+        if load(&g) == 0 {
+            g.step(DT, &[Input { reload: true, ..Default::default() }]);
+            run(&mut g, 3.0, Input::default());
+        }
+        let i = aim(&g, 0, 1.6);
+        hit(&mut g, Input { crouch: false, ..i });
+        // Считаем попадания в голову: пуля может уйти мимо.
+        if g.horde.bodies[0].hp < 60.0 {
+            shots += 1;
+            dead += u32::from(!g.horde.bodies[0].alive());
+        } else {
+            give(&mut g, Item::Ammo, 1);
+        }
+        run(&mut g, 0.4, i);
+    }
+    assert!(dead >= 27, "в голову: убито {dead} из {shots}");
+
+    g.horde.bodies[0].hp = 60.0;
+    g.horde.bodies[0].mode = Mode::Duty;
+    g.horde.bodies[0].stun = 0.0;
+    g.players[0].kick = 0.0;
+    armed(&mut g, Item::Pistol, Item::Ammo, 8);
+    g.horde.bodies[0].stun = 0.0;
+    let i = aim(&g, 0, 0.4);
+    hit(&mut g, i);
+    let b = &g.horde.bodies[0];
+    assert!(b.alive() && b.stun > 1.0, "нога: hp {}, оглушён {}", b.hp, b.stun);
+}
+
+#[test]
+fn rounds_fit_only_their_guns() {
+    let r = Rules::standard();
+    let guns: Vec<Item> = ALL_ITEMS.into_iter().filter(|i| r.weapon(*i).is_some_and(|w| !w.melee())).collect();
+    assert_eq!(guns.len(), 11);
+    for g in &guns {
+        for a in &r.weapon(*g).unwrap().ammo {
+            let shaft = matches!(a, Item::Arrow | Item::Bolt);
+            assert!(shaft || r.rounds[*a as usize].is_some(), "{g:?} заряжают {a:?}");
+        }
+    }
+    let mut g = field(&[]);
+    armed(&mut g, Item::Pistol, Item::Ammo45, 10);
+    assert_eq!(load(&g), 0);
+    assert_eq!(g.players[0].has(Item::Ammo45), 10);
+    give(&mut g, Item::Ammo, 5);
+    g.step(DT, &[Input { reload: true, ..Default::default() }]);
+    run(&mut g, 4.0, Input::default());
+    assert_eq!((load(&g), g.players[0].has(Item::Ammo)), (5, 0), "патроны считаются поштучно");
+}
+
+#[test]
+fn shotgun_loads_one_by_one_and_swaps_shells() {
+    let mut g = field(&[]);
+    armed(&mut g, Item::Shotgun, Item::Buck, 3);
+    assert_eq!((load(&g), g.players[0].has(Item::Buck)), (2, 1));
+    give(&mut g, Item::Slug, 2);
+    g.step(DT, &[Input { item: Some(Item::Slug), ..Default::default() }]);
+    run(&mut g, 4.0, Input::default());
+    let me = &g.players[0];
+    assert_eq!((me.armed().unwrap().round, load(&g), me.has(Item::Buck), me.has(Item::Slug)), (Some(Item::Slug), 2, 3, 0));
+}
+
+#[test]
+fn quiet_kill_from_behind_is_not_told() {
+    let (mut dead, mut told) = (0, 0);
+    // Ближе 1,6 клетки тело чувствует человека и спиной: бить надо с полного замаха.
+    let mut g = field(&[(0.0, -1.75)]);
+    give(&mut g, Item::Knife, 4);
+    g.players[0].weapon = Some(Item::Knife);
+    for _ in 0..60 {
+        let b = &mut g.horde.bodies[0];
+        (b.hp, b.mode, b.aware, b.told, b.stun) = (60.0, Mode::Duty, 0.0, false, 1e6);
+        g.events.clear();
+        let i = aim(&g, 0, 1.1);
+        hit(&mut g, i);
+        if !g.horde.bodies[0].alive() {
+            dead += 1;
+            told += g.events.iter().filter(|e| matches!(e, Event::Silent { told: true, .. })).count();
+        }
+        run(&mut g, 0.6, Input::default());
+    }
+    assert!((45..60).contains(&dead), "нож со спины убил {dead} из 60: почти всегда, но не всегда");
+    assert_eq!(told, 0);
+}
+
+#[test]
+fn blades_wear_out() {
+    let mut g = field(&[(0.0, -1.3)]);
+    give(&mut g, Item::Knife, 1);
+    g.players[0].weapon = Some(Item::Knife);
+    let mut blows = 0;
+    while g.players[0].has(Item::Knife) > 0 {
+        g.horde.bodies[0].hp = 1000.0;
+        g.horde.bodies[0].aware = 1.0;
+        let i = aim(&g, 0, 1.1);
+        hit(&mut g, i);
+        run(&mut g, 0.5, Input::default());
+        blows += 1;
+        assert!(blows < 500, "нож не сломался");
+    }
+    assert!((60..120).contains(&blows), "нож выдержал {blows} ударов");
+    assert_eq!(g.players[0].weapon, None);
+}
+
+#[test]
+fn arrows_fly_in_an_arc_and_can_be_picked_up() {
+    let mut g = field(&[(0.0, -20.0)]);
+    give(&mut g, Item::SportBow, 1);
+    give(&mut g, Item::Arrow, 40);
+    g.players[0].weapon = Some(Item::SportBow);
+    let mut hits = 0;
+    for _ in 0..20 {
+        let b = &mut g.horde.bodies[0];
+        (b.hp, b.mode) = (1000.0, Mode::Duty);
+        // Поправка на падение стрелы: 20 клеток при скорости 38 — полсекунды.
+        let i = aim(&g, 0, 1.1 + 1.36);
+        run(&mut g, 1.6, Input { attack: true, ..i });
+        run(&mut g, 1.4, i);
+        hits += u32::from(g.horde.bodies[0].hp < 1000.0);
+    }
+    let back: u32 = g.drops.iter().filter(|d| d.item == Item::Arrow).map(|d| d.n).sum();
+    assert_eq!(g.players[0].has(Item::Arrow), 20);
+    assert!(hits >= 10, "попал {hits} из 20");
+    assert!((8..20).contains(&back), "уцелело стрел {back} из 20");
+    let r = &g.rules;
+    assert!(r.sound(Sound::Bow).radius <= 5.0 && r.sound(Sound::Shot).radius >= 90.0);
+}
+
+#[test]
+fn silencer_is_quieter_and_burns_out() {
+    let heard = |muffled: bool| {
+        let mut g = field(&[]);
+        armed(&mut g, Item::Pistol, Item::Ammo, 60);
+        if muffled {
+            give(&mut g, Item::Silencer, 1);
+            g.step(DT, &[Input { item: Some(Item::Silencer), ..Default::default() }]);
+            assert!(g.players[0].armed().unwrap().muffler.is_some());
+        }
+        // Спящий товарищ в 60 клетках: слышит только громкий выстрел.
+        g.join().unwrap();
+        let p = g.players[0].p;
+        let far = world::cell([p[0] + 60.0, p[1] - 1.0, p[2]]);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                g.c.w.set([far[0] + x, far[1], far[2] + z], B::Concrete);
+            }
+        }
+        let mut woke = 0;
+        for _ in 0..20 {
+            g.players[1].p = [p[0] + 60.0, p[1], p[2]];
+            g.players[1].asleep = Some(Sleep { t: 1.0, faint: false, rest: 1.0 });
+            if load(&g) == 0 {
+                g.step(DT, &[Input { reload: true, ..Default::default() }]);
+                run(&mut g, 3.0, Input::default());
+                g.players[1].p = [p[0] + 60.0, p[1], p[2]];
+                g.players[1].asleep = Some(Sleep { t: 1.0, faint: false, rest: 1.0 });
+            }
+            g.step(DT, &[Input { attack: true, ..Default::default() }]);
+            woke += u32::from(g.players[1].asleep.is_none());
+            g.players[0].swing = 0.0;
+        }
+        (woke, g.players[0].armed().unwrap().muffler)
+    };
+    let (loud, soft) = (heard(false), heard(true));
+    assert!(loud.0 > 3 && soft.0 == 0, "без глушителя разбудил {}, с ним {}", loud.0, soft.0);
+    assert!(soft.1.unwrap() < 0.75, "глушитель изношен");
+}
+
+#[test]
+fn worn_gun_jams_and_reload_clears_it() {
+    let mut g = field(&[]);
+    armed(&mut g, Item::Pistol, Item::Ammo, 300);
+    let mut jams = 0;
+    for _ in 0..150 {
+        for t in &mut g.players[0].things {
+            t.wear = 0.05;
+        }
+        g.step(DT, &[Input { attack: true, ..Default::default() }]);
+        g.players[0].swing = 0.0;
+        if g.players[0].armed().unwrap().jammed {
+            jams += 1;
+            let n = load(&g);
+            g.step(DT, &[Input { attack: true, ..Default::default() }]);
+            assert_eq!(load(&g), n, "заклинившее не стреляет");
+        }
+        if g.players[0].armed().unwrap().jammed || load(&g) == 0 {
+            g.step(DT, &[Input { reload: true, ..Default::default() }]);
+            run(&mut g, 3.0, Input::default());
+            assert!(!g.players[0].armed().unwrap().jammed);
+        }
+    }
+    assert!((5..35).contains(&jams), "осечек {jams} из 150");
+}
+
+#[test]
+fn remote_charge_draws_bodies_to_the_blast_not_to_the_player() {
+    // Настоящая улица: заряд в 120 клетках от игрока, тела вокруг живые.
+    let mut g = Game::new(5);
+    let me = g.players[0].p;
+    let spot = (0..g.nav.cells.len()).step_by(97).map(|n| (n, mid(g.nav.cells[n]))).filter(|(n, p)| g.main(*n as u32) && p[1] < 10.0 && (110.0..130.0).contains(&dist(*p, me))).max_by_key(|(_, p)| g.horde.bodies.iter().filter(|b| dist(b.p, *p) < 90.0).count()).unwrap().1;
+    g.traps.push(Trap { item: Item::Charge, p: spot, by: 0, t: 0.0 });
+    let mean = |g: &Game, ids: &[usize], q: V3| ids.iter().map(|i| dist(g.horde.bodies[*i].p, q)).sum::<f32>() / ids.len() as f32;
+    g.step(DT, &[Input { trigger: true, ..Default::default() }]);
+    assert!(g.traps.is_empty());
+    let ids: Vec<usize> = (0..g.horde.bodies.len()).filter(|i| matches!(g.horde.bodies[*i].mode, Mode::Look { .. })).collect();
+    assert!(ids.len() >= 5, "на взрыв пошли {}", ids.len());
+    assert!(g.events.iter().any(|e| matches!(e, Event::Noise { what, .. } if what == "взрыв")));
+    let far = mean(&g, &ids, spot);
+    for _ in 0..200 {
+        g.step(DT, &[Input::default()]);
+    }
+    assert!(mean(&g, &ids, spot) < far - 5.0, "тела подошли к взрыву: было {far}, стало {}", mean(&g, &ids, spot));
+}
+
+#[test]
+fn charge_is_out_of_range_beyond_150() {
+    let mut g = field(&[]);
+    let p = g.players[0].p;
+    g.traps.push(Trap { item: Item::Charge, p: [p[0] + 160.0, p[1], p[2]], by: 0, t: 0.0 });
+    g.step(DT, &[Input { trigger: true, ..Default::default() }]);
+    assert_eq!(g.traps.len(), 1);
+}
+
+#[test]
+fn traps_work() {
+    // Капкан держит, растяжка взрывается, баллон взрывается от пули.
+    let mut g = field(&[(6.0, 0.0), (20.0, 20.0)]);
+    let at = g.horde.bodies[0].p;
+    g.horde.bodies[0].stun = 0.0;
+    g.traps.push(Trap { item: Item::Snare, p: at, by: 0, t: 0.0 });
+    g.step(DT, &[Input::default()]);
+    assert!(g.horde.bodies[0].stun > 10.0 && g.traps.is_empty());
+    assert_eq!(g.drops.last().map(|d| d.item), Some(Item::Snare), "капкан можно забрать");
+
+    let mut g = field(&[(9.0, 0.0), (11.0, 0.0), (20.0, 20.0)]);
+    let at = g.horde.bodies[0].p;
+    g.traps.push(Trap { item: Item::Tripwire, p: at, by: 0, t: 0.0 });
+    g.step(DT, &[Input::default()]);
+    assert!(!g.horde.bodies[0].alive() && !g.horde.bodies[1].alive() && g.horde.bodies[2].alive());
+
+    let mut g = field(&[(1.0, -16.0)]);
+    armed(&mut g, Item::Carbine, Item::Ammo762, 10);
+    let p = g.players[0].p;
+    let tank = [p[0], p[1], p[2] - 15.0];
+    g.traps.push(Trap { item: Item::GasTank, p: tank, by: 0, t: 0.0 });
+    let i = look(g.players[0].eye(), [tank[0], tank[1] + 0.4, tank[2]]);
+    hit(&mut g, i);
+    assert!(g.traps.is_empty() && !g.horde.bodies[0].alive() && g.fires.len() == 1);
+}
+
+#[test]
+fn alarm_rings_after_a_delay_and_can_be_placed_by_hand() {
+    let mut g = field(&[]);
+    give(&mut g, Item::Alarm, 1);
+    g.step(DT, &[Input { item: Some(Item::Alarm), ..Default::default() }]);
+    run(&mut g, 2.0, Input::default());
+    assert_eq!((g.traps.len(), g.players[0].has(Item::Alarm)), (1, 0));
+    let mut first = None;
+    let t0 = g.time;
+    while !g.traps.is_empty() {
+        g.step(DT, &[Input::default()]);
+        if first.is_none() && g.fx.iter().any(|f| f.0 == world::Fx::Alarm) {
+            first = Some(g.time - t0);
+        }
+        g.fx.clear();
+    }
+    assert!((27.0..32.0).contains(&first.expect("прозвенел")), "{first:?}");
+}
+
+#[test]
+fn molotov_burns_and_grenade_waits() {
+    let mut g = field(&[(0.0, -9.0)]);
+    give(&mut g, Item::Molotov, 1);
+    g.step(DT, &[Input { item: Some(Item::Molotov), ..Default::default() }]);
+    let i = aim(&g, 0, 1.0);
+    g.step(DT, &[Input { throw: true, ..i }]);
+    run(&mut g, 5.0, Input::default());
+    assert!(!g.horde.bodies[0].alive(), "сгорел: hp {}", g.horde.bodies[0].hp);
+    run(&mut g, 12.0, Input::default());
+    assert!(g.fires.is_empty(), "огонь погас");
+
+    let mut g = field(&[(0.0, -9.0)]);
+    give(&mut g, Item::Grenade, 1);
+    g.step(DT, &[Input { item: Some(Item::Grenade), ..Default::default() }]);
+    let i = aim(&g, 0, 0.3);
+    g.step(DT, &[Input { throw: true, ..i }]);
+    run(&mut g, 3.0, Input::default());
+    assert!(g.horde.bodies[0].alive() && g.bottles.len() == 1, "ещё не взорвалась");
+    run(&mut g, 1.0, Input::default());
+    assert!(!g.horde.bodies[0].alive() && g.bottles.is_empty());
+}
+
+#[test]
+fn thrown_stone_breaks_a_window_and_stays() {
+    let mut g = field(&[]);
+    let c = world::cell(g.players[0].p);
+    for x in -2..=2 {
+        for y in 0..4 {
+            g.c.w.set([c[0] + x, c[1] + y, c[2] - 5], B::Glass);
+        }
+    }
+    give(&mut g, Item::Stone, 1);
+    g.step(DT, &[Input { item: Some(Item::Stone), ..Default::default() }]);
+    g.step(DT, &[Input { throw: true, ..Default::default() }]);
+    run(&mut g, 3.0, Input::default());
+    assert!((0..4).any(|y| g.c.w.get([c[0], c[1] + y, c[2] - 5]) == B::Air));
+    assert!(g.drops.iter().any(|d| d.item == Item::Stone && d.p[2] < c[2] as f32 - 4.0));
+}
+
+#[test]
+fn guns_are_rare() {
+    // L-05: огнестрела вне полиции и тайников единицы, автоматов и пулемётов в городе почти нет.
+    let mut out = 0;
+    let mut auto = 0;
+    for seed in 1..=4 {
+        let g = Game::new(seed);
+        for (c, k, t) in &g.c.boxes {
+            for i in &g.loot[c] {
+                auto += u32::from(matches!(i, Item::Rifle | Item::MachineGun));
+                if *k != citygen::Kind::Police && *t != citygen::Theme::Stash {
+                    out += u32::from(g.rules.weapon(*i).is_some_and(|w| w.gun()));
+                }
+            }
+        }
+    }
+    assert!((4..=24).contains(&out), "за 4 города вне оружейных мест {out}");
+    assert!(auto <= 8, "автоматов и пулемётов за 4 города {auto}");
+}

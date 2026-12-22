@@ -3,7 +3,7 @@
 use crate::{DIFFICULTIES, Difficulty, HOUR, Hurt, Item, Part, Setup};
 use citygen::{Kind, Theme};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 use std::path::Path;
 use world::B;
@@ -85,15 +85,122 @@ pub struct Weapon {
     pub reach: f32,
     pub damage: f32,
     pub cooldown: f32,
+    #[serde(default)]
     pub aim: f32,
     #[serde(default)]
     pub stamina: f32,
     #[serde(default)]
-    pub ammo: Option<Item>,
+    pub ammo: Vec<Item>,
+    #[serde(default)]
+    pub wear: f32,
+    #[serde(default)]
+    pub stealth: f32,
+    #[serde(default)]
+    pub thud: f32,
+    #[serde(default)]
+    pub mag: u32,
+    #[serde(default)]
+    pub reload: f32,
+    #[serde(default)]
+    pub single: bool,
+    #[serde(default)]
+    pub spread: f32,
+    #[serde(default)]
+    pub kick: f32,
+    #[serde(default)]
+    pub jam: f32,
+    #[serde(default)]
+    pub muffle: bool,
+    #[serde(default)]
+    pub speed: f32,
+    #[serde(default)]
+    pub draw: f32,
     #[serde(default)]
     pub sound: Option<Sound>,
     #[serde(default)]
     pub equip: bool,
+}
+
+impl Weapon {
+    pub fn melee(&self) -> bool {
+        self.ammo.is_empty()
+    }
+    /// Огнестрел: слышен далеко, улей узнаёт, что человек вооружён.
+    pub fn gun(&self) -> bool {
+        !self.melee() && self.speed <= 0.0
+    }
+}
+
+/// Патрон.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Round {
+    #[serde(default = "whole")]
+    pub damage: f32,
+    #[serde(default = "one")]
+    pub pellets: u32,
+    #[serde(default)]
+    pub spread: f32,
+    pub near: f32,
+}
+fn whole() -> f32 {
+    1.0
+}
+/// Множители урона по месту попадания.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Zones {
+    pub head: f32,
+    pub head_melee: f32,
+    pub leg: f32,
+    pub leg_stun: f32,
+    pub back: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct ArrowBreak {
+    pub body: f32,
+    pub wall: f32,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Blast {
+    pub radius: f32,
+    pub damage: f32,
+}
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Throw {
+    Shatter,
+    Knock,
+    Pop { fuse: f32, times: u32 },
+    Burn,
+    Fuse { secs: f32, blast: Blast },
+}
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum TrapKind {
+    Jaws { damage: f32, hold: f32 },
+    Mine { reach: f32, blast: Blast },
+    Remote { range: f32, blast: Blast },
+    Clock { delay: f32, rings: f32, sound: Sound },
+    Tank { blast: Blast },
+    Siren { reach: f32, rest: f32 },
+}
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct TrapSpec {
+    pub secs: f32,
+    pub kind: TrapKind,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Flame {
+    pub radius: f32,
+    pub secs: f32,
+    pub body: f32,
+    pub player: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Bombs {
+    pub throw_speed: f32,
+    pub throws: BTreeMap<Item, Throw>,
+    pub hit: f32,
+    pub fire: Flame,
+    pub traps: BTreeMap<Item, TrapSpec>,
 }
 
 /// Способ открыть запертую дверь.
@@ -115,6 +222,10 @@ pub struct Lock {
 struct Weapons {
     fists: Weapon,
     weapons: HashMap<Item, Weapon>,
+    rounds: HashMap<Item, Round>,
+    zones: Zones,
+    arrow_break: ArrowBreak,
+    muffled: f32,
     locks: Vec<Lock>,
 }
 
@@ -270,8 +381,20 @@ pub enum Sound {
     Pound,
     Rustle,
     Vault,
+    Rifle,
+    Bow,
+    Thud,
+    Reload,
+    Stone,
+    Firecracker,
+    Fire,
+    Blast,
+    Snare,
+    Alarm,
+    Boombox,
+    Siren,
 }
-pub const SOUNDS: [Sound; 13] = [Sound::Steps, Sound::Stomp, Sound::Fall, Sound::Door, Sound::Hammer, Sound::Window, Sound::Bottle, Sound::Engine, Sound::Shot, Sound::Knock, Sound::Pound, Sound::Rustle, Sound::Vault];
+pub const SOUNDS: [Sound; 25] = [Sound::Steps, Sound::Stomp, Sound::Fall, Sound::Door, Sound::Hammer, Sound::Window, Sound::Bottle, Sound::Engine, Sound::Shot, Sound::Knock, Sound::Pound, Sound::Rustle, Sound::Vault, Sound::Rifle, Sound::Bow, Sound::Thud, Sound::Reload, Sound::Stone, Sound::Firecracker, Sound::Fire, Sound::Blast, Sound::Snare, Sound::Alarm, Sound::Boombox, Sound::Siren];
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct SoundSpec {
@@ -371,6 +494,12 @@ pub struct Rules {
     pub fists: Weapon,
     /// По номеру предмета; None — не оружие.
     pub weapons: Vec<Option<Weapon>>,
+    /// По номеру предмета; None — не патрон.
+    pub rounds: Vec<Option<Round>>,
+    pub zones: Zones,
+    pub arrow_break: ArrowBreak,
+    pub muffled: f32,
+    pub bombs: Bombs,
     pub locks: Vec<Lock>,
     pub needs: Needs,
     pub health: HealthRules,
@@ -389,6 +518,7 @@ pub struct Rules {
 const FILES: [(&str, &str); 7] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
+    ("bombs.ron", include_str!("../data/bombs.ron")),
     ("needs.ron", include_str!("../data/needs.ron")),
     ("health.ron", include_str!("../data/health.ron")),
     ("noise.ron", include_str!("../data/noise.ron")),
@@ -419,6 +549,7 @@ impl Rules {
         let print = print.value();
         let items: Items = get(&read, "items.ron")?;
         let weapons: Weapons = get(&read, "weapons.ron")?;
+        let bombs: Bombs = get(&read, "bombs.ron")?;
         let needs: Needs = get(&read, "needs.ron")?;
         let health: HealthRules = get(&read, "health.ron")?;
         if health.bite.parts.is_empty() {
@@ -448,6 +579,11 @@ impl Rules {
             car: items.car,
             fists: weapons.fists,
             weapons: crate::ALL_ITEMS.iter().map(|i| weapons.weapons.get(i).cloned()).collect(),
+            rounds: crate::ALL_ITEMS.iter().map(|i| weapons.rounds.get(i).cloned()).collect(),
+            zones: weapons.zones,
+            arrow_break: weapons.arrow_break,
+            muffled: weapons.muffled,
+            bombs,
             locks: weapons.locks,
             needs,
             health,

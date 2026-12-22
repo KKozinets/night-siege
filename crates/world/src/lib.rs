@@ -429,6 +429,16 @@ pub enum Fx {
     Spotted,
     Engine,
     Drink,
+    /// Тетива.
+    Bow,
+    Reload,
+    /// Щелчок вместо выстрела.
+    Click,
+    Blast,
+    Fire,
+    Pop,
+    Trap,
+    Alarm,
 }
 
 /// Хеш-таблица с одинаковым порядком обхода в любом процессе и на любой машине.

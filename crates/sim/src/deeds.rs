@@ -60,6 +60,8 @@ impl Game {
         self.players[k].act = None;
         match a.job {
             Job::Use(it) => self.finish(k, it),
+            Job::Reload => self.loaded(k),
+            Job::Place(it) => self.place(k, it),
             Job::Vault => {
                 let p = self.players[k].p;
                 self.sound(p, Sound::Vault);
@@ -95,7 +97,29 @@ impl Game {
             return;
         }
         if self.rules.weapon(it).is_some() {
-            self.players[k].weapon = Some(it);
+            let me = &mut self.players[k];
+            if me.weapon != Some(it) {
+                me.weapon = Some(it);
+                me.draw = 0.0;
+                me.swing = me.swing.max(0.35);
+            }
+            return;
+        }
+        if it == Item::Silencer {
+            self.muffle(k);
+            return;
+        }
+        if self.rules.rounds[it as usize].is_some() {
+            self.choose_round(k, it);
+            return;
+        }
+        if self.rules.bombs.throws.contains_key(&it) {
+            self.players[k].toss = it;
+            return;
+        }
+        if let Some(t) = self.rules.bombs.traps.get(&it) {
+            let (at, need) = (cell(me.p), t.secs);
+            self.players[k].act = Some(Act { at, job: Job::Place(it), done: 0.0, need });
             return;
         }
         let s = self.rules.item(it);
@@ -213,18 +237,22 @@ impl Game {
         }
         let mut left = vec![];
         for it in got {
-            let pack = self.rules.item(it).pack;
-            if self.players[k].fits(it, &self.rules) < pack {
+            if self.players[k].fits(it, &self.rules) == 0 {
                 left.push(it);
                 continue;
             }
-            self.gain(k, it, pack);
+            // Патроны и стрелы лежат россыпью: от одной штуки до pack.
+            let n = self.rng.range(1, self.rules.item(it).pack as i32 + 1) as u32;
+            let extra = self.gain(k, it, n);
+            if extra > 0 {
+                self.drops.push(Drop { p: self.players[k].p, item: it, n: extra, thing: None });
+            }
             if self.rules.weapon(it).is_some_and(|w| w.equip) && self.players[k].weapon.is_none() {
                 self.players[k].weapon = Some(it);
             }
             let old = self.players[k].things.last().filter(|t| t.item == it).copied();
             let name = self.label(it, old.as_ref());
-            self.say(k, format!("Нашли: {name}"));
+            self.say(k, if n > 1 { format!("Нашли: {name}, {n}") } else { format!("Нашли: {name}") });
         }
         if !left.is_empty() {
             self.say(k, format!("Не влезло: {}", self.names(&left)));

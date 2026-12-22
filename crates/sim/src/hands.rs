@@ -37,6 +37,9 @@ impl Game {
             let name = self.label(d.item, d.thing.as_ref());
             return Some(if d.n > 1 { format!("E: взять {name}, {}", d.n) } else { format!("E: взять {name}") });
         }
+        if let Some(n) = self.looking_at_trap(k) {
+            return Some(format!("E: снять: {}", r.item(self.traps[n].item).name.to_lowercase()));
+        }
         if let Some((c, b)) = self.target(k) {
             if self.at_car(c) {
                 if !self.setup.escape {
@@ -56,6 +59,7 @@ impl Game {
                     let l = &r.locks[self.lock_way(k)];
                     return Some(format!("{n} заперта. Держите E: {}{}", l.how, if l.noise > 10.0 { ", будет шумно" } else { "" }));
                 }
+                B::Gravel if self.players[k].has(Item::Stone) < 3 => return Some("Держите E: взять камень".into()),
                 B::Glass => return Some("Удар: разбить окно, будет шумно".into()),
                 B::Boards => return Some("Держите E: снять доски".into()),
                 b if b.loot() => {
@@ -85,16 +89,16 @@ impl Game {
     }
 
     pub(crate) fn hands(&mut self, k: usize, dt: f32, i: &Input) {
-        if i.throw && self.players[k].has(Item::Bottle) > 0 {
-            self.players[k].take(Item::Bottle, self.time);
-            let me = &self.players[k];
-            let d = me.dir();
-            self.bottles.push(Bottle { p: me.eye(), v: [d[0] * 15.0, d[1] * 15.0 + 3.0, d[2] * 15.0] });
-            let p = me.p;
-            self.fx.push((Fx::Swing, p));
+        if i.throw {
+            self.throw(k);
         }
-        if i.attack && self.players[k].swing <= 0.0 {
-            self.attack(k);
+        if i.trigger {
+            self.trigger(k);
+        }
+        self.arms(k, dt, i);
+        // Началась перезарядка: руки заняты.
+        if self.players[k].act.is_some_and(|a| a.job.auto()) {
+            return;
         }
         let t = self.target(k);
         if i.board
@@ -113,6 +117,11 @@ impl Game {
         if i.press {
             if let Some(n) = self.looking_at_drop(k) {
                 self.pick_up(k, n);
+                return;
+            }
+            if let Some(n) = self.looking_at_trap(k) {
+                let it = self.traps.remove(n).item;
+                self.give_back(k, it);
                 return;
             }
             match t {
@@ -162,6 +171,7 @@ impl Game {
                 }
                 Some((c, B::Boards)) => Some((self.door_base(c), Job::Unboard, 2.5)),
                 Some((c, b)) if b.loot() => self.box_at(c).filter(|b| !self.opened.contains(b) || !self.loot[b].is_empty()).map(|b| (b, Job::Search, self.rules.loot.search)),
+                Some((c, B::Gravel)) if self.players[k].has(Item::Stone) < 3 => Some((c, Job::Stone, 1.0)),
                 _ if self.water_job(k).is_some() => self.water_job(k),
                 _ => (me.slime < 5.0).then(|| self.corpse(k)).flatten().map(|b| (cell(self.horde.bodies[b].p), Job::Smear, 2.0)),
             }
@@ -237,7 +247,8 @@ impl Game {
             Job::Fill(tap) => self.fill_bottle(k, tap),
             Job::Sip(tap) => self.sip(k, tap),
             // Эти идут без удержания, см. deeds.rs.
-            Job::Use(_) | Job::Vault => {}
+            Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) => {}
+            Job::Stone => self.give_back(k, Item::Stone),
             Job::Smear => {
                 self.players[k].slime = self.rules.needs.slime.smear;
                 self.say(k, "От вас пахнет ульем. Не бегайте и не подходите вплотную");
@@ -245,55 +256,8 @@ impl Game {
         }
     }
 
-    fn attack(&mut self, k: usize) {
-        let me = &self.players[k];
-        let (o, d) = (me.eye(), me.dir());
-        // Без патронов пистолет не стреляет: бьют кулаком.
-        let w = me.weapon.and_then(|i| self.rules.weapon(i)).filter(|w| w.ammo.is_none_or(|a| me.has(a) > 0)).unwrap_or(&self.rules.fists).clone();
-        let gun = w.ammo.is_some();
-        let armed = me.weapon.is_some();
-        let p = me.p;
-        self.players[k].swing = w.cooldown;
-        self.fx.push((if gun { Fx::Shot } else { Fx::Swing }, p));
-        if let Some(a) = w.ammo {
-            self.players[k].bag[a as usize] -= 1;
-        }
-        if let Some(s) = w.sound {
-            self.sound(p, s);
-        }
-        if w.stamina > 0.0 {
-            let me = &mut self.players[k];
-            me.stamina = (me.stamina - w.stamina).max(0.0);
-        }
-        let mut best: Option<(f32, usize)> = None;
-        for (i, b) in self.horde.bodies.iter().enumerate() {
-            if !b.alive() {
-                continue;
-            }
-            let v: V3 = [b.p[0] - o[0], b.p[1] + 1.1 - o[1], b.p[2] - o[2]];
-            let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
-            let miss = (v.iter().map(|x| x * x).sum::<f32>() - along * along).max(0.0).sqrt();
-            if along > 0.0 && along < w.reach && miss < w.aim && best.is_none_or(|x| along < x.0) {
-                best = Some((along, i));
-            }
-        }
-        let wall = self.c.w.ray(o, d, w.reach, |b| b.solid() && b != B::Fence);
-        if let Some((_, i)) = best.filter(|b| wall.is_none_or(|w| w.2 > b.0 - 0.4)) {
-            // Холодным оружием со спины — насмерть и тихо.
-            let stealth = !gun && armed;
-            let s = self.hive(|h, env| h.strike(i, w.damage, stealth, env));
-            if s.dead {
-                self.players[k].kills += 1;
-            }
-        } else if let Some((c, _, _)) = wall
-            && self.c.w.get(c) == B::Glass {
-                self.smash(c);
-                self.sound(mid(c), Sound::Window);
-            }
-    }
-
     /// Окно разбито: теперь через него пролезет и человек, и улей.
-    fn smash(&mut self, c: Cell) {
+    pub(crate) fn smash(&mut self, c: Cell) {
         for y in [c[1] - 1, c[1], c[1] + 1] {
             let k = [c[0], y, c[2]];
             if self.c.w.get(k) == B::Glass {
