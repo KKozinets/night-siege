@@ -21,6 +21,8 @@ pub struct Person {
     pub running: bool,
     pub light: bool,
     pub down: bool,
+    /// Упал: сколько секунд его ещё можно поднять.
+    pub fallen: Option<f32>,
     pub weapon: Option<Item>,
     /// Сколько секунд осталось до следующего удара.
     pub swing: f32,
@@ -553,6 +555,7 @@ fn view(g: &Game, me: usize) -> View {
                 running: p.running,
                 light: p.light,
                 down: p.down,
+                fallen: p.fallen,
                 weapon: p.weapon,
                 swing: p.swing,
             })

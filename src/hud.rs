@@ -163,7 +163,20 @@ fn label(s: &Session, open: bool, l: Label) -> (String, Color, f32) {
             color = if me.weapon == Some(q.show) { ACCENT } else { INK };
             count(s.item_name(q.show), q.n)
         }).unwrap_or_default(),
-        Label::Fallen => if me.down && v.summary.is_none() { "Вы погибли, остальные ещё держатся" } else { "" }.into(),
+        Label::Fallen => {
+            let own = &v.people[s.me()];
+            if v.summary.is_some() {
+                String::new()
+            } else if me.down {
+                "Вы погибли, остальные ещё держатся".into()
+            } else if let Some(t) = own.fallen {
+                format!("Вы упали. Поднять могут ещё {:.0} с", t.ceil())
+            } else {
+                // Кому времени осталось меньше, к тому и бежать.
+                let mates = v.people.iter().enumerate().filter_map(|(k, p)| Some((p.fallen?, k, p.p)));
+                mates.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(String::new(), |(t, k, p)| format!("Игрок {} упал, осталось {:.0} с: {}", k + 1, t.ceil(), s.place(world::cell(p))))
+            }
+        }
     };
     (t, color, alpha)
 }

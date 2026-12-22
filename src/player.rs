@@ -150,13 +150,13 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, fixed: Res<Tim
 
 fn torch(s: Res<Session>, mut light: Single<&mut SpotLight, With<Torch>>) {
     let me = &s.now().people[s.me()];
-    light.intensity = if me.light && !me.down { 2_400_000.0 } else { 0.0 };
+    light.intensity = if me.light && !me.down && me.fallen.is_none() { 2_400_000.0 } else { 0.0 };
 }
 
 fn hand(s: Res<Session>, rig: Res<Rig>, time: Res<Time>, mut hand: Single<&mut Transform, With<Hand>>, mut held: Query<(&Held, &mut Visibility)>, mut nock: Single<(&mut Transform, &mut Visibility), (With<Nock>, Without<Hand>, Without<Held>)>, mut blow: Local<(f32, f32)>) {
     let me = &s.now().people[s.me()];
     for (h, mut v) in &mut held {
-        let on = h.0 == me.weapon && !me.down;
+        let on = h.0 == me.weapon && !me.down && me.fallen.is_none();
         v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
     // Новый удар виден по тому, что перезарядка снова выросла.
