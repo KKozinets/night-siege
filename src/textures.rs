@@ -324,8 +324,12 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             let k = (0.92 + 0.1 * blot) * (0.85 + 0.2 * id * stone) * (1.0 - drip);
             px(mul(mix(rgb(0x3a3835), mul(c, k), 0.35 + 0.65 * tar), 0.3 + 0.7 * seam), seam * 0.02 + stone * 0.003, 0.93)
         }
-        L::Brick | L::BrickY => {
-            let (a, b, m) = if l == L::Brick { (rgb(0x673629), rgb(0x8c5441), rgb(0x86807a)) } else { (rgb(0x9c8860), rgb(0xb7a47d), rgb(0x8a8578)) };
+        L::Brick | L::BrickY | L::BrickW => {
+            let (a, b, m) = match l {
+                L::Brick => (rgb(0x673629), rgb(0x8c5441), rgb(0x86807a)),
+                L::BrickW => (rgb(0x9a968c), rgb(0xb8b4aa), rgb(0x7c7871)),
+                _ => (rgb(0x9c8860), rgb(0xb7a47d), rgb(0x8a8578)),
+            };
             let (x, y, id) = courses(u, v, 8, 24, 0.5, 21);
             let k = inner(x, y, 0.045, 0.12);
             let f = fbm(u, v, 40, 3, 22);
@@ -335,6 +339,67 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         }
         L::Stucco => plaster(u, v, rgb(0xbcab86), 24),
         L::StuccoG => plaster(u, v, rgb(0x8d9884), 25),
+        L::StuccoR => plaster(u, v, rgb(0x9d6b5a), 102),
+        L::StuccoB => plaster(u, v, rgb(0x8497a1), 103),
+        L::PanelT => {
+            // Мелкая плитка по панели: местами осыпалась до бетона.
+            let (x, y, id) = courses(u, v, 24, 24, 0.0, 104);
+            let k = inner(x, y, 0.07, 0.07);
+            let gone = step(0.7, 0.72, fbm(u, v, 4, 4, 105));
+            let seam = inner(u, v, 0.012, 0.012);
+            let c = mix(rgb(0x7a7a74), mul(mix(rgb(0x8fa39c), rgb(0xb9c4b8), id), 0.85 + 0.2 * fbm(u, v, 3, 4, 106)), k * (1.0 - gone));
+            px(mul(c, 0.4 + 0.6 * seam), (1.0 - gone) * k * 0.008 + seam * 0.02, 0.75)
+        }
+        L::Carpet => {
+            // Красный ковёр: поле с ромбами, ворс гасит блики.
+            let (a, b) = ((u * 4.0).fract() - 0.5, (v * 4.0).fract() - 0.5);
+            let r = a.abs() + b.abs();
+            let ring = step(0.34, 0.36, r) * step(0.46, 0.44, r);
+            let eye = step(0.16, 0.14, r);
+            let nap = noise(u, v, 128, 128, 107);
+            let c = mix(mix(rgb(0x7a2320), rgb(0xc2a26a), ring), rgb(0x2f3b52), eye);
+            px(mul(c, 0.7 + 0.35 * nap), nap * 0.006, 0.98)
+        }
+        L::Parquet => {
+            // Ёлочка из коротких плашек.
+            let (i, j) = ((u * 8.0).floor() as i32, (v * 8.0).floor() as i32);
+            let (x, y) = ((u * 8.0).fract(), (v * 8.0).fract());
+            let turn = (i + j) & 1 == 0;
+            let (s, t) = if turn { (x, y) } else { (y, x) };
+            let n = (s * 4.0).floor() as i32;
+            let id = hash(i * 4 + n, j * 2 + i32::from(turn), 108);
+            let grain = noise(if turn { u } else { v }, if turn { v } else { u }, 160, 12, 109);
+            let gap = inner((s * 4.0).fract(), t, 0.06, 0.015);
+            let worn = fbm(u, v, 4, 3, 110);
+            px(mul(mix(rgb(0x7d5330), rgb(0xa97a49), id * 0.7 + grain * 0.3), (0.55 + 0.45 * gap) * (0.82 + 0.25 * worn)), gap * 0.004, 0.55 + 0.25 * worn)
+        }
+        L::Lino => {
+            let (x, y, id) = courses(u, v, 8, 8, 0.0, 111);
+            let k = inner(x, y, 0.02, 0.02);
+            let (d, e, _) = pebbles(u, v, 70, 112);
+            let fleck = step(0.0, 0.2, e - d);
+            let worn = fbm(u, v, 3, 4, 113);
+            px(mul(mix(rgb(0x7d7460), rgb(0x9b8f72), id * 0.4 + 0.6 * fleck), (0.8 + 0.2 * k) * (0.75 + 0.35 * worn)), k * 0.002, 0.5 + 0.3 * worn)
+        }
+        L::Hob => {
+            let mut p = paint(L::Enamel, u, v);
+            for (x, y) in [(0.28, 0.3), (0.72, 0.3), (0.28, 0.72), (0.72, 0.72)] {
+                let r = ((u - x).powi(2) + (v - y).powi(2)).sqrt();
+                let k = step(0.17, 0.16, r);
+                p.c = mix(p.c, mul(rgb(0x2a2826), 0.8 + 0.5 * step(0.4, 0.6, (r * 60.0).sin().abs())), k);
+                p.h += k * 0.01;
+            }
+            p
+        }
+        L::Oven => {
+            let mut p = paint(L::Enamel, u, v);
+            let glass = rect(u, v, [0.2, 0.42, 0.8, 0.78], 0.01);
+            let bar = rect(u, v, [0.15, 0.3, 0.85, 0.34], 0.006);
+            let knobs = (0..5).map(|k| step(0.035, 0.03, ((u - 0.18 - 0.16 * k as f32).powi(2) + (v - 0.14).powi(2)).sqrt())).fold(0.0, f32::max);
+            p.c = mix(mix(p.c, rgb(0x15161a), glass), rgb(0x55534f), bar.max(knobs));
+            p.h += bar.max(knobs) * 0.02 - glass * 0.01;
+            p
+        }
         L::Board => board(u, v),
         L::Wood => planks(u, v, 8, rgb(0x86704f), rgb(0xa68c67), 26),
         L::WoodD => planks(u, v, 8, rgb(0x4d3421), rgb(0x79573a), 27),

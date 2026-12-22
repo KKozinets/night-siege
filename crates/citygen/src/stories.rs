@@ -81,7 +81,7 @@ impl City {
         v
     }
     /// Клетку можно занять, не перегородив проход.
-    fn spare(&self, c: Cell) -> bool {
+    pub(crate) fn spare(&self, c: Cell) -> bool {
         // Ствол лифта и проём над ступенями не проход: пола там нет.
         let open: Vec<bool> = RING.iter().map(|(x, z)| [c[0] + x, c[1], c[2] + z]).map(|n| self.w.stand(n) && self.w.get(n) != B::Ladder).collect();
         let doors = RING.iter().step_by(2).any(|(x, z)| matches!(self.w.get([c[0] + x, c[1], c[2] + z]), B::Door | B::Locked | B::Boards));
@@ -369,7 +369,8 @@ impl City {
                     let new = match b {
                         B::Glass => B::Air,
                         B::Air | B::Stair | B::Ladder | B::Fence => b,
-                        B::Door | B::DoorOpen | B::Locked if !edge => B::Air,
+                        // Железная дверь на балкон уцелела, комнатные сгорели.
+                        B::Door | B::DoorOpen | B::Locked => if edge { b } else { B::Air },
                         _ if edge => if self.r.chance(0.5) { B::Burnt } else { b },
                         B::Wallpaper => if h > 0 && self.r.chance(0.3) { B::Air } else { B::Burnt },
                         b if b.loot() => B::Air,
@@ -378,7 +379,7 @@ impl City {
                     // Стена без опоры сверху не висит.
                     self.w.put(x, y + h, z, new);
                 }
-                if matches!(self.w.get([x, y - 1, z]), B::Floor | B::Tile) {
+                if self.w.get([x, y - 1, z]).floor() {
                     self.w.put(x, y - 1, z, B::Burnt);
                 }
             }
@@ -434,7 +435,9 @@ impl City {
                 } else if (3..=9).contains(&gap) && p.floors == q.floors && self.r.chance(0.55) {
                     let y = G + p.floors * FLOOR;
                     let s = self.r.range(lo, hi);
-                    if (from + 1..to).all(|k| (0..4).all(|h| self.w.get(at(k, y + h, s)) == B::Air)) {
+                    // С обеих сторон плоская крыша: на скат доску не кладут.
+                    let flat = [from - 1, to + 1].iter().all(|&k| self.w.get(at(k, y, s)) == B::Roof && self.w.get(at(k, y + 1, s)) == B::Air);
+                    if flat && (from + 1..to).all(|k| (0..4).all(|h| self.w.get(at(k, y + h, s)) == B::Air)) {
                         for k in from..=to {
                             let c = at(k, y, s);
                             self.w.put(c[0], c[1], c[2], B::WoodD);
@@ -449,7 +452,8 @@ impl City {
     /// Баки, антенны, будки: крыши не должны быть пустыми.
     fn roof_things(&mut self, i: usize) {
         let floors = self.places[i].floors;
-        let cells = self.floor_cells(i, floors);
+        let mut cells = self.floor_cells(i, floors);
+        cells.retain(|c| self.w.get([c[0], c[1] - 1, c[2]]) == B::Roof);
         if cells.len() < 25 {
             return;
         }
