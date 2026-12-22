@@ -3,9 +3,11 @@
 // и звук и на ход партии не влияют.
 #![allow(clippy::disallowed_methods)]
 
+mod arms;
 mod blocks;
 mod bodies;
 mod chunks;
+mod effects;
 mod hud;
 mod input;
 mod look;
@@ -128,7 +130,7 @@ fn main() -> AppExit {
         .init_resource::<Controls>()
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
-        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, props::plugin, ui::plugin, menu::plugin, hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
+        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), ui::plugin, menu::plugin, hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     if !auto {

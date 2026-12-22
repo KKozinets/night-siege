@@ -36,6 +36,7 @@ enum Bar {
     Water,
     Stamina,
     Act,
+    Draw,
 }
 /// Часть, которая исчезает и не занимает места.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +44,13 @@ enum Part {
     All,
     Aim,
     Act,
+    Draw,
     Bar(Bar),
     Quick(usize),
 }
+/// Чёрточка прицела: расходится вместе с разбросом оружия.
+#[derive(Component)]
+struct Tick(Vec2);
 /// Глаз: чем шире открыт, тем заметнее игрок.
 #[derive(Component)]
 struct Lid;
@@ -59,9 +64,10 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     commands.spawn((Blood, full(), FocusPolicy::Pass, BackgroundGradient::default(), GlobalZIndex(1)));
     commands.spawn((Part::All, Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() }, FocusPolicy::Pass, GlobalZIndex(2))).with_children(|root| {
         root.spawn((Part::Aim, full())).with_children(|p| {
-            let line = |w: f32, h: f32| (Node { position_type: PositionType::Absolute, width: px(w), height: px(h), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.75)));
-            p.spawn(line(2.0, 12.0));
-            p.spawn(line(12.0, 2.0));
+            for way in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+                let size = Vec2::splat(2.0) + way.abs() * 4.0;
+                p.spawn((Tick(way), Node { position_type: PositionType::Absolute, width: px(size.x), height: px(size.y), ..default() }, UiTransform::default(), BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.8))));
+            }
         });
         root.spawn(Node { position_type: PositionType::Absolute, width: percent(100), top: percent(56), align_items: AlignItems::Center, ..column(STEP) }).with_children(|p| {
             p.spawn((Label::Hint, over(&f.text, "", 18.0, INK)));
@@ -69,6 +75,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
                 p.spawn((Label::Act, over(&f.text, "", 16.0, INK)));
                 bar(p, Bar::Act, ACCENT);
             });
+            p.spawn((Part::Draw, Node { width: px(STEP * 16.0), ..default() })).with_children(|p| bar(p, Bar::Draw, INK));
         });
         root.spawn(Node { position_type: PositionType::Absolute, left: px(STEP * 3.0), bottom: px(STEP * 3.0), ..column(STEP) }).with_children(|p| {
             p.spawn(Node { margin: UiRect::bottom(px(STEP)), max_width: px(STEP * 60.0), ..column(STEP / 2.0) }).with_children(|p| {
@@ -151,10 +158,10 @@ fn label(s: &Session, open: bool, l: Label) -> (String, Color, f32) {
             }
             None => String::new(),
         },
-        Label::Weapon => me.weapon.map(|w| me.ammo.map_or(s.item_name(w).into(), |n| format!("{}, патронов {n}", s.item_name(w)))).unwrap_or_default(),
-        Label::Quick(k) => me.quick[k].map(|(i, n)| {
-            color = if me.weapon == Some(i) { ACCENT } else { INK };
-            count(s.item_name(i), n)
+        Label::Weapon => me.arms.clone(),
+        Label::Quick(k) => me.quick[k].map(|q| {
+            color = if me.weapon == Some(q.show) { ACCENT } else { INK };
+            count(s.item_name(q.show), q.n)
         }).unwrap_or_default(),
         Label::Fallen => if me.down && v.summary.is_none() { "Вы погибли, остальные ещё держатся" } else { "" }.into(),
     };
@@ -186,10 +193,11 @@ fn parts(s: Res<Session>, screen: Res<Screen>, mut parts: Query<(&Part, &mut Nod
     let me = &v.me;
     for (p, mut n) in &mut parts {
         let on = match *p {
-            // Во сне темно, видно только экран сна.
-            Part::All => v.summary.is_none() && !me.asleep,
-            Part::Aim => *screen == Screen::Game && !me.down,
+            // Во сне темно, а на экранах сумки, записок и паузы своё содержимое.
+            Part::All => v.summary.is_none() && !me.asleep && *screen == Screen::Game,
+            Part::Aim => !me.down,
             Part::Act => me.act.is_some(),
+            Part::Draw => me.draw > 0.0,
             // Голод и жажда важны, когда до беды осталось меньше половины.
             Part::Bar(Bar::Hp) => me.hp < 99.0,
             Part::Bar(Bar::Food) => me.food < 50.0,
@@ -213,6 +221,7 @@ fn bars(s: Res<Session>, mut bars: Query<(&Bar, &mut Node)>, mut blood: Single<&
             Bar::Water => me.water,
             Bar::Stamina => me.stamina,
             Bar::Act => me.act.as_ref().map_or(0.0, |a| a.1 * 100.0),
+            Bar::Draw => me.draw * 100.0,
         };
         let w = percent((v.clamp(0.0, 100.0) * 4.0).round() / 4.0);
         if n.width != w {
@@ -225,6 +234,15 @@ fn bars(s: Res<Session>, mut bars: Query<(&Bar, &mut Node)>, mut blood: Single<&
     let g: BackgroundGradient = RadialGradient::new(UiPosition::CENTER, RadialGradientShape::FarthestCorner, vec![ColorStop::new(Color::srgba(0.4, 0.0, 0.0, 0.0), percent(45)), ColorStop::new(Color::srgba(0.45, 0.01, 0.0, (k * 50.0).round() / 50.0), percent(100))]).into();
     if **blood != g {
         **blood = g;
+    }
+}
+
+/// Прицел показывает настоящий разброс: пуля ляжет между чёрточками.
+fn aim(s: Res<Session>, window: Single<&Window>, mut ticks: Query<(&Tick, &mut UiTransform)>) {
+    let gap = 5.0 + s.now().me.spread.tan() / (crate::player::FOV / 2.0).tan() * window.height() / 2.0;
+    for (t, mut at) in &mut ticks {
+        let to = (t.0 * gap).round();
+        at.set_if_neq(UiTransform::from_translation(Val2::px(to.x, to.y)));
     }
 }
 
@@ -253,7 +271,7 @@ fn hide(mut parts: Query<(&Part, &mut Node)>, mut blood: Single<&mut BackgroundG
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, setup).add_systems(OnExit(Phase::Play), hide).add_systems(PostStartup, hide).add_systems(Update, (parts, write, bars, eyelid).run_if(in_state(Phase::Play)));
+    app.add_systems(Startup, setup).add_systems(OnExit(Phase::Play), hide).add_systems(PostStartup, hide).add_systems(Update, (parts, write, bars, aim, eyelid).run_if(in_state(Phase::Play)));
 }
 
 #[cfg(test)]

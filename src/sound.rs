@@ -1,9 +1,10 @@
 //! Звуки партии. Каждый собирается кодом при старте: шум, удары и тоны, без чужих файлов.
-use crate::{Phase, player::Eye, session::Session};
+use crate::{Phase, effects::News, player::Eye, session::Session};
 use bevy::{
     audio::{PlaybackMode, SpatialScale, Volume},
     prelude::*,
 };
+use sim::Item;
 use std::f32::consts::TAU;
 use world::{Fx, Rng};
 
@@ -24,13 +25,25 @@ enum Kind {
     Spotted,
     Engine,
     Drink,
+    Bow,
+    Reload,
+    Click,
+    Blast,
+    Ignite,
+    Pop,
+    Trap,
+    Alarm,
+    /// Магнитола и сигнализация шлют то же событие, что будильник.
+    Music,
+    Siren,
+    Crackle,
     Groan,
     Shuffle,
     Wind,
 }
-const ALL: [Kind; 15] = {
+const ALL: [Kind; 26] = {
     use Kind::*;
-    [Step, Door, Glass, Shot, Swing, Hit, Hurt, Loot, Boards, Spotted, Engine, Drink, Groan, Shuffle, Wind]
+    [Step, Door, Glass, Shot, Swing, Hit, Hurt, Loot, Boards, Spotted, Engine, Drink, Bow, Reload, Click, Blast, Ignite, Pop, Trap, Alarm, Music, Siren, Crackle, Groan, Shuffle, Wind]
 };
 
 impl Kind {
@@ -48,6 +61,14 @@ impl Kind {
             Fx::Spotted => Kind::Spotted,
             Fx::Engine => Kind::Engine,
             Fx::Drink => Kind::Drink,
+            Fx::Bow => Kind::Bow,
+            Fx::Reload => Kind::Reload,
+            Fx::Click => Kind::Click,
+            Fx::Blast => Kind::Blast,
+            Fx::Fire => Kind::Ignite,
+            Fx::Pop => Kind::Pop,
+            Fx::Trap => Kind::Trap,
+            Fx::Alarm => Kind::Alarm,
         }
     }
     /// Громкость и расстояние в блоках, до которого звук слышно в полную силу. Дальше гаснет с квадратом.
@@ -65,6 +86,17 @@ impl Kind {
             Kind::Spotted => (0.9, 18.0),
             Kind::Engine => (1.0, 25.0),
             Kind::Drink => (0.5, 3.0),
+            Kind::Bow => (0.5, 4.0),
+            Kind::Reload => (0.5, 4.0),
+            Kind::Click => (0.45, 3.0),
+            Kind::Blast => (1.0, 60.0),
+            Kind::Ignite => (0.8, 10.0),
+            Kind::Pop => (0.9, 25.0),
+            Kind::Trap => (0.7, 7.0),
+            Kind::Alarm => (0.7, 14.0),
+            Kind::Music => (0.7, 18.0),
+            Kind::Siren => (0.8, 16.0),
+            Kind::Crackle => (0.5, 7.0),
             Kind::Groan => (0.55, 6.0),
             Kind::Shuffle => (0.3, 3.0),
             Kind::Wind => (0.16, 1.0),
@@ -84,6 +116,16 @@ impl Kind {
             Kind::Spotted => 1.3,
             Kind::Engine => 1.4,
             Kind::Drink => 0.9,
+            Kind::Bow => 0.35,
+            Kind::Reload => 0.6,
+            Kind::Click => 0.1,
+            Kind::Blast => 2.6,
+            Kind::Ignite => 1.0,
+            Kind::Pop => 0.35,
+            Kind::Trap => 0.4,
+            Kind::Alarm | Kind::Music => 1.0,
+            Kind::Siren => 3.0,
+            Kind::Crackle => 1.1,
             Kind::Groan => 1.6,
             Kind::Shuffle => 0.3,
             Kind::Wind => 8.0,
@@ -168,6 +210,42 @@ fn synth(k: Kind) -> Vec<f32> {
                     let g = (p * 3.0).fract();
                     (TAU * (300.0 + 260.0 * g) * t).sin() * (g * TAU * 0.5).sin().powi(3) * 0.5 + z.band(400.0, 1600.0) * (g * TAU * 0.5).sin().powi(6) * 0.8
                 }
+                // Тетива: низкая струна, которая быстро глохнет, и щелчок плеч.
+                Kind::Bow => ((TAU * 118.0 * t).sin() + 0.5 * (TAU * 239.0 * t).sin()) * decay(t, 0.0, 17.0) * 0.8 + z.band(600.0, 3800.0) * decay(t, 0.0, 60.0) * 2.0,
+                Kind::Reload => {
+                    // Магазин вошёл, затвор назад, затвор вперёд.
+                    let clack = decay(t, 0.0, 45.0) + decay(t, 0.28, 50.0) * 0.8 + decay(t, 0.4, 40.0) * 1.1;
+                    (z.band(900.0, 6500.0) * 2.2 + (TAU * 1730.0 * t).sin() * 0.25 + (TAU * 410.0 * t).sin() * 0.4) * clack
+                }
+                Kind::Click => (z.band(1500.0, 7000.0) * 2.0 + (TAU * 2300.0 * t).sin() * 0.4) * decay(t, 0.0, 90.0),
+                Kind::Blast => z.white() * decay(t, 0.0, 22.0) + z.below(420.0) * decay(t, 0.0, 2.6) * 5.0 + (TAU * (58.0 - 14.0 * p) * t).sin() * decay(t, 0.0, 4.0) * 1.2,
+                Kind::Ignite => z.band(120.0, 1900.0) * (p * TAU * 0.5).sin().powf(0.7) * (1.0 - p) * 3.0,
+                Kind::Pop => z.white() * decay(t, 0.0, 55.0) * 1.2 + z.below(1600.0) * decay(t, 0.0, 18.0) * 2.0,
+                Kind::Trap => ((TAU * 1210.0 * t).sin() * 0.5 + (TAU * 1873.0 * t).sin() * 0.4 + (TAU * 2790.0 * t).sin() * 0.25) * decay(t, 0.0, 16.0) + z.band(500.0, 5000.0) * decay(t, 0.0, 40.0) * 2.0,
+                Kind::Alarm => {
+                    // Молоточек двадцать раз в секунду бьёт то по одной чашке, то по другой.
+                    let beat = (t * 20.0).fract() / 20.0;
+                    let f = if (t * 20.0) as i32 % 2 == 0 { 2093.0 } else { 2349.0 };
+                    ((TAU * f * t).sin() + 0.5 * (TAU * f * 2.76 * t).sin()) * (-beat * 38.0).exp() * (1.0 - step(0.9, 1.0, p))
+                }
+                Kind::Music => {
+                    // Такт из четырёх долей: бочка, тарелка и бас, сквозь дешёвый динамик.
+                    let q = (t * 4.0).fract() / 4.0;
+                    let n = (t * 4.0) as usize % 4;
+                    let kick = if n.is_multiple_of(2) { (TAU * (95.0 - 160.0 * q) * q).sin() * (-q * 16.0).exp() } else { 0.0 };
+                    let hat = z.band(4000.0, 12000.0) * (-((t * 8.0).fract() / 8.0) * 45.0).exp();
+                    let bass = tone([98.0, 98.0, 117.0, 131.0][n]);
+                    (kick + hat * 0.7 + (if bass < 0.5 { 0.22 } else { -0.22 }) * (-q * 6.0).exp()) * (1.0 - step(0.95, 1.0, p))
+                }
+                Kind::Siren => {
+                    let s = tone(760.0 + 380.0 * (TAU * 1.6 * t).sin());
+                    (if s < 0.5 { 0.5 } else { -0.5 }) * (1.0 - step(0.93, 1.0, p)) * (t * 60.0).min(1.0)
+                }
+                Kind::Crackle => {
+                    // Ровный гул и редкие щелчки углей.
+                    let snaps: f32 = bells.iter().map(|b| decay(t, b.0 * 2.2, 180.0) * b.2).sum();
+                    (z.below(300.0) * 0.8 + z.white() * snaps * 0.6) * (p * TAU * 0.5).sin().powf(0.4)
+                }
                 Kind::Groan => {
                     let f = 78.0 + 22.0 * (p * TAU * 0.5).sin() + 5.0 * (t * 21.0).sin();
                     (voice(tone(f), t, 420.0) * 0.9 + z.band(200.0, 1100.0) * 0.6) * (p * TAU * 0.5).sin().powi(2)
@@ -223,6 +301,8 @@ struct Bank {
     groan: f32,
     /// Шаги ближних тел: номер и сколько полушагов уже прозвучало.
     paces: Vec<(u32, i32)>,
+    /// Секунд до следующего треска огня.
+    crackle: f32,
 }
 
 #[derive(Component)]
@@ -231,7 +311,7 @@ struct Breeze;
 fn setup(mut commands: Commands, mut sounds: ResMut<Assets<AudioSource>>) {
     let all: Vec<_> = ALL.iter().map(|k| sounds.add(AudioSource { bytes: wav(&synth(*k)).into() })).collect();
     commands.spawn((Breeze, AudioPlayer(all[Kind::Wind as usize].clone()), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::Linear(Kind::Wind.level().0), ..default() }));
-    commands.insert_resource(Bank { all, r: Rng::new(5), groan: 3.0, paces: vec![] });
+    commands.insert_resource(Bank { all, r: Rng::new(5), groan: 3.0, paces: vec![], crackle: 0.0 });
 }
 
 fn emit(commands: &mut Commands, bank: &mut Bank, k: Kind, at: Vec3, eye: Vec3) {
@@ -250,10 +330,25 @@ fn emit(commands: &mut Commands, bank: &mut Bank, k: Kind, at: Vec3, eye: Vec3) 
     ));
 }
 
-fn play(mut commands: Commands, mut s: ResMut<Session>, mut bank: ResMut<Bank>, time: Res<Time>, eye: Single<&Transform, With<Eye>>) {
+fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, mut bank: ResMut<Bank>, time: Res<Time>, eye: Single<&Transform, With<Eye>>) {
     let eye = eye.translation;
-    for (f, p) in s.take_fx() {
-        emit(&mut commands, &mut bank, Kind::of(f), Vec3::from(p) + Vec3::Y, eye);
+    for &(f, p) in &news.0 {
+        let p = Vec3::from(p);
+        // Что именно звенит, видно по ловушке на этом месте.
+        let what = s.now().traps.iter().find(|t| Vec3::from(t.1).distance_squared(p) < 0.01).map(|t| t.0);
+        let k = match (Kind::of(f), what) {
+            (Kind::Alarm, Some(Item::Boombox)) => Kind::Music,
+            (Kind::Alarm, Some(Item::Siren)) => Kind::Siren,
+            (k, _) => k,
+        };
+        emit(&mut commands, &mut bank, k, p + Vec3::Y, eye);
+    }
+    bank.crackle -= time.delta_secs();
+    if bank.crackle < 0.0 {
+        bank.crackle = 0.8;
+        for f in &s.now().fires {
+            emit(&mut commands, &mut bank, Kind::Crackle, Vec3::from(f.0), eye);
+        }
     }
     // Тела поблизости шаркают и стонут: их слышно раньше, чем видно.
     let near: Vec<_> = s.now().bodies.iter().filter(|b| !b.dead).map(|b| (b.id, Vec3::from(b.p) + Vec3::Y, b.walk)).filter(|b| b.1.distance_squared(eye) < 30.0 * 30.0).collect();
@@ -276,7 +371,7 @@ fn play(mut commands: Commands, mut s: ResMut<Session>, mut bank: ResMut<Bank>, 
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, setup).add_systems(Update, play.after(crate::player::camera).run_if(in_state(Phase::Play)));
+    app.add_systems(Startup, setup).add_systems(Update, play.after(crate::effects::drain).run_if(in_state(Phase::Play)));
 }
 
 #[cfg(test)]

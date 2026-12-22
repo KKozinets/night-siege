@@ -2,7 +2,8 @@
 //!
 //! `--seed 1` — номер города. Каждый `--shot путь.png` начинает новый кадр, следующие за ним ключи относятся к нему:
 //! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
-//! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--crawl`, `--sleep`, `--end`,
+//! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
+//! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса).
 use crate::{
     Phase, Quit,
@@ -79,6 +80,12 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--journal" => s.screen = Screen::Journal,
             "--bag" => s.screen = Screen::Bag,
             "--drops" => s.stage.drops = true,
+            "--traps" => s.stage.traps = true,
+            "--planks" => s.stage.planks = true,
+            "--hold" => {
+                let v = value()?;
+                s.stage.hold = Some(sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("--hold: нет предмета {v}"))?);
+            }
             "--sleep" => s.stage.sleep = true,
             "--end" => s.stage.end = true,
             "--crawl" => s.crawl = true,

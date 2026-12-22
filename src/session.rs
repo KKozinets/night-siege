@@ -3,7 +3,7 @@
 //! достаточно заполнять те же снимки тем, что прислал сервер: `me`, `signs`, `quick` и `rows` считают всё
 //! по одному `sim::Player` и правилам.
 use bevy::prelude::Resource;
-use sim::{ALL_ITEMS, Game, Hurt, Input, Item, Player, Rules, Setup, Summary};
+use sim::{ALL_ITEMS, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing};
 use world::{Cell, FLOOR, Fx, G, V3, World};
 
 pub use sim::End;
@@ -51,8 +51,23 @@ pub struct Sign {
     pub bad: bool,
 }
 
-/// Быстрых клавиш: нож, топор, пистолет, еда, питьё, лечение.
-pub const QUICK: usize = 6;
+/// Быстрых клавиш: холодное, лук или арбалет, огнестрел, еда, питьё, лечение, бросок.
+pub const QUICK: usize = 7;
+/// Что на быстрой клавише. Повторное нажатие берёт следующее того же рода, поэтому `press` и `show` бывают разными.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quick {
+    pub press: Item,
+    pub show: Item,
+    pub n: u32,
+}
+
+/// Брошенное или выпущенное.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flyer {
+    pub item: Item,
+    pub p: V3,
+    pub v: V3,
+}
 
 /// Состояние своего человека для интерфейса.
 #[derive(Clone, Debug, Default)]
@@ -69,10 +84,17 @@ pub struct Me {
     pub signs: Vec<Sign>,
     pub asleep: bool,
     pub weapon: Option<Item>,
-    /// Патронов к оружию в руках, если оно их тратит.
-    pub ammo: Option<u32>,
-    /// Что сделает каждая быстрая клавиша: вещь и сколько их.
-    pub quick: [Option<(Item, u32)>; QUICK],
+    /// Оружие в руках одной строкой: название, патроны, осечка, износ. Пусто — руки свободны.
+    pub arms: String,
+    /// Разброс оружия сейчас, радианы: на столько расходится прицел.
+    pub spread: f32,
+    /// Насколько натянут лук, от 0 до 1.
+    pub draw: f32,
+    /// Удар или выстрел повторяется, пока кнопку держат: холодное оружие, лук, автомат.
+    pub repeat: bool,
+    /// Это надо выбрать перед броском: того, что бросали раньше, больше нет.
+    pub toss: Option<Item>,
+    pub quick: [Option<Quick>; QUICK],
     /// Начатое действие: подпись и доля сделанного.
     pub act: Option<(String, f32)>,
     pub hint: Option<String>,
@@ -92,9 +114,13 @@ pub struct View {
     pub day: u32,
     pub people: Vec<Person>,
     pub bodies: Vec<Walker>,
-    pub bottles: Vec<V3>,
-    /// Вещи на земле.
+    /// Бутылки, камни, гранаты, стрелы в полёте.
+    pub flying: Vec<Flyer>,
+    /// Вещи на земле и поставленные ловушки.
     pub drops: Vec<(Item, V3)>,
+    pub traps: Vec<(Item, V3)>,
+    /// Горящие места и сколько секунд ещё гореть.
+    pub fires: Vec<(V3, f32)>,
     pub me: Me,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
@@ -141,6 +167,12 @@ pub struct Stage {
     pub kit: bool,
     /// Разложить перед игроком все вещи.
     pub drops: bool,
+    /// Поставить впереди ловушки, огонь и стрелу в полёте.
+    pub traps: bool,
+    /// Что держать в руках.
+    pub hold: Option<Item>,
+    /// Заколотить все окна вокруг.
+    pub planks: bool,
     /// Уснуть.
     pub sleep: bool,
     /// Закончить партию.
@@ -239,13 +271,16 @@ impl Session {
             (p.p, p.yaw, p.pitch) = ([x, y, z], yaw, pitch);
         }
         if s.kit {
+            // Снимков за запуск бывает несколько: вещи не копятся.
+            p.bag = [0; sim::ITEMS];
+            p.things.clear();
             let time = g.time;
             let mut give = |i: Item, n: u32, wear: f32, until: f32| {
-                let tracked = g.rules.item(i).tracked();
-                (0..n).for_each(|_| p.put(i, 1, tracked.then_some(sim::Thing { item: i, wear, until })));
+                let thing = g.rules.tracked(i).then(|| Thing { wear, until, load: if i == Item::Pistol { 5 } else { 0 }, round: (i == Item::Pistol).then_some(Item::Ammo), ..Thing::new(i) });
+                (0..n).for_each(|_| p.put(i, 1, thing));
             };
             use Item::*;
-            for (i, n) in [(Backpack, 1), (Knife, 1), (Pistol, 1), (Ammo, 12), (Can, 2), (Water, 3), (RawWater, 1), (Bandage, 2), (Splint, 1), (Antibiotic, 1), (Boards, 1), (Pick, 3), (Grain, 1)] {
+            for (i, n) in [(Backpack, 1), (Knife, 1), (Pistol, 1), (Ammo, 12), (Can, 2), (Water, 3), (RawWater, 1), (Bandage, 2), (Splint, 1), (Antibiotic, 1), (Boards, 1), (Pick, 3), (Grain, 1), (Stone, 2), (SportBow, 1), (Arrow, 7), (Snare, 1)] {
                 give(i, n, 1.0, f32::MAX);
             }
             give(Bread, 1, 1.0, time + 600.0);
@@ -277,6 +312,35 @@ impl Session {
         if s.drops {
             for (k, i) in ALL_ITEMS.into_iter().enumerate() {
                 g.drops.push(sim::Drop { p: put(1.6 + (k / 6) as f32 * 0.6, (k % 6) as f32 * 0.55 - 1.4), item: i, n: 1, thing: None });
+            }
+        }
+        if s.traps {
+            use Item::*;
+            for (k, i) in [Tripwire, Snare, Charge, Alarm, Boombox, GasTank, Siren].into_iter().enumerate() {
+                g.traps.push(sim::Trap { item: i, p: put(2.4 + (k % 2) as f32 * 0.9, k as f32 * 0.75 - 2.2), by: self.me, t: 0.0 });
+            }
+            g.fires.push(sim::Fire { p: put(6.0, 0.5), t: 9.0, by: self.me });
+            let p = put(2.2, -0.6);
+            g.shafts.push(sim::Shaft { p: [p[0], p[1] + 1.6, p[2]], v: [fx * 1.5 - fz * 1.5, 0.2, fz * 1.5 + fx * 1.5], item: Arrow, damage: 0.0, stealth: 0.0, by: self.me });
+        }
+        if let Some(i) = s.hold {
+            let p = &mut g.players[self.me];
+            if p.has(i) == 0 {
+                p.put(i, 1, g.rules.tracked(i).then(|| Thing::new(i)));
+            }
+            p.weapon = Some(i);
+        }
+        if s.planks {
+            let c = world::cell(at);
+            for x in -8..=8 {
+                for y in 0..=3 {
+                    for z in -8..=8 {
+                        let q = [c[0] + x, c[1] + y, c[2] + z];
+                        if g.c.w.get(q) == world::B::Glass {
+                            g.c.w.set(q, world::B::Planks);
+                        }
+                    }
+                }
             }
         }
         if s.sleep {
@@ -326,21 +390,74 @@ pub fn signs(p: &Player, r: &Rules) -> Vec<Sign> {
     v
 }
 
+/// Холодное ли оружие. По правилам партии, чтобы не держать второй список.
+pub fn melee(i: Item) -> bool {
+    static KIND: std::sync::LazyLock<Vec<bool>> = std::sync::LazyLock::new(|| {
+        let r = Rules::standard();
+        ALL_ITEMS.iter().map(|i| r.weapon(*i).is_some_and(|w| w.melee())).collect()
+    });
+    KIND[i as usize]
+}
+
+/// Строка про оружие в руках.
+pub fn arms(p: &Player, r: &Rules) -> String {
+    let Some((i, w)) = p.weapon.and_then(|i| Some((i, r.weapon(i)?))) else { return String::new() };
+    let mut s = r.item(i).name.clone();
+    let spare: u32 = w.ammo.iter().map(|a| p.has(*a)).sum();
+    let t = p.armed();
+    if w.mag > 0 {
+        s += &format!(": {} из {}, в запасе {spare}", t.map_or(0, |t| t.load), w.mag);
+    } else if !w.melee() {
+        s += &format!(": стрел {spare}");
+    }
+    if let Some(t) = t {
+        if t.jammed {
+            s += ". Осечка, R: выбросить патрон";
+        } else if t.wear < 0.2 {
+            s += ". Скоро сломается";
+        }
+    }
+    s
+}
+
+/// Разброс, как его считает партия при выстреле.
+pub fn spread(p: &Player, r: &Rules) -> f32 {
+    match p.weapon.and_then(|w| r.weapon(w)) {
+        Some(w) if !w.melee() => (w.spread + p.kick) / p.health.grip() * if p.moving { 1.8 } else { 1.0 } * if p.crouch { 0.7 } else { 1.0 },
+        _ => 0.0,
+    }
+}
+
+/// Что полетит при броске.
+pub fn toss(p: &Player, r: &Rules) -> Option<Item> {
+    [p.toss, Item::Bottle].into_iter().chain(ALL_ITEMS).find(|i| p.has(*i) > 0 && r.bombs.throws.contains_key(i))
+}
+
 /// Что возьмёт быстрая клавиша. Еда — та, что испортится раньше, лекарство — то, что сейчас поможет.
-pub fn quick(p: &Player, time: f32, helps: impl Fn(Item) -> bool) -> [Option<(Item, u32)>; QUICK] {
+pub fn quick(p: &Player, r: &Rules, time: f32, helps: impl Fn(Item) -> bool) -> [Option<Quick>; QUICK] {
     use Item::*;
+    // Следующее того же рода по кругу, начиная с того, что выбрано сейчас.
+    let cycle = |now: Option<Item>, of: &dyn Fn(Item) -> bool| {
+        let mine: Vec<Item> = ALL_ITEMS.into_iter().filter(|i| p.has(*i) > 0 && of(*i)).collect();
+        let at = now.and_then(|n| mine.iter().position(|i| *i == n));
+        let press = *mine.get(at.map_or(0, |k| (k + 1) % mine.len()))?;
+        let show = at.map_or(press, |k| mine[k]);
+        Some(Quick { press, show, n: p.has(show) })
+    };
+    let kind = |f: fn(&sim::rules::Weapon) -> bool| move |i: Item| r.weapon(i).is_some_and(f);
+    let one = |i: Item| Quick { press: i, show: i, n: p.has(i) };
     let own = |i: &Item| p.has(*i) > 0;
     let fresh = |i: &Item| own(i) && p.pick_thing(*i, time).is_none_or(|k| !p.things[k].rotten(time));
     let cure = [Tourniquet, Bandage, Splint, Antibiotic, Charcoal, Medkit, Painkiller];
     [
-        Some(Knife).filter(own),
-        Some(Axe).filter(own),
-        Some(Pistol).filter(own),
-        [Bread, Sausage, Can, Rusk].into_iter().find(fresh),
-        Some(Water).filter(own),
-        cure.into_iter().find(|i| own(i) && helps(*i)),
+        cycle(p.weapon, &kind(|w| w.melee())),
+        cycle(p.weapon, &kind(|w| !w.melee() && !w.gun())),
+        cycle(p.weapon, &kind(|w| w.gun())),
+        [Bread, Sausage, Can, Rusk].into_iter().find(fresh).map(one),
+        Some(Water).filter(own).map(one),
+        cure.into_iter().find(|i| own(i) && helps(*i)).map(one),
+        cycle(toss(p, r), &|i| r.bombs.throws.contains_key(&i)),
     ]
-    .map(|i| i.map(|i| (i, p.has(i))))
 }
 
 /// Сумка по строкам.
@@ -351,17 +468,25 @@ pub fn rows(p: &Player, r: &Rules, time: f32) -> Vec<Row> {
         .map(|i| {
             let s = r.item(i);
             let weapon = r.weapon(i).is_some();
-            let group = if weapon || i == Item::Ammo {
+            let (round, throw, trap) = (r.rounds[i as usize].is_some(), r.bombs.throws.contains_key(&i), r.bombs.traps.contains_key(&i));
+            let shot = round || matches!(i, Item::Arrow | Item::Bolt | Item::Silencer);
+            let group = if weapon || shot || throw && i != Item::Bottle {
                 GROUPS[0]
             } else if s.eaten() || matches!(i, Item::Burner | Item::Tablets | Item::Bottle) {
                 GROUPS[1]
             } else if s.medicine() {
                 GROUPS[2]
-            } else {
+            } else if trap {
                 GROUPS[3]
+            } else {
+                GROUPS[4]
             };
             let verb = match i {
                 _ if weapon => (p.weapon != Some(i)).then_some("Взять в руки"),
+                Item::Silencer => Some("Надеть или снять"),
+                _ if round => Some("Заряжать этим"),
+                _ if throw => (p.toss != i).then_some("Бросать это"),
+                _ if trap => Some("Поставить"),
                 Item::Burner => Some("Вскипятить воду"),
                 Item::Tablets => Some("Обеззаразить воду"),
                 _ if s.secs <= 0.0 => None,
@@ -370,15 +495,21 @@ pub fn rows(p: &Player, r: &Rules, time: f32) -> Vec<Row> {
                 _ if s.eaten() => Some("Съесть"),
                 _ => Some("Применить"),
             };
-            let note = match p.pick_thing(i, time).map(|k| p.things[k]) {
+            let mut note = match p.pick_thing(i, time).map(|k| p.things[k]) {
                 Some(t) if t.rotten(time) => "испорчено".into(),
+                Some(t) if weapon => {
+                    let load = if t.load > 0 { format!(", заряжен {}", t.load) } else { String::new() };
+                    format!("износ {:.0}%{load}", (1.0 - t.wear) * 100.0)
+                }
                 Some(t) if s.uses > 0 => format!("хватит на {:.0}", (t.wear * s.uses as f32).round()),
                 Some(t) if t.until < f32::MAX => format!("годится ещё {:.0} ч", ((t.until - time) / r.hour).ceil()),
-                _ if p.weapon == Some(i) => "в руках".into(),
                 _ if s.raw => "сырая".into(),
                 _ if s.room > 0.0 || s.warm > 0.0 => "надето".into(),
                 _ => String::new(),
             };
+            if p.weapon == Some(i) {
+                note = format!("в руках, {note}");
+            }
             let n = p.has(i);
             Row { item: i, group, name: s.name.clone(), n, note, kg: s.kg * n as f32, verb }
         })
@@ -386,7 +517,7 @@ pub fn rows(p: &Player, r: &Rules, time: f32) -> Vec<Row> {
     v.sort_by_key(|r| GROUPS.iter().position(|g| *g == r.group));
     v
 }
-const GROUPS: [&str; 4] = ["Оружие", "Еда и вода", "Лекарства", "Снаряжение"];
+const GROUPS: [&str; 5] = ["Оружие", "Еда и вода", "Лекарства", "Ловушки", "Снаряжение"];
 
 pub fn capital(s: &str) -> String {
     let mut c = s.chars();
@@ -423,7 +554,9 @@ fn view(g: &Game, me: usize) -> View {
             .enumerate()
             .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hp: b.hp, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, dead: !b.alive() })
             .collect(),
-        bottles: g.bottles.iter().map(|b| b.p).collect(),
+        flying: g.bottles.iter().map(|b| Flyer { item: b.item, p: b.p, v: b.v }).chain(g.shafts.iter().map(|s| Flyer { item: s.item, p: s.p, v: s.v })).collect(),
+        traps: g.traps.iter().map(|t| (t.item, t.p)).collect(),
+        fires: g.fires.iter().map(|f| (f.p, f.t)).collect(),
         drops: g.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: Me {
             hp: p.hp,
@@ -435,8 +568,12 @@ fn view(g: &Game, me: usize) -> View {
             signs: signs(p, r),
             asleep: p.asleep.is_some(),
             weapon: p.weapon,
-            ammo: p.weapon.and_then(|w| r.weapon(w)?.ammo).map(|a| p.has(a)),
-            quick: quick(p, g.time, |i| g.helps(me, i)),
+            arms: arms(p, r),
+            spread: spread(p, r),
+            draw: p.draw,
+            repeat: p.weapon.and_then(|w| r.weapon(w)).is_none_or(|w| w.melee() || w.draw > 0.0 || w.gun() && w.cooldown < 0.15),
+            toss: toss(p, r).filter(|t| *t != p.toss),
+            quick: quick(p, r, g.time, |i| g.helps(me, i)),
             act: p.act.map(|a| (a.job.label(r).to_string(), (a.done / a.need).clamp(0.0, 1.0))),
             hint: if p.down || p.asleep.is_some() { None } else { g.hint(me) },
             log: p.log.iter().cloned().collect(),
@@ -472,12 +609,52 @@ mod tests {
     /// Клавиша еды не берёт испорченное, клавиша лечения — бесполезное.
     #[test]
     fn quick_skips_useless() {
-        let (mut p, _) = man();
-        p.put(Item::Bread, 1, Some(sim::Thing { item: Item::Bread, wear: 1.0, until: 5.0 }));
+        let (mut p, r) = man();
+        p.put(Item::Bread, 1, Some(Thing { until: 5.0, ..Thing::new(Item::Bread) }));
         p.put(Item::Can, 2, None);
         p.put(Item::Bandage, 1, None);
-        assert_eq!(quick(&p, 1.0, |_| false)[3..], [Some((Item::Bread, 1)), None, None]);
-        assert_eq!(quick(&p, 9.0, |_| true)[3..], [Some((Item::Can, 2)), None, Some((Item::Bandage, 1))]);
+        let keys = |t: f32, h: bool| quick(&p, &r, t, |_| h).map(|q| q.map(|q| (q.press, q.n)));
+        assert_eq!(keys(1.0, false)[3..], [Some((Item::Bread, 1)), None, None, None]);
+        assert_eq!(keys(9.0, true)[3..], [Some((Item::Can, 2)), None, Some((Item::Bandage, 1)), None]);
+    }
+
+    /// Повторное нажатие перебирает оружие одного рода и возвращается к первому.
+    #[test]
+    fn quick_cycles_weapons() {
+        let (mut p, r) = man();
+        for i in [Item::Knife, Item::Axe, Item::Bat, Item::Rifle, Item::Crossbow] {
+            p.put(i, 1, Some(Thing::new(i)));
+        }
+        let mut seen = vec![];
+        for _ in 0..4 {
+            let q = quick(&p, &r, 0.0, |_| false)[0].unwrap();
+            p.weapon = Some(q.press);
+            seen.push(q.press);
+        }
+        assert_eq!(seen, [Item::Knife, Item::Axe, Item::Bat, Item::Knife]);
+        let q = quick(&p, &r, 0.0, |_| false);
+        assert_eq!((q[1].unwrap().press, q[2].unwrap().press), (Item::Crossbow, Item::Rifle));
+    }
+
+    #[test]
+    fn arms_line_counts_rounds() {
+        let (mut p, r) = man();
+        assert_eq!(arms(&p, &r), "");
+        p.put(Item::Pistol, 1, Some(Thing { load: 5, ..Thing::new(Item::Pistol) }));
+        p.put(Item::Ammo, 12, None);
+        p.weapon = Some(Item::Pistol);
+        assert_eq!(arms(&p, &r), "Пистолет 9 мм: 5 из 8, в запасе 12");
+    }
+
+    /// Бросать нечего — выбирать нечего; кончились бутылки — выбирается камень.
+    #[test]
+    fn toss_falls_back() {
+        let (mut p, r) = man();
+        assert_eq!(toss(&p, &r), None);
+        p.put(Item::Stone, 1, None);
+        assert_eq!(toss(&p, &r), Some(Item::Stone));
+        p.put(Item::Bottle, 1, None);
+        assert_eq!(toss(&p, &r), Some(Item::Bottle));
     }
 
     /// Каждая вещь в сумке одной строкой, по группам.

@@ -133,7 +133,7 @@ pub fn shaped(b: B) -> bool {
 }
 /// Видно ли форму снаружи дома, даже если над ней крыша.
 pub fn outer(b: B) -> bool {
-    is_door(b) || matches!(b, B::Glass | B::Fence)
+    is_door(b) || pane(b) || b == B::Fence
 }
 /// Проходит ли свет.
 pub fn lets_light(b: B) -> bool {
@@ -296,6 +296,10 @@ fn wall_along_x(c: Cell, get: &impl Fn(Cell) -> B, same: impl Fn(B) -> bool) -> 
     };
     n([1, 0, 0]) + n([-1, 0, 0]) >= n([0, 0, 1]) + n([0, 0, -1])
 }
+/// Оконный проём: стекло или доски на нём.
+fn pane(b: B) -> bool {
+    matches!(b, B::Glass | B::Planks)
+}
 fn is_door(b: B) -> bool {
     matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards)
 }
@@ -409,7 +413,20 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         }
         B::Glass => {
             let y = [0.0, 1.0];
-            s.sheets.push(if wall_along_x(c, get, |b| b == B::Glass) { Sheet { a: [0.0, 0.5], b: [1.0, 0.5], y, layer: L::Glass } } else { Sheet { a: [0.5, 0.0], b: [0.5, 1.0], y, layer: L::Glass } });
+            s.sheets.push(if wall_along_x(c, get, pane) { Sheet { a: [0.0, 0.5], b: [1.0, 0.5], y, layer: L::Glass } } else { Sheet { a: [0.5, 0.0], b: [0.5, 1.0], y, layer: L::Glass } });
+        }
+        B::Planks => {
+            // Три доски вразнобой на двух стойках, между ними щели.
+            let mut put = |lo: V3, hi: V3, l: L| {
+                let p = brick(lo, hi, l);
+                s.pieces.push(if wall_along_x(c, get, pane) { p } else { p.turn(1) });
+            };
+            put([0.06, 0.0, 0.46], [0.14, 1.0, 0.52], L::WoodD);
+            put([0.86, 0.0, 0.46], [0.94, 1.0, 0.52], L::WoodD);
+            for (k, y) in [0.03, 0.36, 0.69].into_iter().enumerate() {
+                let z = 0.40 + ((c[0] + c[1] + c[2]) as usize + k) as f32 % 2.0 * 0.012;
+                put([0.0, y, z], [1.0, y + 0.27, z + 0.06], L::Wood);
+            }
         }
         B::Fence => {
             let link = |d: Cell| {

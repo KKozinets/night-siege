@@ -14,7 +14,7 @@ use sim::{Difficulty, Item};
 pub const INK: Color = Color::srgb(0.93, 0.91, 0.84);
 pub const DIM: Color = Color::srgb(0.66, 0.64, 0.58);
 pub const ACCENT: Color = Color::srgb(0.93, 0.68, 0.30);
-pub const BAD: Color = Color::srgb(0.93, 0.36, 0.26);
+pub const BAD: Color = Color::srgb(1.0, 0.47, 0.36);
 pub const PAPER: Color = Color::srgb(0.075, 0.073, 0.066);
 const PLATE: Color = Color::srgb(0.15, 0.147, 0.135);
 const PLATE_HOVER: Color = Color::srgb(0.26, 0.25, 0.225);
@@ -94,7 +94,7 @@ pub fn button(f: &Fonts, label: impl Into<String>, size: f32, p: Press) -> impl 
         Hovered::default(),
         Node { padding: UiRect::axes(px(STEP * 1.5), px(STEP * 0.5)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
         BackgroundColor(PLATE),
-        children![text(&f.text, label, size, INK)],
+        children![(text(&f.text, label, size, INK), TextLayout::no_wrap())],
     )
 }
 

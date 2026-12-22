@@ -1,7 +1,7 @@
 //! Мышь и клавиатура: копит нажатия между шагами партии и отдаёт готовый `sim::Input`.
 //! Кадров бывает больше, чем шагов, и наоборот, поэтому разовое нажатие хранится до ближайшего шага
 //! и достаётся ровно одному шагу.
-use crate::session::{QUICK, Session};
+use crate::session::{Me, QUICK, Session};
 use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
 use sim::{Input, Item};
 use std::collections::VecDeque;
@@ -11,21 +11,23 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 const TURN: f32 = 0.0022;
 
 /// Быстрые клавиши по порядку `Me::quick`.
-pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];
 
 /// Управление для экрана паузы. Подсказки партии называют те же клавиши.
-pub const HELP: [(&str, &str); 16] = [
+pub const HELP: [(&str, &str); 18] = [
     ("W A S D", "идти"),
     ("Shift", "бежать"),
     ("Ctrl", "пригнуться: хуже видно, не слышно шагов"),
     ("C", "ползти"),
     ("Пробел", "прыгнуть, перелезть, вверх по лестнице"),
     ("E", "открыть, взять; держать: обыскать, взломать"),
-    ("Левая кнопка", "ударить, выстрелить, разбить окно"),
-    ("Правая кнопка", "бросить бутылку, улей пойдёт на звук"),
-    ("B", "заколотить дверь"),
+    ("Левая кнопка", "ударить, выстрелить; лук: держать и отпустить"),
+    ("Правая кнопка", "бросить то, что на клавише 7"),
+    ("R", "перезарядить, убрать осечку"),
+    ("B", "прибить доску к двери или окну"),
+    ("T", "взорвать свои заряды"),
     ("F", "фонарик"),
-    ("1, 2, 3", "нож, топор, пистолет"),
+    ("1, 2, 3", "холодное оружие, лук, огнестрел; ещё раз: следующее"),
     ("4, 5, 6", "поесть, попить, лечиться"),
     ("Tab", "сумка"),
     ("J", "записки"),
@@ -44,6 +46,8 @@ pub struct Controls {
     crawl: bool,
     jump: bool,
     hold: bool,
+    /// Кнопку удара держат, и оружие это понимает.
+    strike: bool,
     // Разовые нажатия ждут шага.
     hop: bool,
     press: bool,
@@ -51,14 +55,16 @@ pub struct Controls {
     throw: bool,
     board: bool,
     sleep: bool,
+    reload: bool,
+    trigger: bool,
     // Их ставит в очередь и экран сумки, поэтому `release` их не трогает.
     items: VecDeque<Item>,
     drops: VecDeque<(Item, u32)>,
 }
 
 impl Controls {
-    /// Учесть один кадр ввода. `quick` — что сейчас на быстрых клавишах.
-    pub fn feed(&mut self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, motion: Vec2, quick: &[Option<(Item, u32)>; QUICK]) {
+    /// Учесть один кадр ввода. По `me` видно, что сейчас на быстрых клавишах и в руках.
+    pub fn feed(&mut self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, motion: Vec2, me: &Me) {
         self.yaw = (self.yaw - motion.x * TURN).rem_euclid(TAU);
         self.pitch = (self.pitch - motion.y * TURN).clamp(-FRAC_PI_2 + 0.02, FRAC_PI_2 - 0.02);
         let axis = |a: KeyCode, b: KeyCode| f32::from(u8::from(keys.pressed(b))) - f32::from(u8::from(keys.pressed(a)));
@@ -72,13 +78,19 @@ impl Controls {
         self.press |= keys.just_pressed(KeyCode::KeyE);
         self.board |= keys.just_pressed(KeyCode::KeyB);
         self.sleep |= keys.just_pressed(KeyCode::KeyZ);
+        self.reload |= keys.just_pressed(KeyCode::KeyR);
+        self.trigger |= keys.just_pressed(KeyCode::KeyT);
         self.attack |= mouse.just_pressed(MouseButton::Left);
-        self.throw |= mouse.just_pressed(MouseButton::Right);
+        self.strike = me.repeat && mouse.pressed(MouseButton::Left);
+        if mouse.just_pressed(MouseButton::Right) {
+            self.throw = true;
+            self.items.extend(me.toss);
+        }
         if keys.just_pressed(KeyCode::KeyF) {
             self.light = !self.light;
         }
-        let pressed = DIGITS.iter().zip(quick).filter(|(k, _)| keys.just_pressed(**k));
-        self.items.extend(pressed.filter_map(|(_, q)| q.map(|q| q.0)));
+        let pressed = DIGITS.iter().zip(&me.quick).filter(|(k, _)| keys.just_pressed(**k));
+        self.items.extend(pressed.filter_map(|(_, q)| q.map(|q| q.press)));
     }
     /// Использовать вещь из сумки.
     pub fn apply(&mut self, i: Item) {
@@ -102,10 +114,12 @@ impl Controls {
             jump: self.jump | take(&mut self.hop),
             hold: self.hold,
             press: take(&mut self.press),
-            attack: take(&mut self.attack),
+            attack: take(&mut self.attack) | self.strike,
             throw: take(&mut self.throw),
             board: take(&mut self.board),
             sleep: take(&mut self.sleep),
+            reload: take(&mut self.reload),
+            trigger: take(&mut self.trigger),
             light: self.light,
             item: self.items.pop_front(),
             drop: self.drops.pop_front(),
@@ -126,7 +140,7 @@ pub struct Captured(pub bool);
 pub fn gather(mut c: ResMut<Controls>, on: Res<Captured>, s: Option<Res<Session>>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, motion: Res<AccumulatedMouseMotion>) {
     // Щелчок, который захватил курсор, ударом не считается.
     match s {
-        Some(s) if on.0 && !on.is_changed() => c.feed(&keys, &mouse, motion.delta, &s.now().me.quick),
+        Some(s) if on.0 && !on.is_changed() => c.feed(&keys, &mouse, motion.delta, &s.now().me),
         _ => c.release(),
     }
 }
@@ -135,20 +149,25 @@ pub fn gather(mut c: ResMut<Controls>, on: Res<Captured>, s: Option<Res<Session>
 mod tests {
     use super::*;
 
-    const QUICK_TEST: [Option<(Item, u32)>; QUICK] = [None, None, None, Some((Item::Can, 2)), Some((Item::Water, 1)), None];
+    /// На клавише 4 консервы, на 5 вода.
+    fn person() -> Me {
+        let q = |i: Item| Some(crate::session::Quick { press: i, show: i, n: 1 });
+        Me { quick: [None, None, None, q(Item::Can), q(Item::Water), None, None], ..default() }
+    }
 
     struct Desk {
         c: Controls,
+        me: Me,
         keys: ButtonInput<KeyCode>,
         mouse: ButtonInput<MouseButton>,
     }
     impl Desk {
         fn new() -> Self {
-            Desk { c: Controls::default(), keys: default(), mouse: default() }
+            Desk { c: Controls::default(), me: person(), keys: default(), mouse: default() }
         }
         /// Кадр: нажатия этого кадра видны как just_pressed и в следующем кадре гаснут.
         fn frame(&mut self) {
-            self.c.feed(&self.keys, &self.mouse, Vec2::ZERO, &QUICK_TEST);
+            self.c.feed(&self.keys, &self.mouse, Vec2::ZERO, &self.me);
             self.keys.clear();
             self.mouse.clear();
         }
@@ -199,6 +218,33 @@ mod tests {
         assert_eq!(d.c.take().item, None);
     }
 
+    /// Лук и автомат видят удержание и отпускание, пистолет стреляет раз на щелчок.
+    #[test]
+    fn held_fire_depends_on_weapon() {
+        for repeat in [false, true] {
+            let mut d = Desk::new();
+            d.me.repeat = repeat;
+            d.mouse.press(MouseButton::Left);
+            d.frame();
+            assert!(d.c.take().attack);
+            assert_eq!(d.c.take().attack, repeat);
+            d.mouse.release(MouseButton::Left);
+            d.frame();
+            assert!(!d.c.take().attack);
+        }
+    }
+
+    /// Бутылки кончились: бросок сам выбирает камень.
+    #[test]
+    fn throw_selects_what_is_left() {
+        let mut d = Desk::new();
+        d.me.toss = Some(Item::Stone);
+        d.mouse.press(MouseButton::Right);
+        d.frame();
+        let i = d.c.take();
+        assert_eq!((i.throw, i.item), (true, Some(Item::Stone)));
+    }
+
     /// Нажатое в сумке доходит до партии, хотя клавиши в это время отпущены.
     #[test]
     fn bag_orders_survive_release() {
@@ -219,7 +265,7 @@ mod tests {
         d.keys.press(KeyCode::KeyF);
         d.frame();
         d.frame();
-        d.c.feed(&d.keys, &d.mouse, Vec2::new(100.0, -1e6), &QUICK_TEST);
+        d.c.feed(&d.keys, &d.mouse, Vec2::new(100.0, -1e6), &d.me);
         let i = d.c.take();
         assert_eq!(i.go, [1.0, 1.0]);
         assert!(i.light && i.pitch < FRAC_PI_2 && i.pitch > 1.5 && i.yaw > 6.0);

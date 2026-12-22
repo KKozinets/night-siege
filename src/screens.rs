@@ -35,10 +35,10 @@ const VEIL: Color = Color::srgba(0.0, 0.0, 0.0, 0.5);
 fn setup(mut commands: Commands, f: Res<Fonts>) {
     let list = |b: Body| (b, Scroll, Node { overflow: Overflow::scroll_y(), min_height: px(0), ..column(STEP / 2.0) });
     commands.spawn((Page::Bag, full(), BackgroundColor(VEIL), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
-        p.spawn(sheet(1000.0)).with_children(|p| {
+        p.spawn(sheet(1152.0)).with_children(|p| {
             p.spawn((BagTitle, text(&f.bold, "", 20.0, INK)));
             p.spawn(Node { column_gap: px(STEP * 4.0), min_height: px(0), ..default() }).with_children(|p| {
-                p.spawn((list(Body::Bag), children![])).insert(Node { width: px(STEP * 82.0), flex_shrink: 0.0, overflow: Overflow::scroll_y(), min_height: px(0), ..column(STEP / 2.0) });
+                p.spawn((list(Body::Bag), children![])).insert(Node { width: px(STEP * 106.0), flex_shrink: 0.0, overflow: Overflow::scroll_y(), min_height: px(0), ..column(STEP / 2.0) });
                 p.spawn((Body::State, column(STEP / 2.0)));
             });
             p.spawn(text(&f.text, "Tab: закрыть. Время идёт, пока сумка открыта", 14.0, DIM));
@@ -118,7 +118,8 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Scr
 #[derive(Default, PartialEq)]
 struct Shown {
     bag: Option<(Vec<Row>, Cargo)>,
-    state: Option<([u32; 4], Vec<Sign>)>,
+    /// Числа, состояние, занятие и последние сообщения: обычные надписи под сумкой не видны.
+    state: Option<([u32; 4], Vec<Sign>, Vec<String>)>,
     journal: Option<Vec<String>>,
     end: Option<Summary>,
 }
@@ -138,7 +139,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
             rebuild(Body::Bag, &mut |p| rows(p, &f, &bag.0));
             shown.bag = Some(bag);
         }
-        let state = ([me.hp, me.food, me.water, me.stamina].map(|v| v.max(0.0).ceil() as u32), me.signs.clone());
+        let state = ([me.hp, me.food, me.water, me.stamina].map(|v| v.max(0.0).ceil() as u32), me.signs.clone(), me.act.iter().map(|a| a.0.clone()).chain(me.log.iter().rev().take(3).map(|l| l.1.clone())).collect::<Vec<_>>());
         if shown.state.as_ref() != Some(&state) {
             rebuild(Body::State, &mut |p| {
                 for (name, n) in ["Здоровье", "Еда", "Вода", "Силы"].into_iter().zip(state.0) {
@@ -146,6 +147,9 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
                 }
                 for s in &state.1 {
                     p.spawn(text(&f.text, s.text.clone(), 16.0, if s.bad { BAD } else { INK }));
+                }
+                for l in &state.2 {
+                    p.spawn(text(&f.text, l.clone(), 14.0, DIM));
                 }
             });
             shown.state = Some(state);
@@ -188,7 +192,7 @@ fn rows(p: &mut ChildSpawnerCommands, f: &Fonts, rows: &[Row]) {
             let cell = |w: f32| Node { width: px(STEP * w), flex_shrink: 0.0, ..default() };
             let name = if r.n > 1 { format!("{} ×{}", r.name, r.n) } else { r.name.clone() };
             p.spawn(cell(26.0)).with_child(text(&f.text, name, 16.0, INK));
-            p.spawn(cell(17.0)).with_child(text(&f.text, r.note.clone(), 14.0, if r.note == "испорчено" { BAD } else { DIM }));
+            p.spawn(cell(29.0)).with_child(text(&f.text, r.note.clone(), 14.0, if r.note == "испорчено" { BAD } else { DIM }));
             p.spawn(cell(7.0)).with_child(text(&f.text, format!("{:.1} кг", r.kg).replace('.', ","), 14.0, DIM));
             if let Some(v) = r.verb {
                 p.spawn(button(f, v, 14.0, Press::Use(r.item)));

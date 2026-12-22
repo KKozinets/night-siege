@@ -1,8 +1,9 @@
 //! Глаза и руки игрока: камера между шагами партии, фонарик, оружие в руке.
 use crate::{
     Phase,
+    arms::{muzzle, weapon},
     input::Controls,
-    session::{Person, Session, View},
+    session::{Person, Session, View, melee},
     shapes::{Block, model},
 };
 use bevy::{
@@ -12,7 +13,7 @@ use bevy::{
     post_process::bloom::Bloom,
     prelude::*,
 };
-use sim::Item;
+use sim::{ALL_ITEMS, Item};
 use std::f32::consts::PI;
 use world::V3;
 
@@ -43,7 +44,9 @@ pub struct Rig {
     time: f32,
 }
 
-/// Высота глаз стоя и сидя, как в `sim::Player::eye`.
+/// Угол обзора по высоте, радианы.
+pub const FOV: f32 = 1.22;
+/// Высота глаз стоя, сидя и лёжа, как в `sim::Player::eye`.
 const STAND: f32 = 1.62;
 const SIT: f32 = 1.05;
 const LIE: f32 = 0.45;
@@ -64,23 +67,18 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     commands.insert_resource(Glove(look.clone()));
     let skin = [0.42, 0.25, 0.17];
     let sleeve = [0.055, 0.065, 0.045];
-    let (steel, wood, dark) = ([0.30, 0.31, 0.33], [0.20, 0.15, 0.07], [0.03, 0.03, 0.035]);
     let arm = [Block::new([0.0, -0.02, 0.17], [0.085, 0.085, 0.3], sleeve), Block::new([0.0, 0.0, 0.0], [0.075, 0.08, 0.1], skin), Block::new([-0.03, 0.025, -0.03], [0.03, 0.03, 0.07], skin)];
     let with = |more: &[Block]| [&arm[..], more].concat();
-    let items = [
-        (None, with(&[Block::new([0.0, 0.0, -0.06], [0.08, 0.075, 0.05], skin)])),
-        (Some(Item::Knife), with(&[Block::new([0.0, 0.03, -0.06], [0.03, 0.035, 0.12], wood), Block::new([0.0, 0.035, -0.22], [0.008, 0.04, 0.2], steel), Block::new([0.0, 0.03, -0.12], [0.05, 0.05, 0.012], dark)])),
-        (Some(Item::Axe), with(&[Block::new([0.0, 0.06, -0.12], [0.035, 0.035, 0.5], wood), Block::new([0.0, 0.03, -0.35], [0.028, 0.17, 0.09], steel), Block::new([0.0, -0.07, -0.35], [0.012, 0.05, 0.12], [0.62, 0.64, 0.66])])),
-        (
-            Some(Item::Pistol),
-            with(&[
-                Block::new([0.0, 0.085, -0.08], [0.034, 0.042, 0.22], dark),
-                Block::new([0.0, 0.05, -0.05], [0.03, 0.04, 0.14], [0.07, 0.07, 0.075]),
-                Block::new([0.0, 0.0, -0.005], [0.03, 0.09, 0.045], wood),
-                Block::new([0.0, 0.112, -0.18], [0.006, 0.012, 0.01], steel),
-            ]),
-        ),
-    ];
+    let mut items = vec![(None, with(&[Block::new([0.0, 0.0, -0.06], [0.08, 0.075, 0.05], skin)]))];
+    items.extend(ALL_ITEMS.into_iter().filter_map(|i| {
+        let mut m = weapon(i)?;
+        // Длинное держат второй рукой за цевьё.
+        if muzzle(Some(i)) > 0.5 || i == Item::Crossbow {
+            m.push(Block::new([0.0, 0.03, -0.3], [0.075, 0.05, 0.09], skin));
+            m.push(Block::new([-0.05, -0.02, -0.26], [0.08, 0.075, 0.1], sleeve));
+        }
+        Some((Some(i), with(&m)))
+    }));
     let hand = commands.spawn((Hand, Transform::default(), Visibility::default())).id();
     for (item, blocks) in items {
         let m = commands.spawn((Held(item), Mesh3d(meshes.add(model(&blocks))), MeshMaterial3d(look.clone()), NotShadowCaster, Visibility::Hidden)).id();
@@ -99,7 +97,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
             Eye,
             Camera3d::default(),
             Hdr,
-            Projection::Perspective(PerspectiveProjection { fov: 1.22, near: 0.04, far: 1200.0, ..default() }),
+            Projection::Perspective(PerspectiveProjection { fov: FOV, near: 0.04, far: 1200.0, ..default() }),
             Tonemapping::TonyMcMapface,
             Bloom { intensity: 0.09, ..Bloom::NATURAL },
             Msaa::Sample4,
@@ -161,13 +159,15 @@ fn hand(s: Res<Session>, rig: Res<Rig>, time: Res<Time>, mut hand: Single<&mut T
     }
     *last = me.swing;
     *t = (*t - time.delta_secs() * 3.4).max(0.0);
-    let gun = me.weapon == Some(Item::Pistol);
+    let gun = me.weapon.is_some_and(|w| !melee(w));
+    // Натянутый лук подтягивают к лицу.
+    let draw = s.now().me.draw;
     let k = (*t * PI).sin();
     let sway = Vec3::new((rig.time * 0.5).cos() * 0.012, (rig.time).sin().abs() * -0.012, 0.0) * rig.bob;
     let rest = Transform::from_xyz(0.25, -0.27, -0.55).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.08, 0.06, 0.0));
     let turn = if gun { Quat::from_rotation_x(k * 0.35) } else { Quat::from_euler(EulerRot::YXZ, k * 0.75, -k * 0.85, k * 0.3) };
     let push = if gun { Vec3::new(0.0, 0.02, 0.07) } else { Vec3::new(-0.16, 0.05, -0.2) } * k;
-    **hand = Transform { translation: rest.translation + sway + push, rotation: rest.rotation * turn, scale: Vec3::splat(0.82) };
+    **hand = Transform { translation: rest.translation + sway + push + Vec3::new(-0.05, 0.04, 0.1) * draw, rotation: rest.rotation * turn, scale: Vec3::splat(0.82) };
 }
 
 fn shade(s: Res<Session>, time: Res<Time>, glove: Res<Glove>, mut mats: ResMut<Assets<StandardMaterial>>, mut now: Local<f32>) {

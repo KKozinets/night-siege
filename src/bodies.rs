@@ -1,9 +1,9 @@
-//! Тела улья, другие игроки и летящие бутылки: простые фигуры из брусков, шаг, удар, падение, вспышка.
+//! Тела улья и другие игроки: простые фигуры из брусков, шаг, удар, падение, вспышка.
 use crate::{
     Phase,
     blocks::full,
     player::{before, between},
-    session::{Session, Walker},
+    session::{Session, Walker, melee},
     shapes::{Block, model},
 };
 use bevy::{
@@ -13,6 +13,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use sim::{ALL_ITEMS, Item};
 use world::{NY, cell};
 
 /// Дальше этого тел не рисуем: фигурка меньше нескольких точек и тонет в тумане.
@@ -38,6 +39,8 @@ struct Figure {
     /// Все сетки фигуры: им меняют материал.
     skin: [Entity; 6],
     look: usize,
+    held: Entity,
+    weapon: Option<Item>,
     /// Размах шага, поднятые руки, падение: 0..1.
     stride: f32,
     reach: f32,
@@ -54,8 +57,8 @@ struct Wardrobe {
     sets: Vec<[Handle<Mesh>; 4]>,
     /// Под небом и под крышей, обычный и вспышка.
     looks: [Handle<StandardMaterial>; 4],
-    bottle: Handle<Mesh>,
-    glass: Handle<StandardMaterial>,
+    /// Оружие в руке, по номеру предмета.
+    arms: Vec<Option<Handle<Mesh>>>,
 }
 /// Нарядов у тел, остальные у людей.
 const ROT: usize = 5;
@@ -63,7 +66,6 @@ const ROT: usize = 5;
 #[derive(Resource, Default)]
 struct Crowd {
     all: HashMap<Who, Figure>,
-    bottles: Vec<Entity>,
 }
 
 /// Фонарик другого игрока.
@@ -136,15 +138,14 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
             perceptual_roughness: 0.92,
             reflectance: 0.2,
             occlusion_texture: roof.then(|| shade.clone()),
-            emissive: if flash { LinearRgba::rgb(900.0, 90.0, 50.0) } else { LinearRgba::BLACK },
+            emissive: if flash { LinearRgba::rgb(0.55, 0.05, 0.03) } else { LinearRgba::BLACK },
             ..default()
         })
     });
     commands.insert_resource(Wardrobe {
         sets,
         looks,
-        bottle: meshes.add(model(&[Block::new([0.0, -0.04, 0.0], [0.075, 0.17, 0.075], [0.03, 0.12, 0.05]), Block::new([0.0, 0.09, 0.0], [0.03, 0.1, 0.03], [0.03, 0.12, 0.05])])),
-        glass: mats.add(StandardMaterial { perceptual_roughness: 0.1, ..default() }),
+        arms: ALL_ITEMS.iter().map(|i| crate::arms::weapon(*i).map(|b| meshes.add(model(&b)))).collect(),
     });
 }
 
@@ -162,8 +163,10 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, who: Who) -> Figure {
         let lamp = commands.spawn((Lamp(k), SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 36.0, inner_angle: 0.16, outer_angle: 0.46, ..default() }, Transform::from_xyz(0.0, 0.05, -0.3))).id();
         commands.entity(head).add_child(lamp);
     }
+    let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
+    commands.entity(arms[1]).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_children(&[torso, legs[0], legs[1]]).id();
-    Figure { root, torso, head, arms, legs, skin: [torso, head, arms[0], arms[1], legs[0], legs[1]], look: 0, stride: 0.0, reach: 0.0, fall: 0.0, hp: f32::MAX, flash: 0.0, age: 0 }
+    Figure { root, torso, head, arms, legs, skin: [torso, head, arms[0], arms[1], legs[0], legs[1]], look: 0, held, weapon: None, stride: 0.0, reach: 0.0, fall: 0.0, hp: f32::MAX, flash: 0.0, age: 0 }
 }
 
 /// Кратчайший поворот от a к b.
@@ -259,7 +262,7 @@ fn figures(
         keep
     });
 
-    let mut show = |who: Who, p: Pose, hp: f32, commands: &mut Commands, joints: &mut Query<&mut Transform>| {
+    let mut show = |who: Who, p: Pose, hp: f32, held: Option<Item>, commands: &mut Commands, joints: &mut Query<&mut Transform>| {
         let f = c.all.entry(who).or_insert_with(|| spawn(commands, &w, who));
         // Вспышка, когда здоровье упало.
         f.flash = if hp < f.hp - 0.5 && f.hp < f32::MAX { 1.0 } else { (f.flash - dt * 5.0).max(0.0) };
@@ -269,6 +272,19 @@ fn figures(
             f.look = look;
             for e in f.skin {
                 commands.entity(e).insert(MeshMaterial3d(w.looks[look].clone()));
+            }
+        }
+        if f.weapon != held {
+            f.weapon = held;
+            match held.and_then(|i| Some((i, w.arms[i as usize].clone()?))) {
+                Some((i, m)) => {
+                    // Ствол вдоль вытянутой руки, клинок поперёк опущенной.
+                    let turn = if melee(i) { Quat::IDENTITY } else { Quat::from_rotation_x(-FRAC_PI_2) };
+                    commands.entity(f.held).insert((Mesh3d(m), MeshMaterial3d(w.looks[0].clone()), Transform::from_xyz(0.0, -0.64, -0.02).with_rotation(turn), Visibility::Inherited));
+                }
+                None => {
+                    commands.entity(f.held).insert(Visibility::Hidden);
+                }
             }
         }
         pose(f, &p, dt, joints);
@@ -290,11 +306,13 @@ fn figures(
             seed: b.id as usize,
             flat: b.dead,
         };
-        show(Who::Body(b.id), p, b.hp, &mut commands, &mut joints);
+        show(Who::Body(b.id), p, b.hp, None, &mut commands, &mut joints);
     }
     for (k, b) in now.people.iter().enumerate().filter(|(k, _)| *k != s.me()) {
         let o = before(was, k, b);
         let at = between(o.p, b.p, t);
+        // Стрелковое держат перед собой.
+        let far = b.weapon.is_some_and(|w| !melee(w));
         let p = Pose {
             at,
             yaw: turn(o.yaw, b.yaw, t),
@@ -302,7 +320,7 @@ fn figures(
             // Своей фазы шага у людей нет: считаем по пройденному месту.
             walk: (at.x + at.z) * 2.4,
             stride: if !b.moving { 0.0 } else if b.running { 1.0 } else { 0.6 },
-            reach: if b.weapon == Some(sim::Item::Pistol) && !b.prone { 1.0 } else { 0.0 },
+            reach: if far && !b.prone { 1.0 } else { 0.0 },
             blow: (b.swing * 2.0).clamp(0.0, 1.0),
             crouch: f32::from(u8::from(b.crouch)),
             lean: 0.0,
@@ -310,38 +328,17 @@ fn figures(
             seed: k * 2 + 1,
             flat: b.down || b.prone,
         };
-        show(Who::Person(k), p, 0.0, &mut commands, &mut joints);
+        show(Who::Person(k), p, 0.0, b.weapon, &mut commands, &mut joints);
     }
     for (l, mut spot) in &mut lamps {
         let on = now.people.get(l.0).is_some_and(|p| p.light && !p.down);
         spot.intensity = if on { 700_000.0 } else { 0.0 };
-    }
-
-    // Бутылки летят по одной-две: проще держать столько же сущностей.
-    for e in c.bottles.drain(now.bottles.len().min(c.bottles.len())..) {
-        commands.entity(e).despawn();
-    }
-    for (i, p) in now.bottles.iter().enumerate() {
-        let from = was.bottles.get(i).copied().unwrap_or(*p);
-        let spin = Quat::from_rotation_x(now.time * 14.0 + i as f32);
-        let at = Transform::from_translation(between(from, *p, t)).with_rotation(spin);
-        match c.bottles.get(i) {
-            Some(e) => {
-                if let Ok(mut b) = joints.get_mut(*e) {
-                    *b = at;
-                }
-            }
-            None => c.bottles.push(commands.spawn((Mesh3d(w.bottle.clone()), MeshMaterial3d(w.glass.clone()), at)).id()),
-        }
     }
 }
 
 fn clear(mut commands: Commands, mut crowd: ResMut<Crowd>) {
     for f in crowd.all.drain() {
         commands.entity(f.1.root).despawn();
-    }
-    for e in crowd.bottles.drain(..) {
-        commands.entity(e).despawn();
     }
 }
 
