@@ -31,7 +31,7 @@ Job::Fill: bool
 Job::Sip: bool
 Job::Place: Item
 Job::Revive: u64
-Meta: name str, at u64, setup Setup, lived f64, day u32, players u32
+Meta: name str, at u64, setup Setup, lived f64, day u32, players u32, seats [Seat]
 Mode = Duty | Look | Chase | Dead
 Mode::Look: at u32, t f32, lost bool
 NavPatch: cells [(i32, i32, i32)], near [(u32, (u32, u32, u32, u32))]
@@ -45,6 +45,7 @@ Origin: blocks u64, city u64, links u64
 Part = Head | Chest | Belly | ArmL | ArmR | LegL | LegR
 Player: p (f32, f32, f32), vy f32, yaw f32, pitch f32, ground bool, crouch bool, prone bool, running bool, moving bool, wet bool, light bool, hp f32, food f32, water f32, stamina f32, tired f32, heat f32, soaked f32, asleep ?Sleep, health Health, bag (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32), things [Thing], weapon ?Item, toss Item, draw f32, kick f32, slime f32, swing f32, hurt f32, fallen ?f32, down bool, fell ?f64, act ?Act, kills u32, log [(f32, str)], journal [(str, ?(i32, i32, i32))], step f32, warned u8
 Rng: u64
+Seat: name str, id u64
 Setup: seed u64, day f32, density f32, difficulty Difficulty, escape bool
 Shaft: p (f32, f32, f32), v (f32, f32, f32), item Item, damage f32, stealth f32, by u64
 Side = Left | Right
