@@ -153,11 +153,22 @@ fn packs_are_not_thrown_back_and_forth() {
 fn saved_mind_goes_on_the_same() {
     let mut a = play::Play::new(10, false);
     a.mind = Some(Mind::new(&a.g));
-    // Посреди погони: на этом сиде первая начинается раньше.
-    while a.chases.is_empty() || a.g.time < 60.0 {
-        a.step();
-        assert!(a.g.time < 900.0 && a.g.end.is_none(), "погони не было");
+    let play = |a: &mut play::Play, till: f32| {
+        while a.g.time < till {
+            a.step();
+            assert!(a.g.end.is_none(), "партия кончилась раньше сохранения");
+        }
+    };
+    play(&mut a, 50.0);
+    // Посреди погони: восемь ближайших тел бросаются на человека.
+    let p = a.g.players[0].p;
+    a.g.horde.bodies.sort_by(|x, y| dist(x.p, p).total_cmp(&dist(y.p, p)));
+    for b in &mut a.g.horde.bodies[..8] {
+        (b.mode, b.target) = (Mode::Chase, Some(0));
     }
+    a.g.players[0].hp = 1000.0;
+    play(&mut a, 53.0);
+    assert!(a.g.horde.bodies.iter().any(|b| b.mode != Mode::Duty));
     let block = a.mind.as_ref().map(Mind::store).expect("разум есть");
     println!("память улья {} КБ, {:.0}-я секунда", block.len() / 1024, a.g.time);
     let blocks = save::Blocks::from([("hive".to_string(), block)]);

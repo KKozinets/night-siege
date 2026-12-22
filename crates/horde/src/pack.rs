@@ -33,6 +33,8 @@ pub struct Group {
     pub place: Option<usize>,
     /// Приказ выполнен, разуму сообщено.
     pub arrived: bool,
+    /// Кто-то из стаи стоит и ждёт, пока до него досчитают дорогу.
+    pub(crate) wait: bool,
     /// Шаги до цели приказа из любой точки города: по ним стая идёт издалека.
     /// Город целиком в каждой стае, поэтому сохраняется отдельно и коротко: `Horde::flows`.
     #[serde(skip)]
@@ -42,7 +44,7 @@ pub struct Group {
 }
 impl Group {
     pub fn new(task: Task, what: String, spots: Vec<u32>, place: Option<usize>, arrived: bool) -> Self {
-        Group { task, what, spots, place, arrived, flow: vec![], wave: VecDeque::new() }
+        Group { task, what, spots, place, arrived, wait: false, flow: vec![], wave: VecDeque::new() }
     }
 }
 
@@ -112,22 +114,34 @@ impl Horde {
 
     /// Стая выполнила приказ: сообщить разуму один раз.
     pub fn progress(&mut self, events: &mut Vec<Event>, nav: &Nav) {
-        for g in 0..self.groups.len() {
-            if self.groups[g].arrived || self.count(g) == 0 {
+        if self.groups.iter().all(|g| g.arrived) {
+            return;
+        }
+        // Всё о стаях за один проход по телам: живых, занятых, стоящих, дошедших до места.
+        let mut sum = vec![[0usize; 4]; self.groups.len()];
+        for b in self.bodies.iter().filter(|b| b.alive()) {
+            let g = &self.groups[b.group];
+            if !g.arrived {
+                let near = g.spots.first().is_some_and(|&n| dist(b.p, mid(nav.cells[n as usize])) < 26.0);
+                let s = &mut sum[b.group];
+                for (k, is) in [true, b.mode != Mode::Duty, b.path.is_empty() && b.want.is_none(), near].into_iter().enumerate() {
+                    s[k] += is as usize;
+                }
+            }
+        }
+        for (g, [all, busy, still, near]) in sum.into_iter().enumerate() {
+            if self.groups[g].arrived || all == 0 {
                 continue;
             }
-            let busy = self.bodies.iter().any(|b| b.group == g && b.alive() && b.mode != Mode::Duty);
-            let mine: Vec<&Body> = self.bodies.iter().filter(|b| b.group == g && b.alive()).collect();
-            let still = mine.iter().filter(|b| b.path.is_empty() && b.want.is_none()).count() * 3 >= mine.len() * 2;
+            let still = still * 3 >= all * 2;
             let done = match &self.groups[g].task {
-                Task::Search { left, .. } => left.is_empty() && still && !busy,
-                _ => {
-                    let c = self.groups[g].spots.first().map(|&n| mid(nav.cells[n as usize]));
-                    c.is_some_and(|c| mine.iter().filter(|b| dist(b.p, c) < 26.0).count() * 3 >= mine.len() * 2) && still
-                }
+                Task::Search { left, .. } => left.is_empty() && still && busy == 0,
+                _ => near * 3 >= all * 2 && still,
             };
             if done {
                 self.groups[g].arrived = true;
+                // Дорога больше не нужна: отставшие посчитают её заново, если далеко.
+                (self.groups[g].flow, self.groups[g].wave) = Default::default();
                 let what = self.groups[g].what.clone();
                 let search = matches!(self.groups[g].task, Task::Search { .. });
                 events.push(Event::Done { g, what, search, place: self.groups[g].place });
@@ -138,10 +152,11 @@ impl Horde {
         }
     }
 
-    /// Маршруты стай считаются понемногу, чтобы игра не дёргалась. Вызывать в начале шага.
+    /// Маршруты стай считаются понемногу, чтобы игра не дёргалась, и только до тех тел, которым они нужны. Вызывать в начале шага.
     pub fn waves(&mut self, nav: &Nav) {
         let mut left = 90_000;
-        for g in &mut self.groups {
+        for g in self.groups.iter_mut().filter(|g| g.wait) {
+            g.wait = left == 0;
             while left > 0 {
                 let Some(c) = g.wave.pop_front() else { break };
                 left -= 1;

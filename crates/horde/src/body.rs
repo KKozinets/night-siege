@@ -167,6 +167,10 @@ impl Horde {
                 // Издалека стая идёт по общему полю шагов до цели приказа.
                 let g = b.group;
                 if self.groups[g].flow.is_empty() {
+                    if self.roads == 0 {
+                        return;
+                    }
+                    self.roads -= 1;
                     let s = self.groups[g].spots[0];
                     let mut f = vec![FAR; env.nav.cells.len()];
                     f[s as usize] = 0;
@@ -174,6 +178,7 @@ impl Horde {
                     self.groups[g].wave = VecDeque::from([s]);
                 }
                 if self.groups[g].flow.get(a as usize).is_none_or(|&v| v == FAR) && !self.groups[g].wave.is_empty() {
+                    self.groups[g].wait = true;
                     return;
                 }
                 let flow = &self.groups[g].flow;

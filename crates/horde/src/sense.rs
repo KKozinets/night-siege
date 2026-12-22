@@ -4,6 +4,7 @@ use crate::*;
 impl Horde {
     pub(crate) fn bodies_step(&mut self, env: &mut Env, humans: &[Human], dt: f32, hits: &mut Vec<(usize, f32)>) {
         self.budget = 70_000;
+        self.roads = 4;
         // Поле расстояний до каждого человека, за которым гонятся. Пока его видит хоть одно тело, погоня знает, где он;
         // потом она идёт к месту, где его видели последний раз.
         for (k, h) in humans.iter().enumerate() {
@@ -127,23 +128,7 @@ impl Horde {
             self.report_sight(env, k, h, sees_any[k], lost[k]);
         }
         self.evidence(env);
-        // Тела не стоят друг в друге.
-        for i in 0..self.bodies.len() {
-            for j in i + 1..self.bodies.len() {
-                let (a, b) = (&self.bodies[i], &self.bodies[j]);
-                let v = [a.p[0] - b.p[0], a.p[2] - b.p[2]];
-                let l = v[0] * v[0] + v[1] * v[1];
-                if l < 0.36 && (a.p[1] - b.p[1]).abs() < 1.0 && a.alive() && b.alive() {
-                    let l = l.sqrt().max(0.05);
-                    for (n, s) in [(i, 1.0), (j, -1.0)] {
-                        for a in 0..2 {
-                            let o = &mut self.bodies[n].off[a];
-                            *o = (*o + s * v[a] / l * dt * 0.8).clamp(-0.3, 0.3);
-                        }
-                    }
-                }
-            }
-        }
+        self.jostle(dt);
     }
 
     /// Улей узнаёт, что человека видно или что его потеряли.

@@ -4,6 +4,7 @@
 //! С игрой крейт связан узко: игра каждый кадр даёт список людей (`Human`) и окружение (`Env`),
 //! улей отвечает событиями для разума, вспышками для графики и ударами по людям.
 mod body;
+mod crowd;
 mod news;
 mod pack;
 mod path;
@@ -152,6 +153,11 @@ pub struct Horde {
     pub said: Vec<Order>,
     /// Узлы A* на этот шаг.
     budget: i32,
+    /// Сколько стай ещё могут начать считать дорогу на этом шаге: поле шагов занимает мегабайты, сотня сразу заметна как рывок.
+    roads: i32,
+    /// Рабочая память поиска пути: между шагами в ней ничего нужного нет.
+    #[serde(skip)]
+    maze: path::Maze,
 }
 
 impl Horde {
@@ -161,13 +167,16 @@ impl Horde {
         let r = &mut *env.rng;
         for g in 0..groups {
             let nest = env.city.nests.get(g * 3).filter(|n| g < 12 && dist(mid(**n), start) > 60.0).and_then(|n| env.nav.at(*n)).filter(|&n| env.links[n as usize] != FAR);
+            // Когда стай много, места на всех не хватает: чем дольше ищем, тем ближе друг к другу их ставим.
+            let mut gap = 45.0f32;
             let at = loop {
                 if let Some(n) = nest {
                     break n;
                 }
+                gap *= 0.9999;
                 let c = if g % 8 == 7 { [r.range(20, NX - 20), G + 1, r.range(20, NZ - 20)] } else { [r.range(A, E), G + 1, r.range(A, E)] };
                 if let Some(n) = env.nav.at(c).filter(|&n| env.links[n as usize] != FAR)
-                    && dist(mid(c), start) > 45.0 && self.groups.iter().all(|o| o.spots.first().is_none_or(|&q| dist(mid(env.nav.cells[q as usize]), mid(c)) > 40.0)) {
+                    && dist(mid(c), start) > 45.0 && self.groups.iter().all(|o| o.spots.first().is_none_or(|&q| dist(mid(env.nav.cells[q as usize]), mid(c)) > gap.min(40.0))) {
                         break n;
                     }
             };
