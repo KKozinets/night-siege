@@ -1,5 +1,6 @@
 //! Дела, которые идут сами после нажатия (еда, лечение, перелезание), вода, сумка, сон.
 //! Двери, ящики и оружие — в hands.rs.
+use crate::arms::recoil;
 use crate::player::fade;
 use crate::*;
 
@@ -29,15 +30,28 @@ impl Game {
             self.hands(k, dt, i);
             return;
         };
-        if run.stopped && i.attack {
-            self.hands(k, dt, i);
+        if run.stopped {
+            if i.attack {
+                self.hands(k, dt, i);
+            }
+            return;
         }
-        if run.rustle {
+        let a = run.act;
+        if a.job == Job::Board && a.done as i32 != run.was as i32 {
+            self.fx.push((Fx::Boards, mid(a.at)));
+            self.sound(mid(a.at), Sound::Hammer);
+        } else if (a.done / 2.0) as i32 != (run.was / 2.0) as i32 {
             self.sound(from, Sound::Rustle);
         }
-        match run.done {
-            Some(Job::Use(it)) => self.finish(k, it),
-            Some(Job::Vault) => self.sound(from, Sound::Vault),
+        if a.done < a.need {
+            return;
+        }
+        match a.job {
+            Job::Use(it) => self.finish(k, it),
+            Job::Reload => self.loaded(k),
+            Job::Place(it) => self.place(k, it),
+            Job::Board => self.boarded(k, a.at),
+            Job::Vault => self.sound(from, Sound::Vault),
             _ => {}
         }
     }
@@ -49,7 +63,29 @@ impl Game {
             return;
         }
         if self.rules.weapon(it).is_some() {
-            self.players[k].weapon = Some(it);
+            let me = &mut self.players[k];
+            if me.weapon != Some(it) {
+                me.weapon = Some(it);
+                me.draw = 0.0;
+                me.swing = me.swing.max(0.35);
+            }
+            return;
+        }
+        if it == Item::Silencer {
+            self.muffle(k);
+            return;
+        }
+        if self.rules.rounds[it as usize].is_some() {
+            self.choose_round(k, it);
+            return;
+        }
+        if self.rules.bombs.throws.contains_key(&it) {
+            self.players[k].toss = it;
+            return;
+        }
+        if let Some(t) = self.rules.bombs.traps.get(&it) {
+            let (at, need) = (cell(me.p), t.secs);
+            self.players[k].act = Some(Act { at, job: Job::Place(it), done: 0.0, need });
             return;
         }
         let s = self.rules.item(it);
@@ -167,18 +203,22 @@ impl Game {
         }
         let mut left = vec![];
         for it in got {
-            let pack = self.rules.item(it).pack;
-            if self.players[k].fits(it, &self.rules) < pack {
+            if self.players[k].fits(it, &self.rules) == 0 {
                 left.push(it);
                 continue;
             }
-            self.gain(k, it, pack);
+            // Патроны и стрелы лежат россыпью: от одной штуки до pack.
+            let n = self.rng.range(1, self.rules.item(it).pack as i32 + 1) as u32;
+            let extra = self.gain(k, it, n);
+            if extra > 0 {
+                self.drops.push(Drop { p: self.players[k].p, item: it, n: extra, thing: None });
+            }
             if self.rules.weapon(it).is_some_and(|w| w.equip) && self.players[k].weapon.is_none() {
                 self.players[k].weapon = Some(it);
             }
             let old = self.players[k].things.last().filter(|t| t.item == it).copied();
             let name = self.label(it, old.as_ref());
-            self.say(k, format!("Нашли: {name}"));
+            self.say(k, if n > 1 { format!("Нашли: {name}, {n}") } else { format!("Нашли: {name}") });
         }
         if !left.is_empty() {
             self.say(k, format!("Не влезло: {}", self.names(&left)));
@@ -246,19 +286,18 @@ pub(crate) fn ledge(me: &Player, w: &World, r: &Rules, i: &Input) -> Option<Cell
     let f = cell([me.p[0] - s * 0.75, y as f32, me.p[2] - c * 0.75]);
     let solid = |c: Cell| w.get(c).solid();
     let here = cell(me.p);
-    let open = |b: B| b.solid() && !matches!(b, B::Door | B::Locked | B::Boards | B::Glass);
+    let open = |b: B| b.solid() && !matches!(b, B::Door | B::Locked | B::Boards | B::Planks | B::Glass);
     let two = open(w.get([f[0], y + 1, f[2]])) && solid([f[0], y, f[2]]);
     let clear = !solid([f[0], y + 2, f[2]]) && !solid([f[0], y + 3, f[2]]) && !solid([here[0], y + 2, here[2]]) && !solid([here[0], y + 3, here[2]]);
     (two && clear).then_some([f[0], y + 2, f[2]])
 }
 
-/// Как прошёл шаг дела, которое идёт само.
-#[derive(Default)]
+/// Шаг дела, которое идёт само. Дело кончилось, когда `act.done` дошло до `act.need`.
 struct Run {
-    /// Прошло ещё две секунды: шуршит.
-    rustle: bool,
+    act: Act,
+    /// Сколько было сделано до этого шага.
+    was: f32,
     stopped: bool,
-    done: Option<Job>,
 }
 
 /// Перелезание и прочие дела, которые идут сами: начало, ход, прерывание. None — ничего само не идёт.
@@ -280,42 +319,37 @@ fn carry_on(me: &mut Player, w: &World, r: &Rules, dt: f32, i: &Input) -> Option
     };
     if stop {
         me.act = None;
-        return Some(Run { stopped: true, ..Default::default() });
+        return Some(Run { act: a, was: a.done, stopped: true });
     }
-    let done = a.done + dt;
-    let rustle = (done / 2.0) as i32 != (a.done / 2.0) as i32;
-    if done < a.need {
-        me.act = Some(Act { done, ..a });
-        return Some(Run { rustle, ..Default::default() });
-    }
-    me.act = None;
-    if a.job == Job::Vault {
+    let act = Act { done: a.done + dt, ..a };
+    me.act = Some(act).filter(|a| a.done < a.need);
+    if me.act.is_none() && a.job == Job::Vault {
         me.p = mid(a.at);
         me.vy = 0.0;
     }
-    Some(Run { rustle, done: Some(a.job), ..Default::default() })
+    Some(Run { act, was: a.done, stopped: false })
 }
 
-/// Шаг одного человека без остальной партии: движение, силы, замах, перелезание — всё, что не зависит от случая
-/// и от других. Клиент в сети предсказывает этим свои движения, пока не пришёл ответ сервера.
-/// Меняешь `Game::player`, `deeds` или удар — проверь, что здесь то же самое.
+/// Шаг одного человека без остальной партии: движение, силы, замах, отдача, натяжение лука, перелезание —
+/// всё, что не зависит от случая и от других. Клиент в сети предсказывает этим свои движения, пока не пришёл
+/// ответ сервера. Совпадение с настоящим шагом проверяет tests/foresee.rs.
 pub fn foresee(me: &mut Player, w: &World, r: &Rules, dt: f32, i: &Input, out: &mut Vec<Made>) {
     if me.down {
         return;
     }
     let asleep = me.asleep.is_some();
     let i = if asleep { Input::idle(me) } else { *i };
+    let from = out.len();
     walk(me, w, r, dt, &i, out);
+    if out[from..].iter().any(|m| matches!(m, Made::Fall(..))) {
+        me.hurt = 1.0;
+    }
     fade(me, r, dt);
     if asleep || carry_on(me, w, r, dt, &i).is_some_and(|run| !(run.stopped && i.attack)) {
         return;
     }
-    if i.attack && me.swing <= 0.0 {
-        let (cooldown, stamina) = (r.in_hand(me).cooldown, r.in_hand(me).stamina);
-        me.swing = cooldown;
-        me.stamina = (me.stamina - stamina).max(0.0);
-    }
-    if !i.hold {
+    recoil(me, r, dt, &i);
+    if !i.hold && me.act.is_some_and(|a| !a.job.auto()) {
         me.act = None;
     }
 }

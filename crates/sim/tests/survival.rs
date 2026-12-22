@@ -28,9 +28,8 @@ fn use_item(g: &mut Game, it: Item, secs: f32) {
     press(g, Input { item: Some(it), ..Default::default() }, secs);
 }
 fn give(g: &mut Game, it: Item, n: u32) {
-    let t = Thing { item: it, wear: 1.0, until: f32::MAX };
     for _ in 0..n {
-        let tracked = g.rules.item(it).tracked().then_some(t);
+        let tracked = g.rules.tracked(it).then(|| Thing::new(it));
         g.players[0].put(it, 1, tracked);
     }
 }
@@ -277,7 +276,7 @@ fn bread_goes_bad_and_cans_do_not() {
     let g = quiet();
     let r = &g.rules;
     assert!(r.item(Item::Bread).fresh * HOUR < DAY * 2.0 && r.item(Item::Can).fresh == 0.0);
-    let t = Thing { item: Item::Bread, wear: 1.0, until: DAY };
+    let t = Thing { until: DAY, ..Thing::new(Item::Bread) };
     assert!(!t.rotten(DAY * 0.9) && t.rotten(DAY * 1.1));
     assert!(g.label(Item::Bread, Some(&Thing { until: -1.0, ..t })).contains("испорчено"));
 }
@@ -377,7 +376,7 @@ fn bag_and_things_agree() {
         press(&mut g, i, 1.0);
         keep(&mut g, true, true, true);
         g.players[0].hp = 100.0;
-        for it in ALL_ITEMS.into_iter().filter(|i| r.item(*i).tracked()) {
+        for it in ALL_ITEMS.into_iter().filter(|i| r.tracked(*i)) {
             let n = g.players[0].things.iter().filter(|t| t.item == it).count() as u32;
             assert_eq!(n, g.players[0].has(it), "{it:?}");
         }

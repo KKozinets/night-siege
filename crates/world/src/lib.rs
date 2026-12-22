@@ -85,12 +85,14 @@ pub enum B {
     Locker,
     Trunk,
     Boards,
+    /// Доски на окне. На двери — `Boards`.
+    Planks,
 }
 
 impl B {
     /// Сквозь блок проходят тела. Дверь они открывают сами.
     pub fn pass(self) -> bool {
-        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Ladder | B::Candle)
+        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle)
     }
     /// Блок останавливает игрока.
     pub fn solid(self) -> bool {
@@ -429,6 +431,16 @@ pub enum Fx {
     Spotted,
     Engine,
     Drink,
+    /// Тетива.
+    Bow,
+    Reload,
+    /// Щелчок вместо выстрела.
+    Click,
+    Blast,
+    Fire,
+    Pop,
+    Trap,
+    Alarm,
 }
 
 /// Хеш-таблица с одинаковым порядком обхода в любом процессе и на любой машине.
