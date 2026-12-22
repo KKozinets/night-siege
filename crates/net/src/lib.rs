@@ -35,6 +35,8 @@ mod link;
 mod proto;
 mod puppet;
 mod server;
+#[cfg(test)]
+mod tests;
 mod wire;
 
 pub use client::{BodyView, Client, Mate, News, Phase, Ticket, Traffic, View};
