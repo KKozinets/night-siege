@@ -213,7 +213,6 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     if let Projection::Perspective(p) = &mut *lens {
         p.fov = q.fov();
     }
-    let grade = &mut *grade;
     grade.global.exposure = q.exposure() + 0.12;
     grade.global.post_saturation = 1.04;
     let g = &mut *grade;
