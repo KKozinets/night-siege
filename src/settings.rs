@@ -136,7 +136,7 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
                 name(p, 350.0, o.name());
                 steps(p, f, Value::Graphic(o), 230.0, Press::Graphic(o, -1), Press::Graphic(o, 1));
                 if !o.about().is_empty() {
-                    p.spawn(Node { margin: UiRect::left(px(24)), max_width: px(380), ..default() }).with_child(text(f, o.about(), 22.0, DIM));
+                    p.spawn(Node { margin: UiRect::left(px(24)), max_width: px(380), ..default() }).with_child(text(f, o.about().trim_end_matches('.'), 22.0, DIM));
                 }
             });
         }

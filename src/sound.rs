@@ -125,7 +125,7 @@ impl Kind {
             Kind::Crackle => (0.5, 7.0),
             Kind::Groan => (0.55, 6.0),
             Kind::Shuffle => (0.3, 3.0),
-            Kind::Wind => (0.16, 1.0),
+            Kind::Wind => (0.11, 1.0),
         }
     }
     fn secs(self) -> f32 {
