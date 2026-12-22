@@ -6,7 +6,7 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--row` (показать быстрые клавиши), `--parade` (все фигуры и движения рядами). `--menu home|new|help|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--parade` (все фигуры и движения рядами). `--menu home|new|help|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики.
 use crate::{
     Phase, Quit,
@@ -41,6 +41,8 @@ pub struct Shot {
     steps: u32,
     /// Все наряды и движения рядами.
     parade: bool,
+    /// Сколько кадров замерить после снимка.
+    frames: u32,
     /// Быстрые клавиши на виду.
     row: bool,
     /// Вещь под курсором в сумке.
@@ -127,6 +129,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 s.stage.body_at = Some(v.try_into().map_err(|_| "--state: нужны здоровье,еда,вода,силы".to_string())?);
             }
             "--parade" => s.parade = true,
+            "--frames" => s.frames = num(value()?)? as u32,
             "--loot" => s.stage.loot = true,
             "--row" => s.row = true,
             "--help" => s.screen = Screen::Help,
@@ -183,6 +186,7 @@ fn run(
     mut eye: Single<&mut Camera, With<Eye>>,
     (busy, mut parade): (Query<(), With<Screenshot>>, ResMut<Parade>),
     mut quit: MessageWriter<Quit>,
+    mut began: Local<Option<std::time::Instant>>,
 ) {
     let Some(shot) = q.list.first().cloned() else {
         info!("город: {}", chunks.report());
@@ -230,7 +234,12 @@ fn run(
     if n == 8 {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path));
         q.asked = true;
-    } else if n > 10 && busy.is_empty() {
+    } else if n == 11 {
+        *began = Some(std::time::Instant::now());
+    } else if n > 11 + shot.frames && busy.is_empty() {
+        if let (Some(t), true) = (*began, shot.frames > 0) {
+            info!("кадр в среднем {:.2} мс", t.elapsed().as_secs_f32() * 1000.0 / (n - 11) as f32);
+        }
         q.list.remove(0);
         q.wait = None;
         q.asked = false;
