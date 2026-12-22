@@ -1,7 +1,6 @@
 //! Партия целиком: настройки, цель, прожитое время, итог.
 //! Границы настроек и уровни сложности лежат в data/modes.ron.
 use crate::*;
-use serde::Serialize;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, Serialize, Deserialize)]
 pub enum Difficulty {
@@ -50,6 +49,36 @@ impl Setup {
     /// Сколько стай ставить в начале.
     pub fn groups(&self) -> usize {
         (horde::GROUPS as f32 * self.density).round().max(1.0) as usize
+    }
+}
+
+/// Сверка только что построенного города. Если она совпала, генератор тот же, и город можно не передавать и не хранить.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
+pub struct Origin {
+    pub blocks: u64,
+    /// Дома, квартиры, ящики и прочее, что в партии не меняется.
+    pub city: u64,
+    pub links: u64,
+}
+impl Origin {
+    pub(crate) fn new(c: &City, links: &[u16]) -> Self {
+        let mut d = Digest::default();
+        c.w.digest(&mut d);
+        Origin { blocks: d.value(), city: 0, links: 0 }.fixed(c, links)
+    }
+    /// Пересчитать всё, кроме блоков: они в партии меняются.
+    fn fixed(self, c: &City, links: &[u16]) -> Self {
+        let (mut city, mut steps) = (Digest::default(), Digest::default());
+        c.digest(&mut city);
+        links.iter().for_each(|&l| steps.put(l as u64));
+        Origin { city: city.value(), links: steps.value(), ..self }
+    }
+}
+impl Game {
+    /// То, что в партии меняться не должно, не изменилось. Сохранение проверяет это перед записью:
+    /// иначе изменение молча потеряется.
+    pub fn intact(&self) -> bool {
+        self.origin == self.origin.fixed(&self.c, &self.links[..self.nav.base()])
     }
 }
 

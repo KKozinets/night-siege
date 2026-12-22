@@ -4,6 +4,7 @@ use crate::{DIFFICULTIES, Difficulty, HOUR, Hurt, Item, Part, Setup};
 use citygen::{Kind, Theme};
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::path::Path;
 use world::B;
 
@@ -377,6 +378,8 @@ pub struct Rules {
     pub sounds: Vec<SoundSpec>,
     pub loot: Loot,
     pub modes: Modes,
+    /// Сверка текста файлов данных: повтор партии возможен только с теми же данными.
+    pub print: u64,
     /// Уровень сложности этой партии, до её начала — обычный.
     pub level: Level,
     /// Секунд на игровой час в этой партии.
@@ -408,6 +411,12 @@ impl Rules {
         fn get<T: for<'a> Deserialize<'a>>(read: &impl Fn(&str) -> Result<String, String>, name: &str) -> Result<T, String> {
             ron::from_str(&read(name)?).map_err(|e| format!("{name}: {e}"))
         }
+        let mut print = world::Digest::default();
+        for (name, _) in FILES {
+            // Git на Windows меняет концы строк, на данные это не влияет.
+            read(name)?.replace('\r', "").hash(&mut print);
+        }
+        let print = print.value();
         let items: Items = get(&read, "items.ron")?;
         let weapons: Weapons = get(&read, "weapons.ron")?;
         let needs: Needs = get(&read, "needs.ron")?;
@@ -444,6 +453,7 @@ impl Rules {
             health,
             sounds: list,
             loot,
+            print,
             level: modes.level(Difficulty::Normal).clone(),
             modes,
             hour: HOUR,
