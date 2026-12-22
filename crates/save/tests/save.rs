@@ -131,7 +131,9 @@ fn weapons_survive_loading() {
     for _ in 0..100 {
         g.step(DT, &[look]);
     }
-    assert_eq!(g.boards.len(), 1, "окно заколочено");
+    // Здесь же лежит прочность дверей, которые ломают тела: целая доска одна.
+    let whole = g.rules.needs.boards.hp;
+    assert_eq!(g.boards.values().filter(|hp| **hp == whole).count(), 1, "окно заколочено");
     g.players[0].put(Item::Pistol, 1, Some(Thing { load: 5, round: Some(Item::Ammo), muffler: Some(0.4), ..Thing::new(Item::Pistol) }));
     g.shafts.push(Shaft { p: [p[0], p[1] + 5.0, p[2]], v: [3.0, 4.0, 0.0], item: Item::Arrow, damage: 40.0, stealth: 0.7, by: 0 });
     g.fires.push(Fire { p, t: 9.0, by: 1 });

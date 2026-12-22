@@ -92,8 +92,13 @@ pub enum L {
     /// Конфорки сверху и дверца духовки.
     Hob,
     Oven,
+    // Дальше только то, что качается на ветру: шейдер узнаёт эти слои по номеру. Новые неподвижные слои — выше.
+    /// Пучок травы, ветка листьев, ветка хвои.
+    Tuft,
+    Sprig,
+    Twig,
 }
-pub const LAYERS: usize = L::Oven as usize + 1;
+pub const LAYERS: usize = L::Twig as usize + 1;
 
 /// Все слои по порядку номеров: номер уходит в вершины.
 pub const ALL: [L; LAYERS] = {
@@ -101,7 +106,7 @@ pub const ALL: [L; LAYERS] = {
     [
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
-        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, Hob, Oven,
+        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, Hob, Oven, Tuft, Sprig, Twig,
     ]
 };
 
@@ -115,7 +120,7 @@ impl L {
     pub fn span(self) -> f32 {
         use L::*;
         match self {
-            GrassSide | MarkX | MarkZ | Rail | Glass | Fence | Ladder | LogEnd | Board => 1.0,
+            GrassSide | MarkX | MarkZ | Rail | Glass | Fence | Ladder | LogEnd | Board | Tuft | Sprig | Twig => 1.0,
             Grass | Dirt | Sand | Asphalt | Water | Snow | Moss | Burnt | Slime => 4.0,
             _ => 2.0,
         }
@@ -308,9 +313,18 @@ pub struct Sheet {
     pub layer: L,
 }
 
-/// Форма блока: бруски и плоскости.
+/// Гладкий кусок поверхности: углы против часовой стрелки с лица, нормаль в каждом углу.
+#[derive(Clone, Copy)]
+pub struct Patch {
+    pub at: [V3; 4],
+    pub normal: [V3; 4],
+    pub layer: L,
+}
+
+/// Форма блока: бруски, плоскости и гладкие поверхности.
 #[derive(Default)]
 pub struct Shape {
+    pub patches: Vec<Patch>,
     pub pieces: Vec<Piece>,
     pub sheets: Vec<Sheet>,
 }
@@ -382,47 +396,6 @@ fn car_of(c: Cell, get: &impl Fn(Cell) -> B) -> Option<(Cell, bool)> {
         }
     }
     None
-}
-
-/// Легковая машина 2 на 4 блока от клетки багажника. Нос смотрит на +Z или +X.
-fn car(at: Cell, along: bool) -> Vec<Piece> {
-    let paint = [L::CarA, L::CarB, L::CarC, L::CarD][(hash(at) & 3) as usize];
-    let mut v = vec![
-        // Кузов, капот и багажник чуть ниже плеч.
-        brick([0.12, 0.28, 0.1], [1.88, 0.78, 3.9], paint),
-        brick([0.16, 0.78, 0.12], [1.84, 0.88, 3.86], paint),
-        // Салон с окнами, крыша.
-        brick([0.24, 0.88, 0.75], [1.76, 1.38, 2.75], L::CarGlass),
-        brick([0.22, 1.38, 0.85], [1.78, 1.46, 2.65], paint),
-        // Бамперы.
-        brick([0.1, 0.3, 0.02], [1.9, 0.46, 0.12], L::Plastic),
-        brick([0.1, 0.3, 3.88], [1.9, 0.46, 3.98], L::Plastic),
-    ];
-    for x in [0.2, 1.42] {
-        v.push(brick([x, 0.55, 3.86], [x + 0.38, 0.72, 3.93], L::HeadLight));
-        v.push(brick([x, 0.55, 0.07], [x + 0.38, 0.72, 0.14], L::TailLight));
-    }
-    // Стойки салона.
-    for (z, d) in [(0.74, 0.1), (1.68, 0.1), (2.67, 0.1)] {
-        for x in [0.22, 1.7] {
-            v.push(brick([x, 0.88, z], [x + 0.08, 1.4, z + d], paint));
-        }
-    }
-    for z in [0.45, 2.85] {
-        for x in [0.06, 1.72] {
-            v.push(brick([x, 0.0, z], [x + 0.22, 0.56, z + 0.6], L::Tire));
-        }
-    }
-    if !along {
-        // Поворот длинной формы: меняем местами X и Z.
-        for p in &mut v {
-            p.lo.swap(0, 2);
-            p.hi.swap(0, 2);
-            let f = p.faces;
-            p.faces = [f[4], f[5], f[2], f[3], f[0], f[1]];
-        }
-    }
-    v
 }
 
 /// Форма блока, который не занимает клетку целиком.
@@ -708,7 +681,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         B::Trunk | B::CarBody | B::CarGlass => match car_of(c, get) {
             Some((t, along)) => {
                 if t == c {
-                    s.pieces = car(t, along);
+                    s.patches = crate::cars::car(hash(t), along);
                 }
             }
             None => s.pieces.push(brick([0.0; 3], [1.0; 3], if b == B::CarGlass { L::CarGlass } else { L::CarA })),
@@ -755,7 +728,7 @@ mod tests {
     #[test]
     fn car_is_drawn_once() {
         let get = |c: Cell| if c == [0, 0, 0] { B::Trunk } else if (0..2).contains(&c[0]) && (0..4).contains(&c[2]) && c[1] == 0 { B::CarBody } else { B::Air };
-        let drawn = (0..2).flat_map(|x| (0..4).map(move |z| [x, 0, z])).filter(|&c| !shape(get(c), c, &get).pieces.is_empty()).count();
+        let drawn = (0..2).flat_map(|x| (0..4).map(move |z| [x, 0, z])).filter(|&c| !shape(get(c), c, &get).patches.is_empty()).count();
         assert_eq!(drawn, 1);
     }
 }

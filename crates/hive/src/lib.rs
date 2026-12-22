@@ -15,7 +15,7 @@ mod view;
 
 pub use brief::{SQ, briefing, spot, square};
 pub use builtin::Builtin;
-pub use know::{Contact, Field, Knowledge, Mark, RUN, STEP, Site, center, flat};
+pub use know::{Contact, Field, Heard, Knowledge, Mark, RUN, STEP, Site, center, flat};
 pub use link::{Answer, Files, Limit, Model, Spend, Usage};
 pub use models::{Claude, Local};
 pub use orders::{Act, Order, Reply, schema};
@@ -278,7 +278,7 @@ impl Mind {
 
 const BUILTIN: &str = "встроенный разум";
 /// Раскладка памяти в сохранении. Поднимается, когда меняются поля `Mind` и всего вложенного.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 fn due(now: f32, last: Option<f32>, gap: f32) -> bool {
     last.is_none_or(|t| now - t >= gap)

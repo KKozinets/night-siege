@@ -15,6 +15,8 @@ const RING: f32 = 100.0;
 const STORM: f32 = 95.0;
 const MEET: f32 = 90.0;
 const NEARBY: f32 = 85.0;
+/// Дом, из которого донёсся громкий звук: это мог быть и брошенный камень, но проверить надо.
+const HEARD: f32 = 80.0;
 const GATE: f32 = 70.0;
 const SEARCH: f32 = 40.0;
 const AMBUSH: f32 = 30.0;
@@ -24,7 +26,7 @@ const SWITCH: f32 = 30.0;
 /// Раньше этого стаю с дела не снимают, что бы ни случилось.
 const SETTLE: f32 = 12.0;
 /// Столько секунд контакт считается горячим: человека ищут там, где видели.
-const HOT: f32 = 150.0;
+const HOT: f32 = 90.0;
 /// Столько секунд после последней вести улей ищет активно, потом больше сторожит.
 const WARM: f32 = 300.0;
 /// Ближе этого друг к другу две стаи не сторожат.
@@ -141,7 +143,7 @@ impl Builtin {
             let done = match p.goal {
                 Goal::Site(_) => v.horde.groups[g].arrived,
                 // Кольцо и перехват нужны, пока человек рядом.
-                Goal::Ring(s) => v.time - p.since > SETTLE && !hot.iter().any(|h| k.sites[s].gap(mid(h.at)) < 25.0 && k.searched[s].is_none_or(|t| t < h.t)),
+                Goal::Ring(s) => v.time - p.since > SETTLE && k.heard.is_none_or(|h| h.site != s || v.time - h.t > HOT || k.searched[s].is_some_and(|t| t > h.t)) && !hot.iter().any(|h| k.sites[s].gap(mid(h.at)) < 25.0 && k.searched[s].is_none_or(|t| t < h.t)),
                 Goal::Meet(c) => v.time - p.since > SETTLE && !hot.iter().any(|h| h.now && flat(mid(h.at), mid(c)) < 60.0),
                 _ => false,
             };
@@ -176,18 +178,22 @@ impl Builtin {
                 Some(h) => {
                     let wide = k.sites[h].r.w().max(k.sites[h].r.d()) > 45;
                     needs.push(Need { goal: Goal::Ring(h), value: RING, want: 1 + wide as usize, far: 220.0, hold: 120.0 });
-                    needs.push(Need { goal: Goal::Site(h), value: STORM, want: 2, far: 220.0, hold: 240.0 });
+                    needs.push(Need { goal: Goal::Site(h), value: STORM, want: 1 + (v.share > 0.5) as usize, far: 220.0, hold: 240.0 });
                 }
                 None if age < 30.0 => {
                     // Наперерез: туда, где он будет, если не свернёт.
                     let go = |i: usize, m: i32| (at[i * 2] + s.dir[i] * 6.0).clamp(8.0, (m - 9) as f32) as i32;
-                    needs.push(Need { goal: Goal::Meet([go(0, NX), G + 1, go(1, NZ)]), value: MEET, want: 2, far: 160.0, hold: 45.0 });
+                    needs.push(Need { goal: Goal::Meet([go(0, NX), G + 1, go(1, NZ)]), value: MEET, want: 1 + (v.share > 0.5) as usize, far: 160.0, hold: 45.0 });
                 }
                 None => {}
             }
+            // Дом обыскан, а его там нет: он в соседних.
+            if let Some(h) = k.site_at(s.at).filter(|&h| !s.now && k.searched[h].is_some_and(|t| t > s.t)) {
+                needs.extend(k.next_door(h, s.t, 45.0).into_iter().take(1 + (v.share * 2.0) as usize).map(|i| Need { goal: Goal::Site(i), value: NEARBY, want: 1, far: 220.0, hold: 240.0 }));
+            }
             if !s.now {
                 // Куда он вероятнее всего спрятался.
-                for (i, _) in top(&f.inn, 4).into_iter().filter(|&(i, p)| p > 0.03 && k.sites[i].gap(at) < 200.0) {
+                for (i, _) in top(&f.inn, 1 + (v.share * 3.0) as usize).into_iter().filter(|&(i, p)| p > 0.03 && k.sites[i].gap(at) < 200.0) {
                     needs.push(Need { goal: Goal::Site(i), value: NEARBY, want: 1, far: 260.0, hold: 240.0 });
                 }
             }
@@ -196,6 +202,15 @@ impl Builtin {
             gates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             for (_, i) in gates.into_iter().take(2) {
                 needs.push(Need { goal: Goal::Bridge(i), value: GATE, want: 1, far: 320.0, hold: HOT });
+            }
+        }
+        if let Some(h) = k.heard.filter(|h| v.time - h.t < HOT) {
+            if k.searched[h.site].is_none_or(|t| t < h.t) {
+                why.push(format!("шумели: {}", spot(v.c, h.at)));
+                needs.push(Need { goal: Goal::Ring(h.site), value: HEARD, want: 1, far: 160.0, hold: 90.0 });
+                needs.push(Need { goal: Goal::Site(h.site), value: HEARD, want: 1, far: 160.0, hold: 180.0 });
+            } else if v.time - h.t < 90.0 {
+                needs.extend(k.next_door(h.site, h.t, 30.0).into_iter().take(2).map(|i| Need { goal: Goal::Site(i), value: SEARCH, want: 1, far: 160.0, hold: 180.0 }));
             }
         }
         needs
@@ -246,7 +261,7 @@ impl Builtin {
     fn sweep(&mut self, v: &View, k: &Knowledge, packs: &[Pack], out: &mut Vec<Order>) {
         let live: Vec<_> = k.fields.iter().enumerate().filter(|(n, _)| !v.taken[*n]).map(|(_, f)| f).collect();
         let fresh = live.iter().any(|f| f.news > 0.0 && v.time - f.news < WARM);
-        let most = packs.len() * if fresh { 3 } else { 2 } / 5;
+        let most = packs.len() * if fresh { 2 } else { 1 } / 4;
         let mut searching = self.plans.iter().flatten().filter(|p| matches!(p.goal, Goal::Site(_))).count();
         let mut inn: Vec<f32> = (0..k.sites.len()).map(|i| live.iter().map(|f| f.inn[i]).sum()).collect();
         let mut spots = posts(&live);
@@ -292,7 +307,12 @@ impl Builtin {
         let site = |i: usize| (i + 1).to_string();
         let point = |c: Cell| format!("{},{}", c[0], c[2]);
         let order = match goal {
-            Goal::Site(i) => Order::new(g, Act::Search, site(i)),
+            Goal::Site(i) => {
+                // Слышали, на каком этаже: первая стая идёт сразу туда, следующая обходит весь дом.
+                let first = !self.plans.iter().flatten().any(|p| p.goal == goal);
+                let floor = k.heard.filter(|h| first && h.site == i && v.time - h.t < 60.0).map(|h| ((h.at[1] - G - 1).div_euclid(FLOOR) + 1) as i64);
+                Order { floor, ..Order::new(g, Act::Search, site(i)) }
+            }
             Goal::Ring(i) => Order::new(g, Act::Surround, site(i)),
             Goal::Ambush(i) => Order::new(g, Act::Ambush, site(i)),
             Goal::Bridge(i) => Order::new(g, Act::Guard, format!("M{}", i + 1)),

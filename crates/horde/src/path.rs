@@ -20,9 +20,33 @@ pub fn around(nav: &Nav, at: u32, n: usize, skip: usize) -> Vec<u32> {
     out.into_iter().step_by(skip).collect()
 }
 
+/// Проём, который придётся ломать: это долго и слышно на всю улицу.
+pub(crate) fn shut(b: B) -> bool {
+    matches!(b, B::Locked | B::Boards | B::Planks | B::Glass)
+}
+/// Во сколько шагов обходится такой проём: обойти два квартала быстрее, чем выламывать дверь.
+const SHUT: u32 = 24;
+
+/// Как `around`, но под открытым небом и без дверей: здесь стая стоит и бродит.
+pub(crate) fn yard(w: &World, nav: &Nav, at: u32, n: usize, skip: usize) -> Vec<u32> {
+    let (mut q, mut seen, mut out) = (VecDeque::from([at]), HashSet::from([at]), vec![]);
+    while let Some(c) = q.pop_front() {
+        out.push(c);
+        if out.len() >= n * skip {
+            break;
+        }
+        for m in nav.near[c as usize] {
+            if m != NONE && seen.insert(m) && w.get(nav.cells[m as usize]) == B::Air {
+                q.push_back(m);
+            }
+        }
+    }
+    out.into_iter().step_by(skip).collect()
+}
+
 /// Прогулка без цели на n шагов: тело держит направление, у стены и иногда просто так сворачивает.
 /// Путь, как у A*: следующий шаг в конце. Двери не открывает.
-pub(crate) fn stroll(nav: &Nav, r: &mut Rng, from: u32, n: usize) -> Vec<u32> {
+pub(crate) fn stroll(w: &World, nav: &Nav, r: &mut Rng, from: u32, n: usize) -> Vec<u32> {
     // Порядок соседей: +X -X +Z -Z.
     let mut way = r.range(0, 4) as usize;
     let side = r.range(0, 2) as usize;
@@ -35,7 +59,7 @@ pub(crate) fn stroll(nav: &Nav, r: &mut Rng, from: u32, n: usize) -> Vec<u32> {
         let cross = [(way + 2 + side) % 4, (way + 2 + (side ^ 1)) % 4];
         // Наискось: шаг вбок между шагами вперёд.
         let first = if r.chance(0.3) { cross[0] } else { way };
-        let Some(next) = [first, way, cross[0], cross[1]].into_iter().map(|k| nav.near[at as usize][k]).find(|&m| m != NONE && !out.contains(&m) && m != from) else { break };
+        let Some(next) = [first, way, cross[0], cross[1]].into_iter().map(|k| nav.near[at as usize][k]).find(|&m| m != NONE && !out.contains(&m) && m != from && w.get(nav.cells[m as usize]) == B::Air) else { break };
         out.push(next);
         at = next;
     }
@@ -60,7 +84,7 @@ struct Step {
 impl Horde {
     /// A* по графу клеток; None, если не хватило бюджета на этот шаг.
     /// who — чей это путь: каждому телу свои места кажутся удобнее, поэтому двое к одной цели идут разными дорогами.
-    pub(crate) fn path(&mut self, nav: &Nav, a: u32, b: u32, who: u32) -> Option<Vec<u32>> {
+    pub(crate) fn path(&mut self, w: &World, nav: &Nav, a: u32, b: u32, who: u32) -> Option<Vec<u32>> {
         if a == b {
             return Some(vec![]);
         }
@@ -69,7 +93,7 @@ impl Horde {
         // Шаг стоит от 4 до 7: неровности размером в несколько клеток гнут путь, как гнёт его живой ходок.
         let cost = |c: Cell| {
             let h = ((c[0] >> 2) as u32).wrapping_mul(0x9E37_79B1) ^ ((c[2] >> 2) as u32).wrapping_mul(0x85EB_CA77) ^ who.wrapping_mul(0xC2B2_AE3D);
-            4 + ((h ^ (h >> 13)).wrapping_mul(0x2C1B_3C6D) >> 30)
+            4 + ((h ^ (h >> 13)).wrapping_mul(0x2C1B_3C6D) >> 30) + if shut(w.get(c)) { SHUT * 5 } else { 0 }
         };
         let Maze { seen, mark, q } = &mut self.maze;
         if seen.len() < nav.cells.len() || *mark == u32::MAX {

@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 2;
+pub const PROTO: u16 = 4;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -42,6 +42,10 @@ pub enum Packet {
     Welcome { nonce: u64, key: u64, token: u64 },
     Data(Data),
     Bye { key: u64, why: Why },
+    /// «Где моё место?» — игрок с этим постоянным номером ищет партию, в которой уже играл.
+    Seek { id: u64 },
+    /// Его место свободно в партии с этим номером лобби.
+    Yours { lobby: u64 },
 }
 const HELLO: u8 = 2;
 
@@ -62,6 +66,8 @@ pub struct Hello {
     /// Отличает повтор того же входа от нового.
     pub nonce: u64,
     pub name: String,
+    /// Постоянный номер игрока на его компьютере: по нему он узнаётся в продолженной партии.
+    pub id: u64,
     /// Жетон прошлого входа: вернуться на своё место.
     pub token: Option<u64>,
     pub gen_version: u32,
@@ -84,6 +90,7 @@ pub enum Why {
     Broken,
     Left,
     Crashed,
+    Start,
 }
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -100,6 +107,7 @@ impl std::fmt::Display for Why {
             Why::Broken => "Пришли повреждённые данные",
             Why::Left => "Вы вышли из партии",
             Why::Crashed => "Сервер партии остановился из-за ошибки",
+            Why::Start => "Партия не началась",
         })
     }
 }
@@ -139,6 +147,7 @@ pub struct Move {
     /// Предметы едут номером через serde: список растёт в sim, протокол о нём не знает.
     item: Option<Item>,
     drop: Option<(Item, u16)>,
+    scrap: Option<(Item, u16)>,
 }
 /// Биты `keys`. Те, что в ONCE, срабатывают один раз и не повторяются, если следующий ввод опоздал.
 const RUN: u16 = 1;
@@ -159,7 +168,7 @@ const ONCE: u16 = JUMP | PRESS | THROW | BOARD | SLEEP | RELOAD | TRIGGER;
 impl Move {
     pub fn new(i: &Input) -> Self {
         // Без «..»: новое поле ввода не должно молча потеряться.
-        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, crawl, sleep, drop, reload, trigger } = *i;
+        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, crawl, sleep, drop, scrap, reload, trigger } = *i;
         let keys = [(run, RUN), (crouch, CROUCH), (hold, HOLD), (light, LIGHT), (jump, JUMP), (press, PRESS), (attack, ATTACK), (throw, THROW), (board, BOARD), (crawl, CRAWL), (sleep, SLEEP), (reload, RELOAD), (trigger, TRIGGER)];
         let len = math::hypot(go[0], go[1]).max(1.0);
         Move {
@@ -170,6 +179,7 @@ impl Move {
             keys: keys.iter().filter(|k| k.0).map(|k| k.1).sum(),
             item,
             drop: drop.map(|(i, n)| (i, n.min(u16::MAX as u32) as u16)),
+            scrap: scrap.map(|(i, n)| (i, n.min(u16::MAX as u32) as u16)),
         }
     }
     pub fn input(&self) -> Input {
@@ -193,13 +203,14 @@ impl Move {
             crawl: on(CRAWL),
             sleep: on(SLEEP),
             drop: self.drop.map(|(i, n)| (i, n as u32)),
+            scrap: self.scrap.map(|(i, n)| (i, n as u32)),
             reload: on(RELOAD),
             trigger: on(TRIGGER),
         }
     }
     /// В этом тике есть одноразовое нажатие: пропускать его нельзя.
     pub fn once(&self) -> bool {
-        self.keys & ONCE != 0 || self.item.is_some() || self.drop.is_some()
+        self.keys & ONCE != 0 || self.item.is_some() || self.drop.is_some() || self.scrap.is_some()
     }
     /// Этот тик можно пропустить, если сразу за ним идёт next: ни одно нажатие не потеряется.
     pub fn idle(&self, next: &Move) -> bool {
@@ -207,11 +218,11 @@ impl Move {
     }
     /// То же самое без одноразовых нажатий: чем заменить опоздавший ввод.
     pub fn again(self) -> Self {
-        Move { keys: self.keys & !ONCE, item: None, drop: None, ..self }
+        Move { keys: self.keys & !ONCE, item: None, drop: None, scrap: None, ..self }
     }
     /// Стоять, где стоял: связи нет слишком долго.
     pub fn still(self) -> Self {
-        Move { go: [0; 2], keys: self.keys & (CROUCH | CRAWL | LIGHT), item: None, drop: None, ..self }
+        Move { go: [0; 2], keys: self.keys & (CROUCH | CRAWL | LIGHT), item: None, drop: None, scrap: None, ..self }
     }
 }
 
@@ -261,6 +272,7 @@ fn flags(p: &Player, here: bool) -> u16 {
 fn set_flags(p: &mut Player, f: u16) {
     let on = |i: usize| f >> i & 1 == 1;
     (p.ground, p.crouch, p.running, p.moving, p.wet, p.light, p.down, p.prone) = (on(0), on(1), on(2), on(3), on(4), on(5), on(6), on(7));
+    p.away = (!on(HERE)).then_some(0.0);
     p.asleep = on(8).then_some(Sleep { t: 0.0, faint: false, rest: 0.0 });
 }
 
@@ -408,8 +420,9 @@ impl BodyState {
 /// Сообщения сервера в надёжном потоке.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub enum Msg {
-    /// Список лобби целиком, при каждом изменении. open — партия ещё не началась.
-    Roster { host: u8, you: u8, open: bool, list: Vec<Member> },
+    /// Список лобби целиком, при каждом изменении. open — партия ещё не началась, saved — будет продолжена
+    /// с сохранения, и настройки уже не поменять.
+    Roster { host: u8, you: u8, open: bool, saved: bool, list: Vec<Member> },
     /// Настройки партии: при входе и когда создатель их поменял.
     Setup(Setup),
     /// Построить мир. Остальные настройки уже пришли.
@@ -473,6 +486,8 @@ impl<T: Clone + PartialEq> Patch<T> {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub name: String,
+    /// На связи. В продолженной партии место ждёт и того, кто ещё не зашёл.
+    pub here: bool,
     pub ready: bool,
     /// Мир построен и сверен.
     pub built: bool,
@@ -630,7 +645,7 @@ mod tests {
             assert!(i.yaw.is_finite() && i.pitch.abs() <= 1.571 && math::hypot(i.go[0], i.go[1]) <= 1.0001, "{bad}: {i:?}");
         }
         // Любые байты в ввода дают допустимый ввод.
-        let i = Move { go: [-128, 127], yaw: 65535, pitch: i16::MIN, keys: u16::MAX, item: None, drop: None }.input();
+        let i = Move { go: [-128, 127], yaw: 65535, pitch: i16::MIN, keys: u16::MAX, item: None, drop: None, scrap: None }.input();
         assert!(math::hypot(i.go[0], i.go[1]) <= 1.0001 && i.pitch >= -1.571);
         // Квантование устойчиво: повторное сжатие ничего не меняет.
         let m = Move::new(&Input { go: [0.6, -0.8], yaw: 2.5, pitch: -0.3, press: true, item: Some(Item::Can), ..Default::default() });
@@ -645,9 +660,9 @@ mod tests {
     /// Каждое поле ввода и каждый предмет доходят целыми; список предметов протокол не знает.
     #[test]
     fn whole_input_arrives() {
-        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, crawl: true, sleep: true, drop: None, reload: true, trigger: true };
+        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, crawl: true, sleep: true, drop: None, scrap: None, reload: true, trigger: true };
         for item in ALL_ITEMS {
-            let i = Input { item: Some(item), drop: Some((item, 700)), ..all };
+            let i = Input { item: Some(item), drop: Some((item, 700)), scrap: Some((item, 65535)), ..all };
             let b = postcard::to_stdvec(&Move::new(&i)).unwrap();
             assert_eq!(exact::<Move>(&b).unwrap().input(), i);
         }

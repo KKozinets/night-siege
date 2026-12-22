@@ -7,7 +7,9 @@ use crate::{
     keeper::latest,
     lobby::{Lobby, Seek, save_name},
     menu::Page,
+    quality::{Opt, Quality},
     session::Session,
+    settings::{Group, Settings},
 };
 use bevy::{
     input::mouse::{MouseScrollUnit, MouseWheel},
@@ -70,17 +72,24 @@ pub enum Screen {
     Game,
     Pause,
     Help,
+    Settings,
     Bag,
     Journal,
+    Map,
 }
 
 /// Что делает пункт.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum Press {
     Resume,
-    /// Экран управления из паузы.
+    /// Экран управления и настройки из паузы.
     Help,
-    /// Закончить партию и выйти в главное меню.
+    Settings,
+    /// Громкость: на ступень тише или громче.
+    Volume(Group, i32),
+    /// Графика: на вариант дальше или ближе.
+    Graphic(Opt, i32),
+    /// Выйти в главное меню. Партию создателя при этом сохраняет сервер.
     Leave,
     /// К настройкам новой партии после итога.
     Again,
@@ -107,8 +116,8 @@ pub enum Press {
     Escape(bool),
     Seed,
     Start,
-    /// Последнее сохранение.
-    Load,
+    /// Последнее сохранение: true — партии по сети, false — на одного.
+    Load(bool),
 }
 /// Пункт выбран и так: выделен без курсора.
 #[derive(Component)]
@@ -195,6 +204,16 @@ pub fn full() -> Node {
 pub fn item(f: &Fonts, label: impl Into<String>, size: f32, p: Press) -> impl Bundle {
     (p, Button, Hovered::default(), Node::default(), children![stencil(f, label, size, 400, BONE)])
 }
+/// Ступени: меньше, значение, больше. `width` — место под самое длинное значение.
+pub fn steps(p: &mut ChildSpawnerCommands, f: &Fonts, value: impl Component, width: f32, less: Press, more: Press) {
+    const SIZE: f32 = 32.0;
+    p.spawn(row(0.0)).with_children(|p| {
+        let square = || (Node { width: px(48), height: px(48), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BorderColor::all(DIM));
+        p.spawn(item(f, "−", SIZE, less)).insert(square());
+        p.spawn(Node { width: px(width), justify_content: JustifyContent::Center, ..default() }).with_child((value, stencil(f, "", SIZE, 400, BONE)));
+        p.spawn(item(f, "+", SIZE, more)).insert(square());
+    });
+}
 pub fn show(n: &mut Mut<Node>, on: bool) {
     let d = if on { Display::Flex } else { Display::None };
     if n.display != d {
@@ -214,11 +233,14 @@ fn tint(all: Query<(&Hovered, &Press, &Children, Has<Chosen>, Has<InteractionDis
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut screen: ResMut<Screen>, mut menu: ResMut<Menu>, mut c: ResMut<Controls>, mut l: ResMut<Lobby>, s: Option<ResMut<Session>>, mut next: ResMut<NextState<Phase>>, mut quit: MessageWriter<Quit>) {
+fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut screen: ResMut<Screen>, mut menu: ResMut<Menu>, mut c: ResMut<Controls>, mut l: ResMut<Lobby>, (mut set, mut quality): (ResMut<Settings>, ResMut<Quality>), s: Option<ResMut<Session>>, mut next: ResMut<NextState<Phase>>, mut quit: MessageWriter<Quit>) {
     let Ok(p) = all.get(e.entity) else { return };
     match *p {
         Press::Resume => *screen = Screen::Game,
         Press::Help => *screen = Screen::Help,
+        Press::Settings => *screen = Screen::Settings,
+        Press::Volume(g, by) => set.turn(g, by),
+        Press::Graphic(o, by) => quality.shift(o, by),
         Press::Leave | Press::Again => {
             menu.shuffle();
             menu.page = if *p == Press::Again { Page::New } else { Page::Home };
@@ -254,11 +276,13 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Escape(on) => menu.setup.escape = on,
         Press::Seed => menu.shuffle(),
         Press::Start => next.set(Phase::Loading),
-        Press::Load => {
-            if let Some((slot, m)) = latest() {
+        Press::Load(lan) => {
+            if let Some((slot, m)) = latest(lan) {
+                save_name(&l);
                 menu.setup = m.setup;
-                menu.error = l.load(slot, m.setup).err();
-                if menu.error.is_none() {
+                menu.error = l.load(slot, m).err();
+                // Сетевая партия сначала собирается в лобби.
+                if menu.error.is_none() && !lan {
                     next.set(Phase::Loading);
                 }
             }

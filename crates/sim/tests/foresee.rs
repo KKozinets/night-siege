@@ -11,8 +11,12 @@ fn foresee_matches_the_party() {
     let (mut vaults, mut swings, mut crawls, mut wet, mut drawn, mut kicks) = (0, 0, 0, 0, 0, 0);
     for n in 0..30_000 {
         if n % 600 == 0 {
-            // Новое место: улица, дом, крыша, вода; иногда с грузом и больной ногой.
-            let at = g.nav.cells[r.range(0, g.nav.cells.len() as i32) as usize];
+            // Новое место: улица, дом, крыша, каждый десятый раз река; иногда с грузом и больной ногой.
+            let mut at = g.nav.cells[r.range(0, g.nav.cells.len() as i32) as usize];
+            if n % 6000 == 3000 {
+                let z = r.range(100, 900);
+                at = [g.c.river_x(z), G + 1, z];
+            }
             let me = &mut g.players[0];
             *me = Player::new(mid(at), &g.rules);
             me.tired = r.f() * 90.0;

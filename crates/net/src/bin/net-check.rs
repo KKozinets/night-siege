@@ -10,9 +10,13 @@
 //! --seed сид, --day минут в сутках, --density плотность улья, если партию создаёте вы,
 //! --at адрес компьютера с лобби, если само не нашлось,
 //! --players сколько ждать, если создатель вы (на отдельном сервере это первый вошедший),
+//! --id постоянный номер игрока (для продолжения партии),
+//! --save файл, куда записать партию в конце, --load файл, с которого её продолжить, если создатель вы,
 //! --loss процент потерь, --lag задержка в одну сторону в мс.
 use net::*;
-use sim::Rules;
+use sim::{Game, Rules};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 struct Args {
@@ -24,14 +28,35 @@ struct Args {
     lobby: String,
     at: Option<String>,
     players: usize,
+    id: u64,
+    save: Option<PathBuf>,
+    load: Option<PathBuf>,
     faults: Faults,
+}
+
+/// Записать партию, когда сервер закрывается.
+fn keep(path: PathBuf) -> Keep {
+    Box::new(move |g: &Game, seats: &[Seat], stop| {
+        if stop {
+            let meta = save::Meta { seats: seats.to_vec(), ..save::Meta::new(g, "", save::now()) };
+            let r = save::pack(g, &meta, &save::Blocks::new()).map_err(|e| e.to_string()).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string()));
+            println!("сохранение: {}", r.map_or_else(|e| e, |()| path.display().to_string()));
+        }
+    })
+}
+fn load(path: &PathBuf) -> Result<(sim::Setup, Resume), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let meta = save::meta(&bytes).map_err(|e| e.to_string())?;
+    println!("сохранение: день {}, прожито {}, места {:?}", meta.day, sim::span(meta.lived), meta.seats.iter().map(|s| &s.name).collect::<Vec<_>>());
+    let open = move |r: Rules| save::unpack(&bytes, r).map(|l| l.0).map_err(|e| e.to_string());
+    Ok((meta.setup, Resume { seats: meta.seats, open: Arc::new(open) }))
 }
 
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let what = args.next().unwrap_or("find".into());
     let ticket = if what == "rejoin" { Some(args.next().ok_or("нужен пропуск")?.parse::<Ticket>()?) } else { None };
-    let mut a = Args { name: "Проверка".into(), secs: 60.0, seed: None, day: None, density: None, lobby: String::new(), at: None, players: 2, faults: Faults::default() };
+    let mut a = Args { name: "Проверка".into(), secs: 60.0, seed: None, day: None, density: None, lobby: String::new(), at: None, players: 2, id: random(), save: None, load: None, faults: Faults::default() };
     while let Some(k) = args.next() {
         let v = args.next().ok_or(format!("после {k} нужно значение"))?;
         let num = || v.parse::<f32>().map_err(|_| format!("{k}: {v} — не число"));
@@ -44,6 +69,9 @@ fn main() -> Result<(), String> {
             "--lobby" => a.lobby = v,
             "--at" => a.at = Some(v),
             "--players" => a.players = num()? as usize,
+            "--id" => a.id = v.parse().map_err(|_| format!("{v} — не номер"))?,
+            "--save" => a.save = Some(v.into()),
+            "--load" => a.load = Some(v.into()),
             "--loss" => a.faults.loss = num()? / 100.0,
             "--lag" => {
                 a.faults.lag = Duration::from_secs_f32(num()?.max(0.0) / 1000.0);
@@ -58,6 +86,11 @@ fn main() -> Result<(), String> {
     s.seed = a.seed.unwrap_or(s.seed);
     s.day = a.day.unwrap_or(s.day);
     s.density = a.density.unwrap_or(s.density);
+    hosting.keep = a.save.clone().map(keep);
+    if let Some(p) = &a.load {
+        let (setup, resume) = load(p)?;
+        (hosting.setup, hosting.resume) = (setup, Some(resume));
+    }
     let client = match what.as_str() {
         "find" => return find(&a, 5.0).map(|_| ()),
         "host" => Client::host(&a.name, hosting).map_err(io)?,
@@ -69,7 +102,7 @@ fn main() -> Result<(), String> {
         "rejoin" => ticket.map_or(Err("нужен пропуск".into()), |t| enter(&a, t.addr, Some(t.token)))?,
         _ => return Err("что делать: find, host, join, rejoin, solo".into()),
     };
-    play(client, &a)
+    play(client.known_as(a.id), &a)
 }
 
 fn enter(a: &Args, addr: std::net::SocketAddr, token: Option<u64>) -> Result<Client, String> {
@@ -81,12 +114,12 @@ fn enter(a: &Args, addr: std::net::SocketAddr, token: Option<u64>) -> Result<Cli
 
 /// Печатает список лобби, когда он меняется; возвращает первое, куда можно войти.
 fn find(a: &Args, secs: f32) -> Result<Option<Found>, String> {
-    let mut f = Finder::new().map_err(|e| e.to_string())?;
+    let mut f = Finder::new().map_err(|e| e.to_string())?.known_as(a.id);
     a.at.as_ref().map_or(Ok(()), |ip| f.ask(ip))?;
     let (t0, mut shown) = (Instant::now(), String::new());
     while t0.elapsed().as_secs_f32() < secs {
         let list = f.poll();
-        let text: String = list.iter().map(|l| format!("  «{}» {} — {} из {}{}{}\n", l.name, l.addr, l.players, l.max, if l.open { "" } else { ", партия идёт" }, if l.same_version { "" } else { ", другая версия игры" })).collect();
+        let text: String = list.iter().map(|l| format!("  «{}» {} — {} из {}{}{}\n", l.name, l.addr, l.players, l.max, if l.yours() { ", ваше место свободно" } else if l.open { "" } else { ", партия идёт" }, if l.same_version { "" } else { ", другая версия игры" })).collect();
         if text != shown {
             println!("[{:4.1} с] лобби в сети:\n{}", t0.elapsed().as_secs_f32(), if text.is_empty() { "  никого\n" } else { &text });
             shown = text;
@@ -134,7 +167,7 @@ fn play(mut c: Client, a: &Args) -> Result<(), String> {
                     c.ready(true);
                     ready = true;
                 }
-                if !started && c.members().len() >= a.players && c.can_start() {
+                if !started && c.members().iter().filter(|m| m.here).count() >= a.players && c.can_start() {
                     c.start();
                     started = true;
                 }
@@ -166,8 +199,8 @@ fn play(mut c: Client, a: &Args) -> Result<(), String> {
                 let (n, sec) = (c.traffic(), t.max(0.1));
                 let rate = |a: u64, b: u64| (a - b) as f32 * 8.0 / 1000.0 / sec;
                 println!(
-                    "[игра {t:4.0} с] место {:.1} {:.1} {:.1}, hp {:.0}, тел видно {}, ближайший друг {:.1}, блоков {blocks}, звуков {fx}, задержка {:.0} мс, приём {:.0} кбит/с, отдача {:.0} кбит/с, поправок {} из {} (худшая {:.2})",
-                    v.me.p[0], v.me.p[1], v.me.p[2], v.me.hp, v.bodies.len(),
+                    "[игра {t:4.0} с] место {:.1} {:.1} {:.1}, hp {:.0}, банок {}, тел видно {}, ближайший друг {:.1}, блоков {blocks}, звуков {fx}, задержка {:.0} мс, приём {:.0} кбит/с, отдача {:.0} кбит/с, поправок {} из {} (худшая {:.2})",
+                    v.me.p[0], v.me.p[1], v.me.p[2], v.me.hp, v.me.has(sim::Item::Can), v.bodies.len(),
                     v.others.iter().map(|o| world::dist(o.player.p, v.me.p)).fold(f32::INFINITY, f32::min),
                     n.rtt * 1e3, rate(n.got, before.got), rate(n.sent, before.sent), n.fixes, n.checks, n.worst
                 );

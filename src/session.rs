@@ -26,6 +26,8 @@ pub struct Person {
     pub running: bool,
     pub light: bool,
     pub down: bool,
+    /// В городе. Кто не на связи, того не видно.
+    pub here: bool,
     /// Упал: сколько секунд его ещё можно поднять.
     pub fallen: Option<f32>,
     pub weapon: Option<Item>,
@@ -212,6 +214,8 @@ pub struct Stage {
     pub sleep: bool,
     /// Закончить партию.
     pub end: bool,
+    /// Ещё трое: рядом, поодаль и далеко без сил.
+    pub mates: bool,
 }
 
 /// Откуда берётся партия.
@@ -337,17 +341,27 @@ impl Session {
     }
     /// Место из записки словами: дом, этаж, сколько идти и куда.
     pub fn place(&self, c: Cell) -> String {
-        let city = self.parts().2;
+        let way = self.way(c);
+        self.building(c).map_or_else(|| format!("{}, {way}", self.city().district(c[0], c[2])), |b| format!("{b}, {way}"))
+    }
+    pub fn city(&self) -> &City {
+        self.parts().2
+    }
+    /// Сколько идти до места и куда.
+    pub fn way(&self, c: Cell) -> String {
         let me = self.now.people[self.me()].p;
         let (dx, dz) = (c[0] as f32 - me[0], c[2] as f32 - me[2]);
         let side = ["восток", "юго-восток", "юг", "юго-запад", "запад", "северо-запад", "север", "северо-восток"];
         let k = (dz.atan2(dx) / std::f32::consts::FRAC_PI_4).round().rem_euclid(8.0) as usize % 8;
-        let way = format!("{:.0} м на {}", (dx * dx + dz * dz).sqrt(), side[k]);
-        let Some(i) = city.place_at(c) else { return format!("{}, {way}", city.district(c[0], c[2])) };
-        let p = &city.places[i];
+        format!("{:.0} м на {}", (dx * dx + dz * dz).sqrt(), side[k])
+    }
+    /// Дом и этаж. None — под открытым небом.
+    pub fn building(&self, c: Cell) -> Option<String> {
+        let city = self.city();
+        let p = &city.places[city.place_at(c)?];
         let floor = (c[1] - G - 1).div_euclid(FLOOR) + 1;
         let floor = if floor > p.floors { "крыша".into() } else if floor < 1 { "подвал".into() } else { format!("{floor} этаж") };
-        format!("{}, {floor}, {way}", p.name)
+        Some(format!("{}, {floor}", p.name))
     }
     /// Останавливается ли партия на паузе. По сети остальные продолжают играть.
     pub fn pausable(&self) -> bool {
@@ -445,6 +459,17 @@ impl Session {
                     }
                 }
             }
+        }
+        if s.mates {
+            while g.join().is_some() {}
+            for (k, (f, r)) in [(7.0, 1.5), (46.0, -30.0), (-190.0, 60.0)].into_iter().enumerate() {
+                let p = put(f, r);
+                // Ставим на землю или крышу: место выбрано наугад.
+                let [x, _, z] = world::cell(p);
+                let y = (1..world::NY - 2).rev().find(|y| g.c.w.get([x, *y - 1, z]).solid()).unwrap_or(G + 1);
+                (g.players[k + 1].p, g.players[k + 1].yaw) = ([p[0], y as f32, p[2]], 1.0 + 1.7 * k as f32);
+            }
+            g.players[3].fallen = Some(41.0);
         }
         if s.sleep {
             g.players[0].asleep = Some(sim::Sleep { t: 0.0, faint: true, rest: 1.0 });
@@ -633,7 +658,8 @@ fn person(p: &Player) -> Person {
         running: p.running,
         light: p.light,
         down: p.down,
-        fallen: p.fallen,
+        here: p.away.is_none(),
+        fallen: p.fallen.filter(|_| p.away.is_none()),
         weapon: p.weapon,
         swing: p.swing,
     }

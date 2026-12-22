@@ -7,9 +7,10 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor, TextureViewDimension},
 };
 
-/// Сторона слоя в точках.
-const N: usize = 256;
-const MIPS: usize = N.ilog2() as usize + 1;
+/// Уменьшенных копий слоя вместе с ним самим.
+fn mips(side: usize) -> usize {
+    side.ilog2() as usize + 1
+}
 
 /// Точка материала. h — высота рельефа в долях блока, r — шероховатость, a — непрозрачность, glow — свечение.
 #[derive(Clone, Copy)]
@@ -138,16 +139,16 @@ fn plaster(u: f32, v: f32, c: Rgb, s: u32) -> Px {
     let grain = fbm(u, v, 48, 3, s);
     let blot = fbm(u, v, 3, 4, s + 7);
     // Кое-где штукатурка отвалилась и виден серый слой.
-    let off = step(0.68, 0.71, fbm(u, v, 4, 5, s + 21));
+    let off = step(0.73, 0.75, fbm(u, v, 5, 5, s + 21));
     let crack = step(0.0, 0.012, (fbm(u, v, 3, 5, s + 33) - 0.5).abs());
-    let col = mix(mul(c, 0.82 + 0.3 * blot), rgb(0x8d8880), off);
+    let col = mix(mul(c, 0.93 + 0.12 * blot), rgb(0x8d8880), off * 0.8);
     px(mul(col, (0.92 + 0.14 * grain) * (0.72 + 0.28 * crack)), grain * 0.004 - off * 0.02 - (1.0 - crack) * 0.006, 0.92)
 }
 fn concrete(u: f32, v: f32, c: Rgb, s: u32) -> Px {
     let blot = fbm(u, v, 4, 5, s);
     let grain = fbm(u, v, 64, 2, s + 5);
     let hole = step(0.1, 0.16, pebbles(u, v, 14, s + 11).0);
-    px(mul(c, (0.72 + 0.45 * blot) * (0.94 + 0.12 * grain) * (0.75 + 0.25 * hole)), grain * 0.002 + hole * 0.004, 0.9)
+    px(mul(c, (0.88 + 0.18 * blot) * (0.94 + 0.12 * grain) * (0.75 + 0.25 * hole)), grain * 0.002 + hole * 0.004, 0.9)
 }
 fn painted(u: f32, v: f32, c: Rgb, s: u32) -> Px {
     let rust = step(0.66, 0.78, fbm(u, v, 5, 4, s));
@@ -265,7 +266,7 @@ fn stripe(u: f32, v: f32, t: f32) -> Px {
 /// Точка слоя. u вправо, v вниз, обе 0..1.
 fn paint(l: L, u: f32, v: f32) -> Px {
     match l {
-        L::Grass => grass(u, v, rgb(0x3f5a26), rgb(0x6c8a3c), 1),
+        L::Grass => grass(u, v, rgb(0x3c4f27), rgb(0x647a3e), 1),
         L::Moss => grass(u, v, rgb(0x37502c), rgb(0x5d7a45), 2),
         L::GrassSide => {
             let edge = 0.16 + 0.14 * noise(u, 0.0, 24, 1, 3) + 0.06 * noise(u, 0.0, 64, 1, 4);
@@ -297,7 +298,7 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             let blot = fbm(u, v, 4, 4, 11);
             let crack = step(0.0, 0.007, (fbm(u, v, 3, 5, 12) - 0.5).abs());
             let patch = step(0.62, 0.64, fbm(u, v, 2, 3, 13));
-            let c = mul(mix(rgb(0x3a3a3c), rgb(0x5e5d5b), id * 0.5 + blot * 0.5), (0.8 + 0.25 * stone) * (1.0 - 0.22 * patch));
+            let c = mul(mix(rgb(0x3a3a3c), rgb(0x5e5d5b), id * 0.5 + blot * 0.5), (0.8 + 0.25 * stone) * (1.0 - 0.09 * patch));
             px(mul(c, 0.5 + 0.5 * crack), stone * 0.004 - (1.0 - crack) * 0.02, 0.88)
         }
         L::MarkX => stripe(u, v, v),
@@ -313,27 +314,27 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         L::Concrete => concrete(u, v, rgb(0x96938c), 17),
         L::Panel | L::PanelB => {
             // Панель 2 на 2 метра: крошка и промазанные чёрным швы.
-            let c = if l == L::Panel { rgb(0xa9a59a) } else { rgb(0x7f93a0) };
+            let c = if l == L::Panel { rgb(0xa9a59a) } else { rgb(0x848f97) };
             let (d, e, id) = pebbles(u, v, 56, 18);
             let stone = step(0.0, 0.25, e - d);
             let seam = inner(u, v, 0.012, 0.012);
             let tar = inner(u, v, 0.03, 0.03);
-            let drip = step(0.55, 0.8, noise(u, v, 26, 2, 19)) * (1.0 - v) * 0.3;
+            let drip = step(0.55, 0.8, noise(u, v, 26, 2, 19)) * (1.0 - v) * 0.12;
             let blot = fbm(u, v, 3, 4, 20);
-            let k = (0.78 + 0.3 * blot) * (0.85 + 0.2 * id * stone) * (1.0 - drip);
+            let k = (0.92 + 0.1 * blot) * (0.85 + 0.2 * id * stone) * (1.0 - drip);
             px(mul(mix(rgb(0x3a3835), mul(c, k), 0.35 + 0.65 * tar), 0.3 + 0.7 * seam), seam * 0.02 + stone * 0.003, 0.93)
         }
         L::Brick | L::BrickY | L::BrickW => {
-            let (a, b, m) = if l == L::Brick { (rgb(0x7c3524), rgb(0xa8553a), rgb(0x8b857b)) } else if l == L::BrickW { (rgb(0xa8a49a), rgb(0xc9c5ba), rgb(0x807c74)) } else { (rgb(0xb59458), rgb(0xd2b67c), rgb(0x8f897c)) };
+            let (a, b, m) = if l == L::Brick { (rgb(0x673629), rgb(0x8c5441), rgb(0x86807a)) } else if l == L::BrickW { (rgb(0xa8a49a), rgb(0xc2beb3), rgb(0x807c74)) } else { (rgb(0x9c8860), rgb(0xb7a47d), rgb(0x8a8578)) };
             let (x, y, id) = courses(u, v, 8, 24, 0.5, 21);
             let k = inner(x, y, 0.045, 0.12);
             let f = fbm(u, v, 40, 3, 22);
             let soot = fbm(u, v, 3, 4, 23);
             let c = mix(mul(m, 0.8 + 0.3 * f), mul(mix(a, b, id), 0.72 + 0.4 * f), k);
-            px(mul(c, 0.72 + 0.42 * soot), k * 0.016 + f * 0.005, 0.9)
+            px(mul(c, 0.92 + 0.12 * soot), k * 0.016 + f * 0.005, 0.9)
         }
-        L::Stucco => plaster(u, v, rgb(0xd0b27a), 24),
-        L::StuccoG => plaster(u, v, rgb(0x93a58c), 25),
+        L::Stucco => plaster(u, v, rgb(0xbcab86), 24),
+        L::StuccoG => plaster(u, v, rgb(0x8d9884), 25),
         L::StuccoR => plaster(u, v, rgb(0xb27c66), 102),
         L::StuccoB => plaster(u, v, rgb(0x93a3a8), 103),
         L::PanelT => {
@@ -396,7 +397,7 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             p
         }
         L::Board => board(u, v),
-        L::Wood => planks(u, v, 8, rgb(0x9a7446), rgb(0xc09a66), 26),
+        L::Wood => planks(u, v, 8, rgb(0x86704f), rgb(0xa68c67), 26),
         L::WoodD => planks(u, v, 8, rgb(0x4d3421), rgb(0x79573a), 27),
         L::Roof => {
             let f = fbm(u, v, 32, 3, 28);
@@ -479,7 +480,7 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             let k = 1.0 - rect(u, v, [0.065, 0.065, 0.935, 0.935], 0.006);
             let dust = fbm(u, v, 5, 4, 52);
             let peel = step(0.6, 0.66, fbm(u, v, 12, 3, 53));
-            let c = mix(mix(rgb(0x7f949b), rgb(0xa39f8e), dust), mix(rgb(0xd2cdbd), rgb(0x7a5c3c), peel), k);
+            let c = mix(mix(rgb(0x7f949b), rgb(0xa39f8e), dust), mix(rgb(0xb9b4a4), rgb(0x8d7a60), peel * 0.22), k);
             let mut p = px(c, k * 0.03, 0.08 + 0.7 * k);
             p.a = 0.16 + 0.22 * dust * dust + k;
             p
@@ -544,6 +545,83 @@ fn paint(l: L, u: f32, v: f32) -> Px {
                 if y < h && d < w {
                     p.c = mul(mix(rgb(0x5f6b2c), rgb(0xc3a75a), (y / h + hash(k, 3, 69) - 0.4).clamp(0.0, 1.0)), 0.7 + 0.4 * hash(k, 4, 69));
                     p.a = 1.0;
+                }
+            }
+            p
+        }
+        L::Tuft => {
+            // Стебли дугой от корня: у каждого свой рост, наклон и цвет, часть сухая.
+            let mut p = px(rgb(0x55702f), 0.0, 0.9);
+            p.a = 0.0;
+            let y = 1.0 - v;
+            for k in 0..22 {
+                let r = |j: i32| hash(k, j, 170);
+                let (root, tall, lean) = (0.5 + (r(0) - 0.5) * 0.62, 0.42 + 0.56 * r(1), (r(2) - 0.5) * 0.9);
+                if y > tall {
+                    continue;
+                }
+                let t = y / tall;
+                let d = (u - root - lean * t * t * tall * 0.75).abs();
+                if d < 0.017 * (1.0 - t).powf(0.7) + 0.003 {
+                    let dry = step(0.62, 0.8, r(3));
+                    p.c = mul(mix(mix(rgb(0x2f4419), rgb(0x7d9a45), t * 0.8 + r(4) * 0.2), rgb(0xa8965a), dry), 0.8 + 0.4 * r(5));
+                    p.a = 1.0;
+                }
+            }
+            p
+        }
+        L::Sprig => {
+            // Ветка: прутья веером из середины, на них листья.
+            let mut p = px(rgb(0x4c6b28), 0.0, 0.85);
+            p.a = 0.0;
+            let (x, y) = (u - 0.5, v - 0.5);
+            for k in 0..9 {
+                let r = |j: i32| hash(k, j, 171);
+                let a = (k as f32 + r(0) * 0.8) / 9.0 * std::f32::consts::TAU;
+                let (dx, dy) = (a.cos(), a.sin());
+                let (along, off) = (x * dx + y * dy, x * -dy + y * dx);
+                if along > 0.0 && along < 0.40 && off.abs() < 0.006 {
+                    p = px(rgb(0x4a3826), 0.0, 0.95);
+                }
+                for j in 0..9 {
+                    let q = |i: i32| hash(k * 16 + j, i, 172);
+                    let side = if j % 2 == 0 { 1.0 } else { -1.0 };
+                    // Середина листа и его ось.
+                    let at = 0.07 + j as f32 * 0.041;
+                    let b = a + side * (0.7 + 0.5 * q(0));
+                    let (cx, cy) = (dx * at + b.cos() * 0.045, dy * at + b.sin() * 0.045);
+                    let (ex, ey) = (x - cx, y - cy);
+                    let (l, w) = (ex * b.cos() + ey * b.sin(), ex * -b.sin() + ey * b.cos());
+                    let wide = 0.026 * (1.0 - (l / 0.052).powi(2)).max(0.0);
+                    if w.abs() < wide {
+                        let vein = step(0.0, 0.004, w.abs());
+                        p = px(mul(mix(mix(rgb(0x344c20), rgb(0x718741), q(1)), rgb(0xa08c3c), step(0.86, 0.95, q(2))), (0.62 + 0.38 * vein) * (0.75 + 0.5 * at)), 0.02 * (1.0 - w.abs() / 0.03), 0.7);
+                    }
+                }
+            }
+            p
+        }
+        L::Twig => {
+            // Лапа ели: стержень и иглы в обе стороны, книзу веер шире.
+            let mut p = px(rgb(0x27412b), 0.0, 0.9);
+            p.a = 0.0;
+            for k in 0..5 {
+                let r = |j: i32| hash(k, j, 173);
+                let a = (k as f32 - 2.0) * 0.5 + (r(0) - 0.5) * 0.2;
+                let (dx, dy) = (a.sin(), a.cos());
+                let (x, y) = (u - 0.5, v - 0.04);
+                let (along, off) = (x * dx + y * dy, x * dy - y * dx);
+                let long = 0.93 - 0.10 * (k as f32 - 2.0).abs();
+                if !(0.0..long).contains(&along) {
+                    continue;
+                }
+                let t = along / long;
+                let needle = ((along * 46.0 - off.abs() * 26.0 + r(1)).fract() - 0.5).abs();
+                let reach = 0.085 * (1.0 - t).powf(0.5) + 0.015;
+                if off.abs() < 0.006 {
+                    p = px(rgb(0x3b2c1f), 0.01, 0.95);
+                } else if off.abs() < reach && needle < 0.26 {
+                    p = px(mul(mix(rgb(0x1a3020), rgb(0x4d7048), t * 0.7 + 0.3 * r(2)), 0.7 + 0.5 * (off.abs() / reach)), 0.01, 0.85);
                 }
             }
             p
@@ -669,25 +747,25 @@ fn paint(l: L, u: f32, v: f32) -> Px {
 }
 
 /// Слой целиком со всеми уменьшенными копиями: цвет и свойства.
-fn layer(l: L) -> (Vec<u8>, Vec<u8>) {
-    let p: Vec<Px> = (0..N * N).map(|i| paint(l, ((i % N) as f32 + 0.5) / N as f32, ((i / N) as f32 + 0.5) / N as f32)).collect();
-    let h = |x: usize, y: usize| p[(y % N) * N + x % N].h;
+fn layer(l: L, side: usize) -> (Vec<u8>, Vec<u8>) {
+    let p: Vec<Px> = (0..side * side).map(|i| paint(l, ((i % side) as f32 + 0.5) / side as f32, ((i / side) as f32 + 0.5) / side as f32)).collect();
+    let h = |x: usize, y: usize| p[(y % side) * side + x % side].h;
     // Наклон поверхности: разница высот на расстоянии в две точки.
-    let run = 2.0 * l.span() / N as f32;
+    let run = 2.0 * l.span() / side as f32;
     let mut col: Vec<[f32; 4]> = p.iter().map(|p| [p.c[0], p.c[1], p.c[2], p.a]).collect();
-    let mut data: Vec<[f32; 4]> = (0..N * N)
+    let mut data: Vec<[f32; 4]> = (0..side * side)
         .map(|i| {
-            let (x, y) = (i % N, i / N);
+            let (x, y) = (i % side, i / side);
             // Края рисунка на всю грань не продолжаются с другой стороны.
-            let wrap = |a: usize, d: usize| if l.whole() { if d == 1 { (a + 1).min(N - 1) } else { a.saturating_sub(1) } } else { (a + d) % N };
-            let sx = (h(wrap(x, N - 1), y) - h(wrap(x, 1), y)) / run;
-            let sy = (h(x, wrap(y, N - 1)) - h(x, wrap(y, 1))) / run;
+            let wrap = |a: usize, d: usize| if l.whole() { if d == 1 { (a + 1).min(side - 1) } else { a.saturating_sub(1) } } else { (a + d) % side };
+            let sx = (h(wrap(x, side - 1), y) - h(wrap(x, 1), y)) / run;
+            let sy = (h(x, wrap(y, side - 1)) - h(x, wrap(y, 1))) / run;
             [(sx * 0.35).clamp(-1.0, 1.0) * 0.5 + 0.5, (sy * 0.35).clamp(-1.0, 1.0) * 0.5 + 0.5, p[i].r, p[i].glow]
         })
         .collect();
     let (mut a, mut b) = (vec![], vec![]);
-    let mut n = N;
-    for m in 0..MIPS {
+    let mut n = side;
+    for m in 0..mips(side) {
         let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         // Дырявые слои издали не должны редеть.
         let keep = 1.0 + m as f32 * 0.12;
@@ -719,10 +797,10 @@ fn layer(l: L) -> (Vec<u8>, Vec<u8>) {
     (a, b)
 }
 
-fn image(data: Vec<u8>, format: TextureFormat) -> Image {
-    let size = Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: ALL.len() as u32 };
+fn image(side: usize, data: Vec<u8>, format: TextureFormat) -> Image {
+    let size = Extent3d { width: side as u32, height: side as u32, depth_or_array_layers: ALL.len() as u32 };
     let mut i = Image::new_uninit(size, TextureDimension::D2, format, RenderAssetUsages::RENDER_WORLD);
-    i.texture_descriptor = TextureDescriptor { mip_level_count: MIPS as u32, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST, ..i.texture_descriptor };
+    i.texture_descriptor = TextureDescriptor { mip_level_count: mips(side) as u32, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST, ..i.texture_descriptor };
     i.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
     i.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
@@ -738,11 +816,11 @@ fn image(data: Vec<u8>, format: TextureFormat) -> Image {
 }
 
 /// Два массива текстур: цвет с непрозрачностью и свойства (наклон по U и V, шероховатость, свечение).
-pub fn paint_all() -> (Image, Image) {
+pub fn paint_all(side: usize) -> (Image, Image) {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(ALL.len());
     let step = ALL.len().div_ceil(threads);
     let parts: Vec<Vec<(Vec<u8>, Vec<u8>)>> = std::thread::scope(|s| {
-        let jobs: Vec<_> = ALL.chunks(step).map(|c| s.spawn(move || c.iter().map(|l| layer(*l)).collect())).collect();
+        let jobs: Vec<_> = ALL.chunks(step).map(|c| s.spawn(move || c.iter().map(|l| layer(*l, side)).collect())).collect();
         jobs.into_iter().map(|j| j.join().expect("рисование текстур")).collect()
     });
     let (mut a, mut b) = (vec![], vec![]);
@@ -750,7 +828,7 @@ pub fn paint_all() -> (Image, Image) {
         a.extend(c);
         b.extend(d);
     }
-    (image(a, TextureFormat::Rgba8UnormSrgb), image(b, TextureFormat::Rgba8Unorm))
+    (image(side, a, TextureFormat::Rgba8UnormSrgb), image(side, b, TextureFormat::Rgba8Unorm))
 }
 
 #[cfg(test)]
@@ -760,8 +838,9 @@ mod tests {
     /// Размер данных совпадает с тем, что ждёт видеокарта: все слои со всеми уменьшенными копиями.
     #[test]
     fn arrays_are_complete() {
-        let (a, b) = paint_all();
-        let one: usize = (0..MIPS).map(|m| (N >> m).pow(2) * 4).sum();
+        let side = 256;
+        let (a, b) = paint_all(side);
+        let one: usize = (0..mips(side)).map(|m| (side >> m).pow(2) * 4).sum();
         assert_eq!(a.data.map(|d| d.len()), Some(one * ALL.len()));
         assert_eq!(b.data.map(|d| d.len()), Some(one * ALL.len()));
     }

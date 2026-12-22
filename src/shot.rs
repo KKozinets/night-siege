@@ -4,17 +4,19 @@
 //! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
 //! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
-//! `--pause`, `--help`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
+//! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--row` (показать быстрые клавиши). `--menu home|new|help|net|lobby` (страница главного меню, такие снимки идут первыми).
-//! `--size 1920x1080` — размер окна.
+//! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики.
 use crate::{
     Phase, Quit,
+    bodies::Parade,
     chunks::Chunks,
     hud::Hud,
     input::Controls,
     menu::{Menu, Page},
-    player::Eye,
+    player::{Eye, Moves},
+    quality::Quality,
     screens::Point,
     session::{Session, Stage},
     ui::Screen,
@@ -37,6 +39,12 @@ pub struct Shot {
     screen: Screen,
     bare: bool,
     steps: u32,
+    /// Все наряды и движения рядами.
+    parade: bool,
+    /// Доля удара от первого лица, на которой снять кадр.
+    swing: Option<f32>,
+    /// Сколько кадров замерить после снимка.
+    frames: u32,
     /// Быстрые клавиши на виду.
     row: bool,
     /// Вещь под курсором в сумке.
@@ -63,13 +71,14 @@ pub struct Args {
     pub seed: Option<u64>,
     /// Окно, точек.
     pub size: (u32, u32),
+    pub quality: Quality,
     pub shots: Vec<Shot>,
 }
 
 /// Разбор командной строки. Ошибка — текст для человека.
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
-    let (mut seed, mut size, mut shots) = (None, (1280, 720), Vec::<Shot>::new());
+    let (mut seed, mut size, mut quality, mut shots) = (None, (1280, 720), Quality::default(), Vec::<Shot>::new());
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
@@ -83,6 +92,11 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--size" => {
                 let v = value()?;
                 size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or(format!("--size: нужно 1920x1080, а не {v}"))?;
+                continue;
+            }
+            "--quality" => {
+                let v = value()?;
+                quality = v.parse().ok().filter(|k| *k < 4).map(Quality::preset).ok_or(format!("--quality: число от 0 до 3, а не {v}"))?;
                 continue;
             }
             "--shot" => {
@@ -107,6 +121,8 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--pause" => s.screen = Screen::Pause,
             "--journal" => s.screen = Screen::Journal,
             "--bag" => s.screen = Screen::Bag,
+            "--map" => s.screen = Screen::Map,
+            "--mates" => s.stage.mates = true,
             "--drops" => s.stage.drops = true,
             "--traps" => s.stage.traps = true,
             "--planks" => s.stage.planks = true,
@@ -116,17 +132,22 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = value()?.split(',').map(|v| num(v.trim().into())).collect::<Result<Vec<_>, _>>()?;
                 s.stage.body_at = Some(v.try_into().map_err(|_| "--state: нужны здоровье,еда,вода,силы".to_string())?);
             }
+            "--parade" => s.parade = true,
+            "--frames" => s.frames = num(value()?)? as u32,
+            "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,
             "--row" => s.row = true,
             "--help" => s.screen = Screen::Help,
+            "--settings" => s.screen = Screen::Settings,
             "--menu" => {
                 s.page = Some(match value()?.as_str() {
                     "home" => Page::Home,
                     "new" => Page::New,
                     "help" => Page::Help,
+                    "settings" => Page::Settings,
                     "net" => Page::Net,
                     "lobby" => Page::Lobby,
-                    v => return Err(format!("--menu: home, new, help, net или lobby, а не {v}")),
+                    v => return Err(format!("--menu: home, new, help, settings, net или lobby, а не {v}")),
                 });
             }
             "--sleep" => s.stage.sleep = true,
@@ -136,7 +157,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             _ => return Err(format!("неизвестный ключ {k}")),
         }
     }
-    Ok(Args { seed, size, shots })
+    Ok(Args { seed, size, quality, shots })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.
@@ -170,8 +191,9 @@ fn run(
     (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, Without<ChildOf>>),
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
-    busy: Query<(), With<Screenshot>>,
+    (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
     mut quit: MessageWriter<Quit>,
+    mut began: Local<Option<std::time::Instant>>,
 ) {
     let Some(shot) = q.list.first().cloned() else {
         info!("город: {}", chunks.report());
@@ -189,6 +211,7 @@ fn run(
             hud.row();
         }
         point.item = shot.point;
+        (parade.0, moves.still) = (shot.parade, shot.swing);
         let me = s.now().people[s.me()];
         info!("снимок {} с места {:?}, yaw {:.2}, pitch {:.2}", shot.path.display(), me.p, me.yaw, me.pitch);
         (c.yaw, c.pitch, c.light) = (me.yaw, me.pitch, shot.light);
@@ -218,7 +241,12 @@ fn run(
     if n == 8 {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path));
         q.asked = true;
-    } else if n > 10 && busy.is_empty() {
+    } else if n == 11 {
+        *began = Some(std::time::Instant::now());
+    } else if n > 11 + shot.frames && busy.is_empty() {
+        if let (Some(t), true) = (*began, shot.frames > 0) {
+            info!("кадр в среднем {:.2} мс", t.elapsed().as_secs_f32() * 1000.0 / (n - 11) as f32);
+        }
         q.list.remove(0);
         q.wait = None;
         q.asked = false;

@@ -57,7 +57,7 @@ impl Game {
     /// В проёме стоит человек или живое тело.
     fn blocked(&self, at: Cell) -> bool {
         let q = mid(at);
-        self.players.iter().filter(|p| !p.down).map(|p| p.p).chain(self.horde.bodies.iter().filter(|b| b.alive()).map(|b| b.p)).any(|p| dist(p, q) < 0.75)
+        self.players.iter().filter(|p| !p.down && p.away.is_none()).map(|p| p.p).chain(self.horde.bodies.iter().filter(|b| b.alive()).map(|b| b.p)).any(|p| dist(p, q) < 0.75)
     }
     /// Доска прибита.
     pub(crate) fn boarded(&mut self, k: usize, at: Cell) {
