@@ -506,7 +506,7 @@ impl Client {
     }
 
     /// Раз в кадр: принять, предсказать, отправить, подготовить `view`. dt — длина кадра в секундах.
-    /// Одноразовые нажатия (jump, press, throw, board, item, sleep, drop, reload, trigger) ставь только
+    /// Одноразовые нажатия (jump, press, throw, board, item, sleep, drop, scrap, reload, trigger) ставь только
     /// в кадре нажатия, остальное, в том числе attack, — пока держат кнопку.
     pub fn poll(&mut self, dt: f32, input: &Input) {
         if let Phase::Lost(_) = self.phase {
@@ -779,6 +779,7 @@ impl Client {
             item: input.item.or(h.item),
             sleep: h.sleep | input.sleep,
             drop: input.drop.or(h.drop),
+            scrap: input.scrap.or(h.scrap),
             reload: h.reload | input.reload,
             trigger: h.trigger | input.trigger,
             ..*input

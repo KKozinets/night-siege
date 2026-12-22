@@ -695,6 +695,13 @@ impl std::fmt::Display for Streets {
     }
 }
 
+impl City {
+    /// Улицы с названиями: для карты.
+    pub fn roads(&self) -> &[Road] {
+        &self.plan.roads
+    }
+}
+
 pub fn streets(c: &City) -> Streets {
     let plan = &c.plan;
     let mut s = Streets { blocks: plan.blocks.len(), ..Default::default() };

@@ -1,0 +1,280 @@
+//! Лепка живых форм: тела складываются из эллипсоидов и конусов, сплавленных друг с другом, и покрываются гладкой сеткой.
+//! Счёт идёт один раз при запуске, в фоне.
+use crate::shapes::{Ink, Solid};
+use bevy::prelude::*;
+
+#[derive(Clone, Copy)]
+enum Lump {
+    /// Эллипсоид: середина и полуоси.
+    Ball(Vec3, Vec3),
+    /// Округлый конус между двумя точками со своими радиусами.
+    Rod(Vec3, Vec3, f32, f32),
+    /// Скруглённый брусок.
+    Slab(Vec3, Vec3, f32),
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Deed {
+    Add,
+    Cut,
+    /// Только красит то, что уже есть.
+    Dye,
+}
+#[derive(Clone, Copy)]
+struct Clay {
+    lump: Lump,
+    turn: Quat,
+    deed: Deed,
+    /// Насколько мягко сплавляется с остальным.
+    soft: f32,
+    ink: Ink,
+    /// Рваный край: сила шума в метрах.
+    rag: f32,
+}
+
+/// Комок из многих тел. Порядок важен: вырез и краска действуют на то, что было раньше.
+#[derive(Default, Clone)]
+pub struct Lumps {
+    all: Vec<Clay>,
+    /// Складки ткани: глубина в метрах.
+    pub fold: f32,
+    pub seed: f32,
+}
+
+fn hash(p: Vec3) -> f32 {
+    let i = p.as_ivec3();
+    let mut h = (i.x as u32).wrapping_mul(0x9E37_79B1) ^ (i.y as u32).wrapping_mul(0x85EB_CA77) ^ (i.z as u32).wrapping_mul(0xC2B2_AE3D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    ((h ^ (h >> 12)) >> 8) as f32 / (1u32 << 24) as f32
+}
+/// Плавный шум −1..1.
+pub fn noise(p: Vec3) -> f32 {
+    let i = p.floor();
+    let f = p - i;
+    let t = f * f * (Vec3::splat(3.0) - 2.0 * f);
+    let h = |x: f32, y: f32, z: f32| hash(i + Vec3::new(x, y, z));
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let side = |z: f32| mix(mix(h(0.0, 0.0, z), h(1.0, 0.0, z), t.x), mix(h(0.0, 1.0, z), h(1.0, 1.0, z), t.x), t.y);
+    mix(side(0.0), side(1.0), t.z) * 2.0 - 1.0
+}
+
+impl Clay {
+    fn far(&self, p: Vec3) -> f32 {
+        match self.lump {
+            Lump::Ball(c, r) => {
+                let q = self.turn.inverse() * (p - c);
+                let (a, b) = ((q / r).length(), (q / (r * r)).length());
+                if b < 1e-6 { -r.min_element() } else { a * (a - 1.0) / b }
+            }
+            Lump::Rod(a, b, ra, rb) => {
+                let (d, q) = (b - a, p - a);
+                let t = (q.dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                (q - d * t).length() - (ra + (rb - ra) * t)
+            }
+            Lump::Slab(c, h, r) => {
+                let q = (self.turn.inverse() * (p - c)).abs() - h + Vec3::splat(r);
+                q.max(Vec3::ZERO).length() + q.max_element().min(0.0) - r
+            }
+        }
+    }
+    fn bounds(&self) -> (Vec3, Vec3) {
+        match self.lump {
+            Lump::Ball(c, r) => (c - Vec3::splat(r.max_element()), c + Vec3::splat(r.max_element())),
+            Lump::Rod(a, b, ra, rb) => (a.min(b) - Vec3::splat(ra.max(rb)), a.max(b) + Vec3::splat(ra.max(rb))),
+            Lump::Slab(c, h, _) => (c - Vec3::splat(h.length()), c + Vec3::splat(h.length())),
+        }
+    }
+}
+
+impl Lumps {
+    pub fn new(seed: f32) -> Self {
+        Lumps { seed, ..default() }
+    }
+    fn push(&mut self, lump: Lump, deed: Deed, soft: f32, ink: Ink) -> &mut Self {
+        self.all.push(Clay { lump, turn: Quat::IDENTITY, deed, soft, ink, rag: 0.0 });
+        self
+    }
+    pub fn ball(&mut self, at: [f32; 3], r: [f32; 3], soft: f32, ink: Ink) -> &mut Self {
+        self.push(Lump::Ball(at.into(), r.into()), Deed::Add, soft, ink)
+    }
+    pub fn rod(&mut self, a: [f32; 3], b: [f32; 3], ra: f32, rb: f32, soft: f32, ink: Ink) -> &mut Self {
+        self.push(Lump::Rod(a.into(), b.into(), ra, rb), Deed::Add, soft, ink)
+    }
+    pub fn slab(&mut self, at: [f32; 3], half: [f32; 3], round: f32, soft: f32, ink: Ink) -> &mut Self {
+        self.push(Lump::Slab(at.into(), half.into(), round), Deed::Add, soft, ink)
+    }
+    /// Вырезать эллипсоид, стенки выреза красит ink.
+    pub fn cut(&mut self, at: [f32; 3], r: [f32; 3], soft: f32, ink: Ink) -> &mut Self {
+        self.push(Lump::Ball(at.into(), r.into()), Deed::Cut, soft, ink)
+    }
+    /// Срезать бруском: низ штанины, край рукава.
+    pub fn chop(&mut self, at: [f32; 3], half: [f32; 3], ink: Ink) -> &mut Self {
+        self.push(Lump::Slab(at.into(), half.into(), 0.0), Deed::Cut, 0.004, ink)
+    }
+    pub fn dye(&mut self, at: [f32; 3], r: [f32; 3], ink: Ink) -> &mut Self {
+        self.push(Lump::Ball(at.into(), r.into()), Deed::Dye, 0.0, ink)
+    }
+    pub fn dye_slab(&mut self, at: [f32; 3], half: [f32; 3], ink: Ink) -> &mut Self {
+        self.push(Lump::Slab(at.into(), half.into(), 0.0), Deed::Dye, 0.0, ink)
+    }
+    /// Повернуть последнее тело вокруг его середины.
+    pub fn tip(&mut self, x: f32, y: f32, z: f32) -> &mut Self {
+        if let Some(c) = self.all.last_mut() {
+            c.turn = Quat::from_euler(EulerRot::YXZ, y, x, z);
+        }
+        self
+    }
+    /// Сделать край последнего тела рваным.
+    pub fn rag(&mut self, r: f32) -> &mut Self {
+        if let Some(c) = self.all.last_mut() {
+            c.rag = r;
+        }
+        self
+    }
+
+    /// Расстояние до поверхности.
+    fn field(&self, p: Vec3) -> f32 {
+        let mut d = f32::MAX;
+        for c in self.all.iter().filter(|c| c.deed != Deed::Dye) {
+            let mut e = c.far(p);
+            if c.rag > 0.0 && e.abs() < 0.1 {
+                e += noise(p * 34.0 + self.seed) * c.rag;
+            }
+            let k = c.soft.max(1e-4);
+            if c.deed == Deed::Add {
+                if d == f32::MAX {
+                    d = e;
+                    continue;
+                }
+                let h = (0.5 + 0.5 * (d - e) / k).clamp(0.0, 1.0);
+                d = d + (e - d) * h - k * h * (1.0 - h);
+            } else {
+                let h = (0.5 - 0.5 * (d + e) / k).clamp(0.0, 1.0);
+                d = d + (-e - d) * h + k * h * (1.0 - h);
+            }
+        }
+        d
+    }
+    /// Краска в точке поверхности: последнее из тел, которое здесь снаружи.
+    fn ink(&self, p: Vec3) -> Ink {
+        let mut best = (f32::MAX, Ink::from([0.5; 3]));
+        for c in &self.all {
+            let e = c.far(p);
+            match c.deed {
+                Deed::Add if e <= best.0 + 0.0015 => best = (e, c.ink),
+                Deed::Cut if e < 0.0035 => best = (-0.01, c.ink),
+                Deed::Dye if e + noise(p * 55.0 + self.seed) * c.rag < 0.0 => best = (best.0, c.ink),
+                _ => {}
+            }
+        }
+        best.1
+    }
+
+    /// Гладкая сетка с шагом step метров.
+    pub fn mesh(&self, step: f32) -> Solid {
+        let (lo, hi) = self.all.iter().filter(|c| c.deed == Deed::Add).map(Clay::bounds).fold((Vec3::MAX, Vec3::MIN), |(a, b), (lo, hi)| (a.min(lo), b.max(hi)));
+        let (lo, hi) = (lo - Vec3::splat(step * 2.0), hi + Vec3::splat(step * 2.0));
+        let n = ((hi - lo) / step).ceil().as_ivec3() + IVec3::ONE;
+        let at = |i: IVec3| ((i.z * n.y + i.y) * n.x + i.x) as usize;
+        let place = |i: Vec3| lo + i * step;
+        let mut f = vec![0.0f32; (n.x * n.y * n.z) as usize];
+        for z in 0..n.z {
+            for y in 0..n.y {
+                for x in 0..n.x {
+                    let i = IVec3::new(x, y, z);
+                    f[at(i)] = self.field(place(i.as_vec3()));
+                }
+            }
+        }
+        // По вершине на клетку, через которую проходит поверхность.
+        let mut s = Solid::default();
+        let mut cell = vec![u32::MAX; f.len()];
+        for z in 0..n.z - 1 {
+            for y in 0..n.y - 1 {
+                for x in 0..n.x - 1 {
+                    let i = IVec3::new(x, y, z);
+                    let v: [f32; 8] = std::array::from_fn(|k| f[at(i + IVec3::new(k as i32 & 1, k as i32 >> 1 & 1, k as i32 >> 2 & 1))]);
+                    if v.iter().all(|v| *v > 0.0) || v.iter().all(|v| *v <= 0.0) {
+                        continue;
+                    }
+                    let (mut sum, mut hits) = (Vec3::ZERO, 0.0);
+                    for a in 0..8usize {
+                        for bit in [1, 2, 4] {
+                            let b = a | bit;
+                            if a & bit == 0 && (v[a] > 0.0) != (v[b] > 0.0) {
+                                let corner = |k: usize| Vec3::new((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2 & 1) as f32);
+                                sum += corner(a).lerp(corner(b), v[a] / (v[a] - v[b]));
+                                hits += 1.0;
+                            }
+                        }
+                    }
+                    let mut p = place(i.as_vec3() + sum / hits);
+                    let slope = |p: Vec3, e: f32| Vec3::new(self.field(p + Vec3::X * e) - self.field(p - Vec3::X * e), self.field(p + Vec3::Y * e) - self.field(p - Vec3::Y * e), self.field(p + Vec3::Z * e) - self.field(p - Vec3::Z * e)).normalize_or(Vec3::Y);
+                    // Точка садится на саму поверхность.
+                    let mut m = slope(p, step * 0.25);
+                    p -= m * self.field(p).clamp(-step, step);
+                    m = slope(p, step * 0.3);
+                    let ink = self.ink(p);
+                    // Складки: наклон нормали и чуть-чуть сама поверхность.
+                    if self.fold > 0.0 && ink.stuff == crate::shapes::Stuff::Cloth {
+                        let wave = |p: Vec3| {
+                            let q = p * Vec3::new(17.0, 7.0, 17.0) + self.seed;
+                            1.0 - (noise(q + noise(q * 0.5) * 1.6) * 2.2).abs()
+                        };
+                        let e = 0.004;
+                        let g = Vec3::new(wave(p + Vec3::X * e) - wave(p - Vec3::X * e), wave(p + Vec3::Y * e) - wave(p - Vec3::Y * e), wave(p + Vec3::Z * e) - wave(p - Vec3::Z * e)) / (2.0 * e);
+                        let side = g - m * g.dot(m);
+                        p += m * wave(p) * self.fold;
+                        m = (m - side * self.fold * 1.3).normalize_or(m);
+                    }
+                    // Во впадинах темнее: сколько места перед точкой.
+                    let open: f32 = [0.012, 0.03, 0.06].iter().map(|h| (self.field(p + m * *h) / h).clamp(0.0, 1.0)).sum::<f32>() / 3.0;
+                    cell[at(i)] = s.at.len() as u32;
+                    s.at.push(p);
+                    s.normal.push(m);
+                    s.ink.push(ink.dim(0.38 + 0.62 * open));
+                }
+            }
+        }
+        // Ребро, которое пересекает поверхность, даёт четырёхугольник из четырёх клеток вокруг.
+        for z in 1..n.z - 1 {
+            for y in 1..n.y - 1 {
+                for x in 1..n.x - 1 {
+                    let i = IVec3::new(x, y, z);
+                    for (d, u, w) in [(IVec3::X, IVec3::Y, IVec3::Z), (IVec3::Y, IVec3::Z, IVec3::X), (IVec3::Z, IVec3::X, IVec3::Y)] {
+                        let (a, b) = (f[at(i)] > 0.0, f[at(i + d)] > 0.0);
+                        if a == b {
+                            continue;
+                        }
+                        let q = [i - u - w, i - w, i, i - u].map(|c| cell[at(c)]);
+                        if q.contains(&u32::MAX) {
+                            continue;
+                        }
+                        let q = if a { [q[0], q[3], q[2], q[1]] } else { q };
+                        s.index.extend([q[0], q[1], q[2], q[0], q[2], q[3]]);
+                    }
+                }
+            }
+        }
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Шар получается шаром: точки на нужном расстоянии, лица наружу.
+    #[test]
+    fn ball_is_round() {
+        let mut l = Lumps::default();
+        l.ball([0.1, 0.2, 0.0], [0.1; 3], 0.0, Ink::from([1.0; 3]));
+        let s = l.mesh(0.02);
+        assert!(s.at.len() > 100);
+        let c = Vec3::new(0.1, 0.2, 0.0);
+        assert!(s.at.iter().all(|p| (p.distance(c) - 0.1).abs() < 0.004));
+        for t in s.index.chunks(3) {
+            let [p, q, r] = [0, 1, 2].map(|k| s.at[t[k] as usize]);
+            assert!((q - p).cross(r - p).dot(p - c) >= 0.0);
+        }
+    }
+}

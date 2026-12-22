@@ -10,8 +10,10 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var colors_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var details: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var details_sampler: sampler;
-/// x — номер слоя воды, y — номер слоя стекла.
+/// Номера слоёв: вода, стекло, асфальт, посевы.
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> special: vec4<f32>;
+/// Первый слой, который качается (трава стеблями), дёрн, тротуар, первый уличный слой стен.
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> more: vec4<f32>;
 
 fn hash(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
@@ -41,37 +43,91 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let layer = i32(round(in.color.a * 255.0));
     let water = abs(f32(layer) - special.x) < 0.5;
     let glass = abs(f32(layer) - special.y) < 0.5;
+    // Асфальт, два слоя разметки и тротуар идут подряд.
+    let street = f32(layer) > special.z - 0.5 && f32(layer) < more.z + 0.5;
+    let green = f32(layer) > more.x - 0.5;
+    let p = in.world_position.xyz;
+    let n = pbr.world_normal;
+    let far = length(fwidth(p));
     var uv = in.uv;
     if water {
         uv += vec2(globals.time * 0.012, globals.time * 0.008);
     }
-    let color = textureSample(colors, colors_sampler, uv, layer);
+    var color = textureSample(colors, colors_sampler, uv, layer);
     let detail = textureSample(details, details_sampler, uv, layer);
-    let p = in.world_position.xyz;
-    let blot = noise(p * 0.21) * 0.6 + noise(p * 0.83) * 0.4;
-    pbr.material.base_color = alpha_discard(pbr.material.flags, pbr.material.alpha_cutoff, vec4(color.rgb * (0.78 + 0.44 * blot), color.a));
-    pbr.material.perceptual_roughness = clamp(detail.b, 0.06, 1.0);
-    pbr.material.reflectance = vec3(0.35);
-    pbr.N = tilt(pbr.world_normal, (detail.rg * 2.0 - 1.0) * 1.4);
-
-    // Свет неба гаснет от окна вглубь, углы темнее.
+    // Краска вершины здесь несёт свет, а не цвет: оттенок, который она дала затенению углов, убираем.
+    pbr.diffuse_occlusion = vec3(pbr.diffuse_occlusion.g);
     let sky = in.color.r * 255.0 / 240.0;
     let lamp = in.color.g * 255.0 / 240.0;
-    let corner = 0.35 + 0.65 * in.color.b;
-    let open = (sky * sky * 0.6 + sky * 0.4) * corner;
-    let up = 0.8 + 0.2 * pbr.N.y;
-    pbr.diffuse_occlusion = vec3(max(open * up, 0.03));
-    pbr.specular_occlusion = open;
+    var rough = detail.b;
+    var slope = (detail.rg * 2.0 - 1.0) * 1.7;
+
+    // Крупные пятна по месту в мире: стена не повторяет сама себя.
+    let blot = noise(p * 0.17) * 0.5 + noise(p * 0.55 + 7.0) * 0.3 + noise(p * 1.9 + 3.0) * 0.2;
+    var c = color.rgb * (0.62 + 0.76 * blot);
+    if !water && !glass && !green {
+        // Мелкое зерно вблизи: точки текстуры не видно, даже если подойти вплотную.
+        let near = 1.0 - smoothstep(0.003, 0.012, far);
+        if near > 0.0 {
+            let g = noise(p * 38.0) * 0.6 + noise(p * 97.0) * 0.4;
+            c *= 1.0 + (g - 0.5) * 0.34 * near;
+            rough += (g - 0.5) * 0.2 * near;
+        }
+        // На улице стены грязнее у земли и под дождевыми потёками, внутри дома дождя нет.
+        let open = smoothstep(0.75, 0.95, sky);
+        if abs(n.y) < 0.5 {
+            let along = p.x * abs(n.z) + p.z * abs(n.x);
+            let run = noise(vec3(along * 2.6, p.y * 0.16, 4.0)) * noise(vec3(along * 7.0, p.y * 0.35, 9.0));
+            let foot = 1.0 - smoothstep(0.1, 1.9, p.y - 9.0 + (noise(p * 1.4) - 0.5) * 1.4);
+            let dirt = clamp(smoothstep(0.26, 0.62, run) * 0.55 + max(foot, 0.0) * 0.5, 0.0, 0.8) * open;
+            c = mix(c, c * vec3(0.42, 0.39, 0.33), dirt);
+            rough = mix(rough, 0.95, dirt);
+        } else if street && n.y > 0.5 {
+            // Лужи и мокрый асфальт в низинах.
+            let low = noise(p * 0.23 + 11.0) * 0.62 + noise(p * 0.9) * 0.28 + noise(p * 3.1) * 0.10;
+            let wet = smoothstep(0.62, 0.74, low) * open;
+            let pool = smoothstep(0.755, 0.765, low) * open;
+            c *= 1.0 - 0.45 * wet;
+            rough = mix(mix(rough, 0.55, wet), 0.07, pool);
+            slope *= 1.0 - pool;
+            pbr.specular_occlusion *= 1.0 - pool * (1.0 - 0.5 * smoothstep(0.03, 0.45, abs(pbr.V.y)));
+        }
+    }
+    pbr.material.base_color = alpha_discard(pbr.material.flags, pbr.material.alpha_cutoff, vec4(c, color.a));
+    pbr.material.perceptual_roughness = clamp(rough, 0.06, 1.0);
+    pbr.material.reflectance = vec3(0.4);
+    pbr.N = tilt(n, slope);
+
+    // Свет неба гаснет от окна вглубь, углы темнее. Сверху он холодный, от земли и стен возвращается тёплым.
+    let corner = 0.28 + 0.72 * in.color.b;
+    let deep = sky * sky * 0.55 + sky * 0.45;
+    let open = deep * corner;
+    let top = 0.5 + 0.5 * pbr.N.y;
+    // В комнате глаз привыкает: там рассеянного света больше, чем дал бы один просвет.
+    let used = mix(1.75, 1.0, smoothstep(0.35, 0.95, sky));
+    let hue = mix(vec3(0.76, 0.66, 0.55), vec3(1.0, 1.02, 1.06), top);
+    pbr.diffuse_occlusion *= max(open * hue * used, vec3(0.03));
+    pbr.specular_occlusion *= open;
     // Свеча и слизь: тёплый свет, уже посчитанный в вершинах. a = 0 — яркость не зависит от экспозиции.
     let warm = vec3(1.0, 0.52, 0.2) * lamp * lamp * 0.9 * corner;
     pbr.material.emissive = vec4(pbr.material.base_color.rgb * (warm + detail.a * vec3(3.0)), 0.0);
+    if green {
+        // Солнце просвечивает сквозь лист.
+        pbr.material.diffuse_transmission = 0.35;
+        pbr.material.reflectance = vec3(0.18);
+    }
 
-    // Стекло и вода отражают небо под острым углом.
-    if water || (glass && color.a < 0.7) {
+    // Стекло, вода и лужи отражают небо, под острым углом сильнее.
+    let mirror = water || (glass && color.a < 0.7);
+    if mirror || (rough < 0.2 && street) {
         let edge = pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 4.0);
-        let shine = clamp(edge * 0.9 + 0.04, 0.0, 1.0) * sky;
-        pbr.material.emissive += vec4(fog.base_color.rgb * shine, 0.0);
-        pbr.material.base_color.a = max(pbr.material.base_color.a, shine);
+        let up = reflect(-pbr.V, pbr.N);
+        let cloud = 0.75 + 0.5 * noise(vec3(up.xz / (abs(up.y) + 0.25) * 2.0 + p.xz * 0.05, 1.0));
+        let shine = clamp(edge * select(0.42, 0.85, mirror) + 0.05, 0.0, 1.0) * smoothstep(0.4, 1.0, sky) * cloud * select(0.15 + 0.85 * smoothstep(0.03, 0.4, up.y), 1.0, mirror);
+        pbr.material.emissive += vec4(fog.base_color.rgb * shine * select(0.4, 1.0, mirror), 0.0);
+        if mirror {
+            pbr.material.base_color.a = max(pbr.material.base_color.a, shine);
+        }
     }
 
     var out: FragmentOutput;

@@ -65,6 +65,8 @@ pub struct Input {
     pub sleep: bool,
     /// Положить на землю столько штук.
     pub drop: Option<(Item, u32)>,
+    /// Уничтожить столько штук: их уже никто не поднимет.
+    pub scrap: Option<(Item, u32)>,
     /// Перезарядить или убрать осечку.
     pub reload: bool,
     /// Подорвать свои заряды с пульта.

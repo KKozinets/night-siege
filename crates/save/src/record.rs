@@ -10,7 +10,7 @@ use sim::{Game, Input, Rules};
 use std::io::Write;
 use world::V3;
 
-const MAGIC: [u8; 8] = *b"NSREC\r\n\x01";
+const MAGIC: [u8; 8] = *b"NSREC\r\n\x02";
 /// Раз в сколько шагов писать сверку. По ней видно, на какой секунде повтор разошёлся.
 const CHECK: u32 = 30;
 

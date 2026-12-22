@@ -747,6 +747,13 @@ fn everything_on_screen_arrives() {
     assert_eq!(drops.iter().filter(|d| d.item == Item::Bread).count(), 3);
     wait(&mut cs, "выброшенное видят оба", |cs| cs.iter().all(|c| c.view().drops == drops) && same(cs[0].view(), &now));
 
+    // Гость уничтожает последний хлеб: на земле нового не появляется.
+    let g = cs[1].my_index();
+    inside.ask(move |w| w.players[g].put(Item::Bread, 1, Some(Thing::new(Item::Bread))));
+    let guest = std::cell::Cell::new(true);
+    spin(&mut cs, 0.5, |n| Input { scrap: (n == 1 && guest.replace(false)).then_some((Item::Bread, 1)), ..Default::default() }, |_| false);
+    assert_eq!(inside.ask(move |w| (w.players[g].has(Item::Bread), w.drops.len())), (0, drops.len()));
+
     // Лук: натягивается, пока держат, и стреляет один раз, когда отпустили.
     let arrows = inside.ask(move |g| {
         g.players[k].act = None;

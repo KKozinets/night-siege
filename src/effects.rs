@@ -80,7 +80,8 @@ const CROWD: usize = 700;
 
 #[derive(Resource)]
 struct Kit {
-    cube: Handle<Mesh>,
+    drop: Handle<Mesh>,
+    chip: Handle<Mesh>,
     tongue: Handle<Mesh>,
     puff: Handle<Mesh>,
     looks: [Handle<StandardMaterial>; 6],
@@ -185,7 +186,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
             ..default()
         })
     });
-    commands.insert_resource(Kit { cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)), tongue: meshes.add(tongue()), puff: meshes.add(Rectangle::new(1.0, 1.0)), looks, r: Rng::new(3) });
+    commands.insert_resource(Kit { drop: meshes.add(Sphere::new(0.5).mesh().ico(1).expect("капля")), chip: meshes.add(Cuboid::new(1.6, 0.18, 0.7)), tongue: meshes.add(tongue()), puff: meshes.add(Rectangle::new(1.0, 1.0)), looks, r: Rng::new(3) });
 }
 
 fn throw(commands: &mut Commands, k: &mut Kit, b: &Burst, n: usize, at: Vec3, spread: f32) {
@@ -197,7 +198,8 @@ fn throw(commands: &mut Commands, k: &mut Kit, b: &Burst, n: usize, at: Vec3, sp
         let mesh = match b.stuff {
             Stuff::Flame => &k.tongue,
             Stuff::Smoke => &k.puff,
-            _ => &k.cube,
+            Stuff::Blood | Stuff::Ember => &k.drop,
+            Stuff::Chip | Stuff::Shard => &k.chip,
         };
         let (life, size) = (b.life * (0.8 + 0.4 * r()), b.size * (1.0 + 0.45 * r()));
         commands.spawn((

@@ -7,20 +7,28 @@ mod about;
 mod arms;
 mod blocks;
 mod bodies;
+mod cars;
 mod chunks;
+mod drag;
 mod effects;
+mod figure;
 mod hud;
 mod icons;
 mod input;
 mod keeper;
 mod lobby;
 mod look;
+mod map;
 mod menu;
 mod mesher;
+mod plan;
 mod player;
 mod props;
+mod quality;
 mod screens;
+mod sculpt;
 mod session;
+mod settings;
 mod shapes;
 mod shot;
 mod sky;
@@ -62,7 +70,7 @@ struct Loading {
     paint: Option<Task<(Image, Image)>>,
 }
 
-fn load(mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>) {
+fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>) {
     let (pool, setup) = (AsyncComputeTaskPool::get(), menu.setup);
     info!("город {}", setup.seed);
     if l.auto {
@@ -73,8 +81,10 @@ fn load(mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>
         (menu.error, menu.page) = (Some(e), menu::Page::New);
         next.set(Phase::Menu);
     }
-    if looks.is_none() {
-        l.paint = Some(pool.spawn(async { textures::paint_all() }));
+    // Текстуры рисуются один раз и ещё раз, если сменилась их подробность.
+    let side = quality.texels();
+    if looks.is_none_or(|l| l.side != side) {
+        l.paint = Some(pool.spawn(async move { textures::paint_all(side) }));
     }
 }
 
@@ -118,7 +128,7 @@ fn capture(screen: Res<Screen>, s: Option<ResMut<Session>>, phase: Res<State<Pha
         cursor.0.grab_mode = if want { CursorGrabMode::Locked } else { CursorGrabMode::None };
     }
     // Одиночная партия на паузе стоит. Пока строится город, время тоже не копится.
-    let still = playing && matches!(*screen, Screen::Pause | Screen::Help) && s.as_ref().is_some_and(|s| s.pausable());
+    let still = playing && matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) && s.as_ref().is_some_and(|s| s.pausable());
     if still != time.is_paused() {
         if still { time.pause() } else { time.unpause() }
         if let Some(mut s) = s {
@@ -147,7 +157,8 @@ fn main() -> AppExit {
         .init_resource::<Controls>()
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
-        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), ui::plugin, (menu::plugin, lobby::plugin), hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
+        .insert_resource(args.quality)
+        .add_plugins((quality::plugin, look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), sound::plugin, shot::plugin(args.shots)))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     if !auto {

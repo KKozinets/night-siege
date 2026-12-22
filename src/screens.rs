@@ -2,6 +2,7 @@
 use crate::{
     Phase,
     about::cures,
+    drag::{Drag, zones},
     icons::{CUT, Glyph, Icons},
     input::{Controls, HELP},
     session::{Cargo, End, Row, Session, Sign, View, capital},
@@ -27,6 +28,7 @@ enum Sheet {
     Journal,
     Pause,
     Help,
+    Settings,
     Sleep,
     End,
 }
@@ -48,6 +50,9 @@ enum Body {
 /// Слова сервера на паузе: сохранено ли, отвечает ли модель.
 #[derive(Component)]
 struct Said;
+/// Выход в меню на паузе. Хранит партию создатель, поэтому у гостя пункт про сохранение не говорит.
+#[derive(Component)]
+struct Exit;
 #[derive(Component)]
 struct SleepClock;
 /// Раненая часть тела: под курсором предлагает лекарство.
@@ -79,10 +84,12 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
         p.spawn(frame()).with_children(|p| {
             p.spawn(title(&f, "СУМКА"));
             p.spawn((Body::Load, Node { width: px(486), ..at(360.0, 90.0) }));
-            // Запас по краям, чтобы рамка выбранной ячейки не обрезалась.
+            // Запас по краям, чтобы рамка выбранной ячейки не обрезалась, и ещё немного: на экране ниже 1080 точек
+            // размеры округляются, и шестая ячейка уходила на новую строку.
             let side = |n: usize| n as f32 * (CELL + GAP) - GAP + 8.0;
-            p.spawn((Body::Grid, Scroll, Node { width: px(side(COLS)), height: px(side(ROWS)), padding: UiRect::all(px(4)), flex_wrap: FlexWrap::Wrap, column_gap: px(GAP), row_gap: px(GAP), align_content: AlignContent::FlexStart, overflow: Overflow::scroll_y(), ..at(LEFT - 4.0, BODY - 4.0) }));
+            p.spawn((Body::Grid, Scroll, Node { width: px(side(COLS) + 4.0), height: px(side(ROWS)), padding: UiRect::all(px(4)), flex_wrap: FlexWrap::Wrap, column_gap: px(GAP), row_gap: px(GAP), align_content: AlignContent::FlexStart, overflow: Overflow::scroll_y(), ..at(LEFT - 4.0, BODY - 4.0) }));
             p.spawn((Body::State, Node { width: px(726), flex_direction: FlexDirection::Column, row_gap: px(16), ..at(LEFT, 838.0) }));
+            zones(p, &f);
             p.spawn((Body::Tag, Node { flex_direction: FlexDirection::Column, row_gap: px(16), width: px(420), ..at(930.0, BODY) }));
             p.spawn((Body::Man, Node { width: px(420), height: px(690), ..at(1390.0, 176.0) }));
             p.spawn((Body::Levels, Node { width: px(420), justify_content: JustifyContent::SpaceBetween, ..at(1390.0, 880.0) }));
@@ -98,13 +105,17 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     commands.spawn(veil(Sheet::Pause, 4)).with_children(|p| {
         p.spawn(title(&f, "ПАУЗА"));
         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT, BODY) }).with_children(|p| {
-            for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Закончить партию", Press::Leave), ("Выйти из игры", Press::Quit)] {
-                p.spawn(item(&f, t, ITEM, press));
+            for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Настройки", Press::Settings), ("", Press::Leave), ("Выйти из игры", Press::Quit)] {
+                let mut e = p.spawn(item(&f, t, ITEM, press));
+                if press == Press::Leave {
+                    e.insert(Exit);
+                }
             }
             p.spawn((Said, text(&f, "", TEXT, DIM)));
         });
     });
     commands.spawn(veil(Sheet::Help, 4)).with_children(|p| help(p, &f));
+    commands.spawn(veil(Sheet::Settings, 4)).with_children(|p| crate::settings::sheet(p, &f));
     commands.spawn((Sheet::Sleep, Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, flex_direction: FlexDirection::Column, row_gap: px(24), ..full() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.94)), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
         p.spawn((SleepClock, stencil(&f, "", 84.0, 500, BONE)));
         p.spawn(row(12.0)).with_children(|p| {
@@ -154,6 +165,7 @@ fn visible(s: Res<Session>, screen: Res<Screen>, mut sheets: Query<(&Sheet, &mut
             Sheet::Journal => *screen == Screen::Journal && !end,
             Sheet::Pause => *screen == Screen::Pause && !end,
             Sheet::Help => *screen == Screen::Help && !end,
+            Sheet::Settings => *screen == Screen::Settings && !end,
             Sheet::Sleep => v.me.asleep && !end,
             Sheet::End => end,
         };
@@ -165,7 +177,7 @@ fn hide(mut sheets: Query<&mut Visibility, With<Sheet>>, mut screen: ResMut<Scre
     *screen = Screen::Game;
 }
 
-fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Screen>, window: Single<Ref<Window>>, auto: Option<Res<Shots>>, mut reading: ResMut<Reading>) {
+fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Screen>, point: Res<Point>, mut c: ResMut<Controls>, window: Single<Ref<Window>>, auto: Option<Res<Shots>>, mut reading: ResMut<Reading>) {
     if s.now().summary.is_some() {
         return;
     }
@@ -173,10 +185,10 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Scr
     if keys.just_pressed(KeyCode::Escape) {
         *screen = match *screen {
             Screen::Game => Screen::Pause,
-            Screen::Help => Screen::Pause,
+            Screen::Help | Screen::Settings => Screen::Pause,
             _ => Screen::Game,
         };
-    } else if !matches!(*screen, Screen::Pause | Screen::Help) && !s.now().me.down {
+    } else if !matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) && !s.now().me.down {
         if keys.just_pressed(KeyCode::Tab) {
             *screen = toggle(*screen, Screen::Bag);
         }
@@ -184,6 +196,12 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Scr
             *screen = toggle(*screen, Screen::Journal);
             // Открывают ради новой записки.
             reading.0 = 0;
+        }
+        if *screen == Screen::Bag
+            && keys.just_pressed(KeyCode::KeyG)
+            && let Some(i) = point.item
+        {
+            discard(&mut c, &s, i, &keys);
         }
     }
     // Ушли в другое окно — пауза.
@@ -215,15 +233,24 @@ fn worst(all: &[Wound], p: Part) -> Option<&Wound> {
     all.iter().filter(|w| w.part == p).max_by(|a, b| a.bleeds().cmp(&b.bleeds()).then(b.dressed.cmp(&a.dressed)).then(a.size.total_cmp(&b.size)))
 }
 
+/// Выбросить одну вещь, с Shift все такие же. Их уже может не быть: бирка обновляется в следующем кадре.
+fn discard(c: &mut Controls, s: &Session, i: Item, keys: &ButtonInput<KeyCode>) {
+    let n = s.now().me.bag.get(i as usize).copied().unwrap_or(0);
+    if n > 0 {
+        c.put_down(i, if keys.pressed(KeyCode::ShiftLeft) { n } else { 1 });
+    }
+}
+
 /// Щелчок по вещи или по ране.
-fn click(e: On<PointerPress>, s: Option<Res<Session>>, things: Query<&Press>, limbs: Query<&Limb>, point: Res<Point>, keys: Res<ButtonInput<KeyCode>>, mut c: ResMut<Controls>) {
+fn click(e: On<PointerPress>, s: Option<Res<Session>>, things: Query<&Press>, limbs: Query<&Limb>, point: Res<Point>, keys: Res<ButtonInput<KeyCode>>, mut c: ResMut<Controls>, mut drag: ResMut<Drag>, window: Single<&Window>) {
     let Some(s) = s else { return };
     let (left, right) = (e.button == PointerButton::Primary, e.button == PointerButton::Secondary);
     if let Ok(Press::Thing(i)) = things.get(e.entity) {
         if left {
-            c.apply(*i);
+            // Щелчок это или перетаскивание, станет ясно, когда кнопку отпустят.
+            drag.press(*i, window.physical_cursor_position().unwrap_or_default());
         } else if right {
-            c.put_down(*i, if keys.pressed(KeyCode::ShiftLeft) { s.now().me.bag[*i as usize] } else { 1 });
+            discard(&mut c, &s, *i, &keys);
         }
     } else if let Ok(l) = limbs.get(e.entity)
         && left
@@ -364,6 +391,15 @@ fn said(l: Res<crate::lobby::Lobby>, mut t: Single<&mut Text, With<Said>>) {
     t.set_if_neq(Text(all.join("\n")));
 }
 
+fn exit(s: Res<Session>, all: Query<&Children, With<Exit>>, mut texts: Query<&mut Text>) {
+    let label = if s.pausable() || s.can_gather() { "Сохранить и выйти в меню" } else { "Выйти в меню" };
+    for k in all.iter().flatten() {
+        if let Ok(mut t) = texts.get_mut(*k) {
+            t.set_if_neq(Text(label.into()));
+        }
+    }
+}
+
 fn clock(h: f32) -> String {
     format!("{:02}:{:02}", h as u32, (h.fract() * 60.0) as u32)
 }
@@ -448,9 +484,9 @@ fn mark(mut commands: Commands, point: Res<Point>, mut cells: Query<(Entity, &Pr
 /// Складская бирка с описанием и под ней то, что сделают кнопки мыши.
 fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row) {
     let slices = TextureSlicer { border: BorderRect::all(CUT), ..default() };
-    p.spawn((Node { width: px(372), padding: UiRect { left: px(30), right: px(30), top: px(25), bottom: px(24) }, margin: UiRect::bottom(px(40)), ..column(0.0) }, ImageNode { image: icons.tag.clone(), image_mode: NodeImageMode::Sliced(slices), visual_box: VisualBox::BorderBox, ..default() })).with_children(|p| {
+    p.spawn((Node { width: px(372), padding: UiRect { left: px(30), right: px(30), top: px(25), bottom: px(24) }, margin: UiRect::bottom(px(20)), ..column(0.0) }, ImageNode { image: icons.tag.clone(), image_mode: NodeImageMode::Sliced(slices), visual_box: VisualBox::BorderBox, ..default() })).with_children(|p| {
         p.spawn((Node { width: px(32), height: px(32), border: UiRect::all(px(5)), border_radius: BorderRadius::MAX, align_self: AlignSelf::Center, margin: UiRect::bottom(px(10)), ..default() }, BackgroundColor(Color::srgb(0.082, 0.075, 0.059)), BorderColor::all(Color::srgb(0.627, 0.557, 0.408))));
-        p.spawn((Node { align_self: AlignSelf::Center, margin: UiRect::bottom(px(6)), ..picture(150.0) }, ImageNode { color: Color::srgb(0.95, 0.95, 0.95), image: icons.item(r.item), ..default() }));
+        p.spawn((Node { align_self: AlignSelf::Center, margin: UiRect::bottom(px(6)), ..picture(112.0) }, ImageNode { color: Color::srgb(0.95, 0.95, 0.95), image: icons.item(r.item), ..default() }));
         let long = r.name.split(' ').map(|w| w.chars().count()).max().unwrap_or(0) > 11 || r.name.chars().count() > 22;
         p.spawn(head(f, r.name.to_uppercase(), if long { 32.0 } else { 42.0 }, 600, INK));
         p.spawn((text(f, r.about.clone(), 25.0, INK), Node { margin: UiRect::top(px(8)), ..default() }));
@@ -460,19 +496,24 @@ fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row) {
         p.spawn((Node { width: percent(100), height: px(2), margin: UiRect::vertical(px(14)), ..default() }, BackgroundColor(INK.with_alpha(0.45))));
         p.spawn((Node { justify_content: JustifyContent::SpaceBetween, ..row(0.0) }, children![stencil(f, format!("{} шт.", r.n), 25.0, 400, INK), stencil(f, format!("{} кг", weight(r.kg)), 25.0, 400, INK)]));
     });
-    let mut deed = |k: &str, what: &str, color: Color| {
-        p.spawn(row(12.0)).with_children(|p| {
-            p.spawn(key(f, k, color));
-            p.spawn(text(f, what, 25.0, color));
-        });
-    };
     if let Some(d) = &r.deed {
-        deed("ЛКМ", &d.text, if d.ready { BONE } else { DIM.with_alpha(0.55) });
+        let color = if d.ready { BONE } else { DIM.with_alpha(0.55) };
+        p.spawn(row(12.0)).with_children(|p| {
+            p.spawn(key(f, "ЛКМ", color));
+            p.spawn(text(f, d.text.clone(), 25.0, color));
+        });
     }
-    deed("ПКМ", "Положить", DIM);
-    if r.n > 1 {
-        deed("Shift + ПКМ", "Положить все", DIM);
-    }
+    // Одной строкой: под самым длинным описанием должно хватить места до «На землю» и «В мусор».
+    p.spawn(row(12.0)).with_children(|p| {
+        for k in ["G", "ПКМ"] {
+            p.spawn(key(f, k, BONE));
+        }
+        p.spawn(text(f, "Выбросить", 25.0, BONE));
+        if r.n > 1 {
+            p.spawn(key(f, "Shift", BONE));
+            p.spawn(text(f, "все", 25.0, BONE));
+        }
+    });
 }
 /// Вес мелочи: патрон не весит «0 кг».
 fn weight(kg: f32) -> String {
@@ -596,7 +637,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Reading>()
         .add_systems(Startup, setup)
         .add_systems(OnExit(Phase::Play), hide)
-        .add_systems(Update, (keys, visible, point, fill, mark, sleep_clock, said).chain().run_if(in_state(Phase::Play)))
+        .add_systems(Update, (keys, visible, point, fill, mark, sleep_clock, said, exit).chain().run_if(in_state(Phase::Play)))
         .add_observer(click)
         .add_observer(turn);
 }

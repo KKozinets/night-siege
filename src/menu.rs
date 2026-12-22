@@ -66,6 +66,7 @@ pub enum Page {
     Home,
     New,
     Help,
+    Settings,
     /// Поиск лобби.
     Net,
     /// Сбор игроков.
@@ -109,10 +110,12 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Ba
                 p.spawn(item(&f, "Новая партия", ITEM, Press::Page(Page::New)));
                 p.spawn(item(&f, "Игра по сети", ITEM, Press::Page(Page::Net)));
                 p.spawn(item(&f, "Управление", ITEM, Press::Page(Page::Help)));
+                p.spawn(item(&f, "Настройки", ITEM, Press::Page(Page::Settings)));
                 p.spawn(item(&f, "Выйти", ITEM, Press::Quit));
             });
         });
         p.spawn((Page::Help, full())).with_children(|p| crate::screens::help(p, &f));
+        p.spawn((Page::Settings, full())).with_children(|p| crate::settings::sheet(p, &f));
         p.spawn((Page::Net, full())).with_children(|p| crate::lobby::search(p, &f, &l));
         p.spawn((Page::Lobby, full())).with_children(|p| crate::lobby::gathering(p, &f, &menu));
         p.spawn((Page::New, full())).with_children(|p| {
@@ -146,15 +149,6 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
             }
         });
     };
-    // Ступени: меньше, значение, больше.
-    let steps = |p: &mut ChildSpawnerCommands, l: Label, less: Press, more: Press| {
-        p.spawn(row(0.0)).with_children(|p| {
-            let square = || (Node { width: px(48), height: px(48), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BorderColor::all(DIM));
-            p.spawn(item(f, "−", SIZE, less)).insert(square());
-            p.spawn(Node { width: px(150), justify_content: JustifyContent::Center, ..default() }).with_child((l, stencil(f, "", SIZE, 400, BONE)));
-            p.spawn(item(f, "+", SIZE, more)).insert(square());
-        });
-    };
     line(p, "Режим", &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             choice(p, &[("Выжить", Press::Escape(false)), ("Побег", Press::Escape(true))]);
@@ -168,8 +162,8 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
             p.spawn((Label::About, text(f, "", TEXT, DIM)));
         });
     });
-    line(p, "Сутки длятся", &mut |p| steps(p, Label::Day, Press::Day(-1), Press::Day(1)));
-    line(p, "Зомби в городе", &mut |p| steps(p, Label::Density, Press::Density(-1), Press::Density(1)));
+    line(p, "Сутки длятся", &mut |p| steps(p, f, Label::Day, 150.0, Press::Day(-1), Press::Day(1)));
+    line(p, "Зомби в городе", &mut |p| steps(p, f, Label::Density, 150.0, Press::Density(-1), Press::Density(1)));
     line(p, "Город", &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             p.spawn(row(40.0)).with_children(|p| {

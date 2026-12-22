@@ -9,9 +9,9 @@ use crate::{
     ui::*,
 };
 use bevy::{
-    input_focus::InputFocus,
+    input_focus::{FocusCause, InputFocus, tab_navigation::TabIndex},
     prelude::*,
-    text::{EditableText, EditableTextFilter, FontWeight, TextCursorStyle},
+    text::{EditableText, EditableTextFilter, FontWeight, TextCursorStyle, TextEdit},
     ui::InteractionDisabled,
     ui_widgets::TextInput,
 };
@@ -290,11 +290,14 @@ pub struct Notice;
 fn field(p: &mut ChildSpawnerCommands, f: &Fonts, what: Field, value: &str, width: f32) {
     let (most, allow): (usize, fn(char) -> bool) = match what {
         Field::Name => (24, |c| !c.is_control()),
-        Field::Address => (15, |c| c.is_ascii_digit() || c == '.'),
+        // Поле берёт что угодно, а лишнее убирает `address`: иначе вставка с пробелом на конце пропала бы целиком.
+        Field::Address => (200, |_| true),
     };
     p.spawn((
         what,
         TextInput,
+        // Без номера в обходе поле не получает клавиатуру и по щелчку.
+        TabIndex(0),
         EditableText { max_characters: Some(most), ..EditableText::new(value) },
         EditableTextFilter::new(allow),
         TextLayout::no_wrap(),
@@ -336,7 +339,7 @@ pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
                     field(p, f, Field::Address, "", 280.0);
                     p.spawn(item(f, "Найти", 32.0, Press::Ask));
                 });
-                p.spawn(text(f, "Если лобби само не появилось. Свой адрес создатель видит у себя в лобби", TEXT, DIM));
+                p.spawn(text(f, "Если лобби само не появилось. Создатель видит свой адрес у себя в лобби, например 192.168.1.5", TEXT, DIM));
             });
         });
     });
@@ -574,10 +577,50 @@ fn doors(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
     }
 }
 
+/// Адрес из того, что набрали или вставили: пробелы, порт и слова вокруг отброшены.
+/// На русской раскладке клавиша точки даёт «ю», а точка цифрового блока — запятую.
+fn address(s: &str) -> String {
+    let dots = s.chars().map(|c| if matches!(c, ',' | 'ю' | 'Ю') { '.' } else { c });
+    dots.skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').take(15).collect()
+}
+
+/// Клавиатура идёт в поле, пока открыт поиск: сразу в адрес, Tab переводит в соседнее поле.
+fn aim(menu: Res<Menu>, keys: Res<ButtonInput<KeyCode>>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field)>, mut was: Local<Option<Entity>>) {
+    let find = |f: Field| all.iter().find(|x| *x.1 == f).map(|x| x.0);
+    let here = focus.get().and_then(|e| all.get(e).ok()).map(|x| *x.1);
+    if menu.page != Page::Net {
+        *was = None;
+        // Спрятанное поле не должно забирать буквы.
+        if here.is_some() {
+            focus.clear();
+        }
+        return;
+    }
+    let first = find(Field::Address);
+    let to = if first.is_some() && *was != first {
+        *was = first;
+        first
+    } else if keys.just_pressed(KeyCode::Tab) {
+        find(if here == Some(Field::Address) { Field::Name } else { Field::Address })
+    } else {
+        None
+    };
+    if let Some(e) = to {
+        focus.set(e, FocusCause::Navigated);
+    }
+}
+
 /// Имя из поля сразу становится именем игрока, рамка поля показывает, куда пойдут буквы.
-fn typing(mut l: ResMut<Lobby>, focus: Res<InputFocus>, mut all: Query<(Entity, &Field, &EditableText, &mut BorderColor)>) {
-    for (e, what, t, mut border) in &mut all {
+fn typing(mut l: ResMut<Lobby>, focus: Res<InputFocus>, mut all: Query<(Entity, &Field, &mut EditableText, &mut BorderColor)>) {
+    for (e, what, mut t, mut border) in &mut all {
         border.set_if_neq(BorderColor::all(if focus.get() == Some(e) { RUST } else { DIM }));
+        if *what == Field::Address {
+            let (v, clean) = (t.value().to_string(), address(&t.value().to_string()));
+            if v != clean {
+                t.queue_edit(TextEdit::SelectAll);
+                t.queue_edit(if clean.is_empty() { TextEdit::Backspace } else { TextEdit::Insert(clean.as_str().into()) });
+            }
+        }
         if *what == Field::Name {
             let v = t.value().to_string();
             if v != l.name {
@@ -597,7 +640,7 @@ pub fn save_name(l: &Lobby) {
 pub struct Seek;
 fn seek(_: On<Seek>, mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, all: Query<(&Field, &EditableText)>) {
     if let Some((_, t)) = all.iter().find(|f| *f.0 == Field::Address) {
-        menu.error = l.ask(&t.value().to_string()).err();
+        menu.error = l.ask(&address(&t.value().to_string())).err();
     }
 }
 fn enter(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, focus: Res<InputFocus>, all: Query<&Field>) {
@@ -609,7 +652,7 @@ fn enter(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, focus: Res<Inp
 pub fn plugin(app: &mut App) {
     app.insert_resource(Lobby::new())
         .add_systems(OnEnter(Phase::Menu), back.before(crate::menu::open))
-        .add_systems(Update, (typing, enter, write).chain().run_if(in_state(Phase::Menu)))
+        .add_systems(Update, (aim, typing, enter, write).chain().run_if(in_state(Phase::Menu)))
         .add_observer(seek);
 }
 
@@ -618,6 +661,70 @@ mod tests {
     use super::*;
     use bevy::state::app::StatesPlugin;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn address_is_cleaned() {
+        for (typed, want) in [("192.168.1.5", "192.168.1.5"), (" 192.168.1.5\r\n", "192.168.1.5"), ("192ю168,1ю5", "192.168.1.5"), ("адрес: 10.0.0.7:7777", "10.0.0.7"), ("привет", ""), ("192.168.100.100.200", "192.168.100.100")] {
+            assert_eq!(address(typed), want, "{typed:?}");
+        }
+    }
+
+    /// Щелчок по полю отдаёт ему клавиатуру, и набранное доходит до адреса.
+    #[test]
+    fn field_takes_the_keyboard() {
+        use bevy::input_focus::{AcquireFocus, InputFocusPlugin, tab_navigation::acquire_focus_tab_index};
+        let mut app = App::new();
+        app.add_plugins(InputFocusPlugin).add_observer(acquire_focus_tab_index);
+        let window = app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow)).id();
+        let fonts = Fonts { head: default(), text: default(), hand: default() };
+        let mut q = app.world_mut().query::<(Entity, &Field)>();
+        app.world_mut().commands().spawn(Node::default()).with_children(|p| field(p, &fonts, Field::Address, "", 280.0));
+        app.world_mut().flush();
+        let e = q.single(app.world()).unwrap().0;
+        app.world_mut().trigger(AcquireFocus { focused_entity: e, window });
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(e));
+    }
+
+    /// G доходит до сервера: топор из рук ложится на землю, и в сумке его больше нет.
+    #[test]
+    fn drop_key_puts_the_axe_down() {
+        let rules = Rules::standard();
+        let setup = Setup::new(1, &rules);
+        let mut g = sim::Game::start(setup, rules).unwrap();
+        g.players[0].put(sim::Item::Axe, 1, Some(sim::Thing::new(sim::Item::Axe)));
+        g.players[0].weapon = Some(sim::Item::Axe);
+        g.players[0].put(sim::Item::Can, 3, None);
+        let once = std::sync::Mutex::new(Some(g));
+        let hosting = net::Hosting { setup, resume: Some(net::Resume { seats: vec![], open: std::sync::Arc::new(move |_| once.lock().unwrap().take().ok_or("партию уже забрали".into())) }), ..default() };
+        let mut c = Client::solo("Один", hosting).unwrap();
+        let t = Instant::now();
+        while !(c.phase() == net::Phase::Playing && c.view().time > 0.0 && c.view().me.weapon.is_some()) {
+            assert!(t.elapsed() < Duration::from_secs(90), "{:?}", c.phase());
+            c.poll(0.016, &Input::default());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut s = Session::net(c);
+        s.step(0.016, Input::default());
+        assert_eq!(s.now().me.weapon, Some(sim::Item::Axe));
+        let (mut keys, mut ctl) = (ButtonInput::<KeyCode>::default(), Controls::default());
+        keys.press(KeyCode::KeyG);
+        ctl.feed(&keys, &ButtonInput::default(), Vec2::ZERO, &s.now().me);
+        for _ in 0..30 {
+            s.step(0.016, ctl.take(0.016));
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        assert_eq!((s.now().me.weapon, s.now().me.bag[sim::Item::Axe as usize]), (None, 0));
+        assert!(s.now().drops.iter().any(|d| d.0 == sim::Item::Axe));
+        // Мусор: консервов не остаётся ни в сумке, ни на земле.
+        let (can, lying) = (sim::Item::Can as usize, s.now().drops.len());
+        assert_eq!(s.now().me.bag[can], 3);
+        ctl.scrap(sim::Item::Can, 3);
+        for _ in 0..30 {
+            s.step(0.016, ctl.take(0.016));
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        assert_eq!((s.now().me.bag[can], s.now().drops.len()), (0, lying));
+    }
 
     /// Клавиши доходят до сервера: человек уходит с места, а после паузы снова идёт.
     #[test]

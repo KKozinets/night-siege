@@ -4,7 +4,7 @@ use crate::{
     Phase,
     icons::{Glyph, Icons, LIDS, RING, frame},
     input::DIGITS,
-    player::FOV,
+    quality::Quality,
     session::{Me, QUICK, Session, View, melee},
     shot::Shots,
     ui::*,
@@ -91,12 +91,16 @@ pub struct Hud {
     act: Option<f32>,
     /// Клавишу отпустили раньше времени: подсказка скажет держать.
     early: f32,
+    /// Не влезло или стало тяжело: подсказка скажет, как избавиться от лишнего.
+    full: f32,
+    /// Время последнего сообщения, которое уже видели.
+    said: f32,
 }
 impl Hud {
     /// Начать с этого места: то, что уже есть, новостью не считается.
     pub fn reset(&mut self, me: &Me) {
         let gauges = [me.hp, me.food, me.water, me.stamina].map(|v| Gauge { mark: v, left: 0.0 });
-        *self = Hud { gauges, signs: me.signs.iter().map(|s| (s.mark, s.bad, 0.0)).collect(), bag: me.bag.clone(), notes: me.journal.len(), weapon: me.weapon, seen: me.visible, ..default() };
+        *self = Hud { gauges, signs: me.signs.iter().map(|s| (s.mark, s.bad, 0.0)).collect(), bag: me.bag.clone(), notes: me.journal.len(), weapon: me.weapon, seen: me.visible, said: me.log.last().map_or(0.0, |l| l.0), ..default() };
     }
     /// Показать ряд быстрых клавиш.
     pub fn row(&mut self) {
@@ -115,6 +119,12 @@ impl Hud {
                 _ => (s.mark, s.bad, KEEP),
             })
             .collect();
+        self.full -= dt;
+        let news = me.log.iter().filter(|l| l.0 > self.said);
+        if news.clone().any(|l| l.1.starts_with("Не влез")) || self.signs.iter().any(|s| s.0 == Glyph::Load && s.2 == KEEP) {
+            self.full = KEEP * 2.0;
+        }
+        self.said = news.fold(self.said, |a, l| a.max(l.0));
         self.picks.iter_mut().for_each(|p| p.left -= dt);
         self.picks.retain(|p| p.left > 0.0);
         for (item, n) in gained(&self.bag, &me.bag) {
@@ -194,7 +204,7 @@ fn tips(s: &str) -> Vec<Tip> {
 }
 
 /// Что подсказать сейчас. Заклинившее и пустое оружие важнее двери.
-fn advice(me: &Me, early: bool) -> Vec<Tip> {
+fn advice(me: &Me, early: bool, full: bool) -> Vec<Tip> {
     if me.act.is_some() || me.down {
         return vec![];
     }
@@ -210,7 +220,10 @@ fn advice(me: &Me, early: bool) -> Vec<Tip> {
     if v.is_empty() && matches!(me.ammo, Some((Some(0), n)) if n > 0) {
         return reload("Перезарядить");
     }
-    v.truncate(TIPS);
+    v.truncate(TIPS - usize::from(full));
+    if full {
+        v.push(Tip { key: "Tab", text: "Открыть сумку".into(), note: "Лишнее выбрасывает клавиша G".into() });
+    }
     v
 }
 
@@ -407,7 +420,7 @@ fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, keys: Res<ButtonIn
     let levels = [me.hp, me.food, me.water, me.stamina];
     let gauge = |k: usize| look || hud.gauges[k].alpha(levels[k], v.time) > 0.0;
     let sign = |k: usize| hud.signs.get(k).is_some_and(|s| look || s.1 || s.2 > 0.0);
-    let tips = advice(me, hud.early > 0.0).len();
+    let tips = advice(me, hud.early > 0.0, hud.full > 0.0).len();
     for (p, mut n) in &mut parts {
         let on = match *p {
             Part::All => game,
@@ -488,7 +501,7 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, icons: Res<Icons>, keys: Res<ButtonI
 fn labels(s: Res<Session>, hud: Res<Hud>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
     let v = s.now();
     let me = &v.me;
-    let tips = advice(me, hud.early > 0.0);
+    let tips = advice(me, hud.early > 0.0, hud.full > 0.0);
     let lines = lines(v);
     for (l, kids, mut n) in &mut keys {
         let Label::Key(k) = *l else { continue };
@@ -547,10 +560,10 @@ fn cells(s: Res<Session>, mut cells: Query<(&Cell, &mut BackgroundColor, &mut Bo
 }
 
 /// Прицел показывает настоящий разброс: пуля ляжет между чёрточками.
-fn aim(s: Res<Session>, hud: Res<Hud>, window: Single<&Window>, scale: Res<UiScale>, mut ticks: Query<(&Tick, &mut UiTransform, &mut Visibility)>) {
+fn aim(s: Res<Session>, hud: Res<Hud>, window: Single<&Window>, scale: Res<UiScale>, quality: Res<Quality>, mut ticks: Query<(&Tick, &mut UiTransform, &mut Visibility)>) {
     let me = &s.now().me;
     let gun = me.weapon.is_some_and(|w| !melee(w));
-    let gap = 14.0 + me.spread.tan() / (FOV / 2.0).tan() * window.height() / 2.0 / scale.0;
+    let gap = 14.0 + me.spread.tan() / (quality.fov() / 2.0).tan() * window.height() / 2.0 / scale.0;
     for (t, mut at, mut seen) in &mut ticks {
         let to = (t.0 * gap).round();
         at.set_if_neq(UiTransform::from_translation(Val2::px(to.x, to.y)));
@@ -680,12 +693,24 @@ mod tests {
     #[test]
     fn advice_fits_the_moment() {
         let mut m = Me { hint: Some("E: открыть.  B: заколотить".into()), ..me() };
-        assert_eq!(advice(&m, false).len(), 1);
+        assert_eq!(advice(&m, false, false).len(), 1);
         m.boards = true;
-        assert_eq!(advice(&m, false).len(), 2);
-        assert_eq!(advice(&m, true)[0].note, "Не отпускайте клавишу");
+        assert_eq!(advice(&m, false, false).len(), 2);
+        assert_eq!(advice(&m, true, false)[0].note, "Не отпускайте клавишу");
         m.jammed = true;
-        assert_eq!(advice(&m, false)[0].key, "R");
+        assert_eq!(advice(&m, false, false)[0].key, "R");
+    }
+
+    /// Вещь не влезла — рядом с дверью подсказка про сумку, через несколько секунд её нет.
+    #[test]
+    fn full_bag_explains_itself() {
+        let mut m = Me { hint: Some("E: открыть.  B: заколотить".into()), boards: true, ..me() };
+        let mut h = hud(&m);
+        m.log.push((5.0, "Не влезло: доска".into()));
+        h.step(&m, 0.0, 0.1);
+        assert_eq!(advice(&m, false, h.full > 0.0).iter().map(|t| t.key).collect::<Vec<_>>(), ["E", "Tab"]);
+        (0..100).for_each(|_| h.step(&m, 0.0, 0.1));
+        assert!(h.full < 0.0);
     }
 
     #[test]
