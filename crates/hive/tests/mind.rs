@@ -263,3 +263,39 @@ fn saved_mind_goes_on_the_same() {
     assert!(Mind::restore(&g, None, &[1, 2, 3]).is_err());
     assert!(Mind::restore(&Game::new(11), None, &blocks["hive"]).is_err(), "память от другого города");
 }
+
+/// Осада: человека видели в доме — стаи окружают его и соседний, куда ведёт подвал или крыша, и ищут внутри. Через две с половиной минуты у каждой двери кто-то побывал.
+#[test]
+fn siege_closes_every_way_out() {
+    for seed in [2, 3, 5, 7] {
+        let mut g = game(seed, [12.5, 40.0, 12.5]);
+        // Улей в полной силе: командует всеми стаями.
+        g.lived = 3600.0;
+        let mut m = Mind::new(&g);
+        let near = |i: usize| g.horde.bodies.iter().filter(|b| m.know.sites[i].gap(b.p) < 90.0).count();
+        let house = (0..m.know.sites.len()).filter(|&i| m.know.sites[i].floors > 1 && !m.know.links[i].is_empty()).max_by_key(|&i| (near(i), i)).expect("дом с проходом к соседу");
+        let r = m.know.sites[house].r;
+        let mut edge: Vec<(Cell, (i32, i32))> = (r.x0..=r.x1).flat_map(|x| [([x, G + 1, r.z0], (0, -1)), ([x, G + 1, r.z1], (0, 1))]).collect();
+        edge.extend((r.z0..=r.z1).flat_map(|z| [([r.x0, G + 1, z], (-1, 0)), ([r.x1, G + 1, z], (1, 0))]));
+        edge.retain(|e| matches!(g.c.w.get(e.0), B::Door | B::DoorOpen | B::Locked | B::Boards));
+        let at = cell(m.know.sites[house].mid());
+        let (mut orders, mut held) = (std::collections::BTreeSet::new(), vec![false; edge.len()]);
+        for n in 0..30 * 150 {
+            // Из окна его видят снова и снова.
+            if n % 600 == 0 {
+                g.events.push(sight([at[0], G + 1, at[2]]));
+            }
+            g.players[0].p = [12.5, 40.0, 12.5];
+            g.step(DT, &[]);
+            m.tick(&mut g);
+            orders.extend(m.orders.iter().cloned());
+            for ((c, d), h) in edge.iter().zip(&mut held) {
+                *h |= g.horde.bodies.iter().any(|b| b.alive() && dist(b.p, mid([c[0] + d.0 * 2, c[1], c[2] + d.1 * 2])) < 5.0);
+            }
+        }
+        let has = |what: &str, i: usize| orders.iter().any(|o| o.contains(&format!("{what} здание {}", i + 1)));
+        assert!(has("окружить", house) && has("обыскать", house), "сид {seed}, дом {}: {orders:?}", house + 1);
+        assert!(m.know.links[house].iter().any(|l| has("окружить", l.0)), "сид {seed}, дом {}: соседа не закрыли, {orders:?}", house + 1);
+        assert!(held.iter().all(|h| *h), "сид {seed}, дом {}: двери {edge:?}, закрыты {held:?}", house + 1);
+    }
+}

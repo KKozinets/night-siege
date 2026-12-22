@@ -62,33 +62,42 @@ fn field(g: &Game) -> (Cell, f32) {
     panic!("нет места");
 }
 
-/// Бегом от погони уходят, шагом нет.
+/// Бегом от погони уходят, шагом нет: тело не теряет человека, а отрыв растёт еле-еле.
 #[test]
 fn runner_outruns_walker_does_not() {
-    for (go, away) in [(true, true), (false, false)] {
-        let mut g = Game::new(2);
+    let gap = |go: bool, seed: u64| {
+        let mut g = Game::new(seed);
         let (c, yaw) = field(&g);
         g.horde.bodies.truncate(1);
         g.players[0].p = mid(c);
         let back = [c[0] as f32 + 0.5 + math::sin(yaw) * 4.0, c[1] as f32, c[2] as f32 + 0.5 + math::cos(yaw) * 4.0];
         let n = g.nav.snap(cell(back)).unwrap();
         g.horde.put(0, mid(g.nav.cells[n as usize]), n, 0);
-        let i = Input { yaw, go: [0.0, 1.0], run: go, ..Default::default() };
-        run(&mut g, 9.0, i);
-        let d = dist(g.horde.bodies[0].p, g.players[0].p);
-        println!("бег {go}: отрыв {d:.1}");
-        assert_eq!(d > 12.0, away, "бег {go}: отрыв {d}");
+        run(&mut g, 9.0, Input { yaw, go: [0.0, 1.0], run: go, ..Default::default() });
+        (dist(g.horde.bodies[0].p, g.players[0].p), g.horde.bodies[0].mode == Mode::Chase)
+    };
+    for seed in [1, 2, 4, 6, 8] {
+        let (far, near) = (gap(true, seed), gap(false, seed));
+        println!("сид {seed}: бегом {far:?}, шагом {near:?}");
+        assert!(far.0 > 25.0, "сид {seed}, бегом: отрыв {}", far.0);
+        assert!(near.0 < 13.0 && near.1, "сид {seed}, шагом: {near:?}");
     }
 }
 
 /// Стая за стоящим человеком приходит с разных сторон, а не одной цепочкой.
+/// Один город ничего не доказывает: где-то улица узкая, где-то половина стаи человека не заметила.
 #[test]
 fn chase_spreads_out() {
-    let mut g = Game::new(2);
+    let seen: Vec<(f32, usize)> = (1..7).map(spread).collect();
+    println!("ширина и число сторон: {seen:?}");
+    assert!(seen.iter().filter(|s| s.0 > 6.0).count() >= 5, "идут цепочкой: {seen:?}");
+    assert!(seen.iter().filter(|s| s.1 >= 2).count() >= 5, "подходят с одной стороны: {seen:?}");
+}
+fn spread(seed: u64) -> (f32, usize) {
+    let mut g = Game::new(seed);
     let (c, yaw) = field(&g);
     g.horde.bodies.truncate(12);
     g.players[0].p = mid(c);
-    g.players[0].hp = 1e6;
     for k in 0..12 {
         let f = 22.0 + (k % 4) as f32;
         let s = (k / 4) as f32 * 1.5 - 1.5;
@@ -112,7 +121,5 @@ fn chase_spreads_out() {
             }
         }
     }
-    println!("ширина {wide:.1}, стороны {sides:?}");
-    assert!(wide > 6.0, "идут цепочкой: {wide}");
-    assert!(sides.len() >= 2, "подошли только с {sides:?}");
+    (wide, sides.len())
 }

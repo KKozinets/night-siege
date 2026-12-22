@@ -233,6 +233,6 @@ mod tests {
         assert_eq!(size(UVec2::new(1920, 1080), 1.0), UVec2::new(1920, 1080));
         assert_eq!(size(UVec2::new(1920, 1080), 0.7), UVec2::new(1344, 756));
         let s = size(UVec2::new(1367, 769), 0.85);
-        assert!(s.x % 2 == 0 && s.y % 2 == 0 && s.y < 769, "{s}");
+        assert!(s.x.is_multiple_of(2) && s.y.is_multiple_of(2) && s.y < 769, "{s}");
     }
 }
