@@ -18,7 +18,7 @@ pub use pack::{Group, Order, Task};
 pub use path::around;
 pub use save::Flow;
 pub use tuning::{Eyes, Growth, Pace, Reflex, Tuning};
-use path::stroll;
+use path::{shut, stroll, yard};
 
 use citygen::{A, City, E};
 use news::{News, Note};
@@ -215,7 +215,7 @@ impl Horde {
     /// Новая стая у клетки at.
     fn pack(&mut self, env: &mut Env, at: u32, task: Task, size: usize) {
         let skip = if matches!(task, Task::Ambush) { 3 } else { SPREAD };
-        let (g, spots) = (self.groups.len(), around(env.nav, at, PER * 5, skip));
+        let (g, spots) = (self.groups.len(), if skip == SPREAD { yard(&env.city.w, env.nav, at, PER * 5, skip) } else { around(env.nav, at, PER * 5, skip) });
         for k in 0..size {
             let n = spots[(k * 7) % spots.len()];
             self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng));

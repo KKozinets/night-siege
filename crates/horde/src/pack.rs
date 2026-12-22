@@ -137,7 +137,7 @@ impl Horde {
                 if (2..12).any(|y| env.city.w.get([to[0], to[1] + y, to[2]]).solid()) {
                     continue;
                 }
-                self.groups[g].spots = around(env.nav, n, PER * 5, SPREAD);
+                self.groups[g].spots = yard(&env.city.w, env.nav, n, PER * 5, SPREAD);
                 break;
             }
         }
@@ -186,16 +186,22 @@ impl Horde {
     }
 
     /// Маршруты стай считаются понемногу, чтобы игра не дёргалась, и только до тех тел, которым они нужны. Вызывать в начале шага.
-    pub fn waves(&mut self, nav: &Nav) {
+    /// Запертую дверь стая обходит, а ломает, только если другого пути нет или он длиннее на два квартала.
+    pub fn waves(&mut self, w: &World, nav: &Nav) {
         let mut left = 90_000;
         for g in self.groups.iter_mut().filter(|g| g.wait) {
             g.wait = left == 0;
             while left > 0 {
                 let Some(c) = g.wave.pop_front() else { break };
                 left -= 1;
-                let k = g.flow[c as usize] + 1;
+                let at = g.flow[c as usize];
                 for n in nav.near[c as usize] {
-                    if n != NONE && g.flow.get(n as usize) == Some(&FAR) {
+                    if n == NONE {
+                        continue;
+                    }
+                    let k = at.saturating_add(if shut(w.get(nav.cells[n as usize])) { 60 } else { 1 });
+                    // Через дом дошли раньше, а в обход вышло короче: шаги пересчитываются.
+                    if g.flow.get(n as usize).is_some_and(|&v| v > k) {
                         g.flow[n as usize] = k;
                         g.wave.push_back(n);
                     }
