@@ -1,4 +1,4 @@
-//! Выживший-программа: ищет еду, воду, оружие и детали для машины, бежит от погони, отбивается.
+//! Выживший-программа: ищет еду, воду, оружие, детали для машины (в режиме «Побег») или обыскивает всё подряд, бежит от погони, отбивается.
 //! Нужен для прогонов без графики (`run`) и для тестов: партия с ботом на одном сиде всегда одинакова.
 use crate::*;
 
@@ -19,6 +19,9 @@ pub struct Bot {
     stuck: f32,
     last: V3,
     bad: Set<Cell>,
+    /// Ящик, к которому идёт, когда ничего срочного не нужно.
+    chest: Option<Cell>,
+    since: f32,
     press: f32,
 }
 
@@ -28,7 +31,7 @@ impl Bot {
     }
 
     /// Ближайший ящик с нужной вещью и признак «это машина».
-    fn next_goal(&self, g: &Game, k: usize) -> Option<(Cell, bool)> {
+    fn next_goal(&mut self, g: &Game, k: usize) -> Option<(Cell, bool)> {
         let m = &g.players[k];
         // При равных расстояниях — меньшая клетка, чтобы выбор не зависел от порядка в таблице.
         let want = |i: Item| g.loot.iter().filter(|(c, v)| v.contains(&i) && !self.bad.contains(*c)).map(|x| *x.0).min_by_key(|c| ((dist(mid(*c), m.p) * 10.0) as i32, *c));
@@ -44,6 +47,18 @@ impl Bot {
             && let Some(c) = want(Item::Knife) {
                 return Some((c, false));
             }
+        if !g.setup.escape {
+            // Обыскивает ближайшее и не бросает начатое, если по дороге что-то оказалось ближе.
+            // Слишком долго идёт к одному ящику: значит, застрял.
+            if let Some(c) = self.chest.filter(|_| g.time - self.since > 120.0) {
+                self.bad.insert(c);
+            }
+            if self.chest.is_none_or(|c| g.opened.contains(&c) || self.bad.contains(&c)) {
+                self.since = g.time;
+                self.chest = g.loot.keys().filter(|c| !g.opened.contains(*c) && !self.bad.contains(*c)).min_by_key(|c| ((dist(mid(**c), m.p) * 10.0) as i32, **c)).copied();
+            }
+            return self.chest.map(|c| (c, false));
+        }
         for (n, (i, need)) in g.rules.car.iter().enumerate() {
             if g.parts[n] + m.has(*i) < *need {
                 return want(*i).map(|c| (c, false));
@@ -108,6 +123,11 @@ impl Bot {
                     p.push(n);
                 }
                 p.reverse();
+                // Дойти нельзя или уже на месте, а ящик не достать: другой цели, кроме машины, есть замена.
+                if p.is_empty() && !car {
+                    self.bad.insert(c);
+                    return Drive::Skip;
+                }
                 self.path = p;
                 self.goal = goal;
                 if self.stuck > 2.0 {

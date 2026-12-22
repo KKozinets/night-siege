@@ -23,10 +23,10 @@ impl Game {
     /// Деталь, которую игрок может поставить в машину сейчас.
     fn part_to_fit(&self, k: usize) -> Option<usize> {
         let car = &self.rules.car;
-        (0..car.len()).find(|&n| self.parts[n] < car[n].1 && self.players[k].has(car[n].0) > 0)
+        (0..car.len()).find(|&n| self.setup.escape && self.parts[n] < car[n].1 && self.players[k].has(car[n].0) > 0)
     }
     fn car_ready(&self) -> bool {
-        self.rules.car.iter().zip(&self.parts).all(|(need, have)| *have >= need.1)
+        self.setup.escape && self.rules.car.iter().zip(&self.parts).all(|(need, have)| *have >= need.1)
     }
 
     /// Подсказка, что сделает E.
@@ -39,6 +39,9 @@ impl Game {
         }
         if let Some((c, b)) = self.target(k) {
             if self.at_car(c) {
+                if !self.setup.escape {
+                    return Some("Мотор разбит, машина не поедет".into());
+                }
                 if let Some(n) = self.part_to_fit(k) {
                     return Some(format!("E: поставить: {}", r.item(r.car[n].0).name.to_lowercase()));
                 }

@@ -1,5 +1,6 @@
 //! Охота без графики: выживший-программа против улья.
-//! run <seed> <минут> <claude|qwen|none> <ускорение>
+//! run <seed> <минут> <claude|qwen|none> <ускорение> <hold|escape>
+//! hold — продержаться как можно дольше (обычная партия), escape — режим «Побег».
 use hive::*;
 use sim::bot::{Bot, Drive};
 use sim::*;
@@ -12,7 +13,13 @@ fn main() {
     let num = |i: usize, d: &str| arg(i, d).parse::<f32>().unwrap_or_else(|_| panic!("аргумент {i} должен быть числом"));
     let seed = arg(1, "1").parse().expect("сид должен быть целым числом");
     let (mins, who, fast) = (num(2, "20"), arg(3, "none"), num(4, "1"));
-    let mut g = Game::new(seed);
+    let rules = Rules::standard();
+    let escape = match arg(5, "hold").as_str() {
+        "hold" => false,
+        "escape" => true,
+        m => panic!("режим {m} неизвестен: hold или escape"),
+    };
+    let mut g = Game::start(Setup { escape, ..Setup::new(seed, &rules) }, rules).expect("обычные настройки подходят");
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hive");
     let mut mind = match who.as_str() {
         "claude" => Some(Mind::new(Link::files(dir), &g)),
@@ -25,7 +32,10 @@ fn main() {
     let t0 = Instant::now();
     let dt = 1.0 / 30.0;
     let mut shown = String::new();
-    println!("старт {}, машина {}, ключи в здании {} этаж {}", spot(&g, g.c.start), spot(&g, g.c.car), g.key_at.0 + 1, g.key_at.1);
+    println!("старт {}", spot(&g, g.c.start));
+    if escape {
+        println!("машина {}, ключи в здании {} этаж {}", spot(&g, g.c.car), g.key_at.0 + 1, g.key_at.1);
+    }
     while g.time < mins * 60.0 && g.end.is_none() {
         let i = match bot.drive(&g, 0, dt) {
             Drive::Step(i) => i,
@@ -78,6 +88,7 @@ fn main() {
         }
     }
     let me = &g.players[0];
+    println!("ПРОДЕРЖАЛСЯ {}, день {}, обыскано ящиков {}", span(g.lived), g.day, g.opened.len());
     println!("СВЕРКА {:016x}", g.digest());
     println!("ИТОГ {:?} за {:.0} с, hp {:.0}, еда {:.0}, вода {:.0}, детали {:?}, погонь {spotted}, убито {}, шаг в среднем {:?}, худший {:?}", g.end, g.time, me.hp, me.food, me.water, g.parts, g.kills(), spent / steps.max(1), worst);
 }
