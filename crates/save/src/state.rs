@@ -1,0 +1,275 @@
+//! Состояние партии в байтах и обратно.
+use crate::{Error, layout};
+use horde::{Event, Flow, Horde};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use sim::{Bottle, Drop, End, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup};
+use std::collections::BTreeMap;
+use std::hash::Hasher;
+use world::*;
+
+/// Поднимается, когда меняется смысл сохранённых чисел. Изменение полей ловится само, по раскладке.
+pub const VERSION: u32 = 1;
+const MAGIC: [u8; 8] = *b"NSIEGE\r\n";
+/// MAGIC, версия, раскладка, сверка остального.
+const HEAD: usize = 8 + 4 + 8 + 8;
+
+/// Блоки других частей игры по имени: разум улья, клиент. Что внутри, знает только хозяин блока.
+pub type Blocks = BTreeMap<String, Vec<u8>>;
+
+/// Что показать в списке сохранений, не загружая партию.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Meta {
+    pub name: String,
+    /// Секунды с начала 1970 года.
+    pub at: u64,
+    pub setup: Setup,
+    pub lived: f64,
+    pub day: u32,
+    pub players: u32,
+}
+impl Meta {
+    pub fn new(g: &Game, name: &str, at: u64) -> Self {
+        Meta { name: name.into(), at, setup: g.setup, lived: g.lived, day: g.day, players: g.players.len() as u32 }
+    }
+}
+
+/// При записи — ссылка на живую партию, при чтении — своё значение. Так запись и чтение описаны одной структурой.
+enum Ref<'a, T> {
+    Live(&'a T),
+    Read(T),
+}
+impl<T> Ref<'_, T> {
+    fn own(self) -> T {
+        match self {
+            Ref::Read(v) => v,
+            Ref::Live(_) => unreachable!("состояние для записи не разбирают"),
+        }
+    }
+}
+impl<T: Serialize> Serialize for Ref<'_, T> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Ref::Live(v) => v.serialize(s),
+            Ref::Read(v) => v.serialize(s),
+        }
+    }
+}
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ref<'_, T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        T::deserialize(d).map(Ref::Read)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct State<'a> {
+    origin: Origin,
+    /// Сверка файлов данных, с которыми шла партия.
+    rules: u64,
+    players: Ref<'a, Vec<Player>>,
+    horde: Ref<'a, Horde>,
+    flows: Vec<Option<Flow>>,
+    // Таблицы записаны по порядку клеток: одинаковые партии дают одинаковые файлы.
+    loot: Vec<(Cell, Ref<'a, Vec<Item>>)>,
+    opened: Vec<Cell>,
+    boards: Vec<(Cell, f32)>,
+    bottles: Ref<'a, Vec<Bottle>>,
+    drops: Ref<'a, Vec<Drop>>,
+    events: Ref<'a, Vec<Event>>,
+    time: f32,
+    lived: f64,
+    clock: f32,
+    day: u32,
+    parts: Ref<'a, Vec<u32>>,
+    engine: f32,
+    end: Option<End>,
+    key_at: (usize, i32),
+    rng: Ref<'a, Rng>,
+    /// Изменённые блоки города.
+    blocks: Vec<(Cell, B)>,
+    nav: NavPatch,
+    /// Шаги от старта для клеток, которых в целом городе не было.
+    links: Vec<u16>,
+    /// Ящики, где записка ещё лежит.
+    notes: Vec<Cell>,
+}
+
+fn sorted<K: Ord + Copy, V>(m: impl Iterator<Item = (K, V)>) -> Vec<(K, V)> {
+    let mut v: Vec<(K, V)> = m.collect();
+    v.sort_by_key(|x| x.0);
+    v
+}
+fn keys<K: Ord + Copy>(m: impl Iterator<Item = K>) -> Vec<K> {
+    let mut v: Vec<K> = m.collect();
+    v.sort();
+    v
+}
+
+impl<'a> State<'a> {
+    pub(crate) fn new(g: &'a Game) -> Result<Self, Error> {
+        if !g.intact() {
+            return Err(Error::Unknown("постоянная часть города"));
+        }
+        // Без «..»: новое поле партии не даст собрать проект, пока его не добавят сюда или явно не пропустят.
+        let Game {
+            setup: _, // в Meta
+            origin,
+            rules,
+            c,
+            nav,
+            players,
+            horde,
+            loot,
+            opened,
+            boards,
+            bottles,
+            drops,
+            events,
+            fx: _, // звуки и вспышки одного кадра
+            time,
+            lived,
+            clock,
+            day,
+            parts,
+            engine,
+            end,
+            key_at,
+            links,
+            rng,
+        } = g;
+        Ok(State {
+            origin: *origin,
+            rules: rules.print,
+            players: Ref::Live(players),
+            horde: Ref::Live(horde),
+            flows: horde.flows(nav),
+            loot: sorted(loot.iter().map(|(k, v)| (*k, Ref::Live(v)))),
+            opened: keys(opened.iter().copied()),
+            boards: sorted(boards.iter().map(|(k, v)| (*k, *v))),
+            bottles: Ref::Live(bottles),
+            drops: Ref::Live(drops),
+            events: Ref::Live(events),
+            time: *time,
+            lived: *lived,
+            clock: *clock,
+            day: *day,
+            parts: Ref::Live(parts),
+            engine: *engine,
+            end: *end,
+            key_at: *key_at,
+            rng: Ref::Live(rng),
+            blocks: sorted(c.w.edits.iter().map(|&k| (k, c.w.get(k)))),
+            nav: nav.patch(),
+            links: links[nav.base()..].to_vec(),
+            notes: keys(c.notes.keys().copied()),
+        })
+    }
+
+    fn game(self, setup: Setup, rules: Rules) -> Result<Game, Error> {
+        let broken = |e: &str| Error::Broken(e.into());
+        let fresh = Game::start(setup, rules).map_err(Error::Broken)?;
+        if fresh.origin != self.origin {
+            return Err(Error::City);
+        }
+        let same_rules = fresh.rules.print == self.rules;
+        let Game { rules, mut c, mut nav, mut links, .. } = fresh;
+        for (at, b) in self.blocks {
+            c.w.set(at, b);
+            // Дверь открыли и закрыли: блок прежний, но клетка числится изменённой.
+            c.w.edits.insert(at);
+        }
+        // Клиент построит город сразу в этом виде, перестраивать нечего.
+        c.w.dirty.clear();
+        let left: Set<Cell> = self.notes.into_iter().collect();
+        c.notes.retain(|k, _| left.contains(k));
+        nav.apply(self.nav).map_err(Error::Broken)?;
+        links.extend(self.links);
+        let mut players = self.players.own();
+        let mut horde = self.horde.own();
+        if links.len() != nav.cells.len() || players.is_empty() || players.len() > MAX_PLAYERS || self.key_at.0 >= c.places.len() {
+            return Err(broken("части файла не подходят друг к другу"));
+        }
+        horde.check(&nav, &c, players.len()).map_err(Error::Broken)?;
+        horde.set_flows(&nav, self.flows).map_err(Error::Broken)?;
+        let mut parts = self.parts.own();
+        if !same_rules {
+            // Данные игры поправили: начатые действия ссылаются на них номерами, их нужно начать заново.
+            players.iter_mut().for_each(|p| p.act = None);
+            parts.resize(rules.car.len(), 0);
+        }
+        Ok(Game {
+            setup,
+            origin: self.origin,
+            rules,
+            c,
+            nav,
+            players,
+            horde,
+            loot: self.loot.into_iter().map(|(k, v)| (k, v.own())).collect(),
+            opened: self.opened.into_iter().collect(),
+            boards: self.boards.into_iter().collect(),
+            bottles: self.bottles.own(),
+            drops: self.drops.own(),
+            events: self.events.own(),
+            fx: vec![],
+            time: self.time,
+            lived: self.lived,
+            clock: self.clock,
+            day: self.day,
+            parts,
+            engine: self.engine,
+            end: self.end,
+            key_at: self.key_at,
+            links,
+            rng: self.rng.own(),
+        })
+    }
+}
+
+/// FNV-1a по байтам: ловит обрезанный и испорченный файл.
+fn sum(b: &[u8]) -> u64 {
+    let mut d = Digest::default();
+    d.write(b);
+    d.finish()
+}
+/// Сверка раскладки всего, что лежит в файле.
+fn print() -> u64 {
+    sum(layout().as_bytes())
+}
+
+/// Партия в байтах. blocks — что добавили разум улья и клиент.
+pub fn pack(g: &Game, meta: &Meta, blocks: &Blocks) -> Result<Vec<u8>, Error> {
+    let body = postcard::to_stdvec(&(meta, blocks, State::new(g)?)).map_err(|e| Error::Broken(e.to_string()))?;
+    let mut out = Vec::with_capacity(HEAD + body.len());
+    out.extend(MAGIC);
+    out.extend(VERSION.to_le_bytes());
+    out.extend(print().to_le_bytes());
+    out.extend(sum(&body).to_le_bytes());
+    out.extend(body);
+    Ok(out)
+}
+
+/// Проверенное содержимое файла.
+fn body(file: &[u8]) -> Result<&[u8], Error> {
+    let Some((head, body)) = file.split_at_checked(HEAD).filter(|x| x.0.starts_with(&MAGIC)) else { return Err(Error::Foreign) };
+    let int = |a: usize| u64::from_le_bytes(head[a..a + 8].try_into().expect("восемь байт"));
+    let version = u32::from_le_bytes(head[8..12].try_into().expect("четыре байта"));
+    if version != VERSION || int(12) != print() {
+        return Err(Error::Version);
+    }
+    if int(20) != sum(body) {
+        return Err(Error::Broken("сверка не совпала".into()));
+    }
+    Ok(body)
+}
+
+/// Описание сохранения без загрузки партии.
+pub fn meta(file: &[u8]) -> Result<Meta, Error> {
+    postcard::take_from_bytes(body(file)?).map(|m| m.0).map_err(|e| Error::Broken(e.to_string()))
+}
+
+/// Партия из байтов. rules — данные игры, обычно `Rules::standard()`; если они с тех пор изменились, партия идёт по новым.
+pub fn unpack(file: &[u8], rules: Rules) -> Result<(Game, Meta, Blocks), Error> {
+    let (meta, blocks, state): (Meta, Blocks, State) = postcard::from_bytes(body(file)?).map_err(|e| Error::Broken(e.to_string()))?;
+    let game = state.game(meta.setup, rules)?;
+    Ok((game, meta, blocks))
+}
