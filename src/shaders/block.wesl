@@ -84,11 +84,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         } else if street && n.y > 0.5 {
             // Лужи и мокрый асфальт в низинах.
             let low = noise(p * 0.23 + 11.0) * 0.62 + noise(p * 0.9) * 0.28 + noise(p * 3.1) * 0.10;
-            let wet = smoothstep(0.60, 0.70, low) * open;
-            let pool = smoothstep(0.705, 0.725, low) * open;
+            let wet = smoothstep(0.62, 0.74, low) * open;
+            let pool = smoothstep(0.755, 0.765, low) * open;
             c *= 1.0 - 0.45 * wet;
             rough = mix(mix(rough, 0.55, wet), 0.07, pool);
             slope *= 1.0 - pool;
+            pbr.specular_occlusion *= 1.0 - 0.6 * pool;
         }
     }
     pbr.material.base_color = alpha_discard(pbr.material.flags, pbr.material.alpha_cutoff, vec4(c, color.a));
@@ -122,7 +123,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let up = reflect(-pbr.V, pbr.N);
         let cloud = 0.75 + 0.5 * noise(vec3(up.xz / (abs(up.y) + 0.25) * 2.0 + p.xz * 0.05, 1.0));
         let shine = clamp(edge * select(0.42, 0.85, mirror) + 0.05, 0.0, 1.0) * smoothstep(0.4, 1.0, sky) * cloud;
-        pbr.material.emissive += vec4(fog.base_color.rgb * shine, 0.0);
+        pbr.material.emissive += vec4(fog.base_color.rgb * shine * select(0.4, 1.0, mirror), 0.0);
         if mirror {
             pbr.material.base_color.a = max(pbr.material.base_color.a, shine);
         }

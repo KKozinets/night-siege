@@ -7,7 +7,7 @@ use crate::{
     look::{ModelSkin, tag},
     session::{Session, melee},
 };
-use bevy::{mesh::MeshTag, platform::collections::HashMap, prelude::*};
+use bevy::{light::NotShadowCaster, mesh::MeshTag, platform::collections::HashMap, prelude::*};
 use sim::{ALL_ITEMS, Item};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use world::{NY, cell};
@@ -16,6 +16,8 @@ use world::{NY, cell};
 const FAR: f32 = 170.0;
 /// Ближе — подробные части, дальше — простые и без собственной тени в самой дали.
 const NEAR: f32 = 20.0;
+/// С этого номера идут фигуры проверочного снимка.
+const SHOW: u32 = 1 << 20;
 /// От колена до подошвы.
 const SHIN: f32 = HIP - THIGH;
 
@@ -31,6 +33,9 @@ struct Figure {
     root: Entity,
     parts: [Entity; PARTS],
     held: Entity,
+    /// Лужа крови под убитым: появляется, когда тело легло, и растекается.
+    pool: Option<Entity>,
+    spill: f32,
     weapon: Option<Item>,
     set: usize,
     /// Подробные сейчас части или простые.
@@ -67,12 +72,17 @@ struct Wardrobe {
     sets: Vec<[[Handle<Mesh>; PARTS]; 2]>,
     /// Оружие в руке, по номеру предмета.
     arms: Vec<Option<Handle<Mesh>>>,
+    pools: [Handle<Mesh>; 3],
 }
 
 #[derive(Resource, Default)]
 struct Crowd {
     all: HashMap<Who, Figure>,
 }
+
+/// Проверочный снимок: все наряды и движения рядами перед глазами. В игре его нет.
+#[derive(Resource, Default)]
+pub struct Parade(pub bool);
 
 /// Фонарик другого игрока.
 #[derive(Component)]
@@ -86,6 +96,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     });
     commands.insert_resource(Wardrobe {
         sets: sets.into_iter().map(|s| s.map(|parts| parts.map(|m| meshes.add(m)))).collect(),
+        pools: [0.0, 1.0, 2.0].map(|k| meshes.add(figure::pool(k).mesh())),
         arms: ALL_ITEMS.iter().map(|i| crate::arms::weapon(*i).map(|b| meshes.add(crate::shapes::model(&b)))).collect(),
     });
 }
@@ -108,7 +119,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, at: 
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
     commands.entity(id(ForeR)).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
-    Figure { root, parts, held, weapon: None, set, fine: false, was: at, phase, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
+    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, fine: false, was: at, phase, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
 }
 
 /// Что фигура делает сейчас.
@@ -141,6 +152,8 @@ struct Pose {
 struct Joints {
     turn: [Quat; PARTS],
     hip: f32,
+    /// Поворот ружья в кисти, чтобы ствол смотрел туда же, куда глаза.
+    gun: Option<Quat>,
 }
 
 /// Своё случайное число тела по номеру свойства, 0..1.
@@ -172,6 +185,7 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
     use Part::*;
     let r = |k: u32| trait_of(p.seed, k);
     let mut t = [Quat::IDENTITY; PARTS];
+    let mut hold = None;
     let rx = Quat::from_rotation_x;
     let up = 1.0 - f.fall;
     let run = f.stride * ((p.speed - 2.2) / 2.5).clamp(0.0, 1.0);
@@ -248,6 +262,9 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
             let to = aim * (to - Vec3::Y * 0.3) + Vec3::Y * 0.3 - chest;
             let (u, l) = arm_to(to, Vec3::new(s * 0.6, -1.0, 0.1));
             (t[ArmL as usize + k], t[ForeL as usize + k]) = (u, l);
+            if k == 1 {
+                hold = Some((u * l).inverse() * aim);
+            }
         }
     }
 
@@ -279,7 +296,7 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
             }
         }
     }
-    Joints { turn: t, hip }
+    Joints { turn: t, hip, gun: hold }
 }
 
 fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform>) {
@@ -318,6 +335,9 @@ fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform
             *place = t;
         }
     };
+    if let Some(q) = j.gun {
+        set(f.held, Transform::from_xyz(0.0, -GRIP, 0.0).with_rotation(q));
+    }
     // Нечётные падают ничком. Тело ложится серединой на прежнее место.
     let face_down = p.crawl || trait_of(p.seed, 14) >= 0.5;
     let back = if face_down { -1.0 } else { 1.0 };
@@ -351,7 +371,7 @@ pub fn sky_at(s: &Session, p: Vec3) -> f32 {
     if !roofed(0, 0) {
         return 1.0;
     }
-    let mut best: f32 = 0.12;
+    let mut best: f32 = 0.3;
     for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)] {
         for d in 1..=7 {
             if full(get([x * d, 1, z * d])) {
@@ -366,7 +386,7 @@ pub fn sky_at(s: &Session, p: Vec3) -> f32 {
     best
 }
 
-fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, Res<ModelSkin>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>) {
+fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, Res<ModelSkin>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>, parade: Res<Parade>) {
     let dt = time.delta_secs();
     let now = s.now();
     let eye = Vec3::from(now.people[s.me()].p);
@@ -374,10 +394,13 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
     let c = &mut *crowd;
     c.all.retain(|who, f| {
         let keep = match *who {
-            Who::Body(i) => now.body(i).is_some_and(|b| near(b.p)),
-            Who::Person(k) => k < now.people.len(),
+            Who::Body(i) => now.body(i).is_some_and(|b| near(b.p)) || parade.0 && i >= SHOW,
+            Who::Person(k) => k < now.people.len() || parade.0 && k >= 90,
         };
         if !keep {
+            if let Some(e) = f.pool {
+                commands.entity(e).despawn();
+            }
             commands.entity(f.root).despawn();
         }
         keep
@@ -429,8 +452,47 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             }
         }
         pose(f, &mut p, dt, places);
+        // Кровь растекается секунд десять.
+        if p.flat && !p.alive && f.fall >= 1.0 && f.spill < 1.0 {
+            f.spill = if f.age <= 3 { 1.0 } else { (f.spill + dt * 0.1).min(1.0) };
+            let e = *f.pool.get_or_insert_with(|| commands.spawn((Mesh3d(w.pools[p.seed as usize % 3].clone()), MeshMaterial3d(skin.0.clone()), mark.clone(), NotShadowCaster)).id());
+            let size = 0.25 + 0.75 * f.spill.sqrt();
+            commands.entity(e).insert(Transform::from_translation(p.at + Vec3::Y * 0.008).with_rotation(Quat::from_rotation_y(p.yaw)).with_scale(Vec3::new(size, 1.0, size)));
+        }
     };
 
+    if parade.0 {
+        // Ряды: шаг по фазам, погоня по фазам, удар от замаха до конца, лежащие, люди с оружием.
+        let me = &now.people[s.me()];
+        let turn = Quat::from_rotation_y(me.yaw);
+        for k in 0..40u32 {
+            let (row, col) = (k / 8, k % 8);
+            let at = Vec3::from(me.p) + turn * Vec3::new((col as f32 - 3.5) * 1.05, 0.0, -3.0 - 1.9 * row as f32);
+            let person = row == 0;
+            let gun = person && col % 2 == 1;
+            let p = Pose {
+                at,
+                yaw: me.yaw + if row == 1 || row == 2 { FRAC_PI_2 } else { PI + 0.35 },
+                pitch: 0.0,
+                speed: [if col > 5 { 1.8 } else { 0.0 }, 1.3, 4.2, 0.6, 0.0][row as usize],
+                reach: row == 2 || row == 3,
+                flat: row == 4,
+                crawl: false,
+                blow: if row == 3 { col as f32 / 8.0 } else { 0.0 },
+                walk: 0.0,
+                crouch: person && col == 2,
+                stun: false,
+                alive: person,
+                gun,
+                armed: person,
+                seed: 7 * k + col,
+                time: k as f32,
+            };
+            // Номер подобран так, чтобы наряды шли по порядку.
+            let who = if person { Who::Person(90 + k as usize) } else { Who::Body(SHOW + k * 7 % 8 + 8 * k) };
+            show(who, p, false, person.then_some([Item::Axe, Item::Rifle, Item::Bat, Item::Shotgun, Item::Machete, Item::Pistol, Item::Crowbar, Item::Carbine][col as usize]), col as f32 * TAU / 8.0, &mut commands, &mut places);
+        }
+    }
     for b in now.bodies.iter().filter(|b| near(b.p)) {
         let p = Pose {
             at: b.p.into(),
@@ -483,11 +545,15 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
 fn clear(mut commands: Commands, mut crowd: ResMut<Crowd>) {
     for f in crowd.all.drain() {
         commands.entity(f.1.root).despawn();
+        if let Some(e) = f.1.pool {
+            commands.entity(e).despawn();
+        }
     }
 }
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Crowd>()
+        .init_resource::<Parade>()
         .add_systems(Startup, setup)
         .add_systems(Update, figures.after(crate::player::camera).run_if(in_state(Phase::Play)))
         .add_systems(OnExit(Phase::Play), clear);

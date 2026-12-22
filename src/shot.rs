@@ -6,10 +6,11 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--row` (показать быстрые клавиши). `--menu home|new|help|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--row` (показать быстрые клавиши), `--parade` (все фигуры и движения рядами). `--menu home|new|help|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики.
 use crate::{
     Phase, Quit,
+    bodies::Parade,
     chunks::Chunks,
     hud::Hud,
     input::Controls,
@@ -38,6 +39,8 @@ pub struct Shot {
     screen: Screen,
     bare: bool,
     steps: u32,
+    /// Все наряды и движения рядами.
+    parade: bool,
     /// Быстрые клавиши на виду.
     row: bool,
     /// Вещь под курсором в сумке.
@@ -123,6 +126,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = value()?.split(',').map(|v| num(v.trim().into())).collect::<Result<Vec<_>, _>>()?;
                 s.stage.body_at = Some(v.try_into().map_err(|_| "--state: нужны здоровье,еда,вода,силы".to_string())?);
             }
+            "--parade" => s.parade = true,
             "--loot" => s.stage.loot = true,
             "--row" => s.row = true,
             "--help" => s.screen = Screen::Help,
@@ -177,7 +181,7 @@ fn run(
     (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, Without<ChildOf>>),
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
-    busy: Query<(), With<Screenshot>>,
+    (busy, mut parade): (Query<(), With<Screenshot>>, ResMut<Parade>),
     mut quit: MessageWriter<Quit>,
 ) {
     let Some(shot) = q.list.first().cloned() else {
@@ -196,6 +200,7 @@ fn run(
             hud.row();
         }
         point.item = shot.point;
+        parade.0 = shot.parade;
         let me = s.now().people[s.me()];
         info!("снимок {} с места {:?}, yaw {:.2}, pitch {:.2}", shot.path.display(), me.p, me.yaw, me.pitch);
         (c.yaw, c.pitch, c.light) = (me.yaw, me.pitch, shot.light);

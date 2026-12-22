@@ -101,8 +101,8 @@ fn view(i: Option<Item>) -> Solid {
     // Локти за нижним краем экрана.
     let (right, left) = (back * Vec3::new(0.42, -0.62, 0.66), back * Vec3::new(-0.42, -0.72, 0.52));
     let Some(i) = i else {
-        all.add(&arm(1.0, Vec3::ZERO, Vec3::new(-0.1, 0.35, -0.93).normalize(), Vec3::new(-0.35, 0.9, 0.3), right, 1.55));
-        all.add(&arm(-1.0, Vec3::new(-0.36, -0.02, 0.0), Vec3::new(0.1, 0.35, -0.93).normalize(), Vec3::new(0.35, 0.9, 0.3), left, 1.55));
+        all.add(&arm(1.0, Vec3::ZERO, Vec3::new(-0.1, 0.35, -0.93).normalize(), Vec3::new(-0.35, 0.9, 0.3), right, 2.0));
+        all.add(&arm(-1.0, Vec3::new(-0.36, -0.02, 0.0), Vec3::new(0.1, 0.35, -0.93).normalize(), Vec3::new(0.35, 0.9, 0.3), left, 2.0));
         return all;
     };
     all.add(&solid(&weapon(i).unwrap_or_default()));
@@ -122,7 +122,9 @@ fn view(i: Option<Item>) -> Solid {
         all.add(&arm(1.0, Vec3::new(0.012, 0.0, 0.10), Vec3::new(-0.55, 0.1, -0.83).normalize(), Vec3::Y, right, 1.1));
     } else {
         let tilt = Quat::from_rotation_x(-0.24);
-        all.add(&arm(1.0, Vec3::new(0.0, 0.0, 0.004), tilt * Vec3::NEG_Z, tilt * Vec3::Y, right, 1.35));
+        // У дробовика и карабина нет отдельной рукояти: кисть лежит на шейке приклада.
+        let (at, turn) = if matches!(i, Item::Shotgun | Item::Carbine) { (Vec3::new(0.0, 0.05, 0.075), Quat::from_rotation_x(-0.75)) } else { (Vec3::new(0.0, 0.0, 0.004), tilt) };
+        all.add(&arm(1.0, at, turn * Vec3::NEG_Z, turn * Vec3::Y, right, 1.35));
         match support(i) {
             Some(p) => all.add(&arm(-1.0, Vec3::from(p) + Vec3::Y * 0.004, Vec3::new(0.94, 0.34, 0.0).normalize(), Vec3::NEG_Z, left, 1.0)),
             // Пистолет обнимает и вторая ладонь.
@@ -149,7 +151,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, skin: Res<Mod
     let torch = commands
         .spawn((
             Torch,
-            SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 42.0, radius: 0.02, inner_angle: 0.16, outer_angle: 0.46, shadow_maps_enabled: true, shadow_depth_bias: 0.03, ..default() },
+            SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 42.0, radius: 0.02, inner_angle: 0.08, outer_angle: 0.54, shadow_maps_enabled: true, shadow_depth_bias: 0.03, ..default() },
             // В левой руке: правая с оружием не попадает в луч и не слепит.
             Transform::from_xyz(-0.24, -0.16, 0.05),
         ))
@@ -197,7 +199,7 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMu
 
 fn torch(s: Res<Session>, mut light: Single<&mut SpotLight, With<Torch>>) {
     let me = &s.now().people[s.me()];
-    light.intensity = if me.light && !me.down && me.fallen.is_none() { 2_400_000.0 } else { 0.0 };
+    light.intensity = if me.light && !me.down && me.fallen.is_none() { 1_900_000.0 } else { 0.0 };
 }
 
 /// Движения рук: всё гаснет само.
