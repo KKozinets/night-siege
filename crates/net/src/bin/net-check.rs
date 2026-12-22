@@ -8,6 +8,7 @@
 //!
 //! Ключи: --name имя, --secs секунд игры, --lobby часть названия,
 //! --seed сид, --day минут в сутках, --density плотность улья, если партию создаёте вы,
+//! --at адрес компьютера с лобби, если само не нашлось,
 //! --players сколько ждать, если создатель вы (на отдельном сервере это первый вошедший),
 //! --loss процент потерь, --lag задержка в одну сторону в мс.
 use net::*;
@@ -21,6 +22,7 @@ struct Args {
     day: Option<f32>,
     density: Option<f32>,
     lobby: String,
+    at: Option<String>,
     players: usize,
     faults: Faults,
 }
@@ -29,7 +31,7 @@ fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let what = args.next().unwrap_or("find".into());
     let ticket = if what == "rejoin" { Some(args.next().ok_or("нужен пропуск")?.parse::<Ticket>()?) } else { None };
-    let mut a = Args { name: "Проверка".into(), secs: 60.0, seed: None, day: None, density: None, lobby: String::new(), players: 2, faults: Faults::default() };
+    let mut a = Args { name: "Проверка".into(), secs: 60.0, seed: None, day: None, density: None, lobby: String::new(), at: None, players: 2, faults: Faults::default() };
     while let Some(k) = args.next() {
         let v = args.next().ok_or(format!("после {k} нужно значение"))?;
         let num = || v.parse::<f32>().map_err(|_| format!("{k}: {v} — не число"));
@@ -40,6 +42,7 @@ fn main() -> Result<(), String> {
             "--day" => a.day = Some(num()?),
             "--density" => a.density = Some(num()?),
             "--lobby" => a.lobby = v,
+            "--at" => a.at = Some(v),
             "--players" => a.players = num()? as usize,
             "--loss" => a.faults.loss = num()? / 100.0,
             "--lag" => {
@@ -79,6 +82,7 @@ fn enter(a: &Args, addr: std::net::SocketAddr, token: Option<u64>) -> Result<Cli
 /// Печатает список лобби, когда он меняется; возвращает первое, куда можно войти.
 fn find(a: &Args, secs: f32) -> Result<Option<Found>, String> {
     let mut f = Finder::new().map_err(|e| e.to_string())?;
+    a.at.as_ref().map_or(Ok(()), |ip| f.ask(ip))?;
     let (t0, mut shown) = (Instant::now(), String::new());
     while t0.elapsed().as_secs_f32() < secs {
         let list = f.poll();

@@ -1,4 +1,5 @@
 //! Сервер и клиенты в одном процессе через 127.0.0.1 и через память. Порты случайные, у каждого ожидания есть предел.
+use crate::find::PORTS;
 use crate::link::Link;
 use crate::proto::*;
 use crate::wire::{HERE, Noisy};
@@ -572,6 +573,37 @@ fn lobby_is_found_and_disappears() {
         assert!(t0.elapsed().as_secs() < 20, "закрытое лобби осталось в списке");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Рассылка не дошла: лобби находится по введённому адресу. На 127.0.0.2 рассылка не приходит.
+#[test]
+fn lobby_is_found_by_address() {
+    let ip = Ipv4Addr::new(127, 0, 0, 2);
+    let far = PORTS.clone().find_map(|p| std::net::UdpSocket::bind((ip, p)).ok()).expect("все порты заняты");
+    far.set_nonblocking(true).unwrap();
+    let lobby = || Lobby { id: 77, name: "у соседа".into(), players: 1, max: 4, open: true, gen_version: GEN };
+    let mut finder = Finder::new().unwrap();
+    for bad in ["", "192.168.1", "дом", "0.0.0.0", "192.168.1.300"] {
+        assert!(finder.ask(bad).is_err(), "{bad}");
+    }
+    let look = |finder: &mut Finder, secs: f32| {
+        let (t0, mut b) = (Instant::now(), [0; 2048]);
+        while t0.elapsed().as_secs_f32() < secs {
+            if let Ok((n, from)) = far.recv_from(&mut b)
+                && matches!(unpack(&b[..n]), Got::Ours(Packet::Find))
+            {
+                far.send_to(&pack(&Packet::Lobby(lobby())), from).unwrap();
+            }
+            if finder.poll().iter().any(|l| l.id == 77 && l.can_join() && l.addr.ip() == ip) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    };
+    assert!(!look(&mut finder, 1.5), "без адреса не слышно");
+    finder.ask(" 127.0.0.2 ").unwrap();
+    assert!(look(&mut finder, 10.0), "по адресу слышно");
 }
 
 /// Сервера нет: вход заканчивается понятной ошибкой, а не ожиданием. Клиент можно держать в общем состоянии Bevy.

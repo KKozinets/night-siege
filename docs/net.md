@@ -18,6 +18,7 @@
 |---|---|
 | Начать | `Client::solo`, `Client::host`, `Client::join`, `Client::rejoin` по пропуску `ticket()` |
 | Найти лобби | `Finder::new()`, потом `poll()` каждый кадр |
+| Ввести адрес руками | `Finder::ask("192.168.1.5")`, лобби появится в том же списке; свои адреса даёт `net::addresses()` |
 | Каждый кадр | `poll(dt, &Input)`; `attack` держать, пока нажата кнопка, одноразовые нажатия — в одном кадре |
 | Что сейчас | `phase()`: `Joining`, `Lobby`, `Building`, `Playing`, `Returning`, `Lost` |
 | Лобби | `members()`, `ready()`, `setup()`, `can_choose()`, `choose(setup)`, `can_start()`, `start()`, `again()` |

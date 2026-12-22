@@ -42,7 +42,7 @@ mod tests;
 mod wire;
 
 pub use client::{BodyView, Client, Flying, Mate, News, Phase, Ticket, Traffic, View};
-pub use find::{Finder, Found};
+pub use find::{Finder, Found, addresses};
 pub use proto::{GEN, Member, PROTO, Why, random};
 pub use puppet::Puppet;
 pub use server::{Hosting, MakeMind, Mind, Server, Stats};
