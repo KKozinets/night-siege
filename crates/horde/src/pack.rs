@@ -2,7 +2,7 @@
 use crate::*;
 use std::collections::VecDeque;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Task {
     Rest,
     Go,
@@ -24,6 +24,7 @@ impl Task {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Group {
     pub task: Task,
     /// Куда послана, словами для разума: «здание 12, этаж 2».
@@ -33,7 +34,10 @@ pub struct Group {
     /// Приказ выполнен, разуму сообщено.
     pub arrived: bool,
     /// Шаги до цели приказа из любой точки города: по ним стая идёт издалека.
+    /// Город целиком в каждой стае, поэтому сохраняется отдельно и коротко: `Horde::flows`.
+    #[serde(skip)]
     pub(crate) flow: Vec<u16>,
+    #[serde(skip)]
     pub(crate) wave: VecDeque<u32>,
 }
 impl Group {

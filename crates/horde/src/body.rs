@@ -2,7 +2,7 @@
 use crate::*;
 use std::collections::VecDeque;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Mode {
     Duty,
     /// Проверяет место, где что-то услышал или потерял человека.
@@ -11,6 +11,7 @@ pub enum Mode {
     Dead,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Body {
     pub p: V3,
     pub yaw: f32,

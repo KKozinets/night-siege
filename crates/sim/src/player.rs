@@ -1,8 +1,9 @@
 //! Выживший: тело, движение, голод, жажда, силы.
+use crate::deeds::ledge;
 use crate::*;
 
 /// Действие, которое держат кнопкой.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Job {
     StartCar,
     /// Номер способа в `rules.locks`.
@@ -10,8 +11,24 @@ pub enum Job {
     Unboard,
     Search,
     Smear,
+    /// Съесть, выпить или применить лекарство.
+    Use(Item),
+    /// Набрать бутылку; true — из крана.
+    Fill(bool),
+    /// Попить без бутылки; true — из крана.
+    Sip(bool),
+    /// Перелезть через препятствие в два блока.
+    Vault,
 }
 impl Job {
+    /// Идёт само после нажатия, держать кнопку не нужно.
+    pub fn auto(self) -> bool {
+        matches!(self, Job::Use(_) | Job::Vault)
+    }
+    /// Можно идти шагом, не прерывая: есть и пить на ходу удобно, перевязываться нет.
+    pub fn mobile(self, r: &Rules) -> bool {
+        matches!(self, Job::Use(i) if !r.item(i).medicine() && !r.item(i).cook && r.item(i).uses == 0)
+    }
     /// Подпись над полосой прогресса.
     pub fn label(self, r: &Rules) -> &str {
         match self {
@@ -20,12 +37,16 @@ impl Job {
             Job::Unboard => "Снимаю доски",
             Job::Search => "Обыскиваю",
             Job::Smear => "Мажусь слизью",
+            Job::Use(i) => &r.item(i).name,
+            Job::Fill(_) => "Набираю воду",
+            Job::Sip(_) => "Пью",
+            Job::Vault => "Перелезаю",
         }
     }
 }
 
 /// Действие с удержанием: где, что, сколько уже, сколько надо.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Act {
     pub at: Cell,
     pub job: Job,
@@ -33,7 +54,7 @@ pub struct Act {
     pub need: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Player {
     pub p: V3,
     pub vy: f32,
@@ -41,6 +62,8 @@ pub struct Player {
     pub pitch: f32,
     pub ground: bool,
     pub crouch: bool,
+    /// Ползёт: помещается в щель высотой в блок.
+    pub prone: bool,
     pub running: bool,
     pub moving: bool,
     pub wet: bool,
@@ -49,7 +72,18 @@ pub struct Player {
     pub food: f32,
     pub water: f32,
     pub stamina: f32,
+    /// Усталость: 0 — выспался, 50 — сутки без сна, 100 — двое.
+    pub tired: f32,
+    /// Температура тела.
+    pub heat: f32,
+    /// Насколько мокрая одежда.
+    pub soaked: f32,
+    pub asleep: Option<Sleep>,
+    pub health: Health,
+    #[serde(with = "counts")]
     pub bag: [u32; ITEMS],
+    /// Состояние тех вещей из bag, у которых оно есть. Меняются только вместе: `put` и `take`.
+    pub things: Vec<Thing>,
     pub weapon: Option<Item>,
     /// Сколько ещё секунд пахнет ульем.
     pub slime: f32,
@@ -57,6 +91,8 @@ pub struct Player {
     pub hurt: f32,
     /// Выбыл: здоровье кончилось. Остальные играют дальше.
     pub down: bool,
+    /// Когда выбыл, по `Game::lived`.
+    pub fell: Option<f64>,
     pub act: Option<Act>,
     pub kills: u32,
     /// Последние сообщения игроку.
@@ -65,6 +101,8 @@ pub struct Player {
     pub journal: Vec<(String, Option<Cell>)>,
     /// Пройдено с прошлого звука шага.
     pub step: f32,
+    /// О каких порогах уже предупредили.
+    pub(crate) warned: u8,
 }
 
 impl Player {
@@ -77,6 +115,7 @@ impl Player {
             pitch: 0.0,
             ground: true,
             crouch: false,
+            prone: false,
             running: false,
             moving: false,
             wet: false,
@@ -85,21 +124,29 @@ impl Player {
             food: s.food,
             water: s.water,
             stamina: s.stamina,
+            tired: s.tired,
+            heat: 36.6,
+            soaked: 0.0,
+            asleep: None,
+            health: Health::default(),
             bag: [0; ITEMS],
+            things: vec![],
             weapon: None,
             slime: 0.0,
             swing: 0.0,
             hurt: 0.0,
             down: false,
+            fell: None,
             act: None,
             kills: 0,
             log: VecDeque::new(),
             journal: vec![],
             step: 0.0,
+            warned: 0,
         }
     }
     pub fn eye(&self) -> V3 {
-        [self.p[0], self.p[1] + if self.crouch { 1.05 } else { 1.62 }, self.p[2]]
+        [self.p[0], self.p[1] + if self.prone { 0.45 } else if self.crouch { 1.05 } else { 1.62 }, self.p[2]]
     }
     pub fn dir(&self) -> V3 {
         let (s, c) = math::sin_cos(self.yaw);
@@ -128,66 +175,99 @@ impl Game {
         self.fx.push((Fx::Hurt, p));
     }
 
-    /// Ход игрока k: движение по общей с клиентом физике, потом звуки для улья в том же порядке.
+    /// Ход игрока k: движение по общей с сетевым клиентом физике, потом его последствия в том же порядке.
     pub(crate) fn player(&mut self, k: usize, dt: f32, i: &Input) {
         let mut made = vec![];
         walk(&mut self.players[k], &self.c.w, &self.rules, dt, i, &mut made);
         for m in made {
             match m {
-                Made::Fx(f, p) => self.fx.push((f, p)),
-                Made::Sound(p, s) => self.sound(p, s),
+                Made::Step(p) => self.fx.push((Fx::Step, p)),
+                Made::Noise(p, s, r) => self.noise(p, s, r),
+                Made::Fall(p, d) => {
+                    self.fell(k, d);
+                    self.sound(p, Sound::Fall);
+                }
             }
         }
+        self.wither(k, dt);
+        self.ail(k, dt);
+        fade(&mut self.players[k], &self.rules, dt);
     }
 }
 
-/// Что случилось за шаг движения: вспышка для графики или звук для улья.
-pub enum Made {
-    Fx(Fx, V3),
-    Sound(V3, Sound),
+/// Запах слизи, замах и вспышка боли убывают сами.
+pub(crate) fn fade(me: &mut Player, r: &Rules, dt: f32) {
+    let slime = &r.needs.slime;
+    me.slime = (me.slime - dt * if me.wet { slime.fade_wet } else { slime.fade }).max(0.0);
+    me.swing = (me.swing - dt).max(0.0);
+    me.hurt = (me.hurt - dt * 1.5).max(0.0);
 }
 
-/// Тело человека задевает блоки.
-fn hits(w: &World, crouch: bool, p: V3) -> bool {
-    let h = if crouch { 1.25 } else { 1.75 };
+/// Последствия шага движения.
+pub enum Made {
+    /// Звук шага для графики.
+    Step(V3),
+    /// Шум, который слышит улей, и его радиус.
+    Noise(V3, Sound, f32),
+    /// Жёсткое приземление и урон от него.
+    Fall(V3, f32),
+}
+
+/// Тело человека в этой позе задевает блоки.
+fn hits(w: &World, me: &Player, p: V3) -> bool {
+    let h = if me.prone { 0.8 } else if me.crouch { 1.25 } else { 1.75 };
     let lo = cell([p[0] - 0.3, p[1] + 0.001, p[2] - 0.3]);
     let hi = cell([p[0] + 0.3, p[1] + h, p[2] + 0.3]);
     (lo[0]..=hi[0]).any(|x| (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| w.get([x, y, z]).solid())))
 }
 
-/// Движение и потребности одного человека за шаг. Зависит только от него самого, блоков и ввода,
-/// поэтому сетевой клиент предсказывает своё движение этой же функцией, а сервер его проверяет.
+/// Движение и силы одного человека за шаг. Зависит только от него самого, блоков и ввода, без случайных чисел:
+/// сетевой клиент предсказывает своё движение этой же функцией, а сервер его проверяет.
+/// Голод, раны и болезни считает `Game`: их клиент получает готовыми.
 pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: &mut Vec<Made>) {
     let n = &rules.needs;
-    // Тяжёлые вещи в сумке замедляют.
-    let mut slow = 1.0;
-    for it in ALL_ITEMS {
-        let s = rules.item(it);
-        if s.slow > 0.0 {
-            slow -= s.slow * me.has(it).min(s.slow_max) as f32;
-        }
-    }
+    // Груз и больные ноги замедляют, усталость не даёт отдышаться.
+    let over = me.over(rules);
+    let slow = (1.0 - n.load.slow * over) * me.health.pace();
+    let vigor = me.vigor(rules);
+    let can_run = me.health.can_run();
     me.yaw = i.yaw;
     me.pitch = i.pitch;
     me.light = i.light;
-    if me.crouch && !i.crouch {
-        me.crouch = false;
-        if hits(w, false, me.p) {
-            me.crouch = true;
+    // Встаёт, только если над головой есть место.
+    let lie = i.crawl || me.asleep.is_some();
+    if me.prone && !lie {
+        me.prone = false;
+        me.crouch = true;
+        if hits(w, me, me.p) {
+            me.prone = true;
         }
-    } else {
-        me.crouch = i.crouch;
+    } else if lie && !me.wet {
+        me.prone = true;
+        me.crouch = true;
+    }
+    if !me.prone {
+        if me.crouch && !i.crouch {
+            me.crouch = false;
+            if hits(w, me, me.p) {
+                me.crouch = true;
+            }
+        } else {
+            me.crouch = i.crouch;
+        }
     }
     let pos = me.p;
     let wet = w.get(cell([pos[0], pos[1] + 0.6, pos[2]])) == B::Water;
     me.wet = wet;
     let len = (i.go[0].powi(2) + i.go[1].powi(2)).sqrt();
-    let busy = me.act.is_some();
+    let busy = me.act.is_some_and(|a| !a.job.mobile(rules));
+    let eating = me.act.is_some();
     me.moving = len > 0.1 && !busy;
-    me.running = me.moving && i.run && !me.crouch && !wet && me.stamina > n.stamina.run_min;
-    let speed = slow * if wet { 1.9 } else if me.crouch { 1.6 } else if me.running { 5.6 } else { 3.2 };
+    me.running = me.moving && i.run && can_run && !eating && !me.crouch && !wet && me.stamina > n.stamina.run_min;
+    let speed = slow * if wet { 1.9 } else if me.prone { 0.8 } else if me.crouch { 1.6 } else if me.running { 5.6 } else { 3.2 };
     let s = &n.stamina;
     let use_up = if me.running { s.run } else if wet { s.swim } else if me.moving { s.walk } else { s.rest };
+    let use_up = if use_up > 0.0 { use_up * vigor } else { use_up * (1.0 + over) };
     me.stamina = (me.stamina + use_up * dt).clamp(0.0, 100.0);
     if me.moving {
         let (s, c) = math::sin_cos(i.yaw);
@@ -197,14 +277,14 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
             let ax = a * 2;
             let mut n = me.p;
             n[ax] += v[a];
-            if !hits(w, me.crouch, n) {
+            if !hits(w, me, n) {
                 me.p = n;
             } else if me.ground || wet {
                 // На ступеньку заходит сам.
                 n[1] = (n[1] + 0.02).floor() + 1.0;
                 let mut up = me.p;
                 up[1] = n[1];
-                if !hits(w, me.crouch, n) && !hits(w, me.crouch, up) {
+                if !hits(w, me, n) && !hits(w, me, up) {
                     me.p = n;
                 }
             }
@@ -214,18 +294,20 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
             me.step = 0.0;
             let (p, ground, crouch, running) = (me.p, me.ground, me.crouch, me.running);
             if ground && !crouch {
-                out.push(Made::Fx(Fx::Step, p));
+                out.push(Made::Step(p));
             }
-            if running {
-                out.push(Made::Sound(p, Sound::Stomp));
-            } else if !crouch {
-                out.push(Made::Sound(p, Sound::Steps));
+            // С тяжёлой сумкой шаги слышно дальше.
+            let s = if running { Sound::Stomp } else { Sound::Steps };
+            if running || !crouch {
+                out.push(Made::Noise(p, s, rules.sound(s).radius * (1.0 + n.load.loud * over)));
             }
         }
     }
     let at = cell([me.p[0], me.p[1] + 0.5, me.p[2]]);
     let climb = [[0, 0, 0], [0, -1, 0]].iter().any(|o| w.get([at[0] + o[0], at[1] + o[1], at[2] + o[2]]) == B::Ladder);
     let head = w.get(cell([me.p[0], me.p[1] + 1.35, me.p[2]])) == B::Water;
+    // Через препятствие в два блока перелезает руками (deeds.rs), а не прыжком.
+    let vault = i.jump && ledge(me, w, rules, i).is_some();
     if climb && !wet {
         // По лестнице: вперёд и взгляд вверх поднимают, взгляд вниз опускает.
         let up = if i.go[1] > 0.1 && !busy {
@@ -241,7 +323,7 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
     } else if wet {
         me.vy += ((if head { 2.2 } else { -0.4 }) - me.vy) * (dt * 4.0).min(1.0);
     } else {
-        if i.jump && me.ground && !me.crouch && me.stamina > s.jump_min {
+        if i.jump && !vault && me.ground && !me.crouch && me.stamina > s.jump_min {
             me.vy = 7.4;
             me.stamina -= s.jump;
         }
@@ -250,37 +332,50 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
     let mut np = me.p;
     np[1] += me.vy * dt;
     me.ground = false;
-    if hits(w, me.crouch, np) {
+    if hits(w, me, np) {
         if me.vy < 0.0 {
             me.ground = true;
             np[1] = np[1].ceil();
-            if !hits(w, me.crouch, np) {
+            if !hits(w, me, np) {
                 me.p = np;
             }
             if me.vy < -n.fall.safe {
                 let (d, p) = ((-me.vy - n.fall.safe) * n.fall.damage, me.p);
-                me.hp -= d;
-                me.hurt = 1.0;
-                out.push(Made::Fx(Fx::Hurt, p));
-                out.push(Made::Sound(p, Sound::Fall));
+                out.push(Made::Fall(p, d));
             }
         }
         me.vy = 0.0;
     } else {
         me.p = np;
     }
-    // Голод, жажда, лечение покоем.
-    me.food = (me.food - dt * n.hunger).max(0.0);
-    me.water = (me.water - dt * if me.running { n.thirst_run } else { n.thirst }).max(0.0);
-    for v in [me.food, me.water] {
-        if v <= 0.0 {
-            me.hp -= dt * n.starve;
+}
+
+/// Счётчики по предметам. serde сам умеет массивы только до 32 чисел, а предметов будет больше.
+mod counts {
+    use serde::de::{Deserializer, Error, SeqAccess, Visitor};
+    use serde::ser::{SerializeTuple, Serializer};
+
+    pub fn serialize<S: Serializer, const N: usize>(v: &[u32; N], s: S) -> Result<S::Ok, S::Error> {
+        let mut t = s.serialize_tuple(N)?;
+        v.iter().try_for_each(|x| t.serialize_element(x))?;
+        t.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<[u32; N], D::Error> {
+        struct Counts<const N: usize>;
+        impl<'de, const N: usize> Visitor<'de> for Counts<N> {
+            type Value = [u32; N];
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                write!(f, "{N} чисел")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<[u32; N], A::Error> {
+                let mut v = [0; N];
+                for (n, x) in v.iter_mut().enumerate() {
+                    *x = a.next_element()?.ok_or_else(|| A::Error::invalid_length(n, &self))?;
+                }
+                Ok(v)
+            }
         }
+        d.deserialize_tuple(N, Counts)
     }
-    if me.food > n.heal_above && me.water > n.heal_above {
-        me.hp = (me.hp + dt * n.heal).min(100.0);
-    }
-    me.slime = (me.slime - dt * if wet { n.slime.fade_wet } else { n.slime.fade }).max(0.0);
-    me.swing = (me.swing - dt).max(0.0);
-    me.hurt = (me.hurt - dt * 1.5).max(0.0);
 }
