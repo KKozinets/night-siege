@@ -119,22 +119,26 @@ fn chase_survives_loading() {
     same_after_load(g, t, "погоня");
 }
 
-/// Стрела в полёте, огонь, ловушка и разбитое окно тоже часть партии.
+/// Стрелы в воздухе, огонь, ловушки, доски на окне, заряженное оружие.
 #[test]
 fn weapons_survive_loading() {
-    let mut g = start(4);
+    let mut g = start(3);
     smash(&mut g);
-    g.fx.clear();
     let p = g.players[0].p;
-    let near = |x: f32| [p[0] + x, p[1], p[2]];
-    g.shafts.push(Shaft { p: g.players[0].eye(), v: [0.0, 40.0, 0.0], item: Item::Bottle, damage: 1.0, stealth: 1.0, by: 0 });
-    g.fires.push(Fire { p: near(3.0), t: 5.0, by: 0 });
-    g.traps.push(Trap { item: Item::Alarm, p: near(-3.0), by: 1, t: 2.0 });
-    assert!(!g.windows.is_empty(), "разбитое окно запомнено");
-    let l = load(&bytes(&g));
-    assert_eq!((&l.shafts, &l.fires, &l.traps), (&g.shafts, &g.fires, &g.traps));
-    assert!(l.windows == g.windows, "окна");
-    same_after_load(g, team(), "стрела, огонь и ловушка");
+    g.players[0].put(Item::Boards, 1, None);
+    let look = Input { yaw: -std::f32::consts::FRAC_PI_2, ..Default::default() };
+    g.step(DT, &[Input { board: true, ..look }]);
+    for _ in 0..100 {
+        g.step(DT, &[look]);
+    }
+    assert_eq!(g.boards.len(), 1, "окно заколочено");
+    g.players[0].put(Item::Pistol, 1, Some(Thing { load: 5, round: Some(Item::Ammo), muffler: Some(0.4), ..Thing::new(Item::Pistol) }));
+    g.shafts.push(Shaft { p: [p[0], p[1] + 5.0, p[2]], v: [3.0, 4.0, 0.0], item: Item::Arrow, damage: 40.0, stealth: 0.7, by: 0 });
+    g.fires.push(Fire { p, t: 9.0, by: 1 });
+    g.traps.push(Trap { item: Item::Alarm, p, by: 0, t: 12.0 });
+    g.bottles.push(Bottle { p: [p[0], p[1] + 1.0, p[2]], v: [1.0, 2.0, 0.0], item: Item::Grenade, fuse: 3.0, pops: 0, by: 0 });
+    g.fx.clear();
+    same_after_load(g, team(), "оружие и ловушки");
 }
 
 #[test]
