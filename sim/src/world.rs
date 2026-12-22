@@ -1,0 +1,352 @@
+//! Блоки, лучи и граф путей. Ничего не знает о графике.
+use std::collections::VecDeque;
+
+pub const NX: i32 = 1024;
+pub const NZ: i32 = 1024;
+pub const NY: i32 = 72;
+/// Верхний твёрдый слой улиц: ходят по G + 1.
+pub const G: i32 = 8;
+/// Высота этажа вместе с перекрытием.
+pub const FLOOR: i32 = 4;
+pub const FAR: u16 = u16::MAX;
+pub const NONE: u32 = u32::MAX;
+
+pub type Cell = [i32; 3];
+pub type V3 = [f32; 3];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[repr(u8)]
+pub enum B {
+    Air,
+    Grass,
+    Dirt,
+    Sand,
+    Water,
+    Asphalt,
+    Mark,
+    Walk,
+    Concrete,
+    Panel,
+    PanelB,
+    Brick,
+    BrickY,
+    Stucco,
+    StuccoG,
+    Wood,
+    WoodD,
+    Roof,
+    RoofR,
+    Metal,
+    Floor,
+    Tile,
+    Wallpaper,
+    Glass,
+    Door,
+    DoorOpen,
+    /// Заперта на замок.
+    Locked,
+    Ladder,
+    Rail,
+    Gravel,
+    Stair,
+    Fence,
+    Log,
+    Leaves,
+    Crop,
+    Burnt,
+    Slime,
+    Cloth,
+    Candle,
+    Moss,
+    Pine,
+    Snow,
+    // Мебель
+    Bed,
+    Sofa,
+    Table,
+    Tv,
+    Bath,
+    CarBody,
+    CarGlass,
+    // Можно обыскать
+    Fridge,
+    Cabinet,
+    Wardrobe,
+    MedBox,
+    Shelf,
+    Crate,
+    Locker,
+    Trunk,
+    Boards,
+}
+
+impl B {
+    /// Сквозь блок проходят тела. Дверь они открывают сами.
+    pub fn pass(self) -> bool {
+        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Ladder | B::Candle)
+    }
+    /// Блок останавливает игрока.
+    pub fn solid(self) -> bool {
+        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle)
+    }
+    /// Сквозь блок видно.
+    pub fn clear(self) -> bool {
+        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop)
+    }
+    pub fn loot(self) -> bool {
+        matches!(self, B::Fridge | B::Cabinet | B::Wardrobe | B::MedBox | B::Shelf | B::Crate | B::Locker | B::Trunk)
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            B::Fridge => "холодильник",
+            B::Cabinet => "шкафчик",
+            B::Wardrobe => "шкаф",
+            B::MedBox => "аптечку",
+            B::Shelf => "полку",
+            B::Crate => "ящик",
+            B::Locker => "сейф",
+            B::Trunk => "багажник",
+            _ => "",
+        }
+    }
+}
+
+pub fn idx(c: Cell) -> usize {
+    ((c[2] * NX + c[0]) * NY + c[1]) as usize
+}
+pub fn inside(c: Cell) -> bool {
+    c[0] >= 0 && c[0] < NX && c[1] >= 0 && c[1] < NY && c[2] >= 0 && c[2] < NZ
+}
+pub fn cell(p: V3) -> Cell {
+    p.map(|v| v.floor() as i32)
+}
+pub fn dist(a: V3, b: V3) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+pub fn mid(c: Cell) -> V3 {
+    [c[0] as f32 + 0.5, c[1] as f32, c[2] as f32 + 0.5]
+}
+
+#[derive(Clone)]
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn new(seed: u64) -> Self {
+        let mut r = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+        (0..8).for_each(|_| {
+            r.next();
+        });
+        r
+    }
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0.wrapping_mul(0x2545F4914F6CDD1D)
+    }
+    pub fn f(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    }
+    /// Целое от a до b, b не входит.
+    pub fn range(&mut self, a: i32, b: i32) -> i32 {
+        a + ((self.next() >> 33) % (b - a).max(1) as u64) as i32
+    }
+    pub fn chance(&mut self, p: f32) -> bool {
+        self.f() < p
+    }
+    pub fn pick<T: Copy>(&mut self, v: &[T]) -> T {
+        v[self.range(0, v.len() as i32) as usize]
+    }
+}
+
+pub struct World {
+    pub b: Vec<B>,
+    /// Изменённые блоки: графика забирает их и перестраивает куски мира.
+    pub dirty: Vec<Cell>,
+}
+
+impl World {
+    pub fn get(&self, c: Cell) -> B {
+        if inside(c) { self.b[idx(c)] } else if c[1] >= NY { B::Air } else { B::Concrete }
+    }
+    pub fn put(&mut self, x: i32, y: i32, z: i32, b: B) {
+        if inside([x, y, z]) {
+            self.b[idx([x, y, z])] = b;
+        }
+    }
+    pub fn set(&mut self, c: Cell, b: B) {
+        if inside(c) && self.b[idx(c)] != b {
+            self.b[idx(c)] = b;
+            self.dirty.push(c);
+        }
+    }
+    pub fn stand(&self, c: Cell) -> bool {
+        inside(c) && c[1] > 0 && self.get(c).pass() && self.get([c[0], c[1] + 1, c[2]]).pass() && {
+            let u = self.get([c[0], c[1] - 1, c[2]]);
+            !u.pass() && u != B::Water && u != B::Leaves && u != B::Pine && u != B::Fence
+        }
+    }
+    /// Луч по блокам: попавший блок, пустая клетка перед ним, расстояние.
+    pub fn ray(&self, o: V3, d: V3, max: f32, hit: impl Fn(B) -> bool) -> Option<(Cell, Cell, f32)> {
+        let mut c = cell(o);
+        let step = d.map(|v| if v > 0.0 { 1 } else { -1 });
+        let inv = d.map(|v| if v.abs() < 1e-6 { 1e9 } else { 1.0 / v.abs() });
+        let mut t: V3 = std::array::from_fn(|i| if step[i] > 0 { (c[i] as f32 + 1.0 - o[i]) * inv[i] } else { (o[i] - c[i] as f32) * inv[i] });
+        let (mut prev, mut dist) = (c, 0.0);
+        while dist <= max {
+            if inside(c) && hit(self.b[idx(c)]) {
+                return Some((c, prev, dist));
+            }
+            prev = c;
+            let i = if t[0] < t[1] && t[0] < t[2] { 0 } else if t[1] < t[2] { 1 } else { 2 };
+            dist = t[i];
+            c[i] += step[i];
+            t[i] += inv[i];
+        }
+        None
+    }
+    pub fn sees(&self, a: V3, b: V3) -> bool {
+        let l = dist(a, b).max(1e-3);
+        let d = std::array::from_fn(|i| (b[i] - a[i]) / l);
+        self.ray(a, d, l, |b| !b.clear()).is_none()
+    }
+}
+
+/// Граф клеток, где тело может стоять. Город почти не меняется, поэтому строится один раз.
+pub struct Nav {
+    /// Начало столбца в cells: клетки идут столбцами снизу вверх.
+    col: Vec<u32>,
+    /// Клетки, появившиеся в разбитых окнах.
+    extra: std::collections::HashMap<Cell, u32>,
+    pub cells: Vec<Cell>,
+    pub near: Vec<[u32; 4]>,
+}
+
+impl Nav {
+    pub fn new(w: &World) -> Self {
+        // Восемь полос мира считаются параллельно.
+        let strips = 8;
+        let parts: Vec<(Vec<u32>, Vec<Cell>)> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..strips)
+                .map(|k| {
+                    s.spawn(move || {
+                        let (mut n, mut cells) = (vec![], vec![]);
+                        for z in NZ / strips * k..NZ / strips * (k + 1) {
+                            for x in 0..NX {
+                                n.push(cells.len() as u32);
+                                for y in 1..NY - 1 {
+                                    if w.stand([x, y, z]) {
+                                        cells.push([x, y, z]);
+                                    }
+                                }
+                            }
+                        }
+                        (n, cells)
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        let (mut col, mut cells) = (vec![], vec![]);
+        for (n, c) in parts {
+            let base = cells.len() as u32;
+            col.extend(n.into_iter().map(|v| v + base));
+            cells.extend(c);
+        }
+        col.push(cells.len() as u32);
+        let mut nav = Nav { col, extra: Default::default(), cells, near: vec![] };
+        let (n, r) = (nav.cells.len(), &nav);
+        let near: Vec<[u32; 4]> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..8).map(|k| s.spawn(move || r.cells[n * k / 8..n * (k + 1) / 8].iter().map(|&c| r.links(w, c)).collect::<Vec<_>>())).collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        nav.near = near;
+        nav
+    }
+    fn links(&self, w: &World, c: Cell) -> [u32; 4] {
+        [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| {
+            for dy in [0, 1, -1] {
+                let n = [c[0] + dx, c[1] + dy, c[2] + dz];
+                // Вверх можно шагнуть, если над головой свободно у нижней из двух клеток.
+                let low = if dy > 0 { c } else { n };
+                if let Some(i) = self.at(n) {
+                    if dy == 0 || w.get([low[0], low[1] + 2, low[2]]).pass() {
+                        return i;
+                    }
+                }
+            }
+            NONE
+        })
+    }
+    /// Блок исчез (разбили окно): добавить новые клетки и связи. Возвращает новые клетки.
+    pub fn open(&mut self, w: &World, at: Cell) -> Vec<u32> {
+        let mut new = vec![];
+        for y in at[1] - 1..=at[1] + 1 {
+            let c = [at[0], y, at[2]];
+            if inside(c) && self.at(c).is_none() && w.stand(c) {
+                let n = self.cells.len() as u32;
+                self.extra.insert(c, n);
+                new.push(n);
+                self.cells.push(c);
+                self.near.push([NONE; 4]);
+            }
+        }
+        for x in -1..=1 {
+            for y in -2..=2 {
+                for z in -1..=1 {
+                    if let Some(n) = self.at([at[0] + x, at[1] + y, at[2] + z]) {
+                        self.near[n as usize] = self.links(w, self.cells[n as usize]);
+                    }
+                }
+            }
+        }
+        new
+    }
+    pub fn at(&self, c: Cell) -> Option<u32> {
+        if !inside(c) {
+            return None;
+        }
+        let k = (c[2] * NX + c[0]) as usize;
+        (self.col[k]..self.col[k + 1]).find(|&i| self.cells[i as usize][1] == c[1]).or_else(|| if self.extra.is_empty() { None } else { self.extra.get(&c).copied() })
+    }
+    /// Ближайшая клетка графа рядом с местом.
+    pub fn snap(&self, c: Cell) -> Option<u32> {
+        for r in 0..=4 {
+            let mut best: Option<(i32, u32)> = None;
+            for x in -r..=r {
+                for y in -r..=r {
+                    for z in -r..=r {
+                        if let Some(n) = self.at([c[0] + x, c[1] + y, c[2] + z]) {
+                            let d = x * x + y * y * 3 + z * z;
+                            if best.is_none_or(|b| d < b.0) {
+                                best = Some((d, n));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(b) = best {
+                return Some(b.1);
+            }
+        }
+        None
+    }
+    /// Расстояния в шагах до цели, не дальше max.
+    pub fn field(&self, goal: u32, max: u16) -> Vec<u16> {
+        let mut d = vec![FAR; self.cells.len()];
+        let mut q = VecDeque::from([goal]);
+        d[goal as usize] = 0;
+        while let Some(c) = q.pop_front() {
+            let k = d[c as usize] + 1;
+            if k > max {
+                break;
+            }
+            for n in self.near[c as usize] {
+                if n != NONE && d[n as usize] == FAR {
+                    d[n as usize] = k;
+                    q.push_back(n);
+                }
+            }
+        }
+        d
+    }
+}

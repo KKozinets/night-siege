@@ -1,0 +1,14 @@
+[package]
+name = "night-siege"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio", "wav"] }
+sim = { path = "sim" }
+
+[workspace]
+members = ["sim"]
+
+[profile.release]
+opt-level = 3

@@ -1,0 +1,486 @@
+//! У каждого здания своя история: находка, опасность или новый проход, и записка о нём.
+use crate::city::*;
+use crate::world::*;
+use std::collections::HashSet;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum S {
+    Cellar,
+    Roof,
+    Fire,
+    Survivor,
+    Nest,
+    Garden,
+    Cult,
+    Hatch,
+    Well,
+    Hunter,
+    Shelter,
+    Armory,
+    Quarantine,
+    Workshop,
+}
+
+const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+
+impl City {
+    pub(crate) fn stories(&mut self) {
+        self.bridges_between();
+        for i in 0..self.places.len() {
+            let (k, floors) = (self.places[i].kind, self.places[i].floors);
+            let big = self.places[i].r.w().max(self.places[i].r.d()) > 30;
+            let list: Vec<S> = match k {
+                Kind::Flat => {
+                    let mut all = vec![S::Cellar, S::Survivor, S::Survivor, S::Garden, S::Cult, S::Nest];
+                    if floors >= 3 {
+                        all.extend([S::Fire, S::Fire, S::Roof, S::Roof]);
+                    }
+                    if big {
+                        all.retain(|s| *s != S::Cellar);
+                    }
+                    let n = if big { 4 } else if floors > 6 { 2 } else { 1 };
+                    (0..n)
+                        .map(|_| {
+                            let s = self.r.pick(&all);
+                            all.retain(|x| *x != s);
+                            s
+                        })
+                        .collect()
+                }
+                Kind::Village => vec![self.r.pick(&[S::Hatch, S::Hatch, S::Well, S::Hunter, S::Survivor, S::Garden, S::Cult])],
+                Kind::Hospital => vec![S::Quarantine, S::Shelter],
+                Kind::Police => vec![S::Armory],
+                Kind::School => vec![S::Shelter, S::Nest],
+                Kind::Factory | Kind::Garage => vec![S::Workshop],
+                _ => vec![S::Hatch],
+            };
+            for s in list {
+                self.tell(i, s);
+            }
+            if k == Kind::Flat {
+                self.roof_things(i);
+            }
+        }
+    }
+
+    /// Свободные клетки этажа внутри здания.
+    fn floor_cells(&self, i: usize, f: i32) -> Vec<Cell> {
+        let r = self.places[i].r;
+        let y = G + 1 + f * FLOOR;
+        let mut v = vec![];
+        for x in r.x0 + 1..r.x1 {
+            for z in r.z0 + 1..r.z1 {
+                let c = [x, y, z];
+                if self.w.get(c) == B::Air && self.w.stand(c) && self.w.get([x, y - 1, z]) != B::Stair {
+                    v.push(c);
+                }
+            }
+        }
+        v
+    }
+    /// Клетку можно занять, не перегородив проход.
+    fn spare(&self, c: Cell) -> bool {
+        let open: Vec<bool> = RING.iter().map(|(x, z)| self.w.get([c[0] + x, c[1], c[2] + z]).pass()).collect();
+        let doors = RING.iter().step_by(2).any(|(x, z)| matches!(self.w.get([c[0] + x, c[1], c[2] + z]), B::Door | B::Locked | B::Boards));
+        let turns = (0..8).filter(|&k| open[k] != open[(k + 1) % 8]).count();
+        !doors && turns == 2 && (0..8).step_by(2).any(|k| !open[k])
+    }
+    fn put_box(&mut self, c: Cell, b: B, kind: Kind, theme: Theme) {
+        self.w.put(c[0], c[1], c[2], b);
+        self.boxes.push((c, kind, theme));
+    }
+    /// Ставит ящики в подходящие места из списка, возвращает где.
+    fn scatter(&mut self, cells: &[Cell], what: &[(B, Theme)], kind: Kind) -> Vec<Cell> {
+        let mut out = vec![];
+        for &(b, t) in what {
+            for _ in 0..40 {
+                if cells.is_empty() {
+                    break;
+                }
+                let c = self.r.pick(cells);
+                if self.w.get(c) == B::Air && self.spare(c) {
+                    if b.loot() {
+                        self.put_box(c, b, kind, t);
+                    } else {
+                        self.w.put(c[0], c[1], c[2], b);
+                    }
+                    out.push(c);
+                    break;
+                }
+            }
+        }
+        out
+    }
+    /// Кладёт записку в случайный ящик здания, но не в сам тайник.
+    fn note(&mut self, i: usize, not: Option<Cell>, text: String, about: Option<Cell>) {
+        let r = self.places[i].r;
+        let can: Vec<Cell> = self.boxes.iter().map(|b| b.0).filter(|c| r.has(c[0], c[2]) && Some(*c) != not && !self.notes.contains_key(c)).collect();
+        if !can.is_empty() {
+            let c = self.r.pick(&can);
+            self.notes.insert(c, (text, about));
+        }
+    }
+    /// Комнаты квартиры за входной дверью: меньшая из двух сторон двери.
+    fn behind(&self, door: Cell) -> Vec<Cell> {
+        let mut best: Option<Vec<Cell>> = None;
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let s = [door[0] + dx, door[1], door[2] + dz];
+            if !self.w.stand(s) {
+                continue;
+            }
+            let (mut seen, mut q, mut hall) = (HashSet::from([s, door]), vec![s], false);
+            let mut out = vec![];
+            while let Some(c) = q.pop() {
+                if self.w.get(c) == B::Air {
+                    out.push(c);
+                }
+                for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let n = [c[0] + x, c[1], c[2] + z];
+                    if self.w.get(n) == B::Stair || self.flats.contains_key(&n) && n != door {
+                        hall = true;
+                    } else if self.w.stand(n) && seen.insert(n) && seen.len() < 160 {
+                        q.push(n);
+                    }
+                }
+            }
+            if !hall && !out.is_empty() && best.as_ref().is_none_or(|b| out.len() < b.len()) {
+                best = Some(out);
+            }
+        }
+        best.unwrap_or_default()
+    }
+    fn flat_of(&mut self, i: usize, low: i32) -> Option<(Cell, Vec<Cell>, u32)> {
+        let r = self.places[i].r;
+        let mut can: Vec<(Cell, u32)> = self.flats.iter().filter(|(c, _)| r.has(c[0], c[2]) && c[1] >= G + 1 + low * FLOOR && self.w.get(**c) != B::Boards).map(|(c, n)| (*c, *n)).collect();
+        can.sort();
+        for _ in 0..6 {
+            if can.is_empty() {
+                return None;
+            }
+            let (d, n) = self.r.pick(&can);
+            let v = self.behind(d);
+            if v.len() > 5 {
+                return Some((d, v, n));
+            }
+        }
+        None
+    }
+
+    fn tell(&mut self, i: usize, s: S) {
+        let (r, floors, kind, name) = (self.places[i].r, self.places[i].floors, self.places[i].kind, self.places[i].name.clone());
+        let stash = (B::Crate, Theme::Stash);
+        match s {
+            S::Cellar => {
+                let y = G - 3;
+                let cells: Vec<Cell> = (r.x0 + 1..r.x1).flat_map(|x| (r.z0 + 1..r.z1).map(move |z| [x, y, z])).filter(|c| self.w.get(*c) == B::Air && self.w.stand(*c)).collect();
+                if let Some(&c) = self.scatter(&cells, &[stash], kind).first() {
+                    self.note(i, Some(c), format!("«Если не вернусь: всё спрятал в подвале, {name}. Ящик у стены, не проходите мимо. Со двора туда есть отдельный вход».",), Some(c));
+                }
+            }
+            S::Roof => {
+                let cells = self.floor_cells(i, floors);
+                if cells.len() < 30 {
+                    return;
+                }
+                // Палатка, свеча и припасы.
+                for _ in 0..60 {
+                    let c = self.r.pick(&cells);
+                    let clear = (-2..=2).all(|x| (-2..=2).all(|z| self.w.get([c[0] + x, c[1], c[2] + z]) == B::Air && self.w.get([c[0] + x, c[1] - 1, c[2] + z]) == B::Roof));
+                    if clear {
+                        for z in -1..=1 {
+                            for (x, y) in [(-1, 0), (1, 0), (0, 1)] {
+                                self.w.put(c[0] + x, c[1] + y, c[2] + z, B::Cloth);
+                            }
+                        }
+                        self.put_box([c[0], c[1], c[2] - 1], B::Crate, kind, Theme::Stash);
+                        self.w.put(c[0] + 1, c[1], c[2] + 2, B::Candle);
+                        let at = [c[0], c[1], c[2] - 1];
+                        self.note(i, Some(at), format!("«Мы на крыше, {name}. По пожарной лестнице они не лезут. Есть палатка и еда. Стучи три раза».",), Some(at));
+                        return;
+                    }
+                }
+            }
+            S::Fire => {
+                let f = self.r.range(1, floors);
+                self.burn(i, f);
+                let cells = self.floor_cells(i, f);
+                let c = self.scatter(&cells, &[(B::Locker, Theme::Stash)], kind).first().copied();
+                self.note(i, c, format!("«{} этаж выгорел в первую ночь. Говорят, сейф хозяина цел, но пол там проваливается».", f + 1), c);
+            }
+            S::Survivor => {
+                let door = if kind == Kind::Village { None } else { self.flat_of(i, 1) };
+                let (cells, what) = match door {
+                    Some((d, v, n)) => {
+                        self.w.put(d[0], d[1], d[2], B::Boards);
+                        self.w.put(d[0], d[1] + 1, d[2], B::Boards);
+                        (v, format!("квартира {n}, этаж {}", (d[1] - G - 1) / FLOOR + 1))
+                    }
+                    None => (self.floor_cells(i, 0), "дом".into()),
+                };
+                let day = self.r.range(9, 40);
+                let c = self.scatter(&cells, &[stash, (B::Candle, Theme::Plain), (B::Crate, Theme::Hoarder)], kind);
+                self.note(i, c.first().copied(), format!("Дневник: «День {day}. Заколотил дверь ({what}). Они проходят мимо и говорят хором. Вчера назвали меня по имени. Воды ещё много. Ухожу через балкон, остальное берите».",), c.first().copied());
+            }
+            S::Nest => {
+                let f = if floors > 1 { self.r.range(0, floors) } else { 0 };
+                let cells = self.floor_cells(i, f);
+                if cells.is_empty() {
+                    return;
+                }
+                for &c in &cells {
+                    if self.r.chance(0.75) {
+                        self.w.put(c[0], c[1] - 1, c[2], B::Slime);
+                    }
+                    for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let n = [c[0] + x, c[1] + 1, c[2] + z];
+                        if self.w.get(n) == B::Wallpaper && self.r.chance(0.35) {
+                            self.w.put(n[0], n[1], n[2], B::Slime);
+                        }
+                    }
+                }
+                let c = self.scatter(&cells, &[stash, stash], kind);
+                let mid = cells[cells.len() / 2];
+                self.nests.push(mid);
+                self.note(i, c.first().copied(), format!("«Не ходите на {} этаж. Они там спят стоя, стены мокрые. У них остались все наши вещи».", f + 1), Some(mid));
+            }
+            S::Garden => {
+                let cells = match self.flat_of(i, 0) {
+                    Some((_, v, _)) => v,
+                    None => self.floor_cells(i, 0),
+                };
+                for &c in &cells {
+                    if (c[0] + c[2]) % 2 == 0 && self.spare(c) {
+                        self.w.put(c[0], c[1] - 1, c[2], B::Dirt);
+                        self.w.put(c[0], c[1], c[2], B::Crop);
+                    }
+                }
+                let c = self.scatter(&cells, &[(B::Crate, Theme::Hoarder), (B::Shelf, Theme::Hoarder), (B::Candle, Theme::Plain)], kind);
+                self.note(i, c.first().copied(), "«Картошка в ванной взошла! Огурцы в зале. Нам хватит до весны, если не жечь свет по ночам».".into(), c.first().copied());
+            }
+            S::Cult => {
+                let cells = match self.flat_of(i, 0) {
+                    Some((_, v, _)) => v,
+                    None => self.floor_cells(i, 0),
+                };
+                self.scatter(&cells, &[(B::Candle, Theme::Plain); 5], kind);
+                let c = self.scatter(&cells, &[(B::Crate, Theme::Doctor)], kind);
+                self.note(i, c.first().copied(), "«Оно не злое. Оно слушает. Кто измажется его слизью, того не тронут, пока не побежит. Мы проверяли».".into(), None);
+            }
+            S::Hatch => {
+                let cells = self.floor_cells(i, 0);
+                for _ in 0..60 {
+                    if cells.is_empty() {
+                        return;
+                    }
+                    let c = self.r.pick(&cells);
+                    if !self.spare(c) || !matches!(self.w.get([c[0], G - 2, c[2]]), B::Dirt) {
+                        continue;
+                    }
+                    let at = self.pit(c, 2, kind);
+                    self.note(i, Some(at), format!("«Под полом погреб, {name}. Люк в комнате у стены. Дед рыл ещё в войну».",), Some(at));
+                    return;
+                }
+            }
+            S::Well => {
+                for _ in 0..200 {
+                    let c = [self.r.range(r.x0 - 4, r.x1 + 5), G + 1, self.r.range(r.z0 - 6, r.z1 + 9)];
+                    let clear = (-1..=1).all(|x| (-1..=1).all(|z| self.w.get([c[0] + x, c[1], c[2] + z]) == B::Air && matches!(self.w.get([c[0] + x, G, c[2] + z]), B::Grass | B::Dirt)));
+                    if !clear || self.by_door(c[0], G + 1, c[2]) || self.by_door(c[0] - 1, G + 1, c[2]) || self.by_door(c[0] + 1, G + 1, c[2]) {
+                        continue;
+                    }
+                    for x in -1..=1 {
+                        for z in -1..=1 {
+                            if (x, z) != (0, 0) {
+                                self.w.put(c[0] + x, G + 1, c[2] + z, B::Concrete);
+                            }
+                        }
+                    }
+                    self.w.put(c[0], G + 1, c[2], B::Ladder);
+                    let at = self.pit(c, 1, kind);
+                    self.note(i, Some(at), "«Колодец сухой с прошлого лета. Самое ценное спустили туда, внизу боковая камера».".into(), Some(at));
+                    return;
+                }
+            }
+            S::Hunter => {
+                let cells = self.floor_cells(i, 0);
+                let c = self.scatter(&cells, &[(B::Locker, Theme::Hunter), (B::Locker, Theme::Stash)], kind);
+                self.note(i, c.first().copied(), "«Ружьё сдал, а наградной в сейфе. Патроны там же. Стрелять только если конец: на выстрел придут все».".into(), c.first().copied());
+            }
+            S::Shelter => {
+                let cells = self.floor_cells(i, floors - 1);
+                self.scatter(&cells, &[(B::Bed, Theme::Plain); 6], kind);
+                let c = self.scatter(&cells, &[stash, (B::Crate, Theme::Hoarder), (B::Candle, Theme::Plain), (B::Candle, Theme::Plain)], kind);
+                self.note(i, c.first().copied(), format!("Объявление: «Пункт сбора на {floors} этаже. Воду выдаём по утрам». Ниже от руки: «За нами никто не приехал».",), c.first().copied());
+            }
+            S::Armory => {
+                let f = self.r.range(0, floors);
+                let cells = self.floor_cells(i, f);
+                let c = self.scatter(&cells, &[(B::Locker, Theme::Hunter), (B::Locker, Theme::Hunter), (B::Locker, Theme::Stash)], kind);
+                self.note(i, c.first().copied(), format!("Рапорт: «Оружейную перенесли на {} этаж. Ключ у дежурного. Дежурный больше не отзывается на имя».", f + 1), c.first().copied());
+            }
+            S::Quarantine => {
+                self.tell(i, S::Nest);
+                self.note(i, None, "Журнал врача: «Они слышат друг друга не сразу. Больному нужна секунда, чтобы увиденное дошло до остальных. Если успеть, остальные не узнают».".into(), None);
+            }
+            S::Workshop => {
+                let cells: Vec<Cell> = self.floor_cells(i, 0);
+                let c = self.scatter(&cells, &[(B::Crate, Theme::Master), (B::Crate, Theme::Master), (B::Locker, Theme::Parts)], kind);
+                self.note(i, c.first().copied(), "Накладная: «Аккумуляторы и канистры сложены в железный шкаф. Лишнего не брать, всё посчитано».".into(), c.first().copied());
+            }
+        }
+    }
+
+    /// Лаз с лестницей и камера 3 на 3 с тайником.
+    fn pit(&mut self, c: Cell, gap: i32, kind: Kind) -> Cell {
+        for y in G - 4..=G {
+            self.w.put(c[0], y, c[2], B::Ladder);
+        }
+        let dir = if self.r.chance(0.5) { 1 } else { -1 };
+        for x in 0..=gap + 1 {
+            for z in -1..=1 {
+                for y in G - 5..=G - 2 {
+                    let n = [c[0] + x * dir, y, c[2] + z];
+                    let b = if y == G - 5 { B::Concrete } else { B::Air };
+                    if (x, z) != (0, 0) && matches!(self.w.get(n), B::Dirt | B::Sand | B::Grass) {
+                        self.w.put(n[0], n[1], n[2], b);
+                    }
+                }
+            }
+        }
+        self.w.put(c[0], G - 5, c[2], B::Concrete);
+        let at = [c[0] + (gap + 1) * dir, G - 4, c[2]];
+        self.put_box(at, B::Crate, kind, Theme::Stash);
+        self.w.put(at[0], at[1], at[2] + 1, B::Candle);
+        at
+    }
+
+    fn burn(&mut self, i: usize, f: i32) {
+        let r = self.places[i].r;
+        let y = G + 1 + f * FLOOR;
+        for x in r.x0..=r.x1 {
+            for z in r.z0..=r.z1 {
+                let edge = x == r.x0 || x == r.x1 || z == r.z0 || z == r.z1;
+                for h in 0..3 {
+                    let c = [x, y + h, z];
+                    let b = self.w.get(c);
+                    let new = match b {
+                        B::Glass => B::Air,
+                        B::Air | B::Stair | B::Ladder | B::Fence => b,
+                        B::Door | B::DoorOpen | B::Locked if !edge => B::Air,
+                        _ if edge => if self.r.chance(0.5) { B::Burnt } else { b },
+                        B::Wallpaper => if h > 0 && self.r.chance(0.3) { B::Air } else { B::Burnt },
+                        b if b.loot() => B::Air,
+                        _ => if self.r.chance(0.6) { B::Air } else { B::Burnt },
+                    };
+                    // Стена без опоры сверху не висит.
+                    self.w.put(x, y + h, z, new);
+                }
+                if matches!(self.w.get([x, y - 1, z]), B::Floor | B::Tile) {
+                    self.w.put(x, y - 1, z, B::Burnt);
+                }
+            }
+        }
+        self.boxes.retain(|b| !(r.has(b.0[0], b.0[2]) && (y..y + 3).contains(&b.0[1])));
+        self.flats.retain(|c, _| !(r.has(c[0], c[2]) && c[1] == y));
+        // Провал на этаж ниже.
+        let cells = self.floor_cells(i, f);
+        for _ in 0..80 {
+            if cells.is_empty() {
+                return;
+            }
+            let c = self.r.pick(&cells);
+            let land = [c[0], c[1] - FLOOR, c[2]];
+            let all = RING.iter().all(|(x, z)| self.w.stand([c[0] + x, c[1], c[2] + z]));
+            if all && self.w.stand(land) {
+                self.w.put(c[0], c[1] - 1, c[2], B::Air);
+                return;
+            }
+        }
+    }
+
+    /// Доски между крышами и проломы в общих стенах соседних домов.
+    fn bridges_between(&mut self) {
+        for i in 0..self.places.len() {
+            for j in i + 1..self.places.len() {
+                let (p, q) = (self.places[i].clone(), self.places[j].clone());
+                if p.kind != Kind::Flat || q.kind != Kind::Flat || p.floors.min(q.floors) < 3 {
+                    continue;
+                }
+                let along_x = p.r.z0.max(q.r.z0) + 2 < p.r.z1.min(q.r.z1) - 1;
+                let along_z = p.r.x0.max(q.r.x0) + 2 < p.r.x1.min(q.r.x1) - 1;
+                if along_x == along_z {
+                    continue;
+                }
+                let (a, b) = if (along_x && p.r.x0 < q.r.x0) || (along_z && p.r.z0 < q.r.z0) { (&p, &q) } else { (&q, &p) };
+                let (from, to) = if along_x { (a.r.x1, b.r.x0) } else { (a.r.z1, b.r.z0) };
+                let gap = to - from - 1;
+                let (lo, hi) = if along_x { (p.r.z0.max(q.r.z0) + 1, p.r.z1.min(q.r.z1)) } else { (p.r.x0.max(q.r.x0) + 1, p.r.x1.min(q.r.x1)) };
+                let at = |k: i32, y: i32, s: i32| if along_x { [k, y, s] } else { [s, y, k] };
+                if gap == 0 && self.r.chance(0.6) {
+                    let y = G + 1 + FLOOR * self.r.range(0, p.floors.min(q.floors));
+                    let can: Vec<i32> = (lo..hi).filter(|&s| [from - 1, to + 1].iter().all(|&k| self.w.get(at(k, y, s)) == B::Air && self.w.stand(at(k, y, s)))).collect();
+                    if !can.is_empty() {
+                        let s = self.r.pick(&can);
+                        for k in [from, to] {
+                            for h in 0..2 {
+                                let c = at(k, y + h, s);
+                                self.w.put(c[0], c[1], c[2], B::Air);
+                            }
+                        }
+                    }
+                } else if (3..=9).contains(&gap) && p.floors == q.floors && self.r.chance(0.55) {
+                    let y = G + p.floors * FLOOR;
+                    let s = self.r.range(lo, hi);
+                    if (from + 1..to).all(|k| (0..4).all(|h| self.w.get(at(k, y + h, s)) == B::Air)) {
+                        for k in from..=to {
+                            let c = at(k, y, s);
+                            self.w.put(c[0], c[1], c[2], B::WoodD);
+                            self.w.put(c[0], c[1] + 1, c[2], B::Air);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Баки, антенны, будки: крыши не должны быть пустыми.
+    fn roof_things(&mut self, i: usize) {
+        let floors = self.places[i].floors;
+        let cells = self.floor_cells(i, floors);
+        if cells.len() < 25 {
+            return;
+        }
+        let flat = |c: &Self, p: Cell, n: i32| (0..n).all(|x| (0..n).all(|z| c.w.get([p[0] + x, p[1], p[2] + z]) == B::Air && c.w.get([p[0] + x, p[1] - 1, p[2] + z]) == B::Roof));
+        for _ in 0..3 {
+            let (c, what) = (self.r.pick(&cells), self.r.range(0, 5));
+            let round = (-1..4).all(|x| (-1..4).all(|z| matches!(self.w.get([c[0] + x, c[1], c[2] + z]), B::Air)));
+            match what {
+                // Водяной бак на ножках.
+                0 if flat(self, c, 3) && round => {
+                    for x in 0..3 {
+                        for z in 0..3 {
+                            for y in 0..5 {
+                                let leg = x != 1 && z != 1;
+                                let b = if y < 2 { if leg { B::Metal } else { B::Air } } else if y == 4 { B::Roof } else { B::WoodD };
+                                self.w.put(c[0] + x, c[1] + y, c[2] + z, b);
+                            }
+                        }
+                    }
+                }
+                1 | 2 if self.spare(c) || flat(self, c, 1) && round => {
+                    for y in 0..self.r.range(3, 7) {
+                        self.w.put(c[0], c[1] + y, c[2], B::Fence);
+                    }
+                }
+                3 if flat(self, c, 2) && round => {
+                    for x in 0..2 {
+                        for z in 0..2 {
+                            self.w.put(c[0] + x, c[1], c[2] + z, B::Metal);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
