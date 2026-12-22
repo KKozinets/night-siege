@@ -1,0 +1,171 @@
+//! Проверка сети без графики: участник партии с ботом вместо человека.
+//!
+//! net-check find                    показать лобби в локальной сети
+//! net-check host --players 2        создать лобби, дождаться двоих, начать и играть
+//! net-check join                    найти лобби, войти, нажать «Готов» и играть
+//! net-check rejoin <пропуск>        вернуться в партию после обрыва
+//! net-check solo                    одиночная игра через память
+//!
+//! Ключи: --name имя, --secs секунд игры, --seed сид, --lobby часть названия,
+//! --players сколько ждать, если создатель вы (на отдельном сервере это первый вошедший),
+//! --loss процент потерь, --lag задержка в одну сторону в мс.
+use net::*;
+use sim::Rules;
+use std::time::{Duration, Instant};
+
+struct Args {
+    name: String,
+    secs: f32,
+    seed: Option<u64>,
+    lobby: String,
+    players: usize,
+    faults: Faults,
+}
+
+fn main() -> Result<(), String> {
+    let mut args = std::env::args().skip(1);
+    let what = args.next().unwrap_or("find".into());
+    let ticket = if what == "rejoin" { Some(args.next().ok_or("нужен пропуск")?.parse::<Ticket>()?) } else { None };
+    let mut a = Args { name: "Проверка".into(), secs: 60.0, seed: None, lobby: String::new(), players: 2, faults: Faults::default() };
+    while let Some(k) = args.next() {
+        let v = args.next().ok_or(format!("после {k} нужно значение"))?;
+        let num = || v.parse::<f32>().map_err(|_| format!("{k}: {v} — не число"));
+        match k.as_str() {
+            "--name" => a.name = v,
+            "--secs" => a.secs = num()?,
+            "--seed" => a.seed = Some(v.parse().map_err(|_| format!("{v} — не сид"))?),
+            "--lobby" => a.lobby = v,
+            "--players" => a.players = num()? as usize,
+            "--loss" => a.faults.loss = num()? / 100.0,
+            "--lag" => {
+                a.faults.lag = Duration::from_secs_f32(num()?.max(0.0) / 1000.0);
+                a.faults.jitter = a.faults.lag / 5;
+            }
+            _ => return Err(format!("неизвестный ключ {k}")),
+        }
+    }
+    let io = |e: std::io::Error| e.to_string();
+    let setup = Setup { seed: a.seed, ..Default::default() };
+    let client = match what.as_str() {
+        "find" => return find(&a, 5.0).map(|_| ()),
+        "host" => Client::host(&a.name, setup).map_err(io)?,
+        "solo" => {
+            a.players = 1;
+            Client::solo(&a.name, setup).map_err(io)?
+        }
+        "join" => enter(&a, find(&a, 15.0)?.ok_or("подходящего лобби не слышно")?.addr, None)?,
+        "rejoin" => ticket.map_or(Err("нужен пропуск".into()), |t| enter(&a, t.addr, Some(t.token)))?,
+        _ => return Err("что делать: find, host, join, rejoin, solo".into()),
+    };
+    play(client, &a)
+}
+
+fn enter(a: &Args, addr: std::net::SocketAddr, token: Option<u64>) -> Result<Client, String> {
+    let udp = Udp::bind([0]).map_err(|e| e.to_string())?;
+    let f = a.faults;
+    let wire: Box<dyn Wire> = if f.loss > 0.0 || !f.lag.is_zero() { Box::new(Noisy::new(Box::new(udp), f, 1)) } else { Box::new(udp) };
+    Ok(Client::over(wire, addr, &a.name, Rules::standard(), token))
+}
+
+/// Печатает список лобби, когда он меняется; возвращает первое, куда можно войти.
+fn find(a: &Args, secs: f32) -> Result<Option<Found>, String> {
+    let mut f = Finder::new().map_err(|e| e.to_string())?;
+    let (t0, mut shown) = (Instant::now(), String::new());
+    while t0.elapsed().as_secs_f32() < secs {
+        let list = f.poll();
+        let text: String = list.iter().map(|l| format!("  «{}» {} — {} из {}{}{}\n", l.name, l.addr, l.players, l.max, if l.open { "" } else { ", партия идёт" }, if l.same_version { "" } else { ", другая версия игры" })).collect();
+        if text != shown {
+            println!("[{:4.1} с] лобби в сети:\n{}", t0.elapsed().as_secs_f32(), if text.is_empty() { "  никого\n" } else { &text });
+            shown = text;
+        }
+        if let Some(l) = list.iter().find(|l| l.can_join() && l.name.contains(&a.lobby)).filter(|_| secs > 5.0) {
+            return Ok(Some(l.clone()));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(None)
+}
+
+fn play(mut c: Client, a: &Args) -> Result<(), String> {
+    let frame = Duration::from_millis(16);
+    let (t0, mut last, mut next) = (Instant::now(), Instant::now(), 0.0);
+    let (mut bot, mut began, mut phase): (Option<Puppet>, Option<Instant>, _) = (None, None, c.phase());
+    let (mut ready, mut started, mut blocks, mut fx, mut before) = (false, false, 0, 0, Traffic::default());
+    if let Some(p) = c.server_port().filter(|p| *p > 0) {
+        println!("лобби создано, порт UDP {p}");
+    }
+    loop {
+        let dt = last.elapsed().as_secs_f32();
+        last = Instant::now();
+        let input = bot.as_mut().map_or_else(Input::default, |b| b.input(&c, dt));
+        c.poll(dt, &input);
+        for n in c.take_news() {
+            println!("[{:4.1} с] {n:?}", t0.elapsed().as_secs_f32());
+            if n == News::Began {
+                before = c.traffic();
+                began.get_or_insert_with(Instant::now);
+                if let Some(t) = c.ticket() {
+                    println!("пропуск для возвращения: {t}");
+                }
+            }
+        }
+        if phase != c.phase() {
+            phase = c.phase();
+            println!("[{:4.1} с] {phase:?}", t0.elapsed().as_secs_f32());
+        }
+        match phase {
+            Phase::Lost(why) => return Err(why.to_string()),
+            Phase::Lobby => {
+                began = None;
+                if !ready && !c.members().is_empty() {
+                    c.ready(true);
+                    ready = true;
+                }
+                if !started && c.members().len() >= a.players && c.can_start() {
+                    c.start();
+                    started = true;
+                }
+                if t0.elapsed().as_secs() > 120 {
+                    return Err("партия не началась за две минуты".into());
+                }
+            }
+            Phase::Playing => {
+                let dirty = c.take_dirty();
+                blocks += dirty.len();
+                fx += c.take_fx().len();
+                // Свою копию города бот строит, когда сид уже известен.
+                if bot.is_none()
+                    && let Some(seed) = c.seed() {
+                        bot = Some(Puppet::new(seed, c.members().len()));
+                    }
+                if let Some(b) = &mut bot {
+                    b.changed(dirty);
+                }
+            }
+            _ => {}
+        }
+        if let Some(b) = began {
+            let t = b.elapsed().as_secs_f32();
+            let v = c.view();
+            if t >= next {
+                next = t + 5.0;
+                let (n, sec) = (c.traffic(), t.max(0.1));
+                let rate = |a: u64, b: u64| (a - b) as f32 * 8.0 / 1000.0 / sec;
+                println!(
+                    "[игра {t:4.0} с] место {:.1} {:.1} {:.1}, hp {:.0}, тел видно {}, ближайший друг {:.1}, блоков {blocks}, звуков {fx}, задержка {:.0} мс, приём {:.0} кбит/с, отдача {:.0} кбит/с, поправок {} из {} (худшая {:.2})",
+                    v.me.p[0], v.me.p[1], v.me.p[2], v.me.hp, v.bodies.len(),
+                    v.others.iter().map(|o| world::dist(o.player.p, v.me.p)).fold(f32::INFINITY, f32::min),
+                    n.rtt * 1e3, rate(n.got, before.got), rate(n.sent, before.sent), n.fixes, n.checks, n.worst
+                );
+                if let Some(s) = c.server_stats() {
+                    println!("              сервер: тик в среднем {:.2} мс, худший {:.1} мс, самая полная секунда {:.0} кбит", s.tick_avg.as_secs_f32() * 1e3, s.tick_max.as_secs_f32() * 1e3, s.peak as f32 * 8.0 / 1000.0);
+                }
+            }
+            if t > a.secs || v.end.is_some() {
+                println!("ИТОГ конец {:?}, журнал: {:?}", v.end, v.me.log.iter().map(|l| l.1.as_str()).collect::<Vec<_>>());
+                return Ok(());
+            }
+        }
+        std::thread::sleep(frame.saturating_sub(last.elapsed()));
+    }
+}
