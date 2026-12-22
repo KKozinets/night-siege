@@ -94,6 +94,9 @@ fn loaded(mut commands: Commands, mut l: ResMut<Loading>, mut images: ResMut<Ass
 /// Шаг партии с тем, что нажато с прошлого шага.
 pub fn step(mut s: ResMut<Session>, mut c: ResMut<Controls>) {
     s.step((1.0 / TICK) as f32, c.take());
+    // Для разбора жалоб: RUST_LOG=night_siege=debug пишет, где игрок и что ему предлагают.
+    let (v, p) = (s.now(), &s.now().people[s.me()]);
+    debug!("место {:.2},{:.2},{:.2} взгляд {:.3},{:.3} здоровье {:.0} оружие {:?} действие {:?} подсказка {:?}", p.p[0], p.p[1], p.p[2], p.yaw, p.pitch, v.me.hp, p.weapon, v.me.act.as_ref().map(|a| a.1), v.me.hint);
 }
 
 /// Курсор принадлежит игре, пока поверх неё ничего не открыто.

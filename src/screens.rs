@@ -548,7 +548,7 @@ fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, me: usize) {
         });
     };
     line("Продержались".into(), format!("{}, день {}", span(e.lived), e.day));
-    line("Убито тел".into(), e.kills.to_string());
+    line("Убито зомби".into(), e.kills.to_string());
     line("Обыскано ящиков".into(), e.searched.to_string());
     line("Город".into(), format!("№ {}", e.setup.seed));
     if e.players.len() > 1 {
