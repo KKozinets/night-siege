@@ -123,6 +123,68 @@ fn house_with_a_human_is_surrounded_and_searched() {
     assert!(has("окружить") && has("обыскать"), "{:?}", m.orders);
 }
 
+/// U-11: дважды шумели впустую — на третий шум улей не ломится в дом, а ждёт у соседних.
+#[test]
+fn hive_stops_falling_for_decoys() {
+    let mut g = game(3, [12.5, 40.0, 12.5]);
+    let mut m = Mind::new(&g);
+    m.tick(&mut g);
+    let house = m.know.sites.iter().position(|s| s.floors > 2 && s.r.x0 > 300 && s.r.z0 > 300).expect("дом в городе");
+    let at = cell(m.know.sites[house].mid());
+    let noise = || Event::Noise { what: "звон".into(), g: 0, at, near: true, quiet: false, err: 1.0 };
+    let ring = format!("окружить здание {}", house + 1);
+    for n in 0..3 {
+        g.time += 100.0;
+        g.events.push(noise());
+        m.tick(&mut g);
+        let rings = m.orders.iter().any(|o| o.contains(&ring));
+        assert_eq!(m.know.habits.fooled(), n == 2, "шум {n}");
+        assert!(rings == (n < 2) || n == 1, "шум {n}: {:?}", m.orders);
+        g.time += 5.0;
+        g.events.push(Event::Done { g: 0, what: String::new(), search: true, place: Some(house) });
+        m.tick(&mut g);
+    }
+    // Нашли у места шума — улей снова верит ушам.
+    g.time += 100.0;
+    g.events.push(noise());
+    g.events.push(sight(at));
+    m.tick(&mut g);
+    assert_eq!(m.know.habits.empty, 2);
+}
+
+/// Из дома в дом ходят подвалами и по крышам, и улей об этих проходах знает.
+#[test]
+fn passages_join_neighbours() {
+    let g = Game::new(3);
+    let k = Knowledge::new(&g.c, &g.nav);
+    let all: Vec<_> = k.links.iter().enumerate().flat_map(|(i, l)| l.iter().map(move |p| (i, p.0, p.1))).collect();
+    println!("проходов {}, подвалами {}", all.len(), all.iter().filter(|p| p.2[1] < G).count());
+    assert!(!all.is_empty());
+    for (a, b, c) in all {
+        assert!(a != b && k.sites[b].r.has(c[0], c[2]) && k.sites[a].gap(mid(c)) < 14.0, "проход из {a} в {b} у {c:?}");
+    }
+}
+
+/// Тела говорят о том, что улей знает, и не повторяют одно и то же.
+#[test]
+fn hive_speaks_when_it_sees() {
+    let mut g = game(3, [12.5, 40.0, 12.5]);
+    let mut m = Mind::new(&g);
+    m.tick(&mut g);
+    assert!(m.voice.take().is_none(), "говорит, когда сказать нечего");
+    let house = m.know.sites.iter().position(|s| s.floors > 2).expect("дом");
+    let mut c = cell(m.know.sites[house].mid());
+    c[1] += FLOOR;
+    g.time += 30.0;
+    g.events.push(sight(c));
+    m.tick(&mut g);
+    assert!(m.voice.take().is_some_and(|v| v.contains("втором")));
+    g.time += 10.0;
+    g.events.push(sight(c));
+    m.tick(&mut g);
+    assert!(m.voice.take().is_none(), "повторяется");
+}
+
 /// В тишине стая получает дело надолго: приказы не перебивают друг друга.
 #[test]
 fn packs_are_not_thrown_back_and_forth() {

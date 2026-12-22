@@ -185,7 +185,7 @@ impl Horde {
             }
             // Кто рядом, бросается помогать: это рефлекс стаи, а не стратегия.
             for (i, b) in self.bodies.iter_mut().enumerate() {
-                if b.alive() && b.mode != Mode::Chase && dist(b.p, me) < 22.0 {
+                if b.alive() && b.mode != Mode::Chase && dist(b.p, me) < 16.0 {
                     b.hunt(i, k, 0.0);
                     b.aware = 1.0;
                     b.saw = Some(me);

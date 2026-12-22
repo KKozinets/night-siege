@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 const NEAR: u16 = 8;
 /// После удара тело собирается с силами: в эту щель человек бьёт в ответ или вырывается.
 const AGAIN: f32 = 0.7;
+/// Больше стольких тел на одного человека сразу не замахивается: иначе толпа убивает за две секунды и вырваться нельзя.
+const CLAWS: usize = 2;
 /// Раз в столько секунд тело, проверяющее место, идёт дальше.
 const SNOOP: f32 = 4.0;
 
@@ -127,6 +129,8 @@ impl Horde {
     /// Ход тела. near — ближайший человек (для погони — тот, за кем гонится): расстояние и номер.
     pub(crate) fn act_body(&mut self, env: &mut Env, humans: &[Human], i: usize, dt: f32, near: Option<(f32, usize)>, hits: &mut Vec<(usize, f32)>) {
         let d = near.map_or(f32::INFINITY, |n| n.0);
+        let ready = d < 1.45 && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
+        let crowded = ready && self.bodies.iter().filter(|b| b.hit > 0.0 && b.target == self.bodies[i].target).count() >= CLAWS;
         let b = &mut self.bodies[i];
         b.speed = 0.0;
         b.recover -= dt;
@@ -154,7 +158,7 @@ impl Horde {
                 let last = self.chase[k].last.unwrap_or(humans[k].p);
                 b.yaw = turn_to(b.yaw, yaw_to(b.p, if b.sees { humans[k].p } else { last }), dt * 9.0);
                 if d < 1.45 && b.sees {
-                    if b.recover <= 0.0 {
+                    if b.recover <= 0.0 && !crowded {
                         b.hit = 0.5;
                     }
                     return;

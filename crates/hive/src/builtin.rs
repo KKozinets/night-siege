@@ -17,6 +17,8 @@ const MEET: f32 = 90.0;
 const NEARBY: f32 = 85.0;
 /// Дом, из которого донёсся громкий звук: это мог быть и брошенный камень, но проверить надо.
 const HEARD: f32 = 80.0;
+/// Машина, которую человек чинит: он к ней вернётся.
+const CAR: f32 = 75.0;
 const GATE: f32 = 70.0;
 const SEARCH: f32 = 40.0;
 const AMBUSH: f32 = 30.0;
@@ -29,6 +31,12 @@ const SETTLE: f32 = 12.0;
 const HOT: f32 = 90.0;
 /// Столько секунд после последней вести улей ищет активно, потом больше сторожит.
 const WARM: f32 = 300.0;
+/// Столько секунд улей помнит, что машину чинят.
+const REPAIR: f32 = 900.0;
+/// Реже этого тела не говорят.
+const BREATH: f32 = 40.0;
+/// На столько клеток вбок от беглеца заходят клещи.
+const JAWS: f32 = 45.0;
 /// Ближе этого друг к другу две стаи не сторожат.
 const POST: f32 = 50.0;
 /// Клеток в секунду у идущей стаи.
@@ -45,6 +53,8 @@ enum Goal {
     Bridge(usize),
     Ambush(usize),
     Patrol(Cell),
+    /// Засада у машины.
+    Car,
     /// Приказ модели: пусть стая сперва дойдёт.
     Other,
 }
@@ -78,6 +88,19 @@ pub struct Builtin {
     mine: Vec<Option<Order>>,
     /// Куда послать не вышло (туда не дойти): больше не пробуем.
     bad: Vec<Goal>,
+    /// Когда тела говорили в последний раз и о чём.
+    said: Option<(f32, Topic)>,
+}
+
+/// О чём говорят тела рядом с человеком.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+enum Topic {
+    Seen,
+    Lost,
+    Inside(i32),
+    Lure,
+    Car,
+    Wait,
 }
 
 impl Builtin {
@@ -93,7 +116,7 @@ impl Builtin {
         let mut why = vec![];
         self.gather(v, &packs, &mut out);
         let mut needs = self.pursuit(v, k, &mut why);
-        needs.extend(self.standing(v, k));
+        needs.extend(self.standing(v, k, &mut why));
         needs.sort_by(|a, b| b.value.total_cmp(&a.value));
         for n in needs {
             if self.bad.contains(&n.goal) {
@@ -103,9 +126,10 @@ impl Builtin {
         }
         self.sweep(v, k, &packs, &mut out);
         if why.is_empty() {
-            why.push("тихо, обыскиваем дома и сторожим".into());
+            why.push(if v.sun < 0.3 { "ночь, обыскиваем дома" } else { "тихо, сторожим улицы и обыскиваем дома" }.into());
         }
-        Reply { thought: why.join("; "), orders: out.into_iter().map(Ok).collect(), ..Default::default() }
+        let voice = self.speak(v, k);
+        Reply { voice, thought: why.join("; "), orders: out.into_iter().map(Ok).collect(), ..Default::default() }
     }
 
     /// Загруженные планы ссылаются на здания и мосты этого города.
@@ -113,7 +137,7 @@ impl Builtin {
         self.plans.iter().flatten().map(|p| &p.goal).chain(&self.bad).all(|g| match *g {
             Goal::Site(i) | Goal::Ring(i) | Goal::Ambush(i) => i < sites,
             Goal::Bridge(i) => i < bridges,
-            Goal::Meet(_) | Goal::Patrol(_) | Goal::Other => true,
+            Goal::Meet(_) | Goal::Patrol(_) | Goal::Car | Goal::Other => true,
         })
     }
 
@@ -179,16 +203,29 @@ impl Builtin {
                     let wide = k.sites[h].r.w().max(k.sites[h].r.d()) > 45;
                     needs.push(Need { goal: Goal::Ring(h), value: RING, want: 1 + wide as usize, far: 220.0, hold: 120.0 });
                     needs.push(Need { goal: Goal::Site(h), value: STORM, want: 1 + (v.share > 0.5) as usize, far: 220.0, hold: 240.0 });
+                    // Через подвал или по крышам он уйдёт в соседний дом, пока ломают дверь этого.
+                    needs.extend(k.links[h].iter().take(1 + (v.share > 0.6) as usize).map(|&(n, _)| Need { goal: Goal::Ring(n), value: NEARBY, want: 1, far: 160.0, hold: 90.0 }));
                 }
                 None if age < 30.0 => {
                     // Наперерез: туда, где он будет, если не свернёт.
                     let go = |i: usize, m: i32| (at[i * 2] + s.dir[i] * 6.0).clamp(8.0, (m - 9) as f32) as i32;
-                    needs.push(Need { goal: Goal::Meet([go(0, NX), G + 1, go(1, NZ)]), value: MEET, want: 1 + (v.share > 0.5) as usize, far: 160.0, hold: 45.0 });
+                    needs.push(Need { goal: Goal::Meet([go(0, NX), G + 1, go(1, NZ)]), value: MEET, want: 1, far: 160.0, hold: 45.0 });
+                    // Клещи: ещё две стаи отрезают боковые улицы, пока погоня идёт сзади.
+                    let l = math::hypot(s.dir[0], s.dir[1]);
+                    if v.share > 0.45 && l > 0.4 {
+                        for w in [-JAWS, JAWS] {
+                            let p = |i: usize, m: i32| (at[i * 2] + s.dir[i] * 3.0 + [-s.dir[1], s.dir[0]][i] / l * w).clamp(8.0, (m - 9) as f32) as i32;
+                            needs.push(Need { goal: Goal::Meet([p(0, NX), G + 1, p(1, NZ)]), value: NEARBY, want: 1, far: 130.0, hold: 45.0 });
+                        }
+                    }
                 }
                 None => {}
             }
             // Дом обыскан, а его там нет: он в соседних.
             if let Some(h) = k.site_at(s.at).filter(|&h| !s.now && k.searched[h].is_some_and(|t| t > s.t)) {
+                // Ложный уход: стаи расходятся на виду, а одна остаётся и молчит.
+                needs.push(Need { goal: Goal::Ambush(h), value: NEARBY, want: 1, far: 90.0, hold: 120.0 });
+                why.push("обыскали, уходим на виду, одна стая ждёт".into());
                 needs.extend(k.next_door(h, s.t, 45.0).into_iter().take(1 + (v.share * 2.0) as usize).map(|i| Need { goal: Goal::Site(i), value: NEARBY, want: 1, far: 220.0, hold: 240.0 }));
             }
             if !s.now {
@@ -206,6 +243,13 @@ impl Builtin {
         }
         if let Some(h) = k.heard.filter(|h| v.time - h.t < HOT) {
             if k.searched[h.site].is_none_or(|t| t < h.t) {
+                if k.habits.fooled() {
+                    // Приманка: дом проверит одна стая и только если стоит рядом, остальные ждут того, кто бросил, у соседних домов.
+                    why.push(format!("шумят {}-й раз впустую: {}, ждём вокруг", k.habits.empty + 1, spot(v.c, h.at)));
+                    needs.push(Need { goal: Goal::Site(h.site), value: SEARCH, want: 1, far: 60.0, hold: 180.0 });
+                    needs.extend(k.next_door(h.site, h.t, 60.0).into_iter().take(2).map(|i| Need { goal: Goal::Ambush(i), value: HEARD, want: 1, far: 160.0, hold: 120.0 }));
+                    return needs;
+                }
                 why.push(format!("шумели: {}", spot(v.c, h.at)));
                 needs.push(Need { goal: Goal::Ring(h.site), value: HEARD, want: 1, far: 160.0, hold: 90.0 });
                 needs.push(Need { goal: Goal::Site(h.site), value: HEARD, want: 1, far: 160.0, hold: 180.0 });
@@ -216,11 +260,15 @@ impl Builtin {
         needs
     }
 
-    /// Постоянные дела: мосты и засады там, куда человека приведут голод, жажда и раны.
-    fn standing(&self, v: &View, k: &Knowledge) -> Vec<Need> {
+    /// Постоянные дела: мосты, машина и засады там, куда человека приведут голод, жажда и раны.
+    fn standing(&self, v: &View, k: &Knowledge, why: &mut Vec<String>) -> Vec<Need> {
         let mut needs: Vec<Need> = (0..v.c.bridges.len()).map(|i| Need { goal: Goal::Bridge(i), value: BRIDGE, want: 1, far: 400.0, hold: 240.0 }).collect();
+        if repaired(v, k) {
+            why.push("он чинит машину и вернётся к ней: ждём там".into());
+            needs.push(Need { goal: Goal::Car, value: CAR, want: 1 + (v.share > 0.5) as usize, far: 500.0, hold: 300.0 });
+        }
         let free = |n: &usize| !v.taken[*n];
-        let pull: Vec<f32> = k.sites.iter().map(|s| if s.lure < 2.0 { 0.0 } else { s.lure * (0..k.fields.len()).filter(free).map(|n| 0.002 + k.within(&k.fields[n], s.mid(), 150.0)).sum::<f32>() }).collect();
+        let pull: Vec<f32> = k.sites.iter().map(|s| if s.lure < 2.0 { 0.0 } else { s.lure * k.habits.taste(s.kind) * (0..k.fields.len()).filter(free).map(|n| 0.002 + k.within(&k.fields[n], s.mid(), 150.0)).sum::<f32>() }).collect();
         for (i, _) in top(&pull, 6).into_iter().filter(|t| t.1 > 0.0) {
             needs.push(Need { goal: Goal::Ambush(i), value: AMBUSH, want: 1, far: 400.0, hold: 240.0 });
         }
@@ -232,7 +280,7 @@ impl Builtin {
         let at = target(v, k, n.goal);
         // Кто уже занят этим делом: перехват считается тем же, если точка сдвинулась недалеко.
         let same = |g: Goal| match (g, n.goal) {
-            (Goal::Meet(a), Goal::Meet(b)) => flat(mid(a), mid(b)) < 40.0,
+            (Goal::Meet(a), Goal::Meet(b)) => flat(mid(a), mid(b)) < 30.0,
             (a, b) => a == b,
         };
         let mut have = 0;
@@ -261,9 +309,12 @@ impl Builtin {
     fn sweep(&mut self, v: &View, k: &Knowledge, packs: &[Pack], out: &mut Vec<Order>) {
         let live: Vec<_> = k.fields.iter().enumerate().filter(|(n, _)| !v.taken[*n]).map(|(_, f)| f).collect();
         let fresh = live.iter().any(|f| f.news > 0.0 && v.time - f.news < WARM);
-        let most = packs.len() * if fresh { 2 } else { 1 } / 4;
+        // Ночью на улице никого не разглядеть, поэтому больше стай идёт по домам.
+        // След остыл — улей отступает и даёт человеку выйти самому: иначе после погони негде перевести дух.
+        let rest = live.iter().any(|f| f.seen.is_some_and(|s| (HOT..WARM).contains(&(v.time - s.t)) && f.news <= s.t));
+        let most = if rest { 0 } else { packs.len() * (1 + fresh as usize + (v.sun < 0.3) as usize) / 6 };
         let mut searching = self.plans.iter().flatten().filter(|p| matches!(p.goal, Goal::Site(_))).count();
-        let mut inn: Vec<f32> = (0..k.sites.len()).map(|i| live.iter().map(|f| f.inn[i]).sum()).collect();
+        let mut inn: Vec<f32> = (0..k.sites.len()).map(|i| live.iter().map(|f| f.inn[i]).sum::<f32>() * k.habits.taste(k.sites[i].kind)).collect();
         let mut spots = posts(&live);
         for b in &self.bad {
             match *b {
@@ -302,15 +353,55 @@ impl Builtin {
         }
     }
 
+    /// Что скажут тела рядом с человеком. Говорят только о том, что улей знает, поэтому по словам ясно, что он задумал.
+    fn speak(&mut self, v: &View, k: &Knowledge) -> String {
+        let last = k.fields.iter().zip(&v.taken).filter(|(_, t)| !**t).filter_map(|(f, _)| f.seen).filter(|s| v.time - s.t < HOT).max_by(|a, b| a.t.total_cmp(&b.t));
+        let lured = k.heard.is_some_and(|h| v.time - h.t < 30.0) && k.habits.fooled();
+        let topic = match last {
+            Some(s) if s.now => match k.site_at(s.at) {
+                Some(_) => Topic::Inside((s.at[1] - G - 1).div_euclid(FLOOR) + 1),
+                None => Topic::Seen,
+            },
+            _ if lured => Topic::Lure,
+            Some(s) if k.site_at(s.at).is_some_and(|h| k.searched[h].is_some_and(|t| t > s.t)) => Topic::Wait,
+            Some(_) => Topic::Lost,
+            None if repaired(v, k) => Topic::Car,
+            None => return String::new(),
+        };
+        if self.said.is_some_and(|(t, old)| old == topic || v.time - t < BREATH) {
+            return String::new();
+        }
+        self.said = Some((v.time, topic));
+        let pick = |all: &[&str]| all[v.time as usize % all.len()].to_string();
+        match topic {
+            Topic::Seen => pick(&["Мы тебя видим. Впереди тоже мы.", "Беги. На соседней улице нас больше.", "Вот он. Обходим с двух сторон."]),
+            Topic::Lost => pick(&["Он где-то рядом. Проверяем двери.", "Только что был здесь. Далеко не ушёл.", "Ищем в соседних домах."]),
+            Topic::Inside(n) if n < 1 => pick(&["Он в подвале. Закрываем выходы.", "Внизу кто-то дышит. Спускаемся."]),
+            Topic::Inside(n) => match n {
+                1 => pick(&["Он внутри. Встаём у дверей.", "Он на первом этаже. Окна тоже держим."]),
+                2 => "Он на втором этаже. Поднимаемся.".into(),
+                3 => "Он на третьем этаже. Поднимаемся.".into(),
+                _ => pick(&["Он наверху. Лестница наша.", "Он высоко забрался. Подождём и внизу."]),
+            },
+            Topic::Lure => pick(&["Опять бутылка. Мы туда больше не ходим.", "Шумит там, а сам стоит в другом месте."]),
+            Topic::Car => pick(&["Мы нашли твою машину. Приходи.", "Капот ещё тёплый от рук. Подождём у машины."]),
+            Topic::Wait => pick(&["Здесь пусто. Уходим.", "Никого. Идём дальше."]),
+        }
+    }
+
     fn give(&mut self, v: &View, k: &Knowledge, p: &Pack, goal: Goal, value: f32, hold: f32, out: &mut Vec<Order>) {
         let g = p.g;
         let site = |i: usize| (i + 1).to_string();
         let point = |c: Cell| format!("{},{}", c[0], c[2]);
         let order = match goal {
             Goal::Site(i) => {
-                // Слышали, на каком этаже: первая стая идёт сразу туда, следующая обходит весь дом.
+                // Слышали или видели, на каком этаже: первая стая идёт сразу туда, следующая обходит весь дом.
                 let first = !self.plans.iter().flatten().any(|p| p.goal == goal);
-                let floor = k.heard.filter(|h| first && h.site == i && v.time - h.t < 60.0).map(|h| ((h.at[1] - G - 1).div_euclid(FLOOR) + 1) as i64);
+                let heard = k.heard.filter(|h| h.site == i && v.time - h.t < 60.0).map(|h| (h.t, h.at));
+                let seen = k.fields.iter().filter_map(|f| f.seen).filter(|s| v.time - s.t < 40.0 && k.site_at(s.at) == Some(i)).map(|s| (s.t, s.at));
+                let last = seen.chain(heard).filter(|_| first).max_by(|a, b| a.0.total_cmp(&b.0));
+                // На крыше обыскивать нечего: туда пойдёт погоня, а стае нужен весь дом.
+                let floor = last.map(|(_, at)| (at[1] - G - 1).div_euclid(FLOOR) + 1).filter(|&n| n <= k.sites[i].floors.max(1)).map(i64::from);
                 Order { floor, ..Order::new(g, Act::Search, site(i)) }
             }
             Goal::Ring(i) => Order::new(g, Act::Surround, site(i)),
@@ -318,6 +409,7 @@ impl Builtin {
             Goal::Bridge(i) => Order::new(g, Act::Guard, format!("M{}", i + 1)),
             Goal::Meet(c) => Order::new(g, Act::Go, point(c)),
             Goal::Patrol(c) => Order::new(g, Act::Guard, point(c)),
+            Goal::Car => Order::new(g, Act::Ambush, point(v.c.car)),
             Goal::Other => return,
         };
         // Время на дорогу не входит в срок дела.
@@ -326,6 +418,11 @@ impl Builtin {
         self.plans[g] = Some(Plan { order: order.clone(), goal, value, since: v.time, until: v.time + hold + way });
         out.push(order);
     }
+}
+
+/// Недавно видели, что машину кто-то чинит.
+fn repaired(v: &View, k: &Knowledge) -> bool {
+    k.marks.iter().any(|m| m.at == v.c.car && v.time - m.t < REPAIR)
 }
 
 /// Где сторожить: места, рядом с которыми человек вероятнее всего на улице, не ближе POST друг к другу.
@@ -353,6 +450,7 @@ fn target(v: &View, k: &Knowledge, goal: Goal) -> V3 {
     match goal {
         Goal::Site(i) | Goal::Ring(i) | Goal::Ambush(i) => k.sites[i].mid(),
         Goal::Bridge(i) => mid(v.c.bridges[i]),
+        Goal::Car => mid(v.c.car),
         Goal::Meet(c) | Goal::Patrol(c) => mid(c),
         // У чужого приказа место знает только он сам, путь к нему не нужен.
         Goal::Other => [0.0; 3],

@@ -1,5 +1,5 @@
 //! Сравнение улья без разума и со встроенным разумом на многих сидах (U-10).
-//! trial <первый сид> <сколько сидов> <минут> <потоков>
+//! trial <первый сид> <сколько сидов> <минут> <потоков> [1 — осторожный выживший: бежит и прячется]
 use hive::Mind;
 use hive::play::{Outcome, Play};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,8 +15,11 @@ struct Row {
     kills: u32,
 }
 
-fn play(seed: u64, smart: bool, secs: f32) -> Row {
+fn play(seed: u64, smart: bool, careful: bool, secs: f32) -> Row {
     let mut p = Play::new(seed, false);
+    if careful {
+        p = p.careful();
+    }
     if smart {
         p.mind = Some(Mind::new(&p.g));
     }
@@ -38,7 +41,7 @@ fn main() {
         for _ in 0..threads {
             s.spawn(|| {
                 while let Some(&(seed, smart)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let r = play(seed, smart, mins as f32 * 60.0);
+                    let r = play(seed, smart, arg(4, 0) > 0, mins as f32 * 60.0);
                     rows.lock().expect("другой поток не падал").push(r);
                 }
             });

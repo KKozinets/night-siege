@@ -53,6 +53,12 @@ impl Play {
         Play { g, mind: None, rec: None, bot: Bot::new(), steps: 0, chases: vec![], hunted: false }
     }
 
+    /// Выживший бежит от погони и прячется.
+    pub fn careful(mut self) -> Self {
+        self.bot = Bot::careful();
+        self
+    }
+
     /// Один кадр: ход бота, шаг игры, ход разума. Без разума события остаются в `g.events`: их забирает вызывающий.
     pub fn step(&mut self) {
         let dt = 1.0 / RATE;

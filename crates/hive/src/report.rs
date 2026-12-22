@@ -75,6 +75,10 @@ pub fn report(v: &View, k: &Knowledge, events: &[(f32, Event)], m: &Memory) -> S
             s += &format!("\n  {:.1}%: {}{}", p * 100.0, house(v.c, i), k.searched[i].map(|t| format!(", обыскано {} с назад", ago(t))).unwrap_or_default());
         }
     }
+    let habits = k.habits.text();
+    if !habits.is_empty() {
+        s += &format!("\nПРИВЫЧКИ: {habits}.");
+    }
     // Здания рядом с последними вестями: чтобы было куда послать стаю.
     let mut spots: Vec<Cell> = k.fields.iter().filter_map(|f| f.seen).filter(|c| v.time - c.t < 180.0).map(|c| c.at).collect();
     spots.extend(k.marks.iter().rev().filter(|m| v.time - m.t < 90.0).take(3).map(|m| m.at));
@@ -95,6 +99,10 @@ pub fn report(v: &View, k: &Knowledge, events: &[(f32, Event)], m: &Memory) -> S
         let all: Vec<String> = ways(&v.c.w, k.sites[i].r).into_iter().take(10).map(|(c, _, what)| format!("{what} {},{}", c[0], c[2])).collect();
         if !all.is_empty() {
             s += &format!("\nВЫХОДЫ ЗДАНИЯ {}: {}", i + 1, all.join("; "));
+        }
+        if !k.links[i].is_empty() {
+            let next: Vec<String> = k.links[i].iter().map(|(n, c)| format!("здание {} ({})", n + 1, if c[1] < G { "подвал" } else { "верхом" })).collect();
+            s += &format!("\nИЗ НЕГО НЕ ВЫХОДЯ НА УЛИЦУ МОЖНО ПОПАСТЬ В: {}", next.join("; "));
         }
     }
     s += "\nСТАИ (номер: тел, где, что делает):";
