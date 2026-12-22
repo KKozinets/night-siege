@@ -20,11 +20,12 @@ mod shelter;
 pub use horde::{Body, Event, Group, Horde, Mode, Task};
 pub use arms::{Shaft, Zone};
 pub use bombs::{Bottle, Fire, Trap};
+pub use deeds::foresee;
 pub use health::{Cause, Health, Hurt, Part, Wound};
 pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
 pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
-pub use player::{Act, Job, Player};
+pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
 
 use citygen::City;
@@ -241,16 +242,21 @@ impl Game {
     /// Шаг партии. inputs — по одному на игрока по номеру; кого нет в списке, стоит на месте.
     /// Когда спят все, за один вызов проходит `needs.sleep.fast` шагов, пока кто-нибудь не проснётся.
     pub fn step(&mut self, dt: f32, inputs: &[Input]) {
+        self.step_around(dt, inputs, &mut |_, _, _| ());
+    }
+    /// Как `step`, но `hands` вызывается до (true) и после (false) дел рук каждого человека: сервер на это время
+    /// ставит тела туда, где их видел игрок, когда бил.
+    pub fn step_around(&mut self, dt: f32, inputs: &[Input], hands: &mut dyn FnMut(&mut Game, usize, bool)) {
         let n = if self.all_asleep() { self.rules.needs.sleep.fast } else { 1 };
         for k in 0..n {
             if k > 0 && !self.all_asleep() {
                 break;
             }
-            self.tick(dt, inputs);
+            self.tick(dt, inputs, hands);
         }
     }
 
-    fn tick(&mut self, dt: f32, inputs: &[Input]) {
+    fn tick(&mut self, dt: f32, inputs: &[Input], hands: &mut dyn FnMut(&mut Game, usize, bool)) {
         if self.end.is_some() {
             return;
         }
@@ -266,7 +272,9 @@ impl Game {
             let i = if self.players[k].asleep.is_some() { Input::idle(&self.players[k]) } else { i };
             self.player(k, dt, &i);
             if self.players[k].asleep.is_none() {
+                hands(self, k, true);
                 self.deeds(k, dt, &i);
+                hands(self, k, false);
             }
         }
         // Дважды в секунду, чтобы не перебирать стены каждый кадр.

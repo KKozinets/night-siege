@@ -1,4 +1,5 @@
 //! Выживший: тело, движение, голод, жажда, силы.
+use crate::deeds::ledge;
 use crate::*;
 
 /// Действие, которое держат кнопкой.
@@ -67,7 +68,7 @@ pub struct Act {
     pub need: f32,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Player {
     pub p: V3,
     pub vy: f32,
@@ -120,7 +121,8 @@ pub struct Player {
     pub log: VecDeque<(f32, String)>,
     /// Прочитанные записки и места, о которых в них сказано.
     pub journal: Vec<(String, Option<Cell>)>,
-    step: f32,
+    /// Пройдено с прошлого звука шага.
+    pub step: f32,
     /// О каких порогах уже предупредили.
     pub(crate) warned: u8,
 }
@@ -203,154 +205,178 @@ impl Game {
         self.fx.push((Fx::Hurt, p));
     }
 
-    /// Тело человека задевает блоки.
-    fn hits(&self, k: usize, p: V3) -> bool {
-        let h = if self.players[k].prone { 0.8 } else if self.players[k].crouch { 1.25 } else { 1.75 };
-        let lo = cell([p[0] - 0.3, p[1] + 0.001, p[2] - 0.3]);
-        let hi = cell([p[0] + 0.3, p[1] + h, p[2] + 0.3]);
-        (lo[0]..=hi[0]).any(|x| (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| self.c.w.get([x, y, z]).solid())))
-    }
-
+    /// Ход игрока k: движение по общей с сетевым клиентом физике, потом его последствия в том же порядке.
     pub(crate) fn player(&mut self, k: usize, dt: f32, i: &Input) {
-        let n = self.rules.needs.clone();
-        // Груз и больные ноги замедляют, усталость не даёт отдышаться.
-        let over = self.players[k].over(&self.rules);
-        let slow = (1.0 - n.load.slow * over) * self.players[k].health.pace();
-        let vigor = self.vigor(k);
-        let can_run = self.players[k].health.can_run();
-        let me = &mut self.players[k];
-        me.yaw = i.yaw;
-        me.pitch = i.pitch;
-        me.light = i.light;
-        // Встаёт, только если над головой есть место.
-        let lie = i.crawl || me.asleep.is_some();
-        if me.prone && !lie {
-            me.prone = false;
-            me.crouch = true;
-            if self.hits(k, self.players[k].p) {
-                self.players[k].prone = true;
-            }
-        } else if lie && !me.wet {
-            me.prone = true;
-            me.crouch = true;
-        }
-        let me = &mut self.players[k];
-        if !me.prone {
-            if me.crouch && !i.crouch {
-                me.crouch = false;
-                if self.hits(k, self.players[k].p) {
-                    self.players[k].crouch = true;
-                }
-            } else {
-                me.crouch = i.crouch;
-            }
-        }
-        let pos = self.players[k].p;
-        let wet = self.c.w.get(cell([pos[0], pos[1] + 0.6, pos[2]])) == B::Water;
-        let me = &mut self.players[k];
-        me.wet = wet;
-        let len = (i.go[0].powi(2) + i.go[1].powi(2)).sqrt();
-        let busy = me.act.is_some_and(|a| !a.job.mobile(&self.rules));
-        let eating = me.act.is_some();
-        me.moving = len > 0.1 && !busy;
-        me.running = me.moving && i.run && can_run && !eating && !me.crouch && !wet && me.stamina > n.stamina.run_min;
-        let speed = slow * if wet { 1.9 } else if me.prone { 0.8 } else if me.crouch { 1.6 } else if me.running { 5.6 } else { 3.2 };
-        let s = &n.stamina;
-        let use_up = if me.running { s.run } else if wet { s.swim } else if me.moving { s.walk } else { s.rest };
-        let use_up = if use_up > 0.0 { use_up * vigor } else { use_up * (1.0 + over) };
-        me.stamina = (me.stamina + use_up * dt).clamp(0.0, 100.0);
-        if me.moving {
-            let (s, c) = math::sin_cos(i.yaw);
-            let (r, f) = (i.go[0] / len.max(1.0), i.go[1] / len.max(1.0));
-            let v = [(c * r - s * f) * speed * dt, (-s * r - c * f) * speed * dt];
-            for a in 0..2 {
-                let ax = a * 2;
-                let me = &self.players[k];
-                let mut n = me.p;
-                n[ax] += v[a];
-                if !self.hits(k, n) {
-                    self.players[k].p = n;
-                } else if me.ground || wet {
-                    // На ступеньку заходит сам.
-                    n[1] = (n[1] + 0.02).floor() + 1.0;
-                    let mut up = me.p;
-                    up[1] = n[1];
-                    if !self.hits(k, n) && !self.hits(k, up) {
-                        self.players[k].p = n;
-                    }
-                }
-            }
-            let me = &mut self.players[k];
-            me.step += speed * dt;
-            if me.step > if me.running { 2.6 } else { 1.9 } {
-                me.step = 0.0;
-                let (p, ground, crouch, running) = (me.p, me.ground, me.crouch, me.running);
-                if ground && !crouch {
-                    self.fx.push((Fx::Step, p));
-                }
-                // С тяжёлой сумкой шаги слышно дальше.
-                let s = if running { Sound::Stomp } else { Sound::Steps };
-                if running || !crouch {
-                    self.noise(p, s, self.rules.sound(s).radius * (1.0 + n.load.loud * over));
-                }
-            }
-        }
-        let me = &self.players[k];
-        let at = cell([me.p[0], me.p[1] + 0.5, me.p[2]]);
-        let climb = [[0, 0, 0], [0, -1, 0]].iter().any(|o| self.c.w.get([at[0] + o[0], at[1] + o[1], at[2] + o[2]]) == B::Ladder);
-        let head = self.c.w.get(cell([me.p[0], me.p[1] + 1.35, me.p[2]])) == B::Water;
-        // Через препятствие в два блока перелезает руками (deeds.rs), а не прыжком.
-        let vault = i.jump && self.ledge(k, i).is_some();
-        let me = &mut self.players[k];
-        if climb && !wet {
-            // По лестнице: вперёд и взгляд вверх поднимают, взгляд вниз опускает.
-            let up = if i.go[1] > 0.1 && !busy {
-                if me.pitch > -0.45 { 2.8 } else { -2.8 }
-            } else if i.jump {
-                2.8
-            } else if i.go[1] < -0.1 && !me.ground {
-                -2.8
-            } else {
-                0.0
-            };
-            me.vy = up;
-        } else if wet {
-            me.vy += ((if head { 2.2 } else { -0.4 }) - me.vy) * (dt * 4.0).min(1.0);
-        } else {
-            if i.jump && !vault && me.ground && !me.crouch && me.stamina > s.jump_min {
-                me.vy = 7.4;
-                me.stamina -= s.jump;
-            }
-            me.vy = (me.vy - 22.0 * dt).max(-30.0);
-        }
-        let mut np = me.p;
-        np[1] += me.vy * dt;
-        me.ground = false;
-        if self.hits(k, np) {
-            let me = &mut self.players[k];
-            if me.vy < 0.0 {
-                me.ground = true;
-                np[1] = np[1].ceil();
-                if !self.hits(k, np) {
-                    self.players[k].p = np;
-                }
-                let me = &self.players[k];
-                if me.vy < -n.fall.safe {
-                    let (d, p) = ((-me.vy - n.fall.safe) * n.fall.damage, me.p);
+        let mut made = vec![];
+        walk(&mut self.players[k], &self.c.w, &self.rules, dt, i, &mut made);
+        for m in made {
+            match m {
+                Made::Step(p) => self.fx.push((Fx::Step, p)),
+                Made::Noise(p, s, r) => self.noise(p, s, r),
+                Made::Fall(p, d) => {
                     self.fell(k, d);
                     self.sound(p, Sound::Fall);
                 }
             }
-            self.players[k].vy = 0.0;
-        } else {
-            self.players[k].p = np;
         }
         self.wither(k, dt);
         self.ail(k, dt);
-        let me = &mut self.players[k];
-        me.slime = (me.slime - dt * if wet { n.slime.fade_wet } else { n.slime.fade }).max(0.0);
-        me.swing = (me.swing - dt).max(0.0);
-        me.hurt = (me.hurt - dt * 1.5).max(0.0);
+        fade(&mut self.players[k], &self.rules, dt);
+    }
+}
+
+/// Запах слизи, замах и вспышка боли убывают сами.
+pub(crate) fn fade(me: &mut Player, r: &Rules, dt: f32) {
+    let slime = &r.needs.slime;
+    me.slime = (me.slime - dt * if me.wet { slime.fade_wet } else { slime.fade }).max(0.0);
+    me.swing = (me.swing - dt).max(0.0);
+    me.hurt = (me.hurt - dt * 1.5).max(0.0);
+}
+
+/// Последствия шага движения.
+pub enum Made {
+    /// Звук шага для графики.
+    Step(V3),
+    /// Шум, который слышит улей, и его радиус.
+    Noise(V3, Sound, f32),
+    /// Жёсткое приземление и урон от него.
+    Fall(V3, f32),
+}
+
+/// Тело человека в этой позе задевает блоки.
+fn hits(w: &World, me: &Player, p: V3) -> bool {
+    let h = if me.prone { 0.8 } else if me.crouch { 1.25 } else { 1.75 };
+    let lo = cell([p[0] - 0.3, p[1] + 0.001, p[2] - 0.3]);
+    let hi = cell([p[0] + 0.3, p[1] + h, p[2] + 0.3]);
+    (lo[0]..=hi[0]).any(|x| (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| w.get([x, y, z]).solid())))
+}
+
+/// Движение и силы одного человека за шаг. Зависит только от него самого, блоков и ввода, без случайных чисел:
+/// сетевой клиент предсказывает своё движение этой же функцией, а сервер его проверяет.
+/// Голод, раны и болезни считает `Game`: их клиент получает готовыми.
+pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: &mut Vec<Made>) {
+    let n = &rules.needs;
+    // Груз и больные ноги замедляют, усталость не даёт отдышаться.
+    let over = me.over(rules);
+    let slow = (1.0 - n.load.slow * over) * me.health.pace();
+    let vigor = me.vigor(rules);
+    let can_run = me.health.can_run();
+    me.yaw = i.yaw;
+    me.pitch = i.pitch;
+    me.light = i.light;
+    // Встаёт, только если над головой есть место.
+    let lie = i.crawl || me.asleep.is_some();
+    if me.prone && !lie {
+        me.prone = false;
+        me.crouch = true;
+        if hits(w, me, me.p) {
+            me.prone = true;
+        }
+    } else if lie && !me.wet {
+        me.prone = true;
+        me.crouch = true;
+    }
+    if !me.prone {
+        if me.crouch && !i.crouch {
+            me.crouch = false;
+            if hits(w, me, me.p) {
+                me.crouch = true;
+            }
+        } else {
+            me.crouch = i.crouch;
+        }
+    }
+    let pos = me.p;
+    let wet = w.get(cell([pos[0], pos[1] + 0.6, pos[2]])) == B::Water;
+    me.wet = wet;
+    let len = (i.go[0].powi(2) + i.go[1].powi(2)).sqrt();
+    let busy = me.act.is_some_and(|a| !a.job.mobile(rules));
+    let eating = me.act.is_some();
+    me.moving = len > 0.1 && !busy;
+    me.running = me.moving && i.run && can_run && !eating && !me.crouch && !wet && me.stamina > n.stamina.run_min;
+    let speed = slow * if wet { 1.9 } else if me.prone { 0.8 } else if me.crouch { 1.6 } else if me.running { 5.6 } else { 3.2 };
+    let s = &n.stamina;
+    let use_up = if me.running { s.run } else if wet { s.swim } else if me.moving { s.walk } else { s.rest };
+    let use_up = if use_up > 0.0 { use_up * vigor } else { use_up * (1.0 + over) };
+    me.stamina = (me.stamina + use_up * dt).clamp(0.0, 100.0);
+    if me.moving {
+        let (s, c) = math::sin_cos(i.yaw);
+        let (r, f) = (i.go[0] / len.max(1.0), i.go[1] / len.max(1.0));
+        let v = [(c * r - s * f) * speed * dt, (-s * r - c * f) * speed * dt];
+        for a in 0..2 {
+            let ax = a * 2;
+            let mut n = me.p;
+            n[ax] += v[a];
+            if !hits(w, me, n) {
+                me.p = n;
+            } else if me.ground || wet {
+                // На ступеньку заходит сам.
+                n[1] = (n[1] + 0.02).floor() + 1.0;
+                let mut up = me.p;
+                up[1] = n[1];
+                if !hits(w, me, n) && !hits(w, me, up) {
+                    me.p = n;
+                }
+            }
+        }
+        me.step += speed * dt;
+        if me.step > if me.running { 2.6 } else { 1.9 } {
+            me.step = 0.0;
+            let (p, ground, crouch, running) = (me.p, me.ground, me.crouch, me.running);
+            if ground && !crouch {
+                out.push(Made::Step(p));
+            }
+            // С тяжёлой сумкой шаги слышно дальше.
+            let s = if running { Sound::Stomp } else { Sound::Steps };
+            if running || !crouch {
+                out.push(Made::Noise(p, s, rules.sound(s).radius * (1.0 + n.load.loud * over)));
+            }
+        }
+    }
+    let at = cell([me.p[0], me.p[1] + 0.5, me.p[2]]);
+    let climb = [[0, 0, 0], [0, -1, 0]].iter().any(|o| w.get([at[0] + o[0], at[1] + o[1], at[2] + o[2]]) == B::Ladder);
+    let head = w.get(cell([me.p[0], me.p[1] + 1.35, me.p[2]])) == B::Water;
+    // Через препятствие в два блока перелезает руками (deeds.rs), а не прыжком.
+    let vault = i.jump && ledge(me, w, rules, i).is_some();
+    if climb && !wet {
+        // По лестнице: вперёд и взгляд вверх поднимают, взгляд вниз опускает.
+        let up = if i.go[1] > 0.1 && !busy {
+            if me.pitch > -0.45 { 2.8 } else { -2.8 }
+        } else if i.jump {
+            2.8
+        } else if i.go[1] < -0.1 && !me.ground {
+            -2.8
+        } else {
+            0.0
+        };
+        me.vy = up;
+    } else if wet {
+        me.vy += ((if head { 2.2 } else { -0.4 }) - me.vy) * (dt * 4.0).min(1.0);
+    } else {
+        if i.jump && !vault && me.ground && !me.crouch && me.stamina > s.jump_min {
+            me.vy = 7.4;
+            me.stamina -= s.jump;
+        }
+        me.vy = (me.vy - 22.0 * dt).max(-30.0);
+    }
+    let mut np = me.p;
+    np[1] += me.vy * dt;
+    me.ground = false;
+    if hits(w, me, np) {
+        if me.vy < 0.0 {
+            me.ground = true;
+            np[1] = np[1].ceil();
+            if !hits(w, me, np) {
+                me.p = np;
+            }
+            if me.vy < -n.fall.safe {
+                let (d, p) = ((-me.vy - n.fall.safe) * n.fall.damage, me.p);
+                out.push(Made::Fall(p, d));
+            }
+        }
+        me.vy = 0.0;
+    } else {
+        me.p = np;
     }
 }
 

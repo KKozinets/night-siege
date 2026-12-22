@@ -93,28 +93,14 @@ impl Game {
 
     /// Ход оружия за кадр: удар, выстрел, натяжение лука.
     pub(crate) fn arms(&mut self, k: usize, dt: f32, i: &Input) {
-        let me = &mut self.players[k];
-        me.kick = (me.kick - dt * 0.12).max(0.0);
-        let w = me.weapon.and_then(|w| self.rules.weapon(w)).cloned();
-        let bow = w.as_ref().filter(|w| w.draw > 0.0);
-        if let Some(w) = bow {
-            let ammo = w.ammo[0];
-            if i.attack && me.swing <= 0.0 && me.has(ammo) > 0 {
-                me.draw = (me.draw + dt / w.draw * me.health.grip()).min(1.0);
-                // Держать натянутым тяжело.
-                me.stamina = (me.stamina - dt * 6.0).max(0.0);
+        let w = self.players[k].weapon.and_then(|w| self.rules.weapon(w)).cloned();
+        match (pull(&mut self.players[k], w.as_ref(), dt, i), &w) {
+            (Pull::Busy, _) => return,
+            (Pull::Loose(drawn), Some(w)) => {
+                self.loose(k, w, w.ammo[0], drawn);
                 return;
             }
-            let drawn = std::mem::take(&mut me.draw);
-            if drawn > 0.35 && !i.attack {
-                self.loose(k, &w.clone(), ammo, drawn);
-                return;
-            }
-            if me.has(ammo) > 0 {
-                return;
-            }
-        } else {
-            me.draw = 0.0;
+            _ => {}
         }
         if i.reload {
             self.reload(k);
@@ -158,10 +144,8 @@ impl Game {
         let shots = self.rules.item(Item::Silencer).uses.max(1) as f32;
         let me = &mut self.players[k];
         let (o, d, p) = (me.eye(), me.dir(), me.p);
-        me.swing = w.cooldown;
-        let grip = me.health.grip();
-        let spread = (w.spread + me.kick) / grip * if me.moving { 1.8 } else { 1.0 } * if me.crouch { 0.7 } else { 1.0 };
-        me.kick = (me.kick + w.kick).min(0.2);
+        let spread = (w.spread + me.kick) / me.health.grip() * if me.moving { 1.8 } else { 1.0 } * if me.crouch { 0.7 } else { 1.0 };
+        shoot(me, w);
         let gun = me.armed_mut().expect("оружие в руках есть в сумке");
         gun.load -= 1;
         gun.jammed = jammed;
@@ -238,11 +222,7 @@ impl Game {
         let w = w.unwrap_or_else(|| self.rules.fists.clone());
         let me = &mut self.players[k];
         let (o, d, p) = (me.eye(), me.dir(), me.p);
-        // Без сил и с больной рукой удар слабее и реже.
-        let tired = if me.stamina < w.stamina { 0.6 } else { 1.0 };
-        let force = me.health.grip() * tired;
-        me.swing = w.cooldown / tired;
-        me.stamina = (me.stamina - w.stamina).max(0.0);
+        let force = swing(me, &w);
         self.fx.push((Fx::Swing, p));
         let mut best: Option<(f32, usize, Zone)> = None;
         for (i, b) in self.horde.bodies.iter().enumerate() {
@@ -299,36 +279,18 @@ impl Game {
 
     // Перезарядка.
 
-    /// Чем зарядить: выбранным, иначе первым подходящим из сумки.
-    fn round_for(&self, k: usize) -> Option<Item> {
-        let me = &self.players[k];
-        let w = me.weapon.and_then(|w| self.rules.weapon(w))?;
-        let want = me.armed().and_then(|t| t.round).filter(|r| me.has(*r) > 0);
-        want.or_else(|| w.ammo.iter().copied().find(|a| me.has(*a) > 0))
-    }
     pub(crate) fn reload(&mut self, k: usize) {
-        let me = &self.players[k];
-        let Some(w) = me.weapon.and_then(|w| self.rules.weapon(w)).filter(|w| w.mag > 0) else { return };
-        let Some(t) = me.armed() else { return };
-        if me.act.is_some_and(|a| a.job.auto()) {
-            return;
-        }
-        let need = if t.jammed {
-            1.2
-        } else if t.load < w.mag && self.round_for(k).is_some() {
-            w.reload
-        } else {
-            return;
-        };
-        let (at, p) = (cell(me.p), me.p);
-        self.players[k].act = Some(Act { at, job: Job::Reload, done: 0.0, need: need / me.health.grip() });
+        let me = &mut self.players[k];
+        let Some(act) = reloading(me, &self.rules) else { return };
+        me.act = Some(act);
+        let p = me.p;
         self.fx.push((Fx::Reload, p));
         self.sound(p, Sound::Reload);
     }
     /// Время перезарядки вышло.
     pub(crate) fn loaded(&mut self, k: usize) {
         let time = self.time;
-        let round = self.round_for(k);
+        let round = round_for(&self.players[k], &self.rules);
         let me = &mut self.players[k];
         let Some(w) = me.weapon.and_then(|w| self.rules.weapon(w)).cloned() else { return };
         let Some(t) = me.armed_mut() else { return };
@@ -395,8 +357,7 @@ impl Game {
         let time = self.time;
         let me = &mut self.players[k];
         me.take(ammo, time);
-        me.swing = w.cooldown;
-        me.stamina = (me.stamina - w.stamina).max(0.0);
+        release(me, w);
         let shake = if me.stamina < 20.0 { 2.5 } else { 1.0 } * if me.moving { 1.8 } else { 1.0 } / me.health.grip();
         let p = me.p;
         if let Some(t) = me.armed_mut() {
@@ -450,5 +411,102 @@ impl Game {
                 }
             }
         }
+    }
+}
+
+// Правила оружия, для которых хватает самого человека: по ним же клиент предсказывает (`foresee`).
+
+/// Что с луком в этот шаг.
+enum Pull {
+    /// Натягивается или отдыхает: больше оружие ничего не делает.
+    Busy,
+    /// Тетиву отпустили на такой доле натяжения.
+    Loose(f32),
+    /// В руках не лук или нет стрел.
+    Free,
+}
+
+fn pull(me: &mut Player, w: Option<&Weapon>, dt: f32, i: &Input) -> Pull {
+    me.kick = (me.kick - dt * 0.12).max(0.0);
+    let Some(w) = w.filter(|w| w.draw > 0.0) else {
+        me.draw = 0.0;
+        return Pull::Free;
+    };
+    let arrows = me.has(w.ammo[0]) > 0;
+    if i.attack && me.swing <= 0.0 && arrows {
+        me.draw = (me.draw + dt / w.draw * me.health.grip()).min(1.0);
+        // Держать натянутым тяжело.
+        me.stamina = (me.stamina - dt * 6.0).max(0.0);
+        return Pull::Busy;
+    }
+    let drawn = std::mem::take(&mut me.draw);
+    if drawn > 0.35 && !i.attack {
+        Pull::Loose(drawn)
+    } else if arrows {
+        Pull::Busy
+    } else {
+        Pull::Free
+    }
+}
+fn release(me: &mut Player, w: &Weapon) {
+    me.swing = w.cooldown;
+    me.stamina = (me.stamina - w.stamina).max(0.0);
+}
+fn shoot(me: &mut Player, w: &Weapon) {
+    me.swing = w.cooldown;
+    me.kick = (me.kick + w.kick).min(0.2);
+}
+/// Замах холодным оружием. Возвращает силу удара: без сил и с больной рукой он слабее и реже.
+fn swing(me: &mut Player, w: &Weapon) -> f32 {
+    let tired = if me.stamina < w.stamina { 0.6 } else { 1.0 };
+    me.swing = w.cooldown / tired;
+    me.stamina = (me.stamina - w.stamina).max(0.0);
+    me.health.grip() * tired
+}
+
+/// Чем зарядить: выбранным, иначе первым подходящим из сумки.
+fn round_for(me: &Player, r: &Rules) -> Option<Item> {
+    let w = me.weapon.and_then(|w| r.weapon(w))?;
+    let want = me.armed().and_then(|t| t.round).filter(|r| me.has(*r) > 0);
+    want.or_else(|| w.ammo.iter().copied().find(|a| me.has(*a) > 0))
+}
+/// Перезарядка, если она нужна и руки свободны.
+fn reloading(me: &Player, r: &Rules) -> Option<Act> {
+    let w = me.weapon.and_then(|w| r.weapon(w)).filter(|w| w.mag > 0)?;
+    let t = me.armed()?;
+    if me.act.is_some_and(|a| a.job.auto()) {
+        return None;
+    }
+    let need = if t.jammed {
+        1.2
+    } else if t.load < w.mag && round_for(me, r).is_some() {
+        w.reload
+    } else {
+        return None;
+    };
+    Some(Act { at: cell(me.p), job: Job::Reload, done: 0.0, need: need / me.health.grip() })
+}
+
+/// То же, что `Game::arms` делает с самим человеком: замах, отдача, натяжение, начало перезарядки.
+pub(crate) fn recoil(me: &mut Player, r: &Rules, dt: f32, i: &Input) {
+    let w = me.weapon.and_then(|w| r.weapon(w));
+    match (pull(me, w, dt, i), w) {
+        (Pull::Busy, _) => return,
+        (Pull::Loose(_), Some(w)) => return release(me, w),
+        _ => {}
+    }
+    if i.reload {
+        me.act = reloading(me, r).or(me.act);
+    }
+    if !i.attack || me.swing > 0.0 {
+        return;
+    }
+    let gun = w.filter(|w| !w.melee() && w.draw <= 0.0).and_then(|w| Some((w, *me.armed()?)));
+    match gun {
+        Some((_, t)) if t.jammed => me.swing = 0.3,
+        Some((w, t)) if t.load > 0 => shoot(me, w),
+        Some((w, _)) if w.ammo.iter().any(|a| me.has(*a) > 0) => me.act = reloading(me, r).or(me.act),
+        Some(_) => _ = swing(me, &r.fists),
+        None => _ = swing(me, w.filter(|w| w.melee()).unwrap_or(&r.fists)),
     }
 }

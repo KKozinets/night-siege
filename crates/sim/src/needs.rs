@@ -11,6 +11,15 @@ pub struct Sleep {
     pub rest: f32,
 }
 
+impl Player {
+    /// Сколько сил восстанавливается с учётом усталости, холода, заразы и груза.
+    pub(crate) fn vigor(&self, r: &Rules) -> f32 {
+        let n = &r.needs;
+        let tired = ((self.tired - n.sleep.sleepy) / (100.0 - n.sleep.sleepy)).clamp(0.0, 1.0);
+        (1.0 - 0.6 * tired) * if self.heat < n.cold.shiver { 0.6 } else { 1.0 } * if self.health.germ > 50.0 { 0.7 } else { 1.0 } * (1.0 - 0.4 * self.over(r))
+    }
+}
+
 impl Game {
     /// Температура воздуха на улице.
     pub fn outside(&self) -> f32 {
@@ -92,13 +101,6 @@ impl Game {
         self.players[k].warned = bits.iter().enumerate().fold(0, |a, (b, on)| a | (u8::from(*on)) << b);
     }
 
-    /// Сколько сил восстанавливается с учётом усталости, холода, заразы и груза.
-    pub(crate) fn vigor(&self, k: usize) -> f32 {
-        let (n, me) = (&self.rules.needs, &self.players[k]);
-        let tired = ((me.tired - n.sleep.sleepy) / (100.0 - n.sleep.sleepy)).clamp(0.0, 1.0);
-        (1.0 - 0.6 * tired) * if me.heat < n.cold.shiver { 0.6 } else { 1.0 } * if me.health.germ > 50.0 { 0.7 } else { 1.0 } * (1.0 - 0.4 * me.over(&self.rules))
-    }
-
     /// Как спится здесь: рядом с кроватью или диваном, в спальнике, на полу.
     fn bedding(&self, k: usize) -> f32 {
         let (s, me) = (&self.rules.needs.sleep, &self.players[k]);
@@ -127,6 +129,15 @@ impl Game {
         me.running = false;
         me.moving = false;
         me.light = false;
+    }
+    /// Уложить того, кто не на связи, когда остальные спят: иначе он задержал бы им ночь.
+    pub fn tuck(&mut self, k: usize) {
+        let me = &self.players[k];
+        let rest = |m: usize| m == k || !self.players[m].up() || self.players[m].asleep.is_some();
+        let others = (0..self.players.len()).any(|m| m != k && self.players[m].asleep.is_some()) && (0..self.players.len()).all(rest);
+        if others && me.up() && me.asleep.is_none() && !me.wet && me.ground && self.horde.hunting(k) == 0 {
+            self.lie_down(k, false);
+        }
     }
     pub fn wake(&mut self, k: usize, why: &str) {
         if self.players[k].asleep.take().is_some() && !why.is_empty() {
