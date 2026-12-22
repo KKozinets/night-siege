@@ -68,7 +68,7 @@ fn rest(i: Option<Item>) -> Transform {
         return Transform::from_xyz(0.13, -0.16, -0.52).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.06, 0.02, -0.42));
     }
     let two = support(i).is_some();
-    Transform::from_translation(if two { Vec3::new(0.15, -0.205, -0.30) } else { Vec3::new(0.14, -0.185, -0.42) }).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.045, 0.02, 0.0))
+    Transform::from_translation(if two { Vec3::new(0.15, -0.205, -0.31) } else { Vec3::new(0.12, -0.18, -0.50) }).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.045, 0.02, 0.0))
 }
 
 const SKIN: Ink = Ink::new([0.46, 0.265, 0.18], Stuff::Flesh);
@@ -87,9 +87,9 @@ fn arm(s: f32, at: Vec3, fingers: Vec3, thumb: Vec3, elbow: Vec3, curl: f32) -> 
     let p = |k: f32| (wrist + elbow.normalize() * k).to_array();
     let mut l = Lumps::new(9.0 + s);
     l.fold = 0.004;
-    l.rod(p(-0.005), p(0.07), 0.0255, 0.03, 0.0, SKIN);
-    l.rod(p(0.055), p(0.075), 0.037, 0.039, 0.006, SLEEVE);
-    l.rod(p(0.07), p(0.46), 0.036, 0.056, 0.01, SLEEVE);
+    l.rod(p(-0.005), p(0.06), 0.0255, 0.029, 0.0, SKIN);
+    l.rod(p(0.03), p(0.05), 0.036, 0.038, 0.006, SLEEVE);
+    l.rod(p(0.045), p(0.46), 0.035, 0.056, 0.01, SLEEVE);
     all.add(&l.mesh(0.0085));
     all
 }

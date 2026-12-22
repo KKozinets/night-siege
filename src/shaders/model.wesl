@@ -35,8 +35,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr = pbr_input_from_standard_material(in, is_front);
     let tag = get_tag(in.instance_index);
     let sky = f32(tag & 255u) / 255.0;
-    let flash = f32(tag >> 8u & 255u) / 255.0;
-    let seed = f32(tag >> 16u & 255u);
+    let flash = f32((tag >> 8u) & 255u) / 255.0;
+    let seed = f32((tag >> 16u) & 255u);
     // Место точки в самой модели: рисунок не плывёт, когда рука двигается.
     let q = vec3(in.uv, in.uv_b.x);
     let stuff = i32(in.uv_b.y + 0.5);
@@ -100,7 +100,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Под крышей неба меньше, снизу свет слабее.
     let open = (sky * sky * 0.6 + sky * 0.4) * (0.72 + 0.28 * pbr.N.y);
     pbr.diffuse_occlusion *= max(open, 0.03);
-    pbr.specular_occlusion *= open;
+    pbr.specular_occlusion *= open * select(1.0, 0.45, stuff == 1 || stuff == 2);
     // Кожа и ткань у края чуть светлее: свет огибает форму.
     let rim = pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 4.0);
     if stuff == 1 || stuff == 2 {

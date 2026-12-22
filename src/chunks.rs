@@ -4,7 +4,7 @@ use crate::{
     Phase,
     look::Looks,
     quality::Quality,
-    mesher::{Buf, LEVELS, PAD, Region, S, build},
+    mesher::{Buf, Detail, LEVELS, PAD, Region, S, build},
     session::Session,
 };
 use bevy::{
@@ -28,18 +28,20 @@ const PER_FRAME: usize = 6;
 const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
 
 type Key = (i32, i32);
-type Ready = [[Option<(Mesh, Aabb)>; 3]; LEVELS];
+/// Видов сеток в чанке: сплошное, дырявое, прозрачное, трава.
+const KINDS: usize = 4;
+type Ready = [[Option<(Mesh, Aabb)>; KINDS]; LEVELS];
 
 /// Столб чанков: сущности по высоте и виду сетки.
 #[derive(Default)]
 struct Column {
-    parts: [[Option<Entity>; 3]; LEVELS],
-    fine: bool,
+    parts: [[Option<Entity>; KINDS]; LEVELS],
+    detail: Detail,
 }
 
 struct Job {
     key: Key,
-    fine: bool,
+    detail: Detail,
     task: Task<(Ready, Built)>,
 }
 /// Цена одного столба: время сборки и число граней.
@@ -91,11 +93,11 @@ fn mesh(b: Buf) -> Option<(Mesh, Aabb)> {
     Some((m, Aabb::from_min_max(lo, hi)))
 }
 
-fn compute(r: Region, fine: bool) -> (Ready, Built) {
+fn compute(r: Region, detail: Detail) -> (Ready, Built) {
     let t = Instant::now();
-    let m = build(&r, fine);
-    let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads()).sum();
-    let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear)]);
+    let m = build(&r, detail);
+    let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads()).sum();
+    let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear), mesh(m.grass)]);
     (ready, Built { secs: t.elapsed().as_secs_f32(), quads })
 }
 
@@ -114,10 +116,10 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
                 commands.entity(e).insert((m, aabb));
                 continue;
             }
-            let look = [&looks.solid, &looks.cut, &looks.clear][kind].clone();
+            let look = [&looks.solid, &looks.cut, &looks.clear, &looks.cut][kind].clone();
             let at = Transform::from_xyz((key.0 * S) as f32, (level as i32 * S) as f32, (key.1 * S) as f32);
             let mut e = commands.spawn((m, aabb, MeshMaterial3d(look), at));
-            if kind == 2 {
+            if kind >= 2 {
                 e.insert(NotShadowCaster);
             }
             *slot = Some(e.id());
@@ -135,7 +137,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         }
         let Some((ready, b)) = check_ready(&mut j.task) else { return true };
         let col = c.done.entry(j.key).or_default();
-        col.fine = j.fine;
+        col.detail = j.detail;
         place(&mut commands, &mut meshes, &looks, col, j.key, ready);
         placed += 1;
         c.built += 1;
@@ -161,10 +163,13 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         c.stale.remove(&k);
     }
 
+    // Квадрат расстояния до столба решает, насколько он подробный.
+    let lush = quality.grass();
+    let detail = |d: i32| if lush.is_some_and(|g| d <= g * g) { Detail::Lush } else if d <= FINE.pow(2) { Detail::Fine } else { Detail::Far };
     // Подошли ближе — нужны подробности, отошли с запасом — лишние убираем.
     for (k, col) in &c.done {
         let d = far(k);
-        if !col.fine && d <= FINE.pow(2) || col.fine && d > (FINE + 1).pow(2) {
+        if col.detail < detail(d) || col.detail > detail(((d as f32).sqrt() - 1.0).max(0.0).powi(2) as i32) {
             c.stale.insert(*k);
         }
     }
@@ -190,8 +195,8 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
         let r = Region::cut(session.world(), key.0 * S, key.1 * S);
-        let fine = d <= FINE.pow(2);
-        c.jobs.push(Job { key, fine, task: pool.spawn(async move { compute(r, fine) }) });
+        let detail = detail(d);
+        c.jobs.push(Job { key, detail, task: pool.spawn(async move { compute(r, detail) }) });
     }
 }
 

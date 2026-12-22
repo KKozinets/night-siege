@@ -32,7 +32,7 @@ pub const HIP: f32 = 0.90;
 pub const THIGH: f32 = 0.42;
 pub const SPINE: f32 = 0.13;
 pub const NECK: f32 = 0.42;
-pub const SHOULDER: [f32; 2] = [0.185, 0.35];
+pub const SHOULDER: [f32; 2] = [0.178, 0.338];
 pub const ARM: f32 = 0.28;
 pub const LEG: f32 = 0.09;
 /// Середина кулака от локтя.
@@ -189,7 +189,10 @@ impl Dress {
         let bare = self.over == Over::Bare;
         l.ball([0.0, 0.03, -0.005], [if bare { 0.115 } else { 0.138 } * w, 0.16, if bare { 0.08 } else { 0.102 }], 0.0, top);
         l.ball([0.0, 0.2, 0.0], [0.166 * w, 0.2, 0.116], 0.06, top);
-        l.rod([-0.15 * w, 0.335, 0.012], [0.15 * w, 0.335, 0.012], 0.062, 0.062, 0.06, top);
+        // Плечи покатые: от шеи вниз к суставу.
+        for s in [-1.0, 1.0] {
+            l.rod([s * 0.03, 0.352, 0.014], [s * 0.158 * w, 0.332, 0.006], 0.056, 0.05, 0.04, top);
+        }
         for x in [-0.075, 0.075] {
             l.ball([x * w, 0.25, -0.078], [0.075, 0.058, 0.036], 0.05, top);
             l.ball([x * w, 0.26, 0.085], [0.07, 0.085, 0.034], 0.05, top);
@@ -319,7 +322,7 @@ impl Dress {
             l.cut([s * 0.0065, 0.112, -0.1], [0.0035, 0.004, 0.006], 0.002, PIT);
             let lid = if dead { Ink::new([0.045, 0.03, 0.03], Stuff::Flesh) } else { skin.dim(0.85) };
             l.cut([s * 0.03, 0.146, -0.091], [0.018, if dead { 0.0125 } else { 0.009 }, 0.018], 0.008, lid);
-            let eye = if dead { Ink::new([0.42, 0.40, 0.27], Stuff::Wet) } else { Ink::new([0.52, 0.50, 0.46], Stuff::Wet) };
+            let eye = if dead { Ink::new([0.42, 0.40, 0.27], Stuff::Flesh).rough(0.35) } else { Ink::new([0.52, 0.50, 0.46], Stuff::Wet) };
             l.ball([s * 0.03, 0.146, -0.074], [0.0128; 3], 0.0, eye);
             l.dye([s * 0.03, 0.146, -0.088], if dead { [0.0035; 3] } else { [0.0062, 0.0062, 0.01] }, Ink::new(if dead { [0.10, 0.09, 0.05] } else { [0.05, 0.035, 0.02] }, Stuff::Wet));
             if self.alive {
@@ -385,7 +388,7 @@ impl Dress {
 
     fn arm(&self, l: &mut Lumps, s: f32) {
         let (w, top, skin) = (self.slim, self.top(), self.skin());
-        l.ball([0.0, -0.01, 0.0], [0.056 * w, 0.065, 0.056 * w], 0.0, top);
+        l.ball([0.0, -0.018, 0.0], [0.049 * w, 0.056, 0.05 * w], 0.0, top);
         l.rod([0.0, -0.02, 0.0], [0.0, -ARM, 0.0], 0.046 * w, 0.036 * w, 0.02, skin);
         l.ball([0.0, -0.13, -0.008], [0.043 * w, 0.08, 0.045 * w], 0.03, skin);
         let end = match self.sleeve {
@@ -394,7 +397,7 @@ impl Dress {
             Sleeve::Long => ARM + 0.02,
         };
         if end > 0.0 {
-            l.rod([0.0, -0.01, 0.0], [0.0, -end, 0.0], 0.06 * w, if self.sleeve == Sleeve::Short { 0.06 } else { 0.05 } * w, 0.02, top);
+            l.rod([0.0, -0.022, 0.0], [0.0, -end, 0.0], 0.052 * w, if self.sleeve == Sleeve::Short { 0.058 } else { 0.05 } * w, 0.02, top);
             if self.sleeve == Sleeve::Short {
                 l.chop([0.0, -end - 0.045, 0.0], [0.2, 0.05, 0.2], top).rag(0.012);
                 l.rod([0.0, -0.1, 0.0], [0.0, -ARM, 0.0], 0.041 * w, 0.036 * w, 0.0, skin);

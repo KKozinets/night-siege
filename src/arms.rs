@@ -108,7 +108,7 @@ pub fn weapon(i: Item) -> Option<Vec<Block>> {
             // Гвозди, вбитые в толстый конец.
             v.extend((0..7).map(|k| {
                 let a = k as f32 * 2.1;
-                b([a.cos() * 0.038, 0.03 + a.sin() * 0.038, -0.46 - k as f32 * 0.024], [0.0045, 0.045, 0.0045], STEEL).tube(Y).tip(Z, a - std::f32::consts::FRAC_PI_2)
+                b([a.cos() * 0.032, 0.03 + a.sin() * 0.032, -0.46 - k as f32 * 0.024], [0.0045, 0.034, 0.0045], GREY).tube(Y).tip(Z, a - std::f32::consts::FRAC_PI_2)
             }));
             v
         }

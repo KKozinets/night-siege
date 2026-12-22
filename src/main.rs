@@ -7,6 +7,7 @@ mod about;
 mod arms;
 mod blocks;
 mod bodies;
+mod cars;
 mod chunks;
 mod effects;
 mod figure;
@@ -65,7 +66,7 @@ struct Loading {
     paint: Option<Task<(Image, Image)>>,
 }
 
-fn load(mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>) {
+fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>) {
     let (pool, setup) = (AsyncComputeTaskPool::get(), menu.setup);
     info!("город {}", setup.seed);
     if l.auto {
@@ -76,8 +77,10 @@ fn load(mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>
         (menu.error, menu.page) = (Some(e), menu::Page::New);
         next.set(Phase::Menu);
     }
-    if looks.is_none() {
-        l.paint = Some(pool.spawn(async { textures::paint_all() }));
+    // Текстуры рисуются один раз и ещё раз, если сменилась их подробность.
+    let side = quality.texels();
+    if looks.is_none_or(|l| l.side != side) {
+        l.paint = Some(pool.spawn(async move { textures::paint_all(side) }));
     }
 }
 

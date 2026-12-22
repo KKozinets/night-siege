@@ -155,7 +155,7 @@ impl Quality {
     }
     /// На сколько чанков вокруг растёт трава. None — нигде.
     pub fn grass(&self) -> Option<i32> {
-        [None, Some(1), Some(2)][self.get(Opt::Grass)]
+        [None, Some(1), Some(3)][self.get(Opt::Grass)]
     }
     /// Сторона слоя текстуры, точек.
     pub fn texels(&self) -> usize {
@@ -213,7 +213,11 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     if let Projection::Perspective(p) = &mut *lens {
         p.fov = q.fov();
     }
-    grade.global.exposure = q.exposure();
+    grade.global.exposure = q.exposure() + 0.12;
+    grade.global.post_saturation = 1.04;
+    for s in [&mut grade.shadows, &mut grade.midtones, &mut grade.highlights] {
+        s.contrast = 1.07;
+    }
     let mut e = commands.entity(e);
     e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
     match q.get(Opt::Edges) {
