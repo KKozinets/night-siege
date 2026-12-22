@@ -1,6 +1,8 @@
 //! Правила игры: выжившие (до `MAX_PLAYERS` в кооперативе), их вещи, движение, потребности, шум.
 //! Город строит `citygen`, тела улья живут в `horde`, стратегию улья решает `hive`.
 //! Числа баланса лежат в data/*.ron (см. `rules`).
+mod arms;
+mod bombs;
 pub mod bot;
 mod deeds;
 mod hands;
@@ -12,6 +14,8 @@ mod player;
 pub mod rules;
 
 pub use horde::{Body, Event, Group, Horde, Mode, Task};
+pub use arms::{Shaft, Zone};
+pub use bombs::{Bottle, Fire, Trap};
 pub use health::{Cause, Health, Hurt, Part, Wound};
 pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
 pub use needs::Sleep;
@@ -54,17 +58,16 @@ pub struct Input {
     pub sleep: bool,
     /// Положить на землю столько штук.
     pub drop: Option<(Item, u32)>,
+    /// Перезарядить или убрать осечку.
+    pub reload: bool,
+    /// Подорвать свои заряды с пульта.
+    pub trigger: bool,
 }
 impl Input {
     /// Ничего не делать и смотреть туда же, куда смотрел.
     pub fn idle(p: &Player) -> Self {
         Input { yaw: p.yaw, pitch: p.pitch, ..Default::default() }
     }
-}
-
-pub struct Bottle {
-    pub p: V3,
-    pub v: V3,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -88,6 +91,10 @@ pub struct Game {
     pub bottles: Vec<Bottle>,
     /// Вещи на земле.
     pub drops: Vec<Drop>,
+    /// Стрелы и болты в полёте.
+    pub shafts: Vec<Shaft>,
+    pub fires: Vec<Fire>,
+    pub traps: Vec<Trap>,
     /// Для разума улья: что узнали тела. Забирает hive.
     pub events: Vec<Event>,
     /// Для графики и звука: что случилось за кадр. Забирает клиент.
@@ -124,6 +131,9 @@ impl Game {
             boards: Map::default(),
             bottles: vec![],
             drops: vec![],
+            shafts: vec![],
+            fires: vec![],
+            traps: vec![],
             events: vec![],
             fx: vec![],
             time: 0.0,
@@ -232,6 +242,9 @@ impl Game {
             }
         }
         self.flying(dt);
+        self.shafts_fly(dt);
+        self.burn(dt);
+        self.traps_step(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
@@ -282,7 +295,7 @@ impl Game {
             vis: self.visible(k),
             slime: p.slime > 0.0,
             loud: p.running || p.swing > 0.0,
-            gun: p.weapon.and_then(|w| self.rules.weapon(w)).is_some_and(|w| w.ammo.is_some()),
+            gun: p.weapon.and_then(|w| self.rules.weapon(w)).is_some_and(|w| w.gun()),
             alive: !p.down,
         }
     }
@@ -298,30 +311,6 @@ impl Game {
             v *= 0.5;
         }
         v
-    }
-
-    fn flying(&mut self, dt: f32) {
-        let mut hit = vec![];
-        for b in &mut self.bottles {
-            b.v[1] -= 16.0 * dt;
-            let l = b.v.iter().map(|v| v * v).sum::<f32>().sqrt();
-            let d = b.v.map(|v| v / l);
-            if let Some((_, prev, _)) = self.c.w.ray(b.p, d, l * dt, |b| b.solid()) {
-                b.p = mid(prev);
-                hit.push(b.p);
-                b.v = [0.0; 3];
-            } else {
-                b.p = std::array::from_fn(|i| b.p[i] + b.v[i] * dt);
-                if b.p[1] < 1.0 {
-                    b.v = [0.0; 3];
-                }
-            }
-        }
-        self.bottles.retain(|b| b.v != [0.0; 3]);
-        for p in hit {
-            self.fx.push((Fx::Glass, p));
-            self.sound(p, Sound::Bottle);
-        }
     }
 
     /// Сверка состояния партии: одинакова на всех машинах при одних и тех же входах.
@@ -348,8 +337,23 @@ impl Game {
                 d.put(t.item as u64);
                 d.f(t.wear);
                 d.f(t.until);
+                d.put((t.load as u64) << 16 | (t.round.map_or(0, |r| r as u64 + 1)) << 1 | t.jammed as u64);
+                d.f(t.muffler.unwrap_or(0.0));
             }
             d.put(p.asleep.is_some() as u64);
+        }
+        for s in &self.shafts {
+            d.v3(s.p);
+            d.v3(s.v);
+        }
+        for f in &self.fires {
+            d.v3(f.p);
+            d.f(f.t);
+        }
+        for t in &self.traps {
+            d.v3(t.p);
+            d.put(t.item as u64);
+            d.f(t.t);
         }
         for t in &self.drops {
             d.v3(t.p);
