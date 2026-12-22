@@ -150,9 +150,11 @@ impl Horde {
         if sees {
             let s = &mut self.seen[k];
             let fresh = time - s.t;
-            if fresh > 0.4 {
-                let l = 1.0f32.min(fresh);
-                s.dir = [(me[0] - s.at[0]) / l, (me[2] - s.at[2]) / l];
+            if fresh > 3.0 {
+                // Прошлая встреча была давно: куда он идёт теперь, ещё не видно.
+                s.dir = [0.0; 2];
+            } else if fresh > 0.4 {
+                s.dir = [(me[0] - s.at[0]) / fresh, (me[2] - s.at[2]) / fresh];
             }
             if fresh > 12.0 {
                 let g = self.bodies.iter().find(|b| b.told && b.sees && mine(b)).map_or(0, |b| b.group);

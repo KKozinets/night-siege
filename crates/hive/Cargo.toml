@@ -2,12 +2,14 @@
 name = "hive"
 version.workspace = true
 edition.workspace = true
-description = "Разум улья: донесения ИИ-агенту (Qwen, Claude) и исполнение приказов. Бинарники run и hive."
+description = "Разум улья: карта знаний, встроенная стратегия, донесения моделям и исполнение приказов. Бинарники run, trial и hive."
 
 [dependencies]
 world.workspace = true
+citygen.workspace = true
 horde.workspace = true
 sim.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [lints]
