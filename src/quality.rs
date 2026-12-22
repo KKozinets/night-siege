@@ -112,7 +112,8 @@ pub struct Quality([usize; N]);
 
 impl Default for Quality {
     fn default() -> Self {
-        Quality::preset(2)
+        // Телефон начинает с самого лёгкого набора.
+        Quality::preset(if cfg!(target_os = "android") { 0 } else { 2 })
     }
 }
 

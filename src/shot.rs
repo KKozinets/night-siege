@@ -7,7 +7,7 @@
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
 //! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
-//! `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики.
+//! `--touch` — кнопки для пальцев, как на телефоне, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики.
 use crate::{
     Phase, Quit,
     bodies::Parade,
@@ -72,6 +72,8 @@ pub struct Args {
     /// Окно, точек.
     pub size: (u32, u32),
     pub quality: Quality,
+    /// Кнопки для пальцев.
+    pub touch: bool,
     pub shots: Vec<Shot>,
 }
 
@@ -79,6 +81,7 @@ pub struct Args {
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
     let (mut seed, mut size, mut quality, mut shots) = (None, (1280, 720), Quality::default(), Vec::<Shot>::new());
+    let mut touch = cfg!(target_os = "android");
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
@@ -87,6 +90,10 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--seed" => {
                 let v = value()?;
                 seed = Some(v.parse().map_err(|_| format!("--seed: не число: {v}"))?);
+                continue;
+            }
+            "--touch" => {
+                touch = true;
                 continue;
             }
             "--size" => {
@@ -157,7 +164,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             _ => return Err(format!("неизвестный ключ {k}")),
         }
     }
-    Ok(Args { seed, size, quality, shots })
+    Ok(Args { seed, size, quality, touch, shots })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.

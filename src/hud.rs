@@ -7,6 +7,7 @@ use crate::{
     quality::Quality,
     session::{Me, QUICK, Session, View, melee},
     shot::Shots,
+    touch::On,
     ui::*,
 };
 use bevy::{
@@ -222,7 +223,7 @@ fn advice(me: &Me, early: bool, full: bool) -> Vec<Tip> {
     }
     v.truncate(TIPS - usize::from(full));
     if full {
-        v.push(Tip { key: "Tab", text: "Открыть сумку".into(), note: "Лишнее выбрасывает клавиша G".into() });
+        v.push(Tip { key: "Tab", text: "Открыть сумку".into(), note: if cfg!(target_os = "android") { "Лишнее перетащите на землю" } else { "Лишнее выбрасывает клавиша G" }.into() });
     }
     v
 }
@@ -306,7 +307,7 @@ enum Pic {
 }
 /// Ячейка ряда: подложка и полоса под выбранным.
 #[derive(Component)]
-struct Cell(usize);
+pub struct Cell(pub usize);
 /// Чёрточка прицела: расходится вместе с разбросом оружия.
 #[derive(Component)]
 struct Tick(Vec2);
@@ -397,9 +398,9 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
     });
 }
 
-/// Клавиша осмотра: показать всё, что погасло.
-fn looking(keys: &ButtonInput<KeyCode>) -> bool {
-    keys.pressed(KeyCode::KeyQ)
+/// Клавиша осмотра: показать всё, что погасло. На телефоне её нет, а ряд внизу ещё и кнопки, поэтому видно всегда.
+fn looking(keys: &ButtonInput<KeyCode>, touch: On) -> bool {
+    touch.0 || keys.pressed(KeyCode::KeyQ)
 }
 
 fn follow(s: Res<Session>, screen: Res<Screen>, mut hud: ResMut<Hud>, keys: Res<ButtonInput<KeyCode>>, wheel: Res<AccumulatedMouseScroll>, time: Res<Time>, auto: Option<Res<Shots>>) {
@@ -411,10 +412,10 @@ fn follow(s: Res<Session>, screen: Res<Screen>, mut hud: ResMut<Hud>, keys: Res<
     }
 }
 
-fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, keys: Res<ButtonInput<KeyCode>>, mut parts: Query<(&Part, &mut Node), Without<Over>>, mut over: Single<&mut Node, With<Over>>) {
+fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, keys: Res<ButtonInput<KeyCode>>, touch: Res<On>, mut parts: Query<(&Part, &mut Node), Without<Over>>, mut over: Single<&mut Node, With<Over>>) {
     let v = s.now();
     let me = &v.me;
-    let look = looking(&keys);
+    let look = looking(&keys, *touch);
     let game = v.summary.is_none() && !me.asleep && *screen == Screen::Game;
     show(&mut over, game);
     let levels = [me.hp, me.food, me.water, me.stamina];
@@ -452,11 +453,11 @@ fn round(a: f32) -> f32 {
     (a.clamp(0.0, 1.0) * 32.0).round() / 32.0
 }
 
-fn pictures(s: Res<Session>, hud: Res<Hud>, icons: Res<Icons>, keys: Res<ButtonInput<KeyCode>>, mut pics: Query<(&Pic, &mut ImageNode)>, mut open: Local<f32>, time: Res<Time>) {
+fn pictures(s: Res<Session>, hud: Res<Hud>, icons: Res<Icons>, keys: Res<ButtonInput<KeyCode>>, touch: Res<On>, mut pics: Query<(&Pic, &mut ImageNode)>, mut open: Local<f32>, time: Res<Time>) {
     let v = s.now();
     let me = &v.me;
     let levels = [me.hp, me.food, me.water, me.stamina];
-    let look = looking(&keys);
+    let look = looking(&keys, *touch);
     let clear = |k: usize| if look { 1.0 } else { hud.gauges[k].alpha(levels[k], v.time) };
     let lid = eyelid(me.visible);
     *open += (lid - *open) * (1.0 - (-9.0 * time.delta_secs()).exp());
@@ -498,14 +499,14 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, icons: Res<Icons>, keys: Res<ButtonI
     }
 }
 
-fn labels(s: Res<Session>, hud: Res<Hud>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
+fn labels(s: Res<Session>, hud: Res<Hud>, touch: Res<On>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
     let v = s.now();
     let me = &v.me;
     let tips = advice(me, hud.early > 0.0, hud.full > 0.0);
     let lines = lines(v);
     for (l, kids, mut n) in &mut keys {
         let Label::Key(k) = *l else { continue };
-        let key = tips.get(k).map_or("", |t| t.key);
+        let key = tips.get(k).map_or("", |t| if touch.0 { crate::touch::name(t.key) } else { t.key });
         show(&mut n, !key.is_empty());
         if let Some((_, mut t, ..)) = kids.first().and_then(|c| all.get_mut(*c).ok())
             && t.0 != key

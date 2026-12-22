@@ -34,6 +34,7 @@ mod shot;
 mod sky;
 mod sound;
 mod textures;
+mod touch;
 mod ui;
 
 use bevy::{
@@ -124,8 +125,11 @@ fn capture(screen: Res<Screen>, s: Option<ResMut<Session>>, phase: Res<State<Pha
     let want = playing && *screen == Screen::Game && cursor.1.focused;
     if on.0 != want {
         on.0 = want;
-        cursor.0.visible = !want;
-        cursor.0.grab_mode = if want { CursorGrabMode::Locked } else { CursorGrabMode::None };
+        // На телефоне курсора нет.
+        if cfg!(not(target_os = "android")) {
+            cursor.0.visible = !want;
+            cursor.0.grab_mode = if want { CursorGrabMode::Locked } else { CursorGrabMode::None };
+        }
     }
     // Одиночная партия на паузе стоит. Пока строится город, время тоже не копится.
     let still = playing && matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) && s.as_ref().is_some_and(|s| s.pausable());
@@ -137,6 +141,8 @@ fn capture(screen: Res<Screen>, s: Option<ResMut<Session>>, phase: Res<State<Pha
     }
 }
 
+// Вход для Android живёт в пакете android/: он собирает этот же файл библиотекой.
+#[cfg_attr(target_os = "android", bevy_main)]
 fn main() -> AppExit {
     let args = match shot::parse(std::env::args().skip(1)) {
         Ok(a) => a,
@@ -159,6 +165,7 @@ fn main() -> AppExit {
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
         .add_plugins((quality::plugin, look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), sound::plugin, shot::plugin(args.shots)))
+        .add_plugins(touch::plugin(args.touch))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     if !auto {

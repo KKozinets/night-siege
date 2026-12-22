@@ -115,6 +115,10 @@ impl Controls {
         };
         self.items.extend(kinds.get(next).map(|q| q.press));
     }
+    /// Рычаг на экране: вбок и вперёд, длиной до 1.
+    pub fn lean(&mut self, go: [f32; 2]) {
+        self.go = go;
+    }
     /// Использовать вещь из сумки.
     pub fn apply(&mut self, i: Item) {
         self.items.push_back(i);

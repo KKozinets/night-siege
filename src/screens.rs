@@ -135,8 +135,9 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
 /// Экран управления. Его показывают и пауза, и главное меню.
 pub fn help(p: &mut ChildSpawnerCommands, f: &Fonts) {
     p.spawn(title(f, "УПРАВЛЕНИЕ"));
-    let half = HELP.len() / 2;
-    for (k, side) in [&HELP[..half], &HELP[half..]].into_iter().enumerate() {
+    let all: &[(&[&str], &str)] = if cfg!(target_os = "android") { &crate::touch::HELP } else { &HELP };
+    let half = all.len() / 2;
+    for (k, side) in [&all[..half], &all[half..]].into_iter().enumerate() {
         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT + 840.0 * k as f32, BODY) }).with_children(|p| {
             for (keys, what) in side {
                 p.spawn(row(24.0)).with_children(|p| {

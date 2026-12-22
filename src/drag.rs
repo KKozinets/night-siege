@@ -112,7 +112,7 @@ pub fn zones(p: &mut ChildSpawnerCommands, f: &Fonts) {
                 });
             }
         });
-        p.spawn((text(f, "Перетащите сюда вещь, с Ctrl одну штуку", 22.0, DIM), TextLayout::no_wrap()));
+        p.spawn((text(f, if cfg!(target_os = "android") { "Перетащите сюда вещь" } else { "Перетащите сюда вещь, с Ctrl одну штуку" }, 22.0, DIM), TextLayout::no_wrap()));
     });
 }
 

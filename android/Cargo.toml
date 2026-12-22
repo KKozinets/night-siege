@@ -1,0 +1,28 @@
+# Сборка клиента для Android. Отдельная рабочая область: обычная сборка и её проверки сюда не заходят.
+# Файл входа тот же, src/main.rs, только собран библиотекой. Как собрать APK, написано в build.sh.
+[workspace]
+
+[package]
+name = "night-siege-android"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+# Имя входит в адреса встроенных шейдеров.
+name = "night_siege"
+path = "../src/main.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio", "wav", "android-native-activity"] }
+world = { path = "../crates/world" }
+citygen = { path = "../crates/citygen" }
+hive = { path = "../crates/hive" }
+net = { path = "../crates/net" }
+save = { path = "../crates/save" }
+sim = { path = "../crates/sim" }
+
+[profile.release]
+opt-level = 3
+strip = "debuginfo"
