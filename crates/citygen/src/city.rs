@@ -261,7 +261,7 @@ impl City {
         let mut flat = vec![false; (NX * NZ) as usize];
         for z in 0..NZ {
             for x in 0..NX {
-                let city = x >= A - 3 && x <= E + 3 && z >= A - 3 && z <= E + 3;
+                let city = (A - 3..=E + 3).contains(&x) && (A - 3..=E + 3).contains(&z);
                 let road = (z < C && (x - hx[0] - 3).abs() < 9) || (z > C && (x - hx[1] - 3).abs() < 9) || (x < C && (z - hz[0] - 3).abs() < 9) || (x > C && (z - hz[1] - 3).abs() < 9);
                 flat[at(x, z)] = city || road || water[at(x, z)] || farms.iter().any(|f| x >= f.x0 - 3 && x <= f.x1 + 3 && z >= f.z0 - 3 && z <= f.z1 + 3) || x < 6 || z < 6 || x > NX - 7 || z > NZ - 7;
             }
@@ -354,7 +354,7 @@ impl City {
                 for x in x0.max(4)..x1.min(NX - 4) {
                     for z in f.z0..=f.z1 {
                         let t = self.ground_at(x, z);
-                        if self.w.get([x, t, z]) == B::Grass && self.w.get([x, t + 1, z]) == B::Air && (x < A - 4 || x > E + 4 || z < A - 4 || z > E + 4) {
+                        if self.w.get([x, t, z]) == B::Grass && self.w.get([x, t + 1, z]) == B::Air && (!(A - 4..=E + 4).contains(&x) || !(A - 4..=E + 4).contains(&z)) {
                             self.w.put(x, t, z, B::Dirt);
                             if x % 2 == 0 && self.r.chance(0.8) {
                                 self.w.put(x, t + 1, z, B::Crop);
@@ -531,8 +531,8 @@ impl City {
                     District::Village
                 };
                 // Соседние кварталы иногда срастаются: улица между ними исчезает.
-                if let Some((q, qd, ..)) = all.last_mut().filter(|a: &&mut (Rect, District, &str, &str)| a.0.z0 == r.z0 && a.1 == d && a.0.w() < 60) {
-                    if d != District::Center && self.r.chance(0.35) {
+                if let Some((q, qd, ..)) = all.last_mut().filter(|a: &&mut (Rect, District, &str, &str)| a.0.z0 == r.z0 && a.1 == d && a.0.w() < 60)
+                    && d != District::Center && self.r.chance(0.35) {
                         for x in q.x1 + 1..r.x0 {
                             for z in r.z0..=r.z1 {
                                 self.w.put(x, G, z, B::Grass);
@@ -543,7 +543,6 @@ impl City {
                         let _ = qd;
                         continue;
                     }
-                }
                 all.push((r, d, names[zi % 16], names[16 + xi % 16]));
                 self.blocks.push((r, d));
             }
@@ -1670,7 +1669,7 @@ impl City {
         if self.wet(x, z, 3) {
             return "Вода";
         }
-        if x < A - 6 || x > E + 6 || z < A - 6 || z > E + 6 {
+        if !(A - 6..=E + 6).contains(&x) || !(A - 6..=E + 6).contains(&z) {
             let near = self.blocks.iter().any(|b| b.1 == District::Hamlet && x > b.0.x0 - 8 && x < b.0.x1 + 8 && z > b.0.z0 - 8 && z < b.0.z1 + 8);
             return if near { "Деревня" } else { "Лес" };
         }

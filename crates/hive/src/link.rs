@@ -69,12 +69,11 @@ pub(crate) fn files(d: &std::path::Path, n: u32, report: &str, timeout: Duration
     std::fs::write(&tmp, format!("{n}\n{report}")).and_then(|_| std::fs::rename(&tmp, d.join("report.txt"))).map_err(|e| e.to_string())?;
     let start = Instant::now();
     while start.elapsed() < timeout {
-        if let Ok(t) = std::fs::read_to_string(&f) {
-            if t.trim_end().ends_with('}') {
+        if let Ok(t) = std::fs::read_to_string(&f)
+            && t.trim_end().ends_with('}') {
                 let _ = std::fs::remove_file(&f);
                 return Ok(t);
             }
-        }
         std::thread::sleep(Duration::from_millis(150));
     }
     Err(format!("агент не ответил за {} с", timeout.as_secs()))

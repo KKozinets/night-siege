@@ -135,11 +135,10 @@ impl Horde {
                     break n;
                 }
                 let c = if g % 8 == 7 { [r.range(20, NX - 20), G + 1, r.range(20, NZ - 20)] } else { [r.range(A, E), G + 1, r.range(A, E)] };
-                if let Some(n) = env.nav.at(c).filter(|&n| env.links[n as usize] != FAR) {
-                    if dist(mid(c), start) > 45.0 && self.groups.iter().all(|o| o.spots.first().is_none_or(|&q| dist(mid(env.nav.cells[q as usize]), mid(c)) > 40.0)) {
+                if let Some(n) = env.nav.at(c).filter(|&n| env.links[n as usize] != FAR)
+                    && dist(mid(c), start) > 45.0 && self.groups.iter().all(|o| o.spots.first().is_none_or(|&q| dist(mid(env.nav.cells[q as usize]), mid(c)) > 40.0)) {
                         break n;
                     }
-                }
             };
             let spots = around(env.nav, at, PER * 3, 1);
             for k in 0..PER {

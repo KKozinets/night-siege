@@ -32,21 +32,18 @@ impl Bot {
         let m = &g.players[k];
         // При равных расстояниях — меньшая клетка, чтобы выбор не зависел от порядка в таблице.
         let want = |i: Item| g.loot.iter().filter(|(c, v)| v.contains(&i) && !self.bad.contains(*c)).map(|x| *x.0).min_by_key(|c| ((dist(mid(*c), m.p) * 10.0) as i32, *c));
-        if m.water < 35.0 && m.has(Item::Water) == 0 {
-            if let Some(c) = want(Item::Water) {
+        if m.water < 35.0 && m.has(Item::Water) == 0
+            && let Some(c) = want(Item::Water) {
                 return Some((c, false));
             }
-        }
-        if m.food < 30.0 && m.has(Item::Can) == 0 {
-            if let Some(c) = want(Item::Can) {
+        if m.food < 30.0 && m.has(Item::Can) == 0
+            && let Some(c) = want(Item::Can) {
                 return Some((c, false));
             }
-        }
-        if m.weapon.is_none() {
-            if let Some(c) = want(Item::Knife) {
+        if m.weapon.is_none()
+            && let Some(c) = want(Item::Knife) {
                 return Some((c, false));
             }
-        }
         for (n, (i, need)) in g.rules.car.iter().enumerate() {
             if g.parts[n] + m.has(*i) < *need {
                 return want(*i).map(|c| (c, false));
@@ -135,13 +132,12 @@ impl Bot {
             self.stuck = if dist(self.last, me.p) < 0.02 { self.stuck + dt } else { 0.0 };
             self.last = me.p;
         }
-        if danger < 2.0 && me.swing <= 0.0 {
-            if let Some(b) = g.horde.bodies.iter().filter(|b| b.alive()).min_by(|a, b| dist(a.p, me.p).total_cmp(&dist(b.p, me.p))) {
+        if danger < 2.0 && me.swing <= 0.0
+            && let Some(b) = g.horde.bodies.iter().filter(|b| b.alive()).min_by(|a, b| dist(a.p, me.p).total_cmp(&dist(b.p, me.p))) {
                 let p = b.p;
                 aim(&mut i, [p[0], p[1] + 1.1, p[2]]);
                 i.attack = true;
             }
-        }
         Drive::Step(i)
     }
 }

@@ -39,6 +39,8 @@ unsafe_code = "forbid"
 many_single_char_names = "allow"
 type_complexity = "allow"
 too_many_arguments = "allow"
+needless_range_loop = "allow"
+should_implement_trait = "allow"
 
 [profile.release]
 opt-level = 3
