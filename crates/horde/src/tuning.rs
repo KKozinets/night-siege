@@ -10,8 +10,24 @@ pub struct Tuning {
     /// С какого расстояния тело замечает труп сородича.
     pub corpse: f32,
     pub eyes: Eyes,
+    pub pace: Pace,
     pub reflex: Reflex,
     pub growth: Growth,
+}
+
+/// Клеток в секунду. Человек идёт 3,2 и бежит 5,6: шагом от погони не уйти, бегом можно.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Pace {
+    /// В погоне.
+    pub chase: f32,
+    /// К месту, где человека потеряли.
+    pub seek: f32,
+    /// Проверить шум.
+    pub look: f32,
+    /// Стая идёт по приказу.
+    pub march: f32,
+    /// Бродит без дела.
+    pub roam: f32,
 }
 
 /// Зрение тела. С какого расстояния видно самого человека, считает игра (`Human::far`).

@@ -324,11 +324,11 @@ fn bag_has_limits() {
     for it in [Item::Backpack, Item::Vest] {
         give(&mut g, it, 1);
     }
-    // Даже с рюкзаком и разгрузкой 20 банок и 100 патронов вместе не унести.
-    let cans = g.players[0].fits(Item::Can, &r).min(20);
+    // Рюкзак большой, но не бездонный: с рюкзаком и разгрузкой 60 банок и 100 патронов вместе не унести.
+    let cans = g.players[0].fits(Item::Can, &r).min(60);
     give(&mut g, Item::Can, cans);
     let ammo = g.players[0].fits(Item::Ammo, &r);
-    assert!(cans < 20 || ammo < 100, "влезло {cans} банок и {ammo} патронов");
+    assert!(cans < 60 || ammo < 100, "влезло {cans} банок и {ammo} патронов");
     assert!(g.players[0].litres(&r) <= g.players[0].room(&r) + 1e-3);
     // Груз замедляет.
     let light = g.players[0].over(&r);

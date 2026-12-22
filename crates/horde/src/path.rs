@@ -20,6 +20,29 @@ pub fn around(nav: &Nav, at: u32, n: usize, skip: usize) -> Vec<u32> {
     out.into_iter().step_by(skip).collect()
 }
 
+/// Прогулка без цели на n шагов: тело держит направление, у стены и иногда просто так сворачивает.
+/// Путь, как у A*: следующий шаг в конце. Двери не открывает.
+pub(crate) fn stroll(nav: &Nav, r: &mut Rng, from: u32, n: usize) -> Vec<u32> {
+    // Порядок соседей: +X -X +Z -Z.
+    let mut way = r.range(0, 4) as usize;
+    let side = r.range(0, 2) as usize;
+    let (mut at, mut out) = (from, vec![]);
+    let len = n / 2 + r.range(0, n as i32) as usize;
+    for _ in 0..len {
+        if r.chance(0.16) {
+            way = (way + 2 + side) % 4;
+        }
+        let cross = [(way + 2 + side) % 4, (way + 2 + (side ^ 1)) % 4];
+        // Наискось: шаг вбок между шагами вперёд.
+        let first = if r.chance(0.3) { cross[0] } else { way };
+        let Some(next) = [first, way, cross[0], cross[1]].into_iter().map(|k| nav.near[at as usize][k]).find(|&m| m != NONE && !out.contains(&m) && m != from) else { break };
+        out.push(next);
+        at = next;
+    }
+    out.reverse();
+    out
+}
+
 /// Память поиска: откуда пришли в клетку и за сколько шагов. mark отличает этот поиск от прошлых, чистить её не нужно.
 #[derive(Default)]
 pub(crate) struct Maze {
@@ -36,12 +59,18 @@ struct Step {
 
 impl Horde {
     /// A* по графу клеток; None, если не хватило бюджета на этот шаг.
-    pub(crate) fn path(&mut self, nav: &Nav, a: u32, b: u32) -> Option<Vec<u32>> {
+    /// who — чей это путь: каждому телу свои места кажутся удобнее, поэтому двое к одной цели идут разными дорогами.
+    pub(crate) fn path(&mut self, nav: &Nav, a: u32, b: u32, who: u32) -> Option<Vec<u32>> {
         if a == b {
             return Some(vec![]);
         }
         let goal = nav.cells[b as usize];
-        let h = |c: Cell| ((c[0] - goal[0]).abs() + (c[2] - goal[2]).abs() + (c[1] - goal[1]).abs() * 2) as u32;
+        let h = |c: Cell| ((c[0] - goal[0]).abs() + (c[2] - goal[2]).abs() + (c[1] - goal[1]).abs() * 2) as u32 * 5;
+        // Шаг стоит от 4 до 7: неровности размером в несколько клеток гнут путь, как гнёт его живой ходок.
+        let cost = |c: Cell| {
+            let h = ((c[0] >> 2) as u32).wrapping_mul(0x9E37_79B1) ^ ((c[2] >> 2) as u32).wrapping_mul(0x85EB_CA77) ^ who.wrapping_mul(0xC2B2_AE3D);
+            4 + ((h ^ (h >> 13)).wrapping_mul(0x2C1B_3C6D) >> 30)
+        };
         let Maze { seen, mark, q } = &mut self.maze;
         if seen.len() < nav.cells.len() || *mark == u32::MAX {
             *mark = 0;
@@ -67,9 +96,12 @@ impl Horde {
             if self.budget < -60_000 {
                 return None;
             }
-            let g = seen[c as usize].g + 1;
             for n in nav.near[c as usize] {
-                if n != NONE && (seen[n as usize].mark != mark || g < seen[n as usize].g) {
+                if n == NONE {
+                    continue;
+                }
+                let g = seen[c as usize].g + cost(nav.cells[n as usize]);
+                if seen[n as usize].mark != mark || g < seen[n as usize].g {
                     seen[n as usize] = Step { mark, from: c, g };
                     q.push((Reverse(g + h(nav.cells[n as usize])), n));
                 }

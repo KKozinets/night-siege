@@ -28,7 +28,7 @@ impl Horde {
         let at = (0..doors.len()).filter_map(|k| env.nav.snap(doors[(from + k) % doors.len()])).filter(|&n| env.links[n as usize] != FAR).find(|&n| around(env.nav, n, PER * 3, 1).into_iter().all(hidden));
         if let Some(at) = at {
             self.grown += 1;
-            self.pack(env, at, Task::Rest);
+            self.pack(env, at, Task::Rest, PER);
         }
     }
 }

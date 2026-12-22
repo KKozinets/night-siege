@@ -187,13 +187,15 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
             (Task::Search { total: left.len(), left }, if r.is_empty() { around(&g.nav, node, 24, 4) } else { r })
         }
         Act::Surround => {
-            let r = ring(g, 3);
-            (Task::Surround, if r.is_empty() { around(&g.nav, node, 24, 12) } else { r })
+            // Сначала выходы, потом кольцо; соседние в списке места далеко друг от друга, поэтому и трое закроют дом с трёх сторон.
+            let mut spots = place.map_or(vec![], |p| exits(g, g.c.places[p].r));
+            spots.extend(apart(&ring(g, 3)));
+            (Task::Surround, if spots.is_empty() { around(&g.nav, node, 24, 12) } else { spots })
         }
-        Act::Ambush => (Task::Ambush, around(&g.nav, node, 24, if place.is_some() { 5 } else { 3 })),
+        Act::Ambush => (Task::Ambush, around(&g.nav, node, 24, 9)),
         Act::Guard => {
             let r = ring(g, 3);
-            (Task::Guard, if r.is_empty() { around(&g.nav, node, 40, 6) } else { r })
+            (Task::Guard, if r.is_empty() { around(&g.nav, node, 40, 9) } else { r })
         }
         Act::Go | Act::Split | Act::Merge => (Task::Go, around(&g.nav, node, 24, 3)),
     };
@@ -201,6 +203,43 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
     let say = format!("стая {} {} {label}{floor}", k + 1, o.act.name());
     g.horde.order(&mut g.rng, k, task, format!("{label}{floor}"), spots, place);
     Ok(say)
+}
+
+/// Где встать, чтобы из дома не вышли: перед дверями, выбитыми окнами и пожарными лестницами, на два шага от стены.
+fn exits(g: &Game, r: citygen::Rect) -> Vec<u32> {
+    let way = |c: Cell| {
+        let b = g.c.w.get(c);
+        matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards) || b == B::Air && g.c.w.get([c[0], c[1] + 2, c[2]]).solid()
+    };
+    let mut out = vec![];
+    let mut look = |wall: Cell, d: (i32, i32)| {
+        let step = |n: i32| [wall[0] + d.0 * n, wall[1], wall[2] + d.1 * n];
+        if way(wall) || g.c.w.get(step(1)) == B::Ladder {
+            // Рядом с дверью может стоять машина или забор: тогда место подальше.
+            out.extend((2..=4).chain([1]).filter_map(|n| g.nav.at(step(n)).filter(|&n| g.main(n))).next());
+        }
+    };
+    for x in r.x0..=r.x1 {
+        look([x, G + 1, r.z0], (0, -1));
+        look([x, G + 1, r.z1], (0, 1));
+    }
+    for z in r.z0..=r.z1 {
+        look([r.x0, G + 1, z], (-1, 0));
+        look([r.x1, G + 1, z], (1, 0));
+    }
+    out
+}
+/// Те же места в другом порядке: каждое следующее далеко от прошлых.
+fn apart(v: &[u32]) -> Vec<u32> {
+    let n = v.len();
+    let far = |a: usize, b: usize| (a.abs_diff(b)).min(n - a.abs_diff(b));
+    let mut left: Vec<usize> = (0..n).collect();
+    let mut out: Vec<usize> = vec![];
+    while !left.is_empty() {
+        let k = (0..left.len()).max_by_key(|&k| (out.iter().map(|&o| far(o, left[k])).min().unwrap_or(0), left.len() - k)).unwrap_or(0);
+        out.push(left.swap_remove(k));
+    }
+    out.into_iter().map(|k| v[k]).collect()
 }
 
 /// Точки, которые надо обойти при обыске: комнаты здания по этажам или улицы квадрата.

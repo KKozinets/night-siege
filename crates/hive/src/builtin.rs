@@ -30,7 +30,7 @@ const WARM: f32 = 300.0;
 /// Ближе этого друг к другу две стаи не сторожат.
 const POST: f32 = 50.0;
 /// Клеток в секунду у идущей стаи.
-const PACE: f32 = 2.9;
+const PACE: f32 = 2.5;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 enum Goal {

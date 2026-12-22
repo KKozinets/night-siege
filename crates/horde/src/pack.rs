@@ -35,6 +35,8 @@ pub struct Group {
     pub arrived: bool,
     /// Кто-то из стаи стоит и ждёт, пока до него досчитают дорогу.
     pub(crate) wait: bool,
+    /// Секунд до того, как стая без приказа пойдёт дальше.
+    pub(crate) drift: f32,
     /// Шаги до цели приказа из любой точки города: по ним стая идёт издалека.
     /// Город целиком в каждой стае, поэтому сохраняется отдельно и коротко: `Horde::flows`.
     #[serde(skip)]
@@ -44,7 +46,7 @@ pub struct Group {
 }
 impl Group {
     pub fn new(task: Task, what: String, spots: Vec<u32>, place: Option<usize>, arrived: bool) -> Self {
-        Group { task, what, spots, place, arrived, wait: false, flow: vec![], wave: VecDeque::new() }
+        Group { task, what, spots, place, arrived, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new() }
     }
 }
 
@@ -112,6 +114,35 @@ impl Horde {
         self.bodies.iter_mut().filter(|b| b.group == k).for_each(|b| b.group = to);
     }
 
+    /// Стаи без приказа не стоят на одном месте: время от времени перебираются на соседнюю улицу.
+    /// Каждое тело уходит, когда надоест стоять, поэтому стая тянется вразброд, а не строем.
+    pub(crate) fn roam(&mut self, env: &mut Env, dt: f32) {
+        for g in 0..self.groups.len() {
+            let s = &mut self.groups[g];
+            if !matches!(s.task, Task::Rest) || s.spots.is_empty() {
+                continue;
+            }
+            s.drift -= dt;
+            if s.drift > 0.0 {
+                continue;
+            }
+            s.drift = DRIFT * (0.4 + 0.6 * env.rng.f());
+            let from = env.nav.cells[s.spots[0] as usize];
+            for _ in 0..6 {
+                let a = env.rng.f() * std::f32::consts::TAU;
+                let d = 18.0 + env.rng.f() * 30.0;
+                let to = [from[0] + (math::cos(a) * d) as i32, G + 1, from[2] + (math::sin(a) * d) as i32];
+                // На улицу, под открытое небо: в дома улей заходит по делу.
+                let Some(n) = env.nav.at(to).filter(|&n| env.links[n as usize] != FAR) else { continue };
+                if (2..12).any(|y| env.city.w.get([to[0], to[1] + y, to[2]]).solid()) {
+                    continue;
+                }
+                self.groups[g].spots = around(env.nav, n, PER * 5, SPREAD);
+                break;
+            }
+        }
+    }
+
     /// Стая выполнила приказ: сообщить разуму один раз.
     pub fn progress(&mut self, events: &mut Vec<Event>, nav: &Nav) {
         if self.groups.iter().all(|g| g.arrived) {
@@ -136,7 +167,9 @@ impl Horde {
             let still = still * 3 >= all * 2;
             let done = match &self.groups[g].task {
                 Task::Search { left, .. } => left.is_empty() && still && busy == 0,
-                _ => near * 3 >= all * 2 && still,
+                Task::Ambush | Task::Surround => near * 3 >= all * 2 && still,
+                // Эти на месте не стоят, а бродят.
+                _ => near * 3 >= all * 2,
             };
             if done {
                 self.groups[g].arrived = true;

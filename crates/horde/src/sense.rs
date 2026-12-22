@@ -22,6 +22,7 @@ impl Horde {
                         c.at = n;
                     }
                 }
+            self.flanks(env, k, h, chased, dt);
         }
         // Погоня за тем, кого больше нет, кончается.
         for b in &mut self.bodies {
@@ -97,10 +98,7 @@ impl Horde {
                         b.rest = b.rest.max(0.8);
                     }
                     if b.aware >= 1.0 && !chase {
-                        b.mode = Mode::Chase;
-                        b.target = Some(who);
-                        b.path.clear();
-                        b.sending = env.tune.send;
+                        b.hunt(i, who, env.tune.send);
                         env.fx.push((Fx::Spotted, p));
                     }
                 }
@@ -132,6 +130,37 @@ impl Horde {
         self.jostle(dt);
     }
 
+    /// Обход: места слева и справа от человека, чуть дальше него, если смотреть от погони. Часть тел идёт к ним, пока остальные идут в лоб.
+    fn flanks(&mut self, env: &Env, k: usize, h: &Human, chased: bool, dt: f32) {
+        self.chase[k].turn -= dt;
+        if !chased || !h.alive || self.chase[k].turn > 0.0 || self.chase[k].field.is_empty() {
+            return;
+        }
+        self.chase[k].turn = 0.7;
+        let me = self.chase[k].last.unwrap_or(h.p);
+        let (mut sum, mut n) = ([0.0f32; 2], 0.0f32);
+        for b in self.bodies.iter().filter(|b| b.mode == Mode::Chase && b.target == Some(k)) {
+            sum = [sum[0] + b.p[0], sum[1] + b.p[2]];
+            n += 1.0;
+        }
+        let v = [me[0] - sum[0] / n, me[2] - sum[1] / n];
+        let l = math::hypot(v[0], v[1]).max(0.1);
+        let v = [v[0] / l, v[1] / l];
+        for (s, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+            // Стена или вода на пути — берётся место поближе.
+            let place = [(9.0f32, 6.0f32), (6.0, 4.0), (4.0, 1.0)].into_iter().find_map(|(out, past)| {
+                let at = [me[0] + v[0] * past - v[1] * out * side, me[1], me[2] + v[1] * past + v[0] * out * side];
+                env.nav.snap(cell(at)).filter(|&n| self.chase[k].field.get(n as usize).is_some_and(|&d| d < 40))
+            });
+            let way = &mut self.chase[k].sides[s];
+            match place {
+                Some(n) if n != way.at || way.field.is_empty() => *way = Way { field: env.nav.field(n, 60), at: n },
+                Some(_) => {}
+                None => way.field.clear(),
+            }
+        }
+    }
+
     /// Улей узнаёт, что человека видно или что его потеряли.
     fn report_sight(&mut self, env: &mut Env, k: usize, h: &Human, sees: bool, lost: bool) {
         let me = h.p;
@@ -155,14 +184,11 @@ impl Horde {
                 s.t = time;
             }
             // Кто рядом, бросается помогать: это рефлекс стаи, а не стратегия.
-            for b in &mut self.bodies {
+            for (i, b) in self.bodies.iter_mut().enumerate() {
                 if b.alive() && b.mode != Mode::Chase && dist(b.p, me) < 22.0 {
-                    b.mode = Mode::Chase;
-                    b.target = Some(k);
-                    b.sending = 0.0;
+                    b.hunt(i, k, 0.0);
                     b.aware = 1.0;
                     b.saw = Some(me);
-                    b.path.clear();
                 }
             }
         } else if lost && time - self.seen[k].t > 2.5 && self.bodies.iter().all(|b| !mine(b) || !b.sees) {
@@ -170,13 +196,13 @@ impl Horde {
             // Не успели передать — ищут там, где видели сами.
             let at = if told { self.seen[k].at } else { self.bodies.iter().find(|b| mine(b)).and_then(|b| b.saw).or(self.chase[k].last).unwrap_or(h.p) };
             let n = env.nav.snap(cell(at)).unwrap_or(0);
-            let spots = around(env.nav, n, 30, 4);
+            let spots = around(env.nav, n, 30, 11);
             let mut i = 0;
             for b in &mut self.bodies {
                 if mine(b) {
                     let goal = spots[i % spots.len()];
                     i += 1;
-                    b.check(goal, 9.0, true);
+                    b.check(goal, 18.0, true);
                     b.target = None;
                     b.told = false;
                     b.saw = None;
@@ -206,6 +232,8 @@ impl Horde {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let Some(n) = env.nav.snap(cell(at)) else { return };
         let mut sent = 0;
+        // Сходятся к месту, но не в одну точку.
+        let ways = around(env.nav, n, 12, 7);
         for &(d, i) in &near {
             if sent >= if r > 50.0 { 12 } else { 3 } || (quiet && d > r) {
                 break;
@@ -214,7 +242,7 @@ impl Horde {
             let blur = (d * 0.12) as i32;
             let c = env.nav.cells[n as usize];
             let k = [c[0] + env.rng.range(-blur, blur + 1), c[1], c[2] + env.rng.range(-blur, blur + 1)];
-            let goal = env.nav.snap(k).unwrap_or(n);
+            let goal = if blur < 3 { ways[sent % ways.len()] } else { env.nav.snap(k).unwrap_or(n) };
             let b = &mut self.bodies[i];
             if b.mode == Mode::Duty || matches!(b.mode, Mode::Look { lost: false, .. }) {
                 b.check(goal, 6.0, false);

@@ -13,11 +13,12 @@ mod save;
 mod sense;
 mod tuning;
 
-pub use body::{Body, Mode};
+pub use body::{Body, Mode, Side};
 pub use pack::{Group, Order, Task};
 pub use path::around;
 pub use save::Flow;
-pub use tuning::{Eyes, Growth, Reflex, Tuning};
+pub use tuning::{Eyes, Growth, Pace, Reflex, Tuning};
+use path::stroll;
 
 use citygen::{A, City, E};
 use news::{News, Note};
@@ -28,6 +29,10 @@ use world::*;
 pub const GROUPS: usize = 56;
 /// Тел в стае.
 pub const PER: usize = 8;
+/// Каждая такая клетка вокруг стаи — место, где может стоять её тело: 40 мест занимают круг клеток в двенадцать.
+pub(crate) const SPREAD: usize = 9;
+/// Не реже чем раз в столько секунд стая без приказа перебирается на соседнюю улицу.
+pub(crate) const DRIFT: f32 = 110.0;
 /// Сколько секунд тело стоит там, где упал человек.
 pub const WATCH: f32 = 25.0;
 /// Урон от удара тела.
@@ -121,6 +126,14 @@ pub struct Env<'a> {
     pub tune: &'a Tuning,
 }
 
+/// Поле шагов до места сбоку от человека: туда идёт обход.
+#[derive(Default, Serialize, Deserialize)]
+struct Way {
+    #[serde(with = "save::sparse")]
+    field: Vec<u16>,
+    at: u32,
+}
+
 /// Поле шагов до человека, за которым гонятся.
 #[derive(Serialize, Deserialize)]
 struct Chase {
@@ -130,6 +143,10 @@ struct Chase {
     t: f32,
     /// Где его в последний раз видел кто-то из погони. Дальше этого места погоня не знает ничего.
     last: Option<V3>,
+    /// Слева и справа от него.
+    sides: [Way; 2],
+    /// Секунд до пересчёта обхода.
+    turn: f32,
 }
 
 /// Удар человека по телу.
@@ -189,24 +206,29 @@ impl Horde {
                         break n;
                     }
             };
-            self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest });
+            // Одни бродят вдвоём, другие толпой, в среднем по PER.
+            let n = [5, 3, 12, 8, 2, 11, 7, 16][g % 8];
+            self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest }, n);
         }
     }
 
     /// Новая стая у клетки at.
-    fn pack(&mut self, env: &mut Env, at: u32, task: Task) {
-        let (g, spots) = (self.groups.len(), around(env.nav, at, PER * 3, 1));
-        for k in 0..PER {
-            let n = spots[(k * 3) % spots.len()];
+    fn pack(&mut self, env: &mut Env, at: u32, task: Task, size: usize) {
+        let skip = if matches!(task, Task::Ambush) { 3 } else { SPREAD };
+        let (g, spots) = (self.groups.len(), around(env.nav, at, PER * 5, skip));
+        for k in 0..size {
+            let n = spots[(k * 7) % spots.len()];
             self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng));
         }
-        self.groups.push(Group::new(task, String::new(), spots, None, true));
+        let mut group = Group::new(task, String::new(), spots, None, true);
+        group.drift = env.rng.f() * DRIFT;
+        self.groups.push(group);
     }
 
     /// Новый человек в партии: место в списках «где видели» и «поле погони».
     pub fn join(&mut self) {
         self.seen.push(Sighting::default());
-        self.chase.push(Chase { field: vec![], at: NONE, t: 0.0, last: None });
+        self.chase.push(Chase { field: vec![], at: NONE, t: 0.0, last: None, sides: Default::default(), turn: 0.0 });
     }
 
     pub fn count(&self, g: usize) -> usize {
@@ -227,6 +249,12 @@ impl Horde {
     pub fn node_of(&self, nav: &Nav, i: usize) -> Cell {
         nav.cells[self.bodies[i].node as usize]
     }
+    /// Поставить тело i на клетку графа node и пустить в погоню за человеком who. Для проверок.
+    pub fn put(&mut self, i: usize, p: V3, node: u32, who: usize) {
+        let b = &mut self.bodies[i];
+        (b.p, b.node, b.aware, b.saw) = (p, node, 1.0, Some(p));
+        b.hunt(i, who, 0.0);
+    }
     /// Мёртвое тело рядом с точкой.
     pub fn corpse(&self, p: V3, r: f32) -> Option<usize> {
         (0..self.bodies.len()).find(|&i| !self.bodies[i].alive() && dist(self.bodies[i].p, p) < r)
@@ -236,6 +264,7 @@ impl Horde {
     /// Возвращает удары по людям: (номер, урон) в порядке ударов.
     pub fn step(&mut self, env: &mut Env, humans: &[Human], dt: f32) -> Vec<(usize, f32)> {
         self.said.clear();
+        self.roam(env, dt);
         let mut hits = vec![];
         self.bodies_step(env, humans, dt, &mut hits);
         self.deliver(env, dt);
@@ -247,7 +276,7 @@ impl Horde {
     pub fn new_paths(&mut self) {
         for c in &mut self.chase {
             c.field.clear();
-            c.t = 0.0;
+            (c.t, c.turn) = (0.0, 0.0);
         }
     }
 
