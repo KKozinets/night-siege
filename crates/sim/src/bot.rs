@@ -57,14 +57,18 @@ impl Bot {
         let me = &g.players[k];
         let mut i = Input { yaw: me.yaw, pitch: 0.0, ..Default::default() };
         let danger = g.horde.bodies.iter().filter(|b| b.mode == Mode::Chase && b.alive()).map(|b| dist(b.p, me.p)).fold(99.0, f32::min);
-        if me.food < 40.0 && me.has(Item::Can) > 0 {
+        // Перевязка: стоит на месте, пока рядом никого.
+        if me.act.is_some_and(|a| a.job.auto() && !a.job.mobile(&g.rules)) && danger > 6.0 {
+            return Drive::Step(i);
+        }
+        if danger > 10.0 && me.health.bleeding() && me.has(Item::Bandage) > 0 {
+            i.item = Some(Item::Bandage)
+        } else if me.food < 40.0 && me.has(Item::Can) > 0 {
             i.item = Some(Item::Can)
         } else if me.water < 50.0 && me.has(Item::Water) > 0 {
             i.item = Some(Item::Water)
-        } else if me.hp < 60.0 && me.has(Item::Medkit) > 0 {
+        } else if danger > 10.0 && me.hp < 60.0 && me.has(Item::Medkit) > 0 {
             i.item = Some(Item::Medkit)
-        } else if me.hp < 75.0 && me.has(Item::Bandage) > 0 {
-            i.item = Some(Item::Bandage)
         }
         self.press -= dt;
         let Some((c, car)) = self.next_goal(g, k) else { return Drive::Step(i) };

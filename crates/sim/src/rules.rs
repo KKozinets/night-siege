@@ -1,6 +1,6 @@
 //! Данные игры из data/*.ron: предметы, оружие, потребности, шум, добыча.
 //! Файлы встроены в программу при сборке; `Rules::load` читает их из папки, чтобы подбирать баланс без пересборки.
-use crate::Item;
+use crate::{Hurt, Item, Part};
 use citygen::{Kind, Theme};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -21,17 +21,55 @@ pub struct ItemSpec {
     #[serde(default)]
     pub empty: Option<Item>,
     #[serde(default)]
-    pub slow: f32,
+    pub kg: f32,
     #[serde(default)]
-    pub slow_max: u32,
+    pub l: f32,
+    /// Сколько секунд длится использование.
+    #[serde(default)]
+    pub secs: f32,
+    /// Через сколько игровых часов от начала партии портится; 0 — не портится.
+    #[serde(default)]
+    pub fresh: f32,
+    /// На сколько раз хватает целой; 0 — не расходуется по частям.
+    #[serde(default)]
+    pub uses: u32,
+    /// Варят на горелке с бутылкой воды.
+    #[serde(default)]
+    pub cook: bool,
+    /// Сырая вода: может отравить.
+    #[serde(default)]
+    pub raw: bool,
+    /// Сколько ран перевязывает и какие.
+    #[serde(default)]
+    pub dress: u32,
+    #[serde(default)]
+    pub treats: Vec<Hurt>,
+    #[serde(default)]
+    pub tie: f32,
+    #[serde(default)]
+    pub germ: f32,
+    #[serde(default)]
+    pub illness: f32,
+    #[serde(default)]
+    pub poison_cure: f32,
+    #[serde(default)]
+    pub numb: f32,
+    /// Одежда: сколько градусов греет.
+    #[serde(default)]
+    pub warm: f32,
+    /// Сумка: сколько литров добавляет.
+    #[serde(default)]
+    pub room: f32,
 }
 fn one() -> u32 {
     1
 }
 impl ItemSpec {
-    /// Еда, питьё или лекарство.
-    pub fn usable(&self) -> bool {
-        self.food > 0.0 || self.water > 0.0 || self.hp > 0.0
+    pub fn eaten(&self) -> bool {
+        self.food > 0.0 || self.water > 0.0
+    }
+    pub fn medicine(&self) -> bool {
+        self.dress > 0 || self.tie > 0.0 || self.germ > 0.0 || self.poison_cure > 0.0 || self.numb > 0.0
     }
 }
 
@@ -85,6 +123,7 @@ pub struct Start {
     pub food: f32,
     pub water: f32,
     pub stamina: f32,
+    pub tired: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Stamina {
@@ -95,6 +134,50 @@ pub struct Stamina {
     pub run_min: f32,
     pub jump: f32,
     pub jump_min: f32,
+    pub vault: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct SleepRules {
+    pub tire: f32,
+    pub restore: f32,
+    pub sleepy: f32,
+    pub bed: f32,
+    pub bag: f32,
+    pub floor: f32,
+    pub fast: u32,
+    pub hear: f32,
+    pub thrift: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Cold {
+    pub mean: f32,
+    pub swing: f32,
+    pub roof: f32,
+    pub wet: f32,
+    pub run: f32,
+    pub bag: f32,
+    pub comfort: f32,
+    pub chill: f32,
+    pub slow: f32,
+    pub dry: f32,
+    pub shiver: f32,
+    pub freeze: f32,
+    pub hp: f32,
+    pub illness: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Load {
+    pub pockets: f32,
+    pub easy: f32,
+    pub max: f32,
+    pub slow: f32,
+    pub loud: f32,
+}
+/// Шанс отравиться и насколько сильно.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Taint {
+    pub chance: f32,
+    pub dose: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Slime {
@@ -113,12 +196,61 @@ pub struct Needs {
     pub hunger: f32,
     pub thirst: f32,
     pub thirst_run: f32,
+    pub parch: f32,
     pub starve: f32,
     pub heal: f32,
     pub heal_above: f32,
     pub stamina: Stamina,
+    pub sleep: SleepRules,
+    pub cold: Cold,
+    pub load: Load,
+    pub tap: f32,
+    pub sip: f32,
+    pub raw: Taint,
+    pub rotten: Taint,
     pub slime: Slime,
     pub fall: Fall,
+}
+
+/// Удар тела улья.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Bite {
+    pub parts: Vec<(Part, f32)>,
+    pub head: f32,
+    pub cut: f32,
+    pub fracture: f32,
+    pub size: (f32, f32),
+    pub infect: f32,
+    pub dose: f32,
+    pub cloth: f32,
+}
+/// Скорость заживления: перевязано и нет.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Mend {
+    pub dressed: f32,
+    pub bare: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct HealthRules {
+    pub bite: Bite,
+    pub fall_from: f32,
+    pub fall_break: f32,
+    pub cut: Mend,
+    pub fracture: Mend,
+    pub bruise: Mend,
+    pub burn: Mend,
+    pub still: f32,
+    pub asleep: f32,
+    pub blood: f32,
+    pub burn_hp: f32,
+    pub dirty: f32,
+    pub germ: f32,
+    pub illness_fade: f32,
+    pub illness_bad: f32,
+    pub illness_hp: f32,
+    pub poison_fade: f32,
+    pub poison_hp: f32,
+    pub poison_water: f32,
 }
 
 /// Звуки, которые слышит улей.
@@ -134,8 +266,11 @@ pub enum Sound {
     Engine,
     Shot,
     Knock,
+    Pound,
+    Rustle,
+    Vault,
 }
-pub const SOUNDS: [Sound; 10] = [Sound::Steps, Sound::Stomp, Sound::Fall, Sound::Door, Sound::Hammer, Sound::Window, Sound::Bottle, Sound::Engine, Sound::Shot, Sound::Knock];
+pub const SOUNDS: [Sound; 13] = [Sound::Steps, Sound::Stomp, Sound::Fall, Sound::Door, Sound::Hammer, Sound::Window, Sound::Bottle, Sound::Engine, Sound::Shot, Sound::Knock, Sound::Pound, Sound::Rustle, Sound::Vault];
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct SoundSpec {
@@ -180,6 +315,7 @@ pub struct KeySpot {
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Loot {
+    pub search: f32,
     pub tables: Vec<Table>,
     pub themes: Vec<ThemeTable>,
     pub robbed: f32,
@@ -201,15 +337,17 @@ pub struct Rules {
     pub weapons: Vec<Option<Weapon>>,
     pub locks: Vec<Lock>,
     pub needs: Needs,
+    pub health: HealthRules,
     /// По номеру звука.
     pub sounds: Vec<SoundSpec>,
     pub loot: Loot,
 }
 
-const FILES: [(&str, &str); 5] = [
+const FILES: [(&str, &str); 6] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
     ("needs.ron", include_str!("../data/needs.ron")),
+    ("health.ron", include_str!("../data/health.ron")),
     ("noise.ron", include_str!("../data/noise.ron")),
     ("loot.ron", include_str!("../data/loot.ron")),
 ];
@@ -232,6 +370,10 @@ impl Rules {
         let items: Items = get(&read, "items.ron")?;
         let weapons: Weapons = get(&read, "weapons.ron")?;
         let needs: Needs = get(&read, "needs.ron")?;
+        let health: HealthRules = get(&read, "health.ron")?;
+        if health.bite.parts.is_empty() {
+            return Err("health.ron: bite.parts пуст".into());
+        }
         let sounds: HashMap<Sound, SoundSpec> = get(&read, "noise.ron")?;
         let loot: Loot = get(&read, "loot.ron")?;
         let all = |what: &str, have: usize| if have == crate::ALL_ITEMS.len() { Ok(()) } else { Err(format!("{what}: описаны не все предметы")) };
@@ -254,6 +396,7 @@ impl Rules {
             weapons: crate::ALL_ITEMS.iter().map(|i| weapons.weapons.get(i).cloned()).collect(),
             locks: weapons.locks,
             needs,
+            health,
             sounds: list,
             loot,
         })
