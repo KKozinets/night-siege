@@ -26,7 +26,8 @@ impl Horde {
         // Погоня за тем, кого больше нет, кончается.
         for b in &mut self.bodies {
             if b.mode == Mode::Chase && b.target.is_none_or(|k| !humans[k].alive) {
-                b.mode = Mode::Duty;
+                // Над упавшим стоят и ждут тех, кто за ним придёт.
+                b.mode = if b.target.is_some_and(|k| humans[k].lying) { Mode::Look { at: b.node, t: WATCH, lost: false } } else { Mode::Duty };
                 b.target = None;
                 b.told = false;
                 b.path.clear();

@@ -351,8 +351,16 @@ pub struct Mend {
     pub bare: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
+pub struct Revive {
+    pub secs: f32,
+    pub work: f32,
+    pub bandage: f32,
+    pub medkit: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
 pub struct HealthRules {
     pub bite: Bite,
+    pub revive: Revive,
     pub fall_from: f32,
     pub fall_break: f32,
     pub cut: Mend,
@@ -634,7 +642,7 @@ impl Rules {
     }
 
     /// Поправка на сложность и длину суток. Делается один раз, в начале партии.
-    pub(crate) fn tune(&mut self, s: &Setup) {
+    pub fn tune(&mut self, s: &Setup) {
         let l = self.modes.level(s.difficulty).clone();
         let n = &mut self.needs;
         for v in [&mut n.hunger, &mut n.thirst, &mut n.thirst_run] {

@@ -127,6 +127,20 @@ fn one_sleeper_of_two_does_not_speed_time() {
 }
 
 #[test]
+fn absent_mate_does_not_hold_the_night() {
+    let mut g = quiet();
+    g.join().unwrap();
+    g.players[0].tired = 60.0;
+    g.tuck(1);
+    assert!(g.players[1].asleep.is_none(), "первый не спит: второй стоит как стоял");
+    g.step(DT, &[Input { sleep: true, ..Default::default() }, Input::default()]);
+    g.tuck(1);
+    let t = g.time;
+    g.step(DT, &[Input::default(); 2]);
+    assert!(g.time - t > DT * 10.0, "ушедший уложен, время идёт быстрее");
+}
+
+#[test]
 fn near_noise_wakes_and_far_does_not() {
     let mut woke = (0, 0);
     let mut g = quiet();

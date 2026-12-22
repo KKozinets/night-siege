@@ -137,22 +137,6 @@ impl Game {
             self.day += 1;
         }
     }
-
-    /// Кто упал в этот шаг и не кончилась ли партия.
-    pub(crate) fn settle(&mut self) {
-        for k in 0..self.players.len() {
-            let p = &mut self.players[k];
-            if p.hp <= 0.0 && !p.down {
-                p.down = true;
-                p.fell = Some(self.lived);
-                p.asleep = None;
-                self.spill_all(k);
-            }
-        }
-        if self.players.iter().all(|p| p.down) {
-            self.end = Some(End::Taken);
-        }
-    }
 }
 
 /// Прожитое время словами: «2 ч 05 мин», «7 мин 09 с», «42 с».

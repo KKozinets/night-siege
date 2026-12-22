@@ -24,12 +24,13 @@ Health: wounds [Wound], germ f32, poison f32, illness f32, numb f32, cause ?Caus
 Horde: bodies [Body], groups [Group], seen [Sighting], traces Traces, doors [((i32, i32, i32), f32)], chase [Chase], notes [Note], noises u32, noise_t f32, grown u32, sharp f32, budget i32, roads i32
 Hurt = Cut | Fracture | Bruise | Burn
 Item = Can | Water | Bandage | Medkit | Bottle | Boards | Knife | Axe | Pistol | Ammo | Key | Battery | Fuel | Pick | Grain | Rusk | Bread | Sausage | RawWater | Burner | Tablets | Tourniquet | Splint | Antibiotic | Painkiller | Charcoal | Jacket | SleepBag | Backpack | Vest | Bat | Crowbar | Machete | Sledge | SportBow | CompoundBow | Crossbow | Arrow | Bolt | Pistol45 | Revolver | Shotgun | Sawnoff | Carbine | Rifle | MachineGun | Ammo45 | Buck | Slug | Ammo545 | Ammo762 | Silencer | Stone | Firecracker | Molotov | Grenade | Tripwire | Snare | Charge | Alarm | Boombox | GasTank | Siren
-Job = StartCar | Lock | Unboard | Search | Smear | Use | Fill | Sip | Vault | Reload | Place | Board | Stone
+Job = StartCar | Lock | Unboard | Search | Smear | Use | Fill | Sip | Vault | Reload | Place | Board | Revive | Stone
 Job::Lock: u64
 Job::Use: Item
 Job::Fill: bool
 Job::Sip: bool
 Job::Place: Item
+Job::Revive: u64
 Meta: name str, at u64, setup Setup, lived f64, day u32, players u32
 Mode = Duty | Look | Chase | Dead
 Mode::Look: at u32, t f32, lost bool
@@ -42,7 +43,7 @@ News::Corpse: u64
 Note: body u64, left f32, news News
 Origin: blocks u64, city u64, links u64
 Part = Head | Chest | Belly | ArmL | ArmR | LegL | LegR
-Player: p (f32, f32, f32), vy f32, yaw f32, pitch f32, ground bool, crouch bool, prone bool, running bool, moving bool, wet bool, light bool, hp f32, food f32, water f32, stamina f32, tired f32, heat f32, soaked f32, asleep ?Sleep, health Health, bag (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32), things [Thing], weapon ?Item, toss Item, draw f32, kick f32, slime f32, swing f32, hurt f32, down bool, fell ?f64, act ?Act, kills u32, log [(f32, str)], journal [(str, ?(i32, i32, i32))], step f32, warned u8
+Player: p (f32, f32, f32), vy f32, yaw f32, pitch f32, ground bool, crouch bool, prone bool, running bool, moving bool, wet bool, light bool, hp f32, food f32, water f32, stamina f32, tired f32, heat f32, soaked f32, asleep ?Sleep, health Health, bag (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32), things [Thing], weapon ?Item, toss Item, draw f32, kick f32, slime f32, swing f32, hurt f32, fallen ?f32, down bool, fell ?f64, act ?Act, kills u32, log [(f32, str)], journal [(str, ?(i32, i32, i32))], step f32, warned u8
 Rng: u64
 Setup: seed u64, day f32, density f32, difficulty Difficulty, escape bool
 Shaft: p (f32, f32, f32), v (f32, f32, f32), item Item, damage f32, stealth f32, by u64

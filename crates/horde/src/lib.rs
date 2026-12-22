@@ -28,6 +28,8 @@ use world::*;
 pub const GROUPS: usize = 56;
 /// Тел в стае.
 pub const PER: usize = 8;
+/// Сколько секунд тело стоит там, где упал человек.
+pub const WATCH: f32 = 25.0;
 /// Урон от удара тела.
 pub const BITE: f32 = 11.0;
 
@@ -75,6 +77,8 @@ pub struct Human {
     pub loud: bool,
     pub gun: bool,
     pub alive: bool,
+    /// Упал, но товарищ ещё может поднять: не трогают, но стоят рядом.
+    pub lying: bool,
 }
 
 /// Где улей последний раз видел человека.
