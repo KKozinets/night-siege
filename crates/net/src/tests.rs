@@ -835,7 +835,9 @@ fn sleep_runs_time_and_stays_in_step() {
     let fast = cs[0].rules().needs.sleep.fast as f32;
     assert!(all > fast * 0.6 && all < fast * 1.3, "спят все: {all}");
     assert!(cs[0].view().sun < 0.05 && cs[0].view().hint.is_none());
-    assert!(jump > 0.0 && jump < 3.0, "тело сдвинулось на {jump}");
+    // Идущее по приказу тело проходит за тик ускоренного времени до 1,4 блока. Там, где обновления становятся реже, на экране
+    // может выйти три таких тика сразу, но не больше.
+    assert!(jump > 0.0 && jump < 4.3, "тело сдвинулось на {jump}");
     let after = cs[0].traffic();
     assert_eq!(after.fixes, before.fixes, "спящий лежит на месте: {after:?}");
     assert!(dist(at, cs[0].view().me.p) < 0.01);

@@ -26,6 +26,8 @@ pub struct Person {
     pub running: bool,
     pub light: bool,
     pub down: bool,
+    /// В городе. Кто не на связи, того не видно.
+    pub here: bool,
     /// Упал: сколько секунд его ещё можно поднять.
     pub fallen: Option<f32>,
     pub weapon: Option<Item>,
@@ -633,7 +635,8 @@ fn person(p: &Player) -> Person {
         running: p.running,
         light: p.light,
         down: p.down,
-        fallen: p.fallen,
+        here: p.away.is_none(),
+        fallen: p.fallen.filter(|_| p.away.is_none()),
         weapon: p.weapon,
         swing: p.swing,
     }

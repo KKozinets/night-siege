@@ -15,6 +15,7 @@ const EXT: &str = "nsave";
 /// Прошлая запись той же ячейки.
 const OLD: &str = "nsave-old";
 
+#[derive(Clone)]
 pub struct Shelf {
     dir: PathBuf,
 }
