@@ -270,8 +270,7 @@ impl Game {
     fn attack(&mut self, k: usize) {
         let me = &self.players[k];
         let (o, d) = (me.eye(), me.dir());
-        // Без патронов пистолет не стреляет: бьют кулаком.
-        let w = me.weapon.and_then(|i| self.rules.weapon(i)).filter(|w| w.ammo.is_none_or(|a| me.has(a) > 0)).unwrap_or(&self.rules.fists).clone();
+        let w = self.rules.in_hand(me).clone();
         let gun = w.ammo.is_some();
         let armed = me.weapon.is_some();
         let p = me.p;

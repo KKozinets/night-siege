@@ -265,6 +265,10 @@ impl Rules {
     pub fn weapon(&self, i: Item) -> Option<&Weapon> {
         self.weapons[i as usize].as_ref()
     }
+    /// Чем ударит игрок сейчас. Без патронов пистолет не стреляет: бьют кулаком.
+    pub fn in_hand(&self, me: &crate::Player) -> &Weapon {
+        me.weapon.and_then(|i| self.weapon(i)).filter(|w| w.ammo.is_none_or(|a| me.has(a) > 0)).unwrap_or(&self.fists)
+    }
     pub fn sound(&self, s: Sound) -> &SoundSpec {
         &self.sounds[s as usize]
     }

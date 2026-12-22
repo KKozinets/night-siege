@@ -8,7 +8,7 @@ mod player;
 pub mod rules;
 
 pub use horde::{Body, Event, Group, Horde, Mode, Task};
-pub use player::{Act, Job, Player};
+pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
 
 use citygen::City;
