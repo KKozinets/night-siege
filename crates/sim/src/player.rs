@@ -23,6 +23,8 @@ pub enum Job {
     Place(Item),
     /// Прибить доску к двери или окну.
     Board,
+    /// Поднять упавшего товарища: его номер.
+    Revive(usize),
     /// Поднять камень с насыпи.
     Stone,
 }
@@ -50,6 +52,7 @@ impl Job {
             Job::Reload => "Перезаряжаю",
             Job::Place(_) => "Ставлю",
             Job::Board => "Заколачиваю",
+            Job::Revive(_) => "Поднимаю товарища",
             Job::Stone => "Беру камень",
         }
     }
@@ -105,7 +108,9 @@ pub struct Player {
     pub slime: f32,
     pub swing: f32,
     pub hurt: f32,
-    /// Выбыл: здоровье кончилось. Остальные играют дальше.
+    /// Лежит без сил: сколько ещё секунд товарищ может его поднять.
+    pub fallen: Option<f32>,
+    /// Умер до конца партии. Остальные играют дальше, он смотрит за ними.
     pub down: bool,
     /// Когда выбыл, по `Game::lived`.
     pub fell: Option<f64>,
@@ -153,6 +158,7 @@ impl Player {
             slime: 0.0,
             swing: 0.0,
             hurt: 0.0,
+            fallen: None,
             down: false,
             fell: None,
             act: None,
@@ -170,6 +176,10 @@ impl Player {
         let (s, c) = math::sin_cos(self.yaw);
         let (ps, pc) = math::sin_cos(self.pitch);
         [-s * pc, ps, -c * pc]
+    }
+    /// На ногах: не лежит и не умер.
+    pub fn up(&self) -> bool {
+        !self.down && self.fallen.is_none()
     }
     pub fn has(&self, i: Item) -> u32 {
         self.bag[i as usize]
