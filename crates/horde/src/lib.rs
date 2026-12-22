@@ -189,6 +189,14 @@ impl Horde {
         hits
     }
 
+    /// В графе появились новые пути (окно): погоня пересчитает дорогу, даже если человек стоит на месте.
+    pub fn new_paths(&mut self) {
+        for c in &mut self.chase {
+            c.field.clear();
+            c.t = 0.0;
+        }
+    }
+
     /// Человек закрыл дверь: следа больше нет, и тела её не закрывают.
     pub fn door_closed(&mut self, c: Cell) {
         self.traces.doors.retain(|d| *d != c);

@@ -21,13 +21,15 @@ pub enum Job {
     Reload,
     /// Поставить ловушку.
     Place(Item),
+    /// Прибить доску к двери или окну.
+    Board,
     /// Поднять камень с насыпи.
     Stone,
 }
 impl Job {
     /// Идёт само после нажатия, держать кнопку не нужно.
     pub fn auto(self) -> bool {
-        matches!(self, Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_))
+        matches!(self, Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board)
     }
     /// Можно идти шагом, не прерывая: есть и пить на ходу удобно, перевязываться нет.
     pub fn mobile(self, r: &Rules) -> bool {
@@ -47,6 +49,7 @@ impl Job {
             Job::Vault => "Перелезаю",
             Job::Reload => "Перезаряжаю",
             Job::Place(_) => "Ставлю",
+            Job::Board => "Заколачиваю",
             Job::Stone => "Беру камень",
         }
     }

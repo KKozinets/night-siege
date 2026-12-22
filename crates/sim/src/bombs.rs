@@ -229,6 +229,10 @@ impl Game {
                     }
                     match self.c.w.get(q) {
                         B::Glass => self.smash(q),
+                        B::Planks => {
+                            self.boards.remove(&q);
+                            self.c.w.set(q, B::Air);
+                        }
                         B::Door | B::Locked | B::Boards => {
                             self.boards.remove(&q);
                             self.c.w.set(q, B::DoorOpen);

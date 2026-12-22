@@ -49,7 +49,10 @@ impl Game {
             return;
         }
         let done = a.done + dt;
-        if (done / 2.0) as i32 != (a.done / 2.0) as i32 {
+        if a.job == Job::Board && done as i32 != a.done as i32 {
+            self.fx.push((Fx::Boards, mid(a.at)));
+            self.sound(mid(a.at), Sound::Hammer);
+        } else if (done / 2.0) as i32 != (a.done / 2.0) as i32 {
             let p = self.players[k].p;
             self.sound(p, Sound::Rustle);
         }
@@ -62,6 +65,7 @@ impl Game {
             Job::Use(it) => self.finish(k, it),
             Job::Reload => self.loaded(k),
             Job::Place(it) => self.place(k, it),
+            Job::Board => self.boarded(k, a.at),
             Job::Vault => {
                 let p = self.players[k].p;
                 self.sound(p, Sound::Vault);
@@ -84,7 +88,7 @@ impl Game {
         let f = cell([me.p[0] - s * 0.75, y as f32, me.p[2] - c * 0.75]);
         let solid = |c: Cell| self.c.w.get(c).solid();
         let here = cell(me.p);
-        let open = |b: B| b.solid() && !matches!(b, B::Door | B::Locked | B::Boards | B::Glass);
+        let open = |b: B| b.solid() && !matches!(b, B::Door | B::Locked | B::Boards | B::Planks | B::Glass);
         let two = open(self.c.w.get([f[0], y + 1, f[2]])) && solid([f[0], y, f[2]]);
         let clear = !solid([f[0], y + 2, f[2]]) && !solid([f[0], y + 3, f[2]]) && !solid([here[0], y + 2, here[2]]) && !solid([here[0], y + 3, here[2]]);
         (two && clear).then_some([f[0], y + 2, f[2]])

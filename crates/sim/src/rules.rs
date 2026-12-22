@@ -285,6 +285,13 @@ pub struct Load {
     pub slow: f32,
     pub loud: f32,
 }
+#[derive(Deserialize, Clone, Debug)]
+pub struct BoardRules {
+    pub secs: f32,
+    pub hp: f32,
+    pub layers: u32,
+    pub reach: i32,
+}
 /// Шанс отравиться и насколько сильно.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Taint {
@@ -316,6 +323,7 @@ pub struct Needs {
     pub sleep: SleepRules,
     pub cold: Cold,
     pub load: Load,
+    pub boards: BoardRules,
     pub tap: f32,
     pub sip: f32,
     pub raw: Taint,

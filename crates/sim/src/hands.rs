@@ -13,7 +13,7 @@ impl Game {
         (0..2).contains(&(c[0] - k[0])) && (0..4).contains(&(c[2] - k[2])) && (0..2).contains(&(c[1] - k[1]))
     }
     /// Нижняя клетка двери.
-    fn door_base(&self, c: Cell) -> Cell {
+    pub(crate) fn door_base(&self, c: Cell) -> Cell {
         let d = [c[0], c[1] - 1, c[2]];
         if matches!(self.c.w.get(d), B::Door | B::DoorOpen | B::Boards | B::Locked) { d } else { c }
     }
@@ -60,14 +60,16 @@ impl Game {
                     return Some(format!("{n} заперта. Держите E: {}{}", l.how, if l.noise > 10.0 { ", будет шумно" } else { "" }));
                 }
                 B::Gravel if self.players[k].has(Item::Stone) < 3 => return Some("Держите E: взять камень".into()),
-                B::Glass => return Some("Удар: разбить окно, будет шумно".into()),
-                B::Boards => return Some("Держите E: снять доски".into()),
+                B::Boards => return Some(if self.players[k].has(Item::Boards) > 0 { "Держите E: снять доску.  B: прибить ещё одну" } else { "Держите E: снять доску" }.into()),
                 b if b.loot() => {
                     let base = self.box_at(c)?;
                     return Some(if !self.opened.contains(&base) { format!("Держите E: обыскать {}", b.name()) } else if self.loot[&base].is_empty() { "Пусто".into() } else { format!("Держите E: взять оставшееся: {}", self.names(&self.loot[&base])) });
                 }
                 _ => {}
             }
+        }
+        if let Some(s) = self.opening_hint(k) {
+            return Some(s);
         }
         if let Some(s) = self.water_hint(k) {
             return Some(s);
@@ -101,19 +103,12 @@ impl Game {
             return;
         }
         let t = self.target(k);
-        if i.board
-            && let Some((c, B::Door)) = t {
-                if self.players[k].has(Item::Boards) > 0 {
-                    let c = self.door_base(c);
-                    self.players[k].take(Item::Boards, self.time);
-                    self.c.w.set_door(c, B::Boards);
-                    self.boards.insert(c, 40.0);
-                    self.fx.push((Fx::Boards, mid(c)));
-                    self.sound(mid(c), Sound::Hammer);
-                } else {
-                    self.say(k, "Нет досок");
-                }
+        if i.board {
+            self.board_up(k);
+            if self.players[k].act.is_some_and(|a| a.job == Job::Board) {
+                return;
             }
+        }
         if i.press {
             if let Some(n) = self.looking_at_drop(k) {
                 self.pick_up(k, n);
@@ -170,6 +165,7 @@ impl Game {
                     Some((self.door_base(c), Job::Lock(w), self.rules.locks[w].secs))
                 }
                 Some((c, B::Boards)) => Some((self.door_base(c), Job::Unboard, 2.5)),
+                Some((_, B::Planks)) => self.window_at(k).map(|b| (b, Job::Unboard, 2.5)),
                 Some((c, b)) if b.loot() => self.box_at(c).filter(|b| !self.opened.contains(b) || !self.loot[b].is_empty()).map(|b| (b, Job::Search, self.rules.loot.search)),
                 Some((c, B::Gravel)) if self.players[k].has(Item::Stone) < 3 => Some((c, Job::Stone, 1.0)),
                 _ if self.water_job(k).is_some() => self.water_job(k),
@@ -226,13 +222,7 @@ impl Game {
                     self.fx.push((Fx::Door, mid(c)));
                 }
             }
-            Job::Unboard => {
-                self.boards.remove(&c);
-                self.c.w.set_door(c, B::Door);
-                if self.gain(k, Item::Boards, 1) > 0 {
-                    self.drops.push(Drop { p: self.players[k].p, item: Item::Boards, n: 1, thing: None });
-                }
-            }
+            Job::Unboard => self.unboarded(k, c),
             Job::Search => {
                 self.opened.insert(c);
                 self.horde.traces.boxes.push(c);
@@ -247,7 +237,7 @@ impl Game {
             Job::Fill(tap) => self.fill_bottle(k, tap),
             Job::Sip(tap) => self.sip(k, tap),
             // Эти идут без удержания, см. deeds.rs.
-            Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) => {}
+            Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board => {}
             Job::Stone => self.give_back(k, Item::Stone),
             Job::Smear => {
                 self.players[k].slime = self.rules.needs.slime.smear;
@@ -258,6 +248,12 @@ impl Game {
 
     /// Окно разбито: теперь через него пролезет и человек, и улей.
     pub(crate) fn smash(&mut self, c: Cell) {
+        // Запомнить нижнюю клетку: окно потом можно заколотить.
+        let mut low = c;
+        while self.c.w.get([low[0], low[1] - 1, low[2]]) == B::Glass && low[1] > c[1] - 1 {
+            low[1] -= 1;
+        }
+        self.windows.insert(low, false);
         for y in [c[1] - 1, c[1], c[1] + 1] {
             let k = [c[0], y, c[2]];
             if self.c.w.get(k) == B::Glass {
@@ -267,6 +263,7 @@ impl Game {
         for _ in self.nav.open(&self.c.w, c) {
             self.links.push(1);
         }
+        self.horde.new_paths();
         self.fx.push((Fx::Glass, mid(c)));
     }
 }

@@ -13,6 +13,7 @@ mod mode;
 mod needs;
 mod player;
 pub mod rules;
+mod shelter;
 
 pub use horde::{Body, Event, Group, Horde, Mode, Task};
 pub use arms::{Shaft, Zone};
@@ -96,6 +97,8 @@ pub struct Game {
     pub opened: Set<Cell>,
     /// Прочность заколоченных и запертых дверей.
     pub boards: Map<Cell, f32>,
+    /// Окна, которые били или заколачивали: нижняя клетка и цело ли стекло под досками.
+    pub windows: Map<Cell, bool>,
     pub bottles: Vec<Bottle>,
     /// Вещи на земле.
     pub drops: Vec<Drop>,
@@ -146,6 +149,7 @@ impl Game {
             loot: Map::default(),
             opened: Set::default(),
             boards: Map::default(),
+            windows: Map::default(),
             bottles: vec![],
             drops: vec![],
             shafts: vec![],
@@ -263,6 +267,12 @@ impl Game {
                 self.deeds(k, dt, &i);
             }
         }
+        // Дважды в секунду, чтобы не перебирать стены каждый кадр.
+        if (self.time * 2.0) as i32 != ((self.time - dt) * 2.0) as i32 {
+            for k in 0..self.players.len() {
+                self.windows_give_way(k);
+            }
+        }
         self.flying(dt);
         self.shafts_fly(dt);
         self.burn(dt);
@@ -355,6 +365,10 @@ impl Game {
                 d.f(t.muffler.unwrap_or(0.0));
             }
             d.put(p.asleep.is_some() as u64);
+        }
+        for (c, hp) in &self.boards {
+            d.put(idx(*c) as u64);
+            d.f(*hp);
         }
         for s in &self.shafts {
             d.v3(s.p);
