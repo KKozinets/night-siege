@@ -762,8 +762,12 @@ fn everything_on_screen_arrives() {
     });
     // Целится в открытое небо: рядом могут стоять дом или дерево.
     let yaw = inside.ask(move |g| {
-        let me = Player { pitch: 1.0, ..g.players[k].clone() };
-        (0..16).map(|n| n as f32 * 0.4).find(|&yaw| g.c.w.ray(me.eye(), Player { yaw, ..me.clone() }.dir(), 40.0, |b| b != B::Air).is_none()).expect("рядом есть открытое небо")
+        let mut me = g.players[k].clone();
+        me.pitch = 1.0;
+        (0..16).map(|n| n as f32 * 0.4).find(|&yaw| {
+            me.yaw = yaw;
+            g.c.w.ray(me.eye(), me.dir(), 40.0, |b| b != B::Air).is_none()
+        }).expect("рядом есть открытое небо")
     });
     let mut pulled = 0f32;
     spin(&mut cs, 1.0, |n| Input { attack: n == 0, pitch: 1.0, yaw, ..Default::default() }, |cs| {

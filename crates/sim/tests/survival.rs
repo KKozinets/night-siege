@@ -475,7 +475,7 @@ fn bed_offers_sleep_on_e() {
     let b = bed(&g, at).expect("рядом");
     g.players[0].p = mid(at);
     let look = [b[0] as f32 - at[0] as f32, b[2] as f32 - at[2] as f32];
-    let i = Input { yaw: (-look[0]).atan2(-look[1]), pitch: -0.9, ..Default::default() };
+    let i = Input { yaw: world::math::atan2(-look[0], -look[1]), pitch: -0.9, ..Default::default() };
     g.players[0].tired = 0.0;
     run(&mut g, 0.3, i);
     assert_eq!(g.hint(0).as_deref(), Some("Кровать. Спать не хочется"));
