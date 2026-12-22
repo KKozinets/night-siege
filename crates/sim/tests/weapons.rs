@@ -287,7 +287,8 @@ fn remote_charge_draws_bodies_to_the_blast_not_to_the_player() {
     assert!(ids.len() >= 5, "на взрыв пошли {}", ids.len());
     assert!(g.events.iter().any(|e| matches!(e, Event::Noise { what, .. } if what == "взрыв")));
     let far = mean(&g, &ids, spot);
-    for _ in 0..200 {
+    // Полминуты: сначала тела обходят дома, и по прямой взрыв не становится ближе.
+    for _ in 0..600 {
         g.step(DT, &[Input::default()]);
     }
     assert!(mean(&g, &ids, spot) < far - 5.0, "тела подошли к взрыву: было {far}, стало {}", mean(&g, &ids, spot));

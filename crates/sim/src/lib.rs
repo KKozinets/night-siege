@@ -373,7 +373,10 @@ impl Game {
             }
             d.put(p.asleep.is_some() as u64);
         }
-        for (c, hp) in &self.boards {
+        // По порядку клеток: порядок обхода таблицы зависит от того, как её заполняли, и после загрузки он другой.
+        let mut boards: Vec<_> = self.boards.iter().collect();
+        boards.sort_by_key(|b| *b.0);
+        for (c, hp) in boards {
             d.put(idx(*c) as u64);
             d.f(*hp);
         }
