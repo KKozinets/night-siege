@@ -49,7 +49,7 @@ Setup: seed u64, day f32, density f32, difficulty Difficulty, escape bool
 Shaft: p (f32, f32, f32), v (f32, f32, f32), item Item, damage f32, stealth f32, by u64
 Sighting: at (f32, f32, f32), t f32, dir (f32, f32)
 Sleep: t f32, faint bool, rest f32
-State: origin Origin, rules u64, players [Player], horde Horde, flows [?Flow], loot [((i32, i32, i32), [Item])], opened [(i32, i32, i32)], boards [((i32, i32, i32), f32)], windows [((i32, i32, i32), bool)], bottles [Bottle], drops [Drop], shafts [Shaft], fires [Fire], traps [Trap], events [Event], time f32, lived f64, clock f32, day u32, parts [u32], engine f32, end ?End, key_at (u64, i32), rng Rng, blocks [((i32, i32, i32), B)], nav NavPatch, links [u16], notes [(i32, i32, i32)]
+State: gen_version u32, origin Origin, rules u64, players [Player], horde Horde, flows [?Flow], loot [((i32, i32, i32), [Item])], opened [(i32, i32, i32)], boards [((i32, i32, i32), f32)], windows [((i32, i32, i32), bool)], bottles [Bottle], drops [Drop], shafts [Shaft], fires [Fire], traps [Trap], events [Event], time f32, lived f64, clock f32, day u32, parts [u32], engine f32, end ?End, key_at (u64, i32), rng Rng, blocks [((i32, i32, i32), B)], nav NavPatch, links [u16], notes [(i32, i32, i32)]
 Task = Rest | Go | Search | Guard | Ambush | Surround
 Task::Search: left [u32], total u64
 Thing: item Item, wear f32, until f32, load u32, round ?Item, jammed bool, muffler ?f32

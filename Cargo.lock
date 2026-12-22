@@ -5014,6 +5014,7 @@ dependencies = [
 name = "save"
 version = "0.1.0"
 dependencies = [
+ "citygen",
  "horde",
  "postcard",
  "ron",

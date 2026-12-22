@@ -3,6 +3,7 @@
 //! Пакет: «NS», версия протокола (2 байта), дальше `Packet` в записи postcard. Всё, что пришло
 //! из сети, недоверенное: длина пакета и сообщений ограничена, числа проверяются здесь, а углы и
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
+pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
 use sim::{Act, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, Summary, Thing, Trap};
 use std::collections::hash_map::RandomState;
@@ -13,9 +14,6 @@ use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
 pub const PROTO: u16 = 2;
-/// Версия генератора города. Поднимай, когда меняются эталоны в crates/citygen/tests/world.rs:
-/// тогда игрок со старой сборкой получит понятный отказ сразу, а не после постройки мира.
-pub const GEN: u32 = 1;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;

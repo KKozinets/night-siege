@@ -6,6 +6,7 @@ description = "Сохранение и загрузка партии, рекор
 
 [dependencies]
 world.workspace = true
+citygen.workspace = true
 horde.workspace = true
 sim.workspace = true
 serde.workspace = true

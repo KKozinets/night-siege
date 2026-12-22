@@ -54,7 +54,9 @@ impl City {
                 Kind::Factory | Kind::Garage => vec![S::Workshop],
                 _ => vec![S::Hatch],
             };
-            for s in list {
+            // Пожар первым: он уничтожает на этаже ящики, а с ними и чужие записки.
+            let (fire, rest): (Vec<S>, Vec<S>) = list.into_iter().partition(|s| *s == S::Fire);
+            for s in fire.into_iter().chain(rest) {
                 self.tell(i, s);
             }
             if k == Kind::Flat {
@@ -80,10 +82,16 @@ impl City {
     }
     /// Клетку можно занять, не перегородив проход.
     fn spare(&self, c: Cell) -> bool {
-        let open: Vec<bool> = RING.iter().map(|(x, z)| self.w.get([c[0] + x, c[1], c[2] + z]).pass()).collect();
+        // Ствол лифта и проём над ступенями не проход: пола там нет.
+        let open: Vec<bool> = RING.iter().map(|(x, z)| [c[0] + x, c[1], c[2] + z]).map(|n| self.w.stand(n) && self.w.get(n) != B::Ladder).collect();
         let doors = RING.iter().step_by(2).any(|(x, z)| matches!(self.w.get([c[0] + x, c[1], c[2] + z]), B::Door | B::Locked | B::Boards));
         let turns = (0..8).filter(|&k| open[k] != open[(k + 1) % 8]).count();
-        !doors && turns == 2 && (0..8).step_by(2).any(|k| !open[k])
+        // Соседний ящик не должен остаться без подхода.
+        let shut = RING.iter().step_by(2).any(|(x, z)| {
+            let n = [c[0] + x, c[1], c[2] + z];
+            self.w.get(n).loot() && !RING.iter().step_by(2).any(|(a, b)| (*a, *b) != (-x, -z) && self.w.stand([n[0] + a, n[1], n[2] + b]))
+        });
+        !doors && !shut && turns == 2 && (0..8).step_by(2).any(|k| !open[k]) && (0..8).step_by(2).any(|k| open[k])
     }
     fn put_box(&mut self, c: Cell, b: B, kind: Kind, theme: Theme) {
         self.w.put(c[0], c[1], c[2], b);
@@ -98,7 +106,7 @@ impl City {
                     break;
                 }
                 let c = self.r.pick(cells);
-                if self.w.get(c) == B::Air && self.spare(c) {
+                if self.w.get(c) == B::Air && self.spare(c) && !self.nests.contains(&c) {
                     if b.loot() {
                         self.put_box(c, b, kind, t);
                     } else {
@@ -239,7 +247,7 @@ impl City {
                     }
                 }
                 let c = self.scatter(&cells, &[stash, stash], kind);
-                let mid = cells[cells.len() / 2];
+                let mid = *cells[cells.len() / 2..].iter().chain(&cells).find(|c| self.w.stand(**c) && self.w.get(**c) == B::Air).unwrap_or(&cells[0]);
                 self.nests.push(mid);
                 self.note(i, c.first().copied(), format!("«Не ходите на {} этаж. Они там спят стоя, стены мокрые. У них остались все наши вещи».", f + 1), Some(mid));
             }
@@ -273,10 +281,10 @@ impl City {
                         return;
                     }
                     let c = self.r.pick(&cells);
-                    if !self.spare(c) || !matches!(self.w.get([c[0], G - 2, c[2]]), B::Dirt) {
+                    if !self.spare(c) {
                         continue;
                     }
-                    let at = self.pit(c, 2, kind);
+                    let Some(at) = self.pit(c, 2, kind) else { continue };
                     self.note(i, Some(at), format!("«Под полом погреб, {name}. Люк в комнате у стены. Дед рыл ещё в войну».",), Some(at));
                     return;
                 }
@@ -285,18 +293,17 @@ impl City {
                 for _ in 0..200 {
                     let c = [self.r.range(r.x0 - 4, r.x1 + 5), G + 1, self.r.range(r.z0 - 6, r.z1 + 9)];
                     let clear = (-1..=1).all(|x| (-1..=1).all(|z| self.w.get([c[0] + x, c[1], c[2] + z]) == B::Air && matches!(self.w.get([c[0] + x, G, c[2] + z]), B::Grass | B::Dirt)));
-                    if !clear || self.by_door(c[0], G + 1, c[2]) || self.by_door(c[0] - 1, G + 1, c[2]) || self.by_door(c[0] + 1, G + 1, c[2]) {
+                    // Над срубом нужен свободный верх: через него перелезают.
+                    let open = (-2..=2).all(|x| (-2..=2).all(|z| (2..6).all(|y| self.w.get([c[0] + x, G + y, c[2] + z]) == B::Air)));
+                    if !clear || !open || self.by_door(c[0], G + 1, c[2], 3) {
                         continue;
                     }
+                    let Some(at) = self.pit(c, 1, kind) else { continue };
                     for x in -1..=1 {
                         for z in -1..=1 {
-                            if (x, z) != (0, 0) {
-                                self.w.put(c[0] + x, G + 1, c[2] + z, B::Concrete);
-                            }
+                            self.w.put(c[0] + x, G + 1, c[2] + z, if (x, z) == (0, 0) { B::Ladder } else { B::Concrete });
                         }
                     }
-                    self.w.put(c[0], G + 1, c[2], B::Ladder);
-                    let at = self.pit(c, 1, kind);
                     self.note(i, Some(at), "«Колодец сухой с прошлого лета. Самое ценное спустили туда, внизу боковая камера».".into(), Some(at));
                     return;
                 }
@@ -330,28 +337,24 @@ impl City {
         }
     }
 
-    /// Лаз с лестницей и камера 3 на 3 с тайником.
-    fn pit(&mut self, c: Cell, gap: i32, kind: Kind) -> Cell {
-        for y in G - 4..=G {
-            self.w.put(c[0], y, c[2], B::Ladder);
-        }
+    /// Лаз с лестницей и камера с тайником. None, если под землёй уже что-то есть: подвал, труба, чужой погреб.
+    fn pit(&mut self, c: Cell, gap: i32, kind: Kind) -> Option<Cell> {
         let dir = if self.r.chance(0.5) { 1 } else { -1 };
+        let side = [dir, -dir].into_iter().find(|dir| (-1..=gap + 2).all(|x| (-2..=2).all(|z| (G - 5..=G - 1).all(|y| matches!(self.w.get([c[0] + x * dir, y, c[2] + z]), B::Dirt)))))?;
         for x in 0..=gap + 1 {
             for z in -1..=1 {
                 for y in G - 5..=G - 2 {
-                    let n = [c[0] + x * dir, y, c[2] + z];
-                    let b = if y == G - 5 { B::Concrete } else { B::Air };
-                    if (x, z) != (0, 0) && matches!(self.w.get(n), B::Dirt | B::Sand | B::Grass) {
-                        self.w.put(n[0], n[1], n[2], b);
-                    }
+                    self.w.put(c[0] + x * side, y, c[2] + z, if y == G - 5 { B::Concrete } else { B::Air });
                 }
             }
         }
-        self.w.put(c[0], G - 5, c[2], B::Concrete);
-        let at = [c[0] + (gap + 1) * dir, G - 4, c[2]];
+        for y in G - 4..=G {
+            self.w.put(c[0], y, c[2], B::Ladder);
+        }
+        let at = [c[0] + (gap + 1) * side, G - 4, c[2]];
         self.put_box(at, B::Crate, kind, Theme::Stash);
         self.w.put(at[0], at[1], at[2] + 1, B::Candle);
-        at
+        Some(at)
     }
 
     fn burn(&mut self, i: usize, f: i32) {
