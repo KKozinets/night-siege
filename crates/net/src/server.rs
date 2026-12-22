@@ -24,6 +24,10 @@ const QUEUE: usize = 4;
 const LOST: i8 = 8;
 /// Тело не изменилось и отправлено столько раз — дальше раз в секунду.
 const REPEATS: u8 = 3;
+/// Удары и выстрелы засчитываются по телам, какими их видел игрок. Задержка сети больше этой не прощается (M-05), тиков.
+const REWIND: f64 = 6.0;
+/// Сколько прошлых мест тел помнить, тиков: REWIND и самая долгая задержка показа.
+const PAST: usize = 20;
 /// Пакетов потока за тик сверх обычного.
 const EXTRA: usize = 8;
 /// Партию без единого игрока на связи сервер держит столько.
@@ -165,6 +169,8 @@ struct Conn {
     got: u32,
     queue: VecDeque<(u32, Move)>,
     done: u32,
+    /// Время сервера на экране игрока минус номер его тика ввода, в тиках.
+    behind: f64,
     last: Move,
     late: i8,
     /// Отправленное, чтобы не повторять.
@@ -199,6 +205,7 @@ impl Conn {
             got: 0,
             queue: VecDeque::new(),
             done: 0,
+            behind: 0.0,
             last: Move::default(),
             late: 0,
             hint: None,
@@ -213,7 +220,8 @@ impl Conn {
     }
 
     /// Новые тики ввода. Повторы отсеиваются по номеру.
-    fn moves(&mut self, first: u32, list: &[Move]) {
+    fn moves(&mut self, first: u32, seen: u32, list: &[Move]) {
+        self.behind = seen as f64 / SEEN - (first as f64 + list.len() as f64 - 1.0);
         for (i, m) in list.iter().take(MAX_PENDING).enumerate() {
             let n = first.saturating_add(i as u32);
             if n > self.got {
@@ -266,6 +274,8 @@ struct Party {
     mind: Option<Mind>,
     /// Фаза шага и место тел в прошлом тике: ноги идут, а тело стоит — ломает преграду.
     walk: Vec<(f32, V3)>,
+    /// Места тел в конце прошлых тиков, последние в конце.
+    past: VecDeque<Vec<V3>>,
     breaking: Vec<bool>,
     ended: bool,
 }
@@ -419,8 +429,8 @@ impl Host {
         // Адрес мог смениться (другая сетевая карта): важен ключ.
         c.from = from;
         c.link.take(now, &d)?;
-        if let Body::Moves { first, list } = &d.body {
-            c.moves(*first, list);
+        if let Body::Moves { first, seen, list } = &d.body {
+            c.moves(*first, *seen, list);
         }
         // Просьба может закрыть соединение, поэтому оно каждый раз берётся заново.
         while let Some(a) = self.slots[k].conn.as_mut().map_or(Ok(None), |c| c.link.read::<Ask>(MAX_ASK))? {
@@ -647,7 +657,7 @@ impl Host {
         // Первый игрок уже есть, остальные встают рядом с ним.
         while game.players.len() < self.slots.len() && game.join().is_some() {}
         let mind = self.hosting.mind.as_mut().map(|m| m(&game));
-        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), parts: game.parts.clone(), mind, walk: vec![], breaking: vec![], ended: false, game: Box::new(game) };
+        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, game: Box::new(game) };
         for k in 0..self.slots.len() {
             enter(&mut party, &mut self.slots, k);
         }
@@ -666,7 +676,18 @@ impl Host {
         let alone = self.slots.iter().all(|s| s.conn.as_ref().is_none_or(|c| !c.live));
         let t0 = Instant::now();
         if !alone && !(self.paused && self.slots.len() == 1) {
-            p.game.step(DT, &inputs);
+            // Время на экране каждого, сколько тиков назад: по нему бьют его руки.
+            let ago: Vec<f64> = self.slots.iter().map(|s| s.conn.as_ref().map_or(0.0, |c| (p.tick as f64 - 1.0 - c.done as f64 - c.behind).clamp(0.0, REWIND))).collect();
+            let (past, mut now) = (&p.past, Vec::<(usize, V3)>::new());
+            p.game.step_around(DT, &inputs, &mut |g, k, before| {
+                if !before {
+                    for (i, at) in now.drain(..) {
+                        g.horde.bodies[i].p = at;
+                    }
+                } else if inputs[k].attack && g.players[k].swing <= 0.0 {
+                    now = rewind(g, past, ago[k], g.players[k].p);
+                }
+            });
             match &mut p.mind {
                 Some(m) => m(&mut p.game),
                 None => p.game.events.clear(),
@@ -882,6 +903,10 @@ impl Party {
         let bodies = &g.horde.bodies;
         self.breaking = bodies.iter().enumerate().map(|(i, b)| self.walk.get(i).is_some_and(|w| w.0 != b.walk && w.1 == b.p)).collect();
         self.walk = bodies.iter().map(|b| (b.walk, b.p)).collect();
+        if self.past.len() > PAST {
+            self.past.pop_front();
+        }
+        self.past.push_back(bodies.iter().map(|b| b.p).collect());
     }
 
     fn snapshot(&self, c: &mut Conn, k: usize, here: &[bool], now: Instant) -> Vec<u8> {
@@ -945,6 +970,29 @@ impl Party {
         }
         out
     }
+}
+
+/// Ставит тела туда, где их видел игрок у места me, у которого экран отстаёт на ago тиков. Возвращает, кого вернуть и куда.
+fn rewind(g: &mut Game, past: &VecDeque<Vec<V3>>, ago: f64, me: V3) -> Vec<(usize, V3)> {
+    let mut now = vec![];
+    for (i, b) in g.horde.bodies.iter_mut().enumerate().filter(|b| b.1.alive()) {
+        let d = dist(b.p, me);
+        if d > SIGHT {
+            continue;
+        }
+        let back = ago as f32 + delay(d) / DT;
+        let at = |n: usize| past.iter().rev().nth(n).and_then(|p| p.get(i)).copied();
+        let n = back as usize;
+        let (Some(a), Some(c)) = (at(n), at(n + 1)) else { continue };
+        // Дальше восьми блоков тело не ходит, его переставили: на экране оно уже на новом месте.
+        if dist(a, b.p) > 8.0 || dist(a, c) > 8.0 {
+            continue;
+        }
+        now.push((i, b.p));
+        let part = back - n as f32;
+        b.p = std::array::from_fn(|x| a[x] + (c[x] - a[x]) * part);
+    }
+    now
 }
 
 /// Ближайшие летящие вещи.

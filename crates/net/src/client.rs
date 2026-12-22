@@ -19,8 +19,6 @@ use world::*;
 const KNOCK: Duration = Duration::from_secs(5);
 /// Столько клиент сам пытается вернуться в партию после обрыва.
 const RETURN: Duration = Duration::from_secs(120);
-/// Запас показа чужих движений сверх промежутка между снимками, секунды: прячет дрожание сети.
-const SLACK: f32 = 0.05;
 /// Расхождение предсказания больше этого не сглаживается: игрока переставили.
 const JUMP: f32 = 2.0;
 /// Сколько сообщений хранить в `view().me.log`.
@@ -623,7 +621,8 @@ impl Client {
         }
         self.sent = now;
         let list: Vec<Move> = self.moves.iter().map(|m| m.1).collect();
-        let body = self.moves.front().map_or(Body::None, |m| Body::Moves { first: m.0, list });
+        let seen = self.shift.map_or(0.0, |s| (now - self.epoch).as_secs_f64() + s) / DT as f64 * SEEN;
+        let body = self.moves.front().map_or(Body::None, |m| Body::Moves { first: m.0, seen: seen as u32, list });
         // Просьбы короткие, ввод за 64 тика тоже влезает рядом.
         let b = l.wrap(now, 200, |_| body);
         self.traffic.sent += b.len() as u64 + UDP;
@@ -861,7 +860,7 @@ impl Client {
         let Some(shift) = self.shift else { return };
         let t = (now - self.epoch).as_secs_f64() + shift;
         for (m, track) in v.others.iter_mut().zip(&mut self.mates) {
-            let Some((a, b, part)) = track.pick(t, DT + SLACK, dt) else { continue };
+            let Some((a, b, part)) = track.pick(t, delay(0.0), dt) else { continue };
             a.put(&mut m.player);
             let (from, yaw) = (m.player.p, m.player.yaw);
             m.here = b.put(&mut m.player);
@@ -873,7 +872,7 @@ impl Client {
         v.bodies.clear();
         for g in self.ghosts.values_mut() {
             let d = dist(g.view.p, v.me.p);
-            let lag = every(d) as f32 * DT + SLACK;
+            let lag = delay(d);
             let last = g.track.at.back().map(|b| b.1);
             let (Some((a, b, part)), Some(last)) = (g.track.pick(t, lag, dt), last) else { continue };
             let p = mix(a.p, b.p, part);

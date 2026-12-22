@@ -283,7 +283,7 @@ fn four_players_and_strangers() {
 
     // Пять секунд игры под потоком мусора: и случайные байты, и испорченные настоящие пакеты.
     let (mut junk, mut r) = (udp(), Rng::new(1));
-    let good = pack(&Packet::Data(Data { key: 1, stamp: 2, echo: 3, held: 4, at: 5, ack: 6, chunk: vec![7; 40], body: Body::Moves { first: 1, list: vec![Move::default(); 9] } }));
+    let good = pack(&Packet::Data(Data { key: 1, stamp: 2, echo: 3, held: 4, at: 5, ack: 6, chunk: vec![7; 40], body: Body::Moves { first: 1, seen: 0, list: vec![Move::default(); 9] } }));
     let mut seen: Map<u16, V3> = Map::default();
     let mut last = Instant::now();
     spin(&mut cs, 5.0, |k| Input { go: [0.3, 1.0], yaw: k as f32 * 1.5, run: true, ..Default::default() }, |cs| {
@@ -337,7 +337,7 @@ fn cheaters() {
             spin(cs, 0.03, still, |_| false);
             // Пять тиков ввода вместо одного, с невозможными числами в углах.
             let list = vec![Move::new(&Input { go: [0.0, 1.0], ..Default::default() }); 5];
-            let body = if f.last.is_some() { Body::Moves { first: n * 5 + 1, list } } else { Body::None };
+            let body = if f.last.is_some() { Body::Moves { first: n * 5 + 1, seen: u32::MAX, list } } else { Body::None };
             n += f.last.is_some() as u32;
             let welcome = f.link.is_some();
             for m in f.poll(body) {
@@ -781,4 +781,67 @@ fn sleep_runs_time_and_stays_in_step() {
     }
     let t = cs[1].traffic();
     assert!(far > 0.5 && (t.fixes - was.fixes) * 4 < t.checks - was.checks, "прошёл {far}, поправок {} из {}", t.fixes - was.fixes, t.checks - was.checks);
+}
+
+/// Игрок с задержкой 150 мс и потерями 2% бьёт туда, где видит идущее тело (M-05). Дальше 200 мс сети удар не отматывается.
+#[test]
+fn shots_land_where_the_player_sees() {
+    let inside = Inside::default();
+    let s = Server::start(inside.hosting("выстрел", 13)).unwrap();
+    let wire = Noisy::new(udp(), Faults { loss: 0.02, twice: 0.0, lag: Duration::from_millis(65), jitter: Duration::from_millis(15) }, 3);
+    let mut cs = vec![Client::over(Box::new(wire), local(&s), "Аня", Rules::standard(), None)];
+    begin(&mut cs);
+    // Одно тело ходит перед игроком поперёк взгляда со скоростью бега, туда и обратно, на ровном поле.
+    fn march(g: &mut Game, inside: Inside, n: u32) {
+        let me = g.players[0].p;
+        g.players[0].hp = 100.0;
+        let x = (n as f32 * DT * 4.0) % 24.0;
+        let b = &mut g.horde.bodies[0];
+        (b.hp, b.stun, b.hit, b.mode) = (b.hp.max(1.0), 0.0, 0.0, sim::Mode::Duty);
+        b.p = [me[0] + if x < 12.0 { x - 6.0 } else { 18.0 - x }, me[1], me[2] - 10.0];
+        let next = inside.clone();
+        inside.later(move |g| march(g, next, n + 1));
+    }
+    inside.ask(|g| {
+        let c = cell(g.players[0].p);
+        for (x, z) in (-9..=9).flat_map(|x| (-13..=3).map(move |z| (x, z))) {
+            (0..4).for_each(|y| g.c.w.set([c[0] + x, c[1] + y, c[2] + z], B::Air));
+            g.c.w.set([c[0] + x, c[1] - 1, c[2] + z], B::Brick);
+        }
+        g.horde.bodies.truncate(1);
+        g.horde.bodies[0].hp = 1e6;
+        g.rules.weapons[Item::Pistol as usize].as_mut().unwrap().spread = 0.0;
+        let me = &mut g.players[0];
+        me.p = mid(c);
+        me.bag = [0; sim::ITEMS];
+        me.put(Item::Pistol, 1, Some(sim::Thing { load: 1000, round: Some(Item::Ammo), ..sim::Thing::new(Item::Pistol) }));
+        me.weapon = Some(Item::Pistol);
+    });
+    let next = inside.clone();
+    inside.later(move |g| march(g, next, 0));
+    wait(&mut cs, "тело и пистолет видны", |cs| cs[0].view().me.weapon == Some(Item::Pistol) && cs[0].view().bodies.len() == 1);
+    spin(&mut cs, 1.0, still, |_| false);
+    let hp = || inside.ask(|g| g.horde.bodies[0].hp);
+    let (mut hits, mut gap) = (0, 0f32);
+    const SHOTS: usize = 12;
+    for _ in 0..SHOTS {
+        let before = hp();
+        // Прицел каждый кадр ведёт за телом на экране, спуск в одном кадре.
+        let (t0, mut shot) = (Instant::now(), false);
+        while t0.elapsed().as_secs_f32() < 0.6 {
+            let v = cs[0].view();
+            let (e, b) = (v.me.eye(), v.bodies[0].p);
+            let d = [b[0] - e[0], b[1] + 1.1 - e[1], b[2] - e[2]];
+            let i = Input { yaw: math::atan2(-d[0], -d[2]), pitch: math::atan2(d[1], math::hypot(d[0], d[2])), attack: !shot && t0.elapsed().as_secs_f32() > 0.1, ..Default::default() };
+            shot |= i.attack;
+            cs[0].poll(0.005, &i);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let real = inside.ask(|g| g.horde.bodies[0].p);
+        gap = gap.max(dist(real, cs[0].view().bodies[0].p));
+        hits += (hp() < before) as usize;
+    }
+    println!("попаданий {hits} из {SHOTS}, на экране тело отстаёт на {gap:.2} блока, задержка {:.0} мс", cs[0].traffic().rtt * 1e3);
+    assert!(gap > 0.45, "без отмотки выстрелы шли бы мимо: {gap}");
+    assert!(hits * 10 >= SHOTS * 8, "попаданий {hits} из {SHOTS}");
 }

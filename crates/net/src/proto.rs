@@ -24,6 +24,8 @@ pub const MAX_MSG: usize = 16 * 1024;
 pub const MAX_ASK: usize = 64;
 /// Сколько тиков ввода клиент держит без подтверждения.
 pub const MAX_PENDING: usize = 64;
+/// Долей тика в `Body::Moves::seen`.
+pub const SEEN: f64 = 8.0;
 /// Записей в одном сообщении об изменении мира.
 pub const MAX_BLOCKS: usize = 1000;
 /// Вещей в одном сообщении: каждая до 60 байт.
@@ -123,8 +125,9 @@ pub struct Data {
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Body {
     None,
-    /// Все неподтверждённые тики ввода подряд, первый с номером `first`.
-    Moves { first: u32, list: Vec<Move> },
+    /// Все неподтверждённые тики ввода подряд, первый с номером `first`. seen — какое время сервера было
+    /// на экране при последнем из них, в долях тика `SEEN`.
+    Moves { first: u32, seen: u32, list: Vec<Move> },
     State(Box<State>),
 }
 
@@ -600,6 +603,14 @@ pub fn every(d: f32) -> u32 {
     }
 }
 
+/// Запас показа чужих движений сверх промежутка между снимками, секунды: прячет дрожание сети.
+const SLACK: f32 = 0.05;
+/// Насколько тело на таком расстоянии показывают позже, чем оно было, секунды. По этому же числу сервер
+/// узнаёт, где тело было на экране, когда игрок ударил.
+pub fn delay(d: f32) -> f32 {
+    every(d) as f32 * crate::DT + SLACK
+}
+
 const _: () = assert!(MAX_PLAYERS <= u8::MAX as usize);
 
 #[cfg(test)]
@@ -707,7 +718,7 @@ mod tests {
     #[test]
     fn junk_does_not_panic() {
         let mut r = Rng::new(7);
-        let good = pack(&Packet::Data(Data { key: 1, stamp: 2, echo: 3, held: 4, at: 5, ack: 6, chunk: vec![7; 40], body: Body::Moves { first: 1, list: vec![Move::default(); 5] } }));
+        let good = pack(&Packet::Data(Data { key: 1, stamp: 2, echo: 3, held: 4, at: 5, ack: 6, chunk: vec![7; 40], body: Body::Moves { first: 1, seen: 0, list: vec![Move::default(); 5] } }));
         for n in 0..200_000 {
             let mut b: Vec<u8> = if n % 2 == 0 { good.clone() } else { (0..r.range(0, 60)).map(|_| r.next() as u8).collect() };
             for _ in 0..r.range(0, 4) {
