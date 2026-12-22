@@ -1,4 +1,4 @@
-//! Выживший-программа: ищет еду, воду, оружие и детали для машины, бежит от погони, отбивается.
+//! Выживший-программа: ищет еду, воду, оружие, детали для машины (в режиме «Побег») или обыскивает всё подряд, бежит от погони, отбивается.
 //! Нужен для прогонов без графики (`run`) и для тестов: партия с ботом на одном сиде всегда одинакова.
 use crate::*;
 
@@ -19,6 +19,9 @@ pub struct Bot {
     stuck: f32,
     last: V3,
     bad: Set<Cell>,
+    /// Ящик, к которому идёт, когда ничего срочного не нужно.
+    chest: Option<Cell>,
+    since: f32,
     press: f32,
     /// Сколько раз подряд застрял по дороге к одной цели: после пятого раза бот ищет другую.
     tries: u32,
@@ -32,7 +35,7 @@ impl Bot {
     }
 
     /// Ближайший ящик с нужной вещью и признак «это машина».
-    fn next_goal(&self, g: &Game, k: usize) -> Option<(Cell, bool)> {
+    fn next_goal(&mut self, g: &Game, k: usize) -> Option<(Cell, bool)> {
         let m = &g.players[k];
         // При равных расстояниях — меньшая клетка, чтобы выбор не зависел от порядка в таблице.
         let want = |i: Item| g.loot.iter().filter(|(c, v)| v.contains(&i) && !self.bad.contains(*c)).map(|x| *x.0).min_by_key(|c| ((dist(mid(*c), m.p) * 10.0) as i32 - if self.now == Some(*c) { 40 } else { 0 }, *c));
@@ -48,6 +51,18 @@ impl Bot {
             && let Some(c) = want(Item::Knife) {
                 return Some((c, false));
             }
+        if !g.setup.escape {
+            // Обыскивает ближайшее и не бросает начатое, если по дороге что-то оказалось ближе.
+            // Слишком долго идёт к одному ящику: значит, застрял.
+            if let Some(c) = self.chest.filter(|_| g.time - self.since > 120.0) {
+                self.bad.insert(c);
+            }
+            if self.chest.is_none_or(|c| g.opened.contains(&c) || self.bad.contains(&c)) {
+                self.since = g.time;
+                self.chest = g.loot.keys().filter(|c| !g.opened.contains(*c) && !self.bad.contains(*c)).min_by_key(|c| ((dist(mid(**c), m.p) * 10.0) as i32, **c)).copied();
+            }
+            return self.chest.map(|c| (c, false));
+        }
         for (n, (i, need)) in g.rules.car.iter().enumerate() {
             if g.parts[n] + m.has(*i) < *need {
                 return want(*i).map(|c| (c, false));
@@ -61,14 +76,18 @@ impl Bot {
         let me = &g.players[k];
         let mut i = Input { yaw: me.yaw, pitch: 0.0, ..Default::default() };
         let danger = g.horde.bodies.iter().filter(|b| b.mode == Mode::Chase && b.alive()).map(|b| dist(b.p, me.p)).fold(99.0, f32::min);
-        if me.food < 40.0 && me.has(Item::Can) > 0 {
+        // Перевязка: стоит на месте, пока рядом никого.
+        if me.act.is_some_and(|a| a.job.auto() && !a.job.mobile(&g.rules)) && danger > 6.0 {
+            return Drive::Step(i);
+        }
+        if danger > 10.0 && me.health.bleeding() && me.has(Item::Bandage) > 0 {
+            i.item = Some(Item::Bandage)
+        } else if me.food < 40.0 && me.has(Item::Can) > 0 {
             i.item = Some(Item::Can)
         } else if me.water < 50.0 && me.has(Item::Water) > 0 {
             i.item = Some(Item::Water)
-        } else if me.hp < 60.0 && me.has(Item::Medkit) > 0 {
+        } else if danger > 10.0 && me.hp < 60.0 && me.has(Item::Medkit) > 0 {
             i.item = Some(Item::Medkit)
-        } else if me.hp < 75.0 && me.has(Item::Bandage) > 0 {
-            i.item = Some(Item::Bandage)
         }
         self.press -= dt;
         let Some((c, car)) = self.next_goal(g, k) else { return Drive::Step(i) };
@@ -113,6 +132,11 @@ impl Bot {
                     p.push(n);
                 }
                 p.reverse();
+                // Дойти нельзя или уже на месте, а ящик не достать: другой цели, кроме машины, есть замена.
+                if p.is_empty() && !car {
+                    self.bad.insert(c);
+                    return Drive::Skip;
+                }
                 self.path = p;
                 if self.goal != goal {
                     self.goal = goal;

@@ -1,0 +1,28 @@
+// Метательное и ловушки. radius — в клетках, damage — в центре взрыва, к краю убывает.
+(
+    throw_speed: 15.0,
+    // Что происходит с брошенной вещью. Fuse — взрывается через секунды после броска, Pop — хлопает несколько раз.
+    throws: {
+        Bottle: Shatter,
+        Stone: Knock,
+        Firecracker: Pop(fuse: 3.0, times: 6),
+        Molotov: Burn,
+        Grenade: Fuse(secs: 3.5, blast: (radius: 6.5, damage: 160.0)),
+    },
+    // hit — урон телу от брошенной бутылки или камня.
+    hit: 6.0,
+    fire: (radius: 2.4, secs: 14.0, body: 26.0, player: 9.0),
+    // Ловушки: secs — сколько ставить.
+    // Jaws — держит тело; Mine — взрывается, когда тело рядом; Remote — по кнопке, не дальше range;
+    // Clock — через delay секунд звенит rings секунд; Tank — взрывается от пули, огня и взрыва рядом;
+    // Siren — воет, когда тело ближе reach, и снова готова через rest секунд.
+    traps: {
+        Snare: (secs: 4.0, kind: Jaws(damage: 25.0, hold: 12.0)),
+        Tripwire: (secs: 6.0, kind: Mine(reach: 1.1, blast: (radius: 6.0, damage: 150.0))),
+        Charge: (secs: 5.0, kind: Remote(range: 150.0, blast: (radius: 8.0, damage: 220.0))),
+        Alarm: (secs: 1.5, kind: Clock(delay: 30.0, rings: 25.0, sound: Alarm)),
+        Boombox: (secs: 1.5, kind: Clock(delay: 20.0, rings: 90.0, sound: Boombox)),
+        GasTank: (secs: 3.0, kind: Tank(blast: (radius: 7.5, damage: 200.0))),
+        Siren: (secs: 3.0, kind: Siren(reach: 3.0, rest: 20.0)),
+    },
+)

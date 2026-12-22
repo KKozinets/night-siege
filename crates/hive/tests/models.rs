@@ -288,7 +288,7 @@ fn spending_stops_at_the_limit() {
 #[test]
 fn brief_and_report_are_short() {
     let g = Game::new(4);
-    let brief = briefing(&g.c, 1);
+    let brief = briefing(&g.c, 1, false);
     let mut a = Match::new(|_| Ok(orders()));
     a.run(40.0, false);
     let report = a.seen.lock().expect("журнал").last().cloned().expect("донесение");

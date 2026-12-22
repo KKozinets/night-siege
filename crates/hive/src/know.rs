@@ -73,7 +73,7 @@ pub struct Field {
 pub struct Mark {
     pub t: f32,
     pub at: Cell,
-    pub what: &'static str,
+    pub what: String,
 }
 
 pub struct Knowledge {
@@ -217,8 +217,8 @@ impl Knowledge {
 
     fn learn(&mut self, v: &View, e: &Event, floors: &[Option<i64>]) {
         let t = v.time;
-        let mut mark = |at: Cell, what: &'static str| {
-            self.marks.push(Mark { t, at, what });
+        let mut mark = |at: Cell, what: &str| {
+            self.marks.push(Mark { t, at, what: what.into() });
             if self.marks.len() > 40 {
                 self.marks.remove(0);
             }

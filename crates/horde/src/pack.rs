@@ -2,7 +2,7 @@
 use crate::*;
 use std::collections::VecDeque;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Task {
     Rest,
     Go,
@@ -24,6 +24,7 @@ impl Task {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Group {
     pub task: Task,
     /// Куда послана, словами для разума: «здание 12, этаж 2».
@@ -33,7 +34,10 @@ pub struct Group {
     /// Приказ выполнен, разуму сообщено.
     pub arrived: bool,
     /// Шаги до цели приказа из любой точки города: по ним стая идёт издалека.
+    /// Город целиком в каждой стае, поэтому сохраняется отдельно и коротко: `Horde::flows`.
+    #[serde(skip)]
     pub(crate) flow: Vec<u16>,
+    #[serde(skip)]
     pub(crate) wave: VecDeque<u32>,
 }
 impl Group {
@@ -42,9 +46,42 @@ impl Group {
     }
 }
 
+/// Приказ разума, каким его получил улей. По этим записям партия повторяется без самого разума.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Order {
+    Task { g: usize, task: Task, what: String, spots: Vec<u32>, place: Option<usize> },
+    Split { k: usize },
+    Merge { k: usize, to: usize },
+}
+
 impl Horde {
+    /// Выполнить приказ из записи. Ошибка — такого приказа в этой партии быть не могло, запись испорчена.
+    pub fn obey(&mut self, nav: &Nav, city: &City, rng: &mut Rng, o: Order) -> Result<(), String> {
+        let (n, cells) = (self.groups.len(), nav.cells.len());
+        let fits = match &o {
+            Order::Task { g, task, spots, place, .. } => {
+                let left = if let Task::Search { left, .. } = task { &left[..] } else { &[] };
+                *g < n && spots.iter().chain(left).all(|&s| (s as usize) < cells) && place.is_none_or(|p| p < city.places.len())
+            }
+            Order::Split { k } => *k < n,
+            Order::Merge { k, to } => *k < n && *to < n,
+        };
+        if !fits {
+            return Err("приказ не подходит к этой партии".into());
+        }
+        match o {
+            Order::Task { g, task, what, spots, place } => self.order(rng, g, task, what, spots, place),
+            Order::Split { k } => {
+                self.split(k);
+            }
+            Order::Merge { k, to } => self.merge(k, to),
+        }
+        Ok(())
+    }
+
     /// Новый приказ стае. Тела без дела сразу берутся за него.
     pub fn order(&mut self, rng: &mut Rng, g: usize, task: Task, what: String, spots: Vec<u32>, place: Option<usize>) {
+        self.said.push(Order::Task { g, task: task.clone(), what: what.clone(), spots: spots.clone(), place });
         self.groups[g] = Group::new(task, what, spots, place, false);
         for b in self.bodies.iter_mut().filter(|b| b.group == g && b.mode == Mode::Duty) {
             b.path.clear();
@@ -55,6 +92,7 @@ impl Horde {
 
     /// Половина живых тел стаи k уходит в новую стаю. Возвращает её номер.
     pub fn split(&mut self, k: usize) -> usize {
+        self.said.push(Order::Split { k });
         let new = self.groups.len();
         let half: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].group == k && self.bodies[i].alive()).step_by(2).collect();
         for i in half {
@@ -68,6 +106,7 @@ impl Horde {
 
     /// Все тела стаи k переходят в стаю to.
     pub fn merge(&mut self, k: usize, to: usize) {
+        self.said.push(Order::Merge { k, to });
         self.bodies.iter_mut().filter(|b| b.group == k).for_each(|b| b.group = to);
     }
 

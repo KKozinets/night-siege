@@ -1,11 +1,17 @@
 //! Охота без графики: выживший-программа против улья.
-//! run <сид> <минут> <none|builtin|claude|local|files> <ускорение>
+//! run <сид> <минут> <none|builtin|claude|local|files> <ускорение> <hold|escape> <файл записи>
 //! none — улей без разума, только рефлексы; builtin — встроенный разум;
 //! claude — Claude Haiku через API, ключ в переменной ANTHROPIC_API_KEY;
 //! local — своя модель за адресом, совместимым с OpenAI (HIVE_MODEL_URL и HIVE_MODEL);
 //! files — ходы делает сессия Claude Code (бинарник hive).
+//! hold — продержаться как можно дольше (обычная партия), escape — режим «Побег».
+//! Запись повторяет `cargo run --release -p save --bin replay -- <файл>`.
 use hive::play::Play;
 use hive::*;
+use save::Recorder;
+use sim::span;
+use std::fs::File;
+use std::io::BufWriter;
 use std::time::*;
 use world::*;
 
@@ -15,7 +21,13 @@ fn main() {
     let num = |i: usize, d: &str| arg(i, d).parse::<f32>().unwrap_or_else(|_| panic!("аргумент {i} должен быть числом"));
     let seed = arg(1, "1").parse().expect("сид должен быть целым числом");
     let (mins, who, fast) = (num(2, "20"), arg(3, "none"), num(4, "1"));
-    let mut p = Play::new(seed);
+    let escape = match arg(5, "hold").as_str() {
+        "hold" => false,
+        "escape" => true,
+        m => panic!("режим {m} неизвестен: hold или escape"),
+    };
+    let mut p = Play::new(seed, escape);
+    p.rec = a.get(6).map(|f| Recorder::new(BufWriter::new(File::create(f).expect("файл записи создан")), &p.g).expect("запись началась"));
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hive");
     // С моделью игра идёт в темпе часов: ответ приходит через настоящие секунды.
     let live = matches!(who.as_str(), "claude" | "local" | "files");
@@ -32,7 +44,10 @@ fn main() {
     let mut hunted = false;
     let t0 = Instant::now();
     let mut shown = (0, 0);
-    println!("старт {}, машина {}, ключи в здании {} этаж {}", spot(&p.g.c, p.g.c.start), spot(&p.g.c, p.g.c.car), p.g.key_at.0 + 1, p.g.key_at.1);
+    println!("цель: {}\nстарт {}", p.g.goal(), spot(&p.g.c, p.g.c.start));
+    if escape {
+        println!("машина {}, ключи в здании {} этаж {}", spot(&p.g.c, p.g.c.car), p.g.key_at.0 + 1, p.g.key_at.1);
+    }
     while p.g.time < mins * 60.0 && p.g.end.is_none() {
         let t = Instant::now();
         p.step();
@@ -63,7 +78,8 @@ fn main() {
             println!("[{:4.0} с] {} {}  hp {:.0}", g.time, if hunted { "ПОГОНЯ" } else { "оторвался" }, spot(&g.c, cell(me.p)), me.hp);
         }
         g.fx.clear();
-        while let Some((t, s)) = g.players[0].log.pop_front() {
+        // Только сообщения этого шага. Сам журнал не трогаем: он часть состояния партии.
+        for (t, s) in g.players[0].log.iter().filter(|l| l.0 == g.time) {
             println!("[{t:4.0} с] · {s}");
         }
         if live {
@@ -74,10 +90,14 @@ fn main() {
             }
         }
     }
+    if let Some(r) = p.rec.take() {
+        r.finish(&mut p.g).expect("запись закончена");
+    }
     let (g, me) = (&p.g, &p.g.players[0]);
     if let Some(m) = &p.mind {
         println!("РАЗУМ ходов модели {}, встроенного {}; {}", m.turns.0, m.turns.1, m.spend().text());
     }
+    println!("ПРОДЕРЖАЛСЯ {}, день {}, обыскано ящиков {}", span(g.lived), g.day, g.opened.len());
     println!("СВЕРКА {:016x}", g.digest());
-    println!("ИТОГ {} за {:.0} с, hp {:.0}, еда {:.0}, вода {:.0}, детали {:?}, погонь {}, убито {}, кадр в среднем {:?}, худший {:?}", p.fate().name(), g.time, me.hp, me.food, me.water, g.parts, p.chases.len(), g.kills(), spent / p.steps.max(1), worst);
+    println!("ИТОГ {} за {:.0} с, hp {:.0}, еда {:.0}, вода {:.0}, детали {:?}, погонь {}, убито {}, кадр в среднем {:?}, худший {:?}", me.health.cause.filter(|_| g.end.is_some()).map_or(p.outcome().name().into(), |c| format!("{} (причина: {})", p.outcome().name(), c.name())), g.time, me.hp, me.food, me.water, g.parts, p.chases.len(), g.kills(), spent / p.steps.max(1), worst);
 }

@@ -10,10 +10,10 @@ impl Horde {
             self.chase[k].t -= dt;
             let chased = self.bodies.iter().any(|b| b.mode == Mode::Chase && b.target == Some(k));
             if self.bodies.iter().any(|b| b.mode == Mode::Chase && b.target == Some(k) && b.sees) {
-                self.chase[k].last = h.p;
+                self.chase[k].last = Some(h.p);
             }
             if chased && h.alive && self.chase[k].t <= 0.0
-                && let Some(n) = env.nav.snap(cell(self.chase[k].last)) {
+                && let Some(n) = env.nav.snap(cell(self.chase[k].last.unwrap_or(h.p))) {
                     let c = &mut self.chase[k];
                     c.t = 0.2;
                     if n != c.at || c.field.is_empty() {
@@ -32,7 +32,7 @@ impl Horde {
                 b.want = None;
             }
         }
-        let eyes = self.tuning.eyes.clone();
+        let eyes = env.tune.eyes.clone();
         let mut sees_any = vec![false; humans.len()];
         let mut lost = vec![false; humans.len()];
         for i in 0..self.bodies.len() {
@@ -62,9 +62,8 @@ impl Horde {
                         continue;
                     }
                     let side = turn_to(self.bodies[i].yaw, yaw_to(p, h.p), 9.0) - self.bodies[i].yaw;
-                    let chest = [h.p[0], h.p[1] + 0.7, h.p[2]];
                     let ahead = side.abs() < eyes.cone;
-                    let sees = d < reach(h) && (ahead || d < eyes.touch || (chase && side.abs() < eyes.cone_chase)) && ((!h.crouch && env.city.w.sees(from, h.eye)) || env.city.w.sees(from, chest));
+                    let sees = d < reach(h) && (ahead || d < eyes.touch || (chase && side.abs() < eyes.cone_chase)) && h.aim.iter().any(|&a| env.city.w.sees(from, a));
                     let mut rate = if sees { h.vis * (9.0 / d.max(2.0)).min(3.0) } else { -0.25 };
                     if sees && ahead && d < eyes.touch {
                         rate = rate.max(eyes.sure);
@@ -88,7 +87,7 @@ impl Horde {
                     let b = &mut self.bodies[i];
                     b.sees = sees;
                     if sees {
-                        b.saw = hp;
+                        b.saw = Some(hp);
                     }
                     b.aware = (b.aware + rate * k).clamp(0.0, 1.3);
                     if sees && b.aware > 0.35 && b.mode == Mode::Duty {
@@ -99,7 +98,7 @@ impl Horde {
                         b.mode = Mode::Chase;
                         b.target = Some(who);
                         b.path.clear();
-                        b.sending = self.tuning.send;
+                        b.sending = env.tune.send;
                         env.fx.push((Fx::Spotted, p));
                     }
                 }
@@ -176,13 +175,14 @@ impl Horde {
                     b.target = Some(k);
                     b.sending = 0.0;
                     b.aware = 1.0;
+                    b.saw = Some(me);
                     b.path.clear();
                 }
             }
         } else if lost && time - self.seen[k].t > 2.5 && self.bodies.iter().all(|b| !mine(b) || !b.sees) {
             let told = self.bodies.iter().any(|b| mine(b) && b.told);
             // Не успели передать — ищут там, где видели сами.
-            let at = if told { self.seen[k].at } else { self.bodies.iter().find(|b| mine(b)).map_or(self.chase[k].last, |b| b.saw) };
+            let at = if told { self.seen[k].at } else { self.bodies.iter().find(|b| mine(b)).and_then(|b| b.saw).or(self.chase[k].last).unwrap_or(h.p) };
             let n = env.nav.snap(cell(at)).unwrap_or(0);
             let spots = around(env.nav, n, 30, 4);
             let mut i = 0;
@@ -193,6 +193,7 @@ impl Horde {
                     b.check(goal, 9.0, true);
                     b.target = None;
                     b.told = false;
+                    b.saw = None;
                 }
             }
             if told {
@@ -243,7 +244,7 @@ impl Horde {
                 let err = d * 0.12;
                 let (k, c) = (err as i32, cell(at));
                 let at = [c[0] + env.rng.range(-k, k + 1), c[1], c[2] + env.rng.range(-k, k + 1)];
-                self.note(i, News::Noise { id: self.noises, what: what.to_string(), quiet, at, near: d < 8.0, err });
+                self.note(env, i, News::Noise { id: self.noises, what: what.to_string(), quiet, at, near: d < 8.0, err });
             }
         }
     }
@@ -267,7 +268,7 @@ impl Horde {
                     w.ray(from, d, l - 0.9, |b| !b.clear()).is_none()
                 }
             };
-            let far = self.tuning.trace;
+            let far = env.tune.trace;
             let mut found = vec![];
             if let Some(&c) = self.traces.doors.iter().find(|&&c| see(c, far) && !self.sent(|n| matches!(n, News::Door(d) if *d == c))) {
                 self.doors.push((c, 3.0));
@@ -276,7 +277,7 @@ impl Horde {
             if let Some(&c) = self.traces.boxes.iter().find(|&&c| see(c, far) && !self.sent(|n| matches!(n, News::Box(d) if *d == c))) {
                 found.push((News::Box(c), c));
             }
-            if let Some(&k) = missed.iter().find(|&&k| see(cell(self.bodies[k].p), self.tuning.corpse) && !self.sent(|n| matches!(n, News::Corpse(d) if *d == k))) {
+            if let Some(&k) = missed.iter().find(|&&k| see(cell(self.bodies[k].p), env.tune.corpse) && !self.sent(|n| matches!(n, News::Corpse(d) if *d == k))) {
                 found.push((News::Corpse(k), cell(self.bodies[k].p)));
             }
             let car = env.city.car;
@@ -284,7 +285,7 @@ impl Horde {
                 found.push((News::Car, car));
             }
             for (news, c) in found {
-                self.note(i, news);
+                self.note(env, i, news);
                 if self.bodies[i].mode == Mode::Duty
                     && let Some(n) = env.nav.snap(c) {
                         self.bodies[i].check(n, 6.0, false);

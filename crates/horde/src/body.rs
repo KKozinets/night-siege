@@ -2,7 +2,7 @@
 use crate::*;
 use std::collections::VecDeque;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Mode {
     Duty,
     /// Проверяет место, где что-то услышал или потерял человека.
@@ -11,6 +11,7 @@ pub enum Mode {
     Dead,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Body {
     pub p: V3,
     pub yaw: f32,
@@ -34,7 +35,7 @@ pub struct Body {
     pub since: f32,
     pub sees: bool,
     /// Где тело само в последний раз видело человека, за которым гонится.
-    pub(crate) saw: V3,
+    pub(crate) saw: Option<V3>,
     pub(crate) node: u32,
     pub(crate) path: Vec<u32>,
     pub(crate) want: Option<u32>,
@@ -64,7 +65,7 @@ impl Body {
             speed: 0.0,
             since: 0.0,
             sees: false,
-            saw: p,
+            saw: None,
             node,
             path: vec![],
             want: None,
@@ -107,7 +108,7 @@ impl Horde {
         let run = match b.mode {
             Mode::Chase => {
                 let Some(k) = b.target else { return };
-                let last = self.chase[k].last;
+                let last = self.chase[k].last.unwrap_or(humans[k].p);
                 b.yaw = turn_to(b.yaw, yaw_to(b.p, if b.sees { humans[k].p } else { last }), dt * 9.0);
                 if d < 1.45 && b.sees {
                     b.hit = 0.5;
@@ -205,15 +206,25 @@ impl Horde {
         let next = b.path[b.path.len() - 1];
         let c = env.nav.cells[next as usize];
         let block = env.city.w.get(c);
-        if matches!(block, B::Boards | B::Locked) {
+        if matches!(block, B::Boards | B::Locked | B::Planks | B::Glass) {
             b.walk += dt * 6.0;
-            let hp = env.boards.entry(c).or_insert(16.0);
+            let hp = env.boards.entry(c).or_insert(if block == B::Glass { 2.0 } else { 16.0 });
             let old = *hp;
             *hp -= dt * 2.2;
             if *hp <= 0.0 {
                 env.boards.remove(&c);
-                env.city.w.set_door(c, B::DoorOpen);
-                self.doors.push((c, 4.0));
+                if matches!(block, B::Planks | B::Glass) {
+                    // Окно выбито целиком: через него пролезут и остальные.
+                    for y in 0..3 {
+                        let k = [c[0], c[1] + y, c[2]];
+                        if env.city.w.get(k) == block {
+                            env.city.w.set(k, B::Air);
+                        }
+                    }
+                } else {
+                    env.city.w.set_door(c, B::DoorOpen);
+                    self.doors.push((c, 4.0));
+                }
                 env.fx.push((Fx::Glass, mid(c)));
             } else if (old / 2.0) as i32 != (*hp / 2.0) as i32 {
                 env.fx.push((Fx::Boards, mid(c)));

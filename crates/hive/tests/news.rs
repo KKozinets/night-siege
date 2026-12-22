@@ -12,8 +12,8 @@ fn scene(seed: u64) -> Game {
     g
 }
 fn env<R>(g: &mut Game, f: impl FnOnce(&mut Horde, &mut Env) -> R) -> R {
-    let Game { horde, c, nav, links, boards, rng, events, fx, time, .. } = g;
-    f(horde, &mut Env { city: c, nav, links, boards, rng, events, fx, time: *time })
+    let Game { horde, c, nav, links, boards, rng, events, fx, time, rules, .. } = g;
+    f(horde, &mut Env { city: c, nav, links, boards, rng, events, fx, time: *time, tune: &rules.horde })
 }
 /// Шаг мира без людей.
 fn step(g: &mut Game) {

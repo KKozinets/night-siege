@@ -11,6 +11,24 @@
     Bottle: (label: "звон стекла", radius: 26.0),
     Engine: (label: "рёв мотора", radius: 95.0),
     Shot: (label: "выстрел", radius: 90.0),
+    Rifle: (label: "выстрел", radius: 130.0),
+    Bow: (label: "щелчок тетивы", radius: 4.0, quiet: true),
+    // Радиус берётся у оружия (thud в weapons.ron).
+    Thud: (label: "глухой удар", radius: 6.0, quiet: true),
+    Reload: (label: "лязг затвора", radius: 5.0, quiet: true),
+    Stone: (label: "стук камня", radius: 15.0),
+    Firecracker: (label: "хлопки", radius: 60.0),
+    Fire: (label: "треск огня", radius: 14.0),
+    Blast: (label: "взрыв", radius: 170.0),
+    Snare: (label: "лязг железа", radius: 10.0),
+    Alarm: (label: "звон будильника", radius: 32.0),
+    Boombox: (label: "музыка", radius: 45.0),
+    Siren: (label: "вой сигнализации", radius: 35.0),
+    // Тело ломает доски или запертую дверь.
+    Pound: (label: "треск досок", radius: 18.0),
+    // Перевязка, еда, перекладывание вещей.
+    Rustle: (label: "возня", radius: 4.0, quiet: true),
+    Vault: (label: "шорох у забора", radius: 7.0, quiet: true),
     // Радиус берётся из способа взлома в weapons.ron.
     Knock: (label: "удары в дверь", radius: 0.0),
 }

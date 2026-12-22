@@ -7,19 +7,22 @@ mod body;
 mod news;
 mod pack;
 mod path;
+mod save;
 mod sense;
 mod tuning;
 
 pub use body::{Body, Mode};
-pub use pack::{Group, Task};
+pub use pack::{Group, Order, Task};
 pub use path::around;
-pub use tuning::{Reflex, Tuning};
+pub use save::Flow;
+pub use tuning::{Eyes, Reflex, Tuning};
 
 use citygen::{A, City, E};
 use news::{News, Note};
+use serde::{Deserialize, Serialize};
 use world::*;
 
-/// Стай в начале партии.
+/// Стай в начале партии при обычной плотности.
 pub const GROUPS: usize = 56;
 /// Тел в стае.
 pub const PER: usize = 8;
@@ -27,13 +30,13 @@ pub const PER: usize = 8;
 pub const BITE: f32 = 11.0;
 
 /// Что улей узнаёт и передаёт разуму. Всё это дошло от тел: чего тела не заметили, того здесь нет.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
     Sight { who: usize, g: usize, at: Cell, slime: bool, gun: bool },
     Lost { who: usize, at: Cell, dir: [f32; 2] },
     /// at — где, как показалось услышавшему: на расстоянии он ошибается, err — насколько клеток может быть мимо.
     Noise { what: String, quiet: bool, at: Cell, g: usize, near: bool, err: f32 },
-    Trace { g: usize, at: Cell, what: &'static str },
+    Trace { g: usize, at: Cell, what: String },
     /// Тело убили, пока оно передавало, что видит человека (told). Об остальных убитых улей узнаёт по трупам.
     Silent { g: usize, at: Cell, told: bool },
     /// Стая нашла убитое тело. age — сколько секунд назад его убили.
@@ -61,8 +64,9 @@ pub struct Human {
     pub vis: f32,
     /// С какого расстояния его можно разглядеть, в клетках (считает игра).
     pub far: f32,
-    /// Присел: голова не выше груди, укрытие высотой в клетку его прячет.
-    pub crouch: bool,
+    /// Куда смотрят тела: стоящего видно, если открыта голова или грудь; присевший и лежащий показывают только грудь,
+    /// поэтому укрытие высотой в клетку их прячет.
+    pub aim: [V3; 2],
     /// Измазан слизью: улей принимает за своего.
     pub slime: bool,
     /// Бежит или машет оружием: слизь уже не спасает.
@@ -72,7 +76,7 @@ pub struct Human {
 }
 
 /// Где улей последний раз видел человека.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Sighting {
     pub at: V3,
     pub t: f32,
@@ -85,7 +89,7 @@ impl Default for Sighting {
 }
 
 /// Следы людей, которые тела ещё не заметили.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Traces {
     /// Двери, которые открыл человек. Улей свои закрывает.
     pub doors: Vec<Cell>,
@@ -107,15 +111,19 @@ pub struct Env<'a> {
     pub events: &'a mut Vec<Event>,
     pub fx: &'a mut Vec<(Fx, V3)>,
     pub time: f32,
+    /// Числа поведения тел.
+    pub tune: &'a Tuning,
 }
 
 /// Поле шагов до человека, за которым гонятся.
+#[derive(Serialize, Deserialize)]
 struct Chase {
+    #[serde(with = "save::sparse")]
     field: Vec<u16>,
     at: u32,
     t: f32,
     /// Где его в последний раз видел кто-то из погони. Дальше этого места погоня не знает ничего.
-    last: V3,
+    last: Option<V3>,
 }
 
 /// Удар человека по телу.
@@ -123,8 +131,8 @@ pub struct Strike {
     pub dead: bool,
 }
 
+#[derive(Default, Serialize, Deserialize)]
 pub struct Horde {
-    pub tuning: Tuning,
     pub bodies: Vec<Body>,
     pub groups: Vec<Group>,
     /// По номеру игрока.
@@ -139,31 +147,19 @@ pub struct Horde {
     /// Сколько шумов уже передано: номер следующего.
     noises: u32,
     noise_t: f32,
+    /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
+    #[serde(skip)]
+    pub said: Vec<Order>,
     /// Узлы A* на этот шаг.
     budget: i32,
 }
 
 impl Horde {
-    pub fn new(tuning: Tuning) -> Self {
-        Horde {
-            tuning,
-            bodies: vec![],
-            groups: vec![],
-            seen: vec![],
-            traces: Traces::default(),
-            doors: vec![],
-            chase: vec![],
-            notes: vec![],
-            noises: 0,
-            noise_t: 0.0,
-            budget: 0,
-        }
-    }
-
     /// Расставляет стаи по городу: часть в гнёздах, остальные по улицам подальше от старта.
-    pub fn populate(&mut self, env: &mut Env, start: V3) {
+    /// groups — сколько стай, обычно `GROUPS`.
+    pub fn populate(&mut self, env: &mut Env, start: V3, groups: usize) {
         let r = &mut *env.rng;
-        for g in 0..GROUPS {
+        for g in 0..groups {
             let nest = env.city.nests.get(g * 3).filter(|n| g < 12 && dist(mid(**n), start) > 60.0).and_then(|n| env.nav.at(*n)).filter(|&n| env.links[n as usize] != FAR);
             let at = loop {
                 if let Some(n) = nest {
@@ -187,7 +183,7 @@ impl Horde {
     /// Новый человек в партии: место в списках «где видели» и «поле погони».
     pub fn join(&mut self) {
         self.seen.push(Sighting::default());
-        self.chase.push(Chase { field: vec![], at: NONE, t: 0.0, last: [0.0; 3] });
+        self.chase.push(Chase { field: vec![], at: NONE, t: 0.0, last: None });
     }
 
     pub fn count(&self, g: usize) -> usize {
@@ -216,11 +212,20 @@ impl Horde {
     /// Шаг улья после ходов людей: тела смотрят, гонятся, исполняют задания, закрывают двери.
     /// Возвращает удары по людям: (номер, урон) в порядке ударов.
     pub fn step(&mut self, env: &mut Env, humans: &[Human], dt: f32) -> Vec<(usize, f32)> {
+        self.said.clear();
         let mut hits = vec![];
         self.bodies_step(env, humans, dt, &mut hits);
         self.deliver(env, dt);
         self.close_doors(env, humans, dt);
         hits
+    }
+
+    /// В графе появились новые пути (окно): погоня пересчитает дорогу, даже если человек стоит на месте.
+    pub fn new_paths(&mut self) {
+        for c in &mut self.chase {
+            c.field.clear();
+            c.t = 0.0;
+        }
     }
 
     /// Человек закрыл дверь: следа больше нет, и тела её не закрывают.
