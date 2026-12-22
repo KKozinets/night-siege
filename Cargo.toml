@@ -1,14 +1,51 @@
+# Клиент игры (графика, звук, интерфейс) лежит в корне: так Bevy находит assets/.
+# Логика разделена на крейты в crates/, см. docs/crates.md.
 [package]
 name = "night-siege"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio", "wav"] }
-sim = { path = "sim" }
+sim.workspace = true
+
+[lints]
+workspace = true
 
 [workspace]
-members = ["sim"]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+world = { path = "crates/world" }
+citygen = { path = "crates/citygen" }
+horde = { path = "crates/horde" }
+sim = { path = "crates/sim" }
+hive = { path = "crates/hive" }
+net = { path = "crates/net" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ron = "0.12"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Короткие имена и длинные кортежи — принятый в проекте стиль.
+many_single_char_names = "allow"
+type_complexity = "allow"
+too_many_arguments = "allow"
 
 [profile.release]
+opt-level = 3
+
+# Город на 75 млн блоков в отладочной сборке строится минутами: свой код слегка оптимизируем, зависимости полностью.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
 opt-level = 3

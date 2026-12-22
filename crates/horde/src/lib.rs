@@ -1,0 +1,258 @@
+//! Тела улья: стаи, их задания, зрение, слух, погоня, следы и двери.
+//! Здесь только рефлексы и исполнение заданий. Стратегию (куда послать стаю) решает разум в крейте `hive`.
+//!
+//! С игрой крейт связан узко: игра каждый кадр даёт список людей (`Human`) и окружение (`Env`),
+//! улей отвечает событиями для разума, вспышками для графики и ударами по людям.
+mod body;
+mod pack;
+mod path;
+mod sense;
+
+pub use body::{Body, Mode};
+pub use pack::{Group, Task};
+pub use path::around;
+
+use citygen::{A, City, E};
+use world::*;
+
+/// Стай в начале партии.
+pub const GROUPS: usize = 56;
+/// Тел в стае.
+pub const PER: usize = 8;
+/// Урон от удара тела.
+pub const BITE: f32 = 11.0;
+
+/// Что улей узнаёт и передаёт разуму.
+#[derive(Clone, Debug)]
+pub enum Event {
+    Sight { who: usize, g: usize, at: Cell, slime: bool, gun: bool },
+    Lost { who: usize, at: Cell, dir: [f32; 2] },
+    Noise { what: String, quiet: bool, at: Cell, g: usize, near: bool },
+    Trace { g: usize, at: Cell, what: &'static str },
+    Silent { g: usize, at: Cell, told: bool },
+    Done { g: usize, what: String, search: bool },
+}
+impl Event {
+    /// Нужно сообщить разуму сразу, а не в плановом донесении.
+    pub fn urgent(&self) -> bool {
+        match self {
+            Event::Done { .. } => false,
+            Event::Noise { quiet, .. } => !quiet,
+            _ => true,
+        }
+    }
+}
+
+/// Человек глазами улья. Игра собирает это каждый кадр из своих игроков.
+#[derive(Clone, Copy, Debug)]
+pub struct Human {
+    pub p: V3,
+    pub eye: V3,
+    /// Насколько заметен: темнота, поза, вода (считает игра).
+    pub vis: f32,
+    /// Измазан слизью: улей принимает за своего.
+    pub slime: bool,
+    /// Бежит или машет оружием: слизь уже не спасает.
+    pub loud: bool,
+    pub gun: bool,
+    pub alive: bool,
+}
+
+/// Где улей последний раз видел человека.
+#[derive(Clone, Copy, Debug)]
+pub struct Sighting {
+    pub at: V3,
+    pub t: f32,
+    pub dir: [f32; 2],
+}
+impl Default for Sighting {
+    fn default() -> Self {
+        Sighting { at: [0.0; 3], t: -999.0, dir: [0.0; 2] }
+    }
+}
+
+/// Следы людей, которые тела ещё не заметили.
+#[derive(Default)]
+pub struct Traces {
+    /// Двери, которые открыл человек. Улей свои закрывает.
+    pub doors: Vec<Cell>,
+    /// Обысканные ящики.
+    pub boxes: Vec<Cell>,
+    /// Кто-то ставит детали в машину.
+    pub car_work: bool,
+}
+
+/// Всё, что улей читает и меняет в игре за один вызов.
+pub struct Env<'a> {
+    pub city: &'a mut City,
+    pub nav: &'a Nav,
+    /// Шаги от старта по графу: FAR — туда с улиц не дойти.
+    pub links: &'a [u16],
+    /// Прочность заколоченных и запертых дверей.
+    pub boards: &'a mut Map<Cell, f32>,
+    pub rng: &'a mut Rng,
+    pub events: &'a mut Vec<Event>,
+    pub fx: &'a mut Vec<(Fx, V3)>,
+    pub time: f32,
+}
+
+/// Поле шагов до человека, за которым гонятся.
+struct Chase {
+    field: Vec<u16>,
+    at: u32,
+    t: f32,
+}
+
+/// Удар человека по телу.
+pub struct Strike {
+    pub dead: bool,
+}
+
+#[derive(Default)]
+pub struct Horde {
+    pub bodies: Vec<Body>,
+    pub groups: Vec<Group>,
+    /// По номеру игрока.
+    pub seen: Vec<Sighting>,
+    pub traces: Traces,
+    /// Двери, которые тела открыли и скоро закроют за собой.
+    doors: Vec<(Cell, f32)>,
+    /// По номеру игрока.
+    chase: Vec<Chase>,
+    noise_t: f32,
+    /// Узлы A* на этот шаг.
+    budget: i32,
+}
+
+impl Horde {
+    /// Расставляет стаи по городу: часть в гнёздах, остальные по улицам подальше от старта.
+    pub fn populate(&mut self, env: &mut Env, start: V3) {
+        let r = &mut *env.rng;
+        for g in 0..GROUPS {
+            let nest = env.city.nests.get(g * 3).filter(|n| g < 12 && dist(mid(**n), start) > 60.0).and_then(|n| env.nav.at(*n)).filter(|&n| env.links[n as usize] != FAR);
+            let at = loop {
+                if let Some(n) = nest {
+                    break n;
+                }
+                let c = if g % 8 == 7 { [r.range(20, NX - 20), G + 1, r.range(20, NZ - 20)] } else { [r.range(A, E), G + 1, r.range(A, E)] };
+                if let Some(n) = env.nav.at(c).filter(|&n| env.links[n as usize] != FAR) {
+                    if dist(mid(c), start) > 45.0 && self.groups.iter().all(|o| o.spots.first().is_none_or(|&q| dist(mid(env.nav.cells[q as usize]), mid(c)) > 40.0)) {
+                        break n;
+                    }
+                }
+            };
+            let spots = around(env.nav, at, PER * 3, 1);
+            for k in 0..PER {
+                let n = spots[(k * 3) % spots.len()];
+                self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, r));
+            }
+            self.groups.push(Group::new(if nest.is_some() { Task::Ambush } else { Task::Rest }, String::new(), spots, None, true));
+        }
+    }
+
+    /// Новый человек в партии: место в списках «где видели» и «поле погони».
+    pub fn join(&mut self) {
+        self.seen.push(Sighting::default());
+        self.chase.push(Chase { field: vec![], at: NONE, t: 0.0 });
+    }
+
+    pub fn count(&self, g: usize) -> usize {
+        self.bodies.iter().filter(|b| b.group == g && b.alive()).count()
+    }
+    /// Сколько тел гонится за людьми.
+    pub fn hunted(&self) -> usize {
+        self.bodies.iter().filter(|b| b.mode == Mode::Chase).count()
+    }
+    /// Сколько тел гонится за этим человеком.
+    pub fn hunting(&self, who: usize) -> usize {
+        self.bodies.iter().filter(|b| b.mode == Mode::Chase && b.target == Some(who)).count()
+    }
+    pub fn node_of(&self, nav: &Nav, i: usize) -> Cell {
+        nav.cells[self.bodies[i].node as usize]
+    }
+    /// Мёртвое тело рядом с точкой.
+    pub fn corpse(&self, p: V3, r: f32) -> Option<usize> {
+        (0..self.bodies.len()).find(|&i| !self.bodies[i].alive() && dist(self.bodies[i].p, p) < r)
+    }
+
+    /// Шаг улья после ходов людей: тела смотрят, гонятся, исполняют задания, закрывают двери.
+    /// Возвращает удары по людям: (номер, урон) в порядке ударов.
+    pub fn step(&mut self, env: &mut Env, humans: &[Human], dt: f32) -> Vec<(usize, f32)> {
+        let mut hits = vec![];
+        self.bodies_step(env, humans, dt, &mut hits);
+        self.close_doors(env, humans, dt);
+        hits
+    }
+
+    /// Человек закрыл дверь: следа больше нет, и тела её не закрывают.
+    pub fn door_closed(&mut self, c: Cell) {
+        self.traces.doors.retain(|d| *d != c);
+        self.doors.retain(|d| d.0 != c);
+    }
+
+    /// Человек ударил тело. stealth — удар оружием без шума: со спины такой убивает сразу.
+    pub fn strike(&mut self, i: usize, dmg: f32, stealth: bool, env: &mut Env) -> Strike {
+        let b = &mut self.bodies[i];
+        // Со спины, пока тело ничего не заметило.
+        let quiet = stealth && b.aware < 0.5;
+        b.hp -= if quiet { 100.0 } else { dmg };
+        b.stun = 0.55;
+        b.aware = b.aware.max(if quiet { 0.0 } else { 0.8 });
+        let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);
+        env.fx.push((Fx::Hit, at));
+        if dead {
+            let told = self.bodies[i].told;
+            self.bodies[i].mode = Mode::Dead;
+            self.bodies[i].since = env.time;
+            // Улей чувствует потерю, но без точного места, если тело не успело передать.
+            env.events.push(Event::Silent { g, at: cell(at), told });
+        }
+        Strike { dead }
+    }
+
+    /// Сверка состояния тел.
+    pub fn digest(&self, d: &mut Digest) {
+        for b in &self.bodies {
+            d.v3(b.p);
+            for v in [b.yaw, b.hp, b.aware] {
+                d.f(v);
+            }
+            d.put(b.group as u64);
+            d.put(match b.mode {
+                Mode::Duty => 1,
+                Mode::Look { at, .. } => 2 + ((at as u64) << 8),
+                Mode::Chase => 3,
+                Mode::Dead => 4,
+            });
+        }
+        d.put(self.groups.len() as u64);
+    }
+
+    /// Тела закрывают за собой двери, которые открыли сами, если в проёме никого нет.
+    fn close_doors(&mut self, env: &mut Env, humans: &[Human], dt: f32) {
+        self.doors.iter_mut().for_each(|d| d.1 -= dt);
+        while let Some(k) = self.doors.iter().position(|d| d.1 <= 0.0) {
+            let (c, _) = self.doors.swap_remove(k);
+            let busy = humans.iter().any(|h| h.alive && dist(mid(c), h.p) < 1.3) || self.bodies.iter().any(|b| b.alive() && dist(b.p, mid(c)) < 1.1);
+            if busy {
+                self.doors.push((c, 0.5));
+            } else if env.city.w.get(c) == B::DoorOpen {
+                env.city.w.set_door(c, B::Door);
+            }
+        }
+    }
+}
+
+pub(crate) fn turn_to(a: f32, b: f32, max: f32) -> f32 {
+    let mut d = (b - a) % std::f32::consts::TAU;
+    if d > std::f32::consts::PI {
+        d -= std::f32::consts::TAU
+    }
+    if d < -std::f32::consts::PI {
+        d += std::f32::consts::TAU
+    }
+    a + d.clamp(-max, max)
+}
+pub(crate) fn yaw_to(a: V3, b: V3) -> f32 {
+    (-(b[0] - a[0])).atan2(-(b[2] - a[2]))
+}

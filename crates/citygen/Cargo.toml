@@ -1,0 +1,12 @@
+[package]
+name = "citygen"
+version.workspace = true
+edition.workspace = true
+description = "Генератор города: улицы, река, районы, дома, комнаты, мебель, истории жильцов."
+
+[dependencies]
+world.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true
