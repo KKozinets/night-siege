@@ -1,0 +1,14 @@
+[package]
+name = "hive"
+version.workspace = true
+edition.workspace = true
+description = "Разум улья: донесения ИИ-агенту (Qwen, Claude) и исполнение приказов. Бинарники run и hive."
+
+[dependencies]
+world.workspace = true
+horde.workspace = true
+sim.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

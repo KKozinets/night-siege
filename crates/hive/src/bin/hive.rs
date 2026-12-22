@@ -1,7 +1,7 @@
 //! Ход улья для Claude: отдать приказы (файл или stdin через «-») и дождаться следующего донесения.
 use std::{fs, io::Read, path::Path, time::*};
 fn main() {
-    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hive");
+    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hive");
     let a: Vec<String> = std::env::args().skip(1).collect();
     if let Some(f) = a.first() {
         let mut t = String::new();

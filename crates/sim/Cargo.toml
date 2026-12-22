@@ -1,0 +1,15 @@
+[package]
+name = "sim"
+version.workspace = true
+edition.workspace = true
+description = "Правила игры: выжившие, вещи, лут, оружие, потребности, шум. Данные в data/*.ron."
+
+[dependencies]
+world.workspace = true
+citygen.workspace = true
+horde.workspace = true
+serde.workspace = true
+ron.workspace = true
+
+[lints]
+workspace = true

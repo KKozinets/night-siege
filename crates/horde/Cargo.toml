@@ -1,0 +1,12 @@
+[package]
+name = "horde"
+version.workspace = true
+edition.workspace = true
+description = "Тела улья: стаи, задания, зрение, слух, погоня, следы. Без стратегии: её даёт hive."
+
+[dependencies]
+world.workspace = true
+citygen.workspace = true
+
+[lints]
+workspace = true

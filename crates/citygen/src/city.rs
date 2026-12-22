@@ -1,8 +1,8 @@
 //! Случайный город: сетка улиц, река с мостами, районы, дома с комнатами и мебелью.
-use crate::world::*;
-use std::collections::HashMap;
+use world::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Deserialize)]
 pub enum Kind {
     Flat,
     Shop,
@@ -19,7 +19,7 @@ pub enum Kind {
 }
 
 /// Кто жил в квартире: от этого зависит мебель и добыча.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Deserialize)]
 pub enum Theme {
     Plain,
     Doctor,
@@ -85,7 +85,7 @@ pub struct City {
     pub w: World,
     pub boxes: Vec<(Cell, Kind, Theme)>,
     /// Входные двери квартир: номер.
-    pub flats: HashMap<Cell, u32>,
+    pub flats: Map<Cell, u32>,
     pub places: Vec<Place>,
     pub blocks: Vec<(Rect, District)>,
     /// Середины мостов.
@@ -93,7 +93,7 @@ pub struct City {
     pub start: Cell,
     pub car: Cell,
     /// Записки в ящиках: текст и место, о котором речь.
-    pub notes: HashMap<Cell, (String, Option<Cell>)>,
+    pub notes: Map<Cell, (String, Option<Cell>)>,
     pub nests: Vec<Cell>,
     /// Ворота в карантинной стене на концах шоссе.
     pub gates: Vec<Cell>,
@@ -158,12 +158,13 @@ const STREETS: [&str; 32] = [
 impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
-        let w = World { b: vec![B::Air; (NX * NY * NZ) as usize], dirty: vec![] };
-        let mut c = City { w, boxes: vec![], flats: HashMap::new(), places: vec![], blocks: vec![], bridges: vec![], start: [0; 3], car: [0; 3], notes: HashMap::new(), nests: vec![], gates: vec![], river: vec![], shore: vec![], core: (0, 0), theme: Theme::Plain, r };
+        let w = World::empty();
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], core: (0, 0), theme: Theme::Plain, r };
         let (xs, zs) = (c.cuts(), c.cuts());
         let farms = c.ground(&xs, &zs);
         c.streets(xs, zs);
         c.country(&farms);
+        c.number_flats();
         c.stories();
         c.finish();
         c
@@ -551,7 +552,7 @@ impl City {
         let near = |a: &(Rect, District, &str, &str)| ((a.0.x0 + a.0.x1) / 2 - core.0).abs() + ((a.0.z0 + a.0.z1) / 2 - core.1).abs();
         let square = (0..all.len()).filter(|&i| all[i].1 == District::Center).min_by_key(|&i| near(&all[i]));
         // Каждому району свои важные здания, по одному на квартал.
-        let mut special: HashMap<usize, Vec<Kind>> = HashMap::new();
+        let mut special: Map<usize, Vec<Kind>> = Map::default();
         if let Some(q) = square {
             special.insert(q, vec![Kind::Yard]);
         }
@@ -1180,8 +1181,24 @@ impl City {
         };
         self.entry(p, u, y, v, lock);
         let (x, z) = p.at(u, v);
-        let n = self.flats.len() as u32 % 180 + 1;
-        self.flats.insert([x, y, z], n);
+        // Номер ставит number_flats, когда дом готов целиком.
+        self.flats.insert([x, y, z], 0);
+    }
+
+    /// Номера квартир: в каждом доме свои, с 1, без повторов, снизу вверх по этажам.
+    fn number_flats(&mut self) {
+        let mut doors: Vec<(Option<usize>, i32, i32, i32)> = self.flats.keys().map(|c| (self.place_at(*c), c[1], c[2], c[0])).collect();
+        doors.sort();
+        let mut last = None;
+        let mut n = 0;
+        for (place, y, z, x) in doors {
+            if place != last || place.is_none() {
+                last = place;
+                n = 0;
+            }
+            n += 1;
+            self.flats.insert([x, y, z], n);
+        }
     }
 
     fn entry(&mut self, p: Pen, u: i32, y: i32, v: i32, lock: f32) {

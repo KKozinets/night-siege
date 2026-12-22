@@ -1,0 +1,11 @@
+[package]
+name = "world"
+version.workspace = true
+edition.workspace = true
+description = "Общий мир: блоки, лучи, граф путей, генератор случайных чисел, события для графики."
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

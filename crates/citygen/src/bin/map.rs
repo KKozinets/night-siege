@@ -1,5 +1,6 @@
 //! Проверка города: время, проходимость, снимок сверху и разрез этажа.
-use sim::{city::*, world::*};
+use citygen::*;
+use world::*;
 use std::io::Write;
 fn col(b: B) -> [u8; 3] {
     let h = (b as u32).wrapping_mul(2654435761);

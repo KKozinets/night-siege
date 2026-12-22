@@ -1,0 +1,11 @@
+[package]
+name = "net"
+version.workspace = true
+edition.workspace = true
+description = "Сеть: протокол, сервер партии, лобби по локальной сети (кооператив до 4 игроков)."
+
+[dependencies]
+sim.workspace = true
+
+[lints]
+workspace = true

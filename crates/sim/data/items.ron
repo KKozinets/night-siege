@@ -1,0 +1,23 @@
+// Предметы. Имя — как его видит игрок. pack — сколько штук в одной находке.
+// food, water, hp — что даёт использование; empty — что остаётся после (пустая бутылка).
+// slow — во сколько замедляет каждая штука в сумке, slow_max — сколько штук считать.
+(
+    items: {
+        Can: (name: "Консервы", food: 40.0),
+        Water: (name: "Вода", water: 45.0, empty: Some(Bottle)),
+        Bandage: (name: "Бинт", hp: 25.0),
+        Medkit: (name: "Аптечка", hp: 70.0),
+        Bottle: (name: "Пустая бутылка"),
+        Boards: (name: "Доски"),
+        Knife: (name: "Нож"),
+        Axe: (name: "Топор"),
+        Pistol: (name: "Пистолет"),
+        Ammo: (name: "Патроны", pack: 6),
+        Key: (name: "Ключи от машины"),
+        Battery: (name: "Аккумулятор", slow: 0.14, slow_max: 1),
+        Fuel: (name: "Канистра бензина", slow: 0.07, slow_max: 3),
+        Pick: (name: "Отмычка"),
+    },
+    // Что нужно поставить в машину, чтобы уехать.
+    car: [(Key, 1), (Battery, 1), (Fuel, 2)],
+)

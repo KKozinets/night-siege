@@ -1,5 +1,9 @@
-//! Блоки, лучи и граф путей. Ничего не знает о графике.
-use std::collections::VecDeque;
+//! Общий мир: блоки, лучи, граф путей, случайные числа и события для графики и звука.
+//! Ничего не знает о графике. Этим крейтом пользуются все остальные, поэтому правки сюда
+//! вносятся отдельными небольшими PR; список блоков `B` только дополняется в конце.
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::BuildHasherDefault;
 
 pub const NX: i32 = 1024;
 pub const NZ: i32 = 1024;
@@ -14,7 +18,8 @@ pub const NONE: u32 = u32::MAX;
 pub type Cell = [i32; 3];
 pub type V3 = [f32; 3];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+/// Тип блока. Номера идут в сохранения и в сверку состояния, поэтому новые блоки добавляются только в конец.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord, Deserialize)]
 #[repr(u8)]
 pub enum B {
     Air,
@@ -173,6 +178,11 @@ impl World {
             self.b[idx([x, y, z])] = b;
         }
     }
+    /// Дверь в два блока высотой: c — нижний.
+    pub fn set_door(&mut self, c: Cell, b: B) {
+        self.set(c, b);
+        self.set([c[0], c[1] + 1, c[2]], b);
+    }
     pub fn set(&mut self, c: Cell, b: B) {
         if inside(c) && self.b[idx(c)] != b {
             self.b[idx(c)] = b;
@@ -216,7 +226,7 @@ pub struct Nav {
     /// Начало столбца в cells: клетки идут столбцами снизу вверх.
     col: Vec<u32>,
     /// Клетки, появившиеся в разбитых окнах.
-    extra: std::collections::HashMap<Cell, u32>,
+    extra: HashMap<Cell, u32>,
     pub cells: Vec<Cell>,
     pub near: Vec<[u32; 4]>,
 }
@@ -348,5 +358,87 @@ impl Nav {
             }
         }
         d
+    }
+}
+
+/// Для звука и вспышек в графике.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fx {
+    Step,
+    Door,
+    Glass,
+    Shot,
+    Swing,
+    Hit,
+    Hurt,
+    Loot,
+    Boards,
+    Spotted,
+    Engine,
+    Drink,
+}
+
+/// Хеш-таблица с одинаковым порядком обхода в любом процессе и на любой машине.
+/// Всё состояние игры держим в таких таблицах: иначе повтор партии и сверка по сети расходятся.
+pub type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fast>>;
+pub type Set<K> = HashSet<K, BuildHasherDefault<Fast>>;
+
+/// Быстрый хеш без случайной соли.
+#[derive(Default, Clone, Copy)]
+pub struct Fast(u64);
+impl std::hash::Hasher for Fast {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, b: &[u8]) {
+        for &x in b {
+            self.0 = (self.0 ^ x as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    fn write_u32(&mut self, x: u32) {
+        self.0 = (self.0.rotate_left(26) ^ x as u64).wrapping_mul(0x9E3779B97F4A7C15);
+    }
+    fn write_u64(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(26) ^ x).wrapping_mul(0x9E3779B97F4A7C15);
+    }
+    fn write_usize(&mut self, x: usize) {
+        self.write_u64(x as u64);
+    }
+}
+
+/// Сверка состояния: FNV-1a по 64-битным словам.
+pub struct Digest(u64);
+impl Default for Digest {
+    fn default() -> Self {
+        Digest(0xcbf29ce484222325)
+    }
+}
+impl Digest {
+    pub fn put(&mut self, v: u64) {
+        self.0 = (self.0 ^ v).wrapping_mul(0x100000001b3);
+    }
+    pub fn f(&mut self, v: f32) {
+        self.put(v.to_bits() as u64);
+    }
+    pub fn v3(&mut self, v: V3) {
+        v.into_iter().for_each(|x| self.f(x));
+    }
+    pub fn value(&self) -> u64 {
+        self.0
+    }
+}
+
+impl World {
+    /// Пустой мир, только воздух.
+    pub fn empty() -> Self {
+        World { b: vec![B::Air; (NX * NY * NZ) as usize], dirty: vec![] }
+    }
+    /// Все непустые блоки с их местом.
+    pub fn digest(&self, d: &mut Digest) {
+        for (i, b) in self.b.iter().enumerate() {
+            if *b != B::Air {
+                d.put((i as u64) << 8 | *b as u64);
+            }
+        }
     }
 }
