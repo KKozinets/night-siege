@@ -1,0 +1,845 @@
+//! Застройка: улицы ложатся на землю, кварталы получают район и заполняются домами.
+//!
+//! Дома стоят по осям мира, а улицы идут как угодно, поэтому дома вдоль косой улицы встают уступами: каждый следующий
+//! подвинут к красной линии (`Front`), соседние смыкаются боками, а в уступах перед фасадами остаются палисадники.
+//! Дом ставится только целиком внутри квартала, и подход от двери до улицы больше никто не займёт.
+use crate::city::*;
+use crate::roads::*;
+use world::*;
+
+/// Красная линия квартала с одной стороны света: face — куда смотрят фасады,
+/// run — подряд по u клетки (u вдоль фасада, v первая свободная от улицы).
+struct Front {
+    face: u8,
+    run: Vec<(i32, i32)>,
+}
+impl Front {
+    /// Вглубь квартала v растёт или убывает.
+    fn inward(&self) -> i32 {
+        if self.face.is_multiple_of(2) { 1 } else { -1 }
+    }
+    /// Участок шириной w и глубиной d с места i, на back клеток дальше от улицы. None, если линия здесь слишком косая.
+    fn lot(&self, i: usize, w: i32, d: i32, back: i32, slack: i32) -> Option<Rect> {
+        let span = self.run.get(i..i + w as usize)?;
+        let k = self.inward();
+        let (lo, hi) = span.iter().fold((i32::MAX, i32::MIN), |m, p| (m.0.min(p.1), m.1.max(p.1)));
+        if hi - lo > slack {
+            return None;
+        }
+        let (u, v) = (span[0].0, if k > 0 { hi } else { lo } + back * k);
+        Some(match self.face {
+            0 => Rect::new(u, v, u + w - 1, v + d - 1),
+            1 => Rect::new(u, v - d + 1, u + w - 1, v),
+            2 => Rect::new(v, u, v + d - 1, u + w - 1),
+            _ => Rect::new(v - d + 1, u, v, u + w - 1),
+        })
+    }
+    /// Клетки между улицей и участком: подход к дверям.
+    fn yard(&self, i: usize, w: i32, lot: Rect) -> Vec<(i32, i32)> {
+        let k = self.inward();
+        let end = [lot.z0, lot.z1, lot.x0, lot.x1][self.face as usize];
+        let run = &self.run[i..i + w as usize];
+        run.iter().flat_map(|&(u, v)| (0..(end - v) * k).map(move |n| (u, v + n * k))).map(|(u, v)| if self.face < 2 { (u, v) } else { (v, u) }).collect()
+    }
+}
+
+/// Размер следующего дома: ширина, глубины по убыванию желания, отступ от улицы.
+struct Size {
+    w: i32,
+    deep: Vec<i32>,
+    back: i32,
+}
+
+/// Панельный дом, который сейчас строится: сколько подъездов осталось и где прошлый.
+struct Slab {
+    floors: i32,
+    wall: B,
+    left: i32,
+    last: Option<Rect>,
+}
+impl Slab {
+    fn new(r: &mut Rng) -> Self {
+        Slab { floors: r.pick(&[5, 5, 9, 9, 9]), wall: r.pick(&[B::Panel, B::PanelB, B::Brick]), left: r.range(2, 6), last: None }
+    }
+}
+
+fn at(x: i32, z: i32) -> usize {
+    (z * NX + x) as usize
+}
+
+impl City {
+    // ---------- Улицы ----------
+
+    /// Кладёт магистрали, площадь и улицы кварталов на план, потом на землю.
+    pub(crate) fn network(&mut self, bones: Bones) {
+        let mut plan = std::mem::take(&mut self.plan);
+        let mut names = Names::new(&mut self.r);
+        let core = bones.core;
+        self.core = (core[0] as i32, core[1] as i32);
+        let far = |x: f32, z: f32| ((x - core[0]).powi(2) + (z - core[1]).powi(2)).sqrt();
+        // У воды улица кончается набережной, если это не мост.
+        let dry = |c: &City, x: f32, z: f32| !c.wet(x as i32, z as i32, 7);
+        // Линия объездной начинается у реки, чтобы не рвать её посреди берега.
+        let mut ring = bones.ring;
+        let cut = ring.iter().position(|p| !dry(self, p[0], p[1])).unwrap_or(0);
+        ring.rotate_left(cut);
+        ring.push(ring[0]);
+        plan.lay(&Road { way: Way::Street, name: "Объездная".into(), line: ring, main: true, bridge: false }, |x, z| dry(self, x, z));
+        // Въезды: шоссе вливается в объездную.
+        for (k, g) in bones.gates.into_iter().enumerate() {
+            let step = |s: i32| [(g, s), (g, NZ - 1 - s), (s, g), (NX - 1 - s, g)][k];
+            let Some(s) = (0..C).find(|&s| plan.inner(step(s).0, step(s).1)) else { continue };
+            let line = [step(s - 9), step(s + 3)].map(|p| [p.0 as f32 + 0.5, p.1 as f32 + 0.5]).to_vec();
+            let name = ["Северное шоссе", "Южное шоссе", "Западное шоссе", "Восточное шоссе"][k];
+            plan.lay(&Road { way: Way::Street, name: name.into(), line, main: false, bridge: false }, |_, _| true);
+        }
+        let inner = plan.inner.clone();
+        let mut quays = ["Набережная", "Заречная набережная"].into_iter();
+        for d in bones.drafts {
+            let name = if d.way == Way::Bank { quays.next().unwrap_or("Набережная").into() } else { names.next(d.way) };
+            let road = Road { way: d.way, name, line: d.line, main: !d.core, bridge: d.bridge };
+            plan.lay(&road, |x, z| {
+                let r = far(x, z);
+                inside([x as i32, 0, z as i32]) && inner[at(x as i32, z as i32)] && (d.bridge || d.way == Way::Bank || dry(self, x, z)) && !(d.outer && r < RING - 1.0) && !(d.core && r > RING + 1.0) && (x - self.river[z as usize] as f32) * d.side >= 0.0
+            });
+        }
+        plan.square = (core, 29.0);
+        plan.round(core, 29.0, Part::Square, 0);
+        // Районы решают, как мельчить кварталы.
+        let mood = Mood::new(self);
+        let cut = |x: i32, z: i32| match mood.district(self, x, z) {
+            // В центре часть проходов пешеходные.
+            District::Center => Cut { area: 2400, long: 90.0, wide: Way::Street, small: if (x + z) % 3 == 0 { Way::Foot } else { Way::Lane }, blind: false },
+            District::Old => Cut { area: 2500, long: 90.0, wide: Way::Street, small: if (x + z) % 5 == 0 { Way::Foot } else { Way::Lane }, blind: false },
+            District::Industry => Cut { area: 5200, long: 120.0, wide: Way::Street, small: Way::Lane, blind: false },
+            District::Village => Cut { area: 7600, long: 140.0, wide: Way::Street, small: Way::Dirt, blind: true },
+            _ => Cut { area: 4300, long: 110.0, wide: Way::Street, small: Way::Lane, blind: false },
+        };
+        let mut r = self.r.clone();
+        plan.split(&mut r, |x, z| !self.wet(x, z, 4), cut, &mut names);
+        self.r = r;
+        for b in &plan.blocks {
+            self.blocks.push((b.r, mood.district(self, b.mid.0, b.mid.1)));
+        }
+        self.plan = plan;
+        self.rails(bones.rail);
+        self.pave();
+        for road in self.plan.roads.iter().filter(|r| r.bridge) {
+            let mid = road.line.iter().map(|p| (p[0] as i32, p[1] as i32)).min_by_key(|p| (p.0 - self.river[p.1 as usize]).abs());
+            if let Some((x, z)) = mid.filter(|p| self.wet(p.0, p.1, 0)) {
+                self.bridges.push([x, G + 1, z]);
+            }
+        }
+    }
+
+    /// Покрытие улиц, мосты, парапеты.
+    fn pave(&mut self) {
+        for z in A - 12..E + 12 {
+            for x in A - 12..E + 12 {
+                let i = at(x, z);
+                let part = self.plan.part[i];
+                if part == Part::None {
+                    continue;
+                }
+                let deck = self.wet(x, z, 2);
+                let b = if part == Part::Square {
+                    if (x + z) % 5 == 0 || (x - z) % 5 == 0 { B::Walk } else { B::Stucco }
+                } else {
+                    let road = &self.plan.roads[self.plan.owner[i] as usize];
+                    if deck && !road.bridge {
+                        continue;
+                    }
+                    let (d, s) = self.plan.side[i];
+                    match (road.way, part) {
+                        (Way::Foot, _) => if (x + 2 * z) % 6 == 0 || (2 * x - z) % 6 == 0 { B::StuccoG } else { B::Walk },
+                        (_, Part::Walk) => B::Walk,
+                        (Way::Dirt, _) => if (0.8..1.7).contains(&d) { B::Dirt } else { B::Gravel },
+                        // Разделительная полоса зелёная, на мосту бетонная.
+                        (Way::Avenue, Part::Axis) => if deck { B::Concrete } else { B::Grass },
+                        (Way::Avenue, _) => if (3.3..4.3).contains(&d) && s as i32 % 6 < 3 && s > 1.0 && s < road.len() - 1.0 { B::Mark } else { B::Asphalt },
+                        (_, Part::Axis) => if s as i32 % 6 < 3 { B::Mark } else { B::Asphalt },
+                        _ => B::Asphalt,
+                    }
+                };
+                self.w.put(x, G, z, b);
+                // Перила моста: крайние клетки настила.
+                let edge = |p: &Plan| [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(a, c)| p.part(x + a, z + c) == Part::None);
+                if deck && part == Part::Walk && edge(&self.plan) {
+                    self.w.put(x, G + 1, z, B::Fence);
+                }
+            }
+        }
+        // Щели между настилом и берегом: из колодца в одну клетку не выбраться.
+        for _ in 0..3 {
+            for z in A - 12..E + 12 {
+                for x in A - 12..E + 12 {
+                    if self.w.get([x, G, z]).pass() && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|(a, c)| !self.w.get([x + a, G, z + c]).pass()).count() > 2 {
+                        self.w.put(x, G, z, B::Concrete);
+                    }
+                }
+            }
+        }
+        // Парапет набережной вдоль воды; каждые 26 блоков спуск, иначе из реки не выбраться.
+        for z in A - 12..E + 12 {
+            for x in A - 12..E + 12 {
+                let i = at(x, z);
+                if self.plan.part[i] == Part::Walk && self.plan.roads[self.plan.owner[i] as usize].way == Way::Bank && !self.wet(x, z, 2) {
+                    let water = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(a, c)| self.plan.part(x + a, z + c) == Part::None && self.wet(x + a, z + c, 5));
+                    if water && z % 26 > 2 && self.w.get([x, G + 1, z]) == B::Air {
+                        self.w.put(x, G + 1, z, B::Fence);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Железная дорога по краю города, у реки прерывается.
+    fn rails(&mut self, z0: i32) {
+        for x in A..E {
+            for k in -2..9 {
+                let z = z0 + k;
+                if !self.wet(x, z, 2) && matches!(self.w.get([x, G, z]), B::Grass | B::Dirt | B::Sand) {
+                    let b = if matches!(k, 1 | 3 | 5 | 7) { B::Rail } else if (0..=8).contains(&k) && x % 2 == 0 { B::WoodD } else { B::Gravel };
+                    self.w.put(x, G, z, b);
+                }
+            }
+        }
+        let mut x = A + self.r.range(12, 40);
+        while x < E - 24 {
+            let row = z0 + self.r.pick(&[0, 4]);
+            let lot = Rect::new(x, row, x + 9, row + 3);
+            if self.free(lot) && (lot.x0 - 2..=lot.x1 + 2).all(|x| matches!(self.w.get([x, G, row + 1]), B::Rail | B::WoodD | B::Gravel)) && self.r.chance(0.6) {
+                self.shed(lot, self.r.0 as u8 % 2, B::Metal, Kind::Factory);
+            }
+            x += self.r.range(11, 20);
+        }
+    }
+
+    // ---------- Кварталы ----------
+
+    /// Заполняет все кварталы: особые здания, дома, дворы, зелень, машины на улицах.
+    pub(crate) fn quarters(&mut self) {
+        let blocks = self.plan.blocks.clone();
+        // Парки: по нескольку на город, не в центре и не в самых мелких кварталах.
+        for (i, b) in blocks.iter().enumerate() {
+            let d = self.blocks[i].1;
+            let odds = match d {
+                District::Center | District::Industry => 0.0,
+                District::Village => 0.03,
+                _ => 0.05,
+            };
+            if b.area > 1800 && self.r.chance(odds) {
+                self.blocks[i].1 = District::Park;
+            }
+        }
+        self.plaza();
+        self.specials(&blocks);
+        for b in &blocks {
+            let d = self.blocks[b.id as usize].1;
+            // Крошечный треугольник у перекрёстка — сквер.
+            if b.area >= 420 {
+                match d {
+                    District::Center => self.center(b),
+                    District::Old => self.old(b),
+                    District::Panel => self.panel(b),
+                    District::Village => self.village(b),
+                    District::Industry => self.industry(b),
+                    District::Park | District::Hamlet => {}
+                }
+            }
+            self.green(b, d);
+        }
+        self.avenues();
+        self.cars();
+    }
+
+    /// Стороны квартала, выходящие на улицу, длинные первыми.
+    fn fronts(&self, b: &Block) -> Vec<Front> {
+        let mut out = vec![];
+        for face in 0..4u8 {
+            let (dx, dz) = [(0, -1), (0, 1), (-1, 0), (1, 0)][face as usize];
+            let mut cells: Vec<(i32, i32)> = vec![];
+            for z in b.r.z0..=b.r.z1 {
+                for x in b.r.x0..=b.r.x1 {
+                    if self.plan.zone(x, z) == b.id && self.plan.zone(x + dx, z + dz) != b.id && self.plan.part(x + dx, z + dz) != Part::None {
+                        cells.push(if face < 2 { (x, z) } else { (z, x) });
+                    }
+                }
+            }
+            cells.sort_unstable();
+            let mut runs: Vec<Vec<(i32, i32)>> = vec![];
+            for (u, v) in cells {
+                match runs.iter_mut().find(|r| r.last().is_some_and(|l| l.0 == u - 1 && (l.1 - v).abs() <= 1)) {
+                    Some(r) => r.push((u, v)),
+                    None => runs.push(vec![(u, v)]),
+                }
+            }
+            out.extend(runs.into_iter().filter(|r| r.len() >= 8).map(|run| Front { face, run }));
+        }
+        out.sort_by_key(|f| std::cmp::Reverse(f.run.len()));
+        out
+    }
+
+    /// Прямоугольник целиком в квартале и ничем не занят.
+    fn vacant(&self, id: u16, r: Rect) -> bool {
+        r.x0 > 0 && r.z0 > 0 && r.x1 < NX && r.z1 < NZ && [(r.x0, r.z0), (r.x1, r.z1), (r.x0, r.z1), (r.x1, r.z0)].iter().all(|&(x, z)| self.plan.zone(x, z) == id)
+            && (r.z0..=r.z1).all(|z| (r.x0..=r.x1).all(|x| self.plan.zone(x, z) == id && !self.busy[at(x, z)] && self.w.get([x, G + 1, z]) == B::Air))
+    }
+    /// Участок с проходом по бокам: у длинных зданий вход и в торце.
+    fn wide(r: Rect, face: u8, by: i32) -> Rect {
+        if face < 2 { Rect::new(r.x0 - by, r.z0, r.x1 + by, r.z1) } else { Rect::new(r.x0, r.z0 - by, r.x1, r.z1 + by) }
+    }
+    /// Занимает участок и полосы перед фасадом и за домом.
+    fn take(&mut self, r: Rect, face: u8, front: i32, back: i32) {
+        let (a, b) = if face.is_multiple_of(2) { (front, back) } else { (back, front) };
+        let r = if face < 2 { Rect::new(r.x0, r.z0 - a, r.x1, r.z1 + b) } else { Rect::new(r.x0 - a, r.z0, r.x1 + b, r.z1) };
+        for z in r.z0.max(0)..=r.z1.min(NZ - 1) {
+            for x in r.x0.max(0)..=r.x1.min(NX - 1) {
+                self.busy[at(x, z)] = true;
+            }
+        }
+    }
+
+    /// Ставит дома вдоль всех улиц квартала. size решает размер по оставшейся длине, make строит и возвращает разрыв до следующего.
+    fn along(&mut self, b: &Block, slack: i32, back: i32, mut size: impl FnMut(&mut Rng, i32) -> Option<Size>, mut make: impl FnMut(&mut City, Rect, u8) -> i32) {
+        for f in self.fronts(b) {
+            let mut i = self.r.range(0, 3) as usize;
+            while let Some(s) = size(&mut self.r, f.run.len() as i32 - i as i32) {
+                let lot = s.deep.iter().filter_map(|&d| f.lot(i, s.w, d, s.back, slack)).find(|r| self.vacant(b.id, *r)).filter(|r| f.yard(i, s.w, *r).iter().all(|&(x, z)| !self.busy[at(x, z)]));
+                let Some(lot) = lot else {
+                    i += 1;
+                    continue;
+                };
+                for (x, z) in f.yard(i, s.w, lot) {
+                    self.busy[at(x, z)] = true;
+                }
+                self.take(lot, f.face, 0, back);
+                i += (s.w + make(self, lot, f.face)) as usize;
+            }
+        }
+    }
+
+    /// Дома в глубине квартала, где вокруг остаётся двор шириной не меньше ring.
+    fn within(&mut self, b: &Block, ring: i32, faces: [u8; 2], size: impl Fn(&mut Rng) -> (i32, i32), mut make: impl FnMut(&mut City, Rect, u8)) {
+        for face in faces {
+            for z in (b.r.z0..=b.r.z1).step_by(2) {
+                let mut x = b.r.x0;
+                while x <= b.r.x1 {
+                    x += 2;
+                    let y = Rect::new(x, z, x + 2 * ring + 7, z + 2 * ring + 7);
+                    if self.plan.zone(x, z) != b.id || !self.vacant(b.id, y) {
+                        continue;
+                    }
+                    let (w, d) = size(&mut self.r);
+                    let (w, d) = if face < 2 { (w, d) } else { (d, w) };
+                    let lot = Rect::new(x + ring, z + ring, x + ring + w - 1, z + ring + d - 1);
+                    if self.vacant(b.id, Rect::new(lot.x0 - ring, lot.z0 - ring, lot.x1 + ring, lot.z1 + ring)) {
+                        let far = ring - 3;
+                        self.take(Rect::new(lot.x0 - far, lot.z0 - far, lot.x1 + far, lot.z1 + far), face, 0, 0);
+                        make(self, lot, face);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Улица, на которую смотрит дом.
+    fn street(&self, r: Rect, face: u8) -> String {
+        let (x, z) = [((r.x0 + r.x1) / 2, r.z0 - 1), ((r.x0 + r.x1) / 2, r.z1 + 1), (r.x0 - 1, (r.z0 + r.z1) / 2), (r.x1 + 1, (r.z0 + r.z1) / 2)][face as usize];
+        self.plan.nearest(x, z).map_or("Садовая".into(), |i| self.plan.roads[i].name.clone())
+    }
+    fn sign(&mut self, r: Rect, face: u8, kind: Kind, floors: i32, what: &str) {
+        let street = self.street(r, face);
+        self.name(r, kind, floors, what, &street);
+    }
+
+    fn center(&mut self, b: &Block) {
+        let walls = [B::BrickY, B::Stucco, B::Brick, B::StuccoG, B::Concrete];
+        self.ground_cover(b, B::Walk, 5);
+        let size = |r: &mut Rng, left: i32| {
+            if left < 12 {
+                return None;
+            }
+            let mut w = r.range(12, 19).min(left);
+            if left - w < 12 {
+                w = left.min(20);
+            }
+            let d = r.range(10, 13);
+            Some(Size { w, deep: vec![d, 10, 9], back: 0 })
+        };
+        self.along(b, 13, 2, size, |c, r, face| {
+            let far = (r.x0 - c.core.0).abs().max((r.z0 - c.core.1).abs()) / 2;
+            let (f, wall) = (if c.r.chance(0.18) { c.r.range(10, 14) } else { c.r.range(4, (11 - far / 25).max(5)) }, c.r.pick(&walls));
+            c.section(r, face, f, wall, true);
+            c.sign(r, face, Kind::Flat, f, "дом");
+            // Между домами иногда проход во двор.
+            if c.r.chance(0.3) { 3 } else { 0 }
+        });
+        self.within(b, 3, [0, 2], |r| (r.range(12, 16), r.range(9, 11)), |c, r, face| {
+            let (f, wall) = (c.r.range(3, 7), c.r.pick(&walls));
+            c.section(r, face, f, wall, f > 2);
+            c.sign(r, face, Kind::Flat, f, "флигель");
+        });
+        self.junk(b, 6);
+    }
+
+    /// Старый город: невысокие дома впритык, двор засыпан щебнем.
+    fn old(&mut self, b: &Block) {
+        self.ground_cover(b, B::Gravel, 99);
+        let house = |c: &mut City, r: Rect, face: u8| {
+            let (f, wall) = (c.r.range(2, 6), c.r.pick(&[B::Brick, B::BrickY, B::Stucco, B::WoodD]));
+            c.section(r, face, f, wall, f > 2);
+            c.sign(r, face, Kind::Flat, f, "старый дом");
+        };
+        let size = |r: &mut Rng, left: i32| {
+            (left >= 12).then(|| {
+                let w = r.range(12, 16).min(left);
+                Size { w: if left - w < 12 { left.min(17) } else { w }, deep: vec![r.range(9, 11), 9], back: 0 }
+            })
+        };
+        self.along(b, 12, 2, size, |c, r, face| {
+            house(c, r, face);
+            if c.r.chance(0.35) { 3 } else { 0 }
+        });
+        self.within(b, 3, [0, 2], |r| (r.range(12, 16), r.range(9, 11)), house);
+        self.junk(b, 5);
+    }
+
+    fn panel(&mut self, b: &Block) {
+        // Дом-муравейник — почти в каждом большом квартале.
+        if b.area > 2000 && self.r.chance(0.75) {
+            let w = self.r.range(34, 47);
+            if let Some((lot, face)) = self.best(b, w, 15, 2, 9).or_else(|| self.best(b, 34, 15, 2, 12)) {
+                let (f, wall) = (self.r.range(8, 14), self.r.pick(&[B::Panel, B::PanelB, B::StuccoG]));
+                self.corridor(lot, face, f, wall, Kind::Flat);
+                self.sign(lot, face, Kind::Flat, f, "дом-муравейник");
+            }
+        }
+        // Вдоль улицы дом собирается из подъездов: на косой улице каждый следующий сдвинут уступом.
+        let mut home = Slab::new(&mut self.r);
+        let size = |r: &mut Rng, left: i32| (left >= 13).then(|| Size { w: r.range(13, 16).min(left), deep: vec![11], back: 1 });
+        self.along(b, 12, 3, size, |c, r, face| {
+            c.stair(r, face, &mut home);
+            if home.left > 0 {
+                return 0;
+            }
+            home = Slab::new(&mut c.r);
+            c.r.range(3, 6)
+        });
+        self.within(b, 4, [0, 2], |r| (r.range(1, 5) * 13, 11), |c, r, face| {
+            let mut home = Slab::new(&mut c.r);
+            let p = Pen::new(r, face);
+            let n = if face < 2 { r.w() } else { r.d() } / 13;
+            for i in 0..n {
+                c.stair(p.rect((i * 13, 0), (i * 13 + 12, 10)), face, &mut home);
+            }
+        });
+        self.junk(b, 8);
+    }
+
+    /// Подъезд панельного дома. Если он вровень с прошлым, их подвалы соединены.
+    fn stair(&mut self, r: Rect, face: u8, home: &mut Slab) {
+        self.section(r, face, home.floors, home.wall, false);
+        self.sign(r, face, Kind::Flat, home.floors, "панельный дом");
+        if let Some(q) = home.last {
+            let (a, b) = if q.x0 < r.x0 || q.z0 < r.z0 { (q, r) } else { (r, q) };
+            // Сквозь обе стены, в двух клетках от задней.
+            let row = |r: Rect| [r.z1 - 1, r.z0 + 1, r.x1 - 1, r.x0 + 1][face as usize];
+            if face < 2 && a.x1 + 1 == b.x0 && a.z0 == b.z0 {
+                (a.x1..=b.x0).for_each(|x| (G - 3..G - 1).for_each(|y| self.w.put(x, y, row(r), B::Air)));
+            } else if face > 1 && a.z1 + 1 == b.z0 && a.x0 == b.x0 {
+                (a.z1..=b.z0).for_each(|z| (G - 3..G - 1).for_each(|y| self.w.put(row(r), y, z, B::Air)));
+            }
+        }
+        home.last = Some(r);
+        home.left -= 1;
+    }
+
+    fn village(&mut self, b: &Block) {
+        let size = |r: &mut Rng, left: i32| {
+            (left >= 14).then(|| {
+                let w = r.range(14, 17).min(left);
+                Size { w: if left - w < 14 { left.min(20) } else { w }, deep: vec![r.range(18, 24), 17, 15], back: 0 }
+            })
+        };
+        self.along(b, 7, 0, size, |c, r, face| {
+            let street = c.street(r, face);
+            c.homestead(r, face, &street);
+            0
+        });
+    }
+
+    fn industry(&mut self, b: &Block) {
+        self.ground_cover(b, B::Gravel, 3);
+        let shop = |c: &mut City, r: Rect, face: u8| {
+            if c.r.chance(0.6) {
+                let wall = c.r.pick(&[B::Metal, B::Brick, B::Concrete]);
+                c.hall(r, face, 6, wall, Kind::Factory);
+                c.sign(r, face, Kind::Factory, 1, "склад");
+            } else {
+                // Ряд контейнеров.
+                let p = Pen::new(r, face);
+                let w = if face < 2 { r.w() } else { r.d() };
+                for i in 0..w / 5 {
+                    let side = (face & 2) | (c.r.0 as u8 % 2);
+                    c.shed(p.rect((i * 5, 2), (i * 5 + 3, 9)), side, B::Metal, Kind::Factory);
+                }
+            }
+        };
+        self.along(b, 9, 4, |r, left| (left >= 17).then(|| Size { w: r.range(17, 29).min(left), deep: vec![15], back: 1 }), |c, r, face| {
+            shop(c, r, face);
+            4
+        });
+        self.within(b, 4, [0, 2], |r| (r.range(17, 29), 15), shop);
+        self.junk(b, 14);
+    }
+
+    /// Лучшее место у улицы под здание w на d: где фасад ближе всего к красной линии. Место сразу занимается.
+    fn best(&mut self, b: &Block, w: i32, d: i32, back: i32, slack: i32) -> Option<(Rect, u8)> {
+        let mut can: Option<(i32, usize, usize, Rect)> = None;
+        let fronts = self.fronts(b);
+        for (k, f) in fronts.iter().enumerate() {
+            for i in (0..f.run.len()).step_by(2) {
+                let Some(lot) = f.lot(i, w, d, back, slack) else { continue };
+                // Уклон линии и насколько здание сдвинуто от середины стороны.
+                let cost = f.yard(i, w, lot).len() as i32 * 2 + (i as i32 * 2 + w - f.run.len() as i32).abs();
+                if can.is_none_or(|c| cost < c.0) && self.vacant(b.id, Self::wide(lot, f.face, 2)) && f.yard(i, w, lot).iter().all(|&(x, z)| !self.busy[at(x, z)]) {
+                    can = Some((cost, k, i, lot));
+                }
+            }
+        }
+        let (_, k, i, lot) = can?;
+        for (x, z) in fronts[k].yard(i, w, lot) {
+            self.busy[at(x, z)] = true;
+        }
+        self.take(Self::wide(lot, fronts[k].face, 2), fronts[k].face, 0, 4);
+        Some((lot, fronts[k].face))
+    }
+
+    /// Районам свои важные здания, не больше одного на квартал.
+    fn specials(&mut self, blocks: &[Block]) {
+        let mut used: Vec<bool> = vec![false; blocks.len()];
+        for (k, want) in [
+            (Kind::Hospital, District::Center),
+            (Kind::Police, District::Center),
+            (Kind::Market, District::Panel),
+            (Kind::School, District::Panel),
+            (Kind::Market, District::Center),
+            (Kind::Gas, District::Industry),
+            (Kind::Gas, District::Village),
+            (Kind::Garage, District::Industry),
+            (Kind::Garage, District::Panel),
+            (Kind::School, District::Village),
+            (Kind::Hospital, District::Panel),
+            (Kind::Police, District::Village),
+            (Kind::Police, District::Panel),
+            (Kind::Market, District::Panel),
+            (Kind::Market, District::Village),
+            (Kind::Market, District::Old),
+            (Kind::School, District::Panel),
+            (Kind::School, District::Old),
+            (Kind::Gas, District::Panel),
+            (Kind::Gas, District::Village),
+            (Kind::Garage, District::Industry),
+            (Kind::Garage, District::Panel),
+            (Kind::Garage, District::Village),
+            (Kind::Garage, District::Village),
+        ] {
+            // Сначала свой район, потом любой, кроме парка.
+            let home = |c: &City, i: usize, own: bool| if own { c.blocks[i].1 == want } else { c.blocks[i].1 != want && c.blocks[i].1 != District::Park };
+            'find: for own in [true, false] {
+                let mut can: Vec<usize> = (0..blocks.len()).filter(|&i| !used[i] && blocks[i].area > 900 && home(self, i, own)).collect();
+                while !can.is_empty() {
+                    let i = self.r.range(0, can.len() as i32) as usize;
+                    let i = can.swap_remove(i);
+                    if self.special(&blocks[i], k) {
+                        used[i] = true;
+                        break 'find;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ставит особое здание в квартал. false, если не влезло.
+    fn special(&mut self, b: &Block, k: Kind) -> bool {
+        let (w, d, f, wall, what) = match k {
+            Kind::Hospital => (34, 15, 4, B::Stucco, "больница"),
+            Kind::Police => (24, 14, 3, B::StuccoG, "полиция"),
+            Kind::School => (34, 15, 3, B::BrickY, "школа"),
+            Kind::Market => (30, 18, 1, B::Concrete, "супермаркет"),
+            Kind::Gas => (14, 21, 1, B::Stucco, "заправка"),
+            _ => (24, 23, 1, B::Brick, "гаражи"),
+        };
+        let Some((lot, face)) = self.best(b, w, d, 1, 10) else { return false };
+        let p = Pen::new(lot, face);
+        match k {
+            Kind::Market => self.hall(lot, face, 6, wall, k),
+            Kind::Gas => {
+                // Асфальт от дороги до магазина, перед ним колонки под навесом.
+                for x in lot.x0 - 9..=lot.x1 + 9 {
+                    for z in lot.z0 - 9..=lot.z1 + 9 {
+                        if self.plan.zone(x, z) == b.id && self.w.get([x, G + 1, z]) == B::Air {
+                            self.w.put(x, G, z, B::Asphalt);
+                        }
+                    }
+                }
+                let shop = p.rect((1, 13), (12, 20));
+                self.hall(shop, face, 4, wall, k);
+                for (u, v) in [(1, 1), (12, 1), (1, 7), (12, 7)] {
+                    for y in 1..5 {
+                        self.put(p, u, G + y, v, B::Metal);
+                    }
+                }
+                for u in 0..=13 {
+                    for v in 0..=8 {
+                        self.put(p, u, G + 5, v, B::RoofR);
+                    }
+                }
+                for u in [4, 9] {
+                    self.loot(p, u, G + 1, 4, B::Locker, k);
+                    self.put(p, u, G + 2, 4, B::RoofR);
+                }
+                self.sign(shop, face, k, 1, what);
+                return true;
+            }
+            Kind::Garage => {
+                // Два ряда боксов воротами друг к другу.
+                for (v, side) in [(0, face ^ 1), (15, face)] {
+                    for i in 0..w / 6 {
+                        self.shed(p.rect((i * 6, v), (i * 6 + 5, v + 7)), side, wall, Kind::Garage);
+                    }
+                }
+            }
+            _ => self.corridor(lot, face, f, wall, k),
+        }
+        self.sign(lot, face, k, f, what);
+        true
+    }
+
+    /// Памятник посреди площади и ратуша фасадом на неё.
+    fn plaza(&mut self) {
+        let (cx, cz) = self.core;
+        for (k, h) in [(3, 1), (2, 2), (1, 5), (0, 9)] {
+            for x in -k..=k {
+                for z in -k..=k {
+                    for y in 1..=h {
+                        if self.w.get([cx + x, G + y, cz + z]) == B::Air {
+                            self.w.put(cx + x, G + y, cz + z, if h > 6 { B::Metal } else { B::Concrete });
+                        }
+                    }
+                }
+            }
+        }
+        for k in 0..8 {
+            let (s, c) = math::sin_cos((k as f32 + 0.5) * std::f32::consts::FRAC_PI_4);
+            let (x, z) = (cx + (c * 17.0) as i32, cz + (s * 17.0) as i32);
+            if self.free(Rect::new(x - 1, z - 1, x + 1, z + 1)) {
+                self.tree(x, z);
+            }
+        }
+        // Ратуша — ближайшее к площади место, куда она влезает между лучами; клин перед ней мостится.
+        let w = 22;
+        let mut can: Option<(i32, u8, Rect)> = None;
+        for face in 0..4u8 {
+            for near in 30..80 {
+                for u in -near..=near {
+                    let k = if face.is_multiple_of(2) { near } else { -near - 13 };
+                    let lot = if face < 2 { Rect::new(cx + u - w / 2, cz + k, cx + u - w / 2 + w - 1, cz + k + 13) } else { Rect::new(cx + k, cz + u - w / 2, cx + k + 13, cz + u - w / 2 + w - 1) };
+                    let cost = near * near + u * u;
+                    let id = self.plan.zone(lot.x0, lot.z0);
+                    if id != NOWHERE && can.is_none_or(|c| cost < c.0) && self.vacant(id, Self::wide(lot, face, 2)) {
+                        can = Some((cost, face, lot));
+                    }
+                }
+            }
+        }
+        if let Some((_, face, hall)) = can {
+            let id = self.plan.zone(hall.x0, hall.z0);
+            for z in cz - 80..=cz + 80 {
+                for x in cx - 80..=cx + 80 {
+                    let ahead = [z < hall.z0, z > hall.z1, x < hall.x0, x > hall.x1][face as usize];
+                    if ahead && self.plan.zone(x, z) == id {
+                        self.busy[at(x, z)] = true;
+                        self.w.put(x, G, z, B::Stucco);
+                    }
+                }
+            }
+            self.take(Self::wide(hall, face, 2), face, 0, 4);
+            self.corridor(hall, face, 4, B::BrickY, Kind::School);
+            self.name(hall, Kind::School, 4, "ратуша", "Соборная площадь");
+            let p = Pen::new(hall, face);
+            for y in 0..14 {
+                let k: i32 = if y < 10 { 2 } else { (12 - y).max(0) };
+                for u in -k..=k {
+                    for v in -k..=k {
+                        let edge = u.abs() == k || v.abs() == k;
+                        self.put(p, w / 2 + u, G + 18 + y, 6 + v, if y >= 10 { B::RoofR } else if edge && y == 7 && (u == 0 || v == 0) { B::Glass } else if edge { B::BrickY } else { B::Air });
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Дворы и улицы ----------
+
+    /// Меняет траву квартала на покрытие не дальше deep от улицы.
+    fn ground_cover(&mut self, b: &Block, with: B, deep: i32) {
+        for z in b.r.z0..=b.r.z1 {
+            for x in b.r.x0..=b.r.x1 {
+                let near = |c: &City| deep > 40 || [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(a, d)| (1..=deep).any(|k| c.plan.part(x + a * k, z + d * k) != Part::None));
+                if self.plan.zone(x, z) == b.id && self.w.get([x, G, z]) == B::Grass && !self.wet(x, z, 4) && near(self) {
+                    self.w.put(x, G, z, with);
+                }
+            }
+        }
+    }
+
+    fn green(&mut self, b: &Block, d: District) {
+        let r = b.r;
+        if d == District::Park {
+            // Дорожки накрест через середину и по диагонали.
+            for x in r.x0..=r.x1 {
+                for z in r.z0..=r.z1 {
+                    let (a, c) = (x - b.mid.0, z - b.mid.1);
+                    let path = (a - c / 3).abs() < 2 || (c + a / 3).abs() < 2 || (a * a + c * c - 81).abs() < 16;
+                    if path && self.plan.zone(x, z) == b.id && self.w.get([x, G, z]) == B::Grass && self.w.get([x, G + 1, z]) == B::Air {
+                        self.w.put(x, G, z, B::Sand);
+                    }
+                }
+            }
+        }
+        // Деревьев на тысячу клеток квартала.
+        let n = match d {
+            _ if b.area < 420 => 24,
+            District::Park => 46,
+            District::Village | District::Hamlet => 8,
+            District::Panel => 16,
+            District::Center | District::Old => 5,
+            District::Industry => 2,
+        };
+        for _ in 0..n * b.area / 1000 * r.w() * r.d() / b.area.max(1) {
+            let (x, z) = (self.r.range(r.x0 + 1, r.x1), self.r.range(r.z0 + 1, r.z1));
+            if self.plan.zone(x, z) != b.id || self.w.get([x, G, z]) != B::Grass || !self.free(Rect::new(x - 1, z - 1, x + 1, z + 1)) || (1..9).any(|y| self.w.get([x, G + y, z]) != B::Air) {
+                continue;
+            }
+            if !self.by_door(x, G + 1, z, 2) {
+                self.tree(x, z);
+            }
+        }
+    }
+
+    /// Деревья на разделительной полосе, набережных и пешеходной улице.
+    fn avenues(&mut self) {
+        let mut spots = vec![];
+        for road in &self.plan.roads {
+            let out = match road.way {
+                Way::Avenue => 0.0,
+                Way::Bank => 6.6,
+                Way::Foot => 2.6,
+                _ => continue,
+            };
+            for (k, p) in road.line.windows(2).enumerate().filter(|(k, _)| k % 7 == 3) {
+                let (d, sign) = ([p[1][0] - p[0][0], p[1][1] - p[0][1]], if k % 2 == 0 { 1.0 } else { -1.0 });
+                let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(0.01);
+                spots.push(((p[0][0] - d[1] / l * out * sign) as i32, (p[0][1] + d[0] / l * out * sign) as i32));
+            }
+        }
+        for (x, z) in spots {
+            let clear = (-1..=1).all(|a| (-1..=1).all(|c| self.w.get([x + a, G + 1, z + c]) == B::Air));
+            if clear && !self.wet(x, z, 3) && matches!(self.w.get([x, G, z]), B::Grass | B::Walk | B::StuccoG) && (1..8).all(|y| self.w.get([x, G + y, z]) == B::Air) && self.r.chance(0.8) {
+                self.w.put(x, G, z, B::Grass);
+                self.tree(x, z);
+            }
+        }
+    }
+
+    /// Ящики во дворах, до которых можно дойти с улицы.
+    fn junk(&mut self, b: &Block, n: i32) {
+        let r = b.r;
+        let slot = |x: i32, z: i32| ((z - r.z0) * r.w() + x - r.x0) as usize;
+        let mut open = vec![false; (r.w() * r.d()) as usize];
+        let mut q: Vec<(i32, i32)> = vec![];
+        let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        for z in r.z0..=r.z1 {
+            for x in r.x0..=r.x1 {
+                if self.plan.zone(x, z) == b.id && self.w.stand([x, G + 1, z]) && sides.iter().any(|(a, c)| self.plan.part(x + a, z + c) != Part::None) {
+                    open[slot(x, z)] = true;
+                    q.push((x, z));
+                }
+            }
+        }
+        while let Some((x, z)) = q.pop() {
+            for (a, c) in sides {
+                let (x, z) = (x + a, z + c);
+                if self.plan.zone(x, z) == b.id && r.has(x, z) && !open[slot(x, z)] && self.w.stand([x, G + 1, z]) {
+                    open[slot(x, z)] = true;
+                    q.push((x, z));
+                }
+            }
+        }
+        for _ in 0..n * 2 {
+            let (x, z) = (self.r.range(r.x0, r.x1), self.r.range(r.z0, r.z1));
+            if open[slot(x, z)] && self.free(Rect::new(x - 1, z - 1, x + 1, z + 1)) && !self.by_door(x, G + 1, z, 2) {
+                self.w.put(x, G + 1, z, B::Crate);
+                self.boxes.push(([x, G + 1, z], Kind::Yard, self.theme));
+            }
+        }
+    }
+
+    /// Брошенные машины у обочин.
+    fn cars(&mut self) {
+        let mut spots = vec![];
+        for road in &self.plan.roads {
+            let out = match road.way {
+                Way::Avenue => 5.0,
+                Way::Street => 2.4,
+                Way::Bank => 1.8,
+                Way::Lane => 0.8,
+                Way::Foot | Way::Dirt => continue,
+            };
+            for _ in 0..(road.len() / 24.0) as i32 {
+                let k = self.r.range(0, road.line.len() as i32 - 1) as usize;
+                let (a, b) = (road.line[k], road.line[k + 1]);
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(0.01);
+                let out = if self.r.chance(0.5) { out } else { -out };
+                let along = d[1].abs() > d[0].abs();
+                let (w, h) = if along { (1.0, 2.0) } else { (2.0, 1.0) };
+                spots.push(((a[0] - d[1] / l * out - w).round() as i32, (a[1] + d[0] / l * out - h).round() as i32, along));
+            }
+        }
+        for (x, z, along) in spots {
+            self.park(x, z, along, false);
+        }
+    }
+}
+
+/// Где какой район: центр внутри кольца, вокруг старый город, на другом берегу завод, частный сектор и новые дома.
+struct Mood {
+    mill: i32,
+    p: [f32; 2],
+    old: i32,
+}
+impl Mood {
+    fn new(c: &mut City) -> Self {
+        let mill = if c.core.1 < C { c.r.range(A + 430, A + 520) } else { c.r.range(A + 120, A + 210) };
+        Mood { mill, p: [c.r.f() * 6.3, c.r.f() * 6.3], old: c.r.range(150, 180) }
+    }
+    fn district(&self, c: &City, x: i32, z: i32) -> District {
+        let rx = c.river[z.clamp(0, NZ - 1) as usize];
+        let far = (((x - c.core.0).pow(2) + (z - c.core.1).pow(2)) as f32).sqrt();
+        // Граница районов неровная.
+        let wave = math::sin(x as f32 * 0.021 + self.p[0]) + math::sin(z as f32 * 0.024 + self.p[1]);
+        if (x < rx) == (c.core.0 < rx) {
+            return if far < RING { District::Center } else if far + wave * 26.0 < self.old as f32 { District::Old } else { District::Panel };
+        }
+        if (z - self.mill).abs() as f32 + wave * 14.0 < 105.0 && (x - rx).abs() < 200 {
+            District::Industry
+        } else if (z - self.mill).abs() as f32 + wave * 30.0 > 250.0 && (x - rx).abs() < 160 {
+            District::Panel
+        } else {
+            District::Village
+        }
+    }
+}
