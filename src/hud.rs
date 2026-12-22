@@ -290,7 +290,6 @@ enum Pic {
     Ring,
     Eye,
     Frost,
-    Blood,
 }
 /// Ячейка ряда: подложка и полоса под выбранным.
 #[derive(Component)]
@@ -312,11 +311,10 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
     let image = |h: &Handle<Image>| ImageNode::new(h.clone());
     // Картинки состояния поверх мира, но под знаками.
     commands.spawn((Over, full(), FocusPolicy::Pass, GlobalZIndex(1))).with_children(|p| {
-        p.spawn((Pic::Frost, full(), image(&icons.frost)));
+        p.spawn((Pic::Frost, full(), ImageNode { image_mode: NodeImageMode::Stretch, ..image(&icons.frost) }));
         p.spawn((Edge, full(), BackgroundGradient::default()));
-        p.spawn((Pic::Blood, full(), image(&icons.blood)));
         for low in [false, true] {
-            p.spawn((Lid(low), Node { position_type: PositionType::Absolute, width: percent(100), height: percent(60), ..default() }, ImageNode { flip_y: low, ..image(&icons.lid) }));
+            p.spawn((Lid(low), Node { position_type: PositionType::Absolute, width: percent(100), height: percent(60), ..default() }, ImageNode { flip_y: low, image_mode: NodeImageMode::Stretch, ..image(&icons.lid) }));
         }
     });
     commands.spawn((Part::All, full(), FocusPolicy::Pass, GlobalZIndex(2))).with_children(|root| {
@@ -360,11 +358,11 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             p.spawn((Label::Load, stencil(&f, "", 84.0, 500, BONE), shade()));
             p.spawn((Label::Spare, stencil(&f, "", 34.0, 300, Color::srgb(0.847, 0.812, 0.729)), shade()));
         });
-        root.spawn(Node { position_type: PositionType::Absolute, width: percent(100), bottom: px(176), align_items: AlignItems::Center, ..column(18.0) }).with_children(|p| {
+        root.spawn(Node { position_type: PositionType::Absolute, width: percent(100), bottom: px(176), align_items: AlignItems::Center, ..column(10.0) }).with_children(|p| {
             for k in 0..LINES {
-                p.spawn((Label::Line(k), text(&f, "", 27.0, BONE), TextLayout::justify(Justify::Center), Node { max_width: px(900), ..default() }, shade()));
+                p.spawn((Label::Line(k), text(&f, "", 27.0, BONE), TextLayout::justify(Justify::Center), Node { max_width: px(900), padding: UiRect::axes(px(14), px(4)), ..default() }, BackgroundColor::default(), shade()));
             }
-            p.spawn(row(34.0)).with_children(|p| {
+            p.spawn(Node { margin: UiRect::top(px(8)), ..row(34.0) }).with_children(|p| {
                 for k in 0..PICKS {
                     p.spawn((Part::Pick(k), row(8.0))).with_children(|p| {
                         p.spawn((Pic::Pick(k), picture(62.0), ImageNode::default()));
@@ -472,7 +470,6 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, icons: Res<Icons>, keys: Res<ButtonI
             }
             Pic::Eye => (BONE, None, Some(frame((*open * (LIDS - 1) as f32).round() as usize))),
             Pic::Frost => (Color::WHITE.with_alpha(round(me.cold)), None, None),
-            Pic::Blood => (Color::WHITE.with_alpha(round(if me.bleeding { 0.55 + 0.35 * beat(v.time) } else { me.hurt * 0.8 })), None, None),
         };
         if n.color != color {
             n.color = color;
@@ -488,7 +485,7 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, icons: Res<Icons>, keys: Res<ButtonI
     }
 }
 
-fn labels(s: Res<Session>, hud: Res<Hud>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node)>) {
+fn labels(s: Res<Session>, hud: Res<Hud>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
     let v = s.now();
     let me = &v.me;
     let tips = advice(me, hud.early > 0.0);
@@ -503,7 +500,7 @@ fn labels(s: Res<Session>, hud: Res<Hud>, mut keys: Query<(&Label, &Children, &m
             t.0 = key.into();
         }
     }
-    for (l, mut t, mut c, mut dark, mut node) in &mut all {
+    for (l, mut t, mut c, mut dark, mut node, plate) in &mut all {
         let Some(l) = l else { continue };
         let (new, color) = match *l {
             Label::Key(_) => continue,
@@ -531,6 +528,10 @@ fn labels(s: Res<Session>, hud: Res<Hud>, mut keys: Query<(&Label, &Children, &m
         if c.0 != color {
             c.0 = color;
             dark.color.set_alpha(color.alpha() * 0.75);
+        }
+        // Под сообщением тёмная полоса: иначе на освещённом асфальте его не прочесть.
+        if let (Label::Line(_), Some(mut p)) = (l, plate) {
+            p.set_if_neq(BackgroundColor(INK.with_alpha(color.alpha() * 0.6)));
         }
     }
 }
@@ -562,13 +563,13 @@ fn eyelid(v: f32) -> f32 {
     (v / 1.35).clamp(0.0, 1.0).powf(0.7)
 }
 
-/// Свежая рана и низкое здоровье краснят края, усталость опускает веки.
+/// Свежая рана, кровотечение и низкое здоровье краснят края в такт сердцу, усталость опускает веки.
 fn body(s: Res<Session>, mut edge: Single<&mut BackgroundGradient, With<Edge>>, mut lids: Query<(&Lid, &mut Node)>) {
     let v = s.now();
     let me = &v.me;
     let pulse = 0.55 + 0.45 * beat(v.time);
     let low = (1.0 - me.hp / 35.0).clamp(0.0, 1.0) * 0.5 * pulse;
-    let k = round((me.hurt * 0.7).max(low).max(if me.bleeding { 0.3 * pulse } else { 0.0 }));
+    let k = round((me.hurt * 0.7).max(low).max(if me.bleeding { 0.4 * pulse } else { 0.0 }));
     let g: BackgroundGradient = RadialGradient::new(UiPosition::CENTER, RadialGradientShape::FarthestCorner, vec![ColorStop::new(Color::srgba(0.4, 0.0, 0.0, 0.0), percent(50)), ColorStop::new(Color::srgba(0.45, 0.01, 0.0, k), percent(100))]).into();
     if **edge != g {
         **edge = g;

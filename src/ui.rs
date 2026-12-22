@@ -287,8 +287,8 @@ fn scale(window: Single<&Window>, mut s: ResMut<UiScale>) {
 }
 
 /// Под открытым экраном мир не в фокусе.
-fn blur(mut commands: Commands, screen: Res<Screen>, eye: Single<(Entity, Has<DepthOfField>), With<crate::player::Eye>>, window: Single<&Window>) {
-    let want = *screen != Screen::Game;
+fn blur(mut commands: Commands, screen: Res<Screen>, s: Option<Res<Session>>, eye: Single<(Entity, Has<DepthOfField>), With<crate::player::Eye>>, window: Single<&Window>) {
+    let want = *screen != Screen::Game || s.is_some_and(|s| s.now().summary.is_some());
     if want && !eye.1 {
         // Всё дальше вытянутой руки расплывается одинаково.
         commands.entity(eye.0).insert(DepthOfField { mode: DepthOfFieldMode::Gaussian, focal_distance: 0.05, aperture_f_stops: 0.02, max_circle_of_confusion_diameter: window.physical_height() as f32 / 24.0, max_depth: 60.0, ..default() });

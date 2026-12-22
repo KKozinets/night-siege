@@ -184,6 +184,9 @@ pub fn play(mut s: ResMut<Session>, mut c: ResMut<Controls>, time: Res<Time<Real
     let dt = time.delta_secs();
     let i = c.take(dt);
     s.step(dt, i);
+    // Для разбора жалоб: RUST_LOG=night_siege=debug пишет, где игрок и что ему предлагают.
+    let (v, p) = (s.now(), &s.now().people[s.me()]);
+    debug!("место {:.2},{:.2},{:.2} взгляд {:.3},{:.3} здоровье {:.0} оружие {:?} действие {:?} подсказка {:?}", p.p[0], p.p[1], p.p[2], p.yaw, p.pitch, v.me.hp, p.weapon, v.me.act.as_ref().map(|a| a.1), v.me.hint);
     if !matches!(s.phase(), net::Phase::Playing | net::Phase::Returning) {
         next.set(Phase::Menu);
     }

@@ -122,8 +122,8 @@ fn bursts(f: Fx) -> &'static [Burst] {
 fn tongue() -> Mesh {
     const SIDES: u32 = 6;
     let (mut pos, mut normal, mut color, mut index) = (vec![], vec![], vec![], vec![]);
-    let outer: [(f32, f32, [f32; 4]); 4] = [(0.0, 0.32, [1.5, 0.42, 0.05, 0.75]), (0.22, 0.5, [1.35, 0.27, 0.02, 0.8]), (0.58, 0.28, [1.0, 0.11, 0.01, 0.55]), (1.0, 0.0, [0.6, 0.03, 0.0, 0.0])];
-    let inner: [(f32, f32, [f32; 4]); 4] = [(0.0, 0.18, [1.9, 0.95, 0.22, 0.9]), (0.15, 0.28, [1.9, 0.8, 0.13, 0.9]), (0.36, 0.15, [1.6, 0.5, 0.05, 0.7]), (0.62, 0.0, [1.2, 0.2, 0.01, 0.0])];
+    let outer: [(f32, f32, [f32; 4]); 4] = [(0.0, 0.5, [1.5, 0.42, 0.05, 0.25]), (0.18, 0.42, [1.4, 0.3, 0.02, 0.75]), (0.52, 0.2, [1.0, 0.12, 0.01, 0.6]), (1.0, 0.0, [0.6, 0.03, 0.0, 0.0])];
+    let inner: [(f32, f32, [f32; 4]); 4] = [(0.0, 0.3, [1.9, 0.95, 0.22, 0.4]), (0.12, 0.24, [1.9, 0.8, 0.13, 0.9]), (0.34, 0.12, [1.6, 0.5, 0.05, 0.7]), (0.62, 0.0, [1.2, 0.2, 0.01, 0.0])];
     for rings in [inner, outer] {
         let base = pos.len() as u32;
         for (y, r, c) in rings {
@@ -168,7 +168,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
             // Цвет пламени лежит в вершинах.
             Stuff::Flame => ([1.0; 3], [0.0; 3], 0.99),
             Stuff::Ember => ([1.0, 0.3, 0.05], [2.6, 0.4, 0.03], 1.0),
-            Stuff::Smoke => ([0.05, 0.05, 0.05], [0.0; 3], 0.5),
+            Stuff::Smoke => ([0.022, 0.02, 0.019], [0.0; 3], 0.42),
             Stuff::Blood => ([0.12, 0.006, 0.004], [0.0; 3], 1.0),
             Stuff::Shard => ([0.55, 0.65, 0.68], [0.0; 3], 1.0),
             Stuff::Chip => ([0.32, 0.2, 0.09], [0.0; 3], 1.0),
@@ -177,7 +177,8 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
             base_color: Color::linear_rgba(color[0], color[1], color[2], alpha),
             emissive: LinearRgba::rgb(glow[0], glow[1], glow[2]),
             alpha_mode: if alpha < 1.0 { AlphaMode::Blend } else { AlphaMode::Opaque },
-            unlit: s == Stuff::Flame,
+            // Дым не красим светом огня: подсвеченный, он выглядит оранжевыми шарами.
+            unlit: matches!(s, Stuff::Flame | Stuff::Smoke),
             cull_mode: None,
             base_color_texture: (s == Stuff::Smoke).then(|| soft.clone()),
             perceptual_roughness: if s == Stuff::Shard { 0.1 } else { 0.9 },
@@ -274,7 +275,7 @@ fn drift(mut commands: Commands, time: Res<Time>, eye: Single<&Transform, (With<
 /// Огонь на полу: языки пламени по всему кругу, дым и мерцающий свет.
 fn burn(mut commands: Commands, s: Res<Session>, time: Res<Time>, mut k: ResMut<Kit>, motes: Query<(), With<Mote>>, mut lights: Query<(Entity, &mut PointLight, &mut Transform), With<Blaze>>, mut tongues: Query<(&Tongue, &ChildOf, &mut Transform), Without<Blaze>>) {
     const SPARK: Burst = Burst { stuff: Stuff::Ember, n: 7, speed: 0.4, up: 1.6, fall: -0.4, life: 0.9, size: 0.03, grow: 0.3 };
-    const REEK: Burst = Burst { stuff: Stuff::Smoke, n: 14, speed: 0.25, up: 1.3, fall: -0.2, life: 2.0, size: 0.55, grow: 2.2 };
+    const REEK: Burst = Burst { stuff: Stuff::Smoke, n: 14, speed: 0.3, up: 1.4, fall: -0.2, life: 2.2, size: 0.45, grow: 2.6 };
     let v = s.now();
     let dt = time.delta_secs();
     let mut free = CROWD.saturating_sub(motes.iter().len());

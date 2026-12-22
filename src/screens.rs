@@ -576,7 +576,7 @@ fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, v: &View, score
     if let Some(s) = score {
         line(String::new(), s.into());
     }
-    line("Убито тел".into(), e.kills.to_string());
+    line("Убито зомби".into(), e.kills.to_string());
     line("Обыскано ящиков".into(), e.searched.to_string());
     line("Город".into(), format!("№ {}", e.setup.seed));
     if e.players.len() > 1 {

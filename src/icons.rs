@@ -4,7 +4,7 @@ use crate::{
     arms::weapon,
     props::blocks,
     shapes::faces,
-    textures::{fbm, hash, step},
+    textures::{fbm, step},
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -88,9 +88,8 @@ pub struct Icons {
     pub ring: Handle<Image>,
     /// Полоса из `LIDS` кадров: от щёлки до открытого глаза.
     pub eye: Handle<Image>,
-    /// Иней и капли крови по краям экрана, тяжёлое веко, тетрадный лист, складская бирка.
+    /// Иней по краям экрана, тяжёлое веко, тетрадный лист, складская бирка.
     pub frost: Handle<Image>,
-    pub blood: Handle<Image>,
     pub lid: Handle<Image>,
     pub paper: Handle<Image>,
     pub tag: Handle<Image>,
@@ -349,34 +348,6 @@ fn frost() -> Image {
         [0.62, 0.7, 0.76, k * (0.25 + 0.55 * fbm(u, v, 110, 2, 503))]
     })
 }
-/// Брызги крови у боковых краёв: рваные пятна, от некоторых вниз бежит сужающийся потёк.
-fn blood() -> Image {
-    let drops: Vec<[f32; 5]> = (0..13)
-        .map(|k| {
-            let r = |n: i32| hash(k, n, 91);
-            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
-            let size = 0.012 + 0.06 * r(3).powi(3);
-            // Капля помельче, чем дальше от края. Потёк есть у каждой третьей.
-            [side * (1.0 - 0.13 * r(1)), r(2) * 1.9 - 1.0, size, if k % 3 == 0 { 0.08 + 0.2 * r(4) } else { 0.0 }, r(5) * TAU]
-        })
-        .collect();
-    veil(|x, y| {
-        let (u, v) = (x * 0.5 + 0.5, y * 0.5 + 0.5);
-        // Край плавает в двух масштабах, поэтому круга нигде нет.
-        let rough = (fbm(u, v, 24, 2, 511) - 0.5) * 0.05 + (fbm(u, v, 90, 2, 512) - 0.5) * 0.022;
-        let near = drops.iter().map(|&[a, b, size, run, turn]| {
-            let (dx, dy) = ((x - a) * 16.0 / 9.0, y - b);
-            let (s, c) = turn.sin_cos();
-            let blot = ((dx * c + dy * s) * 0.7).hypot((dy * c - dx * s) * 1.25) - size;
-            let part = dy / run.max(1e-3);
-            let wave = 0.006 * (dy * 34.0 + turn).sin();
-            let tail = if run > 0.0 && (0.0..1.0).contains(&part) { (dx - wave).abs() - size * 0.3 * (1.0 - part).powf(0.7) } else { 1.0 };
-            (blot + rough).min(tail + rough * 0.12)
-        });
-        let d = near.fold(f32::MAX, f32::min);
-        [0.05, 0.003, 0.002, (0.5 - d * 150.0).clamp(0.0, 0.88)]
-    })
-}
 /// Верхнее веко: выгнутая тёмная створка. Нижнее — она же вверх ногами.
 fn lid() -> Image {
     veil(|x, y| [0.012, 0.008, 0.007, step(0.6 + 0.4 * x * x, 0.1 + 0.4 * x * x, y)])
@@ -414,7 +385,6 @@ impl FromWorld for Icons {
             ring: a.add(ring()),
             eye: a.add(eye()),
             frost: a.add(frost()),
-            blood: a.add(blood()),
             lid: a.add(lid()),
             paper: a.add(paper()),
             tag: a.add(tag()),

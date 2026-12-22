@@ -155,6 +155,13 @@ fn facade(b: B) -> bool {
     matches!(b, B::Panel | B::PanelB | B::Brick | B::BrickY | B::Stucco | B::StuccoG)
 }
 
+/// Одинокий блок другой отделки в простенке между окнами выглядит щитом, который повесили мимо проёма.
+/// Рисуем его той же стеной, что над ним и под ним.
+fn wall(b: B, at: Cell, get: &impl Fn(Cell) -> B) -> B {
+    let (up, down) = (get(add(at, [0, 1, 0])), get(add(at, [0, -1, 0])));
+    if facade(b) && up == down && facade(up) { up } else { b }
+}
+
 /// Пол под клеткой, если она в помещении: над ней есть потолок, под ней настелен пол.
 fn indoors(c: Cell, get: &impl Fn(Cell) -> B) -> Option<B> {
     let roof = (1..=FLOOR).map(|d| get([c[0], c[1] + d, c[2]])).any(|b| matches!(b, B::Floor | B::Tile | B::Roof | B::RoofR | B::WoodD));
@@ -165,6 +172,7 @@ fn indoors(c: Cell, get: &impl Fn(Cell) -> B) -> Option<B> {
 /// Слой грани куба в клетке `at`.
 pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
     let (up, down) = (dir == 2, dir == 3);
+    let b = wall(b, at, get);
     let paper = |y: i32| [L::PaperA, L::PaperB, L::PaperC, L::PaperD][(((y - G - 1).div_euclid(FLOOR) * 7) & 3) as usize];
     let floor = if !up && !down && (facade(b) || b == B::Wallpaper) { indoors(add(at, DIRS[dir]), get) } else { None };
     if facade(b) {
@@ -629,6 +637,15 @@ mod tests {
     #[test]
     fn layers_match_order() {
         assert!(ALL.iter().enumerate().all(|(i, l)| *l as usize == i));
+    }
+
+    /// Простенок другой отделки рисуется стеной, а стык двух отделок по высоте остаётся.
+    #[test]
+    fn lone_block_takes_wall() {
+        let lone = |c: Cell| if c == [0, 5, 0] { B::BrickY } else { B::Panel };
+        assert_eq!(wall(B::BrickY, [0, 5, 0], &lone), B::Panel);
+        let half = |c: Cell| if c[1] < 5 { B::Brick } else { B::Stucco };
+        assert_eq!((wall(B::Stucco, [0, 5, 0], &half), wall(B::Brick, [0, 4, 0], &half)), (B::Stucco, B::Brick));
     }
 
     /// Мебель смотрит от стены, а форма при повороте остаётся внутри клетки.
