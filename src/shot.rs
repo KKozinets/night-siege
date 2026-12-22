@@ -4,9 +4,9 @@
 //! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
 //! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
-//! `--pause`, `--help`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
+//! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--row` (показать быстрые клавиши). `--menu home|new|help|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--row` (показать быстрые клавиши). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--size 1920x1080` — размер окна.
 use crate::{
     Phase, Quit,
@@ -119,14 +119,16 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--loot" => s.stage.loot = true,
             "--row" => s.row = true,
             "--help" => s.screen = Screen::Help,
+            "--settings" => s.screen = Screen::Settings,
             "--menu" => {
                 s.page = Some(match value()?.as_str() {
                     "home" => Page::Home,
                     "new" => Page::New,
                     "help" => Page::Help,
+                    "settings" => Page::Settings,
                     "net" => Page::Net,
                     "lobby" => Page::Lobby,
-                    v => return Err(format!("--menu: home, new, help, net или lobby, а не {v}")),
+                    v => return Err(format!("--menu: home, new, help, settings, net или lobby, а не {v}")),
                 });
             }
             "--sleep" => s.stage.sleep = true,

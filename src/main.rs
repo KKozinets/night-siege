@@ -21,6 +21,7 @@ mod player;
 mod props;
 mod screens;
 mod session;
+mod settings;
 mod shapes;
 mod shot;
 mod sky;
@@ -118,7 +119,7 @@ fn capture(screen: Res<Screen>, s: Option<ResMut<Session>>, phase: Res<State<Pha
         cursor.0.grab_mode = if want { CursorGrabMode::Locked } else { CursorGrabMode::None };
     }
     // Одиночная партия на паузе стоит. Пока строится город, время тоже не копится.
-    let still = playing && matches!(*screen, Screen::Pause | Screen::Help) && s.as_ref().is_some_and(|s| s.pausable());
+    let still = playing && matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) && s.as_ref().is_some_and(|s| s.pausable());
     if still != time.is_paused() {
         if still { time.pause() } else { time.unpause() }
         if let Some(mut s) = s {
@@ -147,7 +148,7 @@ fn main() -> AppExit {
         .init_resource::<Controls>()
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
-        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), ui::plugin, (menu::plugin, lobby::plugin), hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
+        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     if !auto {

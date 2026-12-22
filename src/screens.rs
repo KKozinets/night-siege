@@ -27,6 +27,7 @@ enum Sheet {
     Journal,
     Pause,
     Help,
+    Settings,
     Sleep,
     End,
 }
@@ -98,13 +99,14 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     commands.spawn(veil(Sheet::Pause, 4)).with_children(|p| {
         p.spawn(title(&f, "ПАУЗА"));
         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT, BODY) }).with_children(|p| {
-            for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Закончить партию", Press::Leave), ("Выйти из игры", Press::Quit)] {
+            for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Настройки", Press::Settings), ("Закончить партию", Press::Leave), ("Выйти из игры", Press::Quit)] {
                 p.spawn(item(&f, t, ITEM, press));
             }
             p.spawn((Said, text(&f, "", TEXT, DIM)));
         });
     });
     commands.spawn(veil(Sheet::Help, 4)).with_children(|p| help(p, &f));
+    commands.spawn(veil(Sheet::Settings, 4)).with_children(|p| crate::settings::sheet(p, &f));
     commands.spawn((Sheet::Sleep, Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, flex_direction: FlexDirection::Column, row_gap: px(24), ..full() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.94)), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
         p.spawn((SleepClock, stencil(&f, "", 84.0, 500, BONE)));
         p.spawn(row(12.0)).with_children(|p| {
@@ -154,6 +156,7 @@ fn visible(s: Res<Session>, screen: Res<Screen>, mut sheets: Query<(&Sheet, &mut
             Sheet::Journal => *screen == Screen::Journal && !end,
             Sheet::Pause => *screen == Screen::Pause && !end,
             Sheet::Help => *screen == Screen::Help && !end,
+            Sheet::Settings => *screen == Screen::Settings && !end,
             Sheet::Sleep => v.me.asleep && !end,
             Sheet::End => end,
         };
@@ -165,7 +168,7 @@ fn hide(mut sheets: Query<&mut Visibility, With<Sheet>>, mut screen: ResMut<Scre
     *screen = Screen::Game;
 }
 
-fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Screen>, window: Single<Ref<Window>>, auto: Option<Res<Shots>>, mut reading: ResMut<Reading>) {
+fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Screen>, point: Res<Point>, mut c: ResMut<Controls>, window: Single<Ref<Window>>, auto: Option<Res<Shots>>, mut reading: ResMut<Reading>) {
     if s.now().summary.is_some() {
         return;
     }
@@ -173,10 +176,10 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Scr
     if keys.just_pressed(KeyCode::Escape) {
         *screen = match *screen {
             Screen::Game => Screen::Pause,
-            Screen::Help => Screen::Pause,
+            Screen::Help | Screen::Settings => Screen::Pause,
             _ => Screen::Game,
         };
-    } else if !matches!(*screen, Screen::Pause | Screen::Help) && !s.now().me.down {
+    } else if !matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) && !s.now().me.down {
         if keys.just_pressed(KeyCode::Tab) {
             *screen = toggle(*screen, Screen::Bag);
         }
@@ -184,6 +187,12 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Scr
             *screen = toggle(*screen, Screen::Journal);
             // Открывают ради новой записки.
             reading.0 = 0;
+        }
+        if *screen == Screen::Bag
+            && keys.just_pressed(KeyCode::KeyG)
+            && let Some(i) = point.item
+        {
+            discard(&mut c, &s, i, &keys);
         }
     }
     // Ушли в другое окно — пауза.
@@ -215,6 +224,14 @@ fn worst(all: &[Wound], p: Part) -> Option<&Wound> {
     all.iter().filter(|w| w.part == p).max_by(|a, b| a.bleeds().cmp(&b.bleeds()).then(b.dressed.cmp(&a.dressed)).then(a.size.total_cmp(&b.size)))
 }
 
+/// Выбросить одну вещь, с Shift все такие же. Их уже может не быть: бирка обновляется в следующем кадре.
+fn discard(c: &mut Controls, s: &Session, i: Item, keys: &ButtonInput<KeyCode>) {
+    let n = s.now().me.bag.get(i as usize).copied().unwrap_or(0);
+    if n > 0 {
+        c.put_down(i, if keys.pressed(KeyCode::ShiftLeft) { n } else { 1 });
+    }
+}
+
 /// Щелчок по вещи или по ране.
 fn click(e: On<PointerPress>, s: Option<Res<Session>>, things: Query<&Press>, limbs: Query<&Limb>, point: Res<Point>, keys: Res<ButtonInput<KeyCode>>, mut c: ResMut<Controls>) {
     let Some(s) = s else { return };
@@ -223,7 +240,7 @@ fn click(e: On<PointerPress>, s: Option<Res<Session>>, things: Query<&Press>, li
         if left {
             c.apply(*i);
         } else if right {
-            c.put_down(*i, if keys.pressed(KeyCode::ShiftLeft) { s.now().me.bag[*i as usize] } else { 1 });
+            discard(&mut c, &s, *i, &keys);
         }
     } else if let Ok(l) = limbs.get(e.entity)
         && left
@@ -460,18 +477,20 @@ fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row) {
         p.spawn((Node { width: percent(100), height: px(2), margin: UiRect::vertical(px(14)), ..default() }, BackgroundColor(INK.with_alpha(0.45))));
         p.spawn((Node { justify_content: JustifyContent::SpaceBetween, ..row(0.0) }, children![stencil(f, format!("{} шт.", r.n), 25.0, 400, INK), stencil(f, format!("{} кг", weight(r.kg)), 25.0, 400, INK)]));
     });
-    let mut deed = |k: &str, what: &str, color: Color| {
+    let mut deed = |keys: &[&str], what: &str, color: Color| {
         p.spawn(row(12.0)).with_children(|p| {
-            p.spawn(key(f, k, color));
+            for k in keys {
+                p.spawn(key(f, *k, color));
+            }
             p.spawn(text(f, what, 25.0, color));
         });
     };
     if let Some(d) = &r.deed {
-        deed("ЛКМ", &d.text, if d.ready { BONE } else { DIM.with_alpha(0.55) });
+        deed(&["ЛКМ"], &d.text, if d.ready { BONE } else { DIM.with_alpha(0.55) });
     }
-    deed("ПКМ", "Положить", DIM);
+    deed(&["G", "ПКМ"], "Выбросить", BONE);
     if r.n > 1 {
-        deed("Shift + ПКМ", "Положить все", DIM);
+        deed(&["Shift", "G"], "Выбросить все", BONE);
     }
 }
 /// Вес мелочи: патрон не весит «0 кг».

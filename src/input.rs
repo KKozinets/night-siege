@@ -16,7 +16,7 @@ const GAP: f32 = 0.07;
 pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];
 
 /// Управление для экрана помощи. Подсказки партии называют те же клавиши.
-pub const HELP: [(&[&str], &str); 20] = [
+pub const HELP: [(&[&str], &str); 21] = [
     (&["W", "A", "S", "D"], "Идти"),
     (&["Shift"], "Бежать: быстро устаёте, вас слышно"),
     (&["Ctrl"], "Пригнуться: хуже видно, шагов не слышно"),
@@ -35,6 +35,7 @@ pub const HELP: [(&[&str], &str); 20] = [
     (&["Колесо"], "Сменить оружие"),
     (&["4", "5", "6"], "Поесть, попить, лечиться"),
     (&["Tab"], "Сумка: время идёт, пока она открыта"),
+    (&["G"], "Выбросить то, что в руках или выбрано в сумке"),
     (&["J"], "Записки"),
     (&["Esc"], "Пауза"),
 ];
@@ -86,6 +87,9 @@ impl Controls {
         self.sleep |= keys.just_pressed(KeyCode::KeyZ);
         self.reload |= keys.just_pressed(KeyCode::KeyR);
         self.trigger |= keys.just_pressed(KeyCode::KeyT);
+        if keys.just_pressed(KeyCode::KeyG) {
+            self.drops.extend(me.weapon.map(|w| (w, 1)));
+        }
         self.attack |= mouse.just_pressed(MouseButton::Left);
         self.strike = me.repeat && mouse.pressed(MouseButton::Left);
         if mouse.just_pressed(MouseButton::Right) {
@@ -217,6 +221,22 @@ mod tests {
         assert!(i.press && i.attack && i.sleep && !i.hold);
         let i = d.c.take(1.0);
         assert!(!i.press && !i.attack && !i.sleep);
+    }
+
+    /// G выбрасывает то, что в руках, один раз за нажатие; с пустыми руками — ничего.
+    #[test]
+    fn drop_key_empties_the_hand() {
+        let mut d = Desk::new();
+        d.keys.press(KeyCode::KeyG);
+        d.frame();
+        assert_eq!(d.c.take(1.0).drop, None);
+        d.keys.release(KeyCode::KeyG);
+        d.me.weapon = Some(Item::Axe);
+        d.keys.press(KeyCode::KeyG);
+        d.frame();
+        d.frame();
+        assert_eq!(d.c.take(1.0).drop, Some((Item::Axe, 1)));
+        assert_eq!(d.c.take(1.0).drop, None);
     }
 
     /// Два шага за один кадр: разовое нажатие достаётся первому, удержание — обоим.
