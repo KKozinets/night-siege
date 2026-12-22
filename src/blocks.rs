@@ -173,10 +173,16 @@ fn wall(b: B, at: Cell, get: &impl Fn(Cell) -> B) -> B {
     if facade(b) && up != b && up == down && facade(up) && !belt() { up } else { b }
 }
 
+/// Во что пожар, улей и огород в квартире превращают пол.
+fn wreck(b: B) -> bool {
+    matches!(b, B::Slime | B::Burnt | B::Dirt)
+}
 /// Пол под клеткой, если она в помещении: над ней есть потолок, под ней настелен пол.
 fn indoors(c: Cell, get: &impl Fn(Cell) -> B) -> Option<B> {
-    let roof = (1..=FLOOR).map(|d| get([c[0], c[1] + d, c[2]])).any(|b| b.floor() || matches!(b, B::Roof | B::RoofR | B::WoodD));
+    let roof = (1..=FLOOR).map(|d| get([c[0], c[1] + d, c[2]])).any(|b| b.floor() || wreck(b) || matches!(b, B::Roof | B::RoofR | B::WoodD));
     let floor = (1..=FLOOR).map(|d| get([c[0], c[1] - d, c[2]])).find(|b| full(*b))?;
+    // Выгоревший или заросший пол: стены всё равно в обоях.
+    let floor = if wreck(floor) { B::Floor } else { floor };
     (roof && floor.floor()).then_some(floor)
 }
 
@@ -193,8 +199,8 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         };
         [L::PaperA, L::PaperB, L::PaperC, L::PaperD][(((y - G - 1).div_euclid(FLOOR) * 7 + k) & 3) as usize]
     };
-    let floor = if !up && !down && (facade(b) || b == B::Wallpaper) { indoors(add(at, DIRS[dir]), get) } else { None };
-    if facade(b) {
+    let floor = if !up && !down && (facade(b) || matches!(b, B::Wallpaper | B::Concrete)) { indoors(add(at, DIRS[dir]), get) } else { None };
+    if facade(b) || b == B::Concrete {
         match floor {
             Some(B::Tile) => return L::Paint,
             Some(f) => return paper(at[1], f),

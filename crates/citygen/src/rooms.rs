@@ -155,8 +155,21 @@ impl City {
                 }
             }
         }
+        // Сначала кровати: им нужно больше всего места. Если в спальне не встала, спят в другой комнате.
+        let mut slept = false;
         for rm in &rooms {
-            assert!(rm.keep.iter().all(|k| rm.r.has(k.0, k.1)), "{area:?} {:?} {:?}: {:?} {:?} {:?}", e.at, e.dir, rm.r, rm.keep, rm.role);
+            slept |= self.sleeping(p, y, rm, taste);
+        }
+        if !slept {
+            let mut other: Vec<&Room> = rooms.iter().filter(|r| r.role != Role::Bath).collect();
+            other.sort_by_key(|r| std::cmp::Reverse(r.r.w() * r.r.d()));
+            for rm in other {
+                if self.bed(p, y, rm, false, false) {
+                    break;
+                }
+            }
+        }
+        for rm in &rooms {
             self.fill(p, y, rm, taste, kind);
         }
     }
@@ -376,34 +389,38 @@ impl City {
 
     // ---------- Обстановка ----------
 
+    /// Кровати комнаты. true, если хоть одна встала.
+    fn sleeping(&mut self, p: Pen, y: i32, rm: &Room, taste: Taste) -> bool {
+        use Role::*;
+        let area = rm.r.w() * rm.r.d();
+        let poor = matches!(taste, Taste::Poor | Taste::Bare);
+        match rm.role {
+            Sleep => {
+                let double = !poor && rm.r.w().min(rm.r.d()) >= 3 && area >= 9;
+                self.bed(p, y, rm, double, taste == Taste::Bare)
+            }
+            Kids => {
+                let one = self.bed(p, y, rm, false, false);
+                if area >= 12 && self.r.chance(0.6) {
+                    self.bed(p, y, rm, false, false);
+                }
+                one
+            }
+            Single | Studio | Lodger => {
+                let double = taste == Taste::Modern && area >= 20;
+                let mat = taste == Taste::Bare || (taste == Taste::Poor && self.r.chance(0.5));
+                self.bed(p, y, rm, double, mat)
+            }
+            _ => false,
+        }
+    }
+
     fn fill(&mut self, p: Pen, y: i32, rm: &Room, taste: Taste, kind: Kind) {
         use Role::*;
         let area = rm.r.w() * rm.r.d();
         let poor = matches!(taste, Taste::Poor | Taste::Bare);
         let spare = if self.theme == Theme::Robbed { 0.55 } else { 1.0 };
         let odds = |c: &mut City, k: f32| c.r.chance(k * spare);
-        // Спальное место важнее всего, ему место первым.
-        match rm.role {
-            Sleep => {
-                let double = !poor && rm.r.w().min(rm.r.d()) >= 3 && area >= 9;
-                self.bed(p, y, rm, double, taste == Taste::Bare);
-            }
-            Kids => {
-                self.bed(p, y, rm, false, false);
-                if area >= 12 && self.r.chance(0.6) {
-                    self.bed(p, y, rm, false, false);
-                }
-            }
-            Single | Studio | Lodger => {
-                let double = taste == Taste::Modern && area >= 20;
-                let mat = taste == Taste::Bare || (taste == Taste::Poor && self.r.chance(0.5));
-                self.bed(p, y, rm, double, mat);
-            }
-            Study if self.r.chance(0.4) => {
-                self.long(p, y, rm, B::Sofa);
-            }
-            _ => {}
-        }
         // Вещи того, кто здесь жил.
         let more: &[(B, f32)] = match (self.theme, rm.role) {
             (Theme::Doctor, Bath | Kitchen | Living | Single | Studio) => &[(B::MedBox, 1.0), (B::MedBox, 0.5)],
@@ -499,6 +516,9 @@ impl City {
                 }
             }
             Study => {
+                if self.r.chance(0.4) {
+                    self.long(p, y, rm, B::Sofa);
+                }
                 self.table(p, y, rm, 1);
                 self.row(p, y, rm, &[B::Shelf, B::Shelf, B::Cabinet][..if spare < 1.0 { 1 } else { 3 }], kind);
             }
@@ -547,9 +567,9 @@ impl City {
         }
     }
 
-    /// Ремонт: мешки, доски, козлы.
+    /// Ремонт: ящики, штабеля досок, козлы.
     fn repair(&mut self, p: Pen, y: i32, rm: &Room, kind: Kind) {
-        for b in [B::Crate, B::WoodD, B::Table, B::Concrete] {
+        for b in [B::Crate, B::WoodD, B::Table, B::WoodD] {
             if self.r.chance(0.5) {
                 self.wallside(p, y, rm, b, kind);
             }
@@ -592,9 +612,25 @@ impl City {
         if spots.iter().any(|&s| b.loot() && shut(s)) {
             return false;
         }
-        // К прежним ящикам, раковине и кровати тоже надо подойти.
-        let old = spots.iter().flat_map(|s| SIDES.map(|d| step(*s, d))).filter(|n| r.has(n.0, n.1) && !spots.contains(n));
-        !old.filter(|n| self.look(p, n.0, y, n.1).loot()).any(shut)
+        // К прежним ящикам и к кровати тоже надо подойти. У кровати хватает одного свободного места сбоку.
+        let mut old = spots.iter().flat_map(|s| SIDES.map(|d| step(*s, d))).filter(|n| r.has(n.0, n.1) && !spots.contains(n));
+        !old.any(|n| match self.look(p, n.0, y, n.1) {
+            B::Bed => {
+                let mut bed = vec![n];
+                let mut k = 0;
+                while k < bed.len() {
+                    for d in SIDES {
+                        let m = step(bed[k], d);
+                        if !bed.contains(&m) && r.has(m.0, m.1) && self.look(p, m.0, y, m.1) == B::Bed {
+                            bed.push(m);
+                        }
+                    }
+                    k += 1;
+                }
+                bed.into_iter().all(shut)
+            }
+            b => b.loot() && shut(n),
+        })
     }
     fn set(&mut self, p: Pen, y: i32, s: (i32, i32), b: B, kind: Kind) {
         self.put(p, s.0, y, s.1, b);

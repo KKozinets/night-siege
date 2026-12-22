@@ -96,6 +96,26 @@ pub(crate) struct Look {
     pub back: bool,
 }
 
+/// Столбец стены: окна, простенок между ними или глухая стена, где окон нет совсем.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bay {
+    Pane,
+    Pier,
+    Blind,
+}
+
+/// Торец подъезда. Когда квартал застроен целиком, в торцах, к которым никто не примкнул, прорезают окна.
+#[derive(Clone, Copy)]
+pub(crate) struct Side {
+    p: Pen,
+    /// Столбец стены, шаг наружу, глубина дома.
+    u: i32,
+    out: i32,
+    d: i32,
+    floors: i32,
+    look: Look,
+}
+
 /// Чей это облик: у каждого времени свои материалы и приёмы.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Era {
@@ -172,14 +192,14 @@ impl Look {
         Look { wall, base, trim, panes, skin, top, tiles: r.pick(&[B::RoofR, B::Roof, B::RoofR, B::Metal]), balcony, back: r.chance(0.5) }
     }
 
-    /// Стена в клетке фасада: k вдоль, f этаж, h высота над полом (-1 — перекрытие).
-    fn skin(&self, k: i32, len: i32, f: i32, h: i32, floors: i32) -> B {
-        let pane = self.panes.at(k, len);
+    /// Стена в клетке фасада: k вдоль, f этаж, h высота над полом (-1 — перекрытие). side — что здесь за столбец.
+    fn skin(&self, k: i32, len: i32, f: i32, h: i32, floors: i32, side: Bay) -> B {
+        let pane = side == Bay::Pane;
         let trim = match self.skin {
             Skin::Plain => false,
             Skin::Belts => h == -1 && f > 0,
             Skin::WideBelts => h == -1 && f > 0 && f % 2 == 1 || h == 2 && f % 2 == 0 && f > 0,
-            Skin::Strips => !pane && k > 0 && k < len - 1 && f > 0,
+            Skin::Strips => side == Bay::Pier && k > 0 && k < len - 1 && f > 0,
             Skin::Aprons => pane && h <= 0 && f > 0,
             Skin::Crown => f == floors - 1 && floors > 1 && h >= 0,
             Skin::Corners => (k <= 1 || k >= len - 2) && (k == 0 || k == len - 1 || (f * FLOOR + h).rem_euclid(4) < 2),
@@ -266,6 +286,20 @@ impl City {
         let wins = |u: i32| look.panes.at(u, w) && !(cu - 1..=cu + 2).contains(&u);
         let ends = |v: i32| lone && look.panes.at(v, d);
         let pier = |along: bool, k: i32| if along { !wins(k) } else { !ends(k) };
+        let bay = |front: bool, u: i32, v: i32| {
+            if front {
+                if wins(u) || (cut == Split::Tee && v > 0 && look.panes.at(u, w)) { Bay::Pane } else { Bay::Pier }
+            } else if !lone {
+                Bay::Blind
+            } else if ends(v) {
+                Bay::Pane
+            } else {
+                Bay::Pier
+            }
+        };
+        if !lone && floors > 1 {
+            self.sides.extend([(0, -1), (w - 1, 1)].map(|(u, out)| Side { p, u, out, d, floors, look: *look }));
+        }
         for f in 0..=floors {
             let y = G + 1 + f * FLOOR;
             for u in 0..w {
@@ -273,14 +307,15 @@ impl City {
                     let front = v == 0 || v == d - 1;
                     let edge = front || u == 0 || u == w - 1;
                     let (k, len) = if front { (u, w) } else { (v, d) };
-                    self.put(p, u, y - 1, v, if edge { look.skin(k, len, f.min(floors - 1), if f == floors { 2 } else { -1 }, floors) } else if f < floors { B::Floor } else if matches!(look.top, Top::Flat | Top::Cornice) { B::Roof } else { B::Floor });
+                    let side = bay(front, u, v);
+                    self.put(p, u, y - 1, v, if edge { look.skin(k, len, f.min(floors - 1), if f == floors { 2 } else { -1 }, floors, side) } else if f < floors { B::Floor } else if matches!(look.top, Top::Flat | Top::Cornice) { B::Roof } else { B::Floor });
                     if f == floors {
                         continue;
                     }
                     let core = (u == cu - 1 || u == cu + 2) && v < hall || (v == hall && (cu - 1..=cu + 2).contains(&u));
                     for h in 0..3 {
-                        let pane = h >= 1 && if front { wins(u) || (cut == Split::Tee && v > 0 && look.panes.at(u, w)) } else { edge && ends(v) };
-                        let b = if pane { B::Glass } else if edge { look.skin(k, len, f, h, floors) } else if core { B::Wallpaper } else { B::Air };
+                        let pane = h >= 1 && edge && side == Bay::Pane;
+                        let b = if pane { B::Glass } else if edge { look.skin(k, len, f, h, floors, side) } else if core { B::Wallpaper } else { B::Air };
                         self.put(p, u, y + h, v, b);
                     }
                 }
@@ -427,6 +462,26 @@ impl City {
                 }
             }
             self.door(p, cu + 1, y, 6);
+        }
+    }
+
+    /// Окна в торцах, которые остались открытыми, когда квартал застроен.
+    pub(crate) fn open_sides(&mut self) {
+        for s in std::mem::take(&mut self.sides) {
+            for f in 0..s.floors {
+                let y = G + 1 + f * FLOOR;
+                for v in 1..s.d - 1 {
+                    let clear = (1..=3).all(|k| (0..3).all(|h| self.look(s.p, s.u + s.out * k, y + h, v) == B::Air));
+                    let inner = (1..3).all(|h| self.look(s.p, s.u - s.out, y + h, v) == B::Air);
+                    if !s.look.panes.at(v, s.d) || !clear || !inner {
+                        continue;
+                    }
+                    for h in 0..3 {
+                        // Пожар и гнёзда ещё впереди: здесь только целая стена.
+                        self.put(s.p, s.u, y + h, v, if h > 0 { B::Glass } else { s.look.skin(v, s.d, f, h, s.floors, Bay::Pane) });
+                    }
+                }
+            }
         }
     }
 
@@ -800,7 +855,8 @@ impl City {
                     let edge = front || u == 0 || u == w - 1;
                     let (k, len) = if front { (u, w) } else { (v, d) };
                     let top = f == floors;
-                    self.put(p, u, y - 1, v, if edge { look.skin(k, len, f.min(floors - 1), if top { 2 } else { -1 }, floors) } else if top { B::Roof } else { halls });
+                    let side = if !front { Bay::Blind } else if look.panes.at(u, w) { Bay::Pane } else { Bay::Pier };
+                    self.put(p, u, y - 1, v, if edge { look.skin(k, len, f.min(floors - 1), if top { 2 } else { -1 }, floors, side) } else if top { B::Roof } else { halls });
                     if top {
                         if edge {
                             self.put(p, u, y, v, look.wall);
@@ -810,7 +866,7 @@ impl City {
                     let hall = v == c - 1 || v == c + 2;
                     for h in 0..3 {
                         let glass = front && look.panes.at(u, w) && h > 0;
-                        self.put(p, u, y + h, v, if glass { B::Glass } else if edge { look.skin(k, len, f, h, floors) } else if hall { B::Wallpaper } else { B::Air });
+                        self.put(p, u, y + h, v, if glass { B::Glass } else if edge { look.skin(k, len, f, h, floors, side) } else if hall { B::Wallpaper } else { B::Air });
                     }
                 }
             }

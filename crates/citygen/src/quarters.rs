@@ -320,6 +320,7 @@ impl City {
             self.yards(b, d);
             self.green(b, d);
         }
+        self.open_sides();
         self.avenues();
         self.cars();
     }
@@ -424,6 +425,44 @@ impl City {
         self.name(r, kind, floors, what, &street);
     }
 
+    /// Крыло во двор: с ним дом становится буквой Г. Строится, если за домом пусто.
+    fn wing(&mut self, b: &Block, r: Rect, face: u8, floors: i32, look: &Look, what: &str) {
+        let p = Pen::new(r, face);
+        let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
+        let (deep, len) = (self.r.range(10, 14).min(w), self.r.range(13, 21));
+        let first = self.r.chance(0.5);
+        for low in [first, !first] {
+            let u = if low { 0 } else { w - deep };
+            let lot = p.rect((u, d), (u + deep - 1, d + len - 1));
+            // Полосу сразу за домом занял он сам, дальше должно быть свободно и от чужих подходов.
+            let far = p.rect(((u - 2).max(0), d + 4), (u + deep + 1, d + len + 2));
+            let own = |c: &City| (lot.z0..=lot.z1).all(|z| (lot.x0..=lot.x1).all(|x| c.plan.zone(x, z) == b.id && (1..floors * FLOOR + 4).all(|h| c.w.get([x, G + h, z]) == B::Air) && c.w.get([x, G, z]) != B::Air));
+            if !self.vacant(b.id, far) || !own(self) {
+                continue;
+            }
+            // Окна, которые упёрлись бы в стену крыла, закладывают.
+            for a in u..u + deep {
+                for y in G + 1..G + 1 + floors * FLOOR {
+                    if self.look(p, a, y, d - 1) == B::Glass {
+                        self.put(p, a, y, d - 1, look.wall);
+                    }
+                }
+            }
+            // Фасад крыла смотрит в середину двора.
+            let ((x0, z0), (x1, z1)) = (p.at(0, 0), p.at(if low { 1 } else { -1 }, 0));
+            let front = match (x1 - x0, z1 - z0) {
+                (0, -1) => 0,
+                (0, _) => 1,
+                (-1, _) => 2,
+                _ => 3,
+            };
+            self.take(lot, front, 3, 1);
+            self.section(lot, front, floors, look, false, false);
+            self.sign(lot, front, Kind::Flat, floors, what);
+            return;
+        }
+    }
+
     fn center(&mut self, b: &Block) {
         self.ground_cover(b, B::Walk, 5);
         // Сталинский квартал строили целиком, доходные дома — каждый по-своему.
@@ -449,6 +488,9 @@ impl City {
             };
             c.section(r, face, f, &look, true, false);
             c.sign(r, face, Kind::Flat, f, "дом");
+            if f < 9 && c.r.chance(0.5) {
+                c.wing(b, r, face, f, &look, "дом");
+            }
             // Между домами иногда проход во двор.
             if c.r.chance(0.3) { 3 } else { 0 }
         });
@@ -469,6 +511,9 @@ impl City {
             let (f, look) = if wood { (c.r.range(2, 4), Look::new(&mut c.r, Era::Barrack)) } else { (c.r.range(2, 6), Look::new(&mut c.r, Era::Old)) };
             c.section(r, face, f, &look, f > 2 && !wood, lone);
             c.sign(r, face, Kind::Flat, f, if wood { "барак" } else { "старый дом" });
+            if !lone && f > 2 && c.r.chance(0.35) {
+                c.wing(b, r, face, f, &look, "старый дом");
+            }
         };
         let size = |r: &mut Rng, left: i32| {
             (left >= 12).then(|| {
@@ -517,6 +562,10 @@ impl City {
             };
             self.along(b, 12, 3, size, |c, r, face| {
                 c.stair(r, face, &mut home.borrow_mut());
+                if c.r.chance(0.2) {
+                    let (f, look) = (home.borrow().floors, home.borrow().look);
+                    c.wing(b, r, face, f, &look, if f < 6 { "пятиэтажка" } else { "панельный дом" });
+                }
                 if home.borrow().left > 0 {
                     return 0;
                 }

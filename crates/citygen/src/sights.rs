@@ -330,7 +330,7 @@ impl City {
         // Башенный кран: стрела над домом.
         let top = G + 6 + floors * FLOOR + 4;
         for y in G + 1..=top {
-            self.put(p, 4, y, 11, if y < top { B::Ladder } else { B::Metal });
+            self.put(p, 4, y, 11, B::Ladder);
             for (a, b) in [(-1, 0), (0, 1)] {
                 self.put(p, 4 + a, y, 11 + b, B::Metal);
             }
