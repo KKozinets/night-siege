@@ -1,8 +1,8 @@
 //! Случайный город: сетка улиц, река с мостами, районы, дома с комнатами и мебелью.
+use std::hash::Hash;
 use world::*;
 
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Flat,
     Shop,
@@ -19,7 +19,7 @@ pub enum Kind {
 }
 
 /// Кто жил в квартире: от этого зависит мебель и добыча.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Theme {
     Plain,
     Doctor,
@@ -34,7 +34,7 @@ pub enum Theme {
     Parts,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum District {
     Center,
     Old,
@@ -50,7 +50,7 @@ impl District {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Hash)]
 pub struct Rect {
     pub x0: i32,
     pub z0: i32,
@@ -73,7 +73,7 @@ impl Rect {
 }
 
 /// Здание, которое улей и карта называют по имени.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub struct Place {
     pub r: Rect,
     pub kind: Kind,
@@ -168,6 +168,17 @@ impl City {
         c.stories();
         c.finish();
         c
+    }
+
+    /// Сверка всего, что в городе постоянно, кроме блоков: у них своя (`World::digest`), и они в партии меняются.
+    /// По ней сохранение узнаёт, что генератор изменился или что партия поменяла в городе то, о чём сохранение не знает.
+    pub fn digest(&self, d: &mut Digest) {
+        // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
+        let City { w: _, boxes, flats, places, blocks, bridges, start, car, notes: _, nests, gates, river, shore, core, theme, r } = self;
+        let mut flats: Vec<_> = flats.iter().collect();
+        flats.sort();
+        (boxes, flats, places, blocks, bridges, start, car).hash(d);
+        (nests, gates, river, shore, core, theme, r.0).hash(d);
     }
 
     fn put(&mut self, p: Pen, u: i32, y: i32, v: i32, b: B) {

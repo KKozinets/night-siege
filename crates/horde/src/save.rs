@@ -1,0 +1,149 @@
+//! Что нужно сохранению от улья сверх обычного `Serialize`: большие поля шагов в коротком виде.
+use crate::*;
+use std::collections::VecDeque;
+
+/// Поле шагов стаи до цели приказа. Хранить его целиком нельзя: это миллионы чисел на стаю.
+/// Поэтому записано, откуда и докуда дошёл обход; само поле считается заново.
+#[derive(Serialize, Deserialize)]
+pub struct Flow {
+    goal: u32,
+    /// Сколько клеток было в графе, когда обход начался.
+    len: u32,
+    /// Сколько клеток обход уже обработал.
+    done: u32,
+    /// Где пересчёт отличается: пока обход шёл, в городе разбивали окна.
+    fix: Vec<(u32, u16)>,
+    /// Очередь обхода, если пересчёт даёт другую.
+    wave: Option<VecDeque<u32>>,
+}
+
+impl Flow {
+    fn new(g: &Group, nav: &Nav) -> Option<Self> {
+        let goal = *g.spots.first().filter(|_| !g.flow.is_empty())?;
+        let seen = g.flow.iter().filter(|&&d| d != FAR).count();
+        let mut f = Flow { goal, len: g.flow.len() as u32, done: (seen - g.wave.len()) as u32, fix: vec![], wave: None };
+        let (flow, wave) = f.count(nav);
+        f.fix = flow.iter().zip(&g.flow).enumerate().filter(|(_, (a, b))| a != b).map(|(n, (_, b))| (n as u32, *b)).collect();
+        if wave != g.wave {
+            f.wave = Some(g.wave.clone());
+        }
+        Some(f)
+    }
+
+    /// Тот же обход, что в `Horde::waves`.
+    fn count(&self, nav: &Nav) -> (Vec<u16>, VecDeque<u32>) {
+        let mut flow = vec![FAR; self.len as usize];
+        flow[self.goal as usize] = 0;
+        let mut wave = VecDeque::from([self.goal]);
+        for _ in 0..self.done {
+            let Some(c) = wave.pop_front() else { break };
+            let k = flow[c as usize] + 1;
+            for n in nav.near[c as usize] {
+                if n != NONE && flow.get(n as usize) == Some(&FAR) {
+                    flow[n as usize] = k;
+                    wave.push_back(n);
+                }
+            }
+        }
+        (flow, wave)
+    }
+
+    fn restore(self, nav: &Nav) -> Result<(Vec<u16>, VecDeque<u32>), String> {
+        if self.len as usize > nav.cells.len() || self.goal >= self.len {
+            return Err("маршрут стаи не подходит к этому городу".into());
+        }
+        let (mut flow, wave) = self.count(nav);
+        for (n, d) in self.fix {
+            *flow.get_mut(n as usize).ok_or("маршрут стаи испорчен")? = d;
+        }
+        Ok((flow, self.wave.unwrap_or(wave)))
+    }
+}
+
+/// Работа по стаям, разложенная на все ядра. Порядок ответов — порядок стай.
+fn spread<T: Send, R: Send>(jobs: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let n = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let size = jobs.len().div_ceil(n).max(1);
+    let mut jobs = jobs.into_iter();
+    std::thread::scope(|s| {
+        let mut run = vec![];
+        loop {
+            let part: Vec<T> = jobs.by_ref().take(size).collect();
+            if part.is_empty() {
+                break;
+            }
+            let f = &f;
+            run.push(s.spawn(move || part.into_iter().map(f).collect::<Vec<R>>()));
+        }
+        run.into_iter().flat_map(|r| r.join().expect("расчёт маршрута")).collect()
+    })
+}
+
+impl Horde {
+    /// Поля шагов всех стай для сохранения, по номеру стаи.
+    pub fn flows(&self, nav: &Nav) -> Vec<Option<Flow>> {
+        spread(self.groups.iter().collect(), |g| Flow::new(g, nav))
+    }
+
+    /// Вернуть поля шагов загруженному улью.
+    pub fn set_flows(&mut self, nav: &Nav, flows: Vec<Option<Flow>>) -> Result<(), String> {
+        if flows.len() != self.groups.len() {
+            return Err("маршрутов не столько, сколько стай".into());
+        }
+        let done = spread(flows, |f| f.map(|f| f.restore(nav)).transpose());
+        for (g, r) in self.groups.iter_mut().zip(done) {
+            (g.flow, g.wave) = r?.unwrap_or_default();
+        }
+        Ok(())
+    }
+
+    /// Все номера клеток, людей, стай и зданий, на которые ссылается улей, существуют. Проверка загруженного файла.
+    pub fn check(&self, nav: &Nav, city: &City, humans: usize) -> Result<(), String> {
+        let cell = |n: u32| (n as usize) < nav.cells.len();
+        let body = |b: &Body| {
+            let look = if let Mode::Look { at, .. } = b.mode { cell(at) } else { true };
+            look && cell(b.node) && b.path.iter().all(|&n| cell(n)) && b.want.is_none_or(cell) && b.group < self.groups.len() && b.target.is_none_or(|t| t < humans)
+        };
+        let group = |g: &Group| {
+            let left = if let Task::Search { left, .. } = &g.task { left.iter().all(|&n| cell(n)) } else { true };
+            left && g.spots.iter().all(|&n| cell(n)) && g.place.is_none_or(|p| p < city.places.len())
+        };
+        let fits = self.seen.len() == humans && self.chase.len() == humans && self.bodies.iter().all(body) && self.groups.iter().all(group);
+        if fits { Ok(()) } else { Err("улей в файле не подходит к этому городу".into()) }
+    }
+}
+
+/// Поле, где почти везде `FAR`: заполненные клетки, перед каждой — сколько пропущено, и пропуск в конце.
+pub(crate) mod sparse {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use world::FAR;
+
+    pub fn serialize<S: Serializer>(v: &[u16], s: S) -> Result<S::Ok, S::Error> {
+        let (mut near, mut gap) = (vec![], 0u32);
+        for &d in v {
+            if d == FAR {
+                gap += 1;
+            } else {
+                near.push((gap, d));
+                gap = 0;
+            }
+        }
+        (near, gap).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u16>, D::Error> {
+        let (near, tail) = <(Vec<(u32, u16)>, u32)>::deserialize(d)?;
+        // Поле не длиннее города: испорченный файл не должен занять всю память.
+        let len = near.iter().map(|n| n.0 as usize + 1).sum::<usize>() + tail as usize;
+        if len > (world::NX * world::NY * world::NZ) as usize {
+            return Err(serde::de::Error::custom("поле погони длиннее города"));
+        }
+        let mut v = Vec::with_capacity(len);
+        for (gap, d) in near {
+            v.resize(v.len() + gap as usize, FAR);
+            v.push(d);
+        }
+        v.resize(len, FAR);
+        Ok(v)
+    }
+}

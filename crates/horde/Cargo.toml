@@ -7,6 +7,7 @@ description = "Тела улья: стаи, задания, зрение, слу
 [dependencies]
 world.workspace = true
 citygen.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-//! Раскладка вещей по ящикам города по таблицам из data/loot.ron. Нужное для побега есть всегда.
+//! Раскладка вещей по ящикам города по таблицам из data/loot.ron. Нужное для побега есть всегда, если побег включён.
 use crate::*;
 
 impl Game {
@@ -48,6 +48,11 @@ impl Game {
         near.sort_by_key(|b| (b[0] - s[0]).pow(2) + (b[2] - s[2]).pow(2) + (b[1] - s[1]).pow(2) * 9);
         for (b, i) in near.iter().zip(&l.start) {
             self.loot.get_mut(b).expect("ящик").push(*i);
+        }
+        // Без побега детали машины ни к чему. Убираются после раскладки, чтобы остальное лежало одинаково в обоих режимах.
+        if !self.setup.escape {
+            let car = &self.rules.car;
+            self.loot.values_mut().for_each(|v| v.retain(|i| car.iter().all(|c| c.0 != *i)));
         }
     }
 }
