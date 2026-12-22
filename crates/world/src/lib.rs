@@ -87,6 +87,24 @@ pub enum B {
     Boards,
     /// Доски на окне. На двери — `Boards`.
     Planks,
+    /// Белый силикатный кирпич.
+    BrickW,
+    /// Терракотовая и голубая штукатурка.
+    StuccoR,
+    StuccoB,
+    /// Панель, облицованная мелкой плиткой.
+    PanelT,
+    /// Пол под ковром.
+    Carpet,
+    Stove,
+    Sink,
+    Toilet,
+    Chair,
+    Bench,
+    /// Могильный крест.
+    Cross,
+    Parquet,
+    Lino,
 }
 
 impl B {
@@ -100,7 +118,11 @@ impl B {
     }
     /// Сквозь блок видно.
     pub fn clear(self) -> bool {
-        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop)
+        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross)
+    }
+    /// Настеленный пол жилой комнаты или кабинета.
+    pub fn floor(self) -> bool {
+        matches!(self, B::Floor | B::Tile | B::Carpet | B::Parquet | B::Lino)
     }
     pub fn loot(self) -> bool {
         matches!(self, B::Fridge | B::Cabinet | B::Wardrobe | B::MedBox | B::Shelf | B::Crate | B::Locker | B::Trunk)

@@ -232,7 +232,7 @@ impl Game {
         let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Crop))?;
         match self.c.w.get(c) {
             B::Water => Some((c, false)),
-            B::Bath if self.time < self.rules.needs.tap => Some((c, true)),
+            B::Bath | B::Sink if self.time < self.rules.needs.tap => Some((c, true)),
             _ => None,
         }
     }

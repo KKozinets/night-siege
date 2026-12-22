@@ -82,8 +82,18 @@ pub enum L {
     LockerFront,
     /// Доски на окне: волокно вдоль, по два гвоздя на доску.
     Board,
+    BrickW,
+    StuccoR,
+    StuccoB,
+    PanelT,
+    Carpet,
+    Parquet,
+    Lino,
+    /// Конфорки сверху и дверца духовки.
+    Hob,
+    Oven,
 }
-pub const LAYERS: usize = L::Board as usize + 1;
+pub const LAYERS: usize = L::Oven as usize + 1;
 
 /// Все слои по порядку номеров: номер уходит в вершины.
 pub const ALL: [L; LAYERS] = {
@@ -91,7 +101,7 @@ pub const ALL: [L; LAYERS] = {
     [
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
-        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board,
+        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, Hob, Oven,
     ]
 };
 
@@ -99,7 +109,7 @@ impl L {
     /// Рисунок на всю грань формы: дверца, экран, корешки книг. Остальные слои тянутся по миру.
     pub fn whole(self) -> bool {
         use L::*;
-        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame)
+        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven)
     }
     /// Сколько блоков накрывает один повтор текстуры.
     pub fn span(self) -> f32 {
@@ -122,7 +132,7 @@ pub fn full(b: B) -> bool {
     use B::*;
     matches!(
         b,
-        Grass | Dirt | Sand | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Rail | Gravel | Log | Burnt | Slime | Cloth | Moss | Snow
+        Grass | Dirt | Sand | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Rail | Gravel | Log | Burnt | Slime | Cloth | Moss | Snow | BrickW | StuccoR | StuccoB | PanelT | Carpet | Parquet | Lino
     )
 }
 /// Куб с дырявой текстурой.
@@ -152,33 +162,42 @@ pub fn lamp(b: B) -> u8 {
 
 /// Стена дома снаружи и изнутри выглядит по-разному, хотя блок один.
 fn facade(b: B) -> bool {
-    matches!(b, B::Panel | B::PanelB | B::Brick | B::BrickY | B::Stucco | B::StuccoG)
+    matches!(b, B::Panel | B::PanelB | B::Brick | B::BrickY | B::Stucco | B::StuccoG | B::BrickW | B::StuccoR | B::StuccoB | B::PanelT)
 }
 
 /// Одинокий блок другой отделки в простенке между окнами выглядит щитом, который повесили мимо проёма.
-/// Рисуем его той же стеной, что над ним и под ним.
+/// Рисуем его той же стеной, что над ним и под ним. Если рядом вдоль стены такая же отделка, это пояс, и он остаётся.
 fn wall(b: B, at: Cell, get: &impl Fn(Cell) -> B) -> B {
     let (up, down) = (get(add(at, [0, 1, 0])), get(add(at, [0, -1, 0])));
-    if facade(b) && up == down && facade(up) { up } else { b }
+    let belt = || TURNS.iter().any(|d| get(add(at, *d)) == b);
+    if facade(b) && up != b && up == down && facade(up) && !belt() { up } else { b }
 }
 
 /// Пол под клеткой, если она в помещении: над ней есть потолок, под ней настелен пол.
 fn indoors(c: Cell, get: &impl Fn(Cell) -> B) -> Option<B> {
-    let roof = (1..=FLOOR).map(|d| get([c[0], c[1] + d, c[2]])).any(|b| matches!(b, B::Floor | B::Tile | B::Roof | B::RoofR | B::WoodD));
+    let roof = (1..=FLOOR).map(|d| get([c[0], c[1] + d, c[2]])).any(|b| b.floor() || matches!(b, B::Roof | B::RoofR | B::WoodD));
     let floor = (1..=FLOOR).map(|d| get([c[0], c[1] - d, c[2]])).find(|b| full(*b))?;
-    (roof && matches!(floor, B::Floor | B::Tile)).then_some(floor)
+    (roof && floor.floor()).then_some(floor)
 }
 
 /// Слой грани куба в клетке `at`.
 pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
     let (up, down) = (dir == 2, dir == 3);
     let b = wall(b, at, get);
-    let paper = |y: i32| [L::PaperA, L::PaperB, L::PaperC, L::PaperD][(((y - G - 1).div_euclid(FLOOR) * 7) & 3) as usize];
+    // Обои зависят от этажа и от пола: в квартирах с разным полом они разные.
+    let paper = |y: i32, floor: B| {
+        let k = match floor {
+            B::Parquet => 1,
+            B::Lino => 2,
+            _ => 0,
+        };
+        [L::PaperA, L::PaperB, L::PaperC, L::PaperD][(((y - G - 1).div_euclid(FLOOR) * 7 + k) & 3) as usize]
+    };
     let floor = if !up && !down && (facade(b) || b == B::Wallpaper) { indoors(add(at, DIRS[dir]), get) } else { None };
     if facade(b) {
         match floor {
             Some(B::Tile) => return L::Paint,
-            Some(_) => return paper(at[1]),
+            Some(f) => return paper(at[1], f),
             None => {}
         }
     }
@@ -202,6 +221,14 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         B::BrickY => L::BrickY,
         B::Stucco => L::Stucco,
         B::StuccoG => L::StuccoG,
+        B::BrickW => L::BrickW,
+        B::StuccoR => L::StuccoR,
+        B::StuccoB => L::StuccoB,
+        B::PanelT => L::PanelT,
+        B::Carpet | B::Parquet | B::Lino if down => L::Ceiling,
+        B::Carpet => L::Carpet,
+        B::Parquet => L::Parquet,
+        B::Lino => L::Lino,
         B::Wood => L::Wood,
         B::WoodD => L::WoodD,
         B::Roof if down => L::Ceiling,
@@ -212,7 +239,7 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         B::Floor => L::Floor,
         B::Tile if down => L::Ceiling,
         B::Tile => L::Tile,
-        B::Wallpaper => if floor == Some(B::Tile) { L::Paint } else { paper(at[1]) },
+        B::Wallpaper => if floor == Some(B::Tile) { L::Paint } else { paper(at[1], floor.unwrap_or(B::Floor)) },
         B::Rail if up => L::Rail,
         B::Rail | B::Gravel => L::Gravel,
         B::Log if up || down => L::LogEnd,
@@ -616,6 +643,61 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         B::Locker => {
             let k = facing(c, get);
             s.pieces.push(brick([0.1, 0.0, 0.08], [0.9, 0.92, 0.84], L::Metal).front(L::LockerFront).turn(k));
+        }
+        B::Stove => {
+            let k = facing(c, get);
+            s.pieces.push(brick([0.08, 0.0, 0.06], [0.92, 0.88, 0.86], L::Enamel).front(L::Oven).top(L::Hob).turn(k));
+            s.pieces.push(brick([0.08, 0.88, 0.04], [0.92, 1.0, 0.08], L::Enamel).turn(k));
+        }
+        B::Sink => {
+            let k = facing(c, get);
+            s.pieces.push(brick([0.1, 0.0, 0.08], [0.9, 0.7, 0.72], L::Ceiling).front(L::CabinetFront).turn(k));
+            // Чаша: дно и четыре борта.
+            s.pieces.push(brick([0.08, 0.7, 0.04], [0.92, 0.74, 0.78], L::Enamel).turn(k));
+            for (lo, hi) in [([0.08, 0.74, 0.04], [0.92, 0.86, 0.16]), ([0.08, 0.74, 0.68], [0.92, 0.86, 0.78]), ([0.08, 0.74, 0.16], [0.18, 0.86, 0.68]), ([0.82, 0.74, 0.16], [0.92, 0.86, 0.68])] {
+                s.pieces.push(brick(lo, hi, L::Enamel).turn(k));
+            }
+            s.pieces.push(brick([0.47, 0.86, 0.08], [0.53, 1.0, 0.14], L::Metal).turn(k));
+            s.pieces.push(brick([0.47, 0.96, 0.08], [0.53, 1.0, 0.36], L::Metal).turn(k));
+        }
+        B::Toilet => {
+            let k = facing(c, get);
+            s.pieces.push(brick([0.36, 0.0, 0.24], [0.64, 0.3, 0.66], L::Enamel).turn(k));
+            s.pieces.push(brick([0.3, 0.3, 0.2], [0.7, 0.42, 0.78], L::Enamel).turn(k));
+            s.pieces.push(brick([0.28, 0.42, 0.22], [0.72, 0.46, 0.8], L::Plastic).turn(k));
+            s.pieces.push(brick([0.26, 0.42, 0.03], [0.74, 0.82, 0.2], L::Enamel).turn(k));
+        }
+        B::Chair => {
+            // Лицом к столу, если он рядом, иначе спиной к стене.
+            let k = (0..4).find(|&k| get(add(c, TURNS[k])) == B::Table).unwrap_or_else(|| facing(c, get));
+            s.pieces.push(brick([0.26, 0.42, 0.26], [0.74, 0.48, 0.74], L::WoodD).turn(k));
+            s.pieces.push(brick([0.28, 0.72, 0.26], [0.72, 0.94, 0.3], L::WoodD).turn(k));
+            for (x, z, h) in [(0.27, 0.26, 0.94), (0.68, 0.26, 0.94), (0.27, 0.68, 0.42), (0.68, 0.68, 0.42)] {
+                s.pieces.push(brick([x, 0.0, z], [x + 0.05, h, z + 0.05], L::WoodD).turn(k));
+            }
+        }
+        B::Bench => {
+            let k = facing(c, get);
+            // Вдоль соседней лавки: сиденья складываются в одну.
+            let k = if get(add(c, [1, 0, 0])) == b || get(add(c, [-1, 0, 0])) == b { k & 2 } else if get(add(c, [0, 0, 1])) == b || get(add(c, [0, 0, -1])) == b { k & 2 | 1 } else { k };
+            for z in [0.24, 0.44, 0.64] {
+                s.pieces.push(brick([0.0, 0.42, z], [1.0, 0.47, z + 0.16], L::Wood).turn(k));
+            }
+            for y in [0.6, 0.78] {
+                s.pieces.push(brick([0.0, y, 0.14], [1.0, y + 0.13, 0.19], L::Wood).turn(k));
+            }
+            for x in [0.1, 0.8] {
+                s.pieces.push(brick([x, 0.0, 0.14], [x + 0.1, 0.42, 0.78], L::Metal).turn(k));
+                s.pieces.push(brick([x, 0.42, 0.1], [x + 0.1, 0.9, 0.14], L::Metal).turn(k));
+            }
+        }
+        B::Cross => {
+            // Православный: короткая верхняя перекладина, длинная средняя, нижняя.
+            let l = if full(below) && !matches!(below, B::Grass | B::Dirt | B::Sand) { L::Metal } else { L::WoodD };
+            s.pieces.push(brick([0.45, 0.0, 0.45], [0.55, 1.0, 0.55], l));
+            s.pieces.push(brick([0.36, 0.82, 0.46], [0.64, 0.88, 0.54], l));
+            s.pieces.push(brick([0.2, 0.62, 0.46], [0.8, 0.7, 0.54], l));
+            s.pieces.push(brick([0.34, 0.3, 0.46], [0.66, 0.36, 0.54], l));
         }
         B::Trunk | B::CarBody | B::CarGlass => match car_of(c, get) {
             Some((t, along)) => {
