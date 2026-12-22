@@ -1,5 +1,5 @@
 //! Предметы: список, вещи со своим состоянием (износ, срок годности) и сумка с весом и объёмом.
-use crate::rules::{ItemSpec, Rules};
+use crate::rules::Rules;
 use crate::{Game, Player};
 use serde::{Deserialize, Serialize};
 use world::{Rng, V3};
@@ -24,9 +24,18 @@ items! {
     Tourniquet, Splint, Antibiotic, Painkiller, Charcoal,
     // Одежда и сумки
     Jacket, SleepBag, Backpack, Vest,
+    // Ближний бой
+    Bat, Crowbar, Machete, Sledge,
+    // Луки, арбалет, огнестрел и чем их заряжают
+    SportBow, CompoundBow, Crossbow, Arrow, Bolt,
+    Pistol45, Revolver, Shotgun, Sawnoff, Carbine, Rifle, MachineGun,
+    Ammo45, Buck, Slug, Ammo545, Ammo762, Silencer,
+    // Метательное и ловушки
+    Stone, Firecracker, Molotov, Grenade,
+    Tripwire, Snare, Charge, Alarm, Boombox, GasTank, Siren,
 }
 
-/// Вещь, у которой есть своё состояние: еда портится, газ в горелке кончается.
+/// Вещь, у которой есть своё состояние: еда портится, газ в горелке кончается, оружие изнашивается.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Thing {
     pub item: Item,
@@ -34,8 +43,18 @@ pub struct Thing {
     pub wear: f32,
     /// Время партии, после которого еда испорчена. У непортящегося — `f32::MAX`.
     pub until: f32,
+    /// Сколько патронов в оружии и каких.
+    pub load: u32,
+    pub round: Option<Item>,
+    pub jammed: bool,
+    /// Надетый глушитель: сколько от него осталось.
+    pub muffler: Option<f32>,
 }
 impl Thing {
+    /// Целая и свежая.
+    pub fn new(item: Item) -> Self {
+        Thing { item, wear: 1.0, until: f32::MAX, load: 0, round: None, jammed: false, muffler: None }
+    }
     pub fn rotten(&self, time: f32) -> bool {
         time > self.until
     }
@@ -50,10 +69,11 @@ pub struct Drop {
     pub thing: Option<Thing>,
 }
 
-impl ItemSpec {
+impl Rules {
     /// Каждая штука хранится со своим состоянием.
-    pub fn tracked(&self) -> bool {
-        self.fresh > 0.0 || self.uses > 0
+    pub fn tracked(&self, i: Item) -> bool {
+        let s = self.item(i);
+        s.fresh > 0.0 || s.uses > 0 || self.weapon(i).is_some_and(|w| w.wear > 0.0)
     }
 }
 
@@ -127,13 +147,28 @@ impl Player {
 }
 
 /// Состояние только что найденной вещи.
-pub(crate) fn found(i: Item, s: &ItemSpec, rng: &mut Rng) -> Option<Thing> {
-    s.tracked().then(|| Thing {
-        item: i,
+pub(crate) fn found(i: Item, r: &Rules, rng: &mut Rng) -> Option<Thing> {
+    if !r.tracked(i) {
+        return None;
+    }
+    let s = r.item(i);
+    let mut t = Thing::new(i);
+    if s.fresh > 0.0 {
         // Срок считается от начала партии: холодильники уже не работают.
-        until: if s.fresh > 0.0 { s.fresh * crate::HOUR * (0.6 + 0.8 * rng.f()) } else { f32::MAX },
-        wear: if s.uses > 0 { (rng.range(1, s.uses as i32 + 1)) as f32 / s.uses as f32 } else { 1.0 },
-    })
+        t.until = s.fresh * crate::HOUR * (0.6 + 0.8 * rng.f());
+    }
+    if s.uses > 0 {
+        t.wear = rng.range(1, s.uses as i32 + 1) as f32 / s.uses as f32;
+    }
+    if let Some(w) = r.weapon(i) {
+        t.wear = 0.35 + 0.6 * rng.f();
+        // В найденном огнестреле иногда остались патроны.
+        if w.mag > 1 {
+            t.load = rng.range(0, w.mag as i32 / 3 + 1) as u32;
+            t.round = w.ammo.first().copied().filter(|_| t.load > 0);
+        }
+    }
+    Some(t)
 }
 
 impl Game {
@@ -147,7 +182,7 @@ impl Game {
     pub(crate) fn gain(&mut self, k: usize, i: Item, n: u32) -> u32 {
         let got = n.min(self.players[k].fits(i, &self.rules));
         for _ in 0..got {
-            let t = found(i, self.rules.item(i), &mut self.rng);
+            let t = found(i, &self.rules, &mut self.rng);
             self.players[k].put(i, 1, t);
         }
         n - got
