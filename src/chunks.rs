@@ -3,6 +3,7 @@
 use crate::{
     Phase,
     look::Looks,
+    quality::Quality,
     mesher::{Buf, LEVELS, PAD, Region, S, build},
     session::Session,
 };
@@ -18,8 +19,6 @@ use bevy::{
 use std::time::Instant;
 use world::{NX, NZ};
 
-/// Дальность прорисовки в чанках: 288 блоков.
-pub const REACH: i32 = 9;
 /// До скольких чанков строить со всей мебелью и плавным светом. Дальше сетки проще.
 const FINE: i32 = 4;
 /// Сколько столбов чанков ставить за кадр: больше — заметны рывки.
@@ -126,8 +125,8 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
     }
 }
 
-fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>) {
-    let c = &mut *chunks;
+fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>) {
+    let (c, reach) = (&mut *chunks, quality.reach());
     // Готовое: ставим по нескольку столбов за кадр.
     let mut placed = 0;
     c.jobs.retain_mut(|j| {
@@ -154,7 +153,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         c.stale.extend(touched(d[0], d[2]).filter(|k| c.done.contains_key(k) || c.jobs.iter().any(|j| j.key == *k)));
     }
     // Далёкое убираем с запасом в чанк, чтобы на границе не строить туда-сюда.
-    let gone: Vec<Key> = c.done.keys().filter(|k| far(k) > (REACH + 1).pow(2)).copied().collect();
+    let gone: Vec<Key> = c.done.keys().filter(|k| far(k) > (reach + 1).pow(2)).copied().collect();
     for k in gone {
         for e in c.done.remove(&k).into_iter().flat_map(|c| c.parts).flatten().flatten() {
             commands.entity(e).despawn();
@@ -178,11 +177,11 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     let busy = |k: &Key| c.jobs.iter().any(|j| j.key == *k);
     // Сначала перестройка того, что уже видно, потом новое по близости.
     let mut want: Vec<(bool, i32, Key)> = c.stale.iter().filter(|k| !busy(k)).map(|k| (false, far(k), *k)).collect();
-    for x in -REACH..=REACH {
-        for z in -REACH..=REACH {
+    for x in -reach..=reach {
+        for z in -reach..=reach {
             let k = (here.0 + x, here.1 + z);
             let on_map = (0..NX / S).contains(&k.0) && (0..NZ / S).contains(&k.1);
-            if on_map && x * x + z * z <= REACH * REACH && !c.done.contains_key(&k) && !busy(&k) {
+            if on_map && x * x + z * z <= reach * reach && !c.done.contains_key(&k) && !busy(&k) {
                 want.push((true, x * x + z * z, k));
             }
         }

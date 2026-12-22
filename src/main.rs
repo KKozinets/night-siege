@@ -9,6 +9,7 @@ mod blocks;
 mod bodies;
 mod chunks;
 mod effects;
+mod figure;
 mod hud;
 mod icons;
 mod input;
@@ -19,7 +20,9 @@ mod menu;
 mod mesher;
 mod player;
 mod props;
+mod quality;
 mod screens;
+mod sculpt;
 mod session;
 mod shapes;
 mod shot;
@@ -147,7 +150,8 @@ fn main() -> AppExit {
         .init_resource::<Controls>()
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
-        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), ui::plugin, (menu::plugin, lobby::plugin), hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
+        .insert_resource(args.quality)
+        .add_plugins((quality::plugin, look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), ui::plugin, (menu::plugin, lobby::plugin), hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     if !auto {

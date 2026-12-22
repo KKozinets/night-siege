@@ -3,7 +3,7 @@
 use crate::{
     arms::weapon,
     props::blocks,
-    shapes::faces,
+    shapes::solid,
     textures::{fbm, step},
 };
 use bevy::{
@@ -121,8 +121,8 @@ fn srgb(c: f32) -> u8 {
 fn portrait(i: Item) -> Image {
     // Оружие показываем сбоку и кладём по диагонали: так оно занимает весь квадрат.
     let view = if weapon(i).is_some() { Quat::from_rotation_z(0.55) * Quat::from_rotation_x(0.28) * Quat::from_rotation_y(-0.32 + PI / 2.0) } else { Quat::from_rotation_x(0.5) * Quat::from_rotation_y(-0.6) };
-    let all: Vec<_> = faces(&blocks(i)).collect();
-    let (lo, hi) = all.iter().flat_map(|f| f.at).map(|p| view * p).fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
+    let all = solid(&blocks(i));
+    let (lo, hi) = all.at.iter().map(|p| view * *p).fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
 
     const FINE: usize = 3;
     let n = SIDE * FINE;
@@ -132,22 +132,21 @@ fn portrait(i: Item) -> Image {
     let mut depth = vec![f32::MIN; n * n];
     let mut color = vec![[0.0f32; 3]; n * n];
     let (warm, cool) = (Vec3::new(-2.0, 4.0, 3.0).normalize(), Vec3::new(3.0, 1.0, 2.0).normalize());
-    for f in &all {
-        let normal = view * f.normal;
-        if normal.z <= 1e-3 {
-            continue;
-        }
-        let (a, b) = (normal.dot(warm).max(0.0) * 3.4, normal.dot(cool).max(0.0) * 1.1);
-        let lit: [f32; 3] = std::array::from_fn(|k| (f.paint[k] * 1.5 + 0.02).min(1.0) * (0.9 + a * [1.0, 0.871, 0.716][k] + b * [0.392, 0.552, 0.745][k]) / PI);
-        let p = f.at.map(|p| {
-            let q = (view * p - mid) * scale;
+    for t in all.index.chunks(3) {
+        let t = [0, 1, 2].map(|k| t[k] as usize);
+        let p = t.map(|i| {
+            let q = (view * all.at[i] - mid) * scale;
             Vec3::new(q.x + n as f32 / 2.0, n as f32 / 2.0 - q.y, q.z)
         });
+        let lit = t.map(|i| {
+            let normal = view * all.normal[i];
+            let (a, b) = (normal.dot(warm).max(0.0) * 3.4, normal.dot(cool).max(0.0) * 1.1);
+            Vec3::from_array(std::array::from_fn(|k| (all.ink[i].color[k] * 1.5 + 0.02).min(1.0) * (0.9 + a * [1.0, 0.871, 0.716][k] + b * [0.392, 0.552, 0.745][k]) / PI))
+        });
         let (a, b) = p.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
-        // Проекция грани — параллелограмм: место внутри него даёт глубину.
-        let (u, v) = (p[1] - p[0], p[3] - p[0]);
+        let (u, v) = (p[1] - p[0], p[2] - p[0]);
         let det = u.x * v.y - u.y * v.x;
-        if det.abs() < 1e-3 {
+        if det.abs() < 1e-4 {
             continue;
         }
         for y in a.y.max(0.0) as usize..(b.y.ceil() as usize).min(n) {
@@ -155,8 +154,9 @@ fn portrait(i: Item) -> Image {
                 let d = Vec2::new(x as f32 + 0.5 - p[0].x, y as f32 + 0.5 - p[0].y);
                 let (s, t) = ((d.x * v.y - d.y * v.x) / det, (u.x * d.y - u.y * d.x) / det);
                 let z = p[0].z + u.z * s + v.z * t;
-                if (0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t) && z > depth[y * n + x] {
-                    (depth[y * n + x], color[y * n + x]) = (z, lit);
+                if s >= 0.0 && t >= 0.0 && s + t <= 1.0 && z > depth[y * n + x] {
+                    let c = lit[0] + (lit[1] - lit[0]) * s + (lit[2] - lit[0]) * t;
+                    (depth[y * n + x], color[y * n + x]) = (z, c.to_array());
                 }
             }
         }

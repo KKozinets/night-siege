@@ -7,7 +7,7 @@
 //! `--pause`, `--help`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
 //! `--row` (показать быстрые клавиши). `--menu home|new|help|net|lobby` (страница главного меню, такие снимки идут первыми).
-//! `--size 1920x1080` — размер окна.
+//! `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики.
 use crate::{
     Phase, Quit,
     chunks::Chunks,
@@ -15,6 +15,7 @@ use crate::{
     input::Controls,
     menu::{Menu, Page},
     player::Eye,
+    quality::Quality,
     screens::Point,
     session::{Session, Stage},
     ui::Screen,
@@ -63,13 +64,14 @@ pub struct Args {
     pub seed: Option<u64>,
     /// Окно, точек.
     pub size: (u32, u32),
+    pub quality: Quality,
     pub shots: Vec<Shot>,
 }
 
 /// Разбор командной строки. Ошибка — текст для человека.
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
-    let (mut seed, mut size, mut shots) = (None, (1280, 720), Vec::<Shot>::new());
+    let (mut seed, mut size, mut quality, mut shots) = (None, (1280, 720), Quality::default(), Vec::<Shot>::new());
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
@@ -83,6 +85,11 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--size" => {
                 let v = value()?;
                 size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or(format!("--size: нужно 1920x1080, а не {v}"))?;
+                continue;
+            }
+            "--quality" => {
+                let v = value()?;
+                quality = v.parse().ok().filter(|k| *k < 4).map(Quality::preset).ok_or(format!("--quality: число от 0 до 3, а не {v}"))?;
                 continue;
             }
             "--shot" => {
@@ -136,7 +143,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             _ => return Err(format!("неизвестный ключ {k}")),
         }
     }
-    Ok(Args { seed, size, shots })
+    Ok(Args { seed, size, quality, shots })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.

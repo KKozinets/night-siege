@@ -1,5 +1,5 @@
 //! Небо, солнце, луна и туман по часам партии.
-use crate::{Phase, chunks::REACH, mesher::S, player::Eye, session::Session};
+use crate::{Phase, mesher::S, player::Eye, quality::Quality, session::Session};
 use bevy::{
     asset::embedded_asset,
     light::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver},
@@ -85,6 +85,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
 
 fn update(
     session: Res<Session>,
+    quality: Res<Quality>,
     mut dome: Single<(&Dome, &mut Transform, &mut Visibility), Without<Beam>>,
     mut beam: Single<(&mut DirectionalLight, &mut Transform), With<Beam>>,
     mut eye: Single<(&GlobalTransform, &mut DistanceFog), With<Eye>>,
@@ -121,7 +122,7 @@ fn update(
     // Ночью глаз привыкает: силуэты видно и без фонарика.
     ambient.brightness = 30.0 + 2900.0 * light;
 
-    let reach = (REACH * S) as f32;
+    let reach = (quality.reach() * S) as f32;
     let fog = &mut eye.1;
     fog.color = Color::linear_rgb(edge.x, edge.y, edge.z);
     fog.falloff = FogFalloff::Linear { start: reach * (0.12 + 0.2 * light), end: reach * (0.62 + 0.3 * light) };
