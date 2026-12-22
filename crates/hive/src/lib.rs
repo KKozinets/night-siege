@@ -262,7 +262,7 @@ impl Mind {
             s += &done.iter().take(14).map(|(w, t)| format!("{w} ({} с назад)", ago(**t))).collect::<Vec<_>>().join("; ");
         }
         if !self.replies.is_empty() {
-            s += &format!("\nНЕ ВЫПОЛНЕНО: {}", self.replies.drain(..).collect::<Vec<_>>().join("; "));
+            s += &format!("\nНЕ ВЫПОЛНЕНО: {}", std::mem::take(&mut self.replies).join("; "));
         }
         s += &format!("\nТВОИ ЗАМЕТКИ: {}", if self.notes.is_empty() { "пока нет" } else { &self.notes });
         s

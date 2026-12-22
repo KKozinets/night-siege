@@ -52,7 +52,7 @@
 
 ## 4. Команды (Windows)
 
-Нужен Rust 1.97.1 или новее (`rustup update stable`), для клиента — Visual Studio Build Tools с C++.
+Нужен Rust 1.97.1: версия закреплена в `rust-toolchain.toml`, rustup поставит её сам, для клиента — Visual Studio Build Tools с C++.
 
 ```
 cargo run --release                                  # клиент
