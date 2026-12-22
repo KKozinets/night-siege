@@ -523,7 +523,7 @@ pub struct Rules {
     pub hour: f32,
 }
 
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 8] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
     ("bombs.ron", include_str!("../data/bombs.ron")),
@@ -629,6 +629,9 @@ impl Rules {
         }
         for w in &mut self.locks {
             w.noise *= l.hearing;
+        }
+        for w in self.weapons.iter_mut().flatten() {
+            w.thud *= l.hearing;
         }
         let tables = self.loot.tables.iter_mut().map(|t| &mut t.items).chain(self.loot.themes.iter_mut().map(|t| &mut t.items));
         for (_, chance) in tables.flatten() {
