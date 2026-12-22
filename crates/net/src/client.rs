@@ -1,0 +1,929 @@
+//! Клиентская сторона: опрашивается из кадра, ничего не ждёт. Держит связь, свою копию мира,
+//! предсказание своего движения и состояние для рисования.
+use crate::link::{Link, TIMEOUT};
+use crate::proto::*;
+use crate::server::{Hosting, Server, Stats, UDP, city_print};
+use crate::wire::{HERE, Udp, Wire, pipe};
+use crate::{DT, SIGHT};
+use citygen::City;
+use sim::{Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
+use std::collections::{BTreeMap, VecDeque};
+use std::io;
+use std::net::SocketAddr;
+use std::str::FromStr;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use world::*;
+
+/// Вход не удался, если сервер молчит столько.
+const KNOCK: Duration = Duration::from_secs(5);
+/// Столько клиент сам пытается вернуться в партию после обрыва.
+const RETURN: Duration = Duration::from_secs(120);
+/// Расхождение предсказания больше этого не сглаживается: игрока переставили.
+const JUMP: f32 = 2.0;
+/// Сколько сообщений хранить в `view().me.log`.
+const LOG: usize = 30;
+
+/// Что происходит со связью.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    /// Стучится в лобби.
+    Joining,
+    Lobby,
+    /// Строит город и ждёт остальных.
+    Building,
+    Playing,
+    /// Связь пропала во время партии, клиент возвращается сам. Картинка стоит.
+    Returning,
+    /// Всё кончено, причину покажи игроку. Этот `Client` больше не нужен.
+    Lost(Why),
+}
+
+/// События лобби и связи по порядку.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum News {
+    Joined(String),
+    Left(String),
+    /// Старт сорвался, все снова в лобби: почему.
+    Cancelled(String),
+    /// Партия началась (или вы в неё вернулись).
+    Began,
+    Lost(Why),
+}
+
+/// Пропуск на своё место: сохрани строкой (`to_string`) и верни через `Client::rejoin`, если игра упала.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ticket {
+    pub addr: SocketAddr,
+    pub token: u64,
+}
+impl std::fmt::Display for Ticket {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}/{:016x}", self.addr, self.token)
+    }
+}
+impl FromStr for Ticket {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        let bad = || format!("не пропуск: {s}");
+        let (a, t) = s.trim().split_once('/').ok_or_else(bad)?;
+        Ok(Ticket { addr: a.parse().map_err(|_| bad())?, token: u64::from_str_radix(t, 16).map_err(|_| bad())? })
+    }
+}
+
+/// Другой игрок.
+pub struct Mate {
+    /// Номер игрока в партии.
+    pub k: usize,
+    pub name: String,
+    /// На связи.
+    pub here: bool,
+    /// Место, взгляд, поза, сон, здоровье, оружие, замах, натяжение лука, убитые. Остальные поля чужого игрока не передаются.
+    pub player: Player,
+}
+
+/// Тело для рисования.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyView {
+    /// Постоянный номер тела.
+    pub id: u16,
+    pub p: V3,
+    pub yaw: f32,
+    /// Блоков в секунду и фаза шага, как `Body::walk`.
+    pub speed: f32,
+    pub walk: f32,
+    pub alive: bool,
+    /// Гонится за кем-то.
+    pub chase: bool,
+    /// Проверяет место.
+    pub look: bool,
+    /// Сколько секунд идёт замах (удар через полсекунды) и сколько тело оглушено; 0 — нет.
+    pub hit: f32,
+    pub stun: f32,
+    /// Ломает преграду.
+    pub breaking: bool,
+}
+
+/// Брошенная вещь или стрела в полёте.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flying {
+    pub p: V3,
+    pub v: V3,
+    pub item: Item,
+}
+
+/// Всё, что нужно нарисовать в этом кадре. Обновляется в `Client::poll`.
+pub struct View {
+    /// Номер своего игрока.
+    pub k: usize,
+    /// Свой игрок: место сглажено между тиками, взгляд прямо из ввода. Здесь же раны, `act`, `log`, `journal`, сумка.
+    /// Имена, вес, подписи и «поможет ли» считай с `Client::rules`: они уже с поправкой на сложность.
+    pub me: Player,
+    pub others: Vec<Mate>,
+    /// Тела не дальше `SIGHT`.
+    pub bodies: Vec<BodyView>,
+    /// Брошенное, в том числе лежащая граната или хлопушка, и стрелы.
+    pub bottles: Vec<Flying>,
+    pub shafts: Vec<Flying>,
+    /// Вещи на земле, ловушки и огонь. Время `t` у ловушек и огня не передаётся.
+    pub drops: Vec<Lying>,
+    pub traps: Vec<Trap>,
+    pub fires: Vec<Fire>,
+    /// Секунд с начала партии (сроки вещей, `log`), прожитое время для экрана и часы 0..24.
+    /// Когда спят все, они идут быстрее.
+    pub time: f32,
+    pub lived: f64,
+    pub clock: f32,
+    /// Какой идёт день, с первого.
+    pub day: u32,
+    /// Свет: 1 днём, 0 глубокой ночью.
+    pub sun: f32,
+    /// Насколько свой игрок заметен улью, как `Game::visible`.
+    pub visible: f32,
+    pub hint: Option<String>,
+    /// Итог, когда партия кончилась.
+    pub summary: Option<Summary>,
+    /// Обысканные ящики.
+    pub opened: Set<Cell>,
+    /// Детали в машине по порядку `Rules::car`.
+    pub parts: Vec<u32>,
+}
+impl View {
+    fn new(k: usize, me: Player) -> Self {
+        View {
+            k,
+            me,
+            others: vec![],
+            bodies: vec![],
+            bottles: vec![],
+            shafts: vec![],
+            drops: vec![],
+            traps: vec![],
+            fires: vec![],
+            time: 0.0,
+            lived: 0.0,
+            clock: 9.0,
+            day: 1,
+            sun: 1.0,
+            visible: 1.0,
+            hint: None,
+            summary: None,
+            opened: Set::default(),
+            parts: vec![],
+        }
+    }
+}
+
+/// Трафик и качество связи.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Traffic {
+    /// Байт с заголовками UDP и IP.
+    pub sent: u64,
+    pub got: u64,
+    /// Задержка туда и обратно, секунды (с ожиданием тика).
+    pub rtt: f32,
+    /// Сверок предсказания, из них с расхождением больше сантиметра, самое большое расхождение.
+    pub checks: u32,
+    pub fixes: u32,
+    pub worst: f32,
+}
+
+/// Последние положения того, кто движется не сам.
+struct Track<T> {
+    /// Время сервера и состояние, по возрастанию.
+    at: VecDeque<(f64, T)>,
+    lag: f32,
+}
+impl<T: Copy> Track<T> {
+    fn new() -> Self {
+        Track { at: VecDeque::new(), lag: -1.0 }
+    }
+    fn add(&mut self, t: f64, s: T) {
+        if self.at.back().is_none_or(|b| b.0 < t) {
+            self.at.push_back((t, s));
+            if self.at.len() > 16 {
+                self.at.pop_front();
+            }
+        }
+    }
+    /// Соседние состояния для показа и доля пути между ними.
+    fn pick(&mut self, now: f64, lag: f32, dt: f32) -> Option<(T, T, f32)> {
+        // Задержка меняется плавно, иначе тело дёргалось бы на границе расстояний.
+        self.lag = if self.lag < 0.0 { lag } else { self.lag + (lag - self.lag).clamp(-dt * 0.3, dt * 0.3) };
+        let t = now - self.lag as f64;
+        while self.at.len() > 1 && self.at[1].0 <= t {
+            self.at.pop_front();
+        }
+        let a = *self.at.front()?;
+        let b = *self.at.get(1).unwrap_or(&a);
+        let part = if b.0 > a.0 { ((t - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        Some((a.1, b.1, part))
+    }
+}
+struct Ghost {
+    track: Track<BodyState>,
+    view: BodyView,
+}
+
+/// Построенный мир и его сид.
+struct Built {
+    seed: u64,
+    hash: u64,
+    city: Box<City>,
+}
+
+/// Участник партии: создатель, вошедший или одиночный игрок.
+pub struct Client {
+    wire: Box<dyn Wire>,
+    /// Сервер в этой же программе: у создателя и в одиночной игре.
+    server: Option<Server>,
+    /// Одиночная игра: готовность и старт сами.
+    solo: bool,
+    name: String,
+    /// Данные игры как в файлах и они же с поправкой на настройки партии.
+    base: Rules,
+    rules: Rules,
+    setup: Setup,
+    /// Число, по которому узнаётся ответ на наш вход.
+    nonce: u64,
+    to: SocketAddr,
+    token: Option<u64>,
+    link: Option<Link>,
+    key: u64,
+    phase: Phase,
+    /// С какого времени фаза и когда последний раз отправляли.
+    since: Instant,
+    sent: Instant,
+    knocked: Option<Instant>,
+    members: Vec<Member>,
+    host: usize,
+    you: usize,
+    job: Option<(u64, JoinHandle<Built>)>,
+    built: Option<Built>,
+    // Предсказание
+    pred: Player,
+    prev: V3,
+    /// Остаток сглаживаемого расхождения.
+    off: V3,
+    acc: f32,
+    /// Ввод, накопленный с прошлого тика: короткое нажатие между тиками не теряется.
+    held: Input,
+    moves: VecDeque<(u32, Move)>,
+    next: u32,
+    lead: f32,
+    paused: bool,
+    // Чужие движения
+    tick: u32,
+    epoch: Instant,
+    /// Время сервера минус наше.
+    shift: Option<f64>,
+    mates: Vec<Track<MateState>>,
+    ghosts: BTreeMap<u16, Ghost>,
+    /// Брошенное и стрелы из последнего снимка.
+    flights: [Vec<Flight>; 2],
+    view: View,
+    fx: Vec<(Fx, V3)>,
+    news: Vec<News>,
+    traffic: Traffic,
+}
+
+impl Client {
+    /// Одиночная игра: сервер в этой же программе, без сети и лобби.
+    pub fn solo(name: &str, hosting: Hosting) -> io::Result<Self> {
+        Self::with_server(name, hosting, false)
+    }
+    /// Создать лобби в локальной сети и войти в него создателем.
+    pub fn host(name: &str, hosting: Hosting) -> io::Result<Self> {
+        Self::with_server(name, hosting, true)
+    }
+    fn with_server(name: &str, hosting: Hosting, lan: bool) -> io::Result<Self> {
+        let (a, b) = pipe();
+        let rules = hosting.rules.clone();
+        let server = Server::launch(hosting, Some(b), lan)?;
+        let mut c = Self::new(Box::new(a), HERE, name, rules, None);
+        c.server = Some(server);
+        c.solo = !lan;
+        Ok(c)
+    }
+    /// Войти в найденное лобби (`Found::addr`).
+    pub fn join(addr: SocketAddr, name: &str, rules: Rules) -> io::Result<Self> {
+        Ok(Self::new(Box::new(Udp::bind([0])?), addr, name, rules, None))
+    }
+    /// Вернуться на своё место в идущей партии, например после падения игры.
+    pub fn rejoin(ticket: &Ticket, name: &str, rules: Rules) -> io::Result<Self> {
+        Ok(Self::new(Box::new(Udp::bind([0])?), ticket.addr, name, rules, Some(ticket.token)))
+    }
+    /// Поверх своего провода: имитатор плохой сети (`Noisy`), другой транспорт.
+    pub fn over(wire: Box<dyn Wire>, addr: SocketAddr, name: &str, rules: Rules, token: Option<u64>) -> Self {
+        Self::new(wire, addr, name, rules, token)
+    }
+
+    fn new(wire: Box<dyn Wire>, to: SocketAddr, name: &str, rules: Rules, token: Option<u64>) -> Self {
+        let now = Instant::now();
+        let me = Player::new([0.0; 3], &rules);
+        Client {
+            wire,
+            server: None,
+            solo: false,
+            name: clean_name(name, "Игрок"),
+            nonce: random(),
+            setup: Setup::new(0, &rules),
+            base: rules.clone(),
+            rules,
+            to,
+            token,
+            link: None,
+            key: 0,
+            phase: Phase::Joining,
+            since: now,
+            sent: now,
+            knocked: None,
+            members: vec![],
+            host: 0,
+            you: 0,
+            job: None,
+            built: None,
+            pred: me.clone(),
+            prev: [0.0; 3],
+            off: [0.0; 3],
+            acc: 0.0,
+            held: Input::default(),
+            moves: VecDeque::new(),
+            next: 1,
+            lead: 1.0,
+            paused: false,
+            tick: 0,
+            epoch: now,
+            shift: None,
+            mates: vec![],
+            ghosts: BTreeMap::new(),
+            flights: [vec![], vec![]],
+            view: View::new(0, me),
+            fx: vec![],
+            news: vec![],
+            traffic: Traffic::default(),
+        }
+    }
+
+    // Лобби
+
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+    /// Игроки лобби и партии по номерам.
+    pub fn members(&self) -> &[Member] {
+        &self.members
+    }
+    /// Номер создателя и свой номер в `members`.
+    pub fn host_index(&self) -> usize {
+        self.host
+    }
+    pub fn my_index(&self) -> usize {
+        self.you
+    }
+    /// Настройки партии: в лобби — какими их видят все, в партии — с какими она идёт.
+    pub fn setup(&self) -> &Setup {
+        &self.setup
+    }
+    /// Настройки можно менять: вы создатель, и партия не началась.
+    pub fn can_choose(&self) -> bool {
+        self.phase == Phase::Lobby && self.host == self.you && !self.members.is_empty()
+    }
+    /// Поменять настройки партии. Готовность остальных сбрасывается: они соглашались на другие.
+    /// Границы — в `rules().modes`, другой город — другой `seed`. Ошибка — готовый текст для экрана.
+    pub fn choose(&mut self, setup: Setup) -> Result<(), String> {
+        if !self.can_choose() {
+            return Err("Настройки меняет создатель, пока партия не началась".into());
+        }
+        setup.check(&self.base)?;
+        if setup != self.setup {
+            self.setup = setup;
+            self.ask(&Ask::Setup(setup));
+        }
+        Ok(())
+    }
+    /// Цель партии словами.
+    pub fn goal(&self) -> &str {
+        self.base.modes.goal(self.setup.escape)
+    }
+    /// Кнопка «Готов».
+    pub fn ready(&mut self, on: bool) {
+        self.ask(&Ask::Ready(on));
+    }
+    /// Кнопку «Начать» можно нажать: вы создатель и все готовы.
+    pub fn can_start(&self) -> bool {
+        self.phase == Phase::Lobby && self.host == self.you && !self.members.is_empty() && self.members.iter().all(|m| m.ready)
+    }
+    /// Кнопка «Начать».
+    pub fn start(&mut self) {
+        if self.can_start() {
+            self.ask(&Ask::Start);
+        }
+    }
+    /// После конца партии создатель собирает всех снова в лобби с теми же настройками и новым городом.
+    /// В одиночной игре сразу новая партия.
+    pub fn again(&mut self) {
+        self.ask(&Ask::Again);
+    }
+    /// Пауза; действует, пока в партии один человек.
+    pub fn pause(&mut self, on: bool) {
+        if self.members.len() == 1 && on != self.paused {
+            self.paused = on;
+            self.ask(&Ask::Pause(on));
+        }
+    }
+    /// События с прошлого вызова.
+    pub fn take_news(&mut self) -> Vec<News> {
+        std::mem::take(&mut self.news)
+    }
+    /// Пропуск для возвращения; None, пока не вошли или сервер в этой же программе.
+    pub fn ticket(&self) -> Option<Ticket> {
+        self.token.filter(|_| self.server.is_none()).map(|token| Ticket { addr: self.to, token })
+    }
+
+    // Партия
+
+    /// Состояние для рисования.
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+    /// Город с пришедшими изменениями. None, пока не построен.
+    pub fn city(&self) -> Option<&City> {
+        self.built.as_ref().map(|b| &*b.city)
+    }
+    /// Сид построенного города.
+    pub fn seed(&self) -> Option<u64> {
+        self.built.as_ref().map(|b| b.seed)
+    }
+    /// Блоки, изменённые с прошлого вызова (`World::dirty`).
+    pub fn take_dirty(&mut self) -> Vec<Cell> {
+        self.built.as_mut().map(|b| std::mem::take(&mut b.city.w.dirty)).unwrap_or_default()
+    }
+    /// Звуки и вспышки с прошлого вызова.
+    pub fn take_fx(&mut self) -> Vec<(Fx, V3)> {
+        std::mem::take(&mut self.fx)
+    }
+    /// Данные игры; в партии — с поправкой на её сложность и длину суток.
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+    /// Блок, на который смотрит игрок, в пределах руки: для рамки вокруг него.
+    pub fn target(&self) -> Option<Cell> {
+        let me = &self.view.me;
+        self.city()?.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop)).map(|t| t.0)
+    }
+    pub fn traffic(&self) -> Traffic {
+        Traffic { rtt: self.link.as_ref().map_or(0.0, |l| l.rtt), ..self.traffic }
+    }
+    /// Замеры сервера, если он в этой же программе.
+    pub fn server_stats(&self) -> Option<Stats> {
+        self.server.as_ref().map(|s| s.stats())
+    }
+    /// Порт своего лобби.
+    pub fn server_port(&self) -> Option<u16> {
+        self.server.as_ref().map(|s| s.port())
+    }
+
+    /// Раз в кадр: принять, предсказать, отправить, подготовить `view`. dt — длина кадра в секундах.
+    /// Одноразовые нажатия (jump, press, throw, board, item, sleep, drop, reload, trigger) ставь только
+    /// в кадре нажатия, остальное, в том числе attack, — пока держат кнопку.
+    pub fn poll(&mut self, dt: f32, input: &Input) {
+        if let Phase::Lost(_) = self.phase {
+            return;
+        }
+        let dt = if dt.is_finite() { dt.clamp(0.0, 0.25) } else { 0.0 };
+        let now = Instant::now();
+        for _ in 0..1024 {
+            let Some((from, b)) = self.wire.recv() else { break };
+            self.packet(from, &b, now);
+            if let Phase::Lost(_) = self.phase {
+                return;
+            }
+        }
+        self.watch(now);
+        self.build();
+        let mut fresh = false;
+        if self.phase == Phase::Playing && !self.paused {
+            fresh = self.advance(dt, input);
+        }
+        self.transmit(now, fresh);
+        if self.phase == Phase::Playing {
+            self.show(now, dt, input);
+        }
+    }
+
+    // Связь
+
+    pub(crate) fn ask(&mut self, a: &Ask) {
+        if let Some(l) = &mut self.link {
+            l.push(a);
+        }
+    }
+
+    fn lose(&mut self, why: Why) {
+        self.phase = Phase::Lost(why);
+        self.news.push(News::Lost(why));
+        self.link = None;
+        self.job = None;
+    }
+
+    fn packet(&mut self, from: SocketAddr, b: &[u8], now: Instant) {
+        // Ответить могут и с другой сетевой карты сервера, поэтому свой пакет узнаётся по числу, а не по адресу.
+        let seeking = self.link.is_none();
+        match unpack(b) {
+            Got::Foreign { .. } if seeking && from == self.to => self.lose(Why::Version),
+            Got::Ours(Packet::Welcome { nonce, key, token }) if seeking && nonce == self.nonce => {
+                self.key = key;
+                self.token = Some(token);
+                self.link = Some(Link::new(key, now));
+                self.moves.clear();
+                self.next = 1;
+                self.tick = 0;
+                if self.phase == Phase::Joining {
+                    self.set(Phase::Lobby, now);
+                }
+            }
+            Got::Ours(Packet::Refuse { nonce, why }) if seeking && nonce == self.nonce => self.lose(why),
+            Got::Ours(Packet::Bye { key, why }) if !seeking && key == self.key => {
+                // Сервер счёл нас пропавшими: пробуем вернуться.
+                if why == Why::Silent && matches!(self.phase, Phase::Playing | Phase::Returning) { self.dropped(now) } else { self.lose(why) }
+            }
+            Got::Ours(Packet::Data(d)) if d.key == self.key => {
+                let Some(l) = &mut self.link else { return };
+                self.traffic.got += b.len() as u64 + UDP;
+                if l.take(now, &d).is_err() {
+                    return self.lose(Why::Broken);
+                }
+                loop {
+                    match self.link.as_mut().map_or(Ok(None), |l| l.read::<Msg>(MAX_MSG)) {
+                        Ok(Some(m)) => self.message(m, now),
+                        Ok(None) => break,
+                        Err(_) => return self.lose(Why::Broken),
+                    }
+                }
+                if let Body::State(s) = d.body
+                    && self.phase == Phase::Playing {
+                        self.state(&s, now);
+                    }
+            }
+            _ => {}
+        }
+    }
+
+    fn set(&mut self, p: Phase, now: Instant) {
+        if self.phase != p {
+            self.phase = p;
+            self.since = now;
+        }
+    }
+
+    /// Связь пропала: во время партии возвращаемся по жетону, иначе всё.
+    fn dropped(&mut self, now: Instant) {
+        if matches!(self.phase, Phase::Playing | Phase::Returning) && self.token.is_some() {
+            self.link = None;
+            self.knocked = None;
+            self.nonce = random();
+            self.set(Phase::Returning, now);
+        } else {
+            self.lose(Why::Silent);
+        }
+    }
+
+    fn watch(&mut self, now: Instant) {
+        if self.server.as_ref().is_some_and(|s| !s.alive()) {
+            return self.lose(Why::Crashed);
+        }
+        match &self.link {
+            Some(l) if now.saturating_duration_since(l.seen) > TIMEOUT => self.dropped(now),
+            Some(_) => {}
+            None => {
+                let limit = if self.phase == Phase::Joining { KNOCK } else { RETURN };
+                if now - self.since > limit {
+                    return self.lose(Why::Silent);
+                }
+                if self.knocked.is_none_or(|t| now - t > Duration::from_millis(250)) {
+                    self.knocked = Some(now);
+                    let h = Hello { nonce: self.nonce, name: self.name.clone(), token: self.token, gen_version: GEN, rules: self.base.print };
+                    self.wire.send(self.to, &pack(&Packet::Hello(h)));
+                }
+            }
+        }
+    }
+
+    fn transmit(&mut self, now: Instant, fresh: bool) {
+        let Some(l) = &mut self.link else { return };
+        if !fresh && !l.wants(now) && now - self.sent < Duration::from_millis(100) {
+            return;
+        }
+        // Не чаще тиков: иначе на 144 кадрах в секунду каждый кадр повторял бы неподтверждённое.
+        if !fresh && now - self.sent < Duration::from_millis(25) {
+            return;
+        }
+        self.sent = now;
+        let list: Vec<Move> = self.moves.iter().map(|m| m.1).collect();
+        let seen = self.shift.map_or(0.0, |s| (now - self.epoch).as_secs_f64() + s) / DT as f64 * SEEN;
+        let body = self.moves.front().map_or(Body::None, |m| Body::Moves { first: m.0, seen: seen as u32, list });
+        // Просьбы короткие, ввод за 64 тика тоже влезает рядом.
+        let b = l.wrap(now, 200, |_| body);
+        self.traffic.sent += b.len() as u64 + UDP;
+        self.wire.send(self.to, &b);
+    }
+
+    // Мир
+
+    fn build(&mut self) {
+        if let Some((seed, _)) = self.job.take_if(|j| j.1.is_finished()).and_then(|(seed, j)| Some((seed, self.built = Some(j.join().ok()?)))) {
+            self.built_ask(seed);
+        } else if self.phase == Phase::Building && self.job.is_none() && self.built.is_none() {
+            // Поток постройки упал.
+            self.lose(Why::World);
+        }
+    }
+    fn built_ask(&mut self, seed: u64) {
+        if let Some(hash) = self.built.as_ref().filter(|b| b.seed == seed).map(|b| b.hash) {
+            self.ask(&Ask::Built { seed, hash });
+        }
+    }
+
+    fn message(&mut self, m: Msg, now: Instant) {
+        let v = &mut self.view;
+        match m {
+            Msg::Roster { host, you, open, list } => {
+                for (a, b, make) in [(&list, &self.members, News::Joined as fn(String) -> News), (&self.members, &list, News::Left)] {
+                    let new = a.iter().filter(|m| b.iter().all(|o| o.name != m.name)).map(|m| make(m.name.clone()));
+                    self.news.extend(new);
+                }
+                (self.host, self.you, self.members) = (host as usize, you as usize, list);
+                if open {
+                    // Мир прошлой партии изменён, для новой он не годится.
+                    self.job = None;
+                    self.built = None;
+                    self.paused = false;
+                    self.set(Phase::Lobby, now);
+                    if self.solo {
+                        match self.members.get(self.you) {
+                            Some(m) if !m.ready => self.ask(&Ask::Ready(true)),
+                            _ => self.ask(&Ask::Start),
+                        }
+                    }
+                }
+            }
+            Msg::Setup(s) => self.setup = s,
+            Msg::Load { seed } => {
+                if self.phase != Phase::Returning {
+                    self.set(Phase::Building, now);
+                }
+                if self.built.as_ref().is_some_and(|b| b.seed == seed) {
+                    // Вернулись в ту же партию: мир уже есть, сервер пришлёт все изменения заново.
+                    self.built_ask(seed);
+                } else if self.job.as_ref().is_none_or(|j| j.0 != seed) {
+                    self.built = None;
+                    let work = move || {
+                        let mut city = Box::new(City::new(seed));
+                        city.w.settle();
+                        Built { seed, hash: city_print(&city), city }
+                    };
+                    self.job = Some((seed, std::thread::spawn(work)));
+                }
+            }
+            Msg::Cancel(text) => self.news.push(News::Cancelled(text)),
+            Msg::Begin { k, names } => {
+                self.rules = self.base.clone();
+                self.rules.tune(&self.setup);
+                let me = Player::new([0.0; 3], &self.rules);
+                *v = View::new(k as usize, me.clone());
+                self.pred = me;
+                v.others = names.into_iter().enumerate().filter(|n| n.0 != v.k).map(|(k, name)| Mate { k, name, here: true, player: Player::new([0.0; 3], &self.rules) }).collect();
+                self.mates = v.others.iter().map(|_| Track::new()).collect();
+                self.ghosts.clear();
+                self.flights = [vec![], vec![]];
+                self.shift = None;
+                self.acc = 0.0;
+                self.lead = 1.0;
+                self.held = Input::default();
+                self.news.push(News::Began);
+                self.set(Phase::Playing, now);
+            }
+            Msg::Blocks(list) => {
+                if let Some(b) = &mut self.built {
+                    for (i, n) in list {
+                        if let (Some(c), Some(n)) = (place(i), block(n)) {
+                            b.city.w.set(c, n);
+                        }
+                    }
+                }
+            }
+            Msg::Opened(list) => v.opened.extend(list.into_iter().filter_map(place)),
+            Msg::Parts(p) => v.parts = p,
+            Msg::Bag { bag, weapon, toss } => {
+                self.pred.bag = [0; ITEMS];
+                bag.into_iter().for_each(|(i, n)| self.pred.bag[i as usize] = n);
+                (self.pred.weapon, self.pred.toss) = (weapon, toss);
+            }
+            Msg::Things(p) => p.apply(&mut self.pred.things),
+            Msg::Drops(p) => p.apply(&mut v.drops),
+            Msg::Traps(p) => p.apply(&mut v.traps),
+            Msg::Fires(p) => p.apply(&mut v.fires),
+            Msg::Hint(h) => v.hint = h,
+            Msg::Say(t, s) => {
+                v.me.log.push_back((t, s));
+                if v.me.log.len() > LOG {
+                    v.me.log.pop_front();
+                }
+            }
+            Msg::Note(text, at) => v.me.journal.push((text, at.and_then(place))),
+            Msg::Fx(list) => self.fx.extend(list.into_iter().filter_map(|(n, p)| Some((fx(n)?, spot(p))))),
+            Msg::End(s) => v.summary = Some(s),
+        }
+    }
+
+    // Предсказание
+
+    /// Тики ввода за этот кадр. Каждый сразу исполняется у себя той же физикой, что на сервере.
+    fn advance(&mut self, dt: f32, input: &Input) -> bool {
+        let h = &mut self.held;
+        *h = Input {
+            jump: h.jump | input.jump,
+            press: h.press | input.press,
+            attack: h.attack | input.attack,
+            throw: h.throw | input.throw,
+            board: h.board | input.board,
+            item: input.item.or(h.item),
+            sleep: h.sleep | input.sleep,
+            drop: input.drop.or(h.drop),
+            reload: h.reload | input.reload,
+            trigger: h.trigger | input.trigger,
+            ..*input
+        };
+        // Первый снимок ещё не пришёл: непонятно, где стоим.
+        if self.tick == 0 {
+            return false;
+        }
+        // Часы клиента чуть ускоряются или замедляются, чтобы у сервера всегда ждал примерно один тик ввода.
+        self.acc += dt * (1.0 + ((1.0 - self.lead) * 0.02).clamp(-0.05, 0.05));
+        let mut fresh = false;
+        while self.acc >= DT {
+            if self.moves.len() >= MAX_PENDING {
+                // Связь встала: ждём, нажатия копятся.
+                self.acc = 0.0;
+                break;
+            }
+            self.acc -= DT;
+            let m = Move::new(&self.held);
+            // Удар держат: кадр может быть длиннее тика, и лук не должен выстрелить сам.
+            self.held = Input { attack: input.attack, ..Move::new(&self.held).again().input() };
+            self.moves.push_back((self.next, m));
+            self.next += 1;
+            self.prev = self.pred.p;
+            if let Some(b) = &self.built
+                && self.view.summary.is_none() {
+                    let mut made = vec![];
+                    foresee(&mut self.pred, &b.city.w, &self.rules, DT, &m.input(), &mut made);
+                    self.fx.extend(made.into_iter().filter_map(|m| if let Made::Step(p) = m { Some((Fx::Step, p)) } else { None }));
+                }
+            fresh = true;
+        }
+        fresh
+    }
+
+    fn state(&mut self, s: &State, now: Instant) {
+        let at = s.tick as f64 * DT as f64;
+        let old = s.tick <= self.tick;
+        // Тела из опоздавшего пакета ещё пригодятся, остальное уже новее.
+        for b in s.bodies.as_chunks::<BODY>().0 {
+            let b = BodyState::unpack(b);
+            self.ghosts.entry(b.id).or_insert_with(|| Ghost { track: Track::new(), view: ghost(&b) }).track.add(at, b);
+        }
+        if old {
+            return;
+        }
+        let first = self.tick == 0;
+        self.tick = s.tick;
+        let local = (now - self.epoch).as_secs_f64();
+        let shift = self.shift.get_or_insert(at - local);
+        let miss = at - local - *shift;
+        *shift += if miss.abs() > 0.5 { miss } else { miss * 0.05 };
+        self.lead += (s.lead as f32 - self.lead) * 0.05;
+        let v = &mut self.view;
+        (v.time, v.lived, v.clock, v.day, v.sun, v.visible) = (s.time, s.lived, s.clock, s.day, s.sun, s.visible);
+        self.flights = [s.bottles.clone(), s.shafts.clone()];
+        for m in &s.mates {
+            if let Some(k) = self.view.others.iter().position(|o| o.k == m.k as usize) {
+                self.mates[k].add(at, *m);
+            }
+        }
+        // Сверка: берём ответ сервера и заново исполняем всё, чего он ещё не видел.
+        while self.moves.front().is_some_and(|m| m.0 <= s.ack) {
+            self.moves.pop_front();
+        }
+        let was = self.pred.p;
+        s.me.put(&mut self.pred, &self.rules);
+        if let Some(b) = &self.built
+            && self.view.summary.is_none() {
+                for (_, m) in &self.moves {
+                    foresee(&mut self.pred, &b.city.w, &self.rules, DT, &m.input(), &mut vec![]);
+                }
+            }
+        let diff: V3 = std::array::from_fn(|i| was[i] - self.pred.p[i]);
+        let miss = dist(was, self.pred.p);
+        if first || miss > JUMP {
+            self.prev = self.pred.p;
+            self.off = [0.0; 3];
+        } else {
+            // Картинка остаётся на месте и плавно съезжает к верному месту.
+            for i in 0..3 {
+                self.prev[i] -= diff[i];
+                self.off[i] += diff[i];
+            }
+        }
+        if !first {
+            self.traffic.checks += 1;
+            self.traffic.fixes += (miss > 0.01) as u32;
+            self.traffic.worst = self.traffic.worst.max(miss);
+        }
+    }
+
+    // Показ
+
+    fn show(&mut self, now: Instant, dt: f32, input: &Input) {
+        let v = &mut self.view;
+        let k = (self.acc / DT).clamp(0.0, 1.0);
+        self.off = self.off.map(|o| o / (1.0 + dt * 12.0));
+        // Журнал и сообщения живут только в view.
+        let (log, journal) = (std::mem::take(&mut v.me.log), std::mem::take(&mut v.me.journal));
+        v.me = self.pred.clone();
+        (v.me.log, v.me.journal) = (log, journal);
+        v.me.p = std::array::from_fn(|i| self.prev[i] + (self.pred.p[i] - self.prev[i]) * k + self.off[i]);
+        if !v.me.down {
+            (v.me.yaw, v.me.pitch) = (input.yaw, input.pitch);
+        }
+        let Some(shift) = self.shift else { return };
+        let t = (now - self.epoch).as_secs_f64() + shift;
+        for (m, track) in v.others.iter_mut().zip(&mut self.mates) {
+            let Some((a, b, part)) = track.pick(t, delay(0.0), dt) else { continue };
+            a.put(&mut m.player);
+            let (from, yaw) = (m.player.p, m.player.yaw);
+            m.here = b.put(&mut m.player);
+            m.player.p = mix(from, m.player.p, part);
+            m.player.yaw = mix_yaw(yaw, m.player.yaw, part);
+        }
+        // Тело давно не упоминали: оно ушло за предел видимости.
+        self.ghosts.retain(|_, g| g.track.at.back().is_some_and(|b| t - b.0 < 5.0));
+        v.bodies.clear();
+        for g in self.ghosts.values_mut() {
+            let d = dist(g.view.p, v.me.p);
+            let lag = delay(d);
+            let last = g.track.at.back().map(|b| b.1);
+            let (Some((a, b, part)), Some(last)) = (g.track.pick(t, lag, dt), last) else { continue };
+            let p = mix(a.p, b.p, part);
+            let moved = math::hypot(p[0] - g.view.p[0], p[2] - g.view.p[2]);
+            let (mut walk, mut speed) = (g.view.walk, g.view.speed);
+            if moved < 2.0 && dt > 0.0 {
+                walk += moved * 2.4;
+                speed += (moved / dt - speed) * (dt * 10.0).min(1.0);
+            }
+            if last.breaking {
+                walk += dt * 6.0;
+            }
+            let grow = |on: bool, t: f32| if on { t + dt.max(0.001) } else { 0.0 };
+            // Поза и бой — самые новые, движение — с задержкой.
+            g.view = BodyView { p, yaw: mix_yaw(a.yaw, b.yaw, part), walk, speed, hit: grow(last.hit, g.view.hit), stun: grow(last.stun, g.view.stun), ..ghost(&last) };
+            if d < SIGHT + 10.0 {
+                v.bodies.push(g.view);
+            }
+        }
+        let since = (t - self.tick as f64 * DT as f64).clamp(0.0, 0.2) as f32;
+        for (out, list, gravity) in [(&mut v.bottles, &self.flights[0], 16.0), (&mut v.shafts, &self.flights[1], 9.8)] {
+            out.clear();
+            out.extend(list.iter().map(|f| {
+                let (p, v) = f.after(since, gravity);
+                Flying { p, v, item: f.item }
+            }));
+        }
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        if self.link.take().is_some() {
+            let b = pack(&Packet::Bye { key: self.key, why: Why::Left });
+            for _ in 0..3 {
+                self.wire.send(self.to, &b);
+            }
+        }
+    }
+}
+
+fn ghost(b: &BodyState) -> BodyView {
+    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking }
+}
+
+fn mix(a: V3, b: V3, k: f32) -> V3 {
+    // Так далеко за один снимок не уйти: это другое место, а не движение.
+    if dist(a, b) > 8.0 { b } else { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k) }
+}
+/// Поворот по короткой стороне.
+fn mix_yaw(a: f32, b: f32, k: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    a + ((b - a + PI).rem_euclid(TAU) - PI) * k
+}

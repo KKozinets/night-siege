@@ -62,6 +62,8 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ref<'_, T> {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct State<'a> {
+    /// Версия генератора: с другой город не строим, он всё равно не совпадёт.
+    gen_version: u32,
     origin: Origin,
     /// Сверка файлов данных, с которыми шла партия.
     rules: u64,
@@ -145,6 +147,7 @@ impl<'a> State<'a> {
             rng,
         } = g;
         Ok(State {
+            gen_version: citygen::GEN,
             origin: *origin,
             rules: rules.print,
             players: Ref::Live(players),
@@ -179,6 +182,9 @@ impl<'a> State<'a> {
     /// Партия и то, совпали ли данные игры.
     fn game(self, setup: Setup, rules: Rules) -> Result<(Game, bool), Error> {
         let broken = |e: &str| Error::Broken(e.into());
+        if self.gen_version != citygen::GEN {
+            return Err(Error::City);
+        }
         let fresh = Game::start(setup, rules).map_err(Error::Broken)?;
         if fresh.origin != self.origin {
             return Err(Error::City);

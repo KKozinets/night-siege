@@ -144,6 +144,20 @@ impl Health {
     }
 }
 
+impl Player {
+    /// Поможет ли это лекарство сейчас.
+    pub fn helps(&self, i: Item, r: &Rules) -> bool {
+        let (s, h) = (r.item(i), &self.health);
+        (s.dress > 0 && h.wounds.iter().any(|w| !w.dressed && s.treats.contains(&w.kind)))
+            || (s.tie > 0.0 && h.wounds.iter().any(|w| w.bleeds() && w.part.limb()))
+            || (s.germ > 0.0 && h.germ > 0.0)
+            || (s.illness > 0.0 && h.illness > 5.0)
+            || (s.poison_cure > 0.0 && h.poison > 0.0)
+            || (s.numb > 0.0 && h.pain() > 0.0)
+            || (s.hp > 0.0 && self.hp < 95.0)
+    }
+}
+
 impl Game {
     /// Отнять здоровье и запомнить причину.
     pub fn harm(&mut self, k: usize, d: f32, why: Cause) {
@@ -275,14 +289,7 @@ impl Game {
 
     /// Поможет ли это лекарство сейчас. Если нет, его не тратят.
     pub fn helps(&self, k: usize, i: Item) -> bool {
-        let (s, h) = (self.rules.item(i), &self.players[k].health);
-        (s.dress > 0 && h.wounds.iter().any(|w| !w.dressed && s.treats.contains(&w.kind)))
-            || (s.tie > 0.0 && h.wounds.iter().any(|w| w.bleeds() && w.part.limb()))
-            || (s.germ > 0.0 && h.germ > 0.0)
-            || (s.illness > 0.0 && h.illness > 5.0)
-            || (s.poison_cure > 0.0 && h.poison > 0.0)
-            || (s.numb > 0.0 && h.pain() > 0.0)
-            || (s.hp > 0.0 && self.players[k].hp < 95.0)
+        self.players[k].helps(i, &self.rules)
     }
 
     /// Действие лекарства, когда время лечения прошло.
