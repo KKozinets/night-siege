@@ -19,13 +19,15 @@ pub struct Menu {
     pub setup: Setup,
     /// Почему партия не началась.
     pub error: Option<String>,
+    /// Что игра изменила сама и почему.
+    pub warning: Option<String>,
     pub page: Page,
     rules: Rules,
 }
 impl Menu {
     pub fn new(seed: u64) -> Self {
         let rules = Rules::standard();
-        Menu { setup: Setup::new(seed, &rules), error: None, page: Page::Home, rules }
+        Menu { setup: Setup::new(seed, &rules), error: None, warning: None, page: Page::Home, rules }
     }
     /// Другой город.
     pub fn shuffle(&mut self) {
@@ -38,7 +40,7 @@ impl Menu {
         self.setup.density = shift(&CROWDS, self.setup.density, d).clamp(self.rules.modes.density.min, self.rules.modes.density.max);
     }
     /// Цифра в конец номера города; None стирает последнюю.
-    fn type_in(&mut self, d: Option<u64>) {
+    pub fn type_in(&mut self, d: Option<u64>) {
         let s = self.setup.seed;
         self.setup.seed = match d {
             None => s / 10,
@@ -85,6 +87,7 @@ enum Label {
     About,
     Goal,
     Error,
+    Warning,
 }
 /// Размытый снимок города под меню: пока партии нет, показать нечего.
 #[derive(Resource)]
@@ -100,6 +103,7 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Ba
     commands.spawn((Root, full(), ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }, GlobalZIndex(10))).with_children(|p| {
         p.spawn((Page::Home, full())).with_children(|p| {
             p.spawn(at(LEFT, TOP - 4.0)).with_child(stencil(&f, "NIGHT SIEGE", 110.0, 600, BONE));
+            p.spawn(Node { max_width: px(900), ..at(LEFT, TOP + 150.0) }).with_child((Label::Warning, text(&f, "", TEXT, BONE)));
             p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
                 if let Some((_, m)) = latest(false) {
                     p.spawn(row(28.0)).with_children(|p| {
@@ -124,10 +128,7 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Ba
             p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
                 p.spawn((Label::Error, text(&f, "", TEXT, ALARM)));
                 p.spawn(item(&f, "Начать", ITEM, Press::Start));
-                p.spawn(row(16.0)).with_children(|p| {
-                    p.spawn(key(&f, "Esc", DIM));
-                    p.spawn(text(&f, "Назад", TEXT, DIM));
-                });
+                escape(p, &f, "Назад");
             });
         });
     });
@@ -170,7 +171,10 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
                 p.spawn((Label::Seed, stencil(f, "", SIZE, 400, BONE)));
                 p.spawn(item(f, "Другой", SIZE, Press::Seed));
             });
-            p.spawn(text(f, "Номер можно набрать цифрами. С одним номером город тот же", TEXT, DIM));
+            if PHONE {
+                digits(p, f, false);
+            }
+            p.spawn(text(f, if PHONE { "С одним номером город тот же" } else { "Номер можно набрать цифрами. С одним номером город тот же" }, TEXT, DIM));
         });
     });
 }
@@ -188,6 +192,7 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
             Label::About => menu.about(),
             Label::Goal => menu.rules.modes.goal(s.escape).into(),
             Label::Error => menu.error.clone().unwrap_or_default(),
+            Label::Warning => menu.warning.clone().unwrap_or_default(),
         }));
     }
     for (e, p, was) in &choices {
@@ -236,10 +241,14 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut l: ResMut<L
 }
 
 fn waiting(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Back>) {
-    commands.spawn((Wait, full(), ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }, GlobalZIndex(10))).with_children(|p| {
-        p.spawn(title(&f, format!("ГОРОД № {}", menu.setup.seed)));
-        p.spawn(at(LEFT, BODY)).with_child(text(&f, "Строятся дома, раскладываются вещи", TEXT, BONE));
-    });
+    commands.spawn((Wait, full(), waiting_sheet(&back), GlobalZIndex(10))).with_children(|p| waiting_text(p, &f, menu.setup.seed));
+}
+pub fn waiting_sheet(back: &Back) -> impl Bundle + use<> {
+    ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }
+}
+pub fn waiting_text(p: &mut ChildSpawnerCommands, f: &Fonts, seed: u64) {
+    p.spawn(title(f, format!("ГОРОД № {seed}")));
+    p.spawn(at(LEFT, BODY)).with_child(text(f, "Строятся дома, раскладываются вещи", TEXT, BONE));
 }
 fn close<T: Component>(mut commands: Commands, all: Query<Entity, With<T>>) {
     all.iter().for_each(|e| commands.entity(e).despawn());

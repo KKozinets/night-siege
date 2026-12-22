@@ -113,9 +113,9 @@ enum Value {
 pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
     p.spawn(title(f, "НАСТРОЙКИ"));
     let list = |p: &mut ChildSpawnerCommands, left: f32, head: &str, rows: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
-        // Двенадцать строк графики должны уместиться на экране без прокрутки.
-        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..at(left, BODY - 20.0) }).with_children(|p| {
-            p.spawn((Node { margin: UiRect::bottom(px(8)), ..default() }, children![stencil(f, head, 32.0, 500, BONE)]));
+        // Строки графики должны уместиться на экране без прокрутки.
+        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(7), ..at(left, BODY - 32.0) }).with_children(|p| {
+            p.spawn((Node { margin: UiRect::bottom(px(4)), ..default() }, children![stencil(f, head, 32.0, 500, BONE)]));
             rows(p);
         });
     };
@@ -131,7 +131,8 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
         }
     });
     list(p, 760.0, "Графика", &mut |p| {
-        for o in Opt::ALL {
+        // Окна и его развёртки на телефоне нет.
+        for o in Opt::ALL.into_iter().filter(|o| !PHONE || !matches!(o, Opt::Window | Opt::Sync)) {
             p.spawn(row(0.0)).with_children(|p| {
                 name(p, 350.0, o.name());
                 steps(p, f, Value::Graphic(o), 230.0, Press::Graphic(o, -1), Press::Graphic(o, 1));
@@ -141,10 +142,7 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
             });
         }
     });
-    p.spawn(Node { position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..row(16.0) }).with_children(|p| {
-        p.spawn(key(f, "Esc", DIM));
-        p.spawn(text(f, "Назад", TEXT, DIM));
-    });
+    p.spawn(Node { position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| escape(p, f, "Назад"));
 }
 
 fn write(set: Res<Settings>, quality: Res<Quality>, mut all: Query<(&Value, &mut Text)>) {

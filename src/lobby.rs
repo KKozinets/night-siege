@@ -315,12 +315,6 @@ fn line(p: &mut ChildSpawnerCommands, f: &Fonts, name: &str, fill: impl FnOnce(&
         fill(p);
     });
 }
-fn escape(p: &mut ChildSpawnerCommands, f: &Fonts, what: &str) {
-    p.spawn(row(16.0)).with_children(|p| {
-        p.spawn(key(f, "Esc", DIM));
-        p.spawn(text(f, what, TEXT, DIM));
-    });
-}
 fn low() -> Node {
     Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }
 }
@@ -339,6 +333,9 @@ pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
                     field(p, f, Field::Address, "", 280.0);
                     p.spawn(item(f, "Найти", 32.0, Press::Ask));
                 });
+                if PHONE {
+                    digits(p, f, true);
+                }
                 p.spawn(text(f, "Если лобби само не появилось. Создатель видит свой адрес у себя в лобби, например 192.168.1.5", TEXT, DIM));
             });
         });
@@ -599,7 +596,8 @@ fn aim(menu: Res<Menu>, keys: Res<ButtonInput<KeyCode>>, mut focus: ResMut<Input
     let first = find(Field::Address);
     let to = if first.is_some() && *was != first {
         *was = first;
-        first
+        // На телефоне фокус открывает клавиатуру на пол-экрана, а для адреса есть свои цифры.
+        first.filter(|_| !PHONE)
     } else if keys.just_pressed(KeyCode::Tab) {
         find(if here == Some(Field::Address) { Field::Name } else { Field::Address })
     } else {
@@ -643,6 +641,15 @@ fn seek(_: On<Seek>, mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, all: Query<(&
         menu.error = l.ask(&address(&t.value().to_string())).err();
     }
 }
+/// Цифра с экранной клавиатуры в конец адреса, None стирает последнюю.
+#[derive(Event)]
+pub struct Digit(pub Option<char>);
+fn digit(e: On<Digit>, mut all: Query<(&Field, &mut EditableText)>) {
+    for (_, mut t) in all.iter_mut().filter(|f| *f.0 == Field::Address) {
+        t.queue_edit(TextEdit::TextEnd(false));
+        t.queue_edit(e.0.map_or(TextEdit::Backspace, |c| TextEdit::Insert(c.to_string().as_str().into())));
+    }
+}
 fn enter(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, focus: Res<InputFocus>, all: Query<&Field>) {
     if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) && focus.get().and_then(|e| all.get(e).ok()) == Some(&Field::Address) {
         commands.trigger(Seek);
@@ -653,7 +660,8 @@ pub fn plugin(app: &mut App) {
     app.insert_resource(Lobby::new())
         .add_systems(OnEnter(Phase::Menu), back.before(crate::menu::open))
         .add_systems(Update, (aim, typing, enter, write).chain().run_if(in_state(Phase::Menu)))
-        .add_observer(seek);
+        .add_observer(seek)
+        .add_observer(digit);
 }
 
 #[cfg(test)]

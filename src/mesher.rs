@@ -11,6 +11,8 @@ pub const LEVELS: usize = (NY as usize).div_ceil(S as usize);
 pub const PAD: i32 = 12;
 /// Полный свет неба в клетке.
 pub const SKY: u8 = 12;
+/// Вдали грани темнее этого не строятся.
+const DEEP: u8 = 5;
 const W: i32 = S + PAD * 2;
 
 /// Блоки столба чанков с запасом по краям. Снимается с мира в главном потоке, дальше живёт сам по себе.
@@ -343,8 +345,13 @@ pub fn faces(r: &Region, l: &Light, level: usize, fine: bool, mut out: impl FnMu
                     if f[1] < 0 || !visible(b, r.get(f)) && !(fine && trunk(r, f)) {
                         continue;
                     }
+                    // Глубину комнат и подвалы издалека не видно, а граней там больше, чем на улице.
+                    let own = l.of(r, f);
+                    if !fine && own.0 < DEEP && own.1 == 0 && f[1] < NY {
+                        continue;
+                    }
                     let layer = face(b, dir, c, &|c| r.get(c));
-                    let (sky, lamp, ao) = if fine { corners(r, l, f, ua, va) } else { even(l.of(r, f)) };
+                    let (sky, lamp, ao) = if fine { corners(r, l, f, ua, va) } else { even(own) };
                     let glow = if b == B::Slime { [240; 4] } else { lamp };
                     mask[(v * size[ua] + u) as usize] = Key { layer: layer as u8 + 1, sky, lamp: glow, ao };
                     any = true;

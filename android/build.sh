@@ -1,37 +1,68 @@
 #!/usr/bin/env bash
-# Собирает APK для arm64: android/build.sh ВЫХОД.apk
-# Нужны ANDROID_HOME с build-tools и платформой, ANDROID_NDK_HOME, Java и цель aarch64-linux-android у rustup.
-# Подпись отладочная, ключ создаётся на месте и в репозиторий не попадает.
+# Собирает APK: android/build.sh ВЫХОД.apk
+# Работает на Linux и в Git Bash на Windows. Нужны ANDROID_HOME с build-tools и платформой, ANDROID_NDK_HOME (или ndk внутри
+# ANDROID_HOME), Java, Python 3 и цели rustup: rustup target add aarch64-linux-android.
+# ABIS="arm64-v8a x86_64" добавляет библиотеку для эмулятора.
+# Подпись отладочная. Ключ лежит вне репозитория и живёт между сборками, иначе новая версия не встанет поверх старой.
 set -euo pipefail
-out=$(realpath -m "${1:-night-siege.apk}")
 cd "$(dirname "$0")"
+# В Windows python3 — заглушка магазина, на Linux python может не быть.
+py=python
+"$py" -c "" 2>/dev/null || py=python3
+out=$("$py" -c 'import os,sys; print(os.path.abspath(os.path.join(sys.argv[1], sys.argv[2])).replace("\\", "/"))' "$OLDPWD" "${1:-night-siege.apk}")
+case "$(uname -s)" in
+    MINGW* | MSYS*) host=windows-x86_64 cmd=.cmd bat=.bat exe=.exe ;;
+    Darwin) host=darwin-x86_64 cmd= bat= exe= ;;
+    *) host=linux-x86_64 cmd= bat= exe= ;;
+esac
+slash() { echo "${1//\\//}"; }
+ANDROID_HOME=$(slash "${ANDROID_HOME:-${LOCALAPPDATA:-}/Android/Sdk}")
+ndk=$(slash "${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}")
 api=31
-bin=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+bin=$ndk/toolchains/llvm/prebuilt/$host/bin
 tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 jar=$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)
-
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android$api-clang
-export CC_aarch64_linux_android=$bin/aarch64-linux-android$api-clang CXX_aarch64_linux_android=$bin/aarch64-linux-android$api-clang++ AR_aarch64_linux_android=$bin/llvm-ar
-export ANDROID_NDK=$ANDROID_NDK_HOME ANDROID_NDK_ROOT=$ANDROID_NDK_HOME ANDROID_PLATFORM=$api
-# Android 15 и новее могут работать со страницами по 16 КБ.
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-cargo build --release --locked --target aarch64-linux-android
-so=target/aarch64-linux-android/release/libnight_siege.so
-"$bin/llvm-readelf" -d "$so" | grep NEEDED
+export ANDROID_HOME ANDROID_NDK=$ndk ANDROID_NDK_HOME=$ndk ANDROID_NDK_ROOT=$ndk ANDROID_PLATFORM=$api
 
 work=$(mktemp -d)
-mkdir -p "$work/res" "$work/classes" "$work/apk/lib/arm64-v8a"
-"$tools/aapt2" compile --dir res -o "$work/res.zip"
-"$tools/aapt2" link -I "$jar" --manifest AndroidManifest.xml -o "$work/base.apk" "$work/res.zip"
+trap 'rm -rf "$work"' EXIT
+[ "$host" = windows-x86_64 ] && work=$(cygpath -m "$work")
+mkdir -p "$work/classes" "$work/apk"
+for abi in ${ABIS:-arm64-v8a}; do
+    case $abi in
+        arm64-v8a) target=aarch64-linux-android ;;
+        x86_64) target=x86_64-linux-android ;;
+        *) echo "неизвестная архитектура $abi" >&2; exit 1 ;;
+    esac
+    low=${target//-/_} up=$(echo "${target//-/_}" | tr a-z A-Z)
+    export "CARGO_TARGET_${up}_LINKER=$bin/$target$api-clang$cmd" "CC_$low=$bin/$target$api-clang$cmd" "CXX_$low=$bin/$target$api-clang++$cmd" "AR_$low=$bin/llvm-ar$exe"
+    # Android 15 и новее могут работать со страницами по 16 КБ.
+    export "CARGO_TARGET_${up}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
+    cargo build --release --locked --target "$target"
+    so=target/$target/release/libnight_siege.so
+    "$bin/llvm-readelf$exe" -d "$so" | grep NEEDED
+    mkdir -p "$work/apk/lib/$abi"
+    cp "$so" "$work/apk/lib/$abi/"
+done
+
+"$tools/aapt2$exe" compile --dir res -o "$work/res.zip"
+"$tools/aapt2$exe" link -I "$jar" --manifest AndroidManifest.xml -o "$work/base.apk" "$work/res.zip"
 javac -nowarn --release 11 -classpath "$jar" -d "$work/classes" java/night/siege/Game.java
-"$tools/d8" --release --min-api $api --lib "$jar" --output "$work/apk" "$work"/classes/night/siege/*.class
-cp "$so" "$work/apk/lib/arm64-v8a/"
-# Библиотека лежит без сжатия: система читает её прямо из APK.
-(cd "$work/apk" && zip -q "$work/base.apk" classes.dex && zip -q -0 "$work/base.apk" lib/arm64-v8a/libnight_siege.so)
-"$tools/zipalign" -f -P 16 4 "$work/base.apk" "$work/aligned.apk"
-key=${NIGHT_SIEGE_KEY:-$work/debug.keystore}
+"$tools/d8$bat" --release --min-api $api --lib "$jar" --output "$work/apk" "$work"/classes/night/siege/*.class
+# Библиотеки лежат без сжатия: система читает их прямо из APK.
+"$py" - "$work" <<'PY'
+import os, sys, zipfile
+work = sys.argv[1]
+with zipfile.ZipFile(f"{work}/base.apk", "a") as z:
+    z.write(f"{work}/apk/classes.dex", "classes.dex", zipfile.ZIP_DEFLATED)
+    for abi in sorted(os.listdir(f"{work}/apk/lib")):
+        z.write(f"{work}/apk/lib/{abi}/libnight_siege.so", f"lib/{abi}/libnight_siege.so", zipfile.ZIP_STORED)
+PY
+"$tools/zipalign$exe" -f -P 16 4 "$work/base.apk" "$work/aligned.apk"
+key=$(slash "${NIGHT_SIEGE_KEY:-$HOME/.android/night-siege.keystore}")
+mkdir -p "$(dirname "$key")"
 [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug" 2>/dev/null
-"$tools/apksigner" sign --ks "$key" --ks-pass pass:android --key-pass pass:android --out "$out" "$work/aligned.apk"
-"$tools/apksigner" verify --print-certs "$out" | head -1
-"$tools/aapt2" dump badging "$out" | grep -E "^package|launchable|native-code"
+"$tools/apksigner$bat" sign --ks "$key" --ks-pass pass:android --key-pass pass:android --out "$out" "$work/aligned.apk"
+"$tools/apksigner$bat" verify --print-certs "$out" | head -1
+"$tools/aapt2$exe" dump badging "$out" | grep -E "^package|launchable|native-code"
 ls -l "$out"

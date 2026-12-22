@@ -19,8 +19,6 @@ use bevy::{
 use std::time::Instant;
 use world::{NX, NZ};
 
-/// До скольких чанков строить со всей мебелью и плавным светом. Дальше сетки проще.
-const FINE: i32 = 4;
 /// Сколько столбов чанков ставить за кадр: больше — заметны рывки.
 const PER_FRAME: usize = 6;
 
@@ -165,7 +163,8 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
 
     // Квадрат расстояния до столба решает, насколько он подробный.
     let lush = quality.grass();
-    let detail = |d: i32| if lush.is_some_and(|g| d <= g * g) { Detail::Lush } else if d <= FINE.pow(2) { Detail::Fine } else { Detail::Far };
+    let fine = quality.fine().pow(2);
+    let detail = |d: i32| if lush.is_some_and(|g| d <= g * g) { Detail::Lush } else if d <= fine { Detail::Fine } else { Detail::Far };
     // Подошли ближе — нужны подробности, отошли с запасом — лишние убираем.
     for (k, col) in &c.done {
         let d = far(k);

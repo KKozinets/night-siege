@@ -24,6 +24,9 @@ pub struct BlockLook {
     special: Vec4,
     #[uniform(105)]
     more: Vec4,
+    /// x: 1 — с пятнами, потёками и зерном поверх текстур.
+    #[uniform(106)]
+    rich: Vec4,
 }
 impl MaterialExtension for BlockLook {
     fn vertex_shader() -> ShaderRef {
@@ -45,17 +48,18 @@ impl MaterialExtension for BlockLook {
 pub struct Looks {
     /// Сторона слоя текстуры, точек.
     pub side: usize,
+    pub rich: bool,
     pub solid: Handle<BlockMaterial>,
     pub cut: Handle<BlockMaterial>,
     pub clear: Handle<BlockMaterial>,
 }
 
 impl Looks {
-    pub fn new(colors: Image, details: Image, images: &mut Assets<Image>, all: &mut Assets<BlockMaterial>) -> Self {
+    pub fn new(colors: Image, details: Image, rich: bool, images: &mut Assets<Image>, all: &mut Assets<BlockMaterial>) -> Self {
         let side = colors.width() as usize;
-        let look = BlockLook { colors: images.add(colors), details: images.add(details), special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into() };
+        let look = BlockLook { colors: images.add(colors), details: images.add(details), special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::splat(if rich { 1.0 } else { 0.0 }) };
         let mut make = |alpha_mode: AlphaMode| all.add(ExtendedMaterial { base: StandardMaterial { alpha_mode, ..default() }, extension: look.clone() });
-        Looks { side, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend) }
+        Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend) }
     }
 }
 

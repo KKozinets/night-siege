@@ -7,6 +7,7 @@ mod about;
 mod arms;
 mod blocks;
 mod bodies;
+mod canvas;
 mod cars;
 mod chunks;
 mod drag;
@@ -83,16 +84,16 @@ fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut
         next.set(Phase::Menu);
     }
     // Текстуры рисуются один раз и ещё раз, если сменилась их подробность.
-    let side = quality.texels();
-    if looks.is_none_or(|l| l.side != side) {
+    let (side, rich) = (quality.texels(), quality.rich());
+    if looks.is_none_or(|l| (l.side, l.rich) != (side, rich)) {
         l.paint = Some(pool.spawn(async move { textures::paint_all(side) }));
     }
 }
 
-fn loaded(mut commands: Commands, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut c: ResMut<Controls>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>) {
+fn loaded(mut commands: Commands, quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut c: ResMut<Controls>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>) {
     if let Some((a, b)) = l.paint.as_mut().and_then(check_ready) {
         l.paint = None;
-        commands.insert_resource(Looks::new(a, b, &mut images, &mut mats));
+        commands.insert_resource(Looks::new(a, b, quality.rich(), &mut images, &mut mats));
     }
     // Пока красок нет, показывать партию нечем.
     if l.paint.is_some() {
@@ -157,14 +158,23 @@ fn main() -> AppExit {
     let seed = args.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() % 1_000_000));
     let window = Window { title: "Night Siege".into(), resolution: args.size.into(), present_mode: PresentMode::AutoVsync, ..default() };
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
+    let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() });
+    // Драйверы телефонов заявляют больше, чем выдерживают: просим только то, без чего картинки не будет.
+    #[cfg(target_os = "android")]
+    let plugins = {
+        use bevy::render::{RenderPlugin, settings::{MemoryHints, RenderCreation, WgpuFeatures as F, WgpuSettings}};
+        let plain = F::TEXTURE_COMPRESSION_ASTC | F::TEXTURE_COMPRESSION_ETC2 | F::DEPTH_CLIP_CONTROL | F::RG11B10UFLOAT_RENDERABLE | F::FLOAT32_FILTERABLE | F::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+        let gpu = WgpuSettings { disabled_features: Some(F::all() - plain), memory_hints: MemoryHints::MemoryUsage, ..default() };
+        plugins.set(RenderPlugin { render_creation: RenderCreation::Automatic(Box::new(gpu)), ..default() })
+    };
+    app.add_plugins(plugins)
         .insert_resource(Menu::new(seed))
         .insert_resource(Loading { auto, ..default() })
         .init_resource::<Controls>()
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
-        .add_plugins((quality::plugin, look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), sound::plugin, shot::plugin(args.shots)))
+        .add_plugins(((quality::plugin, canvas::plugin), look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), sound::plugin, shot::plugin(args.shots)))
         .add_plugins(touch::plugin(args.touch))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));

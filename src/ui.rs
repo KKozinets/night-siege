@@ -115,6 +115,8 @@ pub enum Press {
     Level(Difficulty),
     Escape(bool),
     Seed,
+    /// Экранные цифры: в номер города или, если true, в адрес. None стирает.
+    Digit(Option<char>, bool),
     Start,
     /// Последнее сохранение: true — партии по сети, false — на одного.
     Load(bool),
@@ -214,6 +216,26 @@ pub fn steps(p: &mut ChildSpawnerCommands, f: &Fonts, value: impl Component, wid
         p.spawn(item(f, "+", SIZE, more)).insert(square());
     });
 }
+/// Играют пальцами: клавиатуры нет, вернуться можно кнопкой «Закрыть».
+pub const PHONE: bool = cfg!(target_os = "android");
+/// Клавиша, которая закрывает страницу.
+pub fn escape(p: &mut ChildSpawnerCommands, f: &Fonts, what: &str) {
+    if !PHONE {
+        p.spawn(row(16.0)).with_children(|p| {
+            p.spawn(key(f, "Esc", DIM));
+            p.spawn(text(f, what, TEXT, DIM));
+        });
+    }
+}
+/// Цифры для телефона. `address` — набирают адрес, а не номер города.
+pub fn digits(p: &mut ChildSpawnerCommands, f: &Fonts, address: bool) {
+    p.spawn(row(10.0)).with_children(|p| {
+        for c in "1234567890.".chars().filter(|c| address || *c != '.').map(Some).chain([None]) {
+            let label = c.map_or("Стереть".into(), |c| c.to_string());
+            p.spawn(item(f, label, 32.0, Press::Digit(c, address))).insert((Node { min_width: px(64), height: px(64), padding: UiRect::horizontal(px(12)), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BorderColor::all(DIM)));
+        }
+    });
+}
 pub fn show(n: &mut Mut<Node>, on: bool) {
     let d = if on { Display::Flex } else { Display::None };
     if n.display != d {
@@ -275,6 +297,8 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Level(l) => menu.setup.difficulty = l,
         Press::Escape(on) => menu.setup.escape = on,
         Press::Seed => menu.shuffle(),
+        Press::Digit(c, true) => commands.trigger(crate::lobby::Digit(c)),
+        Press::Digit(c, false) => menu.type_in(c.and_then(|c| c.to_digit(10)).map(u64::from)),
         Press::Start => next.set(Phase::Loading),
         Press::Load(lan) => {
             if let Some((slot, m)) = latest(lan) {

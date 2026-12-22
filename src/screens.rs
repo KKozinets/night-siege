@@ -135,7 +135,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
 /// Экран управления. Его показывают и пауза, и главное меню.
 pub fn help(p: &mut ChildSpawnerCommands, f: &Fonts) {
     p.spawn(title(f, "УПРАВЛЕНИЕ"));
-    let all: &[(&[&str], &str)] = if cfg!(target_os = "android") { &crate::touch::HELP } else { &HELP };
+    let all: &[(&[&str], &str)] = if PHONE { &crate::touch::HELP } else { &HELP };
     let half = all.len() / 2;
     for (k, side) in [&all[..half], &all[half..]].into_iter().enumerate() {
         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT + 840.0 * k as f32, BODY) }).with_children(|p| {
@@ -151,10 +151,7 @@ pub fn help(p: &mut ChildSpawnerCommands, f: &Fonts) {
             }
         });
     }
-    p.spawn(Node { position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..row(16.0) }).with_children(|p| {
-        p.spawn(key(f, "Esc", DIM));
-        p.spawn(text(f, "Назад", TEXT, DIM));
-    });
+    p.spawn(Node { position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| escape(p, f, "Назад"));
 }
 
 fn visible(s: Res<Session>, screen: Res<Screen>, mut sheets: Query<(&Sheet, &mut Visibility)>) {

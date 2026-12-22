@@ -7,7 +7,8 @@
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
 //! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
-//! `--touch` — кнопки для пальцев, как на телефоне, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики.
+//! `--touch` — кнопки для пальцев, как на телефоне, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
+//! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
     Phase, Quit,
     bodies::Parade,
@@ -16,7 +17,7 @@ use crate::{
     input::Controls,
     menu::{Menu, Page},
     player::{Eye, Moves},
-    quality::Quality,
+    quality::{Opt, Quality},
     screens::Point,
     session::{Session, Stage},
     ui::Screen,
@@ -80,7 +81,7 @@ pub struct Args {
 /// Разбор командной строки. Ошибка — текст для человека.
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
-    let (mut seed, mut size, mut quality, mut shots) = (None, (1280, 720), Quality::default(), Vec::<Shot>::new());
+    let (mut seed, mut size, mut quality, mut extra, mut shots) = (None, (1280, 720), Quality::default(), Vec::<(Opt, usize)>::new(), Vec::<Shot>::new());
     let mut touch = cfg!(target_os = "android");
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
@@ -99,6 +100,12 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--size" => {
                 let v = value()?;
                 size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or(format!("--size: нужно 1920x1080, а не {v}"))?;
+                continue;
+            }
+            "--set" => {
+                let v = value()?;
+                let row = v.split_once('=').and_then(|(k, n)| Some((Opt::ALL.into_iter().find(|o| o.key() == k)?, n.parse().ok()?)));
+                extra.push(row.ok_or(format!("--set: нужно shadows=0, а не {v}"))?);
                 continue;
             }
             "--quality" => {
@@ -164,6 +171,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             _ => return Err(format!("неизвестный ключ {k}")),
         }
     }
+    extra.into_iter().for_each(|(o, k)| quality.set(o, k));
     Ok(Args { seed, size, quality, touch, shots })
 }
 
@@ -179,6 +187,9 @@ fn pages(mut commands: Commands, mut q: ResMut<Shots>, mut menu: ResMut<Menu>, m
     };
     menu.page = page;
     let n = q.wait.unwrap_or(0);
+    if n == 60 && !crate::canvas::drawn() {
+        return;
+    }
     q.wait = Some(n + 1);
     // Первые кадры пустые: видеокарта ещё готовит рисование.
     if n == 60 {
@@ -195,7 +206,7 @@ fn run(
     mut s: ResMut<Session>,
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
-    (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, Without<ChildOf>>),
+    (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
     (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
@@ -242,6 +253,9 @@ fn run(
     eye.is_active = ready;
     if !ready {
         q.wait = Some(0);
+        return;
+    }
+    if n == 8 && !crate::canvas::drawn() {
         return;
     }
     q.wait = Some(n + 1);

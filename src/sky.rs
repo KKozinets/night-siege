@@ -97,7 +97,7 @@ fn shadows(quality: Res<Quality>, mut map: ResMut<DirectionalLightShadowMap>, mu
     beam.1.shadow_maps_enabled = quality.shadows().is_some();
     if let Some((size, far)) = quality.shadows() {
         map.size = size;
-        let config = CascadeShadowConfigBuilder { num_cascades: if size > 1024 { 4 } else { 3 }, first_cascade_far_bound: 9.0, maximum_distance: far, ..default() };
+        let config = CascadeShadowConfigBuilder { num_cascades: if size > 1024 { 4 } else { 2 }, first_cascade_far_bound: 9.0, maximum_distance: far, ..default() };
         commands.entity(beam.0).insert(config.build());
     }
 }

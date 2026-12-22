@@ -13,6 +13,9 @@ import android.view.WindowManager;
 
 /** Готовит то, чего игра ждёт от Windows: папку для сохранений и имя игрока. Сама игра лежит в libnight_siege.so. */
 public class Game extends NativeActivity {
+    /** Пока на замок есть ссылка, он держится: брошенный снимает сборщик мусора, и лобби пропадают. */
+    private WifiManager.MulticastLock lock;
+
     @Override
     protected void onCreate(Bundle state) {
         // Переменные нужны раньше, чем запустится игра.
@@ -26,7 +29,8 @@ public class Game extends NativeActivity {
         // Без этого телефон не слышит объявлений лобби по Wi-Fi.
         WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         if (wifi != null) {
-            wifi.createMulticastLock("night-siege").acquire();
+            lock = wifi.createMulticastLock("night-siege");
+            lock.acquire();
         }
         super.onCreate(state);
     }

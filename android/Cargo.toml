@@ -25,4 +25,7 @@ sim = { path = "../crates/sim" }
 
 [profile.release]
 opt-level = 3
-strip = "debuginfo"
+# Символы имён весили бы две трети файла.
+strip = "symbols"
+lto = "thin"
+codegen-units = 4
