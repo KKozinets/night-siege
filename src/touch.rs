@@ -441,8 +441,8 @@ fn draw(
     let mid = grip.map_or(Vec2::new(300.0, window.height() / scale.0 - 340.0), |f| f.from / scale.0);
     let tip = mid + grip.map_or(Vec2::ZERO, |f| ((f.at - f.from) / scale.0).clamp_length_max(STICK * RUN));
     let alive = play && view.is_some_and(|v| !v.me.down);
-    for (n, at, r) in [(&mut *base, mid, STICK), (&mut *knob, tip, 46.0)] {
-        show(n, alive);
+    for (mut n, at, r) in [(base.reborrow(), mid, STICK), (knob.reborrow(), tip, 46.0)] {
+        show(&mut n, alive);
         let (left, top) = (px((at.x - r).round()), px((at.y - r).round()));
         if n.left != left || n.top != top {
             (n.left, n.top) = (left, top);
