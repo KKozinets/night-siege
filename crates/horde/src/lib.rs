@@ -6,13 +6,16 @@
 mod body;
 mod pack;
 mod path;
+mod save;
 mod sense;
 
 pub use body::{Body, Mode};
 pub use pack::{Group, Task};
 pub use path::around;
+pub use save::Flow;
 
 use citygen::{A, City, E};
+use serde::{Deserialize, Serialize};
 use world::*;
 
 /// Стай в начале партии при обычной плотности.
@@ -23,12 +26,12 @@ pub const PER: usize = 8;
 pub const BITE: f32 = 11.0;
 
 /// Что улей узнаёт и передаёт разуму.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
     Sight { who: usize, g: usize, at: Cell, slime: bool, gun: bool },
     Lost { who: usize, at: Cell, dir: [f32; 2] },
     Noise { what: String, quiet: bool, at: Cell, g: usize, near: bool },
-    Trace { g: usize, at: Cell, what: &'static str },
+    Trace { g: usize, at: Cell, what: String },
     Silent { g: usize, at: Cell, told: bool },
     Done { g: usize, what: String, search: bool },
 }
@@ -59,7 +62,7 @@ pub struct Human {
 }
 
 /// Где улей последний раз видел человека.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Sighting {
     pub at: V3,
     pub t: f32,
@@ -72,7 +75,7 @@ impl Default for Sighting {
 }
 
 /// Следы людей, которые тела ещё не заметили.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Traces {
     /// Двери, которые открыл человек. Улей свои закрывает.
     pub doors: Vec<Cell>,
@@ -97,7 +100,9 @@ pub struct Env<'a> {
 }
 
 /// Поле шагов до человека, за которым гонятся.
+#[derive(Serialize, Deserialize)]
 struct Chase {
+    #[serde(with = "save::sparse")]
     field: Vec<u16>,
     at: u32,
     t: f32,
@@ -108,7 +113,7 @@ pub struct Strike {
     pub dead: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Horde {
     pub bodies: Vec<Body>,
     pub groups: Vec<Group>,

@@ -13,9 +13,9 @@ mod player;
 pub mod rules;
 
 pub use horde::{Body, Event, Group, Horde, Mode, Task};
-pub use mode::{DIFFICULTIES, Difficulty, Fate, Setup, Summary, span};
 pub use health::{Cause, Health, Hurt, Part, Wound};
 pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
+pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
 pub use player::{Act, Job, Player};
 pub use rules::{Rules, Sound};
@@ -64,12 +64,13 @@ impl Input {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Bottle {
     pub p: V3,
     pub v: V3,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum End {
     /// Уехали из города (только в режиме «Побег»).
     Won,
@@ -79,6 +80,8 @@ pub enum End {
 
 pub struct Game {
     pub setup: Setup,
+    /// Каким город был построен: по нему узнают свой город сеть, сохранение и повтор.
+    pub origin: Origin,
     /// Данные игры с поправкой на сложность партии.
     pub rules: Rules,
     pub c: City,
@@ -127,7 +130,8 @@ impl Game {
     pub fn start(setup: Setup, mut rules: Rules) -> Result<Self, String> {
         setup.check(&rules)?;
         rules.tune(&setup);
-        let c = City::new(setup.seed);
+        let mut c = City::new(setup.seed);
+        c.w.settle();
         let nav = Nav::new(&c.w);
         let start = mid(c.start);
         let mut g = Game {
@@ -151,11 +155,13 @@ impl Game {
             links: vec![],
             rng: Rng::new(setup.seed ^ 0xBEE),
             setup,
+            origin: Origin::default(),
             rules,
             nav,
             c,
         };
         g.links = g.nav.field(g.nav.snap(g.c.start).unwrap_or(0), FAR - 1);
+        g.origin = Origin::new(&g.c, &g.links);
         g.fill();
         g.hive(|h, env| h.populate(env, start, setup.groups()));
         g.join().expect("первый игрок");

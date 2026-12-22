@@ -2,7 +2,7 @@
 use crate::*;
 
 /// Действие, которое держат кнопкой.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Job {
     StartCar,
     /// Номер способа в `rules.locks`.
@@ -45,7 +45,7 @@ impl Job {
 }
 
 /// Действие с удержанием: где, что, сколько уже, сколько надо.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Act {
     pub at: Cell,
     pub job: Job,
@@ -53,6 +53,7 @@ pub struct Act {
     pub need: f32,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Player {
     pub p: V3,
     pub vy: f32,
@@ -78,6 +79,7 @@ pub struct Player {
     pub soaked: f32,
     pub asleep: Option<Sleep>,
     pub health: Health,
+    #[serde(with = "counts")]
     pub bag: [u32; ITEMS],
     /// Состояние тех вещей из bag, у которых оно есть. Меняются только вместе: `put` и `take`.
     pub things: Vec<Thing>,
@@ -319,5 +321,35 @@ impl Game {
         me.slime = (me.slime - dt * if wet { n.slime.fade_wet } else { n.slime.fade }).max(0.0);
         me.swing = (me.swing - dt).max(0.0);
         me.hurt = (me.hurt - dt * 1.5).max(0.0);
+    }
+}
+
+/// Счётчики по предметам. serde сам умеет массивы только до 32 чисел, а предметов будет больше.
+mod counts {
+    use serde::de::{Deserializer, Error, SeqAccess, Visitor};
+    use serde::ser::{SerializeTuple, Serializer};
+
+    pub fn serialize<S: Serializer, const N: usize>(v: &[u32; N], s: S) -> Result<S::Ok, S::Error> {
+        let mut t = s.serialize_tuple(N)?;
+        v.iter().try_for_each(|x| t.serialize_element(x))?;
+        t.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<[u32; N], D::Error> {
+        struct Counts<const N: usize>;
+        impl<'de, const N: usize> Visitor<'de> for Counts<N> {
+            type Value = [u32; N];
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                write!(f, "{N} чисел")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<[u32; N], A::Error> {
+                let mut v = [0; N];
+                for (n, x) in v.iter_mut().enumerate() {
+                    *x = a.next_element()?.ok_or_else(|| A::Error::invalid_length(n, &self))?;
+                }
+                Ok(v)
+            }
+        }
+        d.deserialize_tuple(N, Counts)
     }
 }
