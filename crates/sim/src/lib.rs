@@ -14,6 +14,7 @@ mod needs;
 mod player;
 mod revive;
 pub mod rules;
+pub mod scout;
 mod shelter;
 
 pub use horde::{Body, Event, Group, Horde, Mode, Task};
