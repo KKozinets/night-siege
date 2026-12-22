@@ -1,5 +1,7 @@
 //! Дела, которые идут сами после нажатия (еда, лечение, перелезание), вода, сумка, сон.
 //! Двери, ящики и оружие — в hands.rs.
+use crate::arms::recoil;
+use crate::player::fade;
 use crate::*;
 
 impl Game {
@@ -23,75 +25,35 @@ impl Game {
         if let Some(it) = i.item {
             self.begin(k, it);
         }
-        if i.jump
-            && self.players[k].act.is_none_or(|a| !a.job.auto())
-            && let Some(top) = self.ledge(k, i)
-        {
-            self.players[k].act = Some(Act { at: top, job: Job::Vault, done: 0.0, need: 0.9 });
-            self.players[k].stamina -= self.rules.needs.stamina.vault;
-        }
-        let Some(a) = self.players[k].act.filter(|a| a.job.auto()) else {
+        let from = self.players[k].p;
+        let Some(run) = carry_on(&mut self.players[k], &self.c.w, &self.rules, dt, i) else {
             self.hands(k, dt, i);
             return;
         };
-        // Прервать можно ударом, новым действием или шагом; удар по игроку прерывает сам.
-        let go = i.go[0].abs() + i.go[1].abs() > 0.1;
-        let hit = self.players[k].hurt > 0.9;
-        let stop = match a.job {
-            Job::Vault => hit,
-            j => hit || i.attack || i.press || (go && a.done > 0.3 && !j.mobile(&self.rules)),
-        };
-        if stop {
-            self.players[k].act = None;
+        if run.stopped {
             if i.attack {
                 self.hands(k, dt, i);
             }
             return;
         }
-        let done = a.done + dt;
-        if a.job == Job::Board && done as i32 != a.done as i32 {
+        let a = run.act;
+        if a.job == Job::Board && a.done as i32 != run.was as i32 {
             self.fx.push((Fx::Boards, mid(a.at)));
             self.sound(mid(a.at), Sound::Hammer);
-        } else if (done / 2.0) as i32 != (a.done / 2.0) as i32 {
-            let p = self.players[k].p;
-            self.sound(p, Sound::Rustle);
+        } else if (a.done / 2.0) as i32 != (run.was / 2.0) as i32 {
+            self.sound(from, Sound::Rustle);
         }
-        if done < a.need {
-            self.players[k].act = Some(Act { done, ..a });
+        if a.done < a.need {
             return;
         }
-        self.players[k].act = None;
         match a.job {
             Job::Use(it) => self.finish(k, it),
             Job::Reload => self.loaded(k),
             Job::Place(it) => self.place(k, it),
             Job::Board => self.boarded(k, a.at),
-            Job::Vault => {
-                let p = self.players[k].p;
-                self.sound(p, Sound::Vault);
-                let me = &mut self.players[k];
-                me.p = mid(a.at);
-                me.vy = 0.0;
-            }
+            Job::Vault => self.sound(from, Sound::Vault),
             _ => {}
         }
-    }
-
-    /// Клетка, куда можно залезть: перед игроком препятствие ровно в два блока, сверху свободно.
-    pub(crate) fn ledge(&self, k: usize, i: &Input) -> Option<Cell> {
-        let me = &self.players[k];
-        if !me.ground || me.crouch || i.go[1] <= 0.1 || me.stamina < self.rules.needs.stamina.vault || !me.health.can_run() {
-            return None;
-        }
-        let (s, c) = math::sin_cos(me.yaw);
-        let y = (me.p[1] + 0.02).floor() as i32;
-        let f = cell([me.p[0] - s * 0.75, y as f32, me.p[2] - c * 0.75]);
-        let solid = |c: Cell| self.c.w.get(c).solid();
-        let here = cell(me.p);
-        let open = |b: B| b.solid() && !matches!(b, B::Door | B::Locked | B::Boards | B::Planks | B::Glass);
-        let two = open(self.c.w.get([f[0], y + 1, f[2]])) && solid([f[0], y, f[2]]);
-        let clear = !solid([f[0], y + 2, f[2]]) && !solid([f[0], y + 3, f[2]]) && !solid([here[0], y + 2, here[2]]) && !solid([here[0], y + 3, here[2]]);
-        (two && clear).then_some([f[0], y + 2, f[2]])
     }
 
     /// Начать использовать вещь. Оружие берут в руки сразу.
@@ -311,5 +273,85 @@ impl Game {
             let t = self.rules.needs.raw.clone();
             self.taint(k, &t);
         }
+    }
+}
+
+/// Клетка, куда можно залезть: перед игроком препятствие ровно в два блока, сверху свободно.
+pub(crate) fn ledge(me: &Player, w: &World, r: &Rules, i: &Input) -> Option<Cell> {
+    if !me.ground || me.crouch || i.go[1] <= 0.1 || me.stamina < r.needs.stamina.vault || !me.health.can_run() {
+        return None;
+    }
+    let (s, c) = math::sin_cos(me.yaw);
+    let y = (me.p[1] + 0.02).floor() as i32;
+    let f = cell([me.p[0] - s * 0.75, y as f32, me.p[2] - c * 0.75]);
+    let solid = |c: Cell| w.get(c).solid();
+    let here = cell(me.p);
+    let open = |b: B| b.solid() && !matches!(b, B::Door | B::Locked | B::Boards | B::Planks | B::Glass);
+    let two = open(w.get([f[0], y + 1, f[2]])) && solid([f[0], y, f[2]]);
+    let clear = !solid([f[0], y + 2, f[2]]) && !solid([f[0], y + 3, f[2]]) && !solid([here[0], y + 2, here[2]]) && !solid([here[0], y + 3, here[2]]);
+    (two && clear).then_some([f[0], y + 2, f[2]])
+}
+
+/// Шаг дела, которое идёт само. Дело кончилось, когда `act.done` дошло до `act.need`.
+struct Run {
+    act: Act,
+    /// Сколько было сделано до этого шага.
+    was: f32,
+    stopped: bool,
+}
+
+/// Перелезание и прочие дела, которые идут сами: начало, ход, прерывание. None — ничего само не идёт.
+fn carry_on(me: &mut Player, w: &World, r: &Rules, dt: f32, i: &Input) -> Option<Run> {
+    if i.jump
+        && me.act.is_none_or(|a| !a.job.auto())
+        && let Some(top) = ledge(me, w, r, i)
+    {
+        me.act = Some(Act { at: top, job: Job::Vault, done: 0.0, need: 0.9 });
+        me.stamina -= r.needs.stamina.vault;
+    }
+    let a = me.act.filter(|a| a.job.auto())?;
+    // Прервать можно ударом, новым действием или шагом; удар по игроку прерывает сам.
+    let go = i.go[0].abs() + i.go[1].abs() > 0.1;
+    let hit = me.hurt > 0.9;
+    // Из пустого или заклинившего оружия не выстрелить: удержание огня перезарядке не мешает.
+    let shoot = i.attack && !(a.job == Job::Reload && me.armed().is_some_and(|t| t.load == 0 || t.jammed));
+    let stop = match a.job {
+        Job::Vault => hit,
+        j => hit || shoot || i.press || (go && a.done > 0.3 && !j.mobile(r)),
+    };
+    if stop {
+        me.act = None;
+        return Some(Run { act: a, was: a.done, stopped: true });
+    }
+    let act = Act { done: a.done + dt, ..a };
+    me.act = Some(act).filter(|a| a.done < a.need);
+    if me.act.is_none() && a.job == Job::Vault {
+        me.p = mid(a.at);
+        me.vy = 0.0;
+    }
+    Some(Run { act, was: a.done, stopped: false })
+}
+
+/// Шаг одного человека без остальной партии: движение, силы, замах, отдача, натяжение лука, перелезание —
+/// всё, что не зависит от случая и от других. Клиент в сети предсказывает этим свои движения, пока не пришёл
+/// ответ сервера. Совпадение с настоящим шагом проверяет tests/foresee.rs.
+pub fn foresee(me: &mut Player, w: &World, r: &Rules, dt: f32, i: &Input, out: &mut Vec<Made>) {
+    if !me.up() {
+        return;
+    }
+    let asleep = me.asleep.is_some();
+    let i = if asleep { Input::idle(me) } else { *i };
+    let from = out.len();
+    walk(me, w, r, dt, &i, out);
+    if out[from..].iter().any(|m| matches!(m, Made::Fall(..))) {
+        me.hurt = 1.0;
+    }
+    fade(me, r, dt);
+    if asleep || carry_on(me, w, r, dt, &i).is_some_and(|run| !(run.stopped && i.attack)) {
+        return;
+    }
+    recoil(me, r, dt, &i);
+    if !i.hold && me.act.is_some_and(|a| !a.job.auto()) {
+        me.act = None;
     }
 }

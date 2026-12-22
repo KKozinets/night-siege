@@ -418,3 +418,15 @@ fn own_blast_hurts_the_thrower_but_not_a_mate() {
     g.step(DT, &[Input { trigger: true, ..Default::default() }]);
     assert!(g.players[0].hp < 80.0 && g.players[1].hp > 99.0, "{} и {}", g.players[0].hp, g.players[1].hp);
 }
+
+#[test]
+fn held_trigger_does_not_restart_reload() {
+    let mut g = field(&[]);
+    armed(&mut g, Item::Shotgun, Item::Buck, 9);
+    let fire = Input { attack: true, ..Default::default() };
+    run(&mut g, 2.5, fire);
+    g.fx.clear();
+    let had = g.players[0].has(Item::Buck);
+    run(&mut g, 6.0, fire);
+    assert!(g.players[0].has(Item::Buck) < had, "патроны ложатся в ружьё, пока курок зажат");
+}

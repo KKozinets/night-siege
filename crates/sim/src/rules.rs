@@ -613,7 +613,7 @@ impl Rules {
     }
 
     /// Поправка на сложность и длину суток. Делается один раз, в начале партии.
-    pub(crate) fn tune(&mut self, s: &Setup) {
+    pub fn tune(&mut self, s: &Setup) {
         let l = self.modes.level(s.difficulty).clone();
         let n = &mut self.needs;
         for v in [&mut n.hunger, &mut n.thirst, &mut n.thirst_run] {
