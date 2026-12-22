@@ -32,6 +32,9 @@ impl Game {
     /// Подсказка, что сделает E.
     pub fn hint(&self, k: usize) -> Option<String> {
         let r = &self.rules;
+        if let Some(s) = self.revive_hint(k) {
+            return Some(s);
+        }
         if let Some(n) = self.looking_at_drop(k) {
             let d = &self.drops[n];
             let name = self.label(d.item, d.thing.as_ref());
@@ -157,6 +160,8 @@ impl Game {
         let me = &self.players[k];
         let job: Option<(Cell, Job, f32)> = if !i.hold {
             None
+        } else if let Some(m) = self.fallen_mate(k) {
+            self.revive_job(k, m)
         } else {
             match t {
                 Some((c, _)) if self.at_car(c) => self.car_ready().then_some((self.c.car, Job::StartCar, 18.0)),
@@ -186,7 +191,7 @@ impl Game {
                 self.sound(mid(c), Sound::Engine);
             }
         }
-        if job == Job::Search && (had / 2.0) as i32 != ((had - dt) / 2.0) as i32 {
+        if matches!(job, Job::Search | Job::Revive(_)) && (had / 2.0) as i32 != ((had - dt) / 2.0) as i32 {
             self.sound(mid(c), Sound::Rustle);
         }
         if let Job::Lock(w) = job {
@@ -238,6 +243,7 @@ impl Game {
             Job::Sip(tap) => self.sip(k, tap),
             // Эти идут без удержания, см. deeds.rs.
             Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board => {}
+            Job::Revive(m) => self.revived(k, m),
             Job::Stone => self.give_back(k, Item::Stone),
             Job::Smear => {
                 self.players[k].slime = self.rules.needs.slime.smear;

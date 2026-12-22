@@ -351,8 +351,16 @@ pub struct Mend {
     pub bare: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
+pub struct Revive {
+    pub secs: f32,
+    pub work: f32,
+    pub bandage: f32,
+    pub medkit: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
 pub struct HealthRules {
     pub bite: Bite,
+    pub revive: Revive,
     pub fall_from: f32,
     pub fall_break: f32,
     pub cut: Mend,
