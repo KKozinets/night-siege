@@ -34,9 +34,9 @@ jobs:
         run: cargo test --release --workspace --exclude night-siege
       - name: Город на сидах 1–6
         shell: bash
-        run: mkdir -p out && cargo run --release --bin map -- out
+        run: mkdir -p out && cargo run --release -p citygen --bin map -- out
       - name: Короткая партия с ботом
-        run: cargo run --release --bin run -- 2 3 none
+        run: cargo run --release -p hive --bin run -- 2 3 none
 
   client:
     name: Клиент (Windows)

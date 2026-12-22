@@ -56,13 +56,13 @@
 
 ```
 cargo run --release                                  # клиент
-cargo run --release --bin run -- 1 20 none           # партия без графики: сид, минут, разум (none, qwen, claude), ускорение
-cargo run --release --bin map -- out                 # проверка города на сидах 1–6, картинки в папку out
+cargo run --release -p hive --bin run -- 1 20 none         # партия без графики: сид, минут, разум (none, qwen, claude), ускорение
+cargo run --release -p citygen --bin map -- out # проверка города на сидах 1–6, картинки в папку out
 cargo test --release --workspace --exclude night-siege
 cargo clippy --release --workspace --all-targets -- -D warnings
 ```
 
-`run` с разумом `claude` обменивается файлами через папку `hive/` в корне; ход за улей делает `cargo run --bin hive -- orders.json`. Разум `qwen` ждёт сервер с OpenAI-совместимым API на портах 8099 или 8003.
+`run` с разумом `claude` обменивается файлами через папку `hive/` в корне; ход за улей делает `cargo run -p hive --bin hive -- orders.json`. Разум `qwen` ждёт сервер с OpenAI-совместимым API на портах 8099 или 8003.
 
 Тесты гоняй в `--release`: город — 75 млн блоков, в отладочной сборке он строится долго.
 
