@@ -24,6 +24,7 @@ pub use view::{Pack, View};
 
 use horde::Event;
 use link::Line;
+use serde::{Deserialize, Serialize};
 use sim::Game;
 
 /// Срочное донесение не чаще: не больше 600 запросов в час при любой активности (U-06).
@@ -38,18 +39,22 @@ const PROBE: f32 = 60.0;
 const LOCAL_URGENT: f32 = 2.0;
 const LOCAL_QUIET: f32 = 8.0;
 
+/// Всё, кроме связи, попадает в сохранение (`store`): после загрузки улей помнит то же и решает так же.
+#[derive(Serialize, Deserialize)]
 pub struct Mind {
     pub know: Knowledge,
     builtin: Builtin,
+    #[serde(skip)]
     line: Option<Line>,
     pub thought: String,
     pub notes: String,
     pub voice: Option<String>,
     /// Кто принял последнее решение.
-    pub author: &'static str,
+    pub author: String,
     /// Не пусто, если модель не отвечает или её нельзя больше спрашивать.
     pub error: String,
     pub limit: Limit,
+    spend: Spend,
     /// Отказов подряд.
     pub fails: u32,
     /// Сколько ходов сделала модель и сколько встроенный разум.
@@ -65,6 +70,8 @@ pub struct Mind {
     /// События, о которых модель ещё не знает. sent — сколько из них ушло в донесении, на которое ждём ответ.
     events: Vec<(f32, Event)>,
     sent: usize,
+    /// Донесение ушло, ответа ещё нет.
+    asked: bool,
     /// Есть срочное для модели и для встроенного разума.
     urgent: (bool, bool),
     /// Когда ушло последнее донесение и когда думал встроенный разум.
@@ -83,9 +90,10 @@ impl Mind {
             thought: String::new(),
             notes: String::new(),
             voice: None,
-            author: BUILTIN,
+            author: BUILTIN.into(),
             error: String::new(),
             limit: Limit::default(),
+            spend: Spend::default(),
             fails: 0,
             turns: (0, 0),
             took: 0.0,
@@ -94,6 +102,7 @@ impl Mind {
             refused: vec![],
             events: vec![],
             sent: 0,
+            asked: false,
             urgent: (false, false),
             last: None,
             thinking: None,
@@ -107,6 +116,31 @@ impl Mind {
         Mind { line: Some(Line::new(model, brief)), ..Self::new(g) }
     }
 
+    /// Память улья для сохранения партии: блок «hive» в `save::Blocks`.
+    pub fn store(&self) -> Vec<u8> {
+        postcard::to_stdvec(&(FORMAT, self)).expect("память улья — обычные числа и строки")
+    }
+
+    /// Улей загруженной партии. model — кто им управляет теперь, None — встроенный разум.
+    /// Ответа, которого ждали при сохранении, уже не будет: донесение уйдёт заново.
+    pub fn restore(g: &Game, model: Option<Box<dyn Model>>, block: &[u8]) -> Result<Self, String> {
+        let bad = |_| "память улья в сохранении испорчена".to_string();
+        let (format, rest): (u32, &[u8]) = postcard::take_from_bytes(block).map_err(bad)?;
+        if format != FORMAT {
+            return Err("память улья сохранена другой версией игры".into());
+        }
+        let mut m: Mind = postcard::from_bytes(rest).map_err(bad)?;
+        m.know.restore(Knowledge::new(&g.c, &g.nav), g.players.len())?;
+        if m.jobs.len() > g.horde.groups.len() || !m.builtin.fits(m.know.sites.len(), g.c.bridges.len()) {
+            return Err("память улья не подходит к этой партии".into());
+        }
+        if m.sent > 0 || m.asked {
+            (m.sent, m.asked, m.last) = (0, false, None);
+        }
+        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.escape)));
+        Ok(m)
+    }
+
     /// Claude через API. Без ключа улей ведёт встроенный разум, причина в `error`.
     pub fn claude(g: &Game) -> Self {
         match Claude::from_env() {
@@ -117,7 +151,7 @@ impl Mind {
 
     /// Расход модели за партию.
     pub fn spend(&self) -> Spend {
-        self.line.as_ref().map(|l| l.spend).unwrap_or_default()
+        self.spend
     }
 
     /// Ждём ли ответа модели.
@@ -143,7 +177,7 @@ impl Mind {
             self.urgent.1 = false;
             let r = self.builtin.think(&View::new(g), &self.know, &self.jobs);
             self.turns.1 += 1;
-            self.author = BUILTIN;
+            self.author = BUILTIN.into();
             self.obey(g, r);
         }
         self.tell(g);
@@ -151,13 +185,13 @@ impl Mind {
 
     /// Решает встроенный разум: модели нет, последнее донесение осталось без ответа или кончился лимит партии.
     fn alone(&self) -> bool {
-        self.fails > 0 || self.line.as_ref().is_none_or(|l| !l.waiting() && self.limit.reached(&l.spend))
+        self.fails > 0 || self.line.as_ref().is_none_or(|l| !l.waiting() && self.limit.reached(&self.spend))
     }
 
     /// Ответ модели на прошлое донесение.
     fn listen(&mut self, g: &mut Game) {
         let Some(line) = &mut self.line else { return };
-        let Some(answer) = line.poll() else { return };
+        let Some(answer) = line.poll(&mut self.spend) else { return };
         let name = line.name;
         self.took = g.time - self.last.unwrap_or(g.time);
         match answer.and_then(|t| Reply::parse(&t)) {
@@ -165,7 +199,7 @@ impl Mind {
                 self.error.clear();
                 self.fails = 0;
                 self.turns.0 += 1;
-                self.author = name;
+                self.author = name.into();
                 self.events.drain(..self.sent);
                 self.refused.clear();
                 self.notes = r.notes.clone();
@@ -182,6 +216,7 @@ impl Mind {
             }
         }
         self.sent = 0;
+        self.asked = false;
     }
 
     /// Отправить донесение, если пора.
@@ -197,8 +232,8 @@ impl Mind {
             QUIET
         };
         let Some(line) = self.line.as_mut().filter(|l| !l.waiting() && due(g.time, self.last, gap)) else { return };
-        if self.limit.reached(&line.spend) {
-            self.error = format!("лимит модели на партию исчерпан: {}", line.spend.text());
+        if self.limit.reached(&self.spend) {
+            self.error = format!("лимит модели на партию исчерпан: {}", self.spend.text());
             return;
         }
         // Старое уже на карте знаний, помнить его дословно незачем.
@@ -207,8 +242,10 @@ impl Mind {
         self.n += 1;
         let memory = Memory { n: self.n, passed: self.last.map(|t| g.time - t), notes: &self.notes, refused: &self.refused };
         line.send(report(&View::new(g), &self.know, &self.events, &memory));
+        self.spend.requests += 1;
         self.sent = self.events.len();
         self.last = Some(g.time);
+        self.asked = true;
         self.urgent.0 = false;
     }
 
@@ -240,6 +277,8 @@ impl Mind {
 }
 
 const BUILTIN: &str = "встроенный разум";
+/// Раскладка памяти в сохранении. Поднимается, когда меняются поля `Mind` и всего вложенного.
+const FORMAT: u32 = 1;
 
 fn due(now: f32, last: Option<f32>, gap: f32) -> bool {
     last.is_none_or(|t| now - t >= gap)

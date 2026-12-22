@@ -12,6 +12,7 @@ sim.workspace = true
 serde.workspace = true
 save.workspace = true
 serde_json.workspace = true
+postcard.workspace = true
 # HTTPS для моделей. Криптография aws-lc: ring в rustls объявлен устаревшим.
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 # Без готовых объектных файлов сборка под Windows требует установленный NASM.

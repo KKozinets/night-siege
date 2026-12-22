@@ -17,6 +17,7 @@ struct Scene {
 enum Pose {
     Stand,
     Crouch,
+    Prone,
     Lamp,
     CrouchLamp,
 }
@@ -46,7 +47,7 @@ impl Scene {
     fn facing(&mut self, clock: f32, pose: Pose, d: f32, ahead: bool) -> Option<f32> {
         let g = &mut self.g;
         let at = [X as f32 + 0.5, (Y + 1) as f32, Z as f32 + 0.5];
-        let input = Input { crouch: matches!(pose, Crouch | CrouchLamp), light: matches!(pose, Lamp | CrouchLamp), ..Input::idle(&g.players[0]) };
+        let input = Input { crouch: matches!(pose, Crouch | CrouchLamp), crawl: pose == Prone, light: matches!(pose, Lamp | CrouchLamp), ..Input::idle(&g.players[0]) };
         g.players[0].p = at;
         g.players[0].hp = 100.0;
         let b = &mut g.horde.bodies[0];
@@ -79,9 +80,11 @@ fn daylight_and_pose_change_how_far_a_human_is_seen() {
     for (clock, pose, seen, hidden) in [
         (DAY, Stand, 38.0, 42.0),
         (DAY, Crouch, 16.0, 20.0),
+        (DAY, Prone, 11.0, 13.0),
         (DAY, Lamp, 38.0, 42.0),
         (NIGHT, Stand, 11.0, 13.0),
         (NIGHT, Crouch, 5.0, 7.0),
+        (NIGHT, Prone, 3.0, 4.2),
         // Фонарь выдаёт в любой позе.
         (NIGHT, Lamp, 60.0, 64.0),
         (NIGHT, CrouchLamp, 60.0, 64.0),

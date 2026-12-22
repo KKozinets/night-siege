@@ -254,7 +254,7 @@ fn builtin_takes_over_while_the_model_is_down() {
         if n <= 5 { Err("слишком много запросов (429)".into()) } else { Ok(orders()) }
     });
     a.run(1.0, true);
-    assert_eq!((a.m.fails, a.m.author, a.m.turns.0), (1, "встроенный разум", 0));
+    assert_eq!((a.m.fails, a.m.author.as_str(), a.m.turns.0), (1, "встроенный разум", 0));
     assert!(!a.m.orders.is_empty() && a.m.error.contains("429"));
     a.run(300.0, true);
     assert!(a.sent[3] - a.sent[2] >= 59.0 && a.sent[4] - a.sent[3] >= 59.0, "после трёх отказов проверяют часто: {:?}", a.sent);

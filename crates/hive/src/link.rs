@@ -1,4 +1,5 @@
 //! Связь с моделью: общий интерфейс `Model` и поток, в котором она думает, пока игра идёт дальше.
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
@@ -35,7 +36,7 @@ pub struct Usage {
 }
 
 /// Расход за партию.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Spend {
     pub requests: u32,
     pub input: u64,
@@ -57,7 +58,7 @@ impl Spend {
 }
 
 /// Сколько можно потратить за партию (U-12). Дальше решает встроенный разум.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Limit {
     pub requests: u32,
     pub tokens: u64,
@@ -81,7 +82,6 @@ pub(crate) struct Line {
     timeout: Duration,
     ask: Sender<(u32, String)>,
     got: Receiver<(u32, Answer)>,
-    pub spend: Spend,
     n: u32,
     wait: Option<(u32, Instant)>,
 }
@@ -98,26 +98,25 @@ impl Line {
                 }
             }
         });
-        Line { name, timeout, ask, got, spend: Spend::default(), n: 0, wait: None }
+        Line { name, timeout, ask, got, n: 0, wait: None }
     }
     pub fn waiting(&self) -> bool {
         self.wait.is_some()
     }
     pub fn send(&mut self, report: String) {
         self.n += 1;
-        self.spend.requests += 1;
         self.wait = Some((self.n, Instant::now()));
         // Поток жив, пока жив Line. Если модель в нём упала, это заметит poll.
         let _ = self.ask.send((self.n, report));
     }
     /// Ответ на последнее донесение, отказ или молчание дольше срока. Ответы на отменённые донесения выбрасываются.
-    pub fn poll(&mut self) -> Option<Result<String, String>> {
+    pub fn poll(&mut self, spend: &mut Spend) -> Option<Result<String, String>> {
         let (n, since) = self.wait?;
         loop {
             match self.got.try_recv() {
                 // Опоздавший ответ уже не нужен, но в расход идёт.
                 Ok((k, r)) => {
-                    self.spend.add(r.usage);
+                    spend.add(r.usage);
                     if k == n {
                         self.wait = None;
                         return Some(r.text);

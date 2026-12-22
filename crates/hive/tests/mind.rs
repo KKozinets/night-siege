@@ -147,3 +147,44 @@ fn packs_are_not_thrown_back_and_forth() {
     assert!(mean > 0.9, "стаи стоят без дела");
     assert!(worst <= 6 && mean < 3.5, "стаи мечутся: в среднем {mean}, худшая {worst}");
 }
+
+/// P-04: после загрузки улей помнит то же и решает так же, шаг в шаг.
+#[test]
+fn saved_mind_goes_on_the_same() {
+    let mut a = play::Play::new(10, false);
+    a.mind = Some(Mind::new(&a.g));
+    // Посреди погони: на этом сиде первая начинается раньше.
+    while a.chases.is_empty() || a.g.time < 60.0 {
+        a.step();
+        assert!(a.g.time < 900.0 && a.g.end.is_none(), "погони не было");
+    }
+    let block = a.mind.as_ref().map(Mind::store).expect("разум есть");
+    println!("память улья {} КБ, {:.0}-я секунда", block.len() / 1024, a.g.time);
+    let blocks = save::Blocks::from([("hive".to_string(), block)]);
+    let file = save::pack(&a.g, &save::Meta::new(&a.g, "проверка", 0), &blocks).expect("записано");
+    let (mut g, _, blocks) = save::unpack(&file, Rules::standard()).expect("прочитано");
+    let mut m = Mind::restore(&g, None, &blocks["hive"]).expect("память подходит");
+    let mut b = a.mind.take().expect("разум есть");
+    let map = |m: &Mind| {
+        let mut d = Digest::default();
+        m.know.digest(&mut d);
+        d.value()
+    };
+    let bodies = |g: &Game| {
+        let mut d = Digest::default();
+        g.horde.digest(&mut d);
+        d.value()
+    };
+    for n in 0..30 * 60 {
+        let i = [Input { go: [0.0, 1.0], yaw: n as f32 * 0.01, run: n % 200 < 100, ..Input::default() }];
+        a.g.step(DT, &i);
+        b.tick(&mut a.g);
+        g.step(DT, &i);
+        m.tick(&mut g);
+        assert_eq!((bodies(&a.g), &b.orders, map(&b)), (bodies(&g), &m.orders, map(&m)), "разошлись через {n} шагов");
+    }
+    let whole = |g: &Game, m: &Mind| save::pack(g, &save::Meta::new(g, "", 0), &save::Blocks::from([("hive".to_string(), m.store())])).expect("записано");
+    assert!(whole(&a.g, &b) == whole(&g, &m), "партии одинаковы, а сохранения разные");
+    assert!(Mind::restore(&g, None, &[1, 2, 3]).is_err());
+    assert!(Mind::restore(&Game::new(11), None, &blocks["hive"]).is_err(), "память от другого города");
+}

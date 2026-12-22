@@ -3139,6 +3139,7 @@ dependencies = [
  "aws-lc-rs",
  "citygen",
  "horde",
+ "postcard",
  "save",
  "serde",
  "serde_json",

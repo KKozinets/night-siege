@@ -7,6 +7,7 @@ use crate::brief::spot;
 use crate::know::{Field, Knowledge, center, flat};
 use crate::orders::{Act, MAX, Order, Reply};
 use crate::view::{Pack, View};
+use serde::{Deserialize, Serialize};
 use world::*;
 
 /// Важность дел. Стаю отрывают от прежнего дела, если новое важнее хотя бы на SWITCH.
@@ -31,7 +32,7 @@ const POST: f32 = 50.0;
 /// Клеток в секунду у идущей стаи.
 const PACE: f32 = 2.9;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 enum Goal {
     /// Обыскать здание.
     Site(usize),
@@ -46,6 +47,7 @@ enum Goal {
     Other,
 }
 
+#[derive(Serialize, Deserialize)]
 struct Plan {
     order: Order,
     goal: Goal,
@@ -66,7 +68,7 @@ struct Need {
     hold: f32,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Builtin {
     /// По номеру стаи: чем занята по решению встроенного разума.
     plans: Vec<Option<Plan>>,
@@ -101,6 +103,15 @@ impl Builtin {
             why.push("тихо, обыскиваем дома и сторожим".into());
         }
         Reply { thought: why.join("; "), orders: out.into_iter().map(Ok).collect(), ..Default::default() }
+    }
+
+    /// Загруженные планы ссылаются на здания и мосты этого города.
+    pub(crate) fn fits(&self, sites: usize, bridges: usize) -> bool {
+        self.plans.iter().flatten().map(|p| &p.goal).chain(&self.bad).all(|g| match *g {
+            Goal::Site(i) | Goal::Ring(i) | Goal::Ambush(i) => i < sites,
+            Goal::Bridge(i) => i < bridges,
+            Goal::Meet(_) | Goal::Patrol(_) | Goal::Other => true,
+        })
     }
 
     /// Приказ не принят: дело вычёркивается.

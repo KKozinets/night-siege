@@ -7,6 +7,7 @@
 use crate::view::View;
 use citygen::{City, Kind, Rect};
 use horde::{Event, Task};
+use serde::{Deserialize, Serialize};
 use world::*;
 
 /// Сторона клетки карты.
@@ -46,7 +47,7 @@ impl Site {
 }
 
 /// Последнее, что улей видел своими глазами: когда, где, куда человек уходил.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Contact {
     pub t: f32,
     pub at: Cell,
@@ -56,6 +57,7 @@ pub struct Contact {
 }
 
 /// Где может быть один человек. Сумма out и inn равна единице.
+#[derive(Serialize, Deserialize)]
 pub struct Field {
     /// На улице, по клеткам карты.
     pub out: Vec<f32>,
@@ -69,18 +71,23 @@ pub struct Field {
 }
 
 /// Отметка на карте: след, труп, шум.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Mark {
     pub t: f32,
     pub at: Cell,
     pub what: String,
 }
 
+/// Пропущенное при сохранении — постоянная часть: после загрузки она считается по городу заново.
+#[derive(Serialize, Deserialize)]
 pub struct Knowledge {
     /// Насколько быстро человек проходит в соседнюю клетку: секунд на переход, NEVER — никак.
+    #[serde(skip)]
     cross: Vec<[f32; 4]>,
+    #[serde(skip)]
     pub sites: Vec<Site>,
     /// Здания вокруг клетки карты.
+    #[serde(skip)]
     near: Vec<Vec<usize>>,
     pub fields: Vec<Field>,
     /// Когда здание обыскали целиком.
@@ -121,11 +128,12 @@ impl Knowledge {
                 Site { r: p.r, kind: p.kind, floors: p.floors, size: (p.r.w() * p.r.d() * p.floors.max(1)) as f32 / 1000.0, lure, around }
             })
             .collect();
-        // Сколько пешеходных переходов между соседними клетками карты.
+        // Сколько пешеходных переходов между соседними клетками карты. Выбитые за партию окна не в счёт:
+        // карта после загрузки должна получиться той же, что в начале.
         let mut links = vec![[0u32; 4]; N * N];
-        for (i, a) in nav.cells.iter().enumerate() {
+        for (i, a) in nav.cells[..nav.base()].iter().enumerate() {
             for (d, &n) in nav.near[i].iter().enumerate() {
-                if n != NONE {
+                if (n as usize) < nav.base() {
                     let b = nav.cells[n as usize];
                     if slot(a[0], a[2]) != slot(b[0], b[2]) {
                         links[slot(a[0], a[2])][d] += 1;
@@ -409,6 +417,20 @@ impl Knowledge {
                 }
             self.left[g] = now.filter(|n| n.1 > 0.0);
         }
+    }
+
+    /// Вернуть загруженной карте постоянную часть. Ошибка — карта от другого города или числа людей.
+    pub(crate) fn restore(&mut self, fresh: Knowledge, humans: usize) -> Result<(), String> {
+        let n = fresh.sites.len();
+        let fits = self.searched.len() == n
+            && self.fields.len() <= humans
+            && self.fields.iter().all(|f| f.out.len() == N * N && f.reach.len() == N * N && f.inn.len() == n)
+            && self.left.iter().flatten().all(|l| l.0 < n);
+        if !fits {
+            return Err("память улья не подходит к этой партии".into());
+        }
+        (self.cross, self.sites, self.near) = (fresh.cross, fresh.sites, fresh.near);
+        Ok(())
     }
 
     /// Сверка карты знаний.

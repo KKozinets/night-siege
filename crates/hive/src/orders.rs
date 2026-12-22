@@ -2,7 +2,7 @@
 //! Приказы модели и встроенного разума проходят через один и тот же код (`command`).
 use crate::brief::SQ;
 use horde::{Task, around};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sim::Game;
 use std::collections::HashSet;
@@ -11,7 +11,7 @@ use world::*;
 /// Больше приказов за один ход не исполняется.
 pub const MAX: usize = 30;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Act {
     Go,
     Search,
@@ -38,7 +38,7 @@ impl Act {
 }
 
 /// Приказ одной стае.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Order {
     /// Номер стаи, с единицы, как в донесении.
     pub pack: i64,
