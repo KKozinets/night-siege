@@ -286,7 +286,7 @@ pub fn weapon(i: Item) -> Option<Vec<Block>> {
             // Магазин дугой вперёд.
             v.extend((0..5).map(|k| {
                 let t = k as f32;
-                b([0.0, 0.026 - t * 0.036, -0.135 - t * t * 0.0055], [0.025, 0.042, 0.062], GREY).bevel(0.004).tip(X, 0.1 + t * 0.1)
+                b([0.0, 0.026 - t * 0.036, -0.135 - t * t * 0.0055], [0.024, 0.042, 0.052], GREY).bevel(0.004).tip(X, 0.1 + t * 0.1)
             }));
             v.extend(barrel(0.074, -0.35, 0.24, 0.016));
             v.extend(stock(wood, 0.066));

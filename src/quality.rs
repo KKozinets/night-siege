@@ -216,7 +216,8 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     let grade = &mut *grade;
     grade.global.exposure = q.exposure() + 0.12;
     grade.global.post_saturation = 1.04;
-    for s in [&mut grade.shadows, &mut grade.midtones, &mut grade.highlights] {
+    let g = &mut *grade;
+    for s in [&mut g.shadows, &mut g.midtones, &mut g.highlights] {
         s.contrast = 1.07;
     }
     let mut e = commands.entity(e);
