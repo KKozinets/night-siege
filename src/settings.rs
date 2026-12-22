@@ -38,7 +38,7 @@ impl Group {
             Group::Steps => "Шаги",
             Group::Things => "Оружие и вещи",
             Group::Horde => "Зомби",
-            Group::Air => "Ветер и огонь",
+            Group::Air => "Ветер, птицы, фон",
         }
     }
 }

@@ -63,10 +63,29 @@ enum Kind {
     Groan,
     Shuffle,
     Wind,
+    /// Хрип того, кто гонится, и рык перед ударом.
+    Growl,
+    Snarl,
+    /// Тело повалилось.
+    Fall,
+    /// Шаг по железу и по воде.
+    Iron,
+    Splash,
+    /// Свой голос: выдохся после бега.
+    Pant,
+    /// Живой фон: днём птицы, ночью сверчки и вой вдали, в домах скрипит и капает.
+    Crow,
+    Bird,
+    Cricket,
+    Howl,
+    Creak,
+    Drip,
+    /// Низкий гул, когда за игроком гонятся.
+    Dread,
 }
-const ALL: [Kind; 30] = {
+const ALL: [Kind; 43] = {
     use Kind::*;
-    [Step, Soft, Plank, Door, Glass, Shot, Swing, Hit, Hurt, Loot, Nail, Pound, Crash, Spotted, Engine, Drink, Bow, Reload, Click, Blast, Ignite, Pop, Trap, Alarm, Music, Siren, Crackle, Groan, Shuffle, Wind]
+    [Step, Soft, Plank, Door, Glass, Shot, Swing, Hit, Hurt, Loot, Nail, Pound, Crash, Spotted, Engine, Drink, Bow, Reload, Click, Blast, Ignite, Pop, Trap, Alarm, Music, Siren, Crackle, Groan, Shuffle, Wind, Growl, Snarl, Fall, Iron, Splash, Pant, Crow, Bird, Cricket, Howl, Creak, Drip, Dread]
 };
 
 impl Kind {
@@ -126,6 +145,19 @@ impl Kind {
             Kind::Groan => (0.55, 6.0),
             Kind::Shuffle => (0.3, 3.0),
             Kind::Wind => (0.11, 1.0),
+            Kind::Growl => (0.6, 7.0),
+            Kind::Snarl => (0.75, 6.0),
+            Kind::Fall => (0.6, 5.0),
+            Kind::Iron => (0.15, 4.0),
+            Kind::Splash => (0.2, 4.0),
+            Kind::Pant => (0.16, 2.0),
+            Kind::Crow => (0.30, 22.0),
+            Kind::Bird => (0.14, 14.0),
+            Kind::Cricket => (0.07, 12.0),
+            Kind::Howl => (0.22, 30.0),
+            Kind::Creak => (0.16, 7.0),
+            Kind::Drip => (0.16, 6.0),
+            Kind::Dread => (0.22, 1.0),
         }
     }
     fn secs(self) -> f32 {
@@ -156,21 +188,38 @@ impl Kind {
             Kind::Crackle => 1.1,
             Kind::Groan => 1.6,
             Kind::Shuffle => 0.3,
-            Kind::Wind => 8.0,
+            Kind::Wind | Kind::Dread => 8.0,
+            Kind::Growl => 0.9,
+            Kind::Snarl => 0.55,
+            Kind::Fall => 0.7,
+            Kind::Iron => 0.4,
+            Kind::Splash => 0.45,
+            Kind::Pant => 0.62,
+            Kind::Crow => 1.3,
+            Kind::Bird => 1.0,
+            Kind::Cricket => 2.4,
+            Kind::Howl => 4.2,
+            Kind::Creak => 1.1,
+            Kind::Drip => 0.5,
         }
     }
     /// Какая ручка в настройках крутит громкость.
     fn group(self) -> Group {
         match self {
-            Kind::Step | Kind::Soft | Kind::Plank => Group::Steps,
-            Kind::Pound | Kind::Crash | Kind::Spotted | Kind::Groan | Kind::Shuffle => Group::Horde,
-            Kind::Wind | Kind::Crackle => Group::Air,
+            Kind::Step | Kind::Soft | Kind::Plank | Kind::Iron | Kind::Splash | Kind::Pant => Group::Steps,
+            Kind::Pound | Kind::Crash | Kind::Spotted | Kind::Groan | Kind::Shuffle | Kind::Growl | Kind::Snarl | Kind::Fall | Kind::Howl => Group::Horde,
+            Kind::Wind | Kind::Crackle | Kind::Crow | Kind::Bird | Kind::Cricket | Kind::Creak | Kind::Drip | Kind::Dread => Group::Air,
             _ => Group::Things,
         }
     }
     /// Сколько вариантов нужно: у петли и у приборов голос один.
     fn takes(self) -> usize {
-        if matches!(self, Kind::Wind | Kind::Alarm | Kind::Music | Kind::Siren) { 1 } else { TAKES }
+        match self {
+            Kind::Wind | Kind::Dread | Kind::Alarm | Kind::Music | Kind::Siren => 1,
+            // У каждого тела свой голос.
+            Kind::Groan | Kind::Growl | Kind::Snarl => TAKES * 2,
+            _ => TAKES,
+        }
     }
 }
 
@@ -179,9 +228,51 @@ fn ground(b: B) -> Kind {
     match b {
         B::Grass | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Snow | B::Crop | B::Slime | B::Cloth | B::Gravel | B::Burnt => Kind::Soft,
         B::Wood | B::WoodD | B::Floor | B::Stair | B::Log | B::Table | B::Planks | B::Boards => Kind::Plank,
+        B::Metal | B::Ladder => Kind::Iron,
+        B::Water => Kind::Splash,
         _ => Kind::Step,
     }
 }
+
+/// Голос: связки и три полости рта, которые гудят каждая на своей высоте.
+#[derive(Default)]
+struct Throat {
+    phase: f32,
+    /// Чётные толчки связок слабее нечётных: отсюда хрип.
+    odd: bool,
+    was: f32,
+    mouth: [[f32; 2]; 3],
+}
+impl Throat {
+    /// f — высота, `shape` — полости рта, rough — хрип 0..1, air — шум дыхания.
+    fn say(&mut self, f: f32, shape: [f32; 3], rough: f32, air: f32) -> f32 {
+        self.phase += f / RATE as f32;
+        if self.phase >= 1.0 {
+            self.phase -= 1.0;
+            self.odd = !self.odd;
+        }
+        let p = self.phase;
+        let flow = if p < 0.42 { 0.5 - 0.5 * (p / 0.42 * TAU * 0.5).cos() } else if p < 0.58 { ((p - 0.42) / 0.16 * TAU * 0.25).cos() } else { 0.0 } * if self.odd { 1.0 - rough * 0.75 } else { 1.0 };
+        let push = (flow - self.was) * 9.0 + air;
+        self.was = flow;
+        let mut sum = 0.0;
+        for ((m, f), (wide, gain)) in self.mouth.iter_mut().zip(shape).zip([(90.0, 1.0), (130.0, 0.65), (220.0, 0.35)]) {
+            let r = (-TAU * 0.5 * wide / RATE as f32).exp();
+            let v = push * (1.0 - r) + 2.0 * r * (TAU * f / RATE as f32).cos() * m[0] - r * r * m[1];
+            *m = [v, m[0]];
+            sum += v * gain;
+        }
+        sum
+    }
+}
+/// Рот между двумя гласными.
+fn mouth(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
+}
+const AA: [f32; 3] = [720.0, 1150.0, 2450.0];
+const OO: [f32; 3] = [330.0, 780.0, 2250.0];
+const UH: [f32; 3] = [500.0, 1020.0, 2380.0];
+const EH: [f32; 3] = [560.0, 1700.0, 2500.0];
 
 /// Источник шума с двумя сглаживаниями: низкий гул и шорох без низов.
 struct Noise {
@@ -246,6 +337,11 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
     let (tune, toe, weak) = (0.88 + r.f() * 0.24, 0.05 + r.f() * 0.035, 0.45 + r.f() * 0.35);
     // Звон осколков: два десятка нот в случайные моменты.
     let bells: Vec<(f32, f32, f32)> = (0..22).map(|_| (r.f().powi(2) * 0.45, 2300.0 + r.f() * 5200.0, 0.3 + r.f() * 0.7)).collect();
+    // Рост и глотка у каждого голоса свои: высокий, низкий, сиплый.
+    let (pitch, size, hoarse) = (0.72 + r.f() * 0.75, 0.86 + r.f() * 0.3, r.f());
+    let (peak, slide) = (0.25 + r.f() * 0.5, r.f() * 2.0 - 1.0);
+    let mut throat = Throat::default();
+    let mut shake = 0.0f32;
     let mut phase = 0.0f32;
     let mut tone = |f: f32| {
         phase = (phase + f / RATE as f32).fract();
@@ -270,7 +366,7 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
                 Kind::Shot => z.white() * decay(t, 0.0, 40.0) * 1.2 + z.below(900.0) * decay(t, 0.0, 7.0) * 3.2 + (TAU * 62.0 * t).sin() * decay(t, 0.0, 14.0) * 0.8,
                 Kind::Swing => z.band(500.0, 900.0 + 3200.0 * p) * (p * TAU * 0.5).sin().powi(2) * 1.6,
                 Kind::Hit => z.below(700.0) * decay(t, 0.0, 22.0) * 4.0 + (TAU * (110.0 - 120.0 * t) * t).sin() * decay(t, 0.0, 20.0) * 0.9 + z.band(900.0, 3000.0) * decay(t, 0.02, 30.0) * 0.9,
-                Kind::Hurt => z.below(500.0) * decay(t, 0.0, 16.0) * 3.0 + voice(tone(165.0 - 60.0 * p), t, 640.0) * (p * TAU * 0.5).sin() * 0.7,
+                Kind::Hurt => z.body(90.0, 700.0) * decay(t, 0.0, 26.0) * 0.8 + throat.say(172.0 - 62.0 * p, mouth(AA, UH, p), 0.25, z.white() * 0.25) * (p * TAU * 0.5).sin() * 0.55,
                 Kind::Loot => z.band(700.0, 5200.0) * (decay(t, 0.0, 26.0) + decay(t, 0.13, 20.0) * 0.8 + decay(t, 0.27, 22.0)) * 1.5,
                 Kind::Nail => (z.body(600.0, 3200.0) * 0.8 + (TAU * 640.0 * tune * t).sin() * 0.5 + (TAU * 287.0 * tune * t).sin() * 0.6) * decay(t, 0.0, 34.0),
                 Kind::Pound => {
@@ -287,7 +383,7 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
                 Kind::Spotted => {
                     // Визг: тон взлетает и срывается.
                     let f = 330.0 + 520.0 * step(0.0, 0.3, p) - 240.0 * step(0.55, 1.0, p) + 26.0 * (t * 43.0).sin();
-                    (voice(tone(f), t, 1500.0) * 0.8 + z.band(900.0, 4200.0) * 1.0) * (p * TAU * 0.5).sin().powf(0.6)
+                    throat.say(f, mouth(AA, EH, p).map(|v| v * 1.15), 0.35 + 0.5 * p, z.white() * (0.35 + 0.5 * p)) * (p * TAU * 0.5).sin().powf(0.6)
                 }
                 Kind::Engine => {
                     let f = 21.0 + 5.0 * (t * 9.0).sin();
@@ -336,15 +432,96 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
                     (z.below(300.0) * 0.8 + z.white() * snaps * 0.6) * (p * TAU * 0.5).sin().powf(0.4)
                 }
                 Kind::Groan => {
-                    let f = (78.0 + 22.0 * (p * TAU * 0.5).sin() + 5.0 * (t * (17.0 + 9.0 * weak)).sin()) * tune;
-                    (voice(tone(f), t, 420.0) * 0.9 + z.band(200.0, 1100.0) * 0.6) * (p * TAU * 0.5).sin().powi(2)
+                    // Протяжный стон: рот открывается и закрывается, голос ползёт и дрожит.
+                    shake += (z.white() - shake) * 0.004;
+                    let swell = if p < peak { p / peak } else { (1.0 - p) / (1.0 - peak) };
+                    let f = (96.0 + 24.0 * swell + 22.0 * slide * p + shake * 160.0) * pitch;
+                    let shape = mouth(if hoarse > 0.5 { OO } else { UH }, AA, swell * 0.8).map(|v| v * size);
+                    throat.say(f, shape, 0.3 + 0.6 * hoarse, z.white() * (0.10 + 0.22 * hoarse)) * (swell * TAU * 0.25).sin().powf(1.3)
+                }
+                Kind::Growl => {
+                    // Хрип на вдохе и выдохе.
+                    shake += (z.white() - shake) * 0.01;
+                    let f = (62.0 + 16.0 * (p * TAU).sin() + shake * 200.0) * pitch;
+                    let gate = (p * TAU * 0.5).sin().powf(0.7) * (0.55 + 0.45 * (p * TAU * 1.5 + slide).cos().abs());
+                    throat.say(f, mouth(UH, EH, p).map(|v| v * size), 0.9, z.white() * 0.42) * gate
+                }
+                Kind::Snarl => {
+                    let f = (185.0 - 85.0 * p + 18.0 * (t * 170.0).sin()) * pitch;
+                    throat.say(f, mouth(AA, EH, p).map(|v| v * size), 0.75, z.white() * 0.7) * (p * 9.0).min(1.0) * (1.0 - p).powf(0.8)
+                }
+                Kind::Pant => {
+                    // Вдох выше и тише, выдох ниже.
+                    let inn = (p / 0.42).clamp(0.0, 1.0);
+                    let out = ((p - 0.48) / 0.52).clamp(0.0, 1.0);
+                    let shape = if p < 0.45 { EH } else { AA };
+                    throat.say(1.0, shape, 0.0, z.white() * ((inn * TAU * 0.5).sin().powi(2) * 0.6 + (out * TAU * 0.5).sin().powi(2)))
+                }
+                Kind::Fall => {
+                    // Колени, потом всё тело, следом рука.
+                    let thud = push(t, 0.0, 0.006, 22.0) * 0.5 + push(t, 0.17 + toe, 0.006, 15.0) + push(t, 0.36 + toe, 0.005, 26.0) * 0.4 * weak;
+                    z.body(80.0, 620.0) * thud
+                }
+                Kind::Iron => {
+                    let ring = [317.0, 742.0, 1130.0, 1790.0].iter().enumerate().map(|(j, f)| (TAU * f * tune * t).sin() / (1.0 + j as f32)).sum::<f32>();
+                    ring * push(t, 0.0, 0.002, 19.0) * 0.4 + z.body(600.0, 2600.0) * (push(t, 0.0, 0.003, 40.0) + push(t, toe, 0.005, 36.0) * weak)
+                }
+                Kind::Splash => {
+                    let drops: f32 = bells.iter().take(9).map(|b| (TAU * (b.1 * 0.22 + 900.0 * (t - b.0).max(0.0)) * t).sin() * decay(t, b.0 * 0.6 + 0.05, 55.0) * b.2 * 0.12).sum();
+                    z.body(420.0 * tune, 3600.0) * (push(t, 0.0, 0.02, 14.0) + push(t, toe * 2.0, 0.02, 16.0) * weak) + drops
+                }
+                Kind::Crow => {
+                    // Три-четыре карканья подряд.
+                    let n = if weak > 0.62 { 4.0 } else { 3.0 };
+                    let q = (p * n).fract();
+                    let f = (560.0 - 130.0 * q) * tune;
+                    let gate = (q / 0.62).min(1.0);
+                    throat.say(f, [1180.0 * tune, 1750.0, 2900.0], 0.55, z.white() * 0.45) * (gate * TAU * 0.5).sin().max(0.0).powf(0.6)
+                }
+                Kind::Bird => {
+                    // Щебет: короткие свисты, каждый едет вверх или вниз.
+                    let n = 5.0;
+                    let (j, q) = ((p * n) as usize, (p * n).fract());
+                    let (base, up) = (bells[j].1 * 0.35 + 2700.0, bells[j].2 - 0.65);
+                    let s = tone(base + up * 2600.0 * q + 260.0 * (t * 210.0).sin());
+                    (TAU * s).sin() * ((q / 0.7).min(1.0) * TAU * 0.5).sin().max(0.0).powi(2) * bells[j].2
+                }
+                Kind::Cricket => {
+                    // Стрёкот тройками.
+                    let beat = (t * 2.5).fract();
+                    let q = (beat * 9.0).fract();
+                    let on = if beat < 3.0 / 9.0 { (q * TAU * 0.5).sin().powi(2) } else { 0.0 };
+                    ((TAU * 4350.0 * tune * t).sin() + 0.3 * (TAU * 8700.0 * tune * t).sin()) * on * (p * TAU * 0.5).sin().powf(0.4)
+                }
+                Kind::Howl => {
+                    // Вой далеко: верхов почти нет, долго тянется.
+                    let bend = step(0.0, 0.28, p) - step(0.62, 1.0, p) * 0.8;
+                    let f = (168.0 + 175.0 * bend + 5.0 * (t * 26.0).sin()) * (0.8 + 0.3 * tune);
+                    throat.say(f, mouth(OO, UH, bend * 0.5), 0.15, z.white() * 0.05) * (p * TAU * 0.5).sin().powf(0.8)
+                }
+                Kind::Creak => {
+                    // Доска трётся о гвоздь: частые рывки, каждый звенит деревом.
+                    let rub = tone(24.0 + 46.0 * (p * TAU * (0.5 + 0.5 * weak)).sin().abs());
+                    throat.say(1.0, [430.0 * tune, 980.0 * tune, 1900.0], 0.0, (-rub * 22.0).exp() * (0.6 + 0.4 * z.white())) * (p * TAU * 0.5).sin().powi(2)
+                }
+                Kind::Drip => {
+                    let plink = |at: f32| {
+                        let q = (t - at).max(0.0);
+                        (TAU * (780.0 * tune + 2600.0 * q) * q).sin() * decay(t, at, 48.0)
+                    };
+                    plink(0.0) + 0.35 * plink(0.13) + 0.14 * plink(0.27)
+                }
+                Kind::Dread => {
+                    // Два близких низких тона бьются друг о друга; все частоты укладываются в петлю целое число раз.
+                    let hum = (TAU * 55.0 * t).sin() + 0.8 * (TAU * 58.25 * t).sin() + 0.35 * (TAU * 82.5 * t).sin() * (0.5 + 0.5 * (p * TAU * 2.0).sin()) + 0.25 * (TAU * 116.5 * t).sin();
+                    hum * 0.4 + z.body(70.0, 260.0) * (0.35 + 0.2 * (p * TAU).cos())
                 }
                 Kind::Wind => z.below(260.0) * (0.6 + 0.4 * (p * TAU).sin()) * 3.2 + z.band(500.0, 1100.0) * (0.3 + 0.3 * (p * TAU * 2.0).cos()),
             }
         })
         .collect();
     // Петля ветра склеивается наложением концов.
-    if k == Kind::Wind {
+    if matches!(k, Kind::Wind | Kind::Dread) {
         let fade = RATE as usize / 2;
         let m = n - fade;
         return (0..m).map(|i| if i < fade { let a = i as f32 / fade as f32; out[i] * a + out[m + i] * (1.0 - a) } else { out[i] }).collect();
@@ -355,12 +532,6 @@ fn step(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
-/// Голосовые связки: пила, приглушённая вокруг частоты рта f.
-fn voice(phase: f32, t: f32, f: f32) -> f32 {
-    let buzz = (1.0 - phase).powi(2) * 2.0 - 0.66;
-    buzz * (0.6 + 0.4 * (TAU * f * t).sin())
-}
-
 /// Громкость по самому громкому месту.
 fn even(mut s: Vec<f32>) -> Vec<f32> {
     let peak = s.iter().fold(1e-6f32, |a, v| a.max(v.abs()));
@@ -422,10 +593,18 @@ struct Bank {
     trod: Vec3,
     /// Удары тел, которые прозвучат чуть позже: партия шлёт их ровно раз в 0,9 секунды, а живые так не бьют.
     later: Vec<(f32, Kind, Vec3)>,
+    /// Кто замахивается и кто жив: по разнице с прошлым кадром слышны рык и падение.
+    raised: Vec<u32>,
+    living: Vec<(u32, Vec3)>,
+    /// Секунд до следующего звука фона, до сверчка и до вдоха.
+    mood: f32,
+    cricket: f32,
+    pant: f32,
 }
 
+/// Петля, которая звучит всегда, меняется только громкость.
 #[derive(Component)]
-struct Breeze;
+struct Breeze(Kind);
 
 fn setup(mut commands: Commands, mut sounds: ResMut<Assets<AudioSource>>) {
     let mut add = |s: &[f32]| sounds.add(AudioSource { bytes: wav(s).into() });
@@ -436,8 +615,10 @@ fn setup(mut commands: Commands, mut sounds: ResMut<Assets<AudioSource>>) {
             Voice { clear: takes.iter().map(|s| add(s)).collect(), dull: takes.iter().map(|s| add(&dull(s))).collect(), last: 0 }
         })
         .collect();
-    commands.spawn((Breeze, AudioPlayer(all[Kind::Wind as usize].clear[0].clone()), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::SILENT, ..default() }));
-    commands.insert_resource(Bank { all, r: Rng::new(5), groan: 3.0, paces: vec![], crackle: 0.0, trod: Vec3::INFINITY, later: vec![] });
+    for k in [Kind::Wind, Kind::Dread] {
+        commands.spawn((Breeze(k), AudioPlayer(all[k as usize].clear[0].clone()), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::SILENT, ..default() }));
+    }
+    commands.insert_resource(Bank { all, r: Rng::new(5), groan: 3.0, paces: vec![], crackle: 0.0, trod: Vec3::INFINITY, later: vec![], raised: vec![], living: vec![], mood: 4.0, cricket: 0.0, pant: 0.0 });
 }
 
 /// Сколько стен и закрытых дверей между ушами и звуком. Больше трёх считать незачем.
@@ -474,8 +655,26 @@ impl Ears<'_, '_, '_> {
     fn emit(&mut self, k: Kind, at: Vec3) -> bool {
         self.play(k, at, 1.0)
     }
+    /// Голос тела: у одного и того же он всегда один.
+    fn say(&mut self, k: Kind, at: Vec3, id: u32) -> bool {
+        self.sound(k, at, 1.0, Some(id as usize))
+    }
     /// Слышно ли звук; `gain` — насколько он громче обычного.
     fn play(&mut self, k: Kind, at: Vec3, gain: f32) -> bool {
+        self.sound(k, at, gain, None)
+    }
+    /// Звук фона: преграды не считаются.
+    fn free(&mut self, k: Kind, at: Vec3) {
+        let v = &mut self.bank.all[k as usize];
+        v.last = (v.last + self.bank.r.range(1, v.clear.len() as i32) as usize) % v.clear.len();
+        let (volume, reach) = k.level();
+        let volume = volume * (0.5 + self.bank.r.f() * 0.5) * self.set.volume(k.group());
+        if volume > 0.0 {
+            let far = PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed: 0.9 + self.bank.r.f() * 0.2, spatial: true, spatial_scale: Some(SpatialScale::new(1.0 / reach)), ..default() };
+            self.commands.spawn((AudioPlayer(v.clear[v.last].clone()), far, Transform::from_translation(at)));
+        }
+    }
+    fn sound(&mut self, k: Kind, at: Vec3, gain: f32, who: Option<usize>) -> bool {
         let d = at.distance(self.eye);
         let own = d < 2.2;
         if loud(k, d, 0) < FAINT {
@@ -489,7 +688,9 @@ impl Ears<'_, '_, '_> {
         let v = &mut bank.all[k as usize];
         // Любой вариант, кроме прошлого.
         let n = v.clear.len();
-        if n > 1 {
+        if let Some(i) = who {
+            v.last = i % n;
+        } else if n > 1 {
             v.last = (v.last + bank.r.range(1, n as i32) as usize) % n;
         }
         let sound = if walls > 0 { &v.dull } else { &v.clear }[v.last].clone();
@@ -529,7 +730,7 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
                 continue;
             }
             (Kind::Step, _) => {
-                let k = ground(s.world().get(cell([q[0], q[1] - 0.5, q[2]])));
+                let k = if s.world().get(cell(q)) == B::Water { Kind::Splash } else { ground(s.world().get(cell([q[0], q[1] - 0.5, q[2]]))) };
                 let own = p.distance_squared(Vec3::from(me.p)) < 1.0;
                 // Упёрся в стену: партия считает шаги, а человек стоит.
                 if own && ears.bank.trod.distance_squared(p) < 0.9 * 0.9 {
@@ -550,8 +751,8 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
     let ripe: Vec<_> = ears.bank.later.extract_if(.., |l| l.0 <= 0.0).collect();
     for (_, k, p) in ripe {
         // Кто бьёт, слышно по голосу.
-        if ears.emit(k, p) && ears.bank.r.chance(0.2) {
-            ears.emit(Kind::Groan, p);
+        if ears.emit(k, p) && k == Kind::Pound && ears.bank.r.chance(0.2) {
+            ears.emit(Kind::Growl, p);
         }
     }
     ears.bank.crackle -= dt;
@@ -562,9 +763,9 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
         }
     }
     // Тела поблизости шаркают и стонут: их слышно раньше, чем видно.
-    let near: Vec<_> = alive().map(|b| (b.id, Vec3::from(b.p) + Vec3::Y, b.walk)).filter(|b| b.1.distance_squared(eye) < 30.0 * 30.0).collect();
+    let near: Vec<_> = alive().map(|b| (b.id, Vec3::from(b.p) + Vec3::Y, b.walk, b.hunting)).filter(|b| b.1.distance_squared(eye) < 30.0 * 30.0).collect();
     let mut paces = vec![];
-    for &(i, p, walk) in &near {
+    for &(i, p, walk, _) in &near {
         let pace = (walk / (TAU * 0.5)) as i32;
         if ears.bank.paces.iter().any(|o| o.0 == i && o.1 != pace) {
             ears.emit(Kind::Shuffle, p - Vec3::Y);
@@ -574,19 +775,80 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
     ears.bank.paces = paces;
     ears.bank.groan -= dt;
     if ears.bank.groan < 0.0 && !near.is_empty() {
-        ears.bank.groan = 2.0 + ears.bank.r.f() * 6.0;
         let k = ears.bank.r.range(0, near.len() as i32) as usize;
-        ears.emit(Kind::Groan, near[k].1);
+        let (id, p, _, hunting) = near[k];
+        // Погоня хрипит чаще, чем стонут те, кто бродит.
+        ears.bank.groan = if near.iter().any(|b| b.3) { 0.7 + ears.bank.r.f() * 1.6 } else { 2.0 + ears.bank.r.f() * 6.0 };
+        ears.say(if hunting { Kind::Growl } else { Kind::Groan }, p, id);
+    }
+    // Рык в начале замаха.
+    let raised: Vec<_> = alive().filter(|b| b.windup > 0.0).map(|b| (b.id, Vec3::from(b.p) + Vec3::Y * 1.5)).collect();
+    for &(id, p) in raised.iter().filter(|b| !ears.bank.raised.contains(&b.0)).collect::<Vec<_>>() {
+        ears.say(Kind::Snarl, p, id);
+    }
+    ears.bank.raised = raised.into_iter().map(|b| b.0).collect();
+    // Был жив, теперь лежит.
+    let lost: Vec<_> = ears.bank.living.iter().filter(|b| view.body(b.0).is_some_and(|b| b.dead)).map(|b| b.1).collect();
+    for p in lost {
+        ears.bank.later.push((0.3, Kind::Fall, p - Vec3::Y));
+    }
+    ears.bank.living = near.iter().map(|b| (b.0, b.1)).collect();
+    // Своё дыхание после долгого бега.
+    ears.bank.pant -= dt;
+    if view.me.stamina < 25.0 && !view.me.down && ears.bank.pant < 0.0 {
+        ears.bank.pant = 0.75 + view.me.stamina * 0.012;
+        ears.emit(Kind::Pant, eye);
+    }
+    mood(&mut ears, view.clock, dt);
+}
+
+/// Живой фон вокруг: что слышно, зависит от часа и от крыши над головой.
+fn mood(ears: &mut Ears, clock: f32, dt: f32) {
+    let hour = clock.rem_euclid(24.0);
+    let day = (6.0..20.5).contains(&hour);
+    ears.bank.mood -= dt;
+    ears.bank.cricket -= dt;
+    if ears.bank.mood > 0.0 && (day || ears.bank.cricket > 0.0) {
+        return;
+    }
+    let roof = ears.world.ray(ears.eye.into(), [0.0, 1.0, 0.0], world::NY as f32, |b| !b.clear()).is_some();
+    // Звук приходит со случайной стороны.
+    let mut around = |far: f32, up: f32| {
+        let a = ears.bank.r.f() * TAU;
+        ears.eye + Vec3::new(a.sin() * far, up, a.cos() * far)
+    };
+    let (near, tree, field) = (around(5.0, 0.8), around(16.0, 7.0), around(26.0, 3.0));
+    if !day && ears.bank.cricket <= 0.0 {
+        ears.bank.cricket = 2.2 + ears.bank.r.f() * 2.5;
+        if !roof {
+            ears.emit(Kind::Cricket, tree - Vec3::Y * 7.5);
+        }
+    }
+    if ears.bank.mood <= 0.0 {
+        ears.bank.mood = 6.0 + ears.bank.r.f() * 14.0;
+        let odd = ears.bank.r.chance(0.5);
+        let (k, at) = match (roof, day) {
+            (true, _) if ears.eye.y < world::G as f32 + 1.0 || odd && !day => (Kind::Drip, near),
+            (true, _) => (Kind::Creak, near),
+            (false, true) => if odd { (Kind::Crow, field) } else { (Kind::Bird, tree) },
+            (false, false) => (Kind::Howl, field),
+        };
+        // Далёкое слышно и из-за домов: стены на пути к нему не считаем.
+        ears.free(k, at);
     }
 }
 
-/// Ветер звучит всегда, под крышей тише. Громкость меняется плавно.
-fn breeze(s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, time: Res<Time<Real>>, mut wind: Query<&mut AudioSink, With<Breeze>>, mut now: Local<f32>) {
-    let roof = s.is_some_and(|s| s.world().ray(eye.translation.into(), [0.0, 1.0, 0.0], world::NY as f32, |b| !b.clear()).is_some());
-    let to = Kind::Wind.level().0 * if roof { 0.4 } else { 1.0 } * set.volume(Group::Air);
-    *now += (to - *now) * (1.0 - (-3.0 * time.delta_secs()).exp());
-    for mut w in &mut wind {
-        w.set_volume(Volume::Linear(*now));
+/// Ветер звучит всегда, под крышей тише; гул нарастает, когда за игроком гонятся. Громкость меняется плавно.
+fn breeze(s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, time: Res<Time<Real>>, mut loops: Query<(&Breeze, &mut AudioSink)>, mut now: Local<[f32; 2]>) {
+    let roof = s.as_ref().is_some_and(|s| s.world().ray(eye.translation.into(), [0.0, 1.0, 0.0], world::NY as f32, |b| !b.clear()).is_some());
+    let chase = s.as_ref().map_or(0, |s| s.now().bodies.iter().filter(|b| b.hunting && !b.dead && Vec3::from(b.p).distance_squared(eye.translation) < 28.0 * 28.0).count());
+    let to = [if roof { 0.4 } else { 1.0 }, (chase as f32 / 5.0).min(1.0)];
+    for (b, mut sink) in &mut loops {
+        let i = usize::from(b.0 == Kind::Dread);
+        // Гул приходит быстро, уходит медленно.
+        let pace = if i == 1 { if to[1] > now[1] { 0.8 } else { 0.25 } } else { 3.0 };
+        now[i] += (to[i] - now[i]) * (1.0 - (-pace * time.delta_secs()).exp());
+        sink.set_volume(Volume::Linear(now[i] * b.0.level().0 * set.volume(Group::Air)));
     }
 }
 
@@ -608,6 +870,7 @@ fn sample(mut commands: Commands, mut set: ResMut<Settings>, bank: Res<Bank>) {
 
 fn begin(mut bank: ResMut<Bank>) {
     (bank.trod, bank.paces, bank.later) = (Vec3::INFINITY, vec![], vec![]);
+    (bank.raised, bank.living, bank.mood) = (vec![], vec![], 4.0);
 }
 
 pub fn plugin(app: &mut App) {
@@ -627,7 +890,7 @@ mod tests {
                 assert!(s.iter().all(|v| v.is_finite()), "{k:?}");
                 let peak = s.iter().fold(0.0f32, |a, v| a.max(v.abs()));
                 assert!(peak > 0.05, "{k:?} тихий: {peak}");
-                if k != Kind::Wind {
+                if !matches!(k, Kind::Wind | Kind::Dread) {
                     assert!(s.last().unwrap().abs() < peak * 0.06, "{k:?} обрывается");
                 }
                 let w = wav(&even(s));
@@ -635,6 +898,17 @@ mod tests {
             }
         }
         assert!(ALL.iter().enumerate().all(|(i, k)| *k as usize == i));
+    }
+
+    /// Послушать ушами: SOUNDS=папка cargo test -p night-siege sounds_to_files.
+    #[test]
+    fn sounds_to_files() {
+        let Ok(dir) = std::env::var("SOUNDS") else { return };
+        for k in ALL {
+            for take in 0..k.takes() {
+                std::fs::write(format!("{dir}/{k:?}{take}.wav"), wav(&even(synth(k, take)))).expect("папка для звуков");
+            }
+        }
     }
 
     /// Доля силы звука ниже 380 Гц.
@@ -646,7 +920,7 @@ mod tests {
     /// Шаги слышны дольше всего. Они не должны быть похожи на глухие удары в дверь.
     #[test]
     fn steps_do_not_knock() {
-        for k in [Kind::Step, Kind::Soft, Kind::Plank] {
+        for k in [Kind::Step, Kind::Soft, Kind::Plank, Kind::Iron, Kind::Splash] {
             assert!(low(k) < 0.2, "{k:?}: {}", low(k));
         }
         assert!(low(Kind::Pound) > 0.4, "{}", low(Kind::Pound));
