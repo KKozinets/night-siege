@@ -702,7 +702,7 @@ mod tests {
         meet(&mut all);
         until(&mut all, "все готовы", |a| client(&a[0]).can_start());
         lobby(&mut all[0]).start();
-        until(&mut all, "партия идёт", |a| a.iter().all(playing));
+        until(&mut all, "партия идёт", |a| a.iter().all(|a| playing(a) && client(a).view().time > 3.0));
         assert_eq!(all[1].world().resource::<Menu>().setup, setup, "гость видит номер города, который строится");
         let was = client(&all[1]).view().me.p;
         assert!(shelf.list().unwrap().is_empty());
@@ -731,7 +731,7 @@ mod tests {
         until(&mut all, "партия продолжилась", |a| a.iter().all(playing));
         let now = client(&all[1]).view().me.p;
         assert!((0..3).all(|i| (was[i] - now[i]).abs() < 0.5), "{was:?} и {now:?}");
-        assert!(client(&all[1]).view().time > 1.0, "время идёт дальше");
+        assert!(client(&all[1]).view().time > 3.0, "время идёт дальше");
         drop(all);
         assert_eq!(shelf.list().unwrap().len(), 1, "та же ячейка");
         std::fs::remove_dir_all(&dir).unwrap();

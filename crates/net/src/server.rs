@@ -33,6 +33,8 @@ const PAST: usize = 20;
 const EXTRA: usize = 8;
 /// Партию без единого игрока на связи сервер держит столько.
 const ABANDONED: Duration = Duration::from_secs(600);
+/// Сколько ждать сервер при закрытии: за это время партия успевает сохраниться и на медленный диск.
+const CLOSE: Duration = Duration::from_secs(4);
 /// Объявление лобби: в лобби раз в секунду, во время партии реже.
 const CALL: Duration = Duration::from_secs(1);
 
@@ -160,10 +162,10 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        // Поток прощается с игроками и выходит за один тик. Дольше ждать нельзя: разум улья мог
+        // Поток прощается с игроками, сохраняет партию и выходит. Дольше ждать нельзя: разум улья мог
         // застрять, а это закрытие игры. Тогда поток закончится сам, когда разум ответит.
         let t0 = Instant::now();
-        while self.alive() && t0.elapsed() < Duration::from_secs(1) {
+        while self.alive() && t0.elapsed() < CLOSE {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
