@@ -174,6 +174,11 @@ impl Player {
     pub fn eye(&self) -> V3 {
         [self.p[0], self.p[1] + if self.prone { 0.45 } else if self.crouch { 1.05 } else { 1.62 }, self.p[2]]
     }
+    /// Что видят тела: голова и грудь стоящего, у присевшего и лежащего только то, что не выше груди.
+    pub fn aim(&self) -> [V3; 2] {
+        let at = |y: f32| [self.p[0], self.p[1] + y, self.p[2]];
+        if self.prone { [at(0.3); 2] } else if self.crouch { [at(0.7); 2] } else { [self.eye(), at(0.7)] }
+    }
     pub fn dir(&self) -> V3 {
         let (s, c) = math::sin_cos(self.yaw);
         let (ps, pc) = math::sin_cos(self.pitch);

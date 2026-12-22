@@ -1,0 +1,357 @@
+//! Встроенный разум: стратегия на правилах и карте вероятностей, без модели.
+//!
+//! Видит то же, что и модель (карту знаний и свои стаи), и отдаёт такие же приказы: их проверяет тот же код.
+//! Стая, получившая дело, доводит его до конца; забрать её можно только ради заметно более важного,
+//! поэтому стаи не мечутся туда-сюда. Решения зависят только от игрового времени и состояния.
+use crate::brief::spot;
+use crate::know::{Field, Knowledge, center, flat};
+use crate::orders::{Act, MAX, Order, Reply};
+use crate::view::{Pack, View};
+use serde::{Deserialize, Serialize};
+use world::*;
+
+/// Важность дел. Стаю отрывают от прежнего дела, если новое важнее хотя бы на SWITCH.
+const RING: f32 = 100.0;
+const STORM: f32 = 95.0;
+const MEET: f32 = 90.0;
+const NEARBY: f32 = 85.0;
+const GATE: f32 = 70.0;
+const SEARCH: f32 = 40.0;
+const AMBUSH: f32 = 30.0;
+const BRIDGE: f32 = 25.0;
+const PATROL: f32 = 10.0;
+const SWITCH: f32 = 30.0;
+/// Раньше этого стаю с дела не снимают, что бы ни случилось.
+const SETTLE: f32 = 12.0;
+/// Столько секунд контакт считается горячим: человека ищут там, где видели.
+const HOT: f32 = 150.0;
+/// Столько секунд после последней вести улей ищет активно, потом больше сторожит.
+const WARM: f32 = 300.0;
+/// Ближе этого друг к другу две стаи не сторожат.
+const POST: f32 = 50.0;
+/// Клеток в секунду у идущей стаи.
+const PACE: f32 = 2.9;
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+enum Goal {
+    /// Обыскать здание.
+    Site(usize),
+    /// Кольцо вокруг здания.
+    Ring(usize),
+    /// Перехватить у точки.
+    Meet(Cell),
+    Bridge(usize),
+    Ambush(usize),
+    Patrol(Cell),
+    /// Приказ модели: пусть стая сперва дойдёт.
+    Other,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Plan {
+    order: Order,
+    goal: Goal,
+    value: f32,
+    since: f32,
+    until: f32,
+}
+
+/// Дело, на которое нужны стаи.
+struct Need {
+    goal: Goal,
+    value: f32,
+    /// Сколько стай.
+    want: usize,
+    /// Дальше этого стаю не гонят: не успеет.
+    far: f32,
+    /// На сколько секунд.
+    hold: f32,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Builtin {
+    /// По номеру стаи: чем занята по решению встроенного разума.
+    plans: Vec<Option<Plan>>,
+    /// Последний свой приказ каждой стае: по нему видно чужие.
+    mine: Vec<Option<Order>>,
+    /// Куда послать не вышло (туда не дойти): больше не пробуем.
+    bad: Vec<Goal>,
+}
+
+impl Builtin {
+    /// Решить, что делать. jobs — последний принятый приказ каждой стае. Чужой приказ, который стая ещё выполняет, не перебивается без нужды:
+    /// иначе при каждом сбое связи стаи поворачивали бы на полпути.
+    pub fn think(&mut self, v: &View, k: &Knowledge, jobs: &[Option<Order>]) -> Reply {
+        // Номера вразброс, чтобы послушные стаи были по всему городу; со временем к ним добавляются остальные.
+        let packs: Vec<Pack> = v.packs().into_iter().filter(|p| (p.g * 7 % 10) as f32 + 0.5 < v.share * 10.0).collect();
+        self.plans.resize_with(v.horde.groups.len(), || None);
+        self.mine.resize(v.horde.groups.len(), None);
+        self.forget(v, k, jobs);
+        let mut out = vec![];
+        let mut why = vec![];
+        self.gather(v, &packs, &mut out);
+        let mut needs = self.pursuit(v, k, &mut why);
+        needs.extend(self.standing(v, k));
+        needs.sort_by(|a, b| b.value.total_cmp(&a.value));
+        for n in needs {
+            if self.bad.contains(&n.goal) {
+                continue;
+            }
+            self.assign(v, k, &packs, &n, &mut out);
+        }
+        self.sweep(v, k, &packs, &mut out);
+        if why.is_empty() {
+            why.push("тихо, обыскиваем дома и сторожим".into());
+        }
+        Reply { thought: why.join("; "), orders: out.into_iter().map(Ok).collect(), ..Default::default() }
+    }
+
+    /// Загруженные планы ссылаются на здания и мосты этого города.
+    pub(crate) fn fits(&self, sites: usize, bridges: usize) -> bool {
+        self.plans.iter().flatten().map(|p| &p.goal).chain(&self.bad).all(|g| match *g {
+            Goal::Site(i) | Goal::Ring(i) | Goal::Ambush(i) => i < sites,
+            Goal::Bridge(i) => i < bridges,
+            Goal::Meet(_) | Goal::Patrol(_) | Goal::Other => true,
+        })
+    }
+
+    /// Приказ не принят: дело вычёркивается.
+    pub(crate) fn refused(&mut self, o: &Order) {
+        let plan = usize::try_from(o.pack - 1).ok().and_then(|g| self.plans.get_mut(g));
+        if let Some(p) = plan.and_then(|p| p.take_if(|p| p.order == *o)) {
+            self.bad.push(p.goal);
+        }
+    }
+
+    /// Планы, которые выполнены, устарели или заменены чужим приказом.
+    fn forget(&mut self, v: &View, k: &Knowledge, jobs: &[Option<Order>]) {
+        let hot: Vec<_> = k.fields.iter().zip(&v.taken).filter(|(_, t)| !**t).filter_map(|(f, _)| f.seen).filter(|s| v.time - s.t < HOT).collect();
+        for (g, slot) in self.plans.iter_mut().enumerate() {
+            let job = jobs.get(g).and_then(|j| j.as_ref());
+            if job.is_some() && job != self.mine[g].as_ref() {
+                let known = slot.as_ref().is_some_and(|p| p.goal == Goal::Other && Some(&p.order) == job);
+                if v.horde.groups[g].arrived {
+                    *slot = None;
+                } else if !known {
+                    *slot = job.map(|o| Plan { order: o.clone(), goal: Goal::Other, value: SEARCH, since: v.time, until: f32::INFINITY });
+                }
+                continue;
+            }
+            let Some(p) = slot else { continue };
+            let done = match p.goal {
+                Goal::Site(_) => v.horde.groups[g].arrived,
+                // Кольцо и перехват нужны, пока человек рядом.
+                Goal::Ring(s) => v.time - p.since > SETTLE && !hot.iter().any(|h| k.sites[s].gap(mid(h.at)) < 25.0 && k.searched[s].is_none_or(|t| t < h.t)),
+                Goal::Meet(c) => v.time - p.since > SETTLE && !hot.iter().any(|h| h.now && flat(mid(h.at), mid(c)) < 60.0),
+                _ => false,
+            };
+            if done || v.time > p.until || job != Some(&p.order) {
+                *slot = None;
+            }
+        }
+    }
+
+    /// Остатки стай присоединяются к соседям: по одному тела легко перебить.
+    fn gather(&mut self, v: &View, packs: &[Pack], out: &mut Vec<Order>) {
+        let mut taken = vec![];
+        for p in packs.iter().filter(|p| p.n <= 2 && p.chase == 0) {
+            let to = packs.iter().filter(|o| o.g != p.g && o.n > 2 && o.n <= 12 && !taken.contains(&o.g)).map(|o| (route(v, p.at, o.at), o.g)).filter(|o| o.0 < 120.0).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            if let Some((_, g)) = to {
+                taken.push(g);
+                self.plans[p.g] = None;
+                out.push(Order::new(p.g, Act::Merge, (g + 1).to_string()));
+            }
+        }
+    }
+
+    /// Дела вокруг людей, которых недавно видели.
+    fn pursuit(&self, v: &View, k: &Knowledge, why: &mut Vec<String>) -> Vec<Need> {
+        let mut needs = vec![];
+        for (n, f) in k.fields.iter().enumerate() {
+            let Some(s) = f.seen.filter(|s| !v.taken[n] && v.time - s.t < HOT) else { continue };
+            let (at, age) = (mid(s.at), v.time - s.t);
+            let who = if k.fields.len() > 1 { format!("человек {}", n + 1) } else { "человек".into() };
+            why.push(if s.now { format!("видим: {who} — {}", spot(v.c, s.at)) } else { format!("{who} пропал {} с назад: {}, ищем рядом", age as i32, spot(v.c, s.at)) });
+            match k.site_at(s.at).filter(|&h| k.searched[h].is_none_or(|t| t < s.t)) {
+                Some(h) => {
+                    let wide = k.sites[h].r.w().max(k.sites[h].r.d()) > 45;
+                    needs.push(Need { goal: Goal::Ring(h), value: RING, want: 1 + wide as usize, far: 220.0, hold: 120.0 });
+                    needs.push(Need { goal: Goal::Site(h), value: STORM, want: 2, far: 220.0, hold: 240.0 });
+                }
+                None if age < 30.0 => {
+                    // Наперерез: туда, где он будет, если не свернёт.
+                    let go = |i: usize, m: i32| (at[i * 2] + s.dir[i] * 6.0).clamp(8.0, (m - 9) as f32) as i32;
+                    needs.push(Need { goal: Goal::Meet([go(0, NX), G + 1, go(1, NZ)]), value: MEET, want: 2, far: 160.0, hold: 45.0 });
+                }
+                None => {}
+            }
+            if !s.now {
+                // Куда он вероятнее всего спрятался.
+                for (i, _) in top(&f.inn, 4).into_iter().filter(|&(i, p)| p > 0.03 && k.sites[i].gap(at) < 200.0) {
+                    needs.push(Need { goal: Goal::Site(i), value: NEARBY, want: 1, far: 260.0, hold: 240.0 });
+                }
+            }
+            // Река держит его на этом берегу, если закрыть мосты.
+            let mut gates: Vec<(f32, usize)> = v.c.bridges.iter().enumerate().map(|(i, b)| (flat(at, mid(*b)), i)).filter(|b| b.0 < 320.0).collect();
+            gates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            for (_, i) in gates.into_iter().take(2) {
+                needs.push(Need { goal: Goal::Bridge(i), value: GATE, want: 1, far: 320.0, hold: HOT });
+            }
+        }
+        needs
+    }
+
+    /// Постоянные дела: мосты и засады там, куда человека приведут голод, жажда и раны.
+    fn standing(&self, v: &View, k: &Knowledge) -> Vec<Need> {
+        let mut needs: Vec<Need> = (0..v.c.bridges.len()).map(|i| Need { goal: Goal::Bridge(i), value: BRIDGE, want: 1, far: 400.0, hold: 240.0 }).collect();
+        let free = |n: &usize| !v.taken[*n];
+        let pull: Vec<f32> = k.sites.iter().map(|s| if s.lure < 2.0 { 0.0 } else { s.lure * (0..k.fields.len()).filter(free).map(|n| 0.002 + k.within(&k.fields[n], s.mid(), 150.0)).sum::<f32>() }).collect();
+        for (i, _) in top(&pull, 6).into_iter().filter(|t| t.1 > 0.0) {
+            needs.push(Need { goal: Goal::Ambush(i), value: AMBUSH, want: 1, far: 400.0, hold: 240.0 });
+        }
+        needs
+    }
+
+    /// Поставить на дело ближайшие стаи, которых можно взять.
+    fn assign(&mut self, v: &View, k: &Knowledge, packs: &[Pack], n: &Need, out: &mut Vec<Order>) {
+        let at = target(v, k, n.goal);
+        // Кто уже занят этим делом: перехват считается тем же, если точка сдвинулась недалеко.
+        let same = |g: Goal| match (g, n.goal) {
+            (Goal::Meet(a), Goal::Meet(b)) => flat(mid(a), mid(b)) < 40.0,
+            (a, b) => a == b,
+        };
+        let mut have = 0;
+        for p in self.plans.iter_mut().flatten().filter(|p| same(p.goal)) {
+            have += 1;
+            if n.value > p.value {
+                p.value = n.value;
+                p.until = p.until.max(v.time + n.hold);
+            }
+        }
+        while have < n.want && out.len() < MAX {
+            let best = packs
+                .iter()
+                .filter(|p| p.n > 2 && p.chase * 3 < p.n)
+                .filter(|p| self.plans[p.g].as_ref().is_none_or(|o| o.value + SWITCH <= n.value && v.time - o.since > SETTLE))
+                .map(|p| (route(v, p.at, at), p))
+                .filter(|p| p.0 < n.far)
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.g.cmp(&b.1.g)));
+            let Some((_, p)) = best else { return };
+            self.give(v, k, p, n.goal, n.value, n.hold, out);
+            have += 1;
+        }
+    }
+
+    /// Свободные стаи: часть обыскивает самые вероятные здания, остальные сторожат там, где человек может пройти.
+    fn sweep(&mut self, v: &View, k: &Knowledge, packs: &[Pack], out: &mut Vec<Order>) {
+        let live: Vec<_> = k.fields.iter().enumerate().filter(|(n, _)| !v.taken[*n]).map(|(_, f)| f).collect();
+        let fresh = live.iter().any(|f| f.news > 0.0 && v.time - f.news < WARM);
+        let most = packs.len() * if fresh { 3 } else { 2 } / 5;
+        let mut searching = self.plans.iter().flatten().filter(|p| matches!(p.goal, Goal::Site(_))).count();
+        let mut inn: Vec<f32> = (0..k.sites.len()).map(|i| live.iter().map(|f| f.inn[i]).sum()).collect();
+        let mut spots = posts(&live);
+        for b in &self.bad {
+            match *b {
+                Goal::Site(i) => inn[i] = 0.0,
+                Goal::Patrol(c) => spots.retain(|s| flat(s.1, mid(c)) > POST),
+                _ => {}
+            }
+        }
+        for p in self.plans.iter().flatten() {
+            match p.goal {
+                Goal::Site(i) => inn[i] *= 0.1,
+                Goal::Patrol(c) => spots.retain(|s| flat(s.1, mid(c)) > POST),
+                _ => {}
+            }
+        }
+        for p in packs.iter().filter(|p| p.n > 2 && p.chase == 0) {
+            if self.plans[p.g].is_some() || out.len() >= MAX {
+                continue;
+            }
+            let site = if searching < most {
+                (0..inn.len()).map(|i| (inn[i] / (route(v, p.at, k.sites[i].mid()) + 60.0), i)).filter(|s| s.0 > 0.0).max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
+            } else {
+                None
+            };
+            if let Some((_, i)) = site {
+                searching += 1;
+                inn[i] *= 0.1;
+                self.give(v, k, p, Goal::Site(i), SEARCH, 300.0, out);
+                continue;
+            }
+            let post = spots.iter().enumerate().map(|(n, s)| (s.0 / (route(v, p.at, s.1) + 150.0), n)).max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+            if let Some((_, n)) = post {
+                let (_, at) = spots.remove(n);
+                self.give(v, k, p, Goal::Patrol(cell(at)), PATROL, 180.0, out);
+            }
+        }
+    }
+
+    fn give(&mut self, v: &View, k: &Knowledge, p: &Pack, goal: Goal, value: f32, hold: f32, out: &mut Vec<Order>) {
+        let g = p.g;
+        let site = |i: usize| (i + 1).to_string();
+        let point = |c: Cell| format!("{},{}", c[0], c[2]);
+        let order = match goal {
+            Goal::Site(i) => Order::new(g, Act::Search, site(i)),
+            Goal::Ring(i) => Order::new(g, Act::Surround, site(i)),
+            Goal::Ambush(i) => Order::new(g, Act::Ambush, site(i)),
+            Goal::Bridge(i) => Order::new(g, Act::Guard, format!("M{}", i + 1)),
+            Goal::Meet(c) => Order::new(g, Act::Go, point(c)),
+            Goal::Patrol(c) => Order::new(g, Act::Guard, point(c)),
+            Goal::Other => return,
+        };
+        // Время на дорогу не входит в срок дела.
+        let way = route(v, p.at, target(v, k, goal)) / PACE;
+        self.mine[g] = Some(order.clone());
+        self.plans[g] = Some(Plan { order: order.clone(), goal, value, since: v.time, until: v.time + hold + way });
+        out.push(order);
+    }
+}
+
+/// Где сторожить: места, рядом с которыми человек вероятнее всего на улице, не ближе POST друг к другу.
+fn posts(live: &[&Field]) -> Vec<(f32, V3)> {
+    let mut out = vec![0.0f32; live.first().map_or(0, |f| f.out.len())];
+    for f in live {
+        out.iter_mut().zip(&f.out).for_each(|(a, b)| *a += b);
+    }
+    let mut spots: Vec<(f32, V3)> = vec![];
+    for (i, p) in top(&out, 600) {
+        let m = center(i);
+        if p <= 0.0 || spots.len() >= 40 {
+            break;
+        }
+        match spots.iter_mut().find(|s| flat(s.1, m) <= POST) {
+            Some(s) => s.0 += p,
+            None => spots.push((p, m)),
+        }
+    }
+    spots
+}
+
+/// Куда идти за этим делом.
+fn target(v: &View, k: &Knowledge, goal: Goal) -> V3 {
+    match goal {
+        Goal::Site(i) | Goal::Ring(i) | Goal::Ambush(i) => k.sites[i].mid(),
+        Goal::Bridge(i) => mid(v.c.bridges[i]),
+        Goal::Meet(c) | Goal::Patrol(c) => mid(c),
+        // У чужого приказа место знает только он сам, путь к нему не нужен.
+        Goal::Other => [0.0; 3],
+    }
+}
+
+/// Сколько клеток идти: тела не плавают, на другой берег путь только через мост.
+fn route(v: &View, a: V3, b: V3) -> f32 {
+    let bank = |p: V3| p[0] > v.c.river_x(p[2] as i32) as f32;
+    if bank(a) == bank(b) || v.c.bridges.is_empty() {
+        return flat(a, b);
+    }
+    v.c.bridges.iter().map(|m| flat(a, mid(*m)) + flat(mid(*m), b)).fold(f32::INFINITY, f32::min)
+}
+
+/// n самых больших значений с номерами; при равных — меньший номер.
+pub(crate) fn top(v: &[f32], n: usize) -> Vec<(usize, f32)> {
+    let mut all: Vec<(usize, f32)> = v.iter().copied().enumerate().collect();
+    all.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    all.truncate(n);
+    all
+}

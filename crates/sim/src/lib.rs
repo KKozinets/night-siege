@@ -207,8 +207,8 @@ impl Game {
 
     /// Улей в окружении этой партии.
     fn hive<R>(&mut self, f: impl FnOnce(&mut Horde, &mut Env) -> R) -> R {
-        let Game { horde, c, nav, links, boards, rng, events, fx, time, .. } = self;
-        let mut env = Env { city: c, nav, links, boards, rng, events, fx, time: *time };
+        let Game { horde, c, nav, links, boards, rng, events, fx, time, rules, .. } = self;
+        let mut env = Env { city: c, nav, links, boards, rng, events, fx, time: *time, tune: &rules.horde };
         f(horde, &mut env)
     }
 
@@ -290,6 +290,8 @@ impl Game {
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
+        let (lived, groups) = (self.lived, self.setup.groups());
+        self.hive(|h, env| h.grow(env, &humans, lived, groups, dt));
         let bite = self.rules.level.bite;
         for (k, d) in hits {
             self.bitten(k, d * bite);
@@ -327,6 +329,8 @@ impl Game {
             p: p.p,
             eye: p.eye(),
             vis: self.visible(k) * self.rules.level.notice,
+            far: self.seen_from(k),
+            aim: p.aim(),
             slime: p.slime > 0.0,
             loud: p.running || p.swing > 0.0,
             gun: p.weapon.and_then(|w| self.rules.weapon(w)).is_some_and(|w| w.gun()),
@@ -335,17 +339,37 @@ impl Game {
         }
     }
 
-    /// Насколько заметен человек: темнота, поза, вода.
+    /// Насколько заметен человек, от 0 до `run`: темнота, поза, вода, фонарь. Чем больше, тем быстрее его узнают.
     pub fn visible(&self, k: usize) -> f32 {
-        let me = &self.players[k];
-        let mut v = if me.prone { 0.3 } else if me.crouch { 0.45 } else if me.running { 1.35 } else { 1.0 };
-        let roof = self.roofed(cell(me.p));
-        let light = (0.22 + 0.78 * self.sun()) * if roof { 0.75 } else { 1.0 };
-        v *= if me.light { light.max(0.9) } else { light };
-        if me.wet {
-            v *= 0.5;
-        }
-        v
+        let (s, me) = (&self.rules.sight, &self.players[k]);
+        let pose = if me.prone { s.prone } else if me.crouch { s.crouch } else { self.haste(k) };
+        let v = self.light(k) * pose * if me.wet { s.wet } else { 1.0 };
+        v.max(self.glare(k) * s.lamp.vis)
+    }
+
+    /// С какого расстояния человека можно разглядеть, в клетках. Сложность партии учтена.
+    pub fn seen_from(&self, k: usize) -> f32 {
+        let (s, me) = (&self.rules.sight, &self.players[k]);
+        let v = self.light(k) * self.haste(k) * self.rules.level.notice * if me.wet { s.wet } else { 1.0 };
+        let body = s.far * v.clamp(s.dark, 1.0) * if me.prone { s.prone } else if me.crouch { s.crouch } else { 1.0 };
+        body.max(s.least).max(self.glare(k) * s.lamp.far)
+    }
+
+    /// Бегущий бросается в глаза.
+    fn haste(&self, k: usize) -> f32 {
+        if self.players[k].running { self.rules.sight.run } else { 1.0 }
+    }
+
+    /// Сколько света на человеке: 1 днём под открытым небом.
+    fn light(&self, k: usize) -> f32 {
+        let s = &self.rules.sight;
+        let roof = self.roofed(cell(self.players[k].p));
+        (s.night + (1.0 - s.night) * self.sun()) * if roof { s.roof } else { 1.0 }
+    }
+
+    /// Как сильно выделяется фонарь человека: 0 выключен или на дневном свету, 1 глубокой ночью. Поза не важна.
+    fn glare(&self, k: usize) -> f32 {
+        if self.players[k].light { ((1.0 - self.light(k)) / (1.0 - self.rules.sight.night)).min(1.0) } else { 0.0 }
     }
 
     /// Сверка состояния партии: одинакова на всех машинах при одних и тех же входах.

@@ -1,5 +1,6 @@
 //! Поиск пути по графу клеток.
 use crate::*;
+use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet, VecDeque};
 
 /// Клетки вокруг места: обход графа вширь, каждая skip-я из n * skip ближайших.
@@ -19,6 +20,20 @@ pub fn around(nav: &Nav, at: u32, n: usize, skip: usize) -> Vec<u32> {
     out.into_iter().step_by(skip).collect()
 }
 
+/// Память поиска: откуда пришли в клетку и за сколько шагов. mark отличает этот поиск от прошлых, чистить её не нужно.
+#[derive(Default)]
+pub(crate) struct Maze {
+    seen: Vec<Step>,
+    mark: u32,
+    q: BinaryHeap<(Reverse<u32>, u32)>,
+}
+#[derive(Clone, Copy, Default)]
+struct Step {
+    mark: u32,
+    from: u32,
+    g: u32,
+}
+
 impl Horde {
     /// A* по графу клеток; None, если не хватило бюджета на этот шаг.
     pub(crate) fn path(&mut self, nav: &Nav, a: u32, b: u32) -> Option<Vec<u32>> {
@@ -27,16 +42,23 @@ impl Horde {
         }
         let goal = nav.cells[b as usize];
         let h = |c: Cell| ((c[0] - goal[0]).abs() + (c[2] - goal[2]).abs() + (c[1] - goal[1]).abs() * 2) as u32;
-        let mut came: Map<u32, (u32, u32)> = Map::default();
-        let mut q = BinaryHeap::new();
-        came.insert(a, (a, 0));
-        q.push((std::cmp::Reverse(h(nav.cells[a as usize])), a));
+        let Maze { seen, mark, q } = &mut self.maze;
+        if seen.len() < nav.cells.len() || *mark == u32::MAX {
+            *mark = 0;
+            seen.clear();
+            seen.resize(nav.cells.len(), Step::default());
+        }
+        *mark += 1;
+        let mark = *mark;
+        q.clear();
+        seen[a as usize] = Step { mark, from: a, g: 0 };
+        q.push((Reverse(h(nav.cells[a as usize])), a));
         while let Some((_, c)) = q.pop() {
             if c == b {
                 let mut out = vec![b];
                 let mut k = b;
-                while came[&k].0 != a {
-                    k = came[&k].0;
+                while seen[k as usize].from != a {
+                    k = seen[k as usize].from;
                     out.push(k);
                 }
                 return Some(out);
@@ -45,11 +67,11 @@ impl Horde {
             if self.budget < -60_000 {
                 return None;
             }
-            let g = came[&c].1 + 1;
+            let g = seen[c as usize].g + 1;
             for n in nav.near[c as usize] {
-                if n != NONE && came.get(&n).is_none_or(|o| g < o.1) {
-                    came.insert(n, (c, g));
-                    q.push((std::cmp::Reverse(g + h(nav.cells[n as usize])), n));
+                if n != NONE && (seen[n as usize].mark != mark || g < seen[n as usize].g) {
+                    seen[n as usize] = Step { mark, from: c, g };
+                    q.push((Reverse(g + h(nav.cells[n as usize])), n));
                 }
             }
         }

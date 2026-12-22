@@ -25,6 +25,8 @@ pub struct Body {
     /// Секунды до передачи увиденного всему улью.
     pub sending: f32,
     pub told: bool,
+    /// Убито, а улей об этом не знает: труп ещё не нашли.
+    pub missed: bool,
     pub stun: f32,
     pub hit: f32,
     /// Фаза шага для анимации.
@@ -32,6 +34,8 @@ pub struct Body {
     pub speed: f32,
     pub since: f32,
     pub sees: bool,
+    /// Где тело само в последний раз видело человека, за которым гонится.
+    pub(crate) saw: Option<V3>,
     pub(crate) node: u32,
     pub(crate) path: Vec<u32>,
     pub(crate) want: Option<u32>,
@@ -54,12 +58,14 @@ impl Body {
             aware: 0.0,
             sending: 0.0,
             told: false,
+            missed: false,
             stun: 0.0,
             hit: 0.0,
             walk: r.f() * 6.0,
             speed: 0.0,
             since: 0.0,
             sees: false,
+            saw: None,
             node,
             path: vec![],
             want: None,
@@ -70,6 +76,12 @@ impl Body {
     }
     pub fn alive(&self) -> bool {
         self.mode != Mode::Dead
+    }
+    /// Пойти проверить место и осмотреться там t секунд.
+    pub(crate) fn check(&mut self, at: u32, t: f32, lost: bool) {
+        self.mode = Mode::Look { at, t, lost };
+        self.path.clear();
+        self.want = Some(at);
     }
 }
 
@@ -96,7 +108,8 @@ impl Horde {
         let run = match b.mode {
             Mode::Chase => {
                 let Some(k) = b.target else { return };
-                b.yaw = turn_to(b.yaw, yaw_to(b.p, humans[k].p), dt * 9.0);
+                let last = self.chase[k].last.unwrap_or(humans[k].p);
+                b.yaw = turn_to(b.yaw, yaw_to(b.p, if b.sees { humans[k].p } else { last }), dt * 9.0);
                 if d < 1.45 && b.sees {
                     b.hit = 0.5;
                     return;
@@ -106,7 +119,7 @@ impl Horde {
                 if at == FAR {
                     // Человек недосягаем: идёт к месту, где его видели.
                     if b.path.is_empty() {
-                        b.want = env.nav.snap(cell(self.seen[k].at));
+                        b.want = env.nav.snap(cell(last));
                     }
                 } else {
                     let near = env.nav.near[b.node as usize];
@@ -154,6 +167,10 @@ impl Horde {
                 // Издалека стая идёт по общему полю шагов до цели приказа.
                 let g = b.group;
                 if self.groups[g].flow.is_empty() {
+                    if self.roads == 0 {
+                        return;
+                    }
+                    self.roads -= 1;
                     let s = self.groups[g].spots[0];
                     let mut f = vec![FAR; env.nav.cells.len()];
                     f[s as usize] = 0;
@@ -161,6 +178,7 @@ impl Horde {
                     self.groups[g].wave = VecDeque::from([s]);
                 }
                 if self.groups[g].flow.get(a as usize).is_none_or(|&v| v == FAR) && !self.groups[g].wave.is_empty() {
+                    self.groups[g].wait = true;
                     return;
                 }
                 let flow = &self.groups[g].flow;

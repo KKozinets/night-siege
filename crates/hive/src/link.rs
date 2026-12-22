@@ -1,80 +1,192 @@
-//! Связь с ИИ-агентом: локальный сервер с API OpenAI (Qwen) или обмен файлами (Claude Code).
-use serde_json::{Value, json};
-use std::io::{Read, Write};
+//! Связь с моделью: общий интерфейс `Model` и поток, в котором она думает, пока игра идёт дальше.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-
-pub(crate) fn qwen(ports: &[u16], brief: &str, talk: &mut Vec<Value>, report: &str) -> Result<String, String> {
-    // Старое выбрасываем редко и помногу: начало разговора остаётся в кэше модели.
-    if talk.len() >= 32 {
-        talk.drain(..20);
+/// Модель, которая читает донесение и отвечает приказами по схеме `orders::schema`.
+pub trait Model: Send {
+    fn name(&self) -> &'static str;
+    /// Сколько ждать ответа. Обязана вернуться примерно за это время сама, но разум не ждёт дольше в любом случае.
+    fn timeout(&self) -> Duration {
+        Duration::from_secs(20)
     }
-    talk.push(json!({"role": "user", "content": report}));
-    let mut msgs = vec![json!({"role": "system", "content": brief})];
-    msgs.extend(talk.iter().cloned());
-    let body = json!({"model": "qwen", "messages": msgs, "temperature": 0.7, "max_tokens": 2200, "thinking_budget_tokens": 500, "stream": false}).to_string();
-    let mut last = String::from("модель не запущена");
-    for &p in ports {
-        match post(p, &body) {
-            Ok(t) => {
-                let v: Value = serde_json::from_str(&t).map_err(|e| format!("ответ модели не понят: {e}"))?;
-                let Some(a) = v["choices"][0]["message"]["content"].as_str() else {
-                    talk.pop();
-                    return Err(format!("модель ответила ошибкой: {}", v.to_string().chars().take(120).collect::<String>()));
-                };
-                talk.push(json!({"role": "assistant", "content": a}));
-                return Ok(a.to_string());
-            }
-            Err(e) => {
-                if !e.starts_with("нет связи") {
-                    last = e;
+    /// brief — постоянная часть, report — донесение. Вызывается в отдельном потоке, по одному запросу за раз.
+    fn ask(&mut self, brief: &str, report: &str) -> Answer;
+}
+
+/// Ответ модели или причина, почему его нет, и сколько он стоил: оборванный ответ тоже стоит денег.
+pub struct Answer {
+    pub text: Result<String, String>,
+    pub usage: Usage,
+}
+impl From<Result<String, String>> for Answer {
+    fn from(text: Result<String, String>) -> Self {
+        Answer { text, usage: Usage::default() }
+    }
+}
+
+/// Расход одного запроса. input — все токены запроса, из них cached прочитано из кэша модели.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Usage {
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+    pub usd: f64,
+}
+
+/// Расход за партию.
+#[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Spend {
+    pub requests: u32,
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+    /// Примерно, по ценам на день, когда писался код. Своя модель бесплатна.
+    pub usd: f64,
+}
+impl Spend {
+    fn add(&mut self, u: Usage) {
+        self.input += u.input;
+        self.cached += u.cached;
+        self.output += u.output;
+        self.usd += u.usd;
+    }
+    pub fn text(&self) -> String {
+        format!("запросов {}, токенов {} (из кэша {}) и {} в ответах, примерно ${:.3}", self.requests, self.input, self.cached, self.output, self.usd)
+    }
+}
+
+/// Сколько можно потратить за партию (U-12). Дальше решает встроенный разум.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Limit {
+    pub requests: u32,
+    pub tokens: u64,
+    pub usd: f64,
+}
+impl Default for Limit {
+    /// Часовая партия без перерыва в погонях укладывается с запасом.
+    fn default() -> Self {
+        Limit { requests: 1000, tokens: 12_000_000, usd: 1.0 }
+    }
+}
+impl Limit {
+    pub fn reached(&self, s: &Spend) -> bool {
+        s.requests >= self.requests || s.input + s.output >= self.tokens || s.usd >= self.usd
+    }
+}
+
+/// Модель в своём потоке. Одновременно не больше одного запроса.
+pub(crate) struct Line {
+    pub name: &'static str,
+    timeout: Duration,
+    ask: Sender<(u32, String)>,
+    got: Receiver<(u32, Answer)>,
+    n: u32,
+    wait: Option<(u32, Instant)>,
+}
+
+impl Line {
+    pub fn new(mut model: Box<dyn Model>, brief: String) -> Self {
+        let (ask, rx) = channel::<(u32, String)>();
+        let (tx, got) = channel();
+        let (name, timeout) = (model.name(), model.timeout());
+        std::thread::spawn(move || {
+            while let Ok((n, report)) = rx.recv() {
+                if tx.send((n, model.ask(&brief, &report))).is_err() {
+                    return;
                 }
             }
-        }
+        });
+        Line { name, timeout, ask, got, n: 0, wait: None }
     }
-    talk.pop();
-    Err(last)
+    pub fn waiting(&self) -> bool {
+        self.wait.is_some()
+    }
+    pub fn send(&mut self, report: String) {
+        self.n += 1;
+        self.wait = Some((self.n, Instant::now()));
+        // Поток жив, пока жив Line. Если модель в нём упала, это заметит poll.
+        let _ = self.ask.send((self.n, report));
+    }
+    /// Ответ на последнее донесение, отказ или молчание дольше срока. Ответы на отменённые донесения выбрасываются.
+    pub fn poll(&mut self, spend: &mut Spend) -> Option<Result<String, String>> {
+        let (n, since) = self.wait?;
+        loop {
+            match self.got.try_recv() {
+                // Опоздавший ответ уже не нужен, но в расход идёт.
+                Ok((k, r)) => {
+                    spend.add(r.usage);
+                    if k == n {
+                        self.wait = None;
+                        return Some(r.text);
+                    }
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.wait = None;
+                    return Some(Err("связь с моделью оборвалась".into()));
+                }
+                Err(TryRecvError::Empty) => break,
+            }
+        }
+        // Секунда сверху: обычно модель сама вернёт более понятную причину.
+        if since.elapsed() > self.timeout + Duration::from_secs(1) {
+            self.wait = None;
+            return Some(Err(format!("модель не ответила за {} с", self.timeout.as_secs())));
+        }
+        None
+    }
 }
 
-fn post(port: u16, body: &str) -> Result<String, String> {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(400)).map_err(|e| format!("нет связи: {e}"))?;
-    let _ = s.set_read_timeout(Some(Duration::from_secs(180)));
-    write!(s, "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).map_err(|e| e.to_string())?;
-    let mut raw = vec![];
-    s.read_to_end(&mut raw).map_err(|e| format!("модель не ответила: {e}"))?;
-    let cut = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("пустой ответ модели")?;
-    let head = String::from_utf8_lossy(&raw[..cut]).to_lowercase();
-    let mut data = &raw[cut + 4..];
-    let mut out = vec![];
-    if head.contains("transfer-encoding: chunked") {
-        while let Some(e) = data.windows(2).position(|w| w == b"\r\n") {
-            let n = usize::from_str_radix(String::from_utf8_lossy(&data[..e]).split(';').next().unwrap_or("0").trim(), 16).unwrap_or(0);
-            if n == 0 || e + 2 + n > data.len() {
-                break;
-            }
-            out.extend_from_slice(&data[e + 2..e + 2 + n]);
-            data = &data[(e + 4 + n).min(data.len())..];
-        }
-    } else {
-        out.extend_from_slice(data);
-    }
-    Ok(String::from_utf8_lossy(&out).into_owned())
+/// Инструмент разработчика: донесение кладётся в папку, приказы приносит бинарник `hive`, за улей ходит сессия Claude Code.
+/// Для игры не годится: нужен человек, который держит сессию открытой.
+pub struct Files {
+    dir: PathBuf,
+    timeout: Duration,
+    n: u32,
 }
-
-pub(crate) fn files(d: &std::path::Path, n: u32, report: &str, timeout: Duration) -> Result<String, String> {
-    let f = d.join("orders.json");
-    let _ = std::fs::remove_file(&f);
-    let tmp = d.join("report.tmp");
-    std::fs::write(&tmp, format!("{n}\n{report}")).and_then(|_| std::fs::rename(&tmp, d.join("report.txt"))).map_err(|e| e.to_string())?;
-    let start = Instant::now();
-    while start.elapsed() < timeout {
-        if let Ok(t) = std::fs::read_to_string(&f)
-            && t.trim_end().ends_with('}') {
-                let _ = std::fs::remove_file(&f);
-                return Ok(t);
-            }
-        std::thread::sleep(Duration::from_millis(150));
+impl Files {
+    pub fn new(dir: PathBuf, timeout: Duration) -> Self {
+        Files { dir, timeout, n: 0 }
     }
-    Err(format!("агент не ответил за {} с", timeout.as_secs()))
+}
+impl Model for Files {
+    fn name(&self) -> &'static str {
+        "Claude Code через файлы"
+    }
+    fn timeout(&self) -> Duration {
+        self.timeout
+    }
+    fn ask(&mut self, brief: &str, report: &str) -> Answer {
+        self.turn(brief, report).into()
+    }
+}
+impl Files {
+    fn turn(&mut self, brief: &str, report: &str) -> Result<String, String> {
+        let (dir, orders) = (&self.dir, self.dir.join("orders.json"));
+        let put = |name: &str, text: &str| {
+            let tmp = dir.join("write.tmp");
+            std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, dir.join(name))).map_err(|e| format!("{name}: {e}"))
+        };
+        if self.n == 0 {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            for f in ["report.txt", "seen.txt"] {
+                let _ = std::fs::remove_file(dir.join(f));
+            }
+            put("briefing.txt", brief)?;
+        }
+        self.n += 1;
+        let _ = std::fs::remove_file(&orders);
+        put("report.txt", &format!("{}\n{report}", self.n))?;
+        let start = Instant::now();
+        while start.elapsed() < self.timeout {
+            if let Ok(t) = std::fs::read_to_string(&orders)
+                && t.trim_end().ends_with('}') {
+                    let _ = std::fs::remove_file(&orders);
+                    return Ok(t);
+                }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Err(format!("агент не ответил за {} с", self.timeout.as_secs()))
+    }
 }
