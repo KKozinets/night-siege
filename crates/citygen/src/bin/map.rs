@@ -78,7 +78,9 @@ fn main() -> std::io::Result<()> {
         let mut kinds = std::collections::BTreeMap::new();
         c.places.iter().for_each(|p| *kinds.entry(format!("{:?}", p.kind)).or_insert(0) += 1);
         let locked = c.flats.keys().filter(|k| c.w.get(**k) == B::Locked).count();
-        println!("сид {seed}: город {t1:.0?}, граф {:.0?}, проверка {:.0?}; зданий {}, квартир {} (заперто {locked}), ящиков {}, мостов {}; {kinds:?}", t2 - t1, t3 - t2, c.places.len(), c.flats.len(), c.boxes.len(), c.bridges.len());
+        println!("сид {seed}: город {t1:.0?}, граф {:.0?}, проверка {:.0?}; зданий {}, квартир {} (заперто {locked}), ящиков {}; {kinds:?}", t2 - t1, t3 - t2, c.places.len(), c.flats.len(), c.boxes.len());
+        let spans: Vec<&str> = c.spans.iter().map(|s| s.1.name()).collect();
+        println!("  мосты: {}; {}", spans.len(), spans.join(", "));
         print!("{}{report}", streets(&c));
         if !report.ok() {
             bad.push(seed);

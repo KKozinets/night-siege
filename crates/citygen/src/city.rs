@@ -92,6 +92,8 @@ pub struct City {
     pub blocks: Vec<(Rect, District)>,
     /// Середины мостов.
     pub bridges: Vec<Cell>,
+    /// Все мосты через реку в городе, и разрушенные тоже: середина и вид. В bridges только целые.
+    pub spans: Vec<(Cell, Bridge)>,
     pub start: Cell,
     pub car: Cell,
     /// Записки в ящиках: текст и место, о котором речь.
@@ -162,9 +164,9 @@ impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], core: (0, 0), theme: Theme::Plain, r };
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], core: (0, 0), theme: Theme::Plain, r };
         let river = River { base: c.r.range(NX * 2 / 5, NX * 3 / 5) as f32, p: [c.r.f() * 6.3, c.r.f() * 6.3] };
-        let bones = Bones::new(&mut c.r, &river, 5);
+        let bones = Bones::new(&mut c.r, &river);
         c.plan.enclose(&bones.ring);
         let farms = c.ground(&river, &bones);
         c.network(bones);
@@ -184,10 +186,10 @@ impl City {
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
         // built и busy нужны только стройке, в готовом городе они пустые.
-        let City { w: _, boxes, flats, places, blocks, bridges, start, car, notes: _, nests, gates, river, shore, built: _, plan, busy: _, core, theme, r } = self;
+        let City { w: _, boxes, flats, places, blocks, bridges, spans, start, car, notes: _, nests, gates, river, shore, built: _, plan, busy: _, core, theme, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
-        (boxes, flats, places, blocks, bridges, start, car).hash(d);
+        (boxes, flats, places, blocks, bridges, spans, start, car).hash(d);
         (nests, gates, river, shore, core, theme, r.0).hash(d);
         plan.digest(d);
     }

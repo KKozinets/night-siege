@@ -63,6 +63,33 @@ impl Slab {
     }
 }
 
+/// Особое здание, которому ещё ищут место.
+struct Site {
+    kind: Kind,
+    w: i32,
+    d: i32,
+    floors: i32,
+    wall: B,
+    what: &'static str,
+}
+impl Site {
+    fn new(r: &mut Rng, kind: Kind, main: bool) -> Self {
+        let (w, d, floors, wall, what) = match kind {
+            Kind::Hospital if main => (r.range(34, 43), 15, r.range(4, 7), r.pick(&[B::Stucco, B::StuccoG]), "больница"),
+            Kind::Hospital => (r.range(24, 31), 14, r.range(2, 5), B::Stucco, "поликлиника"),
+            Kind::School if main => (r.range(32, 41), 15, r.range(3, 5), B::BrickY, "школа"),
+            Kind::School => r.pick(&[(34, 15, 3, B::BrickY, "школа"), (24, 15, 2, B::Stucco, "детский сад"), (30, 14, 4, B::Brick, "техникум"), (36, 15, 5, B::StuccoG, "институт")]),
+            Kind::Market if main => (r.range(28, 35), 18, 1, B::Concrete, "супермаркет"),
+            Kind::Market => r.pick(&[(30, 18, 1, B::Concrete, "супермаркет"), (22, 14, 1, B::Brick, "продукты"), (26, 20, 1, B::Metal, "крытый рынок"), (20, 13, 1, B::Stucco, "хозтовары")]),
+            Kind::Police if main => (24, 14, 3, B::StuccoG, "полиция"),
+            Kind::Police => (22, 14, 2, B::StuccoG, "опорный пункт полиции"),
+            Kind::Gas => (14, 21, 1, B::Stucco, "заправка"),
+            _ => (r.range(3, 7) * 6, 23, 1, r.pick(&[B::Brick, B::Metal, B::Concrete]), "гаражи"),
+        };
+        Site { kind, w, d, floors, wall, what }
+    }
+}
+
 fn at(x: i32, z: i32) -> usize {
     (z * NX + x) as usize
 }
@@ -84,23 +111,23 @@ impl City {
         let cut = ring.iter().position(|p| !dry(self, p[0], p[1])).unwrap_or(0);
         ring.rotate_left(cut);
         ring.push(ring[0]);
-        plan.lay(&Road { way: Way::Street, name: "Объездная".into(), line: ring, main: true, bridge: false }, |x, z| dry(self, x, z));
+        plan.lay(&Road { way: Way::Street, name: "Объездная".into(), line: ring, main: true, bridge: None }, |x, z| dry(self, x, z));
         // Въезды: шоссе вливается в объездную.
         for (k, g) in bones.gates.into_iter().enumerate() {
             let step = |s: i32| [(g, s), (g, NZ - 1 - s), (s, g), (NX - 1 - s, g)][k];
             let Some(s) = (0..C).find(|&s| plan.inner(step(s).0, step(s).1)) else { continue };
             let line = [step(s - 9), step(s + 3)].map(|p| [p.0 as f32 + 0.5, p.1 as f32 + 0.5]).to_vec();
             let name = ["Северное шоссе", "Южное шоссе", "Западное шоссе", "Восточное шоссе"][k];
-            plan.lay(&Road { way: Way::Street, name: name.into(), line, main: false, bridge: false }, |_, _| true);
+            plan.lay(&Road { way: Way::Street, name: name.into(), line, main: false, bridge: None }, |_, _| true);
         }
         let inner = plan.inner.clone();
         let mut quays = ["Набережная", "Заречная набережная"].into_iter();
         for d in bones.drafts {
-            let name = if d.way == Way::Bank { quays.next().unwrap_or("Набережная").into() } else { names.next(d.way) };
+            let name = if d.way == Way::Bank { quays.next().unwrap_or("Набережная").into() } else if d.bridge == Some(Bridge::Foot) { "Пешеходный мост".into() } else { names.next(d.way) };
             let road = Road { way: d.way, name, line: d.line, main: !d.core, bridge: d.bridge };
             plan.lay(&road, |x, z| {
                 let r = far(x, z);
-                inside([x as i32, 0, z as i32]) && inner[at(x as i32, z as i32)] && (d.bridge || d.way == Way::Bank || dry(self, x, z)) && !(d.outer && r < RING - 1.0) && !(d.core && r > RING + 1.0) && (x - self.river[z as usize] as f32) * d.side >= 0.0
+                inside([x as i32, 0, z as i32]) && inner[at(x as i32, z as i32)] && (d.bridge.is_some() || d.way == Way::Bank || dry(self, x, z)) && !(d.outer && r < RING - 1.0) && !(d.core && r > RING + 1.0) && (x - self.river[z as usize] as f32) * d.side >= 0.0
             });
         }
         plan.square = (core, 29.0);
@@ -124,12 +151,16 @@ impl City {
         self.plan = plan;
         self.rails(bones.rail);
         self.pave();
-        for road in self.plan.roads.iter().filter(|r| r.bridge) {
+        for road in &self.plan.roads {
+            let Some(kind) = road.bridge else { continue };
             let mid = road.line.iter().map(|p| (p[0] as i32, p[1] as i32)).min_by_key(|p| (p.0 - self.river[p.1 as usize]).abs());
             if let Some((x, z)) = mid.filter(|p| self.wet(p.0, p.1, 0)) {
-                self.bridges.push([x, G + 1, z]);
+                self.spans.push(([x, G + 1, z], kind));
             }
         }
+        // Порядок с севера на юг: по нему улей зовёт мосты М1, М2.
+        self.spans.sort_by_key(|s| s.0[2]);
+        self.bridges = self.spans.iter().filter(|s| s.1 != Bridge::Broken).map(|s| s.0).collect();
     }
 
     /// Покрытие улиц, мосты, парапеты.
@@ -146,7 +177,10 @@ impl City {
                     if (x + z) % 5 == 0 || (x - z) % 5 == 0 { B::Walk } else { B::Stucco }
                 } else {
                     let road = &self.plan.roads[self.plan.owner[i] as usize];
-                    if deck && !road.bridge {
+                    if deck && road.bridge.is_none() {
+                        continue;
+                    }
+                    if deck && road.bridge == Some(Bridge::Broken) && !wreck(&mut self.w, (x - self.river[z as usize]).abs(), x, z, part) {
                         continue;
                     }
                     let (d, s) = self.plan.side[i];
@@ -164,7 +198,8 @@ impl City {
                 self.w.put(x, G, z, b);
                 // Перила моста: крайние клетки настила.
                 let edge = |p: &Plan| [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(a, c)| p.part(x + a, z + c) == Part::None);
-                if deck && part == Part::Walk && edge(&self.plan) {
+                let foot = part != Part::Square && self.plan.roads[self.plan.owner[i] as usize].way == Way::Foot;
+                if deck && (part == Part::Walk || foot) && edge(&self.plan) {
                     self.w.put(x, G + 1, z, B::Fence);
                 }
             }
@@ -193,22 +228,32 @@ impl City {
         }
     }
 
-    /// Железная дорога по краю города, у реки прерывается.
+    /// Железная дорога по краю города с мостом через реку: по бокам фермы, под ними перила.
     fn rails(&mut self, z0: i32) {
         for x in A..E {
             for k in -2..9 {
                 let z = z0 + k;
-                if !self.wet(x, z, 2) && matches!(self.w.get([x, G, z]), B::Grass | B::Dirt | B::Sand) {
+                let deck = self.wet(x, z, 2);
+                if deck || matches!(self.w.get([x, G, z]), B::Grass | B::Dirt | B::Sand) {
+                    if deck && matches!(k, -2 | 8) {
+                        self.w.put(x, G + 1, z, B::Fence);
+                        for y in 1..=5 {
+                            if y == 5 || x % 5 == 0 {
+                                self.w.put(x, G + y, z, B::Metal);
+                            }
+                        }
+                    }
                     let b = if matches!(k, 1 | 3 | 5 | 7) { B::Rail } else if (0..=8).contains(&k) && x % 2 == 0 { B::WoodD } else { B::Gravel };
                     self.w.put(x, G, z, b);
                 }
             }
         }
+        self.spans.push(([self.river[(z0 + 4) as usize], G + 1, z0 + 4], Bridge::Rail));
         let mut x = A + self.r.range(12, 40);
         while x < E - 24 {
             let row = z0 + self.r.pick(&[0, 4]);
             let lot = Rect::new(x, row, x + 9, row + 3);
-            if self.free(lot) && (lot.x0 - 2..=lot.x1 + 2).all(|x| matches!(self.w.get([x, G, row + 1]), B::Rail | B::WoodD | B::Gravel)) && self.r.chance(0.6) {
+            if self.free(lot) && !self.wet(lot.x0, row, 6) && !self.wet(lot.x1, row, 6) && (lot.x0 - 2..=lot.x1 + 2).all(|x| matches!(self.w.get([x, G, row + 1]), B::Rail | B::WoodD | B::Gravel)) && self.r.chance(0.6) {
                 self.shed(lot, self.r.0 as u8 % 2, B::Metal, Kind::Factory);
             }
             x += self.r.range(11, 20);
@@ -516,45 +561,33 @@ impl City {
         Some((lot, fronts[k].face))
     }
 
-    /// Районам свои важные здания, не больше одного на квартал.
+    /// Важные здания: сколько их, какие и в каком районе, решает сид. Не больше одного на квартал.
     fn specials(&mut self, blocks: &[Block]) {
+        use District::*;
         let mut used: Vec<bool> = vec![false; blocks.len()];
-        for (k, want) in [
-            (Kind::Hospital, District::Center),
-            (Kind::Police, District::Center),
-            (Kind::Market, District::Panel),
-            (Kind::School, District::Panel),
-            (Kind::Market, District::Center),
-            (Kind::Gas, District::Industry),
-            (Kind::Gas, District::Village),
-            (Kind::Garage, District::Industry),
-            (Kind::Garage, District::Panel),
-            (Kind::School, District::Village),
-            (Kind::Hospital, District::Panel),
-            (Kind::Police, District::Village),
-            (Kind::Police, District::Panel),
-            (Kind::Market, District::Panel),
-            (Kind::Market, District::Village),
-            (Kind::Market, District::Old),
-            (Kind::School, District::Panel),
-            (Kind::School, District::Old),
-            (Kind::Gas, District::Panel),
-            (Kind::Gas, District::Village),
-            (Kind::Garage, District::Industry),
-            (Kind::Garage, District::Panel),
-            (Kind::Garage, District::Village),
-            (Kind::Garage, District::Village),
-        ] {
-            // Сначала свой район, потом любой, кроме парка.
-            let home = |c: &City, i: usize, own: bool| if own { c.blocks[i].1 == want } else { c.blocks[i].1 != want && c.blocks[i].1 != District::Park };
-            'find: for own in [true, false] {
-                let mut can: Vec<usize> = (0..blocks.len()).filter(|&i| !used[i] && blocks[i].area > 900 && home(self, i, own)).collect();
-                while !can.is_empty() {
-                    let i = self.r.range(0, can.len() as i32) as usize;
-                    let i = can.swap_remove(i);
-                    if self.special(&blocks[i], k) {
-                        used[i] = true;
-                        break 'find;
+        // Первым идёт главное здание своего рода, оно есть в каждом городе; крупные раньше мелких, иначе им не хватит места.
+        let list: [(Kind, i32, i32, &[District]); 6] = [
+            (Kind::Hospital, 1, 3, &[Center, Panel, Old]),
+            (Kind::School, 3, 6, &[Panel, Panel, Village, Old, Center]),
+            (Kind::Market, 3, 6, &[Panel, Panel, Center, Old, Village]),
+            (Kind::Police, 1, 4, &[Center, Old, Panel, Village]),
+            (Kind::Gas, 2, 5, &[Industry, Village, Village, Panel]),
+            (Kind::Garage, 3, 8, &[Industry, Panel, Village]),
+        ];
+        for (k, lo, hi, homes) in list {
+            for n in 0..self.r.range(lo, hi + 1) {
+                let site = Site::new(&mut self.r, k, n == 0);
+                let want = self.r.pick(homes);
+                // Сначала свой район, потом любой, кроме парка.
+                'find: for own in [true, false] {
+                    let mut can: Vec<usize> = (0..blocks.len()).filter(|&i| !used[i] && blocks[i].area > 900 && self.blocks[i].1 != Park && (self.blocks[i].1 == want) == own).collect();
+                    while !can.is_empty() {
+                        let i = self.r.range(0, can.len() as i32) as usize;
+                        let i = can.swap_remove(i);
+                        if self.special(&blocks[i], &site) {
+                            used[i] = true;
+                            break 'find;
+                        }
                     }
                 }
             }
@@ -562,15 +595,8 @@ impl City {
     }
 
     /// Ставит особое здание в квартал. false, если не влезло.
-    fn special(&mut self, b: &Block, k: Kind) -> bool {
-        let (w, d, f, wall, what) = match k {
-            Kind::Hospital => (34, 15, 4, B::Stucco, "больница"),
-            Kind::Police => (24, 14, 3, B::StuccoG, "полиция"),
-            Kind::School => (34, 15, 3, B::BrickY, "школа"),
-            Kind::Market => (30, 18, 1, B::Concrete, "супермаркет"),
-            Kind::Gas => (14, 21, 1, B::Stucco, "заправка"),
-            _ => (24, 23, 1, B::Brick, "гаражи"),
-        };
+    fn special(&mut self, b: &Block, site: &Site) -> bool {
+        let &Site { kind: k, w, d, floors: f, wall, what } = site;
         let Some((lot, face)) = self.best(b, w, d, 1, 10) else { return false };
         let p = Pen::new(lot, face);
         match k {
@@ -813,6 +839,23 @@ impl City {
             self.park(x, z, along, false);
         }
     }
+}
+
+/// Рухнувший мост, far клеток от середины реки: осталась ли здесь плита.
+/// Края рваные, обломки на дне, проезд перед провалом закрыт блоками.
+fn wreck(w: &mut World, far: i32, x: i32, z: i32, part: Part) -> bool {
+    let jag = (x * 5 + z * 7 + x * z).rem_euclid(3);
+    if far < 4 + jag {
+        if jag != 1 {
+            let bed = (0..G).rev().find(|&y| w.get([x, y, z]) == B::Sand).unwrap_or(1);
+            w.put(x, bed + 1, z, B::Concrete);
+        }
+        return false;
+    }
+    if far == 9 && part != Part::Walk && z % 3 != 0 {
+        w.put(x, G + 1, z, B::Concrete);
+    }
+    true
 }
 
 /// Где какой район: центр внутри кольца, вокруг старый город, на другом берегу завод, частный сектор и новые дома.

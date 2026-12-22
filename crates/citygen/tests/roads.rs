@@ -1,4 +1,4 @@
-//! Улицы и кварталы не складываются в сетку (G-01, G-02, G-03) на сидах 1–20.
+//! Улицы и кварталы не складываются в сетку (G-01, G-02, G-03), мосты и важные здания разные (G-07, G-04) на сидах 1–20.
 use citygen::*;
 
 #[test]
@@ -21,4 +21,25 @@ fn streets_are_not_a_grid() {
         // Плотность: город не превратился в пустырь.
         assert!(c.places.len() > 400 && c.flats.len() > 3_000 && c.boxes.len() > 13_000, "сид {seed}: зданий {}, квартир {}, ящиков {}", c.places.len(), c.flats.len(), c.boxes.len());
     }
+}
+
+#[test]
+fn bridges_and_main_buildings_differ_by_seed() {
+    let mut sets = std::collections::BTreeSet::new();
+    for seed in 1..=20 {
+        let c = City::new(seed);
+        let n = |k: Bridge| c.spans.iter().filter(|s| s.1 == k).count();
+        assert!((3..=7).contains(&c.spans.len()), "сид {seed}: мостов {}", c.spans.len());
+        assert!(n(Bridge::Road) >= 1 && n(Bridge::Rail) == 1 && n(Bridge::Foot) >= 1 && n(Bridge::Broken) == 1, "сид {seed}: {:?}", c.spans);
+        // Улей получает только те мосты, по которым можно пройти.
+        assert_eq!(c.bridges.len(), c.spans.len() - 1);
+        let mut set = vec![];
+        for k in [Kind::Hospital, Kind::Police, Kind::School, Kind::Market, Kind::Gas, Kind::Garage] {
+            let n = c.places.iter().filter(|p| p.kind == k).count();
+            assert!(n > 0, "сид {seed}: нет {k:?}");
+            set.push(n);
+        }
+        sets.insert(set);
+    }
+    assert!(sets.len() >= 15, "разных наборов всего {}", sets.len());
 }

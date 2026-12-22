@@ -11,7 +11,7 @@ mod stories;
 
 pub use check::*;
 pub use city::*;
-pub use roads::{Road, Streets, WAYS, Way, streets};
+pub use roads::{Bridge, Road, Streets, WAYS, Way, streets};
 
 /// Версия генератора. Растёт при каждом изменении города: на одном сиде разные версии строят разные миры,
 /// поэтому сеть не сводит их в одну партию.

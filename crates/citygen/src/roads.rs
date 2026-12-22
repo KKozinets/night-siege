@@ -34,6 +34,21 @@ impl Way {
     }
 }
 
+/// Мост через реку в городе.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Bridge {
+    Road,
+    Rail,
+    Foot,
+    /// Середина рухнула в воду: ни пройти, ни проехать.
+    Broken,
+}
+impl Bridge {
+    pub fn name(self) -> &'static str {
+        ["автомобильный", "железнодорожный", "пешеходный", "разрушенный"][self as usize]
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Road {
     pub way: Way,
@@ -43,7 +58,7 @@ pub struct Road {
     /// Магистраль: идёт через весь город, а не внутри квартала.
     pub main: bool,
     /// Над водой становится мостом, остальные улицы у воды кончаются.
-    pub bridge: bool,
+    pub bridge: Option<Bridge>,
 }
 impl Road {
     pub fn len(&self) -> f32 {
@@ -351,7 +366,7 @@ impl Plan {
                     [from[0] + dir[0] * u - dir[1] * h, from[1] + dir[1] * u + dir[0] * h]
                 })
                 .collect();
-            self.lay(&Road { way, name: names.next(way), line, main: false, bridge: false }, |_, _| true);
+            self.lay(&Road { way, name: names.next(way), line, main: false, bridge: None }, |_, _| true);
             return true;
         }
         false
@@ -377,7 +392,7 @@ impl Plan {
             })
             .collect();
         let id = self.roads.len() as u16;
-        self.lay(&Road { way: Way::Dirt, name: names.blind(), line, main: false, bridge: false }, |_, _| true);
+        self.lay(&Road { way: Way::Dirt, name: names.blind(), line, main: false, bridge: None }, |_, _| true);
         if self.roads.len() as u16 > id {
             self.round(end, 4.6, Part::Road, id);
         }
@@ -523,7 +538,7 @@ pub(crate) struct Draft {
     pub core: bool,
     /// На каком берегу: -1 запад, 1 восток, 0 на обоих.
     pub side: f32,
-    pub bridge: bool,
+    pub bridge: Option<Bridge>,
 }
 
 /// Скелет города: объездная, центр, магистрали и точки, где в город входят шоссе (север, юг, запад, восток).
@@ -537,7 +552,7 @@ pub(crate) struct Bones {
 }
 
 impl Bones {
-    pub fn new(r: &mut Rng, river: &River, bridges: usize) -> Self {
+    pub fn new(r: &mut Rng, river: &River) -> Self {
         // Объездная: скруглённый прямоугольник с неровностями. С одной стороны место железной дороге.
         let north = r.chance(0.5);
         let (top, low) = (A as f32 + if north { 22.0 } else { 6.0 }, E as f32 - if north { 6.0 } else { 23.0 });
@@ -559,7 +574,7 @@ impl Bones {
         let mut drafts = vec![];
         let span = |f: &dyn Fn(f32) -> [f32; 2]| -> Vec<[f32; 2]> { (0..=110).map(|k| f(A as f32 - 20.0 + k as f32 * (E - A + 40) as f32 / 110.0)).collect() };
         for s in [-1.0, 1.0] {
-            drafts.push(Draft { way: Way::Bank, line: span(&|z| [river.quay(z, s), z]), outer: false, core: false, side: 0.0, bridge: false });
+            drafts.push(Draft { way: Way::Bank, line: span(&|z| [river.quay(z, s), z]), outer: false, core: false, side: 0.0, bridge: None });
         }
         // Продольные: между набережной и окраиной, чем дальше от реки, тем прямее.
         let edge = |s: f32| if s < 0.0 { A as f32 } else { E as f32 };
@@ -574,8 +589,13 @@ impl Bones {
             longs.push((-side, 0.44 + r.f() * 0.14, p[4]));
         }
         for (i, &(s, t, q)) in longs.iter().enumerate() {
-            drafts.push(Draft { way: Way::Street, line: span(&long(s, t, q)), outer: i > 0, core: false, side: 0.0, bridge: false });
+            drafts.push(Draft { way: Way::Street, line: span(&long(s, t, q)), outer: i > 0, core: false, side: 0.0, bridge: None });
         }
+        // Чем длиннее река в городе, тем больше мостов. Один всегда железнодорожный, один или два пешеходных.
+        let length: f32 = (A..E).step_by(8).map(|z| gap([river.x(z as f32), z as f32], [river.x(z as f32 + 8.0), z as f32 + 8.0])).sum();
+        let total = (5 + ((length - 665.0) / 25.0).round() as i32 + r.range(0, 2)).clamp(5, 7);
+        let foot = if total == 5 { 1 } else { r.range(1, 3) };
+        let bridges = (total - 1 - foot) as usize;
         // Поперечные с мостами: общий наклон и общая волна, поэтому они не пересекаются друг с другом.
         let tilt = [-1.0, 1.0].map(|_| (0.1 + r.f() * 0.16) * if r.chance(0.5) { 1.0 } else { -1.0 });
         let step = (low - top) / bridges as f32;
@@ -583,6 +603,15 @@ impl Bones {
         let mut spans: Vec<f32> = (0..bridges).map(|i| top + step * (i as f32 + 0.5) + (r.f() - 0.5) * step * 0.3).collect();
         let hub = (0..bridges).min_by(|&a, &b| (spans[a] - core[1]).abs().total_cmp(&(spans[b] - core[1]).abs())).unwrap_or(0);
         spans[hub] = spans[hub].clamp(core[1] - 45.0, core[1] + 45.0);
+        // Рухнул один из автомобильных, но не тот, что ведёт на площадь.
+        let broken = (hub + r.range(1, bridges as i32) as usize) % bridges;
+        // Пешеходные — посередине между соседними автомобильными.
+        let mut gaps: Vec<usize> = (1..bridges).collect();
+        for _ in 0..foot {
+            let k = gaps.swap_remove(r.range(0, gaps.len() as i32) as usize);
+            let z = (spans[k - 1] + spans[k]) * 0.5 + (r.f() - 0.5) * 16.0;
+            drafts.push(Draft { way: Way::Foot, line: vec![[river.quay(z, -1.0), z], [river.quay(z, 1.0), z]], outer: false, core: false, side: 0.0, bridge: Some(Bridge::Foot) });
+        }
         let mut ends: [Vec<f32>; 2] = [vec![], vec![]];
         for (i, &z0) in spans.iter().enumerate() {
             let x0 = river.x(z0);
@@ -598,7 +627,7 @@ impl Bones {
             for (k, x) in [A as f32 + 12.0, E as f32 - 12.0].into_iter().enumerate() {
                 ends[k].push(z0 + slope(x) * (x - x0) + w(x));
             }
-            drafts.push(Draft { way: if i == hub { Way::Avenue } else { Way::Street }, line, outer: i != hub, core: false, side: 0.0, bridge: true });
+            drafts.push(Draft { way: if i == hub { Way::Avenue } else { Way::Street }, line, outer: i != hub, core: false, side: 0.0, bridge: Some(if i == broken { Bridge::Broken } else { Bridge::Road }) });
         }
         // Бульварное кольцо и лучи посередине между четырьмя магистралями, которые уже сходятся на площади.
         arms.extend([-60.0, 60.0].map(|d| math::atan2(d, long(side, main_t, p[2])(core[1] + d)[0] - core[0])));
@@ -611,7 +640,7 @@ impl Bones {
                 [core[0] + c * k, core[1] + s * k]
             })
             .collect();
-        drafts.push(Draft { way: Way::Street, line: boulevard, outer: false, core: false, side: 0.0, bridge: false });
+        drafts.push(Draft { way: Way::Street, line: boulevard, outer: false, core: false, side: 0.0, bridge: None });
         let first = r.range(0, 4) as usize;
         for k in 0..4 {
             let next = if k == 3 { arms[0] + std::f32::consts::TAU } else { arms[k + 1] };
@@ -620,7 +649,7 @@ impl Bones {
             let far = (k + first) % 4 < 2;
             let line = [[core[0], core[1]], [core[0] + c * 600.0, core[1] + s * 600.0]];
             let way = [Way::Avenue, Way::Street, Way::Foot, Way::Lane][(k + first) % 4];
-            drafts.push(Draft { way, line: line.to_vec(), outer: false, core: !far, side, bridge: false });
+            drafts.push(Draft { way, line: line.to_vec(), outer: false, core: !far, side, bridge: None });
         }
         // Шоссе продолжают магистрали. По дороге к воротам не должно быть реки.
         let dry = |x: f32, north: bool| (0..=A).all(|k| (river.x(if north { k } else { NZ - k } as f32) - x).abs() > 26.0);
