@@ -2,7 +2,7 @@
 use crate::{Error, layout};
 use horde::{Event, Flow, Horde};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use sim::{Bottle, Drop, End, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup};
+use sim::{Bottle, Drop, End, Fire, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Trap};
 use std::collections::BTreeMap;
 use std::hash::Hasher;
 use world::*;
@@ -72,8 +72,12 @@ pub(crate) struct State<'a> {
     loot: Vec<(Cell, Ref<'a, Vec<Item>>)>,
     opened: Vec<Cell>,
     boards: Vec<(Cell, f32)>,
+    windows: Vec<(Cell, bool)>,
     bottles: Ref<'a, Vec<Bottle>>,
     drops: Ref<'a, Vec<Drop>>,
+    shafts: Ref<'a, Vec<Shaft>>,
+    fires: Ref<'a, Vec<Fire>>,
+    traps: Ref<'a, Vec<Trap>>,
     events: Ref<'a, Vec<Event>>,
     time: f32,
     lived: f64,
@@ -121,8 +125,12 @@ impl<'a> State<'a> {
             loot,
             opened,
             boards,
+            windows,
             bottles,
             drops,
+            shafts,
+            fires,
+            traps,
             events,
             fx: _, // звуки и вспышки одного кадра
             time,
@@ -145,8 +153,12 @@ impl<'a> State<'a> {
             loot: sorted(loot.iter().map(|(k, v)| (*k, Ref::Live(v)))),
             opened: keys(opened.iter().copied()),
             boards: sorted(boards.iter().map(|(k, v)| (*k, *v))),
+            windows: sorted(windows.iter().map(|(k, v)| (*k, *v))),
             bottles: Ref::Live(bottles),
             drops: Ref::Live(drops),
+            shafts: Ref::Live(shafts),
+            fires: Ref::Live(fires),
+            traps: Ref::Live(traps),
             events: Ref::Live(events),
             time: *time,
             lived: *lived,
@@ -208,8 +220,12 @@ impl<'a> State<'a> {
             loot: self.loot.into_iter().map(|(k, v)| (k, v.own())).collect(),
             opened: self.opened.into_iter().collect(),
             boards: self.boards.into_iter().collect(),
+            windows: self.windows.into_iter().collect(),
             bottles: self.bottles.own(),
             drops: self.drops.own(),
+            shafts: self.shafts.own(),
+            fires: self.fires.own(),
+            traps: self.traps.own(),
             events: self.events.own(),
             fx: vec![],
             time: self.time,

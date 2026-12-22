@@ -373,9 +373,12 @@ impl Game {
             }
             d.put(p.asleep.is_some() as u64);
         }
-        for (c, hp) in &self.boards {
-            d.put(idx(*c) as u64);
-            d.f(*hp);
+        // По порядку клеток: после загрузки сохранения порядок в таблице другой.
+        let mut boards: Vec<(usize, f32)> = self.boards.iter().map(|(c, hp)| (idx(*c), *hp)).collect();
+        boards.sort_by_key(|b| b.0);
+        for (c, hp) in boards {
+            d.put(c as u64);
+            d.f(hp);
         }
         for s in &self.shafts {
             d.v3(s.p);
