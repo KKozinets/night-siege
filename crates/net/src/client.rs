@@ -240,6 +240,8 @@ pub struct Client {
     /// Одиночная игра: готовность и старт сами.
     solo: bool,
     name: String,
+    /// Постоянный номер игрока.
+    id: u64,
     /// Данные игры как в файлах и они же с поправкой на настройки партии.
     base: Rules,
     rules: Rules,
@@ -256,6 +258,8 @@ pub struct Client {
     sent: Instant,
     knocked: Option<Instant>,
     members: Vec<Member>,
+    /// Лобби собирает продолжение сохранённой партии.
+    saved: bool,
     host: usize,
     you: usize,
     job: Option<(u64, JoinHandle<Built>)>,
@@ -327,6 +331,7 @@ impl Client {
             solo: false,
             name: clean_name(name, "Игрок"),
             nonce: random(),
+            id: random(),
             setup: Setup::new(0, &rules),
             base: rules.clone(),
             rules,
@@ -339,6 +344,7 @@ impl Client {
             sent: now,
             knocked: None,
             members: vec![],
+            saved: false,
             host: 0,
             you: 0,
             job: None,
@@ -365,6 +371,13 @@ impl Client {
         }
     }
 
+    /// Представиться постоянным номером этого компьютера: по нему игрок получает своего человека в продолженной
+    /// партии и возвращается в идущую. Зови до первого `poll`.
+    pub fn known_as(mut self, id: u64) -> Self {
+        self.id = id;
+        self
+    }
+
     // Лобби
 
     pub fn phase(&self) -> Phase {
@@ -385,15 +398,23 @@ impl Client {
     pub fn setup(&self) -> &Setup {
         &self.setup
     }
-    /// Настройки можно менять: вы создатель, и партия не началась.
-    pub fn can_choose(&self) -> bool {
+    /// Вы создали это лобби, и партия ещё не началась.
+    pub fn leads(&self) -> bool {
         self.phase == Phase::Lobby && self.host == self.you && !self.members.is_empty()
+    }
+    /// Лобби собирает продолжение сохранённой партии: места ждут прежних игроков, настройки те же.
+    pub fn saved(&self) -> bool {
+        self.saved
+    }
+    /// Настройки можно менять: вы создатель, и партия новая.
+    pub fn can_choose(&self) -> bool {
+        self.leads() && !self.saved
     }
     /// Поменять настройки партии. Готовность остальных сбрасывается: они соглашались на другие.
     /// Границы — в `rules().modes`, другой город — другой `seed`. Ошибка — готовый текст для экрана.
     pub fn choose(&mut self, setup: Setup) -> Result<(), String> {
         if !self.can_choose() {
-            return Err("Настройки меняет создатель, пока партия не началась".into());
+            return Err("Настройки меняет создатель, пока новая партия не началась".into());
         }
         setup.check(&self.base)?;
         if setup != self.setup {
@@ -410,9 +431,9 @@ impl Client {
     pub fn ready(&mut self, on: bool) {
         self.ask(&Ask::Ready(on));
     }
-    /// Кнопку «Начать» можно нажать: вы создатель и все готовы.
+    /// Кнопку «Начать» можно нажать: вы создатель и все, кто в лобби, готовы.
     pub fn can_start(&self) -> bool {
-        self.phase == Phase::Lobby && self.host == self.you && !self.members.is_empty() && self.members.iter().all(|m| m.ready)
+        self.leads() && self.members.iter().filter(|m| m.here).all(|m| m.ready)
     }
     /// Кнопка «Начать».
     pub fn start(&mut self) {
@@ -603,7 +624,7 @@ impl Client {
                 }
                 if self.knocked.is_none_or(|t| now - t > Duration::from_millis(250)) {
                     self.knocked = Some(now);
-                    let h = Hello { nonce: self.nonce, name: self.name.clone(), token: self.token, gen_version: GEN, rules: self.base.print };
+                    let h = Hello { nonce: self.nonce, name: self.name.clone(), id: self.id, token: self.token, gen_version: GEN, rules: self.base.print };
                     self.wire.send(self.to, &pack(&Packet::Hello(h)));
                 }
             }
@@ -648,9 +669,10 @@ impl Client {
     fn message(&mut self, m: Msg, now: Instant) {
         let v = &mut self.view;
         match m {
-            Msg::Roster { host, you, open, list } => {
+            Msg::Roster { host, you, open, saved, list } => {
+                self.saved = saved;
                 for (a, b, make) in [(&list, &self.members, News::Joined as fn(String) -> News), (&self.members, &list, News::Left)] {
-                    let new = a.iter().filter(|m| b.iter().all(|o| o.name != m.name)).map(|m| make(m.name.clone()));
+                    let new = a.iter().filter(|m| m.here && b.iter().all(|o| !o.here || o.name != m.name)).map(|m| make(m.name.clone()));
                     self.news.extend(new);
                 }
                 (self.host, self.you, self.members) = (host as usize, you as usize, list);
@@ -686,7 +708,13 @@ impl Client {
                     self.job = Some((seed, std::thread::spawn(work)));
                 }
             }
-            Msg::Cancel(text) => self.news.push(News::Cancelled(text)),
+            Msg::Cancel(text) => {
+                self.news.push(News::Cancelled(text));
+                if self.solo {
+                    // Лобби, где об этом можно сказать, нет, а сам старт повторять незачем: выйдет то же.
+                    self.lose(Why::Start);
+                }
+            }
             Msg::Begin { k, names } => {
                 self.rules = self.base.clone();
                 self.rules.tune(&self.setup);

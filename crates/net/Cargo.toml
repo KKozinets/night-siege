@@ -8,6 +8,7 @@ description = "Сеть: протокол, сервер партии, лобби
 world.workspace = true
 citygen.workspace = true
 sim.workspace = true
+save.workspace = true
 serde.workspace = true
 # Плотная двоичная запись структур serde: числа переменной длины, без имён полей.
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }

@@ -16,6 +16,14 @@ const HEAD: usize = 8 + 4 + 8 + 8;
 /// Блоки других частей игры по имени: разум улья, клиент. Что внутри, знает только хозяин блока.
 pub type Blocks = BTreeMap<String, Vec<u8>>;
 
+/// Кто играет под этим номером в партии по сети.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Seat {
+    pub name: String,
+    /// Постоянный номер игрока на его компьютере: по нему он получит своего человека назад.
+    pub id: u64,
+}
+
 /// Что показать в списке сохранений, не загружая партию.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Meta {
@@ -26,10 +34,12 @@ pub struct Meta {
     pub lived: f64,
     pub day: u32,
     pub players: u32,
+    /// Места по номерам игроков. Пусто — партия на одного.
+    pub seats: Vec<Seat>,
 }
 impl Meta {
     pub fn new(g: &Game, name: &str, at: u64) -> Self {
-        Meta { name: name.into(), at, setup: g.setup, lived: g.lived, day: g.day, players: g.players.len() as u32 }
+        Meta { name: name.into(), at, setup: g.setup, lived: g.lived, day: g.day, players: g.players.len() as u32, seats: vec![] }
     }
 }
 
@@ -179,6 +189,13 @@ impl<'a> State<'a> {
         })
     }
 
+    fn players(&self) -> usize {
+        match &self.players {
+            Ref::Live(p) => p.len(),
+            Ref::Read(p) => p.len(),
+        }
+    }
+
     /// Партия и то, совпали ли данные игры.
     fn game(self, setup: Setup, rules: Rules) -> Result<(Game, bool), Error> {
         let broken = |e: &str| Error::Broken(e.into());
@@ -298,6 +315,9 @@ pub fn unpack(file: &[u8], rules: Rules) -> Result<(Game, Meta, Blocks), Error> 
 /// То же и совпали ли данные игры с теми, что были при записи.
 pub(crate) fn unpack_with(file: &[u8], rules: Rules) -> Result<(Game, bool, Meta, Blocks), Error> {
     let (meta, blocks, state): (Meta, Blocks, State) = postcard::from_bytes(body(file)?).map_err(|e| Error::Broken(e.to_string()))?;
+    if !meta.seats.is_empty() && meta.seats.len() != state.players() {
+        return Err(Error::Broken("мест больше или меньше, чем людей".into()));
+    }
     let (game, same) = state.game(meta.setup, rules)?;
     Ok((game, same, meta, blocks))
 }
