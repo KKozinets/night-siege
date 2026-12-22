@@ -1,5 +1,5 @@
 //! Главное меню, создание партии (город, сутки, улей, сложность, режим, P-03) и экран загрузки.
-use crate::{Phase, lobby::{Lobby, save_name}, ui::*};
+use crate::{Phase, keeper::{label, latest}, lobby::{Lobby, save_name}, ui::*};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
@@ -100,6 +100,12 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Ba
         p.spawn((Page::Home, full())).with_children(|p| {
             p.spawn(at(LEFT, TOP - 4.0)).with_child(stencil(&f, "NIGHT SIEGE", 110.0, 600, BONE));
             p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
+                if let Some((_, m)) = latest() {
+                    p.spawn(row(28.0)).with_children(|p| {
+                        p.spawn(item(&f, "Продолжить", ITEM, Press::Load));
+                        p.spawn(text(&f, label(&m), TEXT, DIM));
+                    });
+                }
                 p.spawn(item(&f, "Новая партия", ITEM, Press::Page(Page::New)));
                 p.spawn(item(&f, "Игра по сети", ITEM, Press::Page(Page::Net)));
                 p.spawn(item(&f, "Управление", ITEM, Press::Page(Page::Help)));

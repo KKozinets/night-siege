@@ -4,6 +4,7 @@ use crate::{
     Menu, Phase, Quit,
     icons::PAD,
     input::Controls,
+    keeper::latest,
     lobby::{Lobby, Seek, save_name},
     menu::Page,
     session::Session,
@@ -106,6 +107,8 @@ pub enum Press {
     Escape(bool),
     Seed,
     Start,
+    /// Последнее сохранение.
+    Load,
 }
 /// Пункт выбран и так: выделен без курсора.
 #[derive(Component)]
@@ -251,6 +254,15 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Escape(on) => menu.setup.escape = on,
         Press::Seed => menu.shuffle(),
         Press::Start => next.set(Phase::Loading),
+        Press::Load => {
+            if let Some((slot, m)) = latest() {
+                menu.setup = m.setup;
+                menu.error = l.load(slot, m.setup).err();
+                if menu.error.is_none() {
+                    next.set(Phase::Loading);
+                }
+            }
+        }
     }
 }
 

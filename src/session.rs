@@ -283,6 +283,10 @@ impl Session {
             c.again();
         }
     }
+    /// Настоящая ли это партия: снимки в рекорды не идут.
+    pub fn real(&self) -> bool {
+        matches!(self.from, Source::Net(_))
+    }
     fn parts(&self) -> (&Player, &Rules, &City) {
         match &self.from {
             Source::Net(c) => (&c.view().me, c.rules(), c.city().expect("партия идёт, город построен")),

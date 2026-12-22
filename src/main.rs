@@ -12,6 +12,7 @@ mod effects;
 mod hud;
 mod icons;
 mod input;
+mod keeper;
 mod lobby;
 mod look;
 mod menu;

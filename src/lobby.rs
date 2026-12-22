@@ -3,6 +3,7 @@
 use crate::{
     Phase,
     input::Controls,
+    keeper::{self, Brain, Shared},
     menu::{Menu, Page, fields},
     session::Session,
     ui::*,
@@ -14,7 +15,7 @@ use bevy::{
     ui::InteractionDisabled,
     ui_widgets::TextInput,
 };
-use net::{Client, Finder, Found, Hosting, MAX_PLAYERS, News, Ticket};
+use net::{Client, Finder, Found, MAX_PLAYERS, News, Ticket};
 use sim::{Input, Rules, Setup};
 use std::{net::SocketAddr, path::PathBuf};
 
@@ -39,6 +40,10 @@ pub struct Lobby {
     news: String,
     /// Пропуск на своё место в партии, из которой выбросило.
     ticket: Option<Ticket>,
+    /// Кто думает за улей в партиях, которые создаёт этот игрок.
+    brain: Brain,
+    /// Что сервер на этом компьютере говорит создателю.
+    pub report: Shared,
 }
 
 fn file(name: &str) -> PathBuf {
@@ -56,10 +61,7 @@ impl Lobby {
     pub fn new() -> Self {
         let name = std::fs::read_to_string(file("name.txt")).ok().or_else(|| std::env::var("USERNAME").ok()).unwrap_or_default();
         let ticket = std::fs::read_to_string(file("ticket.txt")).ok().and_then(|t| t.parse().ok());
-        Lobby { client: None, solo: false, finder: None, asked: None, name: name.trim().chars().take(24).collect(), told: None, news: String::new(), ticket }
-    }
-    fn hosting(&self, setup: Setup) -> Hosting {
-        Hosting { name: self.name.clone(), setup, ..default() }
+        Lobby { client: None, solo: false, finder: None, asked: None, name: name.trim().chars().take(24).collect(), told: None, news: String::new(), ticket, brain: std::fs::read_to_string(file("brain.txt")).map(|t| Brain::parse(&t)).unwrap_or_default(), report: default() }
     }
     fn begin(&mut self, c: std::io::Result<Client>, solo: bool) -> Result<(), String> {
         // Прошлая связь закрывается раньше, чем начнётся новая.
@@ -72,10 +74,14 @@ impl Lobby {
     /// Партия на одного.
     pub fn solo(&mut self, setup: Setup) -> Result<(), String> {
         setup.check(&Rules::standard())?;
-        self.begin(Client::solo(&self.name, self.hosting(setup)), true)
+        self.begin(Client::solo(&self.name, keeper::hosting(&self.name, setup, &self.brain, true, None, &self.report)), true)
+    }
+    /// Продолжить партию из сохранения.
+    pub fn load(&mut self, slot: String, setup: Setup) -> Result<(), String> {
+        self.begin(Client::solo(&self.name, keeper::hosting(&self.name, setup, &self.brain, true, Some(slot), &self.report)), true)
     }
     pub fn host(&mut self, setup: Setup) -> Result<(), String> {
-        self.begin(Client::host(&self.name, self.hosting(setup)), false)
+        self.begin(Client::host(&self.name, keeper::hosting(&self.name, setup, &self.brain, false, None, &self.report)), false)
     }
     pub fn join(&mut self, addr: SocketAddr) -> Result<(), String> {
         self.begin(Client::join(addr, &self.name, Rules::standard()), false)

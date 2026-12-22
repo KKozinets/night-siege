@@ -45,6 +45,9 @@ enum Body {
     /// Что делать после итога.
     After,
 }
+/// Слова сервера на паузе: сохранено ли, отвечает ли модель.
+#[derive(Component)]
+struct Said;
 #[derive(Component)]
 struct SleepClock;
 /// Раненая часть тела: под курсором предлагает лекарство.
@@ -98,6 +101,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
             for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Закончить партию", Press::Leave), ("Выйти из игры", Press::Quit)] {
                 p.spawn(item(&f, t, ITEM, press));
             }
+            p.spawn((Said, text(&f, "", TEXT, DIM)));
         });
     });
     commands.spawn(veil(Sheet::Help, 4)).with_children(|p| help(p, &f));
@@ -348,9 +352,16 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
         shown.end = v.summary.clone();
         if let Some(e) = &v.summary {
             rebuild(Body::After, &mut |p| after(p, &f, s.can_gather(), v.people.len() > 1));
-            rebuild(Body::End, &mut |p| summary(p, &f, e, v));
+            let score = s.real().then(|| crate::keeper::score(e, span)).flatten();
+            rebuild(Body::End, &mut |p| summary(p, &f, e, v, score.as_deref()));
         }
     }
+}
+
+fn said(l: Res<crate::lobby::Lobby>, mut t: Single<&mut Text, With<Said>>) {
+    let r = crate::keeper::lock(&l.report);
+    let all: Vec<&str> = [r.save.as_str(), r.mind.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+    t.set_if_neq(Text(all.join("\n")));
 }
 
 fn clock(h: f32) -> String {
@@ -544,7 +555,7 @@ fn after(p: &mut ChildSpawnerCommands, f: &Fonts, gather: bool, many: bool) {
     p.spawn(if many { item(f, "Выйти из партии", ITEM, Press::Leave) } else { item(f, "Новая партия", ITEM, Press::Again) });
 }
 
-fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, v: &View) {
+fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, v: &View, score: Option<&str>) {
     let me = v.k;
     let (title, why) = match e.end {
         End::Won => ("ВЫ УЕХАЛИ ИЗ ГОРОДА", None),
@@ -562,6 +573,9 @@ fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, v: &View) {
         });
     };
     line("Продержались".into(), format!("{}, день {}", span(e.lived), e.day));
+    if let Some(s) = score {
+        line(String::new(), s.into());
+    }
     line("Убито тел".into(), e.kills.to_string());
     line("Обыскано ящиков".into(), e.searched.to_string());
     line("Город".into(), format!("№ {}", e.setup.seed));
@@ -582,7 +596,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Reading>()
         .add_systems(Startup, setup)
         .add_systems(OnExit(Phase::Play), hide)
-        .add_systems(Update, (keys, visible, point, fill, mark, sleep_clock).chain().run_if(in_state(Phase::Play)))
+        .add_systems(Update, (keys, visible, point, fill, mark, sleep_clock, said).chain().run_if(in_state(Phase::Play)))
         .add_observer(click)
         .add_observer(turn);
 }
