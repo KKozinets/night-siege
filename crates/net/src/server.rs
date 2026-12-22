@@ -1,0 +1,905 @@
+//! Сервер партии: лобби, постройка мира, 30 тиков в секунду, рассылка состояния.
+//! Живёт в своём потоке и всё решает сам; игроки присылают только ввод и просьбы.
+use crate::link::{HEAD, Link, TIMEOUT};
+use crate::proto::*;
+use crate::wire::{Pipe, Udp, Wire};
+use crate::{DT, HZ, SIGHT, find};
+use sim::{Body as Ghoul, Game, Input, MAX_PLAYERS, Mode, Rules};
+use std::collections::VecDeque;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use world::*;
+
+const TICK: Duration = Duration::from_nanos(1_000_000_000 / HZ as u64);
+/// Сколько ждать постройку мира у самого медленного.
+const BUILD: Duration = Duration::from_secs(180);
+/// Тиков ввода про запас. Лишние старые тики без нажатий пропускаются, чтобы управление не отставало.
+const QUEUE: usize = 4;
+/// После стольких тиков без ввода человек останавливается.
+const LOST: i8 = 8;
+/// Тело не изменилось и отправлено столько раз — дальше раз в секунду.
+const REPEATS: u8 = 3;
+/// Пакетов потока за тик сверх обычного.
+const EXTRA: usize = 8;
+/// Партию без единого игрока на связи сервер держит столько.
+const ABANDONED: Duration = Duration::from_secs(600);
+/// Объявление лобби: в лобби раз в секунду, во время партии реже.
+const CALL: Duration = Duration::from_secs(1);
+
+/// Разум улья: вызывается после каждого тика, забирает `Game::events` и раздаёт приказы стаям.
+pub type Mind = Box<dyn FnMut(&mut Game) + Send>;
+/// Создаёт разум к началу партии. Для крейта hive:
+/// `Box::new(|g| { let mut m = hive::Mind::new(link.clone(), g); Box::new(move |g| m.tick(g)) })`.
+pub type MakeMind = Box<dyn FnMut(&Game) -> Mind + Send>;
+
+/// Какую партию держать.
+pub struct Setup {
+    /// Название лобби.
+    pub name: String,
+    /// None — каждый раз новый город.
+    pub seed: Option<u64>,
+    pub rules: Rules,
+    /// None — порт из общего списка, по которому лобби находят; Some(0) — любой свободный.
+    pub port: Option<u16>,
+    /// None — улей живёт рефлексами тел.
+    pub mind: Option<MakeMind>,
+}
+impl Default for Setup {
+    fn default() -> Self {
+        Setup { name: String::new(), seed: None, rules: Rules::standard(), port: None, mind: None }
+    }
+}
+
+/// Замеры сервера с начала последней партии.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Stats {
+    pub ticks: u32,
+    /// Время тика целиком: приём, шаг игры, рассылка.
+    pub tick_avg: Duration,
+    pub tick_max: Duration,
+    /// Из него шаг игры с разумом улья, остальное — сеть.
+    pub step_avg: Duration,
+    /// Байт отправлено и принято по местам игроков, с заголовками UDP и IP.
+    pub sent: [u64; MAX_PLAYERS],
+    pub got: [u64; MAX_PLAYERS],
+    /// Самая загруженная секунда: байт одному игроку.
+    pub peak: u64,
+    pub players: u8,
+    pub playing: bool,
+}
+
+/// Работающий сервер. Останавливается, когда его выбрасывают.
+pub struct Server {
+    stop: Arc<AtomicBool>,
+    stats: Arc<Mutex<Stats>>,
+    thread: Option<JoinHandle<()>>,
+    port: u16,
+}
+impl Server {
+    /// Сервер для локальной сети. Создатель партии — первый вошедший.
+    pub fn start(setup: Setup) -> io::Result<Self> {
+        Self::launch(setup, None, true)
+    }
+    /// here — игрок в этой же программе, он и создатель. lan — принимать других по сети.
+    pub(crate) fn launch(setup: Setup, here: Option<Pipe>, lan: bool) -> io::Result<Self> {
+        let mut wires: Vec<Box<dyn Wire>> = vec![];
+        let local = here.is_some();
+        if let Some(p) = here {
+            wires.push(Box::new(p));
+        }
+        let mut port = 0;
+        if lan {
+            let udp = Udp::bind(setup.port.map_or_else(|| find::PORTS.collect(), |p| vec![p]))?;
+            port = udp.port()?;
+            wires.push(Box::new(udp));
+        }
+        let (stop, stats) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Stats::default())));
+        let now = Instant::now();
+        let host = Host {
+            id: random(),
+            rules_hash: rules_hash(&setup.rules),
+            setup,
+            wires,
+            local,
+            lan,
+            slots: vec![],
+            stage: Stage::Lobby,
+            paused: false,
+            alone: now,
+            nets: vec![],
+            called: None,
+            stats: Stats::default(),
+            second: (now, [0; MAX_PLAYERS]),
+            share: stats.clone(),
+        };
+        let flag = stop.clone();
+        let thread = std::thread::Builder::new().name("партия".into()).spawn(move || host.run(&flag))?;
+        Ok(Server { stop, stats, thread: Some(thread), port })
+    }
+    /// Порт UDP; 0 — сервер только для этой программы.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+    pub fn stats(&self) -> Stats {
+        *self.stats.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Поток сервера жив.
+    pub fn alive(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+}
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        // Поток прощается с игроками и выходит за один тик. Дольше ждать нельзя: разум улья мог
+        // застрять, а это закрытие игры. Тогда поток закончится сам, когда разум ответит.
+        let t0 = Instant::now();
+        while self.alive() && t0.elapsed() < Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// Адрес клиента: номер провода и адрес в нём.
+type From = (usize, SocketAddr);
+
+/// Что клиенту уже отправлено и что от него пришло. Живёт, пока он на связи.
+struct Conn {
+    from: From,
+    key: u64,
+    nonce: u64,
+    link: Link,
+    sent: Instant,
+    /// Мир сверен, партия идёт у него на экране.
+    live: bool,
+    /// Ввод: последний принятый номер, очередь, последний исполненный.
+    got: u32,
+    queue: VecDeque<(u32, Move)>,
+    done: u32,
+    last: Move,
+    late: i8,
+    /// Отправленное, чтобы не повторять.
+    hint: Option<String>,
+    bag: (Vec<u32>, Option<u8>),
+    notes: usize,
+    bodies: Vec<Sent>,
+}
+/// Тело в последнем снимке этому клиенту.
+#[derive(Clone, Copy, Default)]
+struct Sent {
+    /// 0 — клиент о теле не знает.
+    tick: u32,
+    data: [u8; BODY],
+    same: u8,
+}
+
+impl Conn {
+    fn new(from: From, nonce: u64, now: Instant) -> Self {
+        let key = random();
+        Conn {
+            from,
+            key,
+            nonce,
+            link: Link::new(key, now),
+            sent: now,
+            live: false,
+            got: 0,
+            queue: VecDeque::new(),
+            done: 0,
+            last: Move::default(),
+            late: 0,
+            hint: None,
+            bag: (vec![], None),
+            notes: 0,
+            bodies: vec![],
+        }
+    }
+
+    /// Новые тики ввода. Повторы отсеиваются по номеру.
+    fn moves(&mut self, first: u32, list: &[Move]) {
+        for (i, m) in list.iter().take(MAX_PENDING).enumerate() {
+            let n = first.saturating_add(i as u32);
+            if n > self.got {
+                self.got = n;
+                self.queue.push_back((n, *m));
+            }
+        }
+    }
+
+    /// Ввод на этот тик: ровно один шаг, сколько бы пакетов ни пришло, поэтому ускориться нельзя.
+    fn input(&mut self) -> Input {
+        while self.queue.len() > QUEUE && (!self.queue[0].1.once() || self.queue.len() > MAX_PENDING) {
+            self.done = self.queue[0].0;
+            self.queue.pop_front();
+        }
+        if let Some((n, m)) = self.queue.pop_front() {
+            self.done = n;
+            self.last = m;
+            self.late = 0;
+        } else {
+            // Ввод опоздал: человек продолжает идти, но нажатия не повторяются.
+            self.late = (self.late + 1).min(LOST);
+            self.last = if self.late < LOST { self.last.again() } else { self.last.still() };
+        }
+        self.last.input()
+    }
+}
+
+/// Место в партии. Номер места — номер игрока.
+struct Slot {
+    name: String,
+    token: u64,
+    ready: bool,
+    built: Option<u64>,
+    /// None — отключился, но место за ним.
+    conn: Option<Conn>,
+    /// Последние сообщения игроку: нужны, если он вернётся.
+    log: VecDeque<(f32, String)>,
+}
+
+type Built = (Game, u64);
+struct Party {
+    game: Box<Game>,
+    seed: u64,
+    hash: u64,
+    tick: u32,
+    /// Все изменённые с начала блоки: вернувшемуся игроку.
+    changed: Map<u32, u8>,
+    opened: Set<u32>,
+    parts: Vec<u32>,
+    mind: Option<Mind>,
+    /// Фаза шага и место тел в прошлом тике: ноги идут, а тело стоит — ломает преграду.
+    walk: Vec<(f32, V3)>,
+    breaking: Vec<bool>,
+    ended: bool,
+}
+enum Stage {
+    Lobby,
+    Building { job: Option<JoinHandle<Built>>, game: Option<Box<Built>>, seed: u64, since: Instant },
+    Play(Party),
+}
+
+struct Host {
+    setup: Setup,
+    id: u64,
+    rules_hash: u64,
+    wires: Vec<Box<dyn Wire>>,
+    /// Первый провод — игрок в этой же программе.
+    local: bool,
+    lan: bool,
+    slots: Vec<Slot>,
+    stage: Stage,
+    paused: bool,
+    /// Когда последний раз кто-то был на связи.
+    alone: Instant,
+    nets: Vec<std::net::Ipv4Addr>,
+    called: Option<Instant>,
+    stats: Stats,
+    second: (Instant, [u64; MAX_PLAYERS]),
+    share: Arc<Mutex<Stats>>,
+}
+
+impl Host {
+    fn run(mut self, stop: &AtomicBool) {
+        let mut next = Instant::now();
+        while !stop.load(Ordering::Relaxed) {
+            let now = Instant::now();
+            self.receive(now);
+            self.silent(now);
+            self.advance(now);
+            self.flush(now);
+            self.measure(now);
+            self.call(now);
+            next += TICK;
+            let now = Instant::now();
+            if now > next + TICK * 5 {
+                // Компьютер спал или не успевает: не догоняем рывком.
+                next = now;
+            }
+            std::thread::sleep(next.saturating_duration_since(now));
+        }
+        for k in 0..self.slots.len() {
+            self.bye(k, Why::Closed);
+        }
+    }
+
+    // Приём
+
+    fn receive(&mut self, now: Instant) {
+        for w in 0..self.wires.len() {
+            // Поток мусора не должен останавливать партию: за тик разбирается не больше этого.
+            for _ in 0..1024 {
+                let Some((addr, b)) = self.wires[w].recv() else { break };
+                self.packet((w, addr), &b, now);
+            }
+            if self.local && self.slots.is_empty() {
+                // Создатель входит первым.
+                return;
+            }
+        }
+    }
+
+    fn packet(&mut self, from: From, b: &[u8], now: Instant) {
+        let p = match unpack(b) {
+            Got::Ours(p) => p,
+            Got::Foreign { packet: Some(Packet::Find), .. } => Packet::Find,
+            Got::Foreign { hello: true, .. } => return self.send(from, &Packet::Refuse { nonce: 0, why: Why::Version }),
+            _ => return,
+        };
+        match p {
+            Packet::Find if self.lan => {
+                let l = self.lobby();
+                self.send(from, &l);
+            }
+            Packet::Hello(h) => match self.hello(from, &h, now) {
+                Ok(k) => {
+                    let s = &self.slots[k];
+                    let key = s.conn.as_ref().map_or(0, |c| c.key);
+                    self.send(from, &Packet::Welcome { nonce: h.nonce, key, token: s.token });
+                }
+                Err(why) => self.send(from, &Packet::Refuse { nonce: h.nonce, why }),
+            },
+            Packet::Data(d) => {
+                let Some(k) = self.find(d.key) else { return };
+                self.stats.got[k] += b.len() as u64 + UDP;
+                if self.data(k, from, d, now).is_err() {
+                    self.leave(k, Some(Why::Broken));
+                }
+            }
+            Packet::Bye { key, .. } => {
+                if let Some(k) = self.find(key) {
+                    self.leave(k, None);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn find(&self, key: u64) -> Option<usize> {
+        self.slots.iter().position(|s| s.conn.as_ref().is_some_and(|c| c.key == key))
+    }
+
+    /// Вход: повтор того же пакета, возвращение по жетону или новый игрок в лобби.
+    fn hello(&mut self, from: From, h: &Hello, now: Instant) -> Result<usize, Why> {
+        if let Some(k) = self.slots.iter().position(|s| s.conn.as_ref().is_some_and(|c| c.nonce == h.nonce && c.from == from)) {
+            return Ok(k);
+        }
+        if h.gen_version != GEN {
+            return Err(Why::Generator);
+        }
+        if h.rules != self.rules_hash {
+            return Err(Why::Rules);
+        }
+        if let Some(k) = self.slots.iter().position(|s| Some(s.token) == h.token) {
+            let s = &mut self.slots[k];
+            s.built = None;
+            let mut c = Conn::new(from, h.nonce, now);
+            if let Stage::Play(Party { seed, .. }) | Stage::Building { seed, .. } = &self.stage {
+                c.link.push(&Msg::Load { seed: *seed });
+            }
+            s.conn = Some(c);
+            self.roster();
+            return Ok(k);
+        }
+        if !matches!(self.stage, Stage::Lobby) {
+            return Err(Why::Started);
+        }
+        if self.slots.len() >= MAX_PLAYERS {
+            return Err(Why::Full);
+        }
+        let mut name = clean_name(&h.name, "Игрок");
+        if self.slots.iter().any(|s| s.name == name) {
+            name = (2..).map(|n| format!("{name} {n}")).find(|n| self.slots.iter().all(|s| s.name != *n)).expect("свободное имя");
+        }
+        self.slots.push(Slot { name, token: random(), ready: false, built: None, conn: Some(Conn::new(from, h.nonce, now)), log: VecDeque::new() });
+        self.roster();
+        Ok(self.slots.len() - 1)
+    }
+
+    fn data(&mut self, k: usize, from: From, d: Data, now: Instant) -> Result<(), crate::link::Broken> {
+        let Some(c) = &mut self.slots[k].conn else { return Ok(()) };
+        // Адрес мог смениться (другая сетевая карта): важен ключ.
+        c.from = from;
+        c.link.take(now, &d)?;
+        if let Body::Moves { first, list } = &d.body {
+            c.moves(*first, list);
+        }
+        // Просьба может закрыть соединение, поэтому оно каждый раз берётся заново.
+        while let Some(a) = self.slots[k].conn.as_mut().map_or(Ok(None), |c| c.link.read::<Ask>(MAX_ASK))? {
+            self.ask(k, a, now);
+        }
+        Ok(())
+    }
+
+    fn ask(&mut self, k: usize, a: Ask, now: Instant) {
+        match a {
+            Ask::Ready(on) if matches!(self.stage, Stage::Lobby) => {
+                self.slots[k].ready = on;
+                self.roster();
+            }
+            Ask::Start if k == self.host() && matches!(self.stage, Stage::Lobby) && self.slots.iter().all(|s| s.ready) => self.build(now),
+            Ask::Built { seed: s, hash } if self.slots[k].built.is_none() => {
+                match &mut self.stage {
+                    Stage::Building { seed, .. } if *seed == s => self.slots[k].built = Some(hash),
+                    Stage::Play(p) if p.seed == s && p.hash == hash => {
+                        self.slots[k].built = Some(hash);
+                        enter(p, &mut self.slots, k);
+                        self.tell(k, "снова с вами");
+                    }
+                    Stage::Play(p) if p.seed == s => return self.leave(k, Some(Why::World)),
+                    // Ответ на отменённый старт.
+                    _ => return,
+                }
+                self.roster();
+            }
+            Ask::Again if k == self.host() && matches!(&self.stage, Stage::Play(p) if p.ended) => {
+                // Кто не на связи, в новое лобби не попадает.
+                self.slots.retain(|s| s.conn.is_some());
+                self.reset();
+            }
+            Ask::Pause(on) => self.paused = on,
+            _ => {}
+        }
+    }
+
+    // Состав
+
+    fn host(&self) -> usize {
+        self.slots.iter().position(|s| s.conn.as_ref().is_some_and(|c| self.local && c.from.0 == 0)).or_else(|| self.slots.iter().position(|s| s.conn.is_some())).unwrap_or(0)
+    }
+
+    /// Всем текущий список игроков.
+    fn roster(&mut self) {
+        let host = self.host() as u8;
+        let open = matches!(self.stage, Stage::Lobby);
+        let list: Vec<Member> = self.slots.iter().map(|s| Member { name: s.name.clone(), ready: s.ready, built: s.built.is_some() }).collect();
+        for (k, s) in self.slots.iter_mut().enumerate() {
+            if let Some(c) = &mut s.conn {
+                c.link.push(&Msg::Roster { host, you: k as u8, open, list: list.clone() });
+            }
+        }
+    }
+
+    /// Сообщение остальным об игроке k.
+    fn tell(&mut self, k: usize, what: &str) {
+        let Stage::Play(p) = &self.stage else { return };
+        let m = Msg::Say(p.game.time, format!("{} {what}", self.slots[k].name));
+        for (n, s) in self.slots.iter_mut().enumerate() {
+            if let Some(c) = s.conn.as_mut().filter(|c| n != k && c.live) {
+                c.link.push(&m);
+            }
+        }
+    }
+
+    fn bye(&mut self, k: usize, why: Why) {
+        if let Some(c) = self.slots[k].conn.take() {
+            // Ответа на прощание никто не ждёт, поэтому три раза; не дошло — клиент сам заметит тишину.
+            for _ in 0..3 {
+                self.send(c.from, &Packet::Bye { key: c.key, why });
+            }
+        }
+    }
+
+    /// Игрок ушёл или пропал. Во время партии место и человек остаются, он может вернуться.
+    fn leave(&mut self, k: usize, why: Option<Why>) {
+        match why {
+            Some(w) => self.bye(k, w),
+            None => self.slots[k].conn = None,
+        }
+        if matches!(self.stage, Stage::Play(_)) {
+            self.slots[k].built = None;
+            self.tell(k, "не на связи");
+        } else {
+            self.slots.remove(k);
+        }
+        self.roster();
+    }
+
+    /// Убирает пропавших. Когда не осталось никого, старт отменяется, а начатая партия стоит и ждёт возвращения.
+    fn silent(&mut self, now: Instant) {
+        // Игрок в этой же программе не пропадает: если кадр завис надолго, партия его дождётся.
+        let local = self.local;
+        let here = |c: &Conn| local && c.from.0 == 0;
+        while let Some(k) = self.slots.iter().position(|s| s.conn.as_ref().is_some_and(|c| !here(c) && now.saturating_duration_since(c.link.seen) > TIMEOUT)) {
+            self.leave(k, Some(Why::Silent));
+        }
+        if self.slots.iter().any(|s| s.conn.is_some()) {
+            self.alone = now;
+            return;
+        }
+        let over = match &self.stage {
+            Stage::Lobby => false,
+            Stage::Building { .. } => true,
+            Stage::Play(p) => p.ended || now.saturating_duration_since(self.alone) > ABANDONED,
+        };
+        if over {
+            self.slots.clear();
+            self.reset();
+        }
+    }
+
+    /// Снова лобби: готовность сбрасывается.
+    fn reset(&mut self) {
+        self.stage = Stage::Lobby;
+        self.paused = false;
+        for s in &mut self.slots {
+            (s.ready, s.built) = (false, None);
+            s.log.clear();
+            if let Some(c) = &mut s.conn {
+                c.live = false;
+            }
+        }
+        self.roster();
+    }
+
+    // Старт
+
+    fn build(&mut self, now: Instant) {
+        let seed = self.setup.seed.unwrap_or_else(random);
+        let rules = self.setup.rules.clone();
+        let job = std::thread::spawn(move || {
+            let mut g = Game::with_rules(seed, rules);
+            g.c.w.dirty.clear();
+            let hash = world_hash(&g.c.w);
+            (g, hash)
+        });
+        self.stage = Stage::Building { job: Some(job), game: None, seed, since: now };
+        for s in &mut self.slots {
+            s.built = None;
+            if let Some(c) = &mut s.conn {
+                c.link.push(&Msg::Load { seed });
+            }
+        }
+        self.roster();
+    }
+
+    fn cancel(&mut self, text: String) {
+        for s in &mut self.slots {
+            if let Some(c) = &mut s.conn {
+                c.link.push(&Msg::Cancel(text.clone()));
+            }
+        }
+        self.reset();
+    }
+
+    fn advance(&mut self, now: Instant) {
+        match &mut self.stage {
+            Stage::Lobby => {}
+            Stage::Building { job, game, since, .. } => {
+                if job.as_ref().is_some_and(|j| j.is_finished()) {
+                    match job.take().map(|j| j.join()) {
+                        Some(Ok(b)) => *game = Some(Box::new(b)),
+                        _ => return self.cancel("Не удалось построить город".into()),
+                    }
+                }
+                let late = now.saturating_duration_since(*since) > BUILD;
+                let hash = game.as_ref().map(|g| g.1);
+                // Кто построил другой мир или не успел, уходит, остальные решают в лобби, начинать ли без него.
+                let bad = self.slots.iter().position(|s| match (s.built, hash) {
+                    (Some(a), Some(b)) => a != b,
+                    (None, _) => late,
+                    _ => false,
+                });
+                if let Some(k) = bad {
+                    let (name, why) = (self.slots[k].name.clone(), if self.slots[k].built.is_some() { Why::World } else { Why::Slow });
+                    self.leave(k, Some(why));
+                    let text = if why == Why::World { "город построился другим, версии игры различаются" } else { "город строится слишком долго" };
+                    return self.cancel(format!("{name}: {text}"));
+                }
+                if hash.is_some() && self.slots.iter().all(|s| s.built.is_some()) {
+                    self.begin();
+                }
+            }
+            Stage::Play(_) => self.play(),
+        }
+    }
+
+    fn begin(&mut self) {
+        let Stage::Building { game: Some(b), seed, .. } = std::mem::replace(&mut self.stage, Stage::Lobby) else { return };
+        let (mut game, hash) = *b;
+        // Первый игрок уже есть, остальные встают рядом с ним.
+        while game.players.len() < self.slots.len() && game.join().is_some() {}
+        let mind = self.setup.mind.as_mut().map(|m| m(&game));
+        let mut party = Party { seed, hash, tick: 1, changed: Map::default(), opened: Set::default(), parts: game.parts.clone(), mind, walk: vec![], breaking: vec![], ended: false, game: Box::new(game) };
+        for k in 0..self.slots.len() {
+            enter(&mut party, &mut self.slots, k);
+        }
+        self.stats = Stats::default();
+        self.stage = Stage::Play(party);
+        self.roster();
+    }
+
+    // Партия
+
+    fn play(&mut self) {
+        let Stage::Play(p) = &mut self.stage else { return };
+        p.tick += 1;
+        // Кто не на связи, стоит в той же позе.
+        let inputs: Vec<Input> = self.slots.iter_mut().zip(&p.game.players).map(|(s, me)| s.conn.as_mut().filter(|c| c.live).map_or_else(|| Input { crouch: me.crouch, ..Input::idle(me) }, |c| c.input())).collect();
+        let alone = self.slots.iter().all(|s| s.conn.as_ref().is_none_or(|c| !c.live));
+        let t0 = Instant::now();
+        if !alone && !(self.paused && self.slots.len() == 1) {
+            p.game.step(DT, &inputs);
+            match &mut p.mind {
+                Some(m) => m(&mut p.game),
+                None => p.game.events.clear(),
+            }
+        }
+        self.stats.step_avg = (self.stats.step_avg * self.stats.ticks + t0.elapsed()) / (self.stats.ticks + 1);
+        p.news(&mut self.slots);
+    }
+
+    // Отправка
+
+    fn send(&mut self, to: From, p: &Packet) {
+        self.wires[to.0].send(to.1, &pack(p));
+    }
+
+    fn flush(&mut self, now: Instant) {
+        for k in 0..self.slots.len() {
+            let here: Vec<bool> = self.slots.iter().map(|s| s.conn.is_some()).collect();
+            let Some(c) = &mut self.slots[k].conn else { continue };
+            let mut out = vec![];
+            if let (Stage::Play(p), true) = (&self.stage, c.live) {
+                out.push(p.snapshot(c, k, &here, now));
+            } else if c.link.wants(now) || now.saturating_duration_since(c.sent) > Duration::from_millis(100) {
+                out.push(c.link.wrap(now, MTU, |_| Body::None));
+            }
+            while out.len() <= EXTRA && c.link.more(now) {
+                out.push(c.link.wrap(now, MTU, |_| Body::None));
+            }
+            if out.is_empty() {
+                continue;
+            }
+            c.sent = now;
+            let from = c.from;
+            for b in out {
+                self.stats.sent[k] += b.len() as u64 + UDP;
+                self.second.1[k] += b.len() as u64 + UDP;
+                self.wires[from.0].send(from.1, &b);
+            }
+        }
+    }
+
+    fn lobby(&self) -> Packet {
+        Packet::Lobby(Lobby {
+            id: self.id,
+            name: self.title(),
+            players: self.slots.len() as u8,
+            max: MAX_PLAYERS as u8,
+            open: matches!(self.stage, Stage::Lobby),
+            gen_version: GEN,
+        })
+    }
+    fn title(&self) -> String {
+        let host = self.slots.get(self.host()).map_or("Свободное лобби".into(), |s| format!("Лобби: {}", s.name));
+        clean_name(&self.setup.name, &host)
+    }
+
+    /// Объявляет лобби во все сети: на каждой сетевой карте свой широковещательный адрес.
+    fn call(&mut self, now: Instant) {
+        let every = if matches!(self.stage, Stage::Lobby) { CALL } else { CALL * 4 };
+        if !self.lan || self.called.is_some_and(|t| now - t < every) {
+            return;
+        }
+        self.called = Some(now);
+        // Карты перебираются, пока лобби открыто: кабель или Wi-Fi могли подключить позже.
+        if matches!(self.stage, Stage::Lobby) || self.nets.is_empty() {
+            self.nets = find::networks();
+        }
+        let b = pack(&self.lobby());
+        if let Some(udp) = self.wires.last_mut() {
+            for net in &self.nets {
+                for port in find::EARS {
+                    udp.send((*net, port).into(), &b);
+                }
+            }
+        }
+    }
+
+    fn measure(&mut self, now: Instant) {
+        if now - self.second.0 >= Duration::from_secs(1) {
+            self.stats.peak = self.stats.peak.max(self.second.1.into_iter().max().unwrap_or(0));
+            self.second = (now, [0; MAX_PLAYERS]);
+        }
+        let playing = matches!(self.stage, Stage::Play(_));
+        if playing {
+            let (s, spent) = (&mut self.stats, now.elapsed());
+            s.ticks += 1;
+            s.tick_max = s.tick_max.max(spent);
+            s.tick_avg = (s.tick_avg * (s.ticks - 1) + spent) / s.ticks;
+        }
+        self.stats.players = self.slots.len() as u8;
+        self.stats.playing = playing;
+        *self.share.lock().unwrap_or_else(|e| e.into_inner()) = self.stats;
+    }
+}
+
+/// Заголовки UDP и IP на каждый пакет.
+pub const UDP: u64 = 28;
+
+/// Хеш построенного мира: у всех игроков должен совпасть.
+pub fn world_hash(w: &World) -> u64 {
+    let mut d = Digest::default();
+    w.digest(&mut d);
+    d.value()
+}
+
+/// Впускает игрока k в партию: номер, имена и всё, что изменилось с её начала.
+fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
+    let names = slots.iter().map(|s| s.name.clone()).collect();
+    let log = slots[k].log.clone();
+    let Some(c) = &mut slots[k].conn else { return };
+    let l = &mut c.link;
+    l.push(&Msg::Begin { k: k as u8, names });
+    let blocks: Vec<(u32, u8)> = p.changed.iter().map(|(c, b)| (*c, *b)).collect();
+    for part in blocks.chunks(MAX_BLOCKS) {
+        l.push(&Msg::Blocks(part.to_vec()));
+    }
+    let opened: Vec<u32> = p.opened.iter().copied().collect();
+    for part in opened.chunks(MAX_BLOCKS) {
+        l.push(&Msg::Opened(part.to_vec()));
+    }
+    l.push(&Msg::Parts(p.parts.clone()));
+    for (t, s) in log {
+        l.push(&Msg::Say(t, s));
+    }
+    if p.ended {
+        l.push(&end(&p.game));
+    }
+    c.live = true;
+}
+
+fn end(g: &Game) -> Msg {
+    Msg::End { won: g.end == Some(sim::End::Won) }
+}
+
+impl Party {
+    /// Что изменилось за тик — в надёжный поток каждому, кому это положено знать.
+    fn news(&mut self, slots: &mut [Slot]) {
+        let g = &mut *self.game;
+        let mut common = vec![];
+        let mut blocks = vec![];
+        for c in std::mem::take(&mut g.c.w.dirty) {
+            let (i, b) = (idx(c) as u32, g.c.w.get(c) as u8);
+            if self.changed.insert(i, b) != Some(b) {
+                blocks.push((i, b));
+            }
+        }
+        common.extend(blocks.chunks(MAX_BLOCKS).map(|b| Msg::Blocks(b.to_vec())));
+        if g.opened.len() != self.opened.len() {
+            let new: Vec<u32> = g.opened.iter().map(|c| idx(*c) as u32).filter(|c| !self.opened.contains(c)).collect();
+            self.opened.extend(&new);
+            common.extend(new.chunks(MAX_BLOCKS).map(|b| Msg::Opened(b.to_vec())));
+        }
+        if g.parts != self.parts {
+            self.parts.clone_from(&g.parts);
+            common.push(Msg::Parts(g.parts.clone()));
+        }
+        if g.end.is_some() && !self.ended {
+            self.ended = true;
+            common.push(end(g));
+        }
+        let fx = std::mem::take(&mut g.fx);
+        for (k, s) in slots.iter_mut().enumerate() {
+            let new: Vec<(f32, String)> = g.players[k].log.drain(..).map(|(t, s)| (t, clip(&s, 1000))).collect();
+            s.log.extend(new.iter().cloned());
+            while s.log.len() > 6 {
+                s.log.pop_front();
+            }
+            let me = &g.players[k];
+            let Some(c) = s.conn.as_mut().filter(|c| c.live) else { continue };
+            common.iter().for_each(|m| c.link.push(m));
+            for (t, s) in new {
+                c.link.push(&Msg::Say(t, s));
+            }
+            for (text, at) in me.journal.iter().skip(c.notes) {
+                c.link.push(&Msg::Note(clip(text, 8000), at.map(|c| idx(c) as u32)));
+            }
+            c.notes = me.journal.len();
+            let bag = (me.bag.to_vec(), me.weapon.map(|w| w as u8));
+            if bag != c.bag {
+                c.link.push(&Msg::Bag { bag: bag.0.clone(), weapon: bag.1 });
+                c.bag = bag;
+            }
+            // Подсказка меняется с поворотом головы: десяти раз в секунду достаточно.
+            if (self.tick as usize + k).is_multiple_of(3) {
+                let hint = if me.down { None } else { g.hint(k).map(|h| clip(&h, 1000)) };
+                if hint != c.hint {
+                    c.link.push(&Msg::Hint(hint.clone()));
+                    c.hint = hint;
+                }
+            }
+            // Свои шаги клиент слышит сразу, из предсказания: место шага — его точные x и z.
+            let mut heard: Vec<(f32, u8, Point)> = fx
+                .iter()
+                .filter(|(f, p)| !(*f == Fx::Step && p[0] == me.p[0] && p[2] == me.p[2]))
+                .map(|(f, p)| (dist(*p, me.p), fx_code(*f), point(*p)))
+                .filter(|(d, (_, far), _)| d <= far)
+                .map(|(d, (n, _), p)| (d, n, p))
+                .collect();
+            if heard.len() > 24 {
+                heard.sort_by(|a, b| a.0.total_cmp(&b.0));
+                heard.truncate(24);
+            }
+            if !heard.is_empty() {
+                c.link.push(&Msg::Fx(heard.into_iter().map(|h| (h.1, h.2)).collect()));
+            }
+        }
+        let bodies = &g.horde.bodies;
+        self.breaking = bodies.iter().enumerate().map(|(i, b)| self.walk.get(i).is_some_and(|w| w.0 != b.walk && w.1 == b.p)).collect();
+        self.walk = bodies.iter().map(|b| (b.walk, b.p)).collect();
+    }
+
+    fn snapshot(&self, c: &mut Conn, k: usize, here: &[bool], now: Instant) -> Vec<u8> {
+        let g = &*self.game;
+        let me = &g.players[k];
+        let mut s = State {
+            tick: self.tick,
+            ack: c.done,
+            lead: if c.late > 0 { -c.late } else { c.queue.len().min(100) as i8 },
+            time: g.time,
+            clock: g.clock,
+            me: Me::new(me),
+            mates: g.players.iter().enumerate().filter(|m| m.0 != k).map(|(n, p)| MateState::new(n, p, here.get(n) == Some(&true))).collect(),
+            bottles: g.bottles.iter().filter(|b| dist(b.p, me.p) < SIGHT).take(8).map(BottleState::new).collect(),
+            bodies: vec![],
+        };
+        let size = postcard::to_stdvec(&s).expect("запись в память").len();
+        let Conn { link, bodies, .. } = c;
+        // Поток вперёд, но половина пакета всегда остаётся телам.
+        link.wrap(now, MTU / 2 - HEAD, |room| {
+            s.bodies = self.pick(bodies, me.p, room.saturating_sub(size + 2) / BODY);
+            Body::State(Box::new(s))
+        })
+    }
+
+    /// Тела для снимка: у кого срок обновления просрочен сильнее, тот первый. Не больше max.
+    fn pick(&self, sent: &mut Vec<Sent>, me: V3, max: usize) -> Vec<u8> {
+        let all = &self.game.horde.bodies;
+        sent.resize(all.len(), Sent::default());
+        let mut due: Vec<(f32, usize, [u8; BODY])> = vec![];
+        for (i, b) in all.iter().enumerate().take(MAX_BODIES) {
+            let d = dist(b.p, me);
+            if d > SIGHT {
+                sent[i].tick = 0;
+                continue;
+            }
+            let data = ghoul(i, b, self.breaking.get(i) == Some(&true)).pack();
+            let s = &sent[i];
+            // Стоящее тело уже известно точно: напоминаем раз в секунду.
+            let gap = if data == s.data && s.same >= REPEATS { HZ } else { every(d) };
+            let late = if s.tick == 0 { 100.0 } else { (self.tick - s.tick) as f32 / gap as f32 };
+            if late >= 1.0 {
+                due.push((late, i, data));
+            }
+        }
+        if due.len() > max {
+            due.select_nth_unstable_by(max, |a, b| b.0.total_cmp(&a.0));
+            due.truncate(max);
+        }
+        let mut out = Vec::with_capacity(due.len() * BODY);
+        for (_, i, data) in due {
+            let s = &mut sent[i];
+            s.same = if s.data == data && s.tick > 0 { s.same.saturating_add(1) } else { 0 };
+            (s.tick, s.data) = (self.tick, data);
+            out.extend(data);
+        }
+        out
+    }
+}
+
+/// Тело глазами игрока.
+fn ghoul(i: usize, b: &Ghoul, breaking: bool) -> BodyState {
+    let mode = match b.mode {
+        _ if !b.alive() => 3,
+        Mode::Chase => 2,
+        Mode::Look { .. } => 1,
+        _ => 0,
+    };
+    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking }
+}

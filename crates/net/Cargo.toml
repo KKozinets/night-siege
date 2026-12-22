@@ -5,7 +5,17 @@ edition.workspace = true
 description = "Сеть: протокол, сервер партии, лобби по локальной сети (кооператив до 4 игроков)."
 
 [dependencies]
+world.workspace = true
+citygen.workspace = true
 sim.workspace = true
+serde.workspace = true
+# Плотная двоичная запись структур serde: числа переменной длины, без имён полей.
+postcard = { version = "1.2", default-features = false, features = ["use-std"] }
+# Адреса сетевых карт для объявления лобби: в std их не узнать.
+if-addrs = { version = "0.16", default-features = false }
+
+[dev-dependencies]
+horde.workspace = true
 
 [lints]
 workspace = true
