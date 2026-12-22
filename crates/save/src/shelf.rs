@@ -50,7 +50,7 @@ fn io(e: std::io::Error) -> Error {
     Error::Io(e.to_string())
 }
 
-/// Записать файл целиком или никак: выключение компьютера посреди записи не портит старый. old — куда убрать прошлую запись.
+/// Записать файл целиком или никак: выключение компьютера посреди записи не портит старый. old — куда скопировать прошлую запись.
 pub(crate) fn write_whole(path: &Path, data: &[u8], old: Option<&Path>) -> Result<(), Error> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(io)?;
@@ -61,7 +61,8 @@ pub(crate) fn write_whole(path: &Path, data: &[u8], old: Option<&Path>) -> Resul
     f.write_all(data).and_then(|_| f.sync_all()).map_err(io)?;
     drop(f);
     if let Some(old) = old.filter(|_| path.exists()) {
-        fs::rename(path, old).map_err(io)?;
+        // Копия, а не перенос: сохранение есть на месте в любой момент, даже если питание пропадёт между строками.
+        fs::copy(path, old).map_err(io)?;
     }
     fs::rename(&tmp, path).map_err(io)
 }
