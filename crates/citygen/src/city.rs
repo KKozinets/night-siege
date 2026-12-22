@@ -1660,6 +1660,11 @@ impl City {
         }
     }
 
+    /// Блок принадлежит машине, на которой можно уехать.
+    pub fn at_car(&self, c: Cell) -> bool {
+        let k = self.car;
+        (0..2).contains(&(c[0] - k[0])) && (0..4).contains(&(c[2] - k[2])) && (0..2).contains(&(c[1] - k[1]))
+    }
     pub fn place_at(&self, c: Cell) -> Option<usize> {
         self.places.iter().position(|p| p.r.has(c[0], c[2]))
     }
