@@ -84,7 +84,8 @@ impl City {
     pub(crate) fn spare(&self, c: Cell) -> bool {
         // Ствол лифта и проём над ступенями не проход: пола там нет.
         let open: Vec<bool> = RING.iter().map(|(x, z)| [c[0] + x, c[1], c[2] + z]).map(|n| self.w.stand(n) && self.w.get(n) != B::Ladder).collect();
-        let doors = RING.iter().step_by(2).any(|(x, z)| matches!(self.w.get([c[0] + x, c[1], c[2] + z]), B::Door | B::Locked | B::Boards));
+        // К двери и к лестнице на чердак подход не занимаем.
+        let doors = RING.iter().step_by(2).any(|(x, z)| matches!(self.w.get([c[0] + x, c[1], c[2] + z]), B::Door | B::Locked | B::Boards | B::Ladder));
         let turns = (0..8).filter(|&k| open[k] != open[(k + 1) % 8]).count();
         // Соседний ящик не должен остаться без подхода.
         let shut = RING.iter().step_by(2).any(|(x, z)| {

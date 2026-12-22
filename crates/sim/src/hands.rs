@@ -64,6 +64,13 @@ impl Game {
                 }
                 B::Gravel if self.players[k].has(Item::Stone) < 3 => return Some("Держите E: взять камень".into()),
                 B::Boards => return Some(if self.players[k].has(Item::Boards) > 0 { "Держите E: снять доску.  B: прибить ещё одну" } else { "Держите E: снять доску" }.into()),
+                B::Bed | B::Sofa => {
+                    let what = if b == B::Bed { "Кровать" } else { "Диван" };
+                    return Some(match self.cannot_sleep(k) {
+                        Some(why) => format!("{what}. {why}"),
+                        None => "E: лечь спать. Шум рядом разбудит".into(),
+                    });
+                }
                 b if b.loot() => {
                     let base = self.box_at(c)?;
                     return Some(if !self.opened.contains(&base) { format!("Держите E: обыскать {}", b.name()) } else if self.loot[&base].is_empty() { "Пусто".into() } else { format!("Держите E: взять оставшееся: {}", self.names(&self.loot[&base])) });
@@ -131,6 +138,13 @@ impl Game {
                     let s = self.rules.sound(Sound::Door);
                     let r = if self.players[k].crouch { s.crouch.unwrap_or(s.radius) } else { s.radius };
                     self.noise(mid(c), Sound::Door, r);
+                    return;
+                }
+                Some((_, B::Bed | B::Sofa)) => {
+                    match self.cannot_sleep(k) {
+                        Some(why) => self.say(k, why),
+                        None => self.lie_down(k, false),
+                    }
                     return;
                 }
                 Some((c, B::DoorOpen)) => {

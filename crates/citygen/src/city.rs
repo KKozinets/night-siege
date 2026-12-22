@@ -111,6 +111,8 @@ pub struct City {
     pub(crate) plan: Plan,
     /// Занято домом, его двором и подходом к двери.
     pub(crate) busy: Vec<bool>,
+    /// Торцы домов, пока город строится.
+    pub(crate) sides: Vec<Side>,
     pub(crate) core: (i32, i32),
     pub(crate) theme: Theme,
     pub(crate) r: Rng,
@@ -165,7 +167,7 @@ impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], core: (0, 0), theme: Theme::Plain, r };
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), theme: Theme::Plain, r };
         let river = River { base: c.r.range(NX * 2 / 5, NX * 3 / 5) as f32, p: [c.r.f() * 6.3, c.r.f() * 6.3] };
         let bones = Bones::new(&mut c.r, &river);
         c.plan.enclose(&bones.ring);
@@ -186,8 +188,8 @@ impl City {
     /// По ней сохранение узнаёт, что генератор изменился или что партия поменяла в городе то, о чём сохранение не знает.
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
-        // built и busy нужны только стройке, в готовом городе они пустые.
-        let City { w: _, boxes, flats, places, blocks, bridges, spans, start, car, notes: _, nests, gates, river, shore, built: _, plan, busy: _, core, theme, r } = self;
+        // built, busy и sides нужны только стройке, в готовом городе они пустые.
+        let City { w: _, boxes, flats, places, blocks, bridges, spans, start, car, notes: _, nests, gates, river, shore, built: _, plan, busy: _, sides: _, core, theme, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
         (boxes, flats, places, blocks, bridges, spans, start, car).hash(d);
@@ -654,7 +656,9 @@ impl City {
                 }
             }
         }
-        self.start = self.r.pick(&spots);
+        // Партия начинается посреди комнаты, а не лицом в шкаф.
+        let wide: Vec<Cell> = spots.iter().copied().filter(|c| (-1..=1).all(|x| (-1..=1).all(|z| self.w.get([c[0] + x, c[1], c[2] + z]) == B::Air && self.w.stand([c[0] + x, c[1], c[2] + z])))).collect();
+        self.start = self.r.pick(if wide.is_empty() { &spots } else { &wide });
         let s = self.start;
         let side = s[0] < self.river[s[2] as usize];
         // Машина на окраине: не дальше 24 клеток от объездной.

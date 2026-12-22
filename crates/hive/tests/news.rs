@@ -23,10 +23,11 @@ fn step(g: &mut Game) {
         assert!(hits.is_empty());
     });
 }
-/// Тело и свободное место на улице рядом с ним; остальные тела убраны далеко в сторону.
+/// Тело и свободное место на улице рядом с ним; остальных тел нет.
 fn alone(g: &mut Game, keep: usize) {
     for b in g.horde.bodies.iter_mut().skip(keep) {
-        b.p = [b.p[0], 500.0, b.p[2]];
+        // Живое тело бродит и пришло бы обратно.
+        b.mode = Mode::Dead;
     }
 }
 
@@ -44,6 +45,7 @@ fn quiet_kill_stays_unknown_until_the_corpse_is_found() {
     assert!(!g.events.iter().any(|e| matches!(e, Event::Silent { .. } | Event::Corpse { .. })), "никто не видел, а улей знает: {:?}", g.events);
     assert_eq!(g.horde.felt(0), was, "улей считает убитое тело живым");
     // Приходит другое тело и видит труп.
+    g.horde.bodies[9].mode = Mode::Duty;
     g.horde.bodies[9].p = at;
     let t = g.time;
     while !g.events.iter().any(|e| matches!(e, Event::Corpse { .. })) {

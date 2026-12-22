@@ -1,8 +1,8 @@
 версия 1
 файл: (Meta, {str → [u8]}, State)
 Act: at (i32, i32, i32), job Job, done f32, need f32
-B = Air | Grass | Dirt | Sand | Water | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Glass | Door | DoorOpen | Locked | Ladder | Rail | Gravel | Stair | Fence | Log | Leaves | Crop | Burnt | Slime | Cloth | Candle | Moss | Pine | Snow | Bed | Sofa | Table | Tv | Bath | CarBody | CarGlass | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Trunk | Boards | Planks
-Body: p (f32, f32, f32), yaw f32, hp f32, group u64, mode Mode, target ?u64, aware f32, sending f32, told bool, missed bool, stun f32, hit f32, walk f32, speed f32, since f32, sees bool, saw ?(f32, f32, f32), node u32, path [u32], want ?u32, rest f32, off (f32, f32), turn f32, pace f32, flank ?Side
+B = Air | Grass | Dirt | Sand | Water | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Glass | Door | DoorOpen | Locked | Ladder | Rail | Gravel | Stair | Fence | Log | Leaves | Crop | Burnt | Slime | Cloth | Candle | Moss | Pine | Snow | Bed | Sofa | Table | Tv | Bath | CarBody | CarGlass | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Trunk | Boards | Planks | BrickW | StuccoR | StuccoB | PanelT | Carpet | Stove | Sink | Toilet | Chair | Bench | Cross | Parquet | Lino
+Body: p (f32, f32, f32), yaw f32, hp f32, group u64, mode Mode, target ?u64, aware f32, sending f32, told bool, missed bool, stun f32, hit f32, recover f32, walk f32, speed f32, since f32, sees bool, saw ?(f32, f32, f32), node u32, path [u32], want ?u32, rest f32, off (f32, f32), turn f32, pace f32, flank ?Side
 Bottle: p (f32, f32, f32), v (f32, f32, f32), item Item, fuse f32, pops u32, by u64
 Cause = Horde | Blood | Fall | Thirst | Hunger | Infection | Poison | Illness | Cold | Fire | Blast
 Chase: field ([(u32, u16)], u32), at u32, t f32, last ?(f32, f32, f32), sides (Way, Way), turn f32

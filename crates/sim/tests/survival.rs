@@ -1,6 +1,7 @@
 //! Выживание: потребности, раны, лечение, сон, сумка. Каждая проверка ставит игрока в известное состояние.
 use sim::*;
 use std::sync::OnceLock;
+use world::{B, Cell, FLOOR, G, mid};
 
 const DT: f32 = 0.05;
 const DAY: f32 = HOUR * 24.0;
@@ -463,4 +464,26 @@ fn crawls_under_a_low_gap() {
         g.players[0].p[2] < (c[2] - 2) as f32
     };
     assert!(pass(true) && !pass(false));
+}
+
+/// Кровать видно по подсказке: посмотрел, нажал E, уснул. Днём игра говорит, почему нельзя.
+#[test]
+fn bed_offers_sleep_on_e() {
+    let mut g = quiet();
+    let bed = |g: &Game, c: Cell| [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, z)| [c[0] + x, c[1], c[2] + z]).into_iter().find(|b| g.c.w.get(*b) == B::Bed);
+    let at = g.nav.cells.iter().copied().find(|c| c[1] == G + 1 + FLOOR && g.c.w.get(*c) == B::Air && bed(&g, *c).is_some()).expect("кровать на втором этаже");
+    let b = bed(&g, at).expect("рядом");
+    g.players[0].p = mid(at);
+    let look = [b[0] as f32 - at[0] as f32, b[2] as f32 - at[2] as f32];
+    let i = Input { yaw: (-look[0]).atan2(-look[1]), pitch: -0.9, ..Default::default() };
+    g.players[0].tired = 0.0;
+    run(&mut g, 0.3, i);
+    assert_eq!(g.hint(0).as_deref(), Some("Кровать. Спать не хочется"));
+    g.step(DT, &[Input { press: true, ..i }]);
+    assert!(g.players[0].asleep.is_none());
+    g.players[0].tired = 60.0;
+    g.step(DT, &[i]);
+    assert_eq!(g.hint(0).as_deref(), Some("E: лечь спать. Шум рядом разбудит"));
+    g.step(DT, &[Input { press: true, ..i }]);
+    assert!(g.players[0].asleep.is_some_and(|s| !s.faint && s.rest == g.rules.needs.sleep.bed), "{}", log(&g));
 }

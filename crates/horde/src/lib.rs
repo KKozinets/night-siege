@@ -206,7 +206,7 @@ impl Horde {
                         break n;
                     }
             };
-            // Одни бродят вдвоём, другие толпой, в среднем по PER.
+            // Одни бродят вдвоём, другие толпой.
             let n = [5, 3, 10, 7, 2, 9, 6, 12][g % 8];
             self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest }, n);
         }

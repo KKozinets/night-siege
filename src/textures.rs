@@ -339,8 +339,8 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         }
         L::Stucco => plaster(u, v, rgb(0xbcab86), 24),
         L::StuccoG => plaster(u, v, rgb(0x8d9884), 25),
-        L::StuccoR => plaster(u, v, rgb(0x9d6b5a), 102),
-        L::StuccoB => plaster(u, v, rgb(0x8497a1), 103),
+        L::StuccoR => plaster(u, v, rgb(0xb27c66), 102),
+        L::StuccoB => plaster(u, v, rgb(0x93a3a8), 103),
         L::PanelT => {
             // Мелкая плитка по панели: местами осыпалась до бетона.
             let (x, y, id) = courses(u, v, 24, 24, 0.0, 104);

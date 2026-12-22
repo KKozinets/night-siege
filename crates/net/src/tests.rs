@@ -760,15 +760,20 @@ fn everything_on_screen_arrives() {
         g.players[k].put(Item::Arrow, 9, None);
         g.players[k].has(Item::Arrow)
     });
+    // Целится в открытое небо: рядом могут стоять дом или дерево.
+    let yaw = inside.ask(move |g| {
+        let me = Player { pitch: 1.0, ..g.players[k].clone() };
+        (0..16).map(|n| n as f32 * 0.4).find(|&yaw| g.c.w.ray(me.eye(), Player { yaw, ..me.clone() }.dir(), 40.0, |b| b != B::Air).is_none()).expect("рядом есть открытое небо")
+    });
     let mut pulled = 0f32;
-    spin(&mut cs, 1.0, |n| Input { attack: n == 0, pitch: 1.0, ..Default::default() }, |cs| {
+    spin(&mut cs, 1.0, |n| Input { attack: n == 0, pitch: 1.0, yaw, ..Default::default() }, |cs| {
         pulled = pulled.max(cs[1].view().others[0].player.draw);
         false
     });
     assert_eq!(real(&inside).has(Item::Arrow), arrows, "пока держат, стрела на тетиве");
     assert!(pulled > 0.3 && cs[0].view().me.draw > 0.3, "натяжение видно обоим: {pulled}");
     let mut flew = false;
-    let ok = spin(&mut cs, 3.0, |_| Input { pitch: 1.0, ..Default::default() }, |cs| {
+    let ok = spin(&mut cs, 3.0, |_| Input { pitch: 1.0, yaw, ..Default::default() }, |cs| {
         flew |= cs[1].view().shafts.iter().any(|f| f.item == Item::Arrow && f.v[1] > 0.0);
         flew && cs[0].view().me.has(Item::Arrow) == arrows - 1
     });
