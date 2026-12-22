@@ -1,0 +1,140 @@
+//! Папка сохранений: запись без риска потерять старое, список, загрузка.
+use crate::{Blocks, Error, Meta, meta, pack, unpack};
+use sim::{Game, Rules};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Ячейка автосохранения.
+pub const AUTO: &str = "auto";
+/// Через сколько секунд партии сохранять самим (M-07).
+pub const AUTO_EVERY: f64 = 300.0;
+
+const EXT: &str = "nsave";
+/// Прошлая запись той же ячейки.
+const OLD: &str = "nsave-old";
+
+pub struct Shelf {
+    dir: PathBuf,
+}
+
+/// Строка в списке сохранений.
+#[derive(Debug)]
+pub struct Slot {
+    /// Имя ячейки для `read`, `write` и `remove`.
+    pub slot: String,
+    /// Описание или причина, почему сохранение не открыть.
+    pub meta: Result<Meta, Error>,
+}
+
+/// Загруженная партия.
+pub struct Loaded {
+    pub game: Game,
+    pub meta: Meta,
+    pub blocks: Blocks,
+    /// Последний файл оказался повреждён, взята предыдущая запись: об этом стоит сказать игроку.
+    pub older: bool,
+}
+
+/// Папка игры в профиле пользователя Windows. Без профиля — рядом с игрой.
+pub fn home() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("Night Siege")
+}
+/// Секунды с начала 1970 года.
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn io(e: std::io::Error) -> Error {
+    Error::Io(e.to_string())
+}
+
+/// Записать файл целиком или никак: выключение компьютера посреди записи не портит старый. old — куда убрать прошлую запись.
+pub(crate) fn write_whole(path: &Path, data: &[u8], old: Option<&Path>) -> Result<(), Error> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(io)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let mut f = fs::File::create(&tmp).map_err(io)?;
+    f.write_all(data).and_then(|_| f.sync_all()).map_err(io)?;
+    drop(f);
+    if let Some(old) = old.filter(|_| path.exists()) {
+        fs::rename(path, old).map_err(io)?;
+    }
+    fs::rename(&tmp, path).map_err(io)
+}
+
+impl Default for Shelf {
+    fn default() -> Self {
+        Shelf::at(home().join("saves"))
+    }
+}
+
+impl Shelf {
+    pub fn at(dir: impl Into<PathBuf>) -> Self {
+        Shelf { dir: dir.into() }
+    }
+
+    fn path(&self, slot: &str, ext: &str) -> Result<PathBuf, Error> {
+        // Имя ячейки приходит и из сети: наружу из папки оно выводить не должно.
+        if slot.is_empty() || !slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(Error::Io(format!("недопустимое имя ячейки «{slot}»")));
+        }
+        Ok(self.dir.join(slot).with_extension(ext))
+    }
+
+    /// Свободная ячейка для нового сохранения.
+    pub fn free(&self) -> String {
+        (1..).map(|n| format!("save-{n}")).find(|s| !self.dir.join(s).with_extension(EXT).exists()).expect("номеров хватает")
+    }
+
+    /// Сохранить партию. name — подпись, которую видит игрок.
+    pub fn write(&self, slot: &str, g: &Game, name: &str, blocks: &Blocks) -> Result<(), Error> {
+        let data = pack(g, &Meta::new(g, name, now()), blocks)?;
+        write_whole(&self.path(slot, EXT)?, &data, Some(&self.path(slot, OLD)?))
+    }
+
+    pub fn read(&self, slot: &str, rules: Rules) -> Result<Loaded, Error> {
+        let open = |ext, rules, older| {
+            let data = fs::read(self.path(slot, ext)?).map_err(io)?;
+            let (game, meta, blocks) = unpack(&data, rules)?;
+            Ok(Loaded { game, meta, blocks, older })
+        };
+        open(EXT, rules.clone(), false).or_else(|e| match e {
+            Error::Broken(_) | Error::Foreign | Error::Io(_) => open(OLD, rules, true).map_err(|_| e),
+            e => Err(e),
+        })
+    }
+
+    /// Все сохранения, новые сверху; те, что не открыть, — в конце.
+    pub fn list(&self) -> Result<Vec<Slot>, Error> {
+        let dir = match fs::read_dir(&self.dir) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(io(e)),
+        };
+        let mut all = vec![];
+        for f in dir {
+            let path = f.map_err(io)?.path();
+            if path.extension().is_some_and(|e| e == EXT) {
+                let slot = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                all.push(Slot { slot, meta: fs::read(&path).map_err(io).and_then(|b| meta(&b)) });
+            }
+        }
+        all.sort_by_key(|s| (std::cmp::Reverse(s.meta.as_ref().map_or(0, |m| m.at)), s.slot.clone()));
+        Ok(all)
+    }
+
+    /// Удалить сохранение вместе с прошлой записью.
+    pub fn remove(&self, slot: &str) -> Result<(), Error> {
+        for ext in [EXT, OLD] {
+            match fs::remove_file(self.path(slot, ext)?) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}

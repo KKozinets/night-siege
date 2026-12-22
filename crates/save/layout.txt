@@ -1,0 +1,46 @@
+версия 1
+файл: (Meta, {str → [u8]}, State)
+Act: at (i32, i32, i32), job Job, done f32, need f32
+B = Air | Grass | Dirt | Sand | Water | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Glass | Door | DoorOpen | Locked | Ladder | Rail | Gravel | Stair | Fence | Log | Leaves | Crop | Burnt | Slime | Cloth | Candle | Moss | Pine | Snow | Bed | Sofa | Table | Tv | Bath | CarBody | CarGlass | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Trunk | Boards
+Body: p (f32, f32, f32), yaw f32, hp f32, group u64, mode Mode, target ?u64, aware f32, sending f32, told bool, stun f32, hit f32, walk f32, speed f32, since f32, sees bool, node u32, path [u32], want ?u32, rest f32, off (f32, f32), turn f32
+Bottle: p (f32, f32, f32), v (f32, f32, f32)
+Cause = Horde | Blood | Fall | Thirst | Hunger | Infection | Poison | Illness | Cold | Fire | Blast
+Chase: field ([(u32, u16)], u32), at u32, t f32
+Difficulty = Easy | Normal | Hard
+Drop: p (f32, f32, f32), item Item, n u32, thing ?Thing
+End = Won | Taken
+Event = Sight | Lost | Noise | Trace | Silent | Done
+Event::Sight: who u64, g u64, at (i32, i32, i32), slime bool, gun bool
+Event::Lost: who u64, at (i32, i32, i32), dir (f32, f32)
+Event::Noise: what str, quiet bool, at (i32, i32, i32), g u64, near bool
+Event::Trace: g u64, at (i32, i32, i32), what str
+Event::Silent: g u64, at (i32, i32, i32), told bool
+Event::Done: g u64, what str, search bool
+Flow: goal u32, len u32, done u32, fix [(u32, u16)], wave ?[u32]
+Group: task Task, what str, spots [u32], place ?u64, arrived bool
+Health: wounds [Wound], germ f32, poison f32, illness f32, numb f32, cause ?Cause
+Horde: bodies [Body], groups [Group], seen [Sighting], traces Traces, doors [((i32, i32, i32), f32)], chase [Chase], noise_t f32, budget i32
+Hurt = Cut | Fracture | Bruise | Burn
+Item = Can | Water | Bandage | Medkit | Bottle | Boards | Knife | Axe | Pistol | Ammo | Key | Battery | Fuel | Pick | Grain | Rusk | Bread | Sausage | RawWater | Burner | Tablets | Tourniquet | Splint | Antibiotic | Painkiller | Charcoal | Jacket | SleepBag | Backpack | Vest
+Job = StartCar | Lock | Unboard | Search | Smear | Use | Fill | Sip | Vault
+Job::Lock: u64
+Job::Use: Item
+Job::Fill: bool
+Job::Sip: bool
+Meta: name str, at u64, setup Setup, lived f64, day u32, players u32
+Mode = Duty | Look | Chase | Dead
+Mode::Look: at u32, t f32, lost bool
+NavPatch: cells [(i32, i32, i32)], near [(u32, (u32, u32, u32, u32))]
+Origin: blocks u64, city u64, links u64
+Part = Head | Chest | Belly | ArmL | ArmR | LegL | LegR
+Player: p (f32, f32, f32), vy f32, yaw f32, pitch f32, ground bool, crouch bool, prone bool, running bool, moving bool, wet bool, light bool, hp f32, food f32, water f32, stamina f32, tired f32, heat f32, soaked f32, asleep ?Sleep, health Health, bag (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32), things [Thing], weapon ?Item, slime f32, swing f32, hurt f32, down bool, fell ?f64, act ?Act, kills u32, log [(f32, str)], journal [(str, ?(i32, i32, i32))], step f32, warned u8
+Rng: u64
+Setup: seed u64, day f32, density f32, difficulty Difficulty, escape bool
+Sighting: at (f32, f32, f32), t f32, dir (f32, f32)
+Sleep: t f32, faint bool, rest f32
+State: origin Origin, rules u64, players [Player], horde Horde, flows [?Flow], loot [((i32, i32, i32), [Item])], opened [(i32, i32, i32)], boards [((i32, i32, i32), f32)], bottles [Bottle], drops [Drop], events [Event], time f32, lived f64, clock f32, day u32, parts [u32], engine f32, end ?End, key_at (u64, i32), rng Rng, blocks [((i32, i32, i32), B)], nav NavPatch, links [u16], notes [(i32, i32, i32)]
+Task = Rest | Go | Search | Guard | Ambush | Surround
+Task::Search: left [u32], total u64
+Thing: item Item, wear f32, until f32
+Traces: doors [(i32, i32, i32)], boxes [(i32, i32, i32)], car_work bool
+Wound: part Part, kind Hurt, size f32, dressed bool, tied f32
