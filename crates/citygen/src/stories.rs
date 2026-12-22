@@ -383,7 +383,8 @@ impl City {
                         B::Air | B::Stair | B::Ladder | B::Fence | B::Log | B::Leaves => b,
                         // Железная дверь на балкон уцелела, комнатные сгорели.
                         B::Door | B::DoorOpen | B::Locked => if edge { b } else { B::Air },
-                        _ if edge => if self.r.chance(0.5) { B::Burnt } else { b },
+                        // Копоть поднимается: под потолком стена чёрная, у пола почти чистая.
+                        _ if edge => if self.r.chance([0.04, 0.22, 0.88][h as usize]) { B::Burnt } else { b },
                         B::Wallpaper => if h > 0 && self.r.chance(0.3) { B::Air } else { B::Burnt },
                         b if b.loot() => B::Air,
                         _ => if self.r.chance(0.6) { B::Air } else { B::Burnt },

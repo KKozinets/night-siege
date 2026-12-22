@@ -6,7 +6,7 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--touch` — кнопки для пальцев, как на телефоне, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
@@ -41,7 +41,7 @@ pub struct Shot {
     bare: bool,
     steps: u32,
     /// Все наряды и движения рядами.
-    parade: bool,
+    parade: u8,
     /// Доля удара от первого лица, на которой снять кадр.
     swing: Option<f32>,
     /// Сколько кадров замерить после снимка.
@@ -146,7 +146,8 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = value()?.split(',').map(|v| num(v.trim().into())).collect::<Result<Vec<_>, _>>()?;
                 s.stage.body_at = Some(v.try_into().map_err(|_| "--state: нужны здоровье,еда,вода,силы".to_string())?);
             }
-            "--parade" => s.parade = true,
+            "--parade" => s.parade = 1,
+            "--dead" => s.parade = 2,
             "--frames" => s.frames = num(value()?)? as u32,
             "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,

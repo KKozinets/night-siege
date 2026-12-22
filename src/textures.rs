@@ -592,7 +592,7 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         }
         L::Tuft => {
             // Стебли дугой от корня: у каждого свой рост, наклон и цвет, часть сухая.
-            let mut p = px(rgb(0x55702f), 0.0, 0.9);
+            let mut p = px(rgb(0x4a6031), 0.0, 0.9);
             p.a = 0.0;
             let y = 1.0 - v;
             for k in 0..22 {
@@ -605,7 +605,7 @@ fn paint(l: L, u: f32, v: f32) -> Px {
                 let d = (u - root - lean * t * t * tall * 0.75).abs();
                 if d < 0.017 * (1.0 - t).powf(0.7) + 0.003 {
                     let dry = step(0.62, 0.8, r(3));
-                    p.c = mul(mix(mix(rgb(0x2f4419), rgb(0x7d9a45), t * 0.8 + r(4) * 0.2), rgb(0xa8965a), dry), 0.8 + 0.4 * r(5));
+                    p.c = mul(mix(mix(rgb(0x2a3c1b), rgb(0x627a42), t * 0.8 + r(4) * 0.2), rgb(0x8a7c52), dry * 0.85), 0.8 + 0.35 * r(5));
                     p.a = 1.0;
                 }
             }

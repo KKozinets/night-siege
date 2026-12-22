@@ -72,12 +72,15 @@ fn rest(i: Option<Item>) -> Transform {
 }
 
 const SKIN: Ink = Ink::new([0.46, 0.265, 0.18], Stuff::Flesh);
+const GLOVE: Ink = Ink::new([0.034, 0.030, 0.026], Stuff::Cloth);
 const SLEEVE: Ink = Ink::new([0.060, 0.068, 0.045], Stuff::Cloth);
 /// Рука, которая держит рукоять в точке at. s: −1 левая, 1 правая; fingers — куда смотрят костяшки, thumb — где большой палец,
 /// elbow — направление от запястья к локтю. Всё в осях оружия.
 fn arm(s: f32, at: Vec3, fingers: Vec3, thumb: Vec3, elbow: Vec3, curl: f32) -> Solid {
     let mut l = Lumps::new(3.0 + s);
     figure::hand(&mut l, s, SKIN, curl, false);
+    // Перчатка без пальцев.
+    l.dye([0.0, -0.272, 0.002], [0.05, 0.053, 0.053], GLOVE);
     let thumb = (thumb - fingers * thumb.dot(fingers)).normalize();
     let turn = Quat::from_mat3(&Mat3::from_cols(fingers.cross(thumb), -fingers, -thumb));
     // Рукоять лежит у основания пальцев.
@@ -87,8 +90,9 @@ fn arm(s: f32, at: Vec3, fingers: Vec3, thumb: Vec3, elbow: Vec3, curl: f32) -> 
     let p = |k: f32| (wrist + elbow.normalize() * k).to_array();
     let mut l = Lumps::new(9.0 + s);
     l.fold = 0.004;
-    l.rod(p(-0.005), p(0.06), 0.0255, 0.029, 0.0, SKIN);
-    l.rod(p(0.03), p(0.05), 0.036, 0.038, 0.006, SLEEVE);
+    l.rod(p(-0.012), p(0.06), 0.0275, 0.03, 0.0, GLOVE);
+    // Подвёрнутая манжета.
+    l.rod(p(0.034), p(0.058), 0.0385, 0.041, 0.002, SLEEVE.dim(0.8));
     l.rod(p(0.045), p(0.46), 0.035, 0.056, 0.01, SLEEVE);
     all.add(&l.mesh(0.0085));
     all
