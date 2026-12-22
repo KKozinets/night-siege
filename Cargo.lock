@@ -3089,6 +3089,7 @@ name = "hive"
 version = "0.1.0"
 dependencies = [
  "horde",
+ "save",
  "serde_json",
  "sim",
  "world",
