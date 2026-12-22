@@ -1,0 +1,257 @@
+//! Общее для всех экранов: краски, шрифты, клавиша в рамке, пункты меню, списки с прокруткой.
+//! Размеры даны для экрана высотой 1080 точек, на другом всё растёт и сжимается вместе с ним.
+use crate::{Menu, Phase, Quit, icons::PAD, input::Controls, menu::Page};
+use bevy::{
+    input::mouse::{MouseScrollUnit, MouseWheel},
+    picking::hover::Hovered,
+    post_process::dof::{DepthOfField, DepthOfFieldMode},
+    prelude::*,
+    text::{FontWeight, LineHeight},
+    ui::InteractionDisabled,
+    ui_widgets::{Activate, Button},
+};
+use sim::{Difficulty, Item};
+
+pub const BONE: Color = Color::srgb(0.914, 0.882, 0.812);
+pub const DIM: Color = Color::srgb(0.659, 0.624, 0.549);
+pub const INK: Color = Color::srgb(0.102, 0.094, 0.078);
+/// Единственный акцент: выбранное и то, чего мало.
+pub const RUST: Color = Color::srgb(0.851, 0.467, 0.169);
+/// Только опасность: заливка и надпись.
+pub const RED: Color = Color::srgb(0.824, 0.227, 0.165);
+pub const ALARM: Color = Color::srgb(0.937, 0.416, 0.341);
+/// Ниже — шкала тела напоминает о себе; ещё ниже — опасность.
+pub const LOW: f32 = 40.0;
+pub const DANGER: f32 = 20.0;
+/// Затемнение мира под открытым экраном. Прозрачность складывается в линейном свете, поэтому число кажется большим.
+pub const VEIL: Color = Color::srgba(0.035, 0.031, 0.026, 0.94);
+/// Поле экрана слева, верх заголовка и верх содержимого.
+pub const LEFT: f32 = 120.0;
+pub const TOP: f32 = 84.0;
+pub const BODY: f32 = 192.0;
+/// Обычный текст и пункт меню.
+pub const TEXT: f32 = 26.0;
+pub const ITEM: f32 = 42.0;
+
+#[derive(Resource)]
+pub struct Fonts {
+    /// Трафарет: заголовки, числа, клавиши.
+    pub head: Handle<Font>,
+    pub text: Handle<Font>,
+    /// Почерк записок.
+    pub hand: Handle<Font>,
+}
+impl FromWorld for Fonts {
+    fn from_world(w: &mut World) -> Self {
+        let mut f = w.resource_mut::<Assets<Font>>();
+        // Во встроенном шрифте Bevy нет кириллицы. Шрифты зашиты в программу и не зависят от папки запуска.
+        let mut add = |b: &[u8]| f.add(Font::from_bytes(b.to_vec()));
+        Fonts {
+            head: add(include_bytes!("../assets/fonts/Oswald.ttf")),
+            text: add(include_bytes!("../assets/fonts/RobotoCondensed.ttf")),
+            hand: add(include_bytes!("../assets/fonts/Caveat.ttf")),
+        }
+    }
+}
+
+/// Что открыто поверх партии.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Screen {
+    #[default]
+    Game,
+    Pause,
+    Help,
+    Bag,
+    Journal,
+}
+
+/// Что делает пункт.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub enum Press {
+    Resume,
+    /// Экран управления из паузы.
+    Help,
+    /// Закончить партию и выйти в главное меню.
+    Leave,
+    /// К настройкам новой партии после итога.
+    Again,
+    Quit,
+    /// Страница главного меню.
+    Page(Page),
+    /// Игра по сети. Пункт ждёт экрана, где собираются игроки.
+    Net,
+    /// Вещь в сумке: левая кнопка — главное действие, правая — положить.
+    Thing(Item),
+    /// Записка по порядку в списке.
+    Note(usize),
+    /// Длина суток и число тел: на ступень меньше или больше.
+    Day(i32),
+    Density(i32),
+    Level(Difficulty),
+    Escape(bool),
+    Seed,
+    Start,
+}
+/// Пункт выбран и так: выделен без курсора.
+#[derive(Component)]
+pub struct Chosen;
+
+/// Список, который листают колесом.
+#[derive(Component)]
+pub struct Scroll;
+
+/// Обычный текст.
+pub fn text(f: &Fonts, s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+    (Text::new(s), TextFont { font: f.text.clone().into(), font_size: FontSize::Px(size), ..default() }, TextColor(color))
+}
+/// Заголовок по трафарету, который может перейти на вторую строку. `weight` от 200 до 700.
+pub fn head(f: &Fonts, s: impl Into<String>, size: f32, weight: u16, color: Color) -> impl Bundle {
+    (Text::new(s), TextFont { font: f.head.clone().into(), font_size: FontSize::Px(size), weight: FontWeight(weight), ..default() }, LineHeight::RelativeToFont(1.1), TextColor(color))
+}
+/// То же одной строкой: число, клавиша, пункт меню.
+pub fn stencil(f: &Fonts, s: impl Into<String>, size: f32, weight: u16, color: Color) -> impl Bundle {
+    (head(f, s, size, weight, color), TextLayout::no_wrap())
+}
+/// Написанное рукой.
+pub fn written(f: &Fonts, s: impl Into<String>, size: f32) -> impl Bundle {
+    (Text::new(s), TextFont { font: f.hand.clone().into(), font_size: FontSize::Px(size), weight: FontWeight(500), ..default() }, TextColor(INK))
+}
+/// Тень под надписью поверх мира: читается и на светлых обоях, и ночью.
+pub fn shade() -> TextShadow {
+    TextShadow { offset: Vec2::new(0.0, 2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.75) }
+}
+pub fn title(f: &Fonts, s: impl Into<String>) -> impl Bundle {
+    (at(LEFT, TOP - 4.0), children![stencil(f, s, 58.0, 600, BONE)])
+}
+/// Клавиша в рамке.
+pub fn key(f: &Fonts, s: impl Into<String>, color: Color) -> impl Bundle {
+    (
+        Node { min_width: px(34), height: px(34), padding: UiRect::horizontal(px(7)), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, flex_shrink: 0.0, ..default() },
+        BorderColor::all(color),
+        children![(stencil(f, s, 21.0, 500, color), shade())],
+    )
+}
+
+pub fn at(left: f32, top: f32) -> Node {
+    Node { position_type: PositionType::Absolute, left: px(left), top: px(top), ..default() }
+}
+pub fn column(gap: f32) -> Node {
+    Node { flex_direction: FlexDirection::Column, row_gap: px(gap), ..default() }
+}
+pub fn row(gap: f32) -> Node {
+    Node { align_items: AlignItems::Center, column_gap: px(gap), ..default() }
+}
+/// Картинка-квадрат.
+pub fn picture(size: f32) -> Node {
+    Node { width: px(size), height: px(size), flex_shrink: 0.0, ..default() }
+}
+/// Место знака и сторона его картинки. Поле картинки вылезает за отступы, чтобы силуэт встал ровно по сетке.
+pub fn glyph(size: f32) -> (Node, f32) {
+    let all = size * (48.0 + 2.0 * PAD) / 48.0;
+    (Node { margin: UiRect::all(px((size - all) / 2.0)), ..picture(all) }, all)
+}
+/// На сколько закрашен знак снизу. Низ силуэта на 46-й клетке, верх на второй.
+pub fn level(all: f32, v: f32) -> Val {
+    px((all * (2.0 + PAD + 44.0 * (v / 100.0).clamp(0.0, 1.0)) / (48.0 + 2.0 * PAD) * 4.0).round() / 4.0)
+}
+/// Окно, сквозь которое видна закрашенная часть знака.
+pub fn window(all: f32, v: f32) -> Node {
+    Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: px(all), height: level(all, v), overflow: Overflow::clip(), ..default() }
+}
+/// Мало — ржавый, опасно мало — красный.
+pub fn tone(v: f32) -> Color {
+    if v < DANGER {
+        RED
+    } else if v < LOW {
+        RUST
+    } else {
+        BONE
+    }
+}
+
+/// Весь экран.
+pub fn full() -> Node {
+    Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() }
+}
+/// Пункт меню: одна надпись, под курсором ржавая.
+pub fn item(f: &Fonts, label: impl Into<String>, size: f32, p: Press) -> impl Bundle {
+    (p, Button, Hovered::default(), Node::default(), children![stencil(f, label, size, 400, BONE)])
+}
+pub fn show(n: &mut Mut<Node>, on: bool) {
+    let d = if on { Display::Flex } else { Display::None };
+    if n.display != d {
+        n.display = d;
+    }
+}
+
+fn tint(all: Query<(&Hovered, &Press, &Children, Has<Chosen>, Has<InteractionDisabled>)>, mut colors: Query<&mut TextColor>) {
+    for (h, p, kids, chosen, off) in &all {
+        if matches!(p, Press::Thing(_)) {
+            continue;
+        }
+        if let Some(mut c) = kids.first().and_then(|k| colors.get_mut(*k).ok()) {
+            c.set_if_neq(TextColor(if off { DIM.with_alpha(0.5) } else if h.0 || chosen { RUST } else { BONE }));
+        }
+    }
+}
+
+fn pressed(e: On<Activate>, all: Query<&Press>, mut screen: ResMut<Screen>, mut menu: ResMut<Menu>, mut c: ResMut<Controls>, mut next: ResMut<NextState<Phase>>, mut quit: MessageWriter<Quit>) {
+    let Ok(p) = all.get(e.entity) else { return };
+    match *p {
+        Press::Resume => *screen = Screen::Game,
+        Press::Help => *screen = Screen::Help,
+        Press::Leave | Press::Again => {
+            menu.shuffle();
+            menu.page = if *p == Press::Again { Page::New } else { Page::Home };
+            next.set(Phase::Menu);
+        }
+        Press::Quit => {
+            quit.write(Quit::Success);
+        }
+        Press::Page(to) => menu.page = to,
+        // Записку открывает свой экран.
+        Press::Net | Press::Note(_) => {}
+        Press::Thing(i) => c.apply(i),
+        Press::Day(d) => menu.day(d),
+        Press::Density(d) => menu.density(d),
+        Press::Level(l) => menu.setup.difficulty = l,
+        Press::Escape(on) => menu.setup.escape = on,
+        Press::Seed => menu.shuffle(),
+        Press::Start => next.set(Phase::Loading),
+    }
+}
+
+fn wheel(mut wheel: MessageReader<MouseWheel>, mut lists: Query<(&mut ScrollPosition, &ComputedNode, &InheritedVisibility), With<Scroll>>) {
+    let d: f32 = wheel.read().map(|w| if w.unit == MouseScrollUnit::Line { w.y * 61.0 } else { w.y }).sum();
+    for (mut pos, node, seen) in &mut lists {
+        let max = ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.0);
+        // Закрытый список при следующем открытии стоит с начала.
+        let to = if seen.get() { (pos.y - d).clamp(0.0, max) } else { 0.0 };
+        if pos.y != to {
+            pos.y = to;
+        }
+    }
+}
+
+/// Макет рассчитан на 1920×1080. На узком экране решает ширина, иначе сумка не влезет.
+fn scale(window: Single<&Window>, mut s: ResMut<UiScale>) {
+    let to = (window.height() / 1080.0).min(window.width() / 1920.0).max(0.3);
+    if (s.0 - to).abs() > 1e-4 {
+        s.0 = to;
+    }
+}
+
+/// Под открытым экраном мир не в фокусе.
+fn blur(mut commands: Commands, screen: Res<Screen>, eye: Single<(Entity, Has<DepthOfField>), With<crate::player::Eye>>, window: Single<&Window>) {
+    let want = *screen != Screen::Game;
+    if want && !eye.1 {
+        // Всё дальше вытянутой руки расплывается одинаково.
+        commands.entity(eye.0).insert(DepthOfField { mode: DepthOfFieldMode::Gaussian, focal_distance: 0.05, aperture_f_stops: 0.02, max_circle_of_confusion_diameter: window.physical_height() as f32 / 24.0, max_depth: 60.0, ..default() });
+    } else if !want && eye.1 {
+        commands.entity(eye.0).remove::<DepthOfField>();
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Fonts>().init_resource::<crate::icons::Icons>().init_resource::<Screen>().add_systems(Update, (scale, tint, wheel, blur)).add_observer(pressed);
+}
