@@ -562,7 +562,7 @@ fn doors(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
             p.spawn(text(f, format!("Ещё не готовы: {}", wait.join(", ")), TEXT, DIM));
         }
         if !gone.is_empty() {
-            p.spawn(text(f, format!("Можно начать без тех, кого нет ({}). Их вещи и место сохранятся, войти можно будет и посреди партии", gone.join(", ")), TEXT, DIM));
+            p.spawn(text(f, format!("Можно начать без них: {}. Вещи и место сохранятся, войти можно и посреди партии", gone.join(", ")), TEXT, DIM));
         }
         let mut e = p.spawn(item(f, "Начать", ITEM, Press::Go));
         if !s.start {
