@@ -4,12 +4,18 @@
 //! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
 //! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
-//! `--pause`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса).
+//! `--pause`, `--help`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
+//! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
+//! `--row` (показать быстрые клавиши). `--menu home|new|help` (страница главного меню, такие снимки идут первыми).
+//! `--size 1920x1080` — размер окна.
 use crate::{
     Phase, Quit,
     chunks::Chunks,
+    hud::Hud,
     input::Controls,
+    menu::{Menu, Page},
     player::Eye,
+    screens::Point,
     session::{Session, Stage},
     ui::Screen,
 };
@@ -17,6 +23,7 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
 };
+use sim::Item;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default)]
@@ -30,6 +37,17 @@ pub struct Shot {
     screen: Screen,
     bare: bool,
     steps: u32,
+    /// Быстрые клавиши на виду.
+    row: bool,
+    /// Вещь под курсором в сумке.
+    point: Option<Item>,
+    /// Снять страницу главного меню, а не партию.
+    page: Option<Page>,
+}
+impl Shot {
+    pub fn menu(&self) -> bool {
+        self.page.is_some()
+    }
 }
 
 /// Очередь снимков. Пока она есть, партия стоит, а мышь не захватывается.
@@ -43,13 +61,16 @@ pub struct Shots {
 
 pub struct Args {
     pub seed: Option<u64>,
+    /// Окно, точек.
+    pub size: (u32, u32),
     pub shots: Vec<Shot>,
 }
 
 /// Разбор командной строки. Ошибка — текст для человека.
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
-    let (mut seed, mut shots) = (None, Vec::<Shot>::new());
+    let (mut seed, mut size, mut shots) = (None, (1280, 720), Vec::<Shot>::new());
+    let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
         let num = |v: String| v.parse::<f32>().map_err(|_| format!("{k}: не число: {v}"));
@@ -57,6 +78,11 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--seed" => {
                 let v = value()?;
                 seed = Some(v.parse().map_err(|_| format!("--seed: не число: {v}"))?);
+                continue;
+            }
+            "--size" => {
+                let v = value()?;
+                size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or(format!("--size: нужно 1920x1080, а не {v}"))?;
                 continue;
             }
             "--shot" => {
@@ -84,9 +110,22 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--drops" => s.stage.drops = true,
             "--traps" => s.stage.traps = true,
             "--planks" => s.stage.planks = true,
-            "--hold" => {
-                let v = value()?;
-                s.stage.hold = Some(sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("--hold: нет предмета {v}"))?);
+            "--hold" => s.stage.hold = Some(thing(&k, value()?)?),
+            "--point" => s.point = Some(thing(&k, value()?)?),
+            "--state" => {
+                let v = value()?.split(',').map(|v| num(v.trim().into())).collect::<Result<Vec<_>, _>>()?;
+                s.stage.body_at = Some(v.try_into().map_err(|_| "--state: нужны здоровье,еда,вода,силы".to_string())?);
+            }
+            "--loot" => s.stage.loot = true,
+            "--row" => s.row = true,
+            "--help" => s.screen = Screen::Help,
+            "--menu" => {
+                s.page = Some(match value()?.as_str() {
+                    "home" => Page::Home,
+                    "new" => Page::New,
+                    "help" => Page::Help,
+                    v => return Err(format!("--menu: home, new или help, а не {v}")),
+                });
             }
             "--sleep" => s.stage.sleep = true,
             "--end" => s.stage.end = true,
@@ -95,7 +134,29 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             _ => return Err(format!("неизвестный ключ {k}")),
         }
     }
-    Ok(Args { seed, shots })
+    Ok(Args { seed, size, shots })
+}
+
+/// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.
+fn pages(mut commands: Commands, mut q: ResMut<Shots>, mut menu: ResMut<Menu>, mut next: ResMut<NextState<Phase>>, busy: Query<(), With<Screenshot>>, mut quit: MessageWriter<Quit>) {
+    let Some(shot) = q.list.first().cloned() else {
+        quit.write(Quit::Success);
+        return;
+    };
+    let Some(page) = shot.page else {
+        next.set(Phase::Loading);
+        return;
+    };
+    menu.page = page;
+    let n = q.wait.unwrap_or(0);
+    q.wait = Some(n + 1);
+    // Первые кадры пустые: видеокарта ещё готовит рисование.
+    if n == 60 {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path));
+    } else if n > 62 && busy.is_empty() {
+        q.list.remove(0);
+        q.wait = None;
+    }
 }
 
 fn run(
@@ -104,7 +165,7 @@ fn run(
     mut s: ResMut<Session>,
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
-    mut ui: Query<&mut Node, Without<ChildOf>>,
+    (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, Without<ChildOf>>),
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
     busy: Query<(), With<Screenshot>>,
@@ -116,13 +177,22 @@ fn run(
         return;
     };
     let Some(n) = q.wait else {
-        s.stage(&shot.stage);
+        s.stage(&Stage { loot: false, ..shot.stage.clone() });
+        // То, что дано сразу, новостью не считается, подобранное — считается.
+        hud.reset(&s.now().me);
+        if shot.stage.loot {
+            s.stage(&Stage { loot: true, ..default() });
+        }
+        if shot.row {
+            hud.row();
+        }
+        point.item = shot.point;
         let me = s.now().people[s.me()];
         info!("снимок {} с места {:?}, yaw {:.2}, pitch {:.2}", shot.path.display(), me.p, me.yaw, me.pitch);
         (c.yaw, c.pitch, c.light) = (me.yaw, me.pitch, shot.light);
         *screen = shot.screen;
-        for mut n in &mut ui {
-            n.display = if shot.bare { Display::None } else { Display::Flex };
+        for mut t in &mut bare {
+            t.scale = Vec2::splat(if shot.bare { 0.0 } else { 1.0 });
         }
         // Фонарик и сообщения появляются после шага партии.
         for _ in 0..shot.steps.max(1) {
@@ -156,7 +226,7 @@ fn run(
 pub fn plugin(shots: Vec<Shot>) -> impl Fn(&mut App) {
     move |app| {
         if !shots.is_empty() {
-            app.insert_resource(Shots { list: shots.clone(), wait: None, asked: false }).add_systems(PostUpdate, run.run_if(in_state(Phase::Play)));
+            app.insert_resource(Shots { list: shots.clone(), wait: None, asked: false }).add_systems(PostUpdate, (pages.run_if(in_state(Phase::Menu)), run.run_if(in_state(Phase::Play))));
         }
     }
 }
@@ -176,12 +246,16 @@ mod tests {
         assert_eq!(a.shots[0].stage.at, Some([1.0, 2.0, 3.0, -1.5, 0.2]));
         assert!(a.shots[0].light && !a.shots[1].light);
         assert_eq!(a.shots[1].stage.hour, Some(23.5));
+        let a = args("--size 1920x1080 --shot m.png --menu new --shot b.png --bag --point Bandage --state 36,80,15,90").unwrap();
+        assert_eq!((a.size, a.shots[0].menu(), a.shots[1].menu()), ((1920, 1080), true, false));
+        assert_eq!((a.shots[1].point, a.shots[1].stage.body_at), (Some(Item::Bandage), Some([36.0, 80.0, 15.0, 90.0])));
     }
 
     #[test]
     fn bad_keys_are_named() {
         assert!(args("--hour 5").is_err_and(|e| e.contains("--shot")));
         assert!(args("--shot a.png --at 1,2").is_err());
+        assert!(args("--size 100").is_err() && args("--shot a.png --point Sword").is_err());
         assert!(args("--seed").is_err_and(|e| e.contains("--seed")));
     }
 }

@@ -1,6 +1,11 @@
-//! Экран новой партии: город, сутки, улей, сложность, режим (P-03) и экран загрузки.
+//! Главное меню, создание партии (город, сутки, улей, сложность, режим, P-03) и экран загрузки.
 use crate::{Phase, ui::*};
-use bevy::prelude::*;
+use bevy::{
+    asset::RenderAssetUsages,
+    image::{CompressedImageFormats, ImageSampler, ImageType},
+    prelude::*,
+    ui::InteractionDisabled,
+};
 use sim::{DIFFICULTIES, Rules, Setup};
 
 /// Ступени настроек. Границы даёт `sim`, за них ступень не выйдет.
@@ -15,12 +20,13 @@ pub struct Menu {
     pub setup: Setup,
     /// Почему партия не началась.
     pub error: Option<String>,
+    pub page: Page,
     rules: Rules,
 }
 impl Menu {
     pub fn new(seed: u64) -> Self {
         let rules = Rules::standard();
-        Menu { setup: Setup::new(seed, &rules), error: None, rules }
+        Menu { setup: Setup::new(seed, &rules), error: None, page: Page::Home, rules }
     }
     /// Другой город.
     pub fn shuffle(&mut self) {
@@ -45,13 +51,22 @@ impl Menu {
     fn about(&self) -> String {
         let l = self.rules.modes.level(self.setup.difficulty);
         let v: Vec<String> = [("урон", l.bite), ("голод и жажда", l.needs), ("находки", l.loot), ("заметность", l.notice), ("слух улья", l.hearing)].iter().filter(|x| x.1 != 1.0).map(|x| format!("{} {:+.0}%", x.0, (x.1 - 1.0) * 100.0)).collect();
-        if v.is_empty() { "Без поправок".into() } else { crate::session::capital(&v.join(", ")) }
+        if v.is_empty() { "Урон, голод и находки обычные".into() } else { crate::session::capital(&v.join(", ")) }
     }
 }
 
 /// Соседняя ступень: d < 0 — меньше, d > 0 — больше.
 fn shift(steps: &[f32], v: f32, d: i32) -> f32 {
     if d > 0 { steps.iter().copied().find(|s| *s > v + 1e-3) } else { steps.iter().rev().copied().find(|s| *s < v - 1e-3) }.unwrap_or(v)
+}
+
+/// Страница меню.
+#[derive(Component, Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    #[default]
+    Home,
+    New,
+    Help,
 }
 
 #[derive(Component)]
@@ -64,85 +79,134 @@ enum Label {
     Day,
     Density,
     About,
-    Escape,
     Goal,
     Error,
 }
+/// Размытый снимок города под меню: пока партии нет, показать нечего.
+#[derive(Resource)]
+struct Back(Handle<Image>);
+impl FromWorld for Back {
+    fn from_world(w: &mut World) -> Self {
+        let i = Image::from_buffer(include_bytes!("../assets/menu.png"), ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD).expect("картинка меню зашита в программу");
+        Back(w.resource_mut::<Assets<Image>>().add(i))
+    }
+}
 
-fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>) {
-    commands.spawn((Root, full(), BackgroundColor(Color::srgb(0.03, 0.03, 0.028)), GlobalZIndex(10))).with_children(|p| {
-        p.spawn(sheet(720.0)).with_children(|p| {
-            p.spawn(text(&f.bold, "Night Siege", 32.0, INK));
-            p.spawn((Label::Goal, text(&f.text, "", 16.0, DIM)));
-            let line = |p: &mut ChildSpawnerCommands, name: &str, fill: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
-                p.spawn(row(STEP)).with_children(|p| {
-                    p.spawn(Node { width: px(STEP * 22.0), flex_shrink: 0.0, ..default() }).with_child(text(&f.text, name, 16.0, DIM));
-                    fill(p);
+fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Back>) {
+    commands.spawn((Root, full(), ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }, GlobalZIndex(10))).with_children(|p| {
+        p.spawn((Page::Home, full())).with_children(|p| {
+            p.spawn(at(LEFT, TOP - 4.0)).with_child(stencil(&f, "NIGHT SIEGE", 110.0, 600, BONE));
+            p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
+                p.spawn(item(&f, "Новая партия", ITEM, Press::Page(Page::New)));
+                p.spawn((item(&f, "Игра по сети", ITEM, Press::Net), InteractionDisabled));
+                p.spawn(item(&f, "Управление", ITEM, Press::Page(Page::Help)));
+                p.spawn(item(&f, "Выйти", ITEM, Press::Quit));
+            });
+        });
+        p.spawn((Page::Help, full())).with_children(|p| crate::screens::help(p, &f));
+        p.spawn((Page::New, full())).with_children(|p| {
+            p.spawn(title(&f, "НОВАЯ ПАРТИЯ"));
+            p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(34), ..at(LEFT, BODY) }).with_children(|p| fields(p, &f, &menu));
+            p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
+                p.spawn((Label::Error, text(&f, "", TEXT, ALARM)));
+                p.spawn(item(&f, "Начать", ITEM, Press::Start));
+                p.spawn(row(16.0)).with_children(|p| {
+                    p.spawn(key(&f, "Esc", DIM));
+                    p.spawn(text(&f, "Назад", TEXT, DIM));
                 });
-            };
-            line(p, "Город", &mut |p| {
-                value(p, &f, Label::Seed);
-                p.spawn(button(&f, "Другой", 16.0, Press::Seed));
-                p.spawn(text(&f.text, "или наберите номер", 14.0, DIM));
-            });
-            line(p, "Сутки длятся", &mut |p| {
-                value(p, &f, Label::Day);
-                p.spawn(button(&f, "−", 16.0, Press::Day(-1)));
-                p.spawn(button(&f, "+", 16.0, Press::Day(1)));
-            });
-            line(p, "Тел в городе", &mut |p| {
-                value(p, &f, Label::Density);
-                p.spawn(button(&f, "−", 16.0, Press::Density(-1)));
-                p.spawn(button(&f, "+", 16.0, Press::Density(1)));
-            });
-            line(p, "Сложность", &mut |p| {
-                for d in DIFFICULTIES {
-                    p.spawn(button(&f, menu.rules.modes.level(d).name.clone(), 16.0, Press::Level(d)));
-                }
-            });
-            line(p, "", &mut |p| {
-                p.spawn((Label::About, text(&f.text, "", 14.0, DIM)));
-            });
-            line(p, "Режим «Побег»", &mut |p| {
-                value(p, &f, Label::Escape);
-                p.spawn(button(&f, "Переключить", 16.0, Press::Escape));
-            });
-            p.spawn((Label::Error, text(&f.text, "", 16.0, BAD)));
-            p.spawn(row(STEP)).with_children(|p| {
-                p.spawn(button(&f, "Начать", 20.0, Press::Start));
-                p.spawn(button(&f, "Выйти", 20.0, Press::Quit));
             });
         });
     });
 }
-fn value(p: &mut ChildSpawnerCommands, f: &Fonts, l: Label) {
-    p.spawn(Node { width: px(STEP * 20.0), flex_shrink: 0.0, ..default() }).with_child((l, text(&f.bold, "", 16.0, INK)));
+
+/// Настройки партии: слева название, справа значение и то, чем его меняют.
+fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
+    const SIZE: f32 = 32.0;
+    let line = |p: &mut ChildSpawnerCommands, name: &str, fill: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
+        p.spawn(Node { align_items: AlignItems::FlexStart, ..row(0.0) }).with_children(|p| {
+            p.spawn(Node { width: px(260), flex_shrink: 0.0, padding: UiRect::top(px(4)), ..default() }).with_child(text(f, name, TEXT, DIM));
+            fill(p);
+        });
+    };
+    let choice = |p: &mut ChildSpawnerCommands, all: &[(&str, Press)]| {
+        p.spawn(row(40.0)).with_children(|p| {
+            for (t, press) in all {
+                p.spawn(item(f, *t, SIZE, *press));
+            }
+        });
+    };
+    // Ступени: меньше, значение, больше.
+    let steps = |p: &mut ChildSpawnerCommands, l: Label, less: Press, more: Press| {
+        p.spawn(row(0.0)).with_children(|p| {
+            let square = || (Node { width: px(48), height: px(48), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BorderColor::all(DIM));
+            p.spawn(item(f, "−", SIZE, less)).insert(square());
+            p.spawn(Node { width: px(150), justify_content: JustifyContent::Center, ..default() }).with_child((l, stencil(f, "", SIZE, 400, BONE)));
+            p.spawn(item(f, "+", SIZE, more)).insert(square());
+        });
+    };
+    line(p, "Режим", &mut |p| {
+        p.spawn(column(8.0)).with_children(|p| {
+            choice(p, &[("Выжить", Press::Escape(false)), ("Побег", Press::Escape(true))]);
+            p.spawn((Label::Goal, text(f, "", TEXT, DIM)));
+        });
+    });
+    line(p, "Сложность", &mut |p| {
+        p.spawn(column(8.0)).with_children(|p| {
+            let names = DIFFICULTIES.map(|d| (menu.rules.modes.level(d).name.as_str(), Press::Level(d)));
+            choice(p, &names);
+            p.spawn((Label::About, text(f, "", TEXT, DIM)));
+        });
+    });
+    line(p, "Сутки длятся", &mut |p| steps(p, Label::Day, Press::Day(-1), Press::Day(1)));
+    line(p, "Зомби в городе", &mut |p| steps(p, Label::Density, Press::Density(-1), Press::Density(1)));
+    line(p, "Город", &mut |p| {
+        p.spawn(column(8.0)).with_children(|p| {
+            p.spawn(row(40.0)).with_children(|p| {
+                p.spawn((Label::Seed, stencil(f, "", SIZE, 400, BONE)));
+                p.spawn(item(f, "Другой", SIZE, Press::Seed));
+            });
+            p.spawn(text(f, "Номер можно набрать цифрами. С одним номером город тот же", TEXT, DIM));
+        });
+    });
 }
 
-fn write(menu: Res<Menu>, mut labels: Query<(&Label, &mut Text)>, levels: Query<(&Press, &Children)>, mut colors: Query<&mut TextColor>) {
+fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mut Text)>, mut pages: Query<(&Page, &mut Node)>, choices: Query<(Entity, &Press, Has<Chosen>)>) {
     let s = &menu.setup;
+    for (p, mut n) in &mut pages {
+        show(&mut n, *p == menu.page);
+    }
     for (l, mut t) in &mut labels {
         t.set_if_neq(Text(match l {
             Label::Seed => format!("№ {}", s.seed),
             Label::Day => format!("{:.0} мин", s.day),
-            Label::Density => format!("{:.0}% от обычного", s.density * 100.0),
+            Label::Density => format!("{:.0}%", s.density * 100.0),
             Label::About => menu.about(),
-            Label::Escape => if s.escape { "включён" } else { "выключен" }.into(),
-            Label::Goal => format!("{}.", menu.rules.modes.goal(s.escape)),
+            Label::Goal => menu.rules.modes.goal(s.escape).into(),
             Label::Error => menu.error.clone().unwrap_or_default(),
         }));
     }
-    for (p, kids) in &levels {
-        if let Press::Level(d) = *p
-            && let Some(mut c) = kids.first().and_then(|k| colors.get_mut(*k).ok())
-        {
-            c.set_if_neq(TextColor(if d == s.difficulty { ACCENT } else { INK }));
+    for (e, p, was) in &choices {
+        let on = match *p {
+            Press::Level(d) => d == s.difficulty,
+            Press::Escape(v) => v == s.escape,
+            _ => false,
+        };
+        if on && !was {
+            commands.entity(e).insert(Chosen);
+        } else if !on && was {
+            commands.entity(e).remove::<Chosen>();
         }
     }
 }
 
 fn keys(keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut next: ResMut<NextState<Phase>>) {
     use KeyCode::*;
+    if keys.just_pressed(Escape) {
+        menu.page = Page::Home;
+    }
+    if menu.page != Page::New {
+        return;
+    }
     let digits = [(Digit0, Numpad0), (Digit1, Numpad1), (Digit2, Numpad2), (Digit3, Numpad3), (Digit4, Numpad4), (Digit5, Numpad5), (Digit6, Numpad6), (Digit7, Numpad7), (Digit8, Numpad8), (Digit9, Numpad9)];
     for (n, (a, b)) in digits.into_iter().enumerate() {
         if keys.any_just_pressed([a, b]) {
@@ -157,15 +221,19 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut next: ResMu
     }
 }
 
-fn waiting(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>) {
-    commands.spawn((Wait, full(), BackgroundColor(Color::srgb(0.03, 0.03, 0.028)), GlobalZIndex(10), children![text(&f.text, format!("Строится город № {}", menu.setup.seed), 20.0, INK)]));
+fn waiting(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Back>) {
+    commands.spawn((Wait, full(), ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }, GlobalZIndex(10))).with_children(|p| {
+        p.spawn(title(&f, format!("ГОРОД № {}", menu.setup.seed)));
+        p.spawn(at(LEFT, BODY)).with_child(text(&f, "Строятся дома, раскладываются вещи", TEXT, BONE));
+    });
 }
 fn close<T: Component>(mut commands: Commands, all: Query<Entity, With<T>>) {
     all.iter().for_each(|e| commands.entity(e).despawn());
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(OnEnter(Phase::Menu), open)
+    app.init_resource::<Back>()
+        .add_systems(OnEnter(Phase::Menu), open)
         .add_systems(OnExit(Phase::Menu), close::<Root>)
         .add_systems(OnEnter(Phase::Loading), waiting)
         .add_systems(OnExit(Phase::Loading), close::<Wait>)
@@ -194,7 +262,7 @@ mod tests {
     #[test]
     fn seed_is_typed() {
         let mut m = Menu::new(0);
-        [4, 2].map(|d| m.type_in(Some(d)));
+        [4, 2].into_iter().for_each(|d| m.type_in(Some(d)));
         assert_eq!(m.setup.seed, 42);
         m.type_in(None);
         assert_eq!(m.setup.seed, 4);
@@ -205,7 +273,7 @@ mod tests {
     #[test]
     fn levels_explain_themselves() {
         let mut m = Menu::new(1);
-        assert_eq!(m.about(), "Без поправок");
+        assert_eq!(m.about(), "Урон, голод и находки обычные");
         m.setup.difficulty = Difficulty::Hard;
         assert!(m.about().starts_with("Урон +50%"), "{}", m.about());
     }

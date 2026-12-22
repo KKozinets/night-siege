@@ -3,12 +3,14 @@
 // и звук и на ход партии не влияют.
 #![allow(clippy::disallowed_methods)]
 
+mod about;
 mod arms;
 mod blocks;
 mod bodies;
 mod chunks;
 mod effects;
 mod hud;
+mod icons;
 mod input;
 mod look;
 mod menu;
@@ -77,6 +79,7 @@ fn loaded(mut commands: Commands, mut l: ResMut<Loading>, mut images: ResMut<Ass
             l.city = None;
             menu.error = s.as_ref().err().cloned();
             let Ok(s) = s else {
+                menu.page = menu::Page::New;
                 next.set(Phase::Menu);
                 return;
             };
@@ -103,7 +106,7 @@ fn capture(screen: Res<Screen>, s: Option<Res<Session>>, phase: Res<State<Phase>
         cursor.0.grab_mode = if want { CursorGrabMode::Locked } else { CursorGrabMode::None };
     }
     // Одиночная партия на паузе стоит. Пока строится город, время тоже не копится.
-    let still = playing && *screen == Screen::Pause && s.is_some_and(|s| s.pausable());
+    let still = playing && matches!(*screen, Screen::Pause | Screen::Help) && s.is_some_and(|s| s.pausable());
     if still != time.is_paused() {
         if still { time.pause() } else { time.unpause() }
     }
@@ -119,9 +122,9 @@ fn main() -> AppExit {
     };
     let auto = !args.shots.is_empty();
     // С номером города в командной строке партия начинается сразу, без него — с настроек и случайного города.
-    let ready = args.seed.is_some() || auto;
+    let ready = args.seed.is_some() && !auto || args.shots.first().is_some_and(|s| !s.menu());
     let seed = args.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() % 1_000_000));
-    let window = Window { title: "Night Siege".into(), resolution: (1280, 720).into(), present_mode: PresentMode::AutoVsync, ..default() };
+    let window = Window { title: "Night Siege".into(), resolution: args.size.into(), present_mode: PresentMode::AutoVsync, ..default() };
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
         .insert_resource(Time::<Fixed>::from_hz(TICK))

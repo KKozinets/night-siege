@@ -61,9 +61,19 @@ struct Tongue {
     size: Vec2,
     phase: f32,
 }
+impl Tongue {
+    /// Как язык стоит сейчас. Два несогласных колебания: пламя дрожит, но не мигает разом.
+    fn sway(&self, time: f32, power: f32) -> Transform {
+        let a = time * 9.0 + self.phase;
+        let (wide, high) = (0.4 + 0.6 * power, power.max(0.02) * (0.78 + 0.16 * a.sin() + 0.12 * (a * 2.3 + 1.0).sin()));
+        Transform::from_translation(self.at)
+            .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.12 * (a * 0.7).sin(), self.phase, 0.12 * (a * 0.9).cos()))
+            .with_scale(Vec3::new(self.size.x * wide, self.size.y * high, self.size.x * wide))
+    }
+}
 /// Языков на одно горящее место и радиус круга, где они стоят.
-const TONGUES: usize = 34;
-const SPREAD: f32 = 1.6;
+const TONGUES: usize = 46;
+const SPREAD: f32 = 2.1;
 
 /// Больше кубиков сразу не держим.
 const CROWD: usize = 700;
@@ -284,12 +294,7 @@ fn burn(mut commands: Commands, s: Res<Session>, time: Res<Time>, mut k: ResMut<
             Some((e, mut l, mut t)) => {
                 (l.intensity, *t) = (intensity, at);
                 for (g, _, mut t) in tongues.iter_mut().filter(|t| t.1.parent() == e) {
-                    // Два несогласных колебания: дрожит, но не мигает разом.
-                    let a = v.time * 9.0 + g.phase;
-                    let high = power * (0.78 + 0.16 * a.sin() + 0.12 * (a * 2.3 + 1.0).sin());
-                    *t = Transform::from_translation(g.at)
-                        .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.12 * (a * 0.7).sin(), g.phase, 0.12 * (a * 0.9).cos()))
-                        .with_scale(Vec3::new(g.size.x, g.size.y, g.size.x) * Vec3::new(0.4 + 0.6 * power, high, 0.4 + 0.6 * power));
+                    *t = g.sway(v.time, power);
                 }
             }
             None => {
@@ -297,9 +302,10 @@ fn burn(mut commands: Commands, s: Res<Session>, time: Res<Time>, mut k: ResMut<
                     for _ in 0..TONGUES {
                         // В середине языки выше.
                         let (r, a) = (k.r.f().sqrt(), k.r.f() * TAU);
-                        let size = Vec2::new(0.42 + 0.2 * k.r.f(), (1.35 - 0.8 * r) * (0.75 + 0.5 * k.r.f()));
+                        let size = Vec2::new(0.36 + 0.2 * k.r.f(), (1.6 - 0.95 * r) * (0.75 + 0.5 * k.r.f()));
                         let tongue = Tongue { at: Vec3::new(a.cos() * r * SPREAD, -0.9, a.sin() * r * SPREAD), size, phase: k.r.f() * TAU };
-                        c.spawn((tongue, Mesh3d(k.tongue.clone()), MeshMaterial3d(k.looks[Stuff::Flame as usize].clone()), Transform::from_scale(Vec3::ZERO), NotShadowCaster));
+                        let at = tongue.sway(v.time, power);
+                        c.spawn((tongue, Mesh3d(k.tongue.clone()), MeshMaterial3d(k.looks[Stuff::Flame as usize].clone()), at, NotShadowCaster));
                     }
                 });
             }

@@ -1,0 +1,467 @@
+//! Картинки интерфейса. Предметы сняты с их же моделей: один ракурс, один свет. Знаки состояния — силуэты
+//! на сетке 48×48. Всё считается один раз при запуске.
+use crate::{
+    arms::weapon,
+    props::blocks,
+    shapes::faces,
+    textures::{fbm, hash, step},
+};
+use bevy::{
+    asset::RenderAssetUsages,
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+};
+use sim::{ALL_ITEMS, Item};
+use std::f32::consts::{PI, TAU};
+
+/// Сторона картинки предмета, точек.
+const SIDE: usize = 224;
+/// Точек на клетку сетки знака и поле вокруг неё под тень, клеток.
+const FINE: usize = 3;
+pub const PAD: f32 = 4.0;
+const SIGN: usize = (48 + 2 * PAD as usize) * FINE;
+/// Кадров кольца действия и глаза.
+pub const RING: usize = 48;
+pub const LIDS: usize = 8;
+/// Срезанный угол бирки, точек.
+pub const CUT: f32 = 36.0;
+
+const DARK: [f32; 3] = [20.0, 17.0, 13.0];
+const BONE: [f32; 3] = [233.0, 225.0, 207.0];
+
+/// Знак состояния.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Glyph {
+    Heart,
+    Food,
+    Water,
+    Stamina,
+    Blood,
+    Fracture,
+    Burn,
+    Germ,
+    Poison,
+    Illness,
+    Cold,
+    Tired,
+    Load,
+    Slime,
+    Note,
+}
+use Glyph::*;
+pub const GLYPHS: [Glyph; 15] = [Heart, Food, Water, Stamina, Blood, Fracture, Burn, Germ, Poison, Illness, Cold, Tired, Load, Slime, Note];
+
+/// Силуэт: что нарисовано и что из этого вырезано.
+fn outline(g: Glyph) -> (&'static str, &'static str) {
+    match g {
+        Heart => ("M24 44 6 26C0 19 3 7 14 6c5 0 8 3 10 6 2-3 5-6 10-6 11 1 14 13 8 20z", ""),
+        // Банка.
+        Food => ("M8 8c0-6 32-6 32 0v32c0 6-32 6-32 0z", ""),
+        Water => ("M24 3c8 11 14 18 14 27a14 14 0 0 1-28 0C10 21 16 14 24 3z", ""),
+        Stamina => ("M28 3 9 27h12l-3 18 21-26H26z", ""),
+        Blood => ("M16 3c5 7 9 12 9 18a9 9 0 0 1-18 0c0-6 4-11 9-18zM34 20c4 6 8 10 8 15a8 8 0 0 1-16 0c0-5 4-9 8-15z", ""),
+        Fracture => ("M9 32 19 22 22 26 20 29 16 39zM39 16 29 26 26 22 28 19 32 9zM3 34a5 5 0 0 1 10 0a5 5 0 0 1-10 0zM9 40a5 5 0 0 1 10 0a5 5 0 0 1-10 0zM35 14a5 5 0 0 1 10 0a5 5 0 0 1-10 0zM29 8a5 5 0 0 1 10 0a5 5 0 0 1-10 0z", ""),
+        Burn => ("M25 3c2 8 13 14 13 27a14 14 0 0 1-28 0c0-7 4-11 6-16 2 3 3 5 3 8 4-5 6-11 6-19z", ""),
+        Germ => ("M22 3h4v42h-4zM3 22h42v4H3zM10 7l31 31-3 3L7 10zM38 7l3 3L10 41l-3-3zM12 24a12 12 0 0 1 24 0a12 12 0 0 1-24 0z", "M17 20a3 3 0 0 1 6 0a3 3 0 0 1-6 0zM25 27a3 3 0 0 1 6 0a3 3 0 0 1-6 0z"),
+        // Череп.
+        Poison => ("M24 4C13 4 6 11 6 21c0 6 3 10 8 12v10h20V33c5-2 8-6 8-12C42 11 35 4 24 4z", "M12 22a4.5 4.5 0 0 1 9 0a4.5 4.5 0 0 1-9 0zM27 22a4.5 4.5 0 0 1 9 0a4.5 4.5 0 0 1-9 0zM22.5 35h3v8h-3z"),
+        // Градусник.
+        Illness => ("M18 9a6 6 0 0 1 12 0v19a10 10 0 1 1-12 0z", "M22.5 11h3v15h-3z"),
+        Cold => ("M22 3h4v8l5-4 2 3-7 6v6l5-3 1-9 4 1-1 6 7-4 2 3-7 4 6 2-1 4-9-3-5 3 5 3 9-3 1 4-6 2 7 4-2 3-7-4 1 6-4 1-1-9-5-3v6l7 6-2 3-5-4v8h-4v-8l-5 4-2-3 7-6v-6l-5 3-1 9-4-1 1-6-7 4-2-3 7-4-6-2 1-4 9 3 5-3-5-3-9 3-1-4 6-2-7-4 2-3 7 4-1-6 4-1 1 9 5 3v-6l-7-6 2-3 5 4z", ""),
+        // Месяц.
+        Tired => ("M29 4a20 20 0 1 0 14 29a17 17 0 0 1-14-29z", ""),
+        // Гиря.
+        Load => ("M12 19h24l8 25H4zM15 13a9 9 0 0 1 18 0a9 9 0 0 1-18 0z", "M20 13a4 4 0 0 1 8 0a4 4 0 0 1-8 0z"),
+        Slime => ("M14 5c5 6-5 12 0 19c5 7-5 12 0 19h-6c-5-7 5-12 0-19c-5-7 5-13 0-19zM27 5c5 6-5 12 0 19c5 7-5 12 0 19h-6c-5-7 5-12 0-19c-5-7 5-13 0-19zM40 5c5 6-5 12 0 19c5 7-5 12 0 19h-6c-5-7 5-12 0-19c-5-7 5-13 0-19z", ""),
+        Note => ("M9 4h21l9 9v31H9z", "M15 19h18v3H15zM15 27h18v3H15zM15 35h11v3H15z"),
+    }
+}
+
+#[derive(Resource)]
+pub struct Icons {
+    /// По номеру предмета.
+    items: Vec<Handle<Image>>,
+    /// Тёмная подложка с тенью и белый силуэт по номеру знака.
+    base: Vec<Handle<Image>>,
+    fill: Vec<Handle<Image>>,
+    /// Полоса из `RING` кадров: сколько круга пройдено.
+    pub ring: Handle<Image>,
+    /// Полоса из `LIDS` кадров: от щёлки до открытого глаза.
+    pub eye: Handle<Image>,
+    /// Иней и капли крови по краям экрана, тяжёлое веко, тетрадный лист, складская бирка.
+    pub frost: Handle<Image>,
+    pub blood: Handle<Image>,
+    pub lid: Handle<Image>,
+    pub paper: Handle<Image>,
+    pub tag: Handle<Image>,
+}
+impl Icons {
+    pub fn item(&self, i: Item) -> Handle<Image> {
+        self.items[i as usize].clone()
+    }
+    pub fn base(&self, g: Glyph) -> Handle<Image> {
+        self.base[g as usize].clone()
+    }
+    pub fn fill(&self, g: Glyph) -> Handle<Image> {
+        self.fill[g as usize].clone()
+    }
+}
+/// Кадр из полосы квадратных кадров.
+pub fn frame(k: usize) -> Rect {
+    Rect::new((k * SIGN) as f32, 0.0, ((k + 1) * SIGN) as f32, SIGN as f32)
+}
+
+fn image(w: usize, h: usize, px: Vec<[u8; 4]>) -> Image {
+    Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, px.concat(), TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+}
+fn srgb(c: f32) -> u8 {
+    (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8
+}
+
+/// Портрет предмета: прямоугольная проекция, тёплый свет слева сверху, холодный справа.
+fn portrait(i: Item) -> Image {
+    // Оружие показываем сбоку и кладём по диагонали: так оно занимает весь квадрат.
+    let view = if weapon(i).is_some() { Quat::from_rotation_z(0.55) * Quat::from_rotation_x(0.28) * Quat::from_rotation_y(-0.32 + PI / 2.0) } else { Quat::from_rotation_x(0.5) * Quat::from_rotation_y(-0.6) };
+    let all: Vec<_> = faces(&blocks(i)).collect();
+    let (lo, hi) = all.iter().flat_map(|f| f.at).map(|p| view * p).fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
+
+    const FINE: usize = 3;
+    let n = SIDE * FINE;
+    // Поле вокруг предмета 8%.
+    let scale = n as f32 / ((hi.x - lo.x).max(hi.y - lo.y) * 1.08);
+    let mid = (lo + hi) / 2.0;
+    let mut depth = vec![f32::MIN; n * n];
+    let mut color = vec![[0.0f32; 3]; n * n];
+    let (warm, cool) = (Vec3::new(-2.0, 4.0, 3.0).normalize(), Vec3::new(3.0, 1.0, 2.0).normalize());
+    for f in &all {
+        let normal = view * f.normal;
+        if normal.z <= 1e-3 {
+            continue;
+        }
+        let (a, b) = (normal.dot(warm).max(0.0) * 3.4, normal.dot(cool).max(0.0) * 1.1);
+        let lit: [f32; 3] = std::array::from_fn(|k| (f.paint[k] * 1.5 + 0.02).min(1.0) * (0.9 + a * [1.0, 0.871, 0.716][k] + b * [0.392, 0.552, 0.745][k]) / PI);
+        let p = f.at.map(|p| {
+            let q = (view * p - mid) * scale;
+            Vec3::new(q.x + n as f32 / 2.0, n as f32 / 2.0 - q.y, q.z)
+        });
+        let (a, b) = p.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+        // Проекция грани — параллелограмм: место внутри него даёт глубину.
+        let (u, v) = (p[1] - p[0], p[3] - p[0]);
+        let det = u.x * v.y - u.y * v.x;
+        if det.abs() < 1e-3 {
+            continue;
+        }
+        for y in a.y.max(0.0) as usize..(b.y.ceil() as usize).min(n) {
+            for x in a.x.max(0.0) as usize..(b.x.ceil() as usize).min(n) {
+                let d = Vec2::new(x as f32 + 0.5 - p[0].x, y as f32 + 0.5 - p[0].y);
+                let (s, t) = ((d.x * v.y - d.y * v.x) / det, (u.x * d.y - u.y * d.x) / det);
+                let z = p[0].z + u.z * s + v.z * t;
+                if (0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t) && z > depth[y * n + x] {
+                    (depth[y * n + x], color[y * n + x]) = (z, lit);
+                }
+            }
+        }
+    }
+    let seen = |x: i32, y: i32| (0..n as i32).contains(&x) && (0..n as i32).contains(&y) && depth[y as usize * n + x as usize] > f32::MIN;
+    let around: [(i32, i32); 8] = std::array::from_fn(|k| (k as f32 / 8.0 * TAU).sin_cos()).map(|(s, c)| ((c * 7.0) as i32, (s * 7.0) as i32));
+    let mut px = vec![];
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            // Тонкая полупрозрачная кромка отделяет предмет и от светлых обоев, и от ночи.
+            let (mut sum, mut hit, mut rim) = ([0.0; 3], 0.0f32, 0.0f32);
+            for k in 0..FINE * FINE {
+                let (fx, fy) = ((x * FINE + k % FINE) as i32, (y * FINE + k / FINE) as i32);
+                if seen(fx, fy) {
+                    let c = color[fy as usize * n + fx as usize];
+                    (0..3).for_each(|i| sum[i] += c[i]);
+                    hit += 1.0;
+                } else {
+                    rim += around.iter().filter(|d| seen(fx + d.0, fy + d.1)).count() as f32 / 8.0;
+                }
+            }
+            let a = hit + rim * 0.7;
+            px.push([srgb(sum[0] / a.max(1e-3)), srgb(sum[1] / a.max(1e-3)), srgb(sum[2] / a.max(1e-3)), (a / (FINE * FINE) as f32 * 255.0) as u8]);
+        }
+    }
+    image(SIDE, SIDE, px)
+}
+
+type P = (f32, f32);
+/// Замкнутые ломаные из записи контура: M, L, H, V, C, A и Z, большие буквы — от нуля, малые — от прошлой точки.
+fn path(s: &str) -> Vec<Vec<P>> {
+    let b = s.as_bytes();
+    let (mut k, mut cmd, mut out, mut at) = (0, b'M', Vec::<Vec<P>>::new(), (0.0f32, 0.0f32));
+    while k < b.len() {
+        if b[k].is_ascii_alphabetic() {
+            cmd = b[k];
+            k += 1;
+        }
+        if cmd == b'z' {
+            at = out.last().map_or(at, |v| v[0]);
+            // Следующий контур начнётся со своей буквы.
+            cmd = b'M';
+            continue;
+        }
+        let mut num = || {
+            while k < b.len() && matches!(b[k], b' ' | b',') {
+                k += 1;
+            }
+            let from = k;
+            k += 1;
+            while k < b.len() && (b[k].is_ascii_digit() || b[k] == b'.') {
+                k += 1;
+            }
+            s[from..k].parse::<f32>().expect("число в контуре знака")
+        };
+        let o = if cmd.is_ascii_lowercase() { at } else { (0.0, 0.0) };
+        let mut to = |v: P| {
+            out.last_mut().expect("контур начинается с M").push(v);
+            v
+        };
+        match cmd.to_ascii_uppercase() {
+            b'M' => {
+                at = (num() + o.0, num() + o.1);
+                out.push(vec![at]);
+                // Числа после первой точки — отрезки.
+                cmd = b'L';
+            }
+            b'L' => at = to((num() + o.0, num() + o.1)),
+            b'H' => at = to((num() + o.0, at.1)),
+            b'V' => at = to((at.0, num() + o.1)),
+            b'C' => {
+                let p = [at, (num() + o.0, num() + o.1), (num() + o.0, num() + o.1), (num() + o.0, num() + o.1)];
+                for i in 1..=12 {
+                    let (t, u) = (i as f32 / 12.0, 1.0 - i as f32 / 12.0);
+                    let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+                    at = to((0..4).fold((0.0, 0.0), |a, j| (a.0 + p[j].0 * w[j], a.1 + p[j].1 * w[j])));
+                }
+            }
+            b'A' => {
+                let (r, _, _, large, sweep) = (num(), num(), num(), num() > 0.0, num() > 0.0);
+                let end = (num() + o.0, num() + o.1);
+                let (dx, dy) = ((end.0 - at.0) / 2.0, (end.1 - at.1) / 2.0);
+                let half = dx.hypot(dy);
+                let r = r.max(half);
+                let off = (r * r - half * half).max(0.0).sqrt() / half * if large == sweep { -1.0 } else { 1.0 };
+                let mid = (at.0 + dx - dy * off, at.1 + dy + dx * off);
+                let from = (at.1 - mid.1).atan2(at.0 - mid.0);
+                let turn = ((end.1 - mid.1).atan2(end.0 - mid.0) - from).rem_euclid(TAU) - if sweep { 0.0 } else { TAU };
+                for i in 1..=18 {
+                    let a = from + turn * i as f32 / 18.0;
+                    at = to((mid.0 + a.cos() * r, mid.1 + a.sin() * r));
+                }
+            }
+            c => unreachable!("буква {} в контуре знака", c as char),
+        }
+    }
+    out
+}
+
+/// Расстояние до края многоугольника, внутри отрицательное.
+fn poly(p: P, v: &[P]) -> f32 {
+    let (mut d, mut inside) = (f32::MAX, false);
+    for k in 0..v.len() {
+        let (a, b) = (v[k], v[(k + 1) % v.len()]);
+        let (e, q) = ((b.0 - a.0, b.1 - a.1), (p.0 - a.0, p.1 - a.1));
+        let t = ((q.0 * e.0 + q.1 * e.1) / (e.0 * e.0 + e.1 * e.1).max(1e-6)).clamp(0.0, 1.0);
+        d = d.min((q.0 - e.0 * t).hypot(q.1 - e.1 * t));
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < e.0 * (p.1 - a.1) / e.1 + a.0 {
+            inside = !inside;
+        }
+    }
+    if inside { -d } else { d }
+}
+
+/// Слой поверх слоя: цвет и непрозрачность.
+fn over(a: [f32; 4], c: [f32; 3], k: f32) -> [f32; 4] {
+    let out = k + a[3] * (1.0 - k);
+    let mix = |i: usize| if out > 0.0 { (c[i] * k + a[i] * a[3] * (1.0 - k)) / out } else { 0.0 };
+    [mix(0), mix(1), mix(2), out]
+}
+fn bytes(c: [f32; 4]) -> [u8; 4] {
+    [c[0] as u8, c[1] as u8, c[2] as u8, (c[3] * 255.0) as u8]
+}
+
+/// Полоса кадров по расстоянию до силуэта: подложка с тенью или белая заливка.
+fn stamp(frames: usize, solid: bool, d: impl Fn(usize, P) -> f32) -> Image {
+    let edge = |d: f32| (0.5 - d * FINE as f32).clamp(0.0, 1.0);
+    let px = (0..SIGN * frames * SIGN).map(|i| {
+        let (x, y) = (i % (SIGN * frames), i / (SIGN * frames));
+        let (k, p) = (x / SIGN, (((x % SIGN) as f32 + 0.5) / FINE as f32 - PAD, (y as f32 + 0.5) / FINE as f32 - PAD));
+        let here = d(k, p);
+        if solid {
+            return [255, 255, 255, (edge(here) * 255.0) as u8];
+        }
+        let near = |d: f32, r: f32| (1.0 - d / r).clamp(0.0, 1.0);
+        let shadow = (near(here, 1.6) * 0.8).max(near(d(k, (p.0, p.1 - 1.4)), 4.0).powi(2) * 0.55);
+        let c = over([0.0; 4], [0.0; 3], shadow);
+        let c = over(c, DARK, edge(here) * 0.82);
+        bytes(over(c, BONE, edge(here.abs() - 0.7) * 0.3))
+    });
+    image(SIGN * frames, SIGN, px.collect())
+}
+fn sign(g: Glyph, solid: bool) -> Image {
+    let (add, cut) = outline(g);
+    let (add, cut) = (path(add), path(cut));
+    let nearest = |p: P, v: &[Vec<P>]| v.iter().map(|v| poly(p, v)).fold(f32::MAX, f32::min);
+    stamp(1, solid, |_, p| nearest(p, &add).max(-nearest(p, &cut)))
+}
+/// Кольцо действия: тонкая дуга по часовой стрелке от верха.
+fn ring() -> Image {
+    stamp(RING, true, |k, p| {
+        let (x, y) = (p.0 - 24.0, p.1 - 24.0);
+        let turn = (x.atan2(-y) / TAU).rem_euclid(1.0);
+        let d = (x.hypot(y) - 22.0).abs() - 1.4;
+        if turn <= k as f32 / (RING - 1) as f32 { d } else { d.max(1.0) }
+    })
+}
+/// Глаз: миндалина с вырезом вокруг зрачка; чем хуже видно человека, тем уже.
+fn eye() -> Image {
+    stamp(LIDS, true, |k, p| {
+        let open = 0.1 + 0.9 * k as f32 / (LIDS - 1) as f32;
+        let (x, y) = (p.0 - 24.0, p.1 - 24.0);
+        let lid = 13.0 * open * (1.0 - (x / 21.0).powi(2)).max(0.0);
+        let shape = if x.abs() < 21.0 { (y.abs() - lid) * 0.85 } else { (x.abs() - 21.0).hypot(y) };
+        let r = x.hypot(y);
+        // Белок пустой, край и зрачок сплошные.
+        (shape.abs() - 1.5).min((r - 5.5).max(shape))
+    })
+}
+
+/// Картинка на весь экран: цвет и прозрачность по месту от -1 до 1.
+fn veil(f: impl Fn(f32, f32) -> [f32; 4]) -> Image {
+    const W: usize = 640;
+    const H: usize = 360;
+    let px = (0..W * H).map(|i| {
+        let c = f((i % W) as f32 / W as f32 * 2.0 - 1.0, (i / W) as f32 / H as f32 * 2.0 - 1.0);
+        [srgb(c[0]), srgb(c[1]), srgb(c[2]), (c[3].clamp(0.0, 1.0) * 255.0) as u8]
+    });
+    image(W, H, px.collect())
+}
+/// Иней: тонкая неровная кромка у самых краёв, середина чистая.
+fn frost() -> Image {
+    veil(|x, y| {
+        // Расстояние до края экрана в долях высоты: кромка одной толщины со всех сторон.
+        let d = ((1.0 - x.abs()) * 16.0 / 9.0).min(1.0 - y.abs());
+        let (u, v) = (x * 0.5 + 0.5, y * 0.5 + 0.5);
+        let teeth = fbm(u, v, 46, 3, 502);
+        let k = 1.0 - step(0.0, 0.05 + 0.12 * teeth * teeth, d);
+        [0.62, 0.7, 0.76, k * (0.25 + 0.55 * fbm(u, v, 110, 2, 503))]
+    })
+}
+/// Брызги крови у боковых краёв: рваные пятна, от некоторых вниз бежит сужающийся потёк.
+fn blood() -> Image {
+    let drops: Vec<[f32; 5]> = (0..13)
+        .map(|k| {
+            let r = |n: i32| hash(k, n, 91);
+            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let size = 0.012 + 0.06 * r(3).powi(3);
+            // Капля помельче, чем дальше от края. Потёк есть у каждой третьей.
+            [side * (1.0 - 0.13 * r(1)), r(2) * 1.9 - 1.0, size, if k % 3 == 0 { 0.08 + 0.2 * r(4) } else { 0.0 }, r(5) * TAU]
+        })
+        .collect();
+    veil(|x, y| {
+        let (u, v) = (x * 0.5 + 0.5, y * 0.5 + 0.5);
+        // Край плавает в двух масштабах, поэтому круга нигде нет.
+        let rough = (fbm(u, v, 24, 2, 511) - 0.5) * 0.05 + (fbm(u, v, 90, 2, 512) - 0.5) * 0.022;
+        let near = drops.iter().map(|&[a, b, size, run, turn]| {
+            let (dx, dy) = ((x - a) * 16.0 / 9.0, y - b);
+            let (s, c) = turn.sin_cos();
+            let blot = ((dx * c + dy * s) * 0.7).hypot((dy * c - dx * s) * 1.25) - size;
+            let part = dy / run.max(1e-3);
+            let wave = 0.006 * (dy * 34.0 + turn).sin();
+            let tail = if run > 0.0 && (0.0..1.0).contains(&part) { (dx - wave).abs() - size * 0.3 * (1.0 - part).powf(0.7) } else { 1.0 };
+            (blot + rough).min(tail + rough * 0.12)
+        });
+        let d = near.fold(f32::MAX, f32::min);
+        [0.05, 0.003, 0.002, (0.5 - d * 150.0).clamp(0.0, 0.88)]
+    })
+}
+/// Верхнее веко: выгнутая тёмная створка. Нижнее — она же вверх ногами.
+fn lid() -> Image {
+    veil(|x, y| [0.012, 0.008, 0.007, step(0.6 + 0.4 * x * x, 0.1 + 0.4 * x * x, y)])
+}
+/// Лист из тетради: потёртости, два сгиба, неровный край.
+fn paper() -> Image {
+    veil(|x, y| {
+        let (u, v) = (x * 0.5 + 0.5, y * 0.5 + 0.5);
+        let grain = fbm(u, v, 90, 2, 601) - 0.5;
+        let worn = step(0.55, 0.8, fbm(u, v, 5, 4, 602));
+        let fold = [x + 0.012, y - 0.01].map(|d| (-(d * 170.0).abs()).exp()).iter().sum::<f32>();
+        let k = 1.0 + grain * 0.12 - worn * 0.1 - fold * 0.14;
+        let torn = 0.992 - 0.014 * fbm(u, 0.3, 40, 3, 603);
+        [0.61 * k, 0.52 * k, 0.345 * k * (1.0 - 0.1 * worn), if y.abs() > torn { 0.0 } else { 1.0 }]
+    })
+}
+/// Складская бирка: картон со срезанными верхними углами. Тянется, углы остаются.
+fn tag() -> Image {
+    let n = CUT as usize * 3;
+    let px = (0..n * n).map(|i| {
+        let (x, y) = ((i % n) as f32 + 0.5, (i / n) as f32 + 0.5);
+        let d = (CUT - x.min(n as f32 - x) - y) * std::f32::consts::FRAC_1_SQRT_2;
+        [205, 191, 159, ((0.5 - d).clamp(0.0, 1.0) * 255.0) as u8]
+    });
+    image(n, n, px.collect())
+}
+
+impl FromWorld for Icons {
+    fn from_world(w: &mut World) -> Self {
+        let mut a = w.resource_mut::<Assets<Image>>();
+        Icons {
+            items: ALL_ITEMS.map(|i| a.add(portrait(i))).into(),
+            base: GLYPHS.map(|g| a.add(sign(g, false))).into(),
+            fill: GLYPHS.map(|g| a.add(sign(g, true))).into(),
+            ring: a.add(ring()),
+            eye: a.add(eye()),
+            frost: a.add(frost()),
+            blood: a.add(blood()),
+            lid: a.add(lid()),
+            paper: a.add(paper()),
+            tag: a.add(tag()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cover(i: &Image) -> f32 {
+        let d = i.data.as_ref().unwrap();
+        d.iter().skip(3).step_by(4).map(|a| f32::from(*a) / 255.0).sum::<f32>() / (d.len() / 4) as f32
+    }
+
+    /// Значок есть у каждого предмета и знака, виден и не залил весь квадрат.
+    #[test]
+    fn every_icon_is_drawn() {
+        for i in ALL_ITEMS {
+            assert!((0.02..0.9).contains(&cover(&portrait(i))), "{i:?}: {}", cover(&portrait(i)));
+        }
+        for (k, g) in GLYPHS.into_iter().enumerate() {
+            assert_eq!(g as usize, k);
+            assert!((0.1..0.7).contains(&cover(&sign(g, true))), "{g:?}: {}", cover(&sign(g, true)));
+        }
+    }
+
+    /// Контур из образца: полукруг опускается до самого низа капли, фигуры не вылезают за поле картинки.
+    #[test]
+    fn paths_stay_on_grid() {
+        let drop = path(outline(Water).0);
+        let low = drop[0].iter().map(|p| p.1).fold(0.0, f32::max);
+        assert!((low - 44.0).abs() < 0.1, "{low}");
+        for g in GLYPHS {
+            for p in path(outline(g).0).concat() {
+                assert!((0.0..=48.0).contains(&p.0) && (0.0..=50.0).contains(&p.1), "{g:?}: {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ring_fills_up() {
+        let i = ring();
+        let d = i.data.as_ref().unwrap();
+        let part = |k: usize| (0..SIGN * SIGN).filter(|p| d[((p / SIGN) * SIGN * RING + k * SIGN + p % SIGN) * 4 + 3] > 128).count();
+        let (none, half, all) = (part(0), part(RING / 2), part(RING - 1));
+        assert!(none < 40 && half.abs_diff(all / 2) < all / 10 && all > 2000, "{none} {half} {all}");
+    }
+}

@@ -34,11 +34,11 @@ fn mul(a: Rgb, k: f32) -> Rgb {
     a.map(|v| v * k)
 }
 /// Плавная ступень от a до b.
-fn step(a: f32, b: f32, x: f32) -> f32 {
+pub fn step(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
-fn hash(x: i32, y: i32, s: u32) -> f32 {
+pub fn hash(x: i32, y: i32, s: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ s.wrapping_mul(0xC2B2_AE3D);
     h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
     h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
@@ -54,7 +54,7 @@ fn noise(u: f32, v: f32, fu: i32, fv: i32, s: u32) -> f32 {
     p + (q - p) * ty
 }
 /// Сумма октав шума, 0..1, в среднем 0.5.
-fn fbm(u: f32, v: f32, f: i32, oct: u32, s: u32) -> f32 {
+pub fn fbm(u: f32, v: f32, f: i32, oct: u32, s: u32) -> f32 {
     let (mut sum, mut amp, mut all) = (0.0, 1.0, 0.0);
     for k in 0..oct {
         sum += noise(u, v, f << k, f << k, s + k * 17) * amp;

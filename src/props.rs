@@ -39,6 +39,10 @@ const PAPER: C = [0.42, 0.33, 0.20];
 const PALE: C = [0.38, 0.26, 0.13];
 const GREY: C = [0.09, 0.093, 0.1];
 
+/// Модель предмета, оружия тоже.
+pub fn blocks(i: Item) -> Vec<Block> {
+    weapon(i).unwrap_or_else(|| shape(i))
+}
 /// Бруски предмета, низ на нуле.
 fn shape(i: Item) -> Vec<Block> {
     let b = |at: C, size: C, c: C| Block::new([at[0], at[1] + size[1] / 2.0, at[2]], size, c);
@@ -123,7 +127,7 @@ pub fn flying() -> Vec<Block> {
 
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     commands.insert_resource(Goods {
-        all: ALL_ITEMS.iter().map(|i| meshes.add(model(&weapon(*i).unwrap_or_else(|| shape(*i))))).collect(),
+        all: ALL_ITEMS.iter().map(|i| meshes.add(model(&blocks(*i)))).collect(),
         wire: meshes.add(model(&stretched())),
         arrow: meshes.add(model(&flying())),
         look: mats.add(StandardMaterial { perceptual_roughness: 0.8, reflectance: 0.3, ..default() }),
