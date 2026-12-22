@@ -3,12 +3,12 @@
 use std::process::Command;
 
 const GOLDEN: [(u64, &str); 6] = [
-    (1, "97c44dcd52d03cad"),
-    (2, "2b3f6a63428b618c"),
-    (3, "12d02a1467408153"),
-    (5, "614a593e4c942385"),
-    (7, "045fc2448db4f5f8"),
-    (8, "d9ff07445de99117"),
+    (1, "2f399dee8327b47d"),
+    (2, "42474bdefc4dadd4"),
+    (3, "3f39ca4ee292b693"),
+    (5, "771ea362c0f270e5"),
+    (7, "a4f6172725a87b78"),
+    (8, "5729ac598da05dbf"),
 ];
 
 fn digest(seed: u64) -> String {

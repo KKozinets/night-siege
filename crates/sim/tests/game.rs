@@ -141,9 +141,10 @@ fn party_ends_when_everyone_is_down() {
     step(&mut g, 10.0);
     g.players[1].hp = -5.0;
     step(&mut g, 5.0);
-    assert!(g.players[1].down && g.end.is_none(), "второй выбыл, первый играет дальше");
+    assert!(g.players[1].fallen.is_some() && !g.players[1].down && g.end.is_none(), "второй упал, минуту его можно поднять");
     // Сутки 10 минут, начало в 9 утра: полночь через 375 с.
-    for _ in 0..38 {
+    for n in 0..38 {
+        assert_eq!(g.players[1].down, n >= 6, "минута вышла: второй умер, первый играет дальше");
         (g.players[0].food, g.players[0].water) = (90.0, 90.0);
         step(&mut g, 10.0);
     }
@@ -154,7 +155,7 @@ fn party_ends_when_everyone_is_down() {
     assert_eq!((s.end, s.day), (End::Taken, 2));
     assert!((s.lived - 395.0).abs() < 1.0, "{}", s.lived);
     assert_eq!(s.players.iter().filter(|p| p.cause.is_none()).count(), 2, "здоровье отнял тест, а не игра");
-    assert!((s.players[1].lived - 10.0).abs() < 0.2, "{}", s.players[1].lived);
+    assert!((s.players[1].lived - 70.0).abs() < 0.2, "{}", s.players[1].lived);
     let t = g.lived;
     g.step(0.05, &[]);
     assert_eq!(g.lived, t, "после конца время стоит");
