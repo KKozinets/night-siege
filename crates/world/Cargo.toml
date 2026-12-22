@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Общий мир: блоки, лучи, граф путей, генератор случайных чисел, события для графики."
 
 [dependencies]
+libm.workspace = true
 serde.workspace = true
 
 [lints]

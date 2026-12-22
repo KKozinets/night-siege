@@ -2,18 +2,25 @@
 //! Город строит `citygen`, тела улья живут в `horde`, стратегию улья решает `hive`.
 //! Числа баланса лежат в data/*.ron (см. `rules`).
 pub mod bot;
+mod deeds;
 mod hands;
+mod health;
+mod item;
 mod loot;
+mod needs;
 mod player;
 pub mod rules;
 
 pub use horde::{Body, Event, Group, Horde, Mode, Task};
+pub use health::{Cause, Health, Hurt, Part, Wound};
+pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
+pub use needs::Sleep;
 pub use player::{Act, Job, Player};
 pub use rules::{Rules, Sound};
 
 use citygen::City;
 use horde::{Env, Human};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use world::*;
 
@@ -22,32 +29,8 @@ pub const MAX_PLAYERS: usize = 4;
 /// Секунд на игровой час.
 pub const HOUR: f32 = 50.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord, Deserialize)]
-#[repr(u8)]
-pub enum Item {
-    Can,
-    Water,
-    Bandage,
-    Medkit,
-    Bottle,
-    Boards,
-    Knife,
-    Axe,
-    Pistol,
-    Ammo,
-    Key,
-    Battery,
-    Fuel,
-    Pick,
-}
-pub const ITEMS: usize = 14;
-pub const ALL_ITEMS: [Item; ITEMS] = {
-    use Item::*;
-    [Can, Water, Bandage, Medkit, Bottle, Boards, Knife, Axe, Pistol, Ammo, Key, Battery, Fuel, Pick]
-};
-
 /// Что игрок делает в этот кадр. По сети передаётся именно это.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Input {
     /// Вправо и вперёд, от -1 до 1.
     pub go: [f32; 2],
@@ -63,7 +46,14 @@ pub struct Input {
     pub throw: bool,
     pub board: bool,
     pub light: bool,
+    /// Съесть, выпить, применить лекарство или взять в руки.
     pub item: Option<Item>,
+    /// Ползти.
+    pub crawl: bool,
+    /// Лечь спать. Разбудит любое действие.
+    pub sleep: bool,
+    /// Положить на землю столько штук.
+    pub drop: Option<(Item, u32)>,
 }
 impl Input {
     /// Ничего не делать и смотреть туда же, куда смотрел.
@@ -96,6 +86,8 @@ pub struct Game {
     /// Прочность заколоченных и запертых дверей.
     pub boards: Map<Cell, f32>,
     pub bottles: Vec<Bottle>,
+    /// Вещи на земле.
+    pub drops: Vec<Drop>,
     /// Для разума улья: что узнали тела. Забирает hive.
     pub events: Vec<Event>,
     /// Для графики и звука: что случилось за кадр. Забирает клиент.
@@ -131,6 +123,7 @@ impl Game {
             opened: Set::default(),
             boards: Map::default(),
             bottles: vec![],
+            drops: vec![],
             events: vec![],
             fx: vec![],
             time: 0.0,
@@ -183,6 +176,7 @@ impl Game {
     pub fn noise(&mut self, at: V3, s: Sound, radius: f32) {
         let spec = self.rules.sound(s);
         let (what, quiet) = (spec.label.clone(), spec.quiet);
+        self.stir(at, radius, &what);
         self.hive(|h, env| h.noise(env, at, radius, &what, quiet));
     }
     /// Звук со стандартным радиусом.
@@ -206,7 +200,18 @@ impl Game {
     }
 
     /// Шаг партии. inputs — по одному на игрока по номеру; кого нет в списке, стоит на месте.
+    /// Когда спят все, за один вызов проходит `needs.sleep.fast` шагов, пока кто-нибудь не проснётся.
     pub fn step(&mut self, dt: f32, inputs: &[Input]) {
+        let n = if self.all_asleep() { self.rules.needs.sleep.fast } else { 1 };
+        for k in 0..n {
+            if k > 0 && !self.all_asleep() {
+                break;
+            }
+            self.tick(dt, inputs);
+        }
+    }
+
+    fn tick(&mut self, dt: f32, inputs: &[Input]) {
         if self.end.is_some() {
             return;
         }
@@ -219,26 +224,52 @@ impl Game {
                 continue;
             }
             let i = inputs.get(k).copied().unwrap_or_else(|| Input::idle(&self.players[k]));
+            self.doze(k, &i);
+            let i = if self.players[k].asleep.is_some() { Input::idle(&self.players[k]) } else { i };
             self.player(k, dt, &i);
-            self.hands(k, dt, &i);
+            if self.players[k].asleep.is_none() {
+                self.deeds(k, dt, &i);
+            }
         }
         self.flying(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
+        let from = self.fx.len();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
         for (k, d) in hits {
-            let p = &mut self.players[k];
-            p.hp -= d;
-            p.hurt = 1.0;
+            self.bitten(k, d);
+            self.wake(k, "Вас ударили во сне");
         }
+        self.hear_horde(from);
         let Game { horde, events, nav, .. } = self;
         horde.progress(events, nav);
-        for p in &mut self.players {
-            if p.hp <= 0.0 {
-                p.down = true;
+        for k in 0..self.players.len() {
+            if self.players[k].hp <= 0.0 && !self.players[k].down {
+                self.players[k].down = true;
+                self.players[k].asleep = None;
+                self.spill_all(k);
             }
         }
         if self.players.iter().all(|p| p.down) {
             self.end = Some(End::Taken);
+        }
+    }
+
+    /// Тела сами шумят: ломают доски, хлопают дверьми. Это слышат другие тела и спящие.
+    fn hear_horde(&mut self, from: usize) {
+        for n in from..self.fx.len() {
+            let (what, at) = self.fx[n];
+            match what {
+                Fx::Boards => self.sound(at, Sound::Pound),
+                Fx::Glass => {
+                    let r = self.rules.sound(Sound::Window).radius;
+                    self.noise(at, Sound::Pound, r);
+                }
+                Fx::Door => {
+                    let s = self.rules.sound(Sound::Door).clone();
+                    self.stir(at, s.radius, &s.label);
+                }
+                _ => {}
+            }
         }
     }
 
@@ -259,9 +290,8 @@ impl Game {
     /// Насколько заметен человек: темнота, поза, вода.
     pub fn visible(&self, k: usize) -> f32 {
         let me = &self.players[k];
-        let mut v = if me.crouch { 0.45 } else if me.running { 1.35 } else { 1.0 };
-        let c = cell(me.p);
-        let roof = (c[1] + 2..(c[1] + 7).min(NY)).any(|y| self.c.w.get([c[0], y, c[2]]).solid());
+        let mut v = if me.prone { 0.3 } else if me.crouch { 0.45 } else if me.running { 1.35 } else { 1.0 };
+        let roof = self.roofed(cell(me.p));
         let light = (0.22 + 0.78 * self.sun()) * if roof { 0.75 } else { 1.0 };
         v *= if me.light { light.max(0.9) } else { light };
         if me.wet {
@@ -306,6 +336,24 @@ impl Game {
             for v in p.bag {
                 d.put(v as u64);
             }
+            let h = &p.health;
+            for v in [p.tired, p.heat, p.soaked, h.germ, h.poison, h.illness, h.numb] {
+                d.f(v);
+            }
+            for w in &h.wounds {
+                d.put((w.part as u64) << 8 | (w.kind as u64) << 4 | w.dressed as u64);
+                d.f(w.size);
+            }
+            for t in &p.things {
+                d.put(t.item as u64);
+                d.f(t.wear);
+                d.f(t.until);
+            }
+            d.put(p.asleep.is_some() as u64);
+        }
+        for t in &self.drops {
+            d.v3(t.p);
+            d.put((t.item as u64) << 32 | t.n as u64);
         }
         self.horde.digest(&mut d);
         self.c.w.digest(&mut d);
