@@ -351,6 +351,22 @@ fn dropped_things_can_be_picked_up() {
     assert_eq!((g.players[0].has(Item::Bandage), g.drops.len()), (3, 0));
 }
 
+/// Уничтоженного нет ни в сумке, ни на земле. Просят больше, чем есть, — пропадает только своё.
+#[test]
+fn scrapped_things_are_gone() {
+    let mut g = quiet();
+    give(&mut g, Item::Bandage, 3);
+    give(&mut g, Item::Axe, 1);
+    g.players[0].weapon = Some(Item::Axe);
+    press(&mut g, Input { scrap: Some((Item::Bandage, 2)), ..Default::default() }, 0.1);
+    assert_eq!((g.players[0].has(Item::Bandage), g.players[0].has(Item::Axe), g.drops.len()), (1, 1, 0));
+    press(&mut g, Input { scrap: Some((Item::Axe, 9)), ..Default::default() }, 0.1);
+    assert_eq!((g.players[0].has(Item::Axe), g.players[0].weapon, g.drops.len()), (0, None, 0));
+    assert!(g.players[0].things.iter().all(|t| t.item != Item::Axe));
+    press(&mut g, Input { scrap: Some((Item::Medkit, 1)), ..Default::default() }, 0.1);
+    assert_eq!(g.players[0].has(Item::Bandage), 1);
+}
+
 /// Обысканный ящик пуст до конца партии: вещи в городе конечны.
 #[test]
 fn boxes_never_refill() {
@@ -377,7 +393,7 @@ fn bag_and_things_agree() {
     let mut rng = world::Rng::new(7);
     for _ in 0..400 {
         let it = rng.pick(&ALL_ITEMS);
-        let i = match rng.range(0, 3) {
+        let i = match rng.range(0, 4) {
             0 => {
                 if g.players[0].fits(it, r) > 0 {
                     give(&mut g, it, 1);
@@ -385,6 +401,7 @@ fn bag_and_things_agree() {
                 Input::default()
             }
             1 => Input { drop: Some((it, 1)), ..Default::default() },
+            2 => Input { scrap: Some((it, 1)), ..Default::default() },
             _ => Input { item: Some(it), ..Default::default() },
         };
         press(&mut g, i, 1.0);

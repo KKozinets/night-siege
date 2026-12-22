@@ -65,6 +65,7 @@ pub struct Controls {
     // Их ставит в очередь и экран сумки, поэтому `release` их не трогает.
     items: VecDeque<Item>,
     drops: VecDeque<(Item, u32)>,
+    scraps: VecDeque<(Item, u32)>,
     /// Сколько ещё ждать следующей вещи из очереди.
     gap: f32,
 }
@@ -121,13 +122,17 @@ impl Controls {
     pub fn put_down(&mut self, i: Item, n: u32) {
         self.drops.push_back((i, n));
     }
+    /// Уничтожить насовсем.
+    pub fn scrap(&mut self, i: Item, n: u32) {
+        self.scraps.push_back((i, n));
+    }
 
     /// Ввод за кадр длиной `dt` секунд. Разовые нажатия после этого погашены.
     pub fn take(&mut self, dt: f32) -> Input {
         use std::mem::take;
         self.gap -= dt;
         let next = self.gap <= 0.0;
-        if next && (!self.items.is_empty() || !self.drops.is_empty()) {
+        if next && (!self.items.is_empty() || !self.drops.is_empty() || !self.scraps.is_empty()) {
             self.gap = GAP;
         }
         Input {
@@ -149,13 +154,14 @@ impl Controls {
             light: self.light,
             item: if next { self.items.pop_front() } else { None },
             drop: if next { self.drops.pop_front() } else { None },
+            scrap: if next { self.scraps.pop_front() } else { None },
         }
     }
 
     /// Отпустить клавиши: открыт экран или окно потеряло фокус. Взгляд, фонарик и поза остаются.
     pub fn release(&mut self) {
-        let (items, drops) = (std::mem::take(&mut self.items), std::mem::take(&mut self.drops));
-        *self = Controls { yaw: self.yaw, pitch: self.pitch, light: self.light, crouch: self.crouch, crawl: self.crawl, items, drops, gap: self.gap, ..default() };
+        let (items, drops, scraps) = (std::mem::take(&mut self.items), std::mem::take(&mut self.drops), std::mem::take(&mut self.scraps));
+        *self = Controls { yaw: self.yaw, pitch: self.pitch, light: self.light, crouch: self.crouch, crawl: self.crawl, items, drops, scraps, gap: self.gap, ..default() };
     }
 }
 

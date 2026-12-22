@@ -2,6 +2,7 @@
 use crate::{
     Phase,
     about::cures,
+    drag::{Drag, zones},
     icons::{CUT, Glyph, Icons},
     input::{Controls, HELP},
     session::{Cargo, End, Row, Session, Sign, View, capital},
@@ -85,6 +86,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
             let side = |n: usize| n as f32 * (CELL + GAP) - GAP + 8.0;
             p.spawn((Body::Grid, Scroll, Node { width: px(side(COLS) + 4.0), height: px(side(ROWS)), padding: UiRect::all(px(4)), flex_wrap: FlexWrap::Wrap, column_gap: px(GAP), row_gap: px(GAP), align_content: AlignContent::FlexStart, overflow: Overflow::scroll_y(), ..at(LEFT - 4.0, BODY - 4.0) }));
             p.spawn((Body::State, Node { width: px(726), flex_direction: FlexDirection::Column, row_gap: px(16), ..at(LEFT, 838.0) }));
+            zones(p, &f);
             p.spawn((Body::Tag, Node { flex_direction: FlexDirection::Column, row_gap: px(16), width: px(420), ..at(930.0, BODY) }));
             p.spawn((Body::Man, Node { width: px(420), height: px(690), ..at(1390.0, 176.0) }));
             p.spawn((Body::Levels, Node { width: px(420), justify_content: JustifyContent::SpaceBetween, ..at(1390.0, 880.0) }));
@@ -234,12 +236,13 @@ fn discard(c: &mut Controls, s: &Session, i: Item, keys: &ButtonInput<KeyCode>) 
 }
 
 /// Щелчок по вещи или по ране.
-fn click(e: On<PointerPress>, s: Option<Res<Session>>, things: Query<&Press>, limbs: Query<&Limb>, point: Res<Point>, keys: Res<ButtonInput<KeyCode>>, mut c: ResMut<Controls>) {
+fn click(e: On<PointerPress>, s: Option<Res<Session>>, things: Query<&Press>, limbs: Query<&Limb>, point: Res<Point>, keys: Res<ButtonInput<KeyCode>>, mut c: ResMut<Controls>, mut drag: ResMut<Drag>, window: Single<&Window>) {
     let Some(s) = s else { return };
     let (left, right) = (e.button == PointerButton::Primary, e.button == PointerButton::Secondary);
     if let Ok(Press::Thing(i)) = things.get(e.entity) {
         if left {
-            c.apply(*i);
+            // Щелчок это или перетаскивание, станет ясно, когда кнопку отпустят.
+            drag.press(*i, window.physical_cursor_position().unwrap_or_default());
         } else if right {
             discard(&mut c, &s, *i, &keys);
         }
