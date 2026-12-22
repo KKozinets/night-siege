@@ -100,6 +100,8 @@ pub struct City {
     river: Vec<i32>,
     /// Расстояние до воды, не больше 60; 0 в воде.
     shore: Vec<u8>,
+    /// Столбцы под зданиями и балконами: туда не растёт листва.
+    built: Vec<bool>,
     core: (i32, i32),
     theme: Theme,
     pub(crate) r: Rng,
@@ -159,7 +161,7 @@ impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], core: (0, 0), theme: Theme::Plain, r };
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], core: (0, 0), theme: Theme::Plain, r };
         let (xs, zs) = (c.cuts(), c.cuts());
         let farms = c.ground(&xs, &zs);
         c.streets(xs, zs);
@@ -187,6 +189,17 @@ impl City {
         let i = z.clamp(0, NZ - 1) * NX + x.clamp(0, NX - 1);
         self.shore[i as usize] as i32 <= gap.max(0)
     }
+    /// Здание заняло участок.
+    fn build(&mut self, r: Rect) {
+        for z in r.z0.max(0)..=r.z1.min(NZ - 1) {
+            for x in r.x0.max(0)..=r.x1.min(NX - 1) {
+                self.built[(z * NX + x) as usize] = true;
+            }
+        }
+    }
+    fn roofed(&self, x: i32, z: i32) -> bool {
+        inside([x, 0, z]) && self.built[(z * NX + x) as usize]
+    }
     /// Место свободно от реки и построек.
     fn free(&self, r: Rect) -> bool {
         r.x0 > 5 && r.z0 > 5 && r.x1 < NX - 6 && r.z1 < NZ - 6 && (r.z0..=r.z1).all(|z| (r.x0..=r.x1).all(|x| !self.wet(x, z, 4) && self.w.get([x, G + 1, z]) == B::Air && self.w.get([x, G, z]) != B::Air))
@@ -208,10 +221,12 @@ impl City {
         let north = self.r.chance(0.5);
         let bz = if north { self.r.range(70, 130) } else { self.r.range(NZ - 130, NZ - 70) } as f32;
         let left = self.r.chance(0.5);
+        let mut creek = vec![];
         for x in 0..NX {
             let z = (bz + 26.0 * math::sin(x as f32 * 0.013 + p[2]) + 6.0 * math::sin(x as f32 * 0.051 + p[3])) as i32;
             if (x < self.river[z as usize]) == left {
                 (z - 3..=z + 3).for_each(|z| water[at(x, z)] = true);
+                creek.push((x, z));
             }
         }
         // Шоссе: улицы, которые продолжаются до карантинной стены.
@@ -323,6 +338,17 @@ impl City {
                 }
             }
         }
+        // Мостки через ручей: без них берег за ручьём отрезан от города.
+        for k in 1..=3 {
+            let (x, z) = creek[creek.len() * k / 4];
+            for x in x - 1..=x + 1 {
+                for z in z - 16..=z + 16 {
+                    if self.shore[at(x, z)] <= 1 {
+                        self.w.put(x, G, z, B::WoodD);
+                    }
+                }
+            }
+        }
         farms
     }
 
@@ -396,16 +422,18 @@ impl City {
                 let (x, z) = (x + self.r.range(0, 3), z + self.r.range(0, 3));
                 let t = self.ground_at(x, z);
                 let clear = (-1..=1).all(|a| (-1..=1).all(|b| self.w.get([x + a, t + 1, z + b]).pass() && !matches!(self.w.get([x + a, t + 3, z + b]), B::Log)));
-                if !matches!(self.w.get([x, t, z]), B::Grass | B::Moss) || !clear || self.wet(x, z, 2) || self.by_door(x, t + 1, z) {
+                if !matches!(self.w.get([x, t, z]), B::Grass | B::Moss) || !clear || self.wet(x, z, 2) || self.by_door(x, t + 1, z, 2) {
                     continue;
                 }
-                if self.r.chance(0.35 + (t - G) as f32 * 0.04) { self.pine(x, t, z) } else { self.tree_at(x, t, z) }
+                // Нижние ветви ели шире и ниже: у входа и у забора растёт только лиственное.
+                let fence = (-3..=3).any(|a| (-3..=3).any(|b| self.w.get([x + a, t + 1, z + b]) == B::Fence));
+                if self.r.chance(0.35 + (t - G) as f32 * 0.04) && !fence && !self.by_door(x, t + 1, z, 5) { self.pine(x, t, z) } else { self.tree_at(x, t, z) }
             }
         }
     }
-    /// Рядом дверь: дерево или колодец её перегородят.
-    pub(crate) fn by_door(&self, x: i32, y: i32, z: i32) -> bool {
-        (-2..=2).any(|a| (-2..=2).any(|b| matches!(self.w.get([x + a, y, z + b]), B::Door | B::Locked | B::Stair)))
+    /// Рядом дверь, спуск или колодец: дерево их перегородит.
+    pub(crate) fn by_door(&self, x: i32, y: i32, z: i32, r: i32) -> bool {
+        (-r..=r).any(|a| (-r..=r).any(|b| matches!(self.w.get([x + a, y, z + b]), B::Door | B::Locked | B::Stair | B::Ladder)))
     }
     fn ground_at(&self, x: i32, z: i32) -> i32 {
         (G..G + 24).rev().find(|&y| matches!(self.w.get([x, y, z]), B::Grass | B::Moss | B::Dirt | B::Sand | B::Gravel | B::Asphalt | B::Mark)).unwrap_or(G)
@@ -415,11 +443,12 @@ impl City {
         for y in 1..h {
             self.w.put(x, t + y, z, B::Log);
         }
-        for y in 2..=h + 1 {
+        // Под ветвями можно пройти: иначе частый ельник становится стеной.
+        for y in 3..=h + 1 {
             let k = if y > h - 1 { 0 } else { ((h - y) / 2 % 3 + (h - y) / 4).clamp(1, 3) };
             for a in -k..=k {
                 for b in -k..=k {
-                    if a.abs() + b.abs() <= k + (k > 1) as i32 && self.w.get([x + a, t + y, z + b]) == B::Air {
+                    if a.abs() + b.abs() <= k + (k > 1) as i32 && self.w.get([x + a, t + y, z + b]) == B::Air && !self.roofed(x + a, z + b) {
                         self.w.put(x + a, t + y, z + b, B::Pine);
                     }
                 }
@@ -959,7 +988,7 @@ impl City {
             if self.w.get([x, G, z]) != B::Grass || !self.free(Rect::new(x - 1, z - 1, x + 1, z + 1)) || (1..9).any(|y| self.w.get([x, G + y, z]) != B::Air) {
                 continue;
             }
-            if !self.by_door(x, G + 1, z) {
+            if !self.by_door(x, G + 1, z, 2) {
                 self.tree(x, z);
             }
         }
@@ -980,7 +1009,7 @@ impl City {
         self.tree_at(x, G, z);
     }
     fn tree_at(&mut self, x: i32, t: i32, z: i32) {
-        let h = self.r.range(4, 7);
+        let h = self.r.range(5, 8);
         for y in 1..=h {
             self.w.put(x, t + y, z, B::Log);
         }
@@ -989,7 +1018,7 @@ impl City {
             for dy in -1..=2i32 {
                 for dz in -2..=2i32 {
                     let c = [x + dx, t + h + dy, z + dz];
-                    if dx * dx + dy * dy + dz * dz <= s && self.w.get(c) == B::Air {
+                    if dx * dx + dy * dy + dz * dz <= s && self.w.get(c) == B::Air && !self.roofed(c[0], c[2]) {
                         self.w.put(c[0], c[1], c[2], B::Leaves);
                     }
                 }
@@ -1076,6 +1105,7 @@ impl City {
 
     /// Секция жилого дома: лестница посередине, по квартире слева и справа на каждом этаже.
     fn section(&mut self, r: Rect, face: u8, floors: i32, wall: B, shops: bool) {
+        self.build(r);
         let p = Pen::new(r, face);
         let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
         let cu = w / 2 - 1;
@@ -1216,6 +1246,8 @@ impl City {
         if doors.is_empty() || (a..=b).any(|u| (0..2).any(|k| (-1..3).any(|h| self.look(p, u, y + h, v + k * s) != B::Air))) {
             return;
         }
+        // Листва не должна забить балкон.
+        self.build(p.rect((a, v), (b, v + s)));
         for u in a..=b {
             self.put(p, u, y - 1, v, B::Concrete);
             self.put(p, u, y - 1, v + s, wall);
@@ -1289,6 +1321,7 @@ impl City {
 
     /// Школа, больница, полиция: коридор вдоль здания и кабинеты по бокам.
     fn corridor(&mut self, r: Rect, face: u8, floors: i32, wall: B, kind: Kind) {
+        self.build(r);
         let p = Pen::new(r, face);
         let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
         let c = d / 2 - 1;
@@ -1386,6 +1419,7 @@ impl City {
 
     /// Большой зал: магазин или склад.
     fn hall(&mut self, r: Rect, face: u8, h: i32, wall: B, kind: Kind) {
+        self.build(r);
         let p = Pen::new(r, face);
         let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
         for u in 0..w {
@@ -1409,6 +1443,7 @@ impl City {
 
     /// Деревенский дом под двускатной крышей.
     fn cottage(&mut self, r: Rect, face: u8, wall: B) {
+        self.build(r);
         let p = Pen::new(r, face);
         let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
         let y = G + 1;
@@ -1426,7 +1461,8 @@ impl City {
                 self.put(p, u, y + 3, v, B::Wood);
             }
         }
-        for i in 0..=d / 2 {
+        // При нечётной глубине конёк — один ряд посередине.
+        for i in 0..=(d + 1) / 2 {
             for u in -1..=w {
                 for v in [i - 1, d - i] {
                     if v >= i - 1 && (0..NZ).contains(&p.at(u, v).1) {
@@ -1449,6 +1485,7 @@ impl City {
 
     /// Сарай, гараж или контейнер с одной дверью.
     fn shed(&mut self, r: Rect, face: u8, wall: B, kind: Kind) {
+        self.build(r);
         let p = Pen::new(r, face);
         let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
         for u in 0..w {
@@ -1604,6 +1641,14 @@ impl City {
             if !open.is_empty() {
                 continue;
             }
+            // К каждому ящику, новому и прежним, остаётся подход вплотную.
+            let side = |s: (i32, i32)| [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(a, c)| (s.0 + a, s.1 + c));
+            let free = |n: &(i32, i32)| r.has(n.0, n.1) && !spots.contains(n) && self.look(p, n.0, y, n.1) == B::Air;
+            let shut = |s: (i32, i32)| !side(s).iter().any(free);
+            let old = spots.iter().flat_map(|s| side(*s)).filter(|n| r.has(n.0, n.1) && self.look(p, n.0, y, n.1).loot());
+            if (b.loot() && shut(spots[0])) || old.into_iter().any(shut) {
+                continue;
+            }
             let tall = matches!(b, B::Fridge | B::Wardrobe | B::Shelf);
             for s in &spots {
                 self.put(p, s.0, y, s.1, b);
@@ -1628,14 +1673,17 @@ impl City {
         if flats.is_empty() {
             flats = (0..self.places.len()).filter(|&i| self.places[i].floors >= 2).collect();
         }
-        let i = self.r.pick(&flats);
-        let (r, f) = (self.places[i].r, self.places[i].floors);
-        let y = G + 1 + FLOOR * self.r.range(1, f.min(4));
+        // Выгоревший этаж не подходит: пола там нет.
         let mut spots = vec![];
-        for x in r.x0 + 1..r.x1 {
-            for z in r.z0 + 1..r.z1 {
-                if self.w.stand([x, y, z]) && self.w.get([x, y, z]) == B::Air && matches!(self.w.get([x, y - 1, z]), B::Floor | B::Tile) {
-                    spots.push([x, y, z]);
+        while spots.is_empty() {
+            let i = self.r.pick(&flats);
+            let (r, f) = (self.places[i].r, self.places[i].floors);
+            let y = G + 1 + FLOOR * self.r.range(1, f.min(4));
+            for x in r.x0 + 1..r.x1 {
+                for z in r.z0 + 1..r.z1 {
+                    if self.w.stand([x, y, z]) && self.w.get([x, y, z]) == B::Air && matches!(self.w.get([x, y - 1, z]), B::Floor | B::Tile) {
+                        spots.push([x, y, z]);
+                    }
                 }
             }
         }

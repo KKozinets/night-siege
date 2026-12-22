@@ -151,7 +151,6 @@ impl<'a> Walker<'a> {
     fn new(w: &'a World, start: Cell) -> Self {
         let size = (NX * NY * NZ) as usize;
         let mut s = Walker { w, here: vec![false; size], back: vec![false; size], order: vec![] };
-        let mut steps: Vec<(u32, u32)> = vec![];
         let start = s.land(start).unwrap_or(start);
         s.here[idx(start)] = true;
         s.order.push(idx(start) as u32);
@@ -162,25 +161,30 @@ impl<'a> Walker<'a> {
             let y = from as i32 % NY;
             s.moves(cell_of(from as usize), &mut |s, to| {
                 let i = idx(to);
-                steps.push((i as u32, from));
                 if !s.here[i] && y - to[1] <= DROP {
                     s.here[i] = true;
                     s.order.push(i as u32);
                 }
             });
         }
-        // Обратный обход по тем же шагам: откуда можно вернуться.
-        steps.sort_unstable();
-        let mut q = vec![s.order[0]];
-        s.back[q[0] as usize] = true;
-        while let Some(i) = q.pop() {
-            let a = steps.partition_point(|p| p.0 < i);
-            for &(_, from) in steps[a..].iter().take_while(|p| p.0 == i) {
-                if !s.back[from as usize] {
-                    s.back[from as usize] = true;
-                    q.push(from);
+        // Кто может вернуться: клетка, из которой есть шаг туда, откуда возвращаются. Обход шёл от старта,
+        // поэтому почти всех видно с первого прохода туда и второго обратно, дальше остаются только спуски без подъёма.
+        s.back[s.order[0] as usize] = true;
+        let mut rest = s.order.clone();
+        loop {
+            let had = rest.len();
+            rest.retain(|&i| {
+                let mut home = s.back[i as usize];
+                if !home {
+                    s.moves(cell_of(i as usize), &mut |s, to| home |= s.back[idx(to)]);
+                    s.back[i as usize] = home;
                 }
+                !home
+            });
+            if rest.len() == had {
+                break;
             }
+            rest.reverse();
         }
         s
     }
