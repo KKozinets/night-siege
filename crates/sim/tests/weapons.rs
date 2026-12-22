@@ -145,8 +145,11 @@ fn quiet_kill_from_behind_is_not_told() {
     let mut g = field(&[(0.0, -1.75)]);
     give(&mut g, Item::Knife, 4);
     g.players[0].weapon = Some(Item::Knife);
+    let at = g.horde.bodies[0].p;
     for _ in 0..60 {
+        // После удара тело приходит в себя и уходит: каждый раз ставим его спиной на то же место.
         let b = &mut g.horde.bodies[0];
+        (b.p, b.yaw) = (at, 0.0);
         (b.hp, b.mode, b.aware, b.told, b.stun) = (60.0, Mode::Duty, 0.0, false, 1e6);
         g.events.clear();
         let i = aim(&g, 0, 1.1);
