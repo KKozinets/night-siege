@@ -1,0 +1,201 @@
+use horde::{Mode, Task, around};
+use save::{Blocks, Error, Meta, pack, unpack};
+use sim::bot::{Bot, Drive};
+use sim::*;
+use world::*;
+
+const DT: f32 = 1.0 / 30.0;
+
+fn start(seed: u64) -> Game {
+    let r = Rules::standard();
+    let mut g = Game::start(Setup::new(seed, &r), r).expect("настройки подходят");
+    g.join();
+    g
+}
+/// Охота со всех концов города: стаи идут к людям издалека, часть обыскивает дом.
+fn hunt(g: &mut Game) {
+    let at = g.nav.snap(cell(g.players[0].p)).expect("игрок стоит на земле");
+    for k in 0..g.horde.groups.len() {
+        let spots = around(&g.nav, at, 24, 3);
+        let task = if k % 3 == 0 { Task::Search { total: spots.len(), left: spots.clone() } } else { Task::Go };
+        g.horde.order(&mut g.rng, k, task, format!("к человеку, стая {}", k + 1), spots, None);
+    }
+}
+/// Боты думают по партии g; тот же ввод потом получает и загруженная.
+struct Team([Bot; 2]);
+impl Team {
+    fn inputs(&mut self, g: &Game) -> Vec<Input> {
+        self.0.iter_mut().enumerate().map(|(k, b)| match b.drive(g, k, DT) {
+            Drive::Step(i) | Drive::Lift(i) => i,
+            Drive::Skip => Input::idle(&g.players[k]),
+        }).collect()
+    }
+    fn play(&mut self, g: &mut Game, secs: f64) {
+        let till = g.lived + secs;
+        while g.lived < till && g.end.is_none() {
+            let i = self.inputs(g);
+            g.step(DT, &i);
+            g.fx.clear();
+        }
+    }
+}
+fn team() -> Team {
+    Team([Bot::new(), Bot::new()])
+}
+/// Разбить ближайшее к игроку окно: игрок становится перед ним и бьёт.
+fn smash(g: &mut Game) {
+    let p = g.players[0].p;
+    let at = (0..g.nav.cells.len()).filter(|&n| g.links[n] != FAR).map(|n| g.nav.cells[n]).filter(|c| {
+        let w = &g.c.w;
+        if w.get(*c) != B::Air || w.get([c[0], c[1] + 1, c[2]]) != B::Air {
+            return false;
+        }
+        let up = |y: i32| w.get([c[0] + 1, c[1] + y, c[2]]);
+        // Окно в рост: в проём можно встать.
+        up(1) == B::Glass && ((up(0) == B::Glass && up(-1).solid() && up(2).solid()) || (up(2) == B::Glass && up(0).solid()))
+    }).min_by_key(|c| (dist(mid(*c), p) * 10.0) as i32).expect("в городе есть окна");
+    let was = g.nav.cells.len();
+    g.players[0].p = mid(at);
+    g.step(DT, &[Input { yaw: -std::f32::consts::FRAC_PI_2, attack: true, ..Default::default() }]);
+    assert!(g.nav.cells.len() > was, "окно разбито, в граф добавлена клетка");
+}
+fn bytes(g: &Game) -> Vec<u8> {
+    pack(g, &Meta::new(g, "тест", 7), &Blocks::new()).expect("партия сохраняется")
+}
+fn load(b: &[u8]) -> Game {
+    unpack(b, Rules::standard()).expect("партия загружается").0
+}
+
+/// Главная проверка P-04: загруженная партия — та же самая и дальше идёт так же.
+fn same_after_load(mut g: Game, mut team: Team, what: &str) {
+    let file = bytes(&g);
+    let mut l = load(&file);
+    assert_eq!(l.digest(), g.digest(), "{what}: сверка после загрузки");
+    assert!(l.c.w.b == g.c.w.b, "{what}: блоки города");
+    assert!(l.nav.cells == g.nav.cells && l.nav.near == g.nav.near && l.links == g.links, "{what}: граф путей");
+    assert!(bytes(&l) == file, "{what}: повторное сохранение загруженной партии отличается");
+    for n in 0..900 {
+        let i = team.inputs(&g);
+        g.step(DT, &i);
+        l.step(DT, &i);
+        assert_eq!(l.fx, g.fx, "{what}: шаг {n} после загрузки");
+        g.fx.clear();
+        l.fx.clear();
+    }
+    assert!(bytes(&l) == bytes(&g), "{what}: через 30 секунд партии разошлись");
+}
+
+#[test]
+fn new_party_survives_loading() {
+    same_after_load(start(1), team(), "начало");
+}
+
+/// Сохранение посреди охоты: стаи в пути, поля шагов недосчитаны, окна разбиты.
+#[test]
+fn hunt_survives_loading() {
+    let (mut g, mut t) = (start(2), team());
+    t.play(&mut g, 20.0);
+    hunt(&mut g);
+    t.play(&mut g, 1.5);
+    smash(&mut g);
+    t.play(&mut g, 0.5);
+    same_after_load(g, t, "охота началась");
+}
+
+#[test]
+fn chase_survives_loading() {
+    let (mut g, mut t) = (start(5), team());
+    hunt(&mut g);
+    smash(&mut g);
+    for _ in 0..600 {
+        t.play(&mut g, 0.5);
+        // Раненых держим на ногах, чтобы погоня не кончилась раньше сохранения.
+        g.players.iter_mut().for_each(|p| p.hp = 100.0);
+        if g.horde.bodies.iter().filter(|b| b.mode == Mode::Chase).count() > 3 {
+            break;
+        }
+    }
+    assert!(g.horde.hunted() > 3, "тела дошли до людей и гонятся");
+    same_after_load(g, t, "погоня");
+}
+
+/// Стрела в полёте, огонь, ловушка и разбитое окно тоже часть партии.
+#[test]
+fn weapons_survive_loading() {
+    let mut g = start(4);
+    smash(&mut g);
+    g.fx.clear();
+    let p = g.players[0].p;
+    let near = |x: f32| [p[0] + x, p[1], p[2]];
+    g.shafts.push(Shaft { p: g.players[0].eye(), v: [0.0, 40.0, 0.0], item: Item::Bottle, damage: 1.0, stealth: 1.0, by: 0 });
+    g.fires.push(Fire { p: near(3.0), t: 5.0, by: 0 });
+    g.traps.push(Trap { item: Item::Alarm, p: near(-3.0), by: 1, t: 2.0 });
+    assert!(!g.windows.is_empty(), "разбитое окно запомнено");
+    let l = load(&bytes(&g));
+    assert_eq!((&l.shafts, &l.fires, &l.traps), (&g.shafts, &g.fires, &g.traps));
+    assert!(l.windows == g.windows, "окна");
+    same_after_load(g, team(), "стрела, огонь и ловушка");
+}
+
+#[test]
+fn layout_is_recorded() {
+    let now = format!("версия {}\n{}", save::VERSION, save::layout());
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("layout.txt");
+    if std::env::var("UPDATE_LAYOUT").is_ok() {
+        std::fs::write(&path, &now).expect("layout.txt записан");
+        return;
+    }
+    let old = std::fs::read_to_string(&path).expect("layout.txt есть").replace('\r', "");
+    let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), now.lines().collect());
+    let gone: Vec<_> = a.iter().filter(|l| !b.contains(l)).collect();
+    let new: Vec<_> = b.iter().filter(|l| !a.contains(l)).collect();
+    assert!(
+        old == now,
+        "состояние партии изменилось, старые сохранения больше не откроются.\nбыло:  {gone:#?}\nстало: {new:#?}\n\
+         Если так и задумано: UPDATE_LAYOUT=1 cargo test --release -p save layout, и закоммить crates/save/layout.txt"
+    );
+}
+
+#[test]
+fn bad_files_are_refused() {
+    let g = start(3);
+    let good = bytes(&g);
+    let err = |b: &[u8]| unpack(b, Rules::standard()).err().expect("файл не должен открыться");
+    assert_eq!(err(b"hello"), Error::Foreign);
+    assert_eq!(err(&[]), Error::Foreign);
+    let mut b = good.clone();
+    b[8] ^= 1;
+    assert_eq!(err(&b), Error::Version);
+    let mut b = good.clone();
+    b[12] ^= 1;
+    assert_eq!(err(&b), Error::Version, "другая раскладка");
+    assert!(matches!(err(&good[..good.len() - 1]), Error::Broken(_)));
+    let mut b = good.clone();
+    let mid = b.len() / 2;
+    b[mid] ^= 4;
+    assert!(matches!(err(&b), Error::Broken(_)));
+}
+
+/// Партия поменяла в городе то, что сохранение считает постоянным: лучше отказаться, чем потерять.
+#[test]
+fn unknown_change_is_not_lost_silently() {
+    let mut g = start(3);
+    let at = g.c.start;
+    g.c.flats.insert(at, 999);
+    let r = pack(&g, &Meta::new(&g, "", 0), &Blocks::new());
+    assert!(matches!(r, Err(Error::Unknown(_))));
+}
+
+#[test]
+fn blocks_and_meta_come_back() {
+    let r = Rules::standard();
+    let g = Game::start(Setup { day: 45.0, density: 0.5, difficulty: Difficulty::Hard, escape: true, ..Setup::new(9, &r) }, r).unwrap();
+    let mut blocks = Blocks::new();
+    blocks.insert("hive".into(), vec![1, 2, 3]);
+    let file = pack(&g, &Meta::new(&g, "Перед больницей", 77), &blocks).unwrap();
+    let (l, m, b) = unpack(&file, Rules::standard()).unwrap();
+    assert_eq!((l.setup, b), (g.setup, blocks));
+    assert_eq!(m, save::meta(&file).unwrap());
+    assert_eq!((m.name.as_str(), m.at, m.players), ("Перед больницей", 77, 1));
+    assert_eq!(l.rules.needs.hunger, g.rules.needs.hunger, "сложность применяется один раз");
+}

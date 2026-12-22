@@ -193,15 +193,25 @@ impl Horde {
         let next = b.path[b.path.len() - 1];
         let c = env.nav.cells[next as usize];
         let block = env.city.w.get(c);
-        if matches!(block, B::Boards | B::Locked) {
+        if matches!(block, B::Boards | B::Locked | B::Planks | B::Glass) {
             b.walk += dt * 6.0;
-            let hp = env.boards.entry(c).or_insert(16.0);
+            let hp = env.boards.entry(c).or_insert(if block == B::Glass { 2.0 } else { 16.0 });
             let old = *hp;
             *hp -= dt * 2.2;
             if *hp <= 0.0 {
                 env.boards.remove(&c);
-                env.city.w.set_door(c, B::DoorOpen);
-                self.doors.push((c, 4.0));
+                if matches!(block, B::Planks | B::Glass) {
+                    // Окно выбито целиком: через него пролезут и остальные.
+                    for y in 0..3 {
+                        let k = [c[0], c[1] + y, c[2]];
+                        if env.city.w.get(k) == block {
+                            env.city.w.set(k, B::Air);
+                        }
+                    }
+                } else {
+                    env.city.w.set_door(c, B::DoorOpen);
+                    self.doors.push((c, 4.0));
+                }
                 env.fx.push((Fx::Glass, mid(c)));
             } else if (old / 2.0) as i32 != (*hp / 2.0) as i32 {
                 env.fx.push((Fx::Boards, mid(c)));

@@ -18,15 +18,22 @@ pub enum Job {
     Sip(bool),
     /// Перелезть через препятствие в два блока.
     Vault,
+    Reload,
+    /// Поставить ловушку.
+    Place(Item),
+    /// Прибить доску к двери или окну.
+    Board,
+    /// Поднять камень с насыпи.
+    Stone,
 }
 impl Job {
     /// Идёт само после нажатия, держать кнопку не нужно.
     pub fn auto(self) -> bool {
-        matches!(self, Job::Use(_) | Job::Vault)
+        matches!(self, Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board)
     }
     /// Можно идти шагом, не прерывая: есть и пить на ходу удобно, перевязываться нет.
     pub fn mobile(self, r: &Rules) -> bool {
-        matches!(self, Job::Use(i) if !r.item(i).medicine() && !r.item(i).cook && r.item(i).uses == 0)
+        self == Job::Reload || matches!(self, Job::Use(i) if !r.item(i).medicine() && !r.item(i).cook && r.item(i).uses == 0)
     }
     /// Подпись над полосой прогресса.
     pub fn label(self, r: &Rules) -> &str {
@@ -40,6 +47,10 @@ impl Job {
             Job::Fill(_) => "Набираю воду",
             Job::Sip(_) => "Пью",
             Job::Vault => "Перелезаю",
+            Job::Reload => "Перезаряжаю",
+            Job::Place(_) => "Ставлю",
+            Job::Board => "Заколачиваю",
+            Job::Stone => "Беру камень",
         }
     }
 }
@@ -84,6 +95,12 @@ pub struct Player {
     /// Состояние тех вещей из bag, у которых оно есть. Меняются только вместе: `put` и `take`.
     pub things: Vec<Thing>,
     pub weapon: Option<Item>,
+    /// Что полетит при броске.
+    pub toss: Item,
+    /// Насколько натянут лук, от 0 до 1.
+    pub draw: f32,
+    /// Увод ствола после выстрелов, радианы. Клиент может поднять на столько же прицел.
+    pub kick: f32,
     /// Сколько ещё секунд пахнет ульем.
     pub slime: f32,
     pub swing: f32,
@@ -130,6 +147,9 @@ impl Player {
             bag: [0; ITEMS],
             things: vec![],
             weapon: None,
+            toss: Item::Bottle,
+            draw: 0.0,
+            kick: 0.0,
             slime: 0.0,
             swing: 0.0,
             hurt: 0.0,
