@@ -114,6 +114,8 @@ pub struct City {
     /// Торцы домов, пока город строится.
     pub(crate) sides: Vec<Side>,
     pub(crate) core: (i32, i32),
+    /// Сколько парков уже разбито: следующий будет другим.
+    pub(crate) parks: i32,
     pub(crate) theme: Theme,
     pub(crate) r: Rng,
 }
@@ -167,7 +169,7 @@ impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), theme: Theme::Plain, r };
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, r };
         let river = River { base: c.r.range(NX * 2 / 5, NX * 3 / 5) as f32, p: [c.r.f() * 6.3, c.r.f() * 6.3] };
         let bones = Bones::new(&mut c.r, &river);
         c.plan.enclose(&bones.ring);
@@ -188,8 +190,8 @@ impl City {
     /// По ней сохранение узнаёт, что генератор изменился или что партия поменяла в городе то, о чём сохранение не знает.
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
-        // built, busy и sides нужны только стройке, в готовом городе они пустые.
-        let City { w: _, boxes, flats, places, blocks, bridges, spans, start, car, notes: _, nests, gates, river, shore, built: _, plan, busy: _, sides: _, core, theme, r } = self;
+        // built, busy, sides и parks нужны только стройке, дальше их никто не читает.
+        let City { w: _, boxes, flats, places, blocks, bridges, spans, start, car, notes: _, nests, gates, river, shore, built: _, plan, busy: _, sides: _, parks: _, core, theme, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
         (boxes, flats, places, blocks, bridges, spans, start, car).hash(d);
@@ -222,7 +224,7 @@ impl City {
             }
         }
     }
-    fn roofed(&self, x: i32, z: i32) -> bool {
+    pub(crate) fn roofed(&self, x: i32, z: i32) -> bool {
         inside([x, 0, z]) && self.built[(z * NX + x) as usize]
     }
     /// Место свободно от реки и построек.
@@ -592,10 +594,14 @@ impl City {
 
     /// Машина 2 на 4. Возвращает клетку багажника.
     pub(crate) fn park(&mut self, x: i32, z: i32, along: bool, exit: bool) -> Option<Cell> {
+        self.park_at(x, G, z, along, exit)
+    }
+    /// То же на этаже паркинга: g — слой, на котором стоят колёса.
+    pub(crate) fn park_at(&mut self, x: i32, g: i32, z: i32, along: bool, exit: bool) -> Option<Cell> {
         let (w, d) = if along { (2, 4) } else { (4, 2) };
         for a in -1..=w {
             for b in -1..=d {
-                if self.wet(x + a, z + b, 3) || self.w.get([x + a, G + 1, z + b]) != B::Air || (!exit && !matches!(self.w.get([x + a, G, z + b]), B::Asphalt | B::Mark | B::Walk)) {
+                if self.wet(x + a, z + b, 3) || self.w.get([x + a, g + 1, z + b]) != B::Air || (!exit && !matches!(self.w.get([x + a, g, z + b]), B::Asphalt | B::Mark | B::Walk)) {
                     return None;
                 }
             }
@@ -603,13 +609,13 @@ impl City {
         for a in 0..w {
             for b in 0..d {
                 let l = if along { b } else { a };
-                self.w.put(x + a, G + 1, z + b, B::CarBody);
+                self.w.put(x + a, g + 1, z + b, B::CarBody);
                 if l == 1 || l == 2 {
-                    self.w.put(x + a, G + 2, z + b, B::CarGlass);
+                    self.w.put(x + a, g + 2, z + b, B::CarGlass);
                 }
             }
         }
-        let t = [x, G + 1, z];
+        let t = [x, g + 1, z];
         self.w.put(t[0], t[1], t[2], B::Trunk);
         if !exit {
             self.boxes.push((t, Kind::Car, self.theme));

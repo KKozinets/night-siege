@@ -105,6 +105,20 @@ pub enum B {
     Cross,
     Parquet,
     Lino,
+    /// Охристая штукатурка, тёмный клинкер, сайдинг.
+    StuccoY,
+    Clinker,
+    Siding,
+    /// Брусчатка и гранит площадей и парадных лестниц.
+    Paver,
+    Granite,
+    /// Стриженый куст кубом.
+    Hedge,
+    /// Столб фонаря или знака и фонарь на нём. Света в городе нет.
+    Post,
+    Lamp,
+    /// Урна.
+    Bin,
 }
 
 impl B {
@@ -118,7 +132,7 @@ impl B {
     }
     /// Сквозь блок видно.
     pub fn clear(self) -> bool {
-        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross)
+        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin)
     }
     /// Настеленный пол жилой комнаты или кабинета.
     pub fn floor(self) -> bool {
@@ -227,7 +241,7 @@ impl World {
     pub fn stand(&self, c: Cell) -> bool {
         inside(c) && c[1] > 0 && self.get(c).pass() && self.get([c[0], c[1] + 1, c[2]]).pass() && {
             let u = self.get([c[0], c[1] - 1, c[2]]);
-            !u.pass() && u != B::Water && u != B::Leaves && u != B::Pine && u != B::Fence
+            !u.pass() && u != B::Water && u != B::Leaves && u != B::Pine && !matches!(u, B::Fence | B::Post | B::Lamp | B::Hedge)
         }
     }
     /// Луч по блокам: попавший блок, пустая клетка перед ним, расстояние.

@@ -129,8 +129,22 @@ fn every_flat_has_a_bed_and_its_own_plan() {
 fn sights_are_in_every_city() {
     for seed in 1..=8 {
         let c = City::new(seed);
-        for what in ["церковь", "стройка", "котельная", "рынок", "кинотеатр", "водонапорная башня"] {
+        for what in ["церковь", "стройка", "котельная", "рынок", "кинотеатр", "водонапорная башня", "стадион", "театр", "луна-парк", "автовокзал", "паркинг", "бассейн", "пожарная часть", "телевышка", "гостиница", "библиотека"] {
             assert!(c.places.iter().any(|p| p.name.starts_with(what)), "сид {seed}: нет места «{what}»");
         }
+    }
+}
+
+#[test]
+fn parks_are_not_alike() {
+    for seed in 1..=20 {
+        let c = City::new(seed);
+        let kinds = ["сквер", "парк с прудом", "роща", "мемориал", "парк со сценой"];
+        let have = kinds.iter().filter(|k| c.places.iter().any(|p| p.name.starts_with(**k))).count();
+        assert!(have >= 2, "сид {seed}: видов парков {have}");
+        // Дома необычной формы есть в каждом городе.
+        let forms = ["дом-колодец", "крестовая башня", "галерейный дом", "таунхаус"];
+        let have = forms.iter().filter(|k| c.places.iter().any(|p| p.name.starts_with(**k))).count();
+        assert!(have >= 3, "сид {seed}: необычных домов {have} вида");
     }
 }

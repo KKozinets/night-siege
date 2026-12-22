@@ -126,6 +126,33 @@ impl City {
     pub(crate) fn dwell(&mut self, p: Pen, y: i32, area: Rect, e: Entry, kind: Kind) {
         let mut rooms = self.lay(p, y, area, e);
         self.assign(p, y, &mut rooms, e.shared);
+        self.dress(p, y, area, &rooms, kind);
+    }
+
+    /// Этаж дома на одну семью: внизу кухня и гостиная, наверху (up) спальни и ванная.
+    pub(crate) fn level(&mut self, p: Pen, y: i32, area: Rect, e: Entry, up: bool) {
+        let mut rooms = self.lay(p, y, area, e);
+        let mut list: Vec<usize> = (0..rooms.len()).filter(|&i| rooms[i].role != Role::Hall).collect();
+        list.sort_by_key(|&i| rooms[i].r.w() * rooms[i].r.d());
+        let n = list.len();
+        for (k, &i) in list.iter().enumerate() {
+            let small = rooms[i].r.w() * rooms[i].r.d() < 7;
+            rooms[i].role = match (up, n - 1 - k) {
+                (true, 0) => Role::Sleep,
+                (true, _) if k == 0 => Role::Bath,
+                (true, _) if small => Role::Pantry,
+                (true, _) => self.r.pick(&[Role::Kids, Role::Kids, Role::Study, Role::Sleep]),
+                (false, 0) => Role::Living,
+                (false, 1) => Role::Kitchen,
+                (false, _) if k == 0 => Role::Bath,
+                (false, _) => if small { Role::Pantry } else { Role::Study },
+            };
+        }
+        self.dress(p, y, area, &rooms, Kind::Village);
+    }
+
+    /// Полы, кровати и мебель комнат, которым уже назначено, чем быть.
+    fn dress(&mut self, p: Pen, y: i32, area: Rect, rooms: &[Room], kind: Kind) {
         let taste = self.r.pick(&match self.theme {
             Theme::Drunk => [Taste::Poor, Taste::Poor, Taste::Poor, Taste::Soviet, Taste::Soviet, Taste::Bare, Taste::Poor, Taste::Poor],
             Theme::Doctor => [Taste::Modern, Taste::Modern, Taste::Soviet, Taste::Soviet, Taste::Modern, Taste::Modern, Taste::Soviet, Taste::Modern],
@@ -143,7 +170,7 @@ impl City {
                 self.put(p, u, y - 1, v, base);
             }
         }
-        for rm in &rooms {
+        for rm in rooms {
             let b = match rm.role {
                 Role::Bath => B::Tile,
                 Role::Kitchen => wet,
@@ -157,7 +184,7 @@ impl City {
         }
         // Сначала кровати: им нужно больше всего места. Если в спальне не встала, спят в другой комнате.
         let mut slept = false;
-        for rm in &rooms {
+        for rm in rooms {
             slept |= self.sleeping(p, y, rm, taste);
         }
         if !slept {
@@ -169,7 +196,7 @@ impl City {
                 }
             }
         }
-        for rm in &rooms {
+        for rm in rooms {
             self.fill(p, y, rm, taste, kind);
         }
     }

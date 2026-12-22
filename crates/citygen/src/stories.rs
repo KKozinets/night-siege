@@ -23,6 +23,12 @@ enum S {
 
 const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
 
+/// Из этого складывают наружные стены, перегородки внутри оклеены обоями.
+fn outer_wall(b: B) -> bool {
+    use B::*;
+    matches!(b, Panel | PanelB | PanelT | Brick | BrickY | BrickW | Clinker | Stucco | StuccoG | StuccoR | StuccoB | StuccoY | Siding | Granite | Concrete)
+}
+
 impl City {
     pub(crate) fn stories(&mut self) {
         self.bridges_between();
@@ -50,7 +56,9 @@ impl City {
                 Kind::Village => vec![self.r.pick(&[S::Hatch, S::Hatch, S::Well, S::Hunter, S::Survivor, S::Garden, S::Cult])],
                 Kind::Hospital => vec![S::Quarantine, S::Shelter],
                 Kind::Police => vec![S::Armory],
-                Kind::School => vec![S::Shelter, S::Nest],
+                // Школы забиты с начала беды; театр, бассейн и библиотека — у каждого своя судьба.
+                Kind::School if ["школа", "институт", "техникум", "детский сад"].iter().any(|s| self.places[i].name.starts_with(s)) => vec![S::Shelter, S::Nest],
+                Kind::School => vec![self.r.pick(&[S::Shelter, S::Shelter, S::Hatch, S::Nest])],
                 Kind::Factory | Kind::Garage => vec![S::Workshop],
                 _ => vec![S::Hatch],
             };
@@ -60,6 +68,7 @@ impl City {
                 self.tell(i, s);
             }
             if k == Kind::Flat {
+                self.breach(i);
                 self.roof_things(i);
             }
         }
@@ -367,9 +376,11 @@ impl City {
                 for h in 0..3 {
                     let c = [x, y + h, z];
                     let b = self.w.get(c);
+                    // Наружная стена бывает и внутри прямоугольника: у террас, дворов-колодцев и выступов.
+                    let edge = edge || outer_wall(b);
                     let new = match b {
                         B::Glass => B::Air,
-                        B::Air | B::Stair | B::Ladder | B::Fence => b,
+                        B::Air | B::Stair | B::Ladder | B::Fence | B::Log | B::Leaves => b,
                         // Железная дверь на балкон уцелела, комнатные сгорели.
                         B::Door | B::DoorOpen | B::Locked => if edge { b } else { B::Air },
                         _ if edge => if self.r.chance(0.5) { B::Burnt } else { b },
@@ -446,6 +457,42 @@ impl City {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Проломы между соседними квартирами: мародёры не ломали двери, а шли сквозь стены.
+    fn breach(&mut self, i: usize) {
+        let floors = self.places[i].floors;
+        if floors < 3 || !self.r.chance(0.45) {
+            return;
+        }
+        for _ in 0..self.r.range(1, 2 + floors / 3) {
+            let f = self.r.range(1, floors);
+            let y = G + 1 + f * FLOOR;
+            let r = self.places[i].r;
+            let mut can = vec![];
+            for x in r.x0 + 2..r.x1 - 1 {
+                for z in r.z0 + 2..r.z1 - 1 {
+                    if (0..3).any(|h| self.w.get([x, y + h, z]) != B::Wallpaper) {
+                        continue;
+                    }
+                    for (a, b) in [(1, 0), (0, 1)] {
+                        let sides = [[x + a, y, z + b], [x - a, y, z - b]];
+                        let ends = [[x + b, y, z + a], [x - b, y, z - a]];
+                        let solid = ends.iter().all(|&c| self.w.get(c) == B::Wallpaper);
+                        if solid && sides.iter().all(|&c| self.w.stand(c) && self.w.get(c) == B::Air && !self.by_door(c[0], y, c[2], 1)) {
+                            can.push([x, y, z]);
+                        }
+                    }
+                }
+            }
+            if can.is_empty() {
+                continue;
+            }
+            let c = self.r.pick(&can);
+            for h in 0..2 {
+                self.w.put(c[0], y + h, c[2], B::Air);
             }
         }
     }

@@ -89,6 +89,12 @@ pub enum L {
     Carpet,
     Parquet,
     Lino,
+    StuccoY,
+    Clinker,
+    Siding,
+    Paver,
+    Granite,
+    Hedge,
     /// Конфорки сверху и дверца духовки.
     Hob,
     Oven,
@@ -106,7 +112,7 @@ pub const ALL: [L; LAYERS] = {
     [
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
-        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, Hob, Oven, Tuft, Sprig, Twig,
+        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, Tuft, Sprig, Twig,
     ]
 };
 
@@ -137,7 +143,7 @@ pub fn full(b: B) -> bool {
     use B::*;
     matches!(
         b,
-        Grass | Dirt | Sand | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Rail | Gravel | Log | Burnt | Slime | Cloth | Moss | Snow | BrickW | StuccoR | StuccoB | PanelT | Carpet | Parquet | Lino
+        Grass | Dirt | Sand | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Rail | Gravel | Log | Burnt | Slime | Cloth | Moss | Snow | BrickW | StuccoR | StuccoB | PanelT | Carpet | Parquet | Lino | StuccoY | Clinker | Siding | Paver | Granite | Hedge
     )
 }
 /// Куб с дырявой текстурой.
@@ -167,7 +173,7 @@ pub fn lamp(b: B) -> u8 {
 
 /// Стена дома снаружи и изнутри выглядит по-разному, хотя блок один.
 fn facade(b: B) -> bool {
-    matches!(b, B::Panel | B::PanelB | B::Brick | B::BrickY | B::Stucco | B::StuccoG | B::BrickW | B::StuccoR | B::StuccoB | B::PanelT)
+    matches!(b, B::Panel | B::PanelB | B::Brick | B::BrickY | B::Stucco | B::StuccoG | B::BrickW | B::StuccoR | B::StuccoB | B::PanelT | B::StuccoY | B::Clinker | B::Siding)
 }
 
 /// Одинокий блок другой отделки в простенке между окнами выглядит щитом, который повесили мимо проёма.
@@ -186,9 +192,20 @@ fn wreck(b: B) -> bool {
 fn indoors(c: Cell, get: &impl Fn(Cell) -> B) -> Option<B> {
     let roof = (1..=FLOOR).map(|d| get([c[0], c[1] + d, c[2]])).any(|b| b.floor() || wreck(b) || matches!(b, B::Roof | B::RoofR | B::WoodD));
     let floor = (1..=FLOOR).map(|d| get([c[0], c[1] - d, c[2]])).find(|b| full(*b))?;
-    // Выгоревший или заросший пол: стены всё равно в обоях.
-    let floor = if wreck(floor) { B::Floor } else { floor };
+    // Выгоревший или заросший пол: стены всё равно в обоях, а каких, видно по уцелевшему полу рядом.
+    let floor = if wreck(floor) {
+        let d = (1..=FLOOR).find(|d| full(get([c[0], c[1] - d, c[2]]))).unwrap_or(1);
+        (0..9).map(|k| get([c[0] + k % 3 - 1, c[1] - d, c[2] + k / 3 - 1])).find(|b| b.floor()).unwrap_or(B::Floor)
+    } else {
+        floor
+    };
     (roof && floor.floor()).then_some(floor)
+}
+
+/// Клетка в зале выше обычного этажа: там стены не оклеивают.
+fn lofty(c: Cell, get: &impl Fn(Cell) -> B) -> bool {
+    let run = |s: i32| (1..=12).find(|d| full(get([c[0], c[1] + d * s, c[2]])));
+    matches!((run(1), run(-1)), (Some(u), Some(d)) if u + d > FLOOR + 1)
 }
 
 /// Слой грани куба в клетке `at`.
@@ -205,7 +222,8 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         [L::PaperA, L::PaperB, L::PaperC, L::PaperD][(((y - G - 1).div_euclid(FLOOR) * 7 + k) & 3) as usize]
     };
     let floor = if !up && !down && (facade(b) || matches!(b, B::Wallpaper | B::Concrete)) { indoors(add(at, DIRS[dir]), get) } else { None };
-    if facade(b) || b == B::Concrete {
+    let hall = (floor.is_some() || b == B::Wallpaper) && !up && !down && lofty(add(at, DIRS[dir]), get);
+    if (facade(b) || b == B::Concrete) && !hall {
         match floor {
             Some(B::Tile) => return L::Paint,
             Some(f) => return paper(at[1], f),
@@ -240,6 +258,12 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         B::Carpet => L::Carpet,
         B::Parquet => L::Parquet,
         B::Lino => L::Lino,
+        B::StuccoY => L::StuccoY,
+        B::Clinker => L::Clinker,
+        B::Siding => L::Siding,
+        B::Paver => L::Paver,
+        B::Granite => L::Granite,
+        B::Hedge => L::Hedge,
         B::Wood => L::Wood,
         B::WoodD => L::WoodD,
         B::Roof if down => L::Ceiling,
@@ -250,7 +274,7 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         B::Floor => L::Floor,
         B::Tile if down => L::Ceiling,
         B::Tile => L::Tile,
-        B::Wallpaper => if floor == Some(B::Tile) { L::Paint } else { paper(at[1], floor.unwrap_or(B::Floor)) },
+        B::Wallpaper => if floor == Some(B::Tile) || hall { L::Paint } else { paper(at[1], floor.unwrap_or(B::Floor)) },
         B::Rail if up => L::Rail,
         B::Rail | B::Gravel => L::Gravel,
         B::Log if up || down => L::LogEnd,
@@ -677,6 +701,28 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             s.pieces.push(brick([0.36, 0.82, 0.46], [0.64, 0.88, 0.54], l));
             s.pieces.push(brick([0.2, 0.62, 0.46], [0.8, 0.7, 0.54], l));
             s.pieces.push(brick([0.34, 0.3, 0.46], [0.66, 0.36, 0.54], l));
+        }
+        B::Post => {
+            s.pieces.push(brick([0.45, 0.0, 0.45], [0.55, 1.0, 0.55], L::Metal));
+            if low && full(below) {
+                // Чугунное основание.
+                s.pieces.push(brick([0.36, 0.0, 0.36], [0.64, 0.12, 0.64], L::Metal));
+                s.pieces.push(brick([0.41, 0.12, 0.41], [0.59, 0.55, 0.59], L::Metal));
+            }
+        }
+        B::Lamp => {
+            // Кронштейн в сторону дороги: от стены и от травы.
+            let k = (0..4).find(|&k| matches!(get([c[0] + TURNS[k][0] * 2, G, c[2] + TURNS[k][2] * 2]), B::Asphalt | B::Mark | B::Paver)).unwrap_or(0);
+            s.pieces.push(brick([0.46, 0.0, 0.46], [0.54, 0.42, 0.54], L::Metal));
+            s.pieces.push(brick([0.46, 0.36, 0.46], [0.54, 0.43, 1.0], L::Metal).turn(k));
+            s.pieces.push(brick([0.38, 0.3, 0.62], [0.62, 0.44, 1.0], L::Metal).turn(k));
+            s.pieces.push(brick([0.41, 0.25, 0.65], [0.59, 0.3, 0.97], L::Enamel).turn(k));
+        }
+        B::Bin => {
+            for (lo, hi) in [([0.3, 0.05, 0.3], [0.7, 0.62, 0.34]), ([0.3, 0.05, 0.66], [0.7, 0.62, 0.7]), ([0.3, 0.05, 0.34], [0.34, 0.62, 0.66]), ([0.66, 0.05, 0.34], [0.7, 0.62, 0.66]), ([0.3, 0.0, 0.3], [0.7, 0.05, 0.7])] {
+                s.pieces.push(brick(lo, hi, L::Metal));
+            }
+            s.pieces.push(brick([0.34, 0.05, 0.34], [0.66, 0.48, 0.66], L::Plastic));
         }
         B::Trunk | B::CarBody | B::CarGlass => match car_of(c, get) {
             Some((t, along)) => {

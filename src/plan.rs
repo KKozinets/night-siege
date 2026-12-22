@@ -52,7 +52,7 @@ fn ground(b: B) -> Option<Ground> {
 }
 /// То, что растёт или висит: домом не считается.
 fn light(b: B) -> bool {
-    matches!(b, B::Air | B::Leaves | B::Pine | B::Log | B::Fence | B::Ladder | B::Candle | B::Crop)
+    matches!(b, B::Air | B::Leaves | B::Pine | B::Log | B::Fence | B::Hedge | B::Post | B::Lamp | B::Ladder | B::Candle | B::Crop)
 }
 
 /// Столбец мира сверху.

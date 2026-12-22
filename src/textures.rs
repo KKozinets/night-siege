@@ -147,8 +147,11 @@ fn plaster(u: f32, v: f32, c: Rgb, s: u32) -> Px {
 fn concrete(u: f32, v: f32, c: Rgb, s: u32) -> Px {
     let blot = fbm(u, v, 4, 5, s);
     let grain = fbm(u, v, 64, 2, s + 5);
-    let hole = step(0.1, 0.16, pebbles(u, v, 14, s + 11).0);
-    px(mul(c, (0.88 + 0.18 * blot) * (0.94 + 0.12 * grain) * (0.75 + 0.25 * hole)), grain * 0.002 + hole * 0.004, 0.9)
+    // Редкие мелкие раковины и следы стыков опалубки.
+    let (d, _, id) = pebbles(u, v, 30, s + 11);
+    let hole = if id > 0.78 { step(0.08, 0.17, d) } else { 1.0 };
+    let streak = noise(u, v, 34, 2, s + 13);
+    px(mul(c, (0.84 + 0.22 * blot) * (0.94 + 0.12 * grain) * (0.8 + 0.2 * hole) * (0.95 + 0.08 * streak)), grain * 0.002 + hole * 0.002, 0.9)
 }
 fn painted(u: f32, v: f32, c: Rgb, s: u32) -> Px {
     let rust = step(0.66, 0.78, fbm(u, v, 5, 4, s));
@@ -288,8 +291,9 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         }
         L::Water => {
             let f = fbm(u, v, 5, 4, 9);
-            let mut p = px(mix(rgb(0x12282b), rgb(0x24474a), f), f * 0.03, 0.08);
-            p.a = 0.82;
+            let mut p = px(mix(rgb(0x142b28), rgb(0x27433c), f), f * 0.03, 0.08);
+            // Вода мутная: дно в ней едва видно и только у самого берега.
+            p.a = 0.955;
             p
         }
         L::Asphalt => {
@@ -324,9 +328,10 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             let k = (0.92 + 0.1 * blot) * (0.85 + 0.2 * id * stone) * (1.0 - drip);
             px(mul(mix(rgb(0x3a3835), mul(c, k), 0.35 + 0.65 * tar), 0.3 + 0.7 * seam), seam * 0.02 + stone * 0.003, 0.93)
         }
-        L::Brick | L::BrickY | L::BrickW => {
+        L::Brick | L::BrickY | L::BrickW | L::Clinker => {
             let (a, b, m) = match l {
                 L::Brick => (rgb(0x673629), rgb(0x8c5441), rgb(0x86807a)),
+                L::Clinker => (rgb(0x3e2b28), rgb(0x5f443b), rgb(0x6e6963)),
                 L::BrickW => (rgb(0x9a968c), rgb(0xb8b4aa), rgb(0x7c7871)),
                 _ => (rgb(0x9c8860), rgb(0xb7a47d), rgb(0x8a8578)),
             };
@@ -341,6 +346,38 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         L::StuccoG => plaster(u, v, rgb(0x8d9884), 25),
         L::StuccoR => plaster(u, v, rgb(0xb27c66), 102),
         L::StuccoB => plaster(u, v, rgb(0x93a3a8), 103),
+        L::StuccoY => plaster(u, v, rgb(0xc09a55), 114),
+        L::Siding => {
+            // Доски внахлёст: у нижнего края каждой тень.
+            let y = (v * 12.0).fract();
+            let id = hash((v * 12.0).floor() as i32, 0, 115);
+            let lap = step(0.0, 0.12, y) * (1.0 - 0.35 * step(0.86, 1.0, y));
+            let dirt = fbm(u, v, 3, 4, 116);
+            let peel = step(0.68, 0.72, fbm(u, v, 9, 4, 117));
+            let c = mix(mul(rgb(0xa9ad98), 0.86 + 0.16 * dirt + 0.05 * id), rgb(0x7d6a52), peel * 0.8);
+            px(mul(c, 0.55 + 0.45 * lap), (1.0 - y) * 0.012, 0.7)
+        }
+        L::Paver => {
+            let (x, y, id) = courses(u, v, 8, 16, 0.5, 118);
+            let k = inner(x, y, 0.06, 0.12);
+            let f = fbm(u, v, 30, 3, 119);
+            let worn = fbm(u, v, 3, 4, 120);
+            let c = if id > 0.55 { mix(rgb(0x6f5046), rgb(0x84645a), f) } else { mix(rgb(0x66635e), rgb(0x807c75), f) };
+            px(mul(mix(rgb(0x3f3c36), c, k), 0.8 + 0.25 * worn), k * 0.014 + f * 0.003, 0.88)
+        }
+        L::Granite => {
+            let (d, e, id) = pebbles(u, v, 90, 121);
+            let fleck = step(0.0, 0.3, e - d);
+            let seam = inner(u, (v * 2.0).fract(), 0.008, 0.016);
+            let blot = fbm(u, v, 3, 4, 122);
+            let c = mix(rgb(0x5d5552), rgb(0x8f857f), id * 0.65 + blot * 0.35);
+            px(mul(c, (0.8 + 0.2 * fleck) * (0.45 + 0.55 * seam)), seam * 0.008, 0.45 + 0.2 * blot)
+        }
+        L::Hedge => {
+            let mut p = foliage(u, v, rgb(0x24381d), rgb(0x4a6431), 34, 0.0, 123);
+            p.a = 1.0;
+            p
+        }
         L::PanelT => {
             // Мелкая плитка по панели: местами осыпалась до бетона.
             let (x, y, id) = courses(u, v, 24, 24, 0.0, 104);

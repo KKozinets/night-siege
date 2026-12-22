@@ -15,6 +15,16 @@ pub(crate) enum Sight {
     Boiler,
     WaterTower,
     Graves,
+    Stadium,
+    Pool,
+    Fair,
+    FireHouse,
+    Parking,
+    Theatre,
+    TvTower,
+    BusStation,
+    Hotel,
+    Library,
 }
 impl Sight {
     /// Ширина и глубина участка.
@@ -27,6 +37,16 @@ impl Sight {
             Sight::Boiler => (r.range(16, 21), 14),
             Sight::WaterTower => (9, 9),
             Sight::Graves => (r.range(20, 31), r.range(18, 25)),
+            Sight::Stadium => (r.range(38, 47), 32),
+            Sight::Pool => (r.range(24, 29), 20),
+            Sight::Fair => (r.range(34, 39), 26),
+            Sight::FireHouse => (r.range(22, 26), 14),
+            Sight::Parking => (r.range(24, 31), 20),
+            Sight::Theatre => (r.range(10, 13) * 2 + 1, 30),
+            Sight::TvTower => (11, 11),
+            Sight::BusStation => (r.range(26, 33), 24),
+            Sight::Hotel => (r.range(28, 37), 15),
+            Sight::Library => (r.range(11, 14) * 2 + 1, 17),
         }
     }
 }
@@ -70,6 +90,16 @@ impl City {
             }
             Sight::WaterTower => self.water_tower(p, lot, face),
             Sight::Graves => self.graves(p, (w, d)),
+            Sight::Stadium => self.stadium(p, lot, face, (w, d)),
+            Sight::Pool => self.pool(p, lot, face, (w, d)),
+            Sight::Fair => self.fair(p, lot, face, (w, d)),
+            Sight::FireHouse => self.fire_house(p, lot, face, (w, d)),
+            Sight::Parking => self.parking(p, lot, face, (w, d)),
+            Sight::Theatre => self.theatre(p, lot, face, (w, d)),
+            Sight::TvTower => self.tv_tower(p, lot, face),
+            Sight::BusStation => self.bus_station(p, lot, face, (w, d)),
+            Sight::Hotel => self.hotel(p, lot, face, w),
+            Sight::Library => self.library(p, lot, face, (w, d)),
         }
     }
 
@@ -586,21 +616,7 @@ impl City {
                     self.put(p, 1, G + 1, 0, B::Bench);
                     self.put(p, 2, G + 1, 0, B::Bench);
                 } else {
-                    let wall = self.r.pick(&[B::Metal, B::StuccoB, B::StuccoR, B::StuccoG]);
-                    for u in 0..w {
-                        for v in 0..deep {
-                            let edge = u == 0 || u == w - 1 || v == 0 || v == deep - 1;
-                            self.put(p, u, G, v, B::Concrete);
-                            self.put(p, u, G + 4, v, B::Roof);
-                            for h in 1..4 {
-                                let pane = v == 0 && (1..w - 1).contains(&u) && h > 1;
-                                self.put(p, u, G + h, v, if pane { B::Glass } else if edge { wall } else { B::Air });
-                            }
-                        }
-                    }
-                    self.door(p, 1, G + 1, deep - 1);
-                    self.loot(p, 2, G + 1, 1, B::Shelf, Kind::Shop);
-                    self.put(p, 2, G + 2, 1, B::Shelf);
+                    self.kiosk(lot, f.face);
                 }
                 break;
             }

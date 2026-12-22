@@ -18,8 +18,8 @@ fn streets_are_not_a_grid() {
             let hit = (r.z0..=r.z1).flat_map(|z| (r.x0..=r.x1).map(move |x| (x, z))).any(|(x, z)| c.district(x, z) == d.name());
             assert!(hit, "сид {seed}: {} {}, {}", d.name(), r.x0, r.z0);
         }
-        // Плотность: город не превратился в пустырь.
-        assert!(c.places.len() > 400 && c.flats.len() > 3_000 && c.boxes.len() > 13_000, "сид {seed}: зданий {}, квартир {}, ящиков {}", c.places.len(), c.flats.len(), c.boxes.len());
+        // Плотность: город не превратился в пустырь. Часть места занимают стадион, парки и другие большие места.
+        assert!(c.places.len() > 380 && c.flats.len() > 2_600 && c.boxes.len() > 14_000, "сид {seed}: зданий {}, квартир {}, ящиков {}", c.places.len(), c.flats.len(), c.boxes.len());
     }
 }
 
