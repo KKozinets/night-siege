@@ -527,6 +527,8 @@ fn solo_in_memory() {
     });
     wait(&mut cs, "подсказка о двери", |cs| hint(cs).is_some_and(|h| h.contains("открыть")));
     assert!(cs[0].target().is_some());
+    let (sun, seen) = inside.ask(|g| (g.sun(), g.visible(0)));
+    assert_eq!((cs[0].view().sun, cs[0].view().visible), (sun, seen));
     let first = std::cell::Cell::new(true);
     spin(&mut cs, 1.0, |_| Input { press: first.replace(false), ..Default::default() }, |_| false);
     assert_eq!(cs[0].city().unwrap().w.get(door), B::DoorOpen);

@@ -99,9 +99,10 @@ pub struct BodyView {
     pub chase: bool,
     /// Проверяет место.
     pub look: bool,
-    /// Замахивается, оглушено, ломает преграду.
-    pub hit: bool,
-    pub stun: bool,
+    /// Сколько секунд идёт замах (удар через полсекунды) и сколько тело оглушено; 0 — нет.
+    pub hit: f32,
+    pub stun: f32,
+    /// Ломает преграду.
     pub breaking: bool,
 }
 
@@ -118,6 +119,10 @@ pub struct View {
     /// Секунд с начала партии и часы 0..24.
     pub time: f32,
     pub clock: f32,
+    /// Свет: 1 днём, 0 глубокой ночью.
+    pub sun: f32,
+    /// Насколько свой игрок заметен улью, как `Game::visible`.
+    pub visible: f32,
     pub hint: Option<String>,
     pub end: Option<End>,
     /// Обысканные ящики.
@@ -306,7 +311,7 @@ impl Client {
             mates: vec![],
             ghosts: BTreeMap::new(),
             bottles: vec![],
-            view: View { k: 0, me, others: vec![], bodies: vec![], bottles: vec![], time: 0.0, clock: 9.0, hint: None, end: None, opened: Set::default(), parts: vec![] },
+            view: View { k: 0, me, others: vec![], bodies: vec![], bottles: vec![], time: 0.0, clock: 9.0, sun: 1.0, visible: 1.0, hint: None, end: None, opened: Set::default(), parts: vec![] },
             fx: vec![],
             news: vec![],
             traffic: Traffic::default(),
@@ -607,7 +612,7 @@ impl Client {
             Msg::Cancel(text) => self.news.push(News::Cancelled(text)),
             Msg::Begin { k, names } => {
                 let me = Player::new([0.0; 3], &self.rules);
-                *v = View { k: k as usize, me: me.clone(), others: vec![], bodies: vec![], bottles: vec![], time: 0.0, clock: 9.0, hint: None, end: None, opened: Set::default(), parts: vec![] };
+                *v = View { k: k as usize, me: me.clone(), others: vec![], bodies: vec![], bottles: vec![], time: 0.0, clock: 9.0, sun: 1.0, visible: 1.0, hint: None, end: None, opened: Set::default(), parts: vec![] };
                 self.pred = me;
                 v.others = names.into_iter().enumerate().filter(|n| n.0 != v.k).map(|(k, name)| Mate { k, name, here: true, player: Player::new([0.0; 3], &self.rules) }).collect();
                 self.mates = v.others.iter().map(|_| Track::new()).collect();
@@ -711,7 +716,7 @@ impl Client {
         let miss = at - local - *shift;
         *shift += if miss.abs() > 0.5 { miss } else { miss * 0.05 };
         self.lead += (s.lead as f32 - self.lead) * 0.05;
-        (self.view.time, self.view.clock) = (s.time, s.clock);
+        (self.view.time, self.view.clock, self.view.sun, self.view.visible) = (s.time, s.clock, s.sun, s.visible);
         self.bottles.clone_from(&s.bottles);
         for m in &s.mates {
             if let Some(k) = self.view.others.iter().position(|o| o.k == m.k as usize) {
@@ -790,8 +795,9 @@ impl Client {
             if last.breaking {
                 walk += dt * 6.0;
             }
+            let grow = |on: bool, t: f32| if on { t + dt.max(0.001) } else { 0.0 };
             // Поза и бой — самые новые, движение — с задержкой.
-            g.view = BodyView { p, yaw: mix_yaw(a.yaw, b.yaw, part), walk, speed, ..ghost(&last) };
+            g.view = BodyView { p, yaw: mix_yaw(a.yaw, b.yaw, part), walk, speed, hit: grow(last.hit, g.view.hit), stun: grow(last.stun, g.view.stun), ..ghost(&last) };
             if d < SIGHT + 10.0 {
                 v.bodies.push(g.view);
             }
@@ -837,7 +843,7 @@ fn predict(me: &mut Player, w: &World, r: &Rules, i: &Input, fx: Option<&mut Vec
 }
 
 fn ghost(b: &BodyState) -> BodyView {
-    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: b.hit, stun: b.stun, breaking: b.breaking }
+    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking }
 }
 
 fn mix(a: V3, b: V3, k: f32) -> V3 {

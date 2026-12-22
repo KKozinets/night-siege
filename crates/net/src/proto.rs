@@ -204,6 +204,9 @@ pub struct State {
     pub lead: i8,
     pub time: f32,
     pub clock: f32,
+    /// Свет 0..1 и насколько этот игрок заметен: считает сервер, чтобы формула была одна.
+    pub sun: f32,
+    pub visible: f32,
     pub me: Me,
     pub mates: Vec<MateState>,
     pub bottles: Vec<BottleState>,

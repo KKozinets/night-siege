@@ -33,7 +33,7 @@ const CALL: Duration = Duration::from_secs(1);
 /// Разум улья: вызывается после каждого тика, забирает `Game::events` и раздаёт приказы стаям.
 pub type Mind = Box<dyn FnMut(&mut Game) + Send>;
 /// Создаёт разум к началу партии. Для крейта hive:
-/// `Box::new(|g| { let mut m = hive::Mind::new(link.clone(), g); Box::new(move |g| m.tick(g)) })`.
+/// `Box::new(|g| { let mut m = Mind::new(связь, g); Box::new(move |g| m.tick(g)) })`.
 pub type MakeMind = Box<dyn FnMut(&Game) -> Mind + Send>;
 
 /// Какую партию держать.
@@ -844,6 +844,8 @@ impl Party {
             lead: if c.late > 0 { -c.late } else { c.queue.len().min(100) as i8 },
             time: g.time,
             clock: g.clock,
+            sun: g.sun(),
+            visible: g.visible(k),
             me: Me::new(me),
             mates: g.players.iter().enumerate().filter(|m| m.0 != k).map(|(n, p)| MateState::new(n, p, here.get(n) == Some(&true))).collect(),
             bottles: g.bottles.iter().filter(|b| dist(b.p, me.p) < SIGHT).take(8).map(BottleState::new).collect(),
