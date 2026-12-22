@@ -1,6 +1,7 @@
 //! Донесение разуму: события, карта вероятностей, здания вокруг важных мест, стаи, что вышло из прошлых приказов.
 use crate::brief::{compass, house, spot, square};
 use crate::builtin::top;
+use crate::orders::ways;
 use crate::know::{Knowledge, center};
 use crate::view::View;
 use horde::{Event, Task};
@@ -85,6 +86,17 @@ pub fn report(v: &View, k: &Knowledge, events: &[(f32, Event)], m: &Memory) -> S
             s += &format!("\n  {}, до места {} кл.", house(v.c, i), d as i32);
         }
     }
+    // Дом, где его видели или слышали: чем закрыть выходы.
+    let mut shut: Vec<usize> = k.fields.iter().filter_map(|f| f.seen).filter(|c| v.time - c.t < 180.0).filter_map(|c| k.site_at(c.at)).collect();
+    shut.extend(k.heard.filter(|h| v.time - h.t < 120.0).map(|h| h.site));
+    shut.sort_unstable();
+    shut.dedup();
+    for i in shut.into_iter().take(3) {
+        let all: Vec<String> = ways(&v.c.w, k.sites[i].r).into_iter().take(10).map(|(c, _, what)| format!("{what} {},{}", c[0], c[2])).collect();
+        if !all.is_empty() {
+            s += &format!("\nВЫХОДЫ ЗДАНИЯ {}: {}", i + 1, all.join("; "));
+        }
+    }
     s += "\nСТАИ (номер: тел, где, что делает):";
     for p in v.packs() {
         let gr = &v.horde.groups[p.g];
@@ -123,6 +135,7 @@ fn event(v: &View, e: &Event, who: &dyn Fn(usize) -> String) -> String {
         Event::Sight { who: p, g: k, at, slime, gun } => format!("ВИДИМ ЧЕЛОВЕКА{}! {}. Заметила стая {}{}{}", who(*p), spot(v.c, *at), k + 1, if *slime { ", он измазан нашей слизью" } else { "" }, if *gun { ", у него пистолет" } else { "" }),
         Event::Lost { who: p, at, dir } => format!("потеряли человека{} из виду: {}, {}", who(*p), spot(v.c, *at), compass(*dir)),
         Event::Noise { what, at, g: k, near: true, .. } => format!("{what}: {} (рядом стая {})", spot(v.c, *at), k + 1),
+        Event::Noise { what, at, g: k, err, .. } if *err <= 7.0 && v.c.place_at(*at).is_some() => format!("{what}, похоже, {} (услышала стая {})", spot(v.c, *at), k + 1),
         Event::Noise { what, at, g: k, err, .. } => format!("{what} примерно у точки {},{} ({}), могли ошибиться на {} кл., услышала стая {}", at[0], at[2], square(at[0], at[2]), *err as i32 + 1, k + 1),
         Event::Trace { g: k, at, what } => format!("след: {what}. {} (стая {})", spot(v.c, *at), k + 1),
         Event::Silent { g: k, at, .. } => format!("тело стаи {} убито человеком: {}", k + 1, spot(v.c, *at)),

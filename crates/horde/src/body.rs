@@ -4,6 +4,8 @@ use std::collections::VecDeque;
 
 /// Ближе стольких шагов обходить уже поздно: бросаются все.
 const NEAR: u16 = 8;
+/// После удара тело собирается с силами: в эту щель человек бьёт в ответ или вырывается.
+const AGAIN: f32 = 0.7;
 /// Раз в столько секунд тело, проверяющее место, идёт дальше.
 const SNOOP: f32 = 4.0;
 
@@ -41,6 +43,8 @@ pub struct Body {
     pub missed: bool,
     pub stun: f32,
     pub hit: f32,
+    /// Секунд до следующего замаха после удара.
+    recover: f32,
     /// Фаза шага для анимации.
     pub walk: f32,
     pub speed: f32,
@@ -77,6 +81,7 @@ impl Body {
             missed: false,
             stun: 0.0,
             hit: 0.0,
+            recover: 0.0,
             walk: r.f() * 6.0,
             speed: 0.0,
             since: 0.0,
@@ -124,9 +129,13 @@ impl Horde {
         let d = near.map_or(f32::INFINITY, |n| n.0);
         let b = &mut self.bodies[i];
         b.speed = 0.0;
+        b.recover -= dt;
         if b.hit > 0.0 {
             // Замах: ударит, если человек не отскочил.
             b.hit -= dt;
+            if b.hit <= 0.0 {
+                b.recover = AGAIN;
+            }
             if b.hit <= 0.0 && b.stun <= 0.0 && d < 1.75
                 && let Some((_, k)) = near {
                     hits.push((k, BITE));
@@ -145,7 +154,9 @@ impl Horde {
                 let last = self.chase[k].last.unwrap_or(humans[k].p);
                 b.yaw = turn_to(b.yaw, yaw_to(b.p, if b.sees { humans[k].p } else { last }), dt * 9.0);
                 if d < 1.45 && b.sees {
-                    b.hit = 0.5;
+                    if b.recover <= 0.0 {
+                        b.hit = 0.5;
+                    }
                     return;
                 }
                 let c = &self.chase[k];

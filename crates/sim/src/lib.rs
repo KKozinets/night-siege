@@ -303,22 +303,21 @@ impl Game {
         self.settle(dt);
     }
 
-    /// Тела сами шумят: ломают доски, хлопают дверьми. Это слышат другие тела и спящие.
+    /// Тела сами шумят: ломают доски, бьют окна, хлопают дверьми. Это будит спящих рядом. Улей свой шум знает и на него не сбегается:
+    /// иначе стаи по всему городу шли бы друг к другу и толпились у чужих домов.
     fn hear_horde(&mut self, from: usize) {
         for n in from..self.fx.len() {
             let (what, at) = self.fx[n];
-            match what {
-                Fx::Boards => self.sound(at, Sound::Pound),
-                Fx::Glass => {
-                    let r = self.rules.sound(Sound::Window).radius;
-                    self.noise(at, Sound::Pound, r);
-                }
-                Fx::Door => {
-                    let s = self.rules.sound(Sound::Door).clone();
-                    self.stir(at, s.radius, &s.label);
-                }
-                _ => {}
+            let s = match what {
+                Fx::Boards | Fx::Glass => Sound::Pound,
+                Fx::Door => Sound::Door,
+                _ => continue,
+            };
+            let mut s = self.rules.sound(s).clone();
+            if what == Fx::Glass {
+                s.radius = self.rules.sound(Sound::Window).radius;
             }
+            self.stir(at, s.radius, &s.label);
         }
     }
 

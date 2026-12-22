@@ -78,6 +78,17 @@ pub struct Mark {
     pub what: String,
 }
 
+/// Громкий звук изнутри здания: по нему ясен дом, а если слышали близко, то и этаж.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Heard {
+    pub t: f32,
+    pub site: usize,
+    pub at: Cell,
+}
+
+/// Дальше стольких клеток ошибки уже не ясно, в каком доме шумели.
+const SURE: f32 = 7.0;
+
 /// Пропущенное при сохранении — постоянная часть: после загрузки она считается по городу заново.
 #[derive(Serialize, Deserialize)]
 pub struct Knowledge {
@@ -93,6 +104,8 @@ pub struct Knowledge {
     /// Когда здание обыскали целиком.
     pub searched: Vec<Option<f32>>,
     pub marks: Vec<Mark>,
+    /// Последний громкий звук изнутри дома: когда, в каком здании и где там.
+    pub heard: Option<Heard>,
     /// Доля необысканного по стаям на прошлом шаге: здание и остаток.
     left: Vec<Option<(usize, f32)>>,
     t: f32,
@@ -165,7 +178,7 @@ impl Knowledge {
             }
         }
         let searched = vec![None; sites.len()];
-        Knowledge { cross, sites, near, fields: vec![], searched, marks: vec![], left: vec![], t: 0.0 }
+        Knowledge { cross, sites, near, fields: vec![], searched, marks: vec![], heard: None, left: vec![], t: 0.0 }
     }
 
     /// Пока о человеке ничего не известно, он может быть в любом доме города.
@@ -183,6 +196,14 @@ impl Knowledge {
     /// Здание, внутри которого точка.
     pub fn site_at(&self, c: Cell) -> Option<usize> {
         self.near[slot(c[0], c[2])].iter().copied().find(|&i| self.sites[i].r.has(c[0], c[2]))
+    }
+
+    /// Соседние дома, от ближних к дальним, которые после времени t ещё не обыскивали.
+    pub fn next_door(&self, site: usize, t: f32, r: f32) -> Vec<usize> {
+        let p = self.sites[site].mid();
+        let mut all: Vec<(f32, usize)> = self.sites.iter().enumerate().filter(|&(i, _)| i != site && self.searched[i].is_none_or(|s| s < t)).map(|(i, s)| (s.gap(p), i)).filter(|s| s.0 < r).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        all.into_iter().map(|s| s.1).collect()
     }
 
     /// Вероятность, что этот человек не дальше r клеток от точки.
@@ -244,6 +265,9 @@ impl Knowledge {
             Event::Noise { quiet, at, err, .. } => {
                 if !quiet {
                     mark(*at, "шум");
+                    if let Some(site) = self.site_at(*at).filter(|_| *err <= SURE) {
+                        self.heard = Some(Heard { t, site, at: *at });
+                    }
                 }
                 self.hint(t, *at, err + 12.0, if *quiet { 0.6 } else { 0.8 });
             }
@@ -425,7 +449,8 @@ impl Knowledge {
         let fits = self.searched.len() == n
             && self.fields.len() <= humans
             && self.fields.iter().all(|f| f.out.len() == N * N && f.reach.len() == N * N && f.inn.len() == n)
-            && self.left.iter().flatten().all(|l| l.0 < n);
+            && self.left.iter().flatten().all(|l| l.0 < n)
+            && self.heard.is_none_or(|h| h.site < n);
         if !fits {
             return Err("память улья не подходит к этой партии".into());
         }

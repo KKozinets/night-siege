@@ -1,6 +1,7 @@
 //! Приказы разума: проверка и превращение в задание стаи.
 //! Приказы модели и встроенного разума проходят через один и тот же код (`command`).
 use crate::brief::SQ;
+use citygen::Rect;
 use horde::{Task, around};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -206,18 +207,23 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
 }
 
 /// Где встать, чтобы из дома не вышли: перед дверями, выбитыми окнами и пожарными лестницами, на два шага от стены.
-fn exits(g: &Game, r: citygen::Rect) -> Vec<u32> {
-    let way = |c: Cell| {
-        let b = g.c.w.get(c);
-        matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards) || b == B::Air && g.c.w.get([c[0], c[1] + 2, c[2]]).solid()
-    };
+fn exits(g: &Game, r: Rect) -> Vec<u32> {
+    // Рядом с дверью может стоять машина или забор: тогда место подальше.
+    ways(&g.c.w, r).into_iter().filter_map(|(c, d, _)| (2..=4).chain([1]).find_map(|n| g.nav.at([c[0] + d.0 * n, c[1], c[2] + d.1 * n]).filter(|&n| g.main(n)))).collect()
+}
+/// Выходы дома на улицу: клетка в стене, куда ведёт и что это.
+pub(crate) fn ways(w: &World, r: Rect) -> Vec<(Cell, (i32, i32), &'static str)> {
     let mut out = vec![];
-    let mut look = |wall: Cell, d: (i32, i32)| {
-        let step = |n: i32| [wall[0] + d.0 * n, wall[1], wall[2] + d.1 * n];
-        if way(wall) || g.c.w.get(step(1)) == B::Ladder {
-            // Рядом с дверью может стоять машина или забор: тогда место подальше.
-            out.extend((2..=4).chain([1]).filter_map(|n| g.nav.at(step(n)).filter(|&n| g.main(n))).next());
-        }
+    let mut look = |c: Cell, d: (i32, i32)| {
+        let what = match w.get(c) {
+            B::Door | B::DoorOpen => "дверь",
+            B::Locked => "запертая дверь",
+            B::Boards => "заколоченная дверь",
+            B::Air if w.get([c[0], c[1] + 2, c[2]]).solid() => "выбитое окно",
+            _ if w.get([c[0] + d.0, c[1], c[2] + d.1]) == B::Ladder => "пожарная лестница",
+            _ => return,
+        };
+        out.push((c, d, what));
     };
     for x in r.x0..=r.x1 {
         look([x, G + 1, r.z0], (0, -1));
