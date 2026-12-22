@@ -1,6 +1,8 @@
 //! Экран настроек, один для главного меню и паузы: звук и графика.
 //! Громкости живут здесь и хранятся в `settings.txt` в папке игры, графика — в `quality`.
 use crate::{
+    keeper::Head,
+    lobby::Lobby,
     quality::{Opt, Quality},
     ui::*,
 };
@@ -107,6 +109,7 @@ impl Settings {
 enum Value {
     Sound(Group),
     Graphic(Opt),
+    Mind,
 }
 
 /// Содержимое экрана настроек: слева звук, справа графика.
@@ -129,6 +132,17 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
                 steps(p, f, Value::Sound(g), 150.0, Press::Volume(g, -1), Press::Volume(g, 1));
             });
         }
+        // На телефоне модель не запустить.
+        if !PHONE {
+            p.spawn((Node { margin: UiRect::new(Val::ZERO, Val::ZERO, px(26), px(4)), ..default() }, children![stencil(f, "Кто думает за зомби", 32.0, 500, BONE)]));
+            p.spawn(row(34.0)).with_children(|p| {
+                for (t, h) in [("Игра", Head::Own), ("Своя модель", Head::Local), ("Claude", Head::Claude)] {
+                    p.spawn(item(f, t, 30.0, Press::Think(h)));
+                }
+            });
+            p.spawn(Node { max_width: px(520), ..default() }).with_child((Value::Mind, text(f, "", 22.0, DIM)));
+            p.spawn(Node { max_width: px(520), ..default() }).with_child(text(f, "Выбор действует со следующей партии", 22.0, DIM));
+        }
     });
     list(p, 760.0, "Графика", &mut |p| {
         // Окна и его развёртки на телефоне нет.
@@ -145,11 +159,19 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
     p.spawn(Node { position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| escape(p, f, "Назад"));
 }
 
-fn write(set: Res<Settings>, quality: Res<Quality>, mut all: Query<(&Value, &mut Text)>) {
+fn write(mut commands: Commands, set: Res<Settings>, quality: Res<Quality>, mut l: ResMut<Lobby>, mut all: Query<(&Value, &mut Text)>, heads: Query<(Entity, &Press, Has<Chosen>)>) {
+    for (e, p, was) in &heads {
+        let Press::Think(h) = *p else { continue };
+        if (h == l.brain.head) != was {
+            let mut e = commands.entity(e);
+            if was { e.remove::<Chosen>() } else { e.insert(Chosen) };
+        }
+    }
     for (v, mut t) in &mut all {
         let new = match *v {
             Value::Sound(g) => set.shown(g),
             Value::Graphic(o) => o.values()[quality.get(o)].into(),
+            Value::Mind => l.bypass_change_detection().thinker(),
         };
         if t.0 != new {
             t.0 = new;

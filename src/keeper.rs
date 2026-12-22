@@ -45,14 +45,23 @@ impl Brain {
         };
         Brain { head, url: l.next().unwrap_or_default(), model: l.next().unwrap_or_default() }
     }
-    #[cfg(test)]
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let head = match self.head {
             Head::Own => "own",
             Head::Local => "local",
             Head::Claude => "claude",
         };
         format!("{head}\n{}\n{}\n", self.url, self.model)
+    }
+    /// Что надо знать о выбранном разуме.
+    pub fn about(&self) -> String {
+        match self.head {
+            Head::Own => "Правила внутри игры. Ничего ставить не нужно, интернет не нужен".into(),
+            Head::Local if self.url.is_empty() => "Нужна программа с моделью на этом компьютере: LM Studio или Ollama".into(),
+            Head::Local => format!("Модель {} по адресу {}", self.model, self.url),
+            Head::Claude if std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty()) => "Ключ найден. Партия тратит деньги с вашего счёта Anthropic, не больше доллара".into(),
+            Head::Claude => "Нет ключа: задайте переменную окружения ANTHROPIC_API_KEY. Без неё думают правила внутри игры".into(),
+        }
     }
     fn model(&self) -> Result<Option<Box<dyn Model>>, String> {
         Ok(match self.head {

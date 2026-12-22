@@ -19,7 +19,7 @@ pub use builtin::Builtin;
 pub use habits::{Habits, Lair};
 pub use know::{Contact, Field, Heard, Knowledge, Mark, RUN, STEP, Site, center, flat};
 pub use link::{Answer, Files, Limit, Model, Spend, Usage};
-pub use models::{Claude, Local};
+pub use models::{Claude, Local, PORTS};
 pub use orders::{Act, Order, Reply, schema};
 pub use report::{Memory, report};
 pub use view::{Pack, View};

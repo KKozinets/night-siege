@@ -199,6 +199,8 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
         let on = match *p {
             Press::Level(d) => d == s.difficulty,
             Press::Escape(v) => v == s.escape,
+            // Разум отмечает экран настроек: он бывает и на паузе.
+            Press::Think(_) => continue,
             _ => false,
         };
         if on && !was {

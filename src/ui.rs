@@ -4,7 +4,7 @@ use crate::{
     Menu, Phase, Quit,
     icons::PAD,
     input::Controls,
-    keeper::latest,
+    keeper::{Head, latest},
     lobby::{Lobby, Seek, save_name},
     menu::Page,
     quality::{Opt, Quality},
@@ -87,6 +87,8 @@ pub enum Press {
     Settings,
     /// Громкость: на ступень тише или громче.
     Volume(Group, i32),
+    /// Кто думает за зомби.
+    Think(Head),
     /// Графика: на вариант дальше или ближе.
     Graphic(Opt, i32),
     /// Выйти в главное меню. Партию создателя при этом сохраняет сервер.
@@ -262,6 +264,7 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Help => *screen = Screen::Help,
         Press::Settings => *screen = Screen::Settings,
         Press::Volume(g, by) => set.turn(g, by),
+        Press::Think(h) => l.think(h),
         Press::Graphic(o, by) => quality.shift(o, by),
         Press::Leave | Press::Again => {
             menu.shuffle();
