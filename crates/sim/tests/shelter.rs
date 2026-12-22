@@ -31,11 +31,14 @@ fn house() -> House {
                     }
                     for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                         let near = |s: i32| (-1..=1).map(|h| [x + dx * s, y + h, z + dz * s]).find_map(|c| g.nav.at(c).filter(|n| g.main(*n)).map(|_| c));
-                        if let (Some(a), Some(b)) = (near(1), near(-1)) {
-                            if p.r.has(a[0], a[2]) && !g.roofed(b) && g.roofed(a) && !p.r.has(b[0], b[2]) {
-                                found = Some((c, a, b, p.r));
-                                break 'all;
-                            }
+                        if let (Some(a), Some(b)) = (near(1), near(-1))
+                            && p.r.has(a[0], a[2])
+                            && !p.r.has(b[0], b[2])
+                            && g.roofed(a)
+                            && !g.roofed(b)
+                        {
+                            found = Some((c, a, b, p.r));
+                            break 'all;
                         }
                     }
                 }
