@@ -462,9 +462,9 @@ fn crowd_fits_the_wire() {
         let start = mid(g.c.start);
         let (mut bodies, mut groups) = (vec![], vec![]);
         for _ in 0..5 {
-            let Game { horde, c, nav, links, boards, rng, events, fx, time, .. } = g;
+            let Game { horde, c, nav, links, boards, rng, events, fx, time, rules, .. } = g;
             let shift = groups.len();
-            horde.populate(&mut horde::Env { city: c, nav, links, boards, rng, events, fx, time: *time }, start, horde::GROUPS);
+            horde.populate(&mut horde::Env { city: c, nav, links, boards, rng, events, fx, time: *time, tune: &rules.horde }, start, horde::GROUPS);
             for mut b in horde.bodies.drain(..) {
                 b.group += shift;
                 bodies.push(b);

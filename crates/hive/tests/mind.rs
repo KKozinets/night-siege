@@ -142,7 +142,8 @@ fn packs_are_not_thrown_back_and_forth() {
         }
     }
     let worst = count.iter().max().copied().unwrap_or(0);
-    let mean = count.iter().sum::<i32>() as f32 / g.horde.groups.len() as f32;
+    // В начале партии разум командует только частью стай.
+    let mean = count.iter().sum::<i32>() as f32 / (g.horde.groups.len() as f32 * g.rules.horde.growth.mind);
     println!("приказов стае за 4 минуты: в среднем {mean}, больше всего {worst}");
     assert!(mean > 0.9, "стаи стоят без дела");
     assert!(worst <= 6 && mean < 3.5, "стаи мечутся: в среднем {mean}, худшая {worst}");
