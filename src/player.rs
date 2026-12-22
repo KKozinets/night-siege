@@ -37,7 +37,8 @@ pub struct Rig {
     lag: f32,
     /// Последний шаг партии поднял игрока на ступеньку.
     stepped: bool,
-    crouch: f32,
+    /// Насколько глаза ниже роста стоя.
+    low: f32,
     bob: f32,
     time: f32,
 }
@@ -45,6 +46,7 @@ pub struct Rig {
 /// Высота глаз стоя и сидя, как в `sim::Player::eye`.
 const STAND: f32 = 1.62;
 const SIT: f32 = 1.05;
+const LIE: f32 = 0.45;
 
 /// Место между двумя шагами партии.
 pub fn between(a: V3, b: V3, t: f32) -> Vec3 {
@@ -128,13 +130,13 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, fixed: Res<Tim
         p.y = now.p[1];
     }
     rig.lag *= (-14.0 * dt).exp();
-    let sit = f32::from(u8::from(now.crouch));
-    rig.crouch += (sit - rig.crouch) * (1.0 - (-12.0 * dt).exp());
+    let low = STAND - if now.prone { LIE } else if now.crouch { SIT } else { STAND };
+    rig.low += (low - rig.low) * (1.0 - (-12.0 * dt).exp());
     let pace = if !now.moving { 0.0 } else if now.running { 1.0 } else { 0.55 };
     rig.bob += (pace - rig.bob) * (1.0 - (-8.0 * dt).exp());
     rig.time += dt * if now.running { 13.0 } else { 8.5 };
     let bob = rig.bob * 0.035;
-    p.y += STAND + (SIT - STAND) * rig.crouch + rig.lag + (rig.time * 1.0).sin().abs() * bob - bob * 0.5;
+    p.y += STAND - rig.low + rig.lag + (rig.time * 1.0).sin().abs() * bob - bob * 0.5;
     let look = Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch, (rig.time * 0.5).sin() * bob * 0.12);
     let side = look * Vec3::X * (rig.time * 0.5).cos() * bob * 0.6;
     // Мёртвый смотрит с пола вбок.

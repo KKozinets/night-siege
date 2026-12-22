@@ -9,14 +9,18 @@ mod chunks;
 mod hud;
 mod input;
 mod look;
+mod menu;
 mod mesher;
 mod player;
+mod props;
+mod screens;
 mod session;
 mod shapes;
 mod shot;
 mod sky;
 mod sound;
 mod textures;
+mod ui;
 
 use bevy::{
     app::AppExit,
@@ -24,45 +28,44 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
     window::{CursorGrabMode, CursorOptions, PresentMode},
 };
-use hud::Screen;
 use input::{Captured, Controls};
 use look::{BlockMaterial, Looks};
 use session::Session;
+use ui::Screen;
 
 pub use bevy::app::AppExit as Quit;
+pub use menu::Menu;
 
 /// Шагов партии в секунду.
 const TICK: f64 = 30.0;
 
 #[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Phase {
-    /// Строится город.
+    /// Настройки новой партии.
     #[default]
+    Menu,
+    /// Строится город.
     Loading,
     Play,
 }
 
-/// Номер города следующей партии.
-#[derive(Resource)]
-pub struct Seed(pub u64);
-
 /// Фоновая подготовка: город и, один раз за запуск, текстуры.
 #[derive(Resource, Default)]
 struct Loading {
-    city: Option<Task<Session>>,
+    city: Option<Task<Result<Session, String>>>,
     paint: Option<Task<(Image, Image)>>,
 }
 
-fn load(mut l: ResMut<Loading>, seed: Res<Seed>, looks: Option<Res<Looks>>) {
-    let (pool, seed) = (AsyncComputeTaskPool::get(), seed.0);
-    info!("город {seed}");
-    l.city = Some(pool.spawn(async move { Session::new(seed) }));
+fn load(mut l: ResMut<Loading>, menu: Res<Menu>, looks: Option<Res<Looks>>) {
+    let (pool, setup) = (AsyncComputeTaskPool::get(), menu.setup);
+    info!("город {}", setup.seed);
+    l.city = Some(pool.spawn(async move { Session::start(setup) }));
     if looks.is_none() {
         l.paint = Some(pool.spawn(async { textures::paint_all() }));
     }
 }
 
-fn loaded(mut commands: Commands, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut c: ResMut<Controls>, mut next: ResMut<NextState<Phase>>) {
+fn loaded(mut commands: Commands, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut c: ResMut<Controls>, mut menu: ResMut<Menu>, mut next: ResMut<NextState<Phase>>) {
     if let Some((a, b)) = l.paint.as_mut().and_then(check_ready) {
         l.paint = None;
         commands.insert_resource(Looks::new(a, b, &mut images, &mut mats));
@@ -70,6 +73,11 @@ fn loaded(mut commands: Commands, mut l: ResMut<Loading>, mut images: ResMut<Ass
     if l.paint.is_none()
         && let Some(s) = l.city.as_mut().and_then(check_ready) {
             l.city = None;
+            menu.error = s.as_ref().err().cloned();
+            let Ok(s) = s else {
+                next.set(Phase::Menu);
+                return;
+            };
             let me = s.now().people[s.me()];
             *c = Controls::default();
             (c.yaw, c.pitch) = (me.yaw, me.pitch);
@@ -85,7 +93,7 @@ pub fn step(mut s: ResMut<Session>, mut c: ResMut<Controls>) {
 
 /// Курсор принадлежит игре, пока поверх неё ничего не открыто.
 fn capture(screen: Res<Screen>, s: Option<Res<Session>>, phase: Res<State<Phase>>, mut on: ResMut<Captured>, mut cursor: Single<(&mut CursorOptions, &Window)>, mut time: ResMut<Time<Virtual>>) {
-    let playing = *phase.get() == Phase::Play && s.as_ref().is_some_and(|s| s.now().end.is_none());
+    let playing = *phase.get() == Phase::Play && s.as_ref().is_some_and(|s| s.now().summary.is_none());
     let want = playing && *screen == Screen::Game && cursor.1.focused;
     if on.0 != want {
         on.0 = want;
@@ -108,18 +116,19 @@ fn main() -> AppExit {
         }
     };
     let auto = !args.shots.is_empty();
-    // Без номера каждый запуск — новый город.
-    let seed = args.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs()));
+    // С номером города в командной строке партия начинается сразу, без него — с настроек и случайного города.
+    let ready = args.seed.is_some() || auto;
+    let seed = args.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() % 1_000_000));
     let window = Window { title: "Night Siege".into(), resolution: (1280, 720).into(), present_mode: PresentMode::AutoVsync, ..default() };
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
         .insert_resource(Time::<Fixed>::from_hz(TICK))
-        .insert_resource(Seed(seed))
+        .insert_resource(Menu::new(seed))
         .init_resource::<Loading>()
         .init_resource::<Controls>()
         .init_resource::<Captured>()
-        .init_state::<Phase>()
-        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, hud::plugin, sound::plugin, shot::plugin(args.shots)))
+        .insert_state(if ready { Phase::Loading } else { Phase::Menu })
+        .add_plugins((look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, props::plugin, ui::plugin, menu::plugin, hud::plugin, screens::plugin, sound::plugin, shot::plugin(args.shots)))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     if !auto {

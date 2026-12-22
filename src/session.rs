@@ -1,19 +1,22 @@
 //! Партия глазами клиента. Единственный модуль, который знает о `sim::Game`: вызывает шаг и меняет игру.
 //! Остальные модули берут отсюда снимки `View`, изменённые блоки и события звука. Чтобы играть по сети,
-//! достаточно заполнять те же снимки тем, что прислал сервер.
+//! достаточно заполнять те же снимки тем, что прислал сервер: `me`, `signs`, `quick` и `rows` считают всё
+//! по одному `sim::Player` и правилам.
 use bevy::prelude::Resource;
-use sim::{Game, ITEMS, Input, Item};
+use sim::{ALL_ITEMS, Game, Hurt, Input, Item, Player, Rules, Setup, Summary};
 use world::{Cell, FLOOR, Fx, G, V3, World};
 
 pub use sim::End;
 
-/// Человек для рисования.
+/// Человек для рисования. Место в списке — номер игрока, оно не меняется.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Person {
     pub p: V3,
     pub yaw: f32,
     pub pitch: f32,
     pub crouch: bool,
+    /// Ползёт или спит: лежит на земле.
+    pub prone: bool,
     pub moving: bool,
     pub running: bool,
     pub light: bool,
@@ -23,9 +26,10 @@ pub struct Person {
     pub swing: f32,
 }
 
-/// Тело улья для рисования. Номер в списке постоянный: тела не удаляются.
+/// Тело улья для рисования. Между снимками тела сопоставляют по `id`: список может быть неполным и в другом порядке.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walker {
+    pub id: u32,
     pub p: V3,
     pub yaw: f32,
     pub hp: f32,
@@ -34,11 +38,21 @@ pub struct Walker {
     pub speed: f32,
     /// Замах: сколько секунд до удара, 0 — не бьёт.
     pub windup: f32,
-    /// Оглушено ударом.
+    /// Оглушено ударом: сколько ещё секунд.
     pub stun: f32,
     pub hunting: bool,
     pub dead: bool,
 }
+
+/// Чего не хватает организму, строкой для экрана. `bad` — здоровье уже уходит или скоро начнёт.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sign {
+    pub text: String,
+    pub bad: bool,
+}
+
+/// Быстрых клавиш: нож, топор, пистолет, еда, питьё, лечение.
+pub const QUICK: usize = 6;
 
 /// Состояние своего человека для интерфейса.
 #[derive(Clone, Debug, Default)]
@@ -47,13 +61,18 @@ pub struct Me {
     pub food: f32,
     pub water: f32,
     pub stamina: f32,
-    pub slime: f32,
     /// 1 сразу после ранения, гаснет до 0.
     pub hurt: f32,
-    /// Насколько заметен для улья: около 0.05 ночью вприсядку, до 1.35 на бегу днём.
+    /// Насколько заметен для улья: около 0.05 ночью ползком, до 1.35 на бегу днём.
     pub visible: f32,
-    pub bag: [u32; ITEMS],
+    /// Раны, болезни, холод, усталость, груз. Пусто, когда всё в порядке.
+    pub signs: Vec<Sign>,
+    pub asleep: bool,
     pub weapon: Option<Item>,
+    /// Патронов к оружию в руках, если оно их тратит.
+    pub ammo: Option<u32>,
+    /// Что сделает каждая быстрая клавиша: вещь и сколько их.
+    pub quick: [Option<(Item, u32)>; QUICK],
     /// Начатое действие: подпись и доля сделанного.
     pub act: Option<(String, f32)>,
     pub hint: Option<String>,
@@ -71,14 +90,43 @@ pub struct View {
     pub clock: f32,
     /// Какой идёт день, с первого.
     pub day: u32,
-    /// 1 днём, 0 глубокой ночью.
-    pub sun: f32,
     pub people: Vec<Person>,
     pub bodies: Vec<Walker>,
     pub bottles: Vec<V3>,
+    /// Вещи на земле.
+    pub drops: Vec<(Item, V3)>,
     pub me: Me,
-    pub kills: u32,
-    pub end: Option<End>,
+    /// Итог, когда партия кончилась.
+    pub summary: Option<Summary>,
+}
+impl View {
+    pub fn body(&self, id: u32) -> Option<&Walker> {
+        // Обычно список идёт по порядку, и искать не нужно.
+        self.bodies.get(id as usize).filter(|b| b.id == id).or_else(|| self.bodies.iter().find(|b| b.id == id))
+    }
+}
+
+/// Строка сумки.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub item: Item,
+    pub group: &'static str,
+    pub name: String,
+    pub n: u32,
+    /// Срок, остаток, «в руках».
+    pub note: String,
+    /// Вес всех штук.
+    pub kg: f32,
+    /// Что сделает нажатие, None — вещь не используют из сумки.
+    pub verb: Option<&'static str>,
+}
+
+/// Груз для заголовка сумки: литры занятые и всего, килограммы.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cargo {
+    pub litres: f32,
+    pub room: f32,
+    pub kg: f32,
 }
 
 /// Что подставить в партию для проверочного снимка.
@@ -89,8 +137,14 @@ pub struct Stage {
     pub hour: Option<f32>,
     /// Поставить тело на столько блоков впереди, второе рядом лежит.
     pub body: Option<f32>,
-    /// Дать вещи, записку и ранение, чтобы интерфейс был не пустым.
+    /// Дать вещи, записки, раны и болезни, чтобы интерфейс был не пустым.
     pub kit: bool,
+    /// Разложить перед игроком все вещи.
+    pub drops: bool,
+    /// Уснуть.
+    pub sleep: bool,
+    /// Закончить партию.
+    pub end: bool,
 }
 
 #[derive(Resource)]
@@ -103,10 +157,11 @@ pub struct Session {
 
 impl Session {
     /// Новая партия на одного. Город строится несколько секунд, поэтому зовут из фонового потока.
-    pub fn new(seed: u64) -> Self {
-        let game = Game::new(seed);
+    /// Ошибка — текст для экрана.
+    pub fn start(setup: Setup) -> Result<Self, String> {
+        let game = Game::start(setup, Rules::standard())?;
         let now = view(&game, 0);
-        Session { game, me: 0, was: now.clone(), now }
+        Ok(Session { game, me: 0, was: now.clone(), now })
     }
 
     /// Шаг партии с вводом своего игрока.
@@ -146,25 +201,27 @@ impl Session {
     pub fn item_name(&self, i: Item) -> &str {
         &self.game.rules.item(i).name
     }
-    /// Предмет можно взять в руки, съесть, выпить или наложить: ему нужна клавиша.
-    pub fn usable(&self, i: Item) -> bool {
-        self.game.rules.item(i).usable() || self.game.rules.weapon(i).is_some()
+    /// Сумка по строкам: оружие, еда, лекарства, прочее.
+    pub fn rows(&self) -> Vec<Row> {
+        rows(&self.game.players[self.me], &self.game.rules, self.game.time)
     }
-    /// Патроны для оружия: сколько осталось, если оружие их тратит.
-    pub fn ammo(&self, i: Item) -> Option<u32> {
-        let a = self.game.rules.weapon(i)?.ammo?;
-        Some(self.now.me.bag[a as usize])
+    pub fn cargo(&self) -> Cargo {
+        let (p, r) = (&self.game.players[self.me], &self.game.rules);
+        Cargo { litres: p.litres(r), room: p.room(r), kg: p.kg(r) }
     }
     /// Место из записки словами: дом, этаж, сколько идти и куда.
     pub fn place(&self, c: Cell) -> String {
         let city = &self.game.c;
-        let name = city.place_at(c).map_or_else(|| city.district(c[0], c[2]).to_string(), |i| city.places[i].name.clone());
         let me = self.now.people[self.me].p;
         let (dx, dz) = (c[0] as f32 - me[0], c[2] as f32 - me[2]);
         let side = ["восток", "юго-восток", "юг", "юго-запад", "запад", "северо-запад", "север", "северо-восток"];
         let k = (dz.atan2(dx) / std::f32::consts::FRAC_PI_4).round().rem_euclid(8.0) as usize % 8;
+        let way = format!("{:.0} м на {}", (dx * dx + dz * dz).sqrt(), side[k]);
+        let Some(i) = city.place_at(c) else { return format!("{}, {way}", city.district(c[0], c[2])) };
+        let p = &city.places[i];
         let floor = (c[1] - G - 1).div_euclid(FLOOR) + 1;
-        format!("{name}, этаж {floor}, {:.0} м на {}", (dx * dx + dz * dz).sqrt(), side[k])
+        let floor = if floor > p.floors { "крыша".into() } else if floor < 1 { "подвал".into() } else { format!("{floor} этаж") };
+        format!("{}, {floor}, {way}", p.name)
     }
     /// Останавливается ли партия на паузе. По сети остальные продолжают играть.
     pub fn pausable(&self) -> bool {
@@ -182,21 +239,33 @@ impl Session {
             (p.p, p.yaw, p.pitch) = ([x, y, z], yaw, pitch);
         }
         if s.kit {
-            p.bag = [2, 3, 1, 1, 2, 4, 1, 1, 1, 12, 0, 1, 1, 3];
-            p.weapon = Some(Item::Pistol);
-            (p.hp, p.food, p.water, p.stamina) = (64.0, 38.0, 71.0, 85.0);
-            p.journal.push(("«Мы на крыше, дом 14 по Речной. По пожарной лестнице они не лезут. Есть палатка и еда. Стучи три раза».".into(), Some([512, 40, 430])));
-            p.journal.push(("«Ключи оставил у матери, третий этаж. Аккумулятор в гараже. Уезжайте без меня».".into(), None));
+            let time = g.time;
+            let mut give = |i: Item, n: u32, wear: f32, until: f32| {
+                let tracked = g.rules.item(i).tracked();
+                (0..n).for_each(|_| p.put(i, 1, tracked.then_some(sim::Thing { item: i, wear, until })));
+            };
+            use Item::*;
+            for (i, n) in [(Backpack, 1), (Knife, 1), (Pistol, 1), (Ammo, 12), (Can, 2), (Water, 3), (RawWater, 1), (Bandage, 2), (Splint, 1), (Antibiotic, 1), (Boards, 1), (Pick, 3), (Grain, 1)] {
+                give(i, n, 1.0, f32::MAX);
+            }
+            give(Bread, 1, 1.0, time + 600.0);
+            give(Sausage, 1, 1.0, time - 1.0);
+            give(Burner, 1, 0.625, f32::MAX);
+            p.weapon = Some(Pistol);
+            (p.hp, p.food, p.water, p.stamina, p.tired, p.heat) = (64.0, 38.0, 71.0, 85.0, 63.0, 35.7);
+            p.health.wounds = vec![sim::Wound { part: sim::Part::ArmL, kind: Hurt::Cut, size: 0.6, dressed: false, tied: 0.0 }, sim::Wound { part: sim::Part::LegR, kind: Hurt::Bruise, size: 0.4, dressed: false, tied: 0.0 }];
+            p.health.germ = 23.0;
+            // Записки из этого же города: настоящие тексты и места.
+            p.journal = g.c.notes.values().take(4).cloned().collect();
             g.say(self.me, "Нашли: консервы");
             g.say(self.me, "Нашли записку. J: читать");
         }
+        let p = &g.players[self.me];
+        let (fx, fz) = (-p.yaw.sin(), -p.yaw.cos());
+        let at = p.p;
+        let put = |f: f32, r: f32| [at[0] + fx * f - fz * r, at[1], at[2] + fz * f + fx * r];
         if let Some(d) = s.body {
-            let p = &g.players[self.me];
-            let (dir, yaw) = (p.dir(), p.yaw);
-            let l = (dir[0] * dir[0] + dir[2] * dir[2]).sqrt().max(1e-3);
-            let (fx, fz) = (dir[0] / l, dir[2] / l);
-            let at = p.p;
-            let put = |f: f32, r: f32| [at[0] + fx * f - fz * r, at[1], at[2] + fz * f + fx * r];
+            let yaw = p.yaw;
             for (k, (f, r, turn, dead)) in [(d, 0.0, 3.0, false), (d + 1.2, 1.4, 2.4, false), (d + 0.6, -1.5, 0.7, true)].into_iter().enumerate() {
                 let b = &mut g.horde.bodies[k];
                 (b.p, b.yaw, b.walk, b.speed) = (put(f, r), yaw + turn, 1.1 + k as f32, 1.2);
@@ -205,48 +274,220 @@ impl Session {
                 }
             }
         }
+        if s.drops {
+            for (k, i) in ALL_ITEMS.into_iter().enumerate() {
+                g.drops.push(sim::Drop { p: put(1.6 + (k / 6) as f32 * 0.6, (k % 6) as f32 * 0.55 - 1.4), item: i, n: 1, thing: None });
+            }
+        }
+        if s.sleep {
+            g.players[self.me].asleep = Some(sim::Sleep { t: 0.0, faint: true, rest: 1.0 });
+            g.players[self.me].tired = 99.0;
+        }
+        if s.end {
+            g.harm(self.me, 1000.0, sim::Cause::Thirst);
+        }
         self.now = view(&self.game, self.me);
         self.was = self.now.clone();
     }
 }
 
+/// Раны, болезни и прочее, что не в порядке. Сначала то, от чего умирают.
+pub fn signs(p: &Player, r: &Rules) -> Vec<Sign> {
+    let h = &p.health;
+    let mut v = vec![];
+    let mut add = |bad: bool, text: String| v.push(Sign { text, bad });
+    for w in &h.wounds {
+        add(w.bleeds() || w.kind == Hurt::Fracture && !w.dressed, capital(&w.label()));
+    }
+    if h.germ > 0.0 {
+        add(true, format!("Заражение {:.0}%", h.germ.ceil()));
+    }
+    if h.poison > 0.0 {
+        add(true, format!("Отравление {:.0}%", h.poison.ceil()));
+    }
+    // Ниже пяти лекарства не помогают, и делать с этим нечего.
+    if h.illness > 5.0 {
+        add(h.illness > r.health.illness_bad, format!("Болезнь {:.0}%", h.illness));
+    }
+    let c = &r.needs.cold;
+    if p.heat < c.shiver {
+        add(p.heat < c.freeze, format!("{}, {:.1}°", if p.heat < c.freeze { "Коченеете" } else { "Мёрзнете" }, p.heat).replace('.', ","));
+    }
+    if p.tired > r.needs.sleep.sleepy {
+        add(p.tired > 85.0, if p.tired > 85.0 { "Засыпаете на ходу" } else { "Хочется спать" }.into());
+    }
+    if p.over(r) > 0.0 {
+        add(false, format!("Тяжёлая сумка, {:.0} кг", p.kg(r)));
+    }
+    if p.slime > 0.0 {
+        add(false, format!("Запах улья ещё {:.0} с", p.slime.ceil()));
+    }
+    v.sort_by_key(|s| !s.bad);
+    v
+}
+
+/// Что возьмёт быстрая клавиша. Еда — та, что испортится раньше, лекарство — то, что сейчас поможет.
+pub fn quick(p: &Player, time: f32, helps: impl Fn(Item) -> bool) -> [Option<(Item, u32)>; QUICK] {
+    use Item::*;
+    let own = |i: &Item| p.has(*i) > 0;
+    let fresh = |i: &Item| own(i) && p.pick_thing(*i, time).is_none_or(|k| !p.things[k].rotten(time));
+    let cure = [Tourniquet, Bandage, Splint, Antibiotic, Charcoal, Medkit, Painkiller];
+    [
+        Some(Knife).filter(own),
+        Some(Axe).filter(own),
+        Some(Pistol).filter(own),
+        [Bread, Sausage, Can, Rusk].into_iter().find(fresh),
+        Some(Water).filter(own),
+        cure.into_iter().find(|i| own(i) && helps(*i)),
+    ]
+    .map(|i| i.map(|i| (i, p.has(i))))
+}
+
+/// Сумка по строкам.
+pub fn rows(p: &Player, r: &Rules, time: f32) -> Vec<Row> {
+    let mut v: Vec<Row> = ALL_ITEMS
+        .into_iter()
+        .filter(|i| p.has(*i) > 0)
+        .map(|i| {
+            let s = r.item(i);
+            let weapon = r.weapon(i).is_some();
+            let group = if weapon || i == Item::Ammo {
+                GROUPS[0]
+            } else if s.eaten() || matches!(i, Item::Burner | Item::Tablets | Item::Bottle) {
+                GROUPS[1]
+            } else if s.medicine() {
+                GROUPS[2]
+            } else {
+                GROUPS[3]
+            };
+            let verb = match i {
+                _ if weapon => (p.weapon != Some(i)).then_some("Взять в руки"),
+                Item::Burner => Some("Вскипятить воду"),
+                Item::Tablets => Some("Обеззаразить воду"),
+                _ if s.secs <= 0.0 => None,
+                _ if s.cook => Some("Сварить"),
+                _ if s.water > s.food => Some("Выпить"),
+                _ if s.eaten() => Some("Съесть"),
+                _ => Some("Применить"),
+            };
+            let note = match p.pick_thing(i, time).map(|k| p.things[k]) {
+                Some(t) if t.rotten(time) => "испорчено".into(),
+                Some(t) if s.uses > 0 => format!("хватит на {:.0}", (t.wear * s.uses as f32).round()),
+                Some(t) if t.until < f32::MAX => format!("годится ещё {:.0} ч", ((t.until - time) / r.hour).ceil()),
+                _ if p.weapon == Some(i) => "в руках".into(),
+                _ if s.raw => "сырая".into(),
+                _ if s.room > 0.0 || s.warm > 0.0 => "надето".into(),
+                _ => String::new(),
+            };
+            let n = p.has(i);
+            Row { item: i, group, name: s.name.clone(), n, note, kg: s.kg * n as f32, verb }
+        })
+        .collect();
+    v.sort_by_key(|r| GROUPS.iter().position(|g| *g == r.group));
+    v
+}
+const GROUPS: [&str; 4] = ["Оружие", "Еда и вода", "Лекарства", "Снаряжение"];
+
+pub fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
 fn view(g: &Game, me: usize) -> View {
-    let p = &g.players[me];
+    let (p, r) = (&g.players[me], &g.rules);
     View {
         time: g.time,
         clock: g.clock,
-        // Партия начинается в девять утра.
-        day: ((9.0 + g.time / sim::HOUR) / 24.0) as u32 + 1,
-        sun: g.sun(),
+        day: g.day,
         people: g
             .players
             .iter()
-            .map(|p| Person { p: p.p, yaw: p.yaw, pitch: p.pitch, crouch: p.crouch, moving: p.moving, running: p.running, light: p.light, down: p.down, weapon: p.weapon, swing: p.swing })
+            .map(|p| Person {
+                p: p.p,
+                yaw: p.yaw,
+                pitch: p.pitch,
+                crouch: p.crouch,
+                prone: p.prone || p.asleep.is_some(),
+                moving: p.moving,
+                running: p.running,
+                light: p.light,
+                down: p.down,
+                weapon: p.weapon,
+                swing: p.swing,
+            })
             .collect(),
         bodies: g
             .horde
             .bodies
             .iter()
-            .map(|b| Walker { p: b.p, yaw: b.yaw, hp: b.hp, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, dead: !b.alive() })
+            .enumerate()
+            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hp: b.hp, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, dead: !b.alive() })
             .collect(),
         bottles: g.bottles.iter().map(|b| b.p).collect(),
+        drops: g.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: Me {
             hp: p.hp,
             food: p.food,
             water: p.water,
             stamina: p.stamina,
-            slime: p.slime,
             hurt: p.hurt,
             visible: g.visible(me),
-            bag: p.bag,
+            signs: signs(p, r),
+            asleep: p.asleep.is_some(),
             weapon: p.weapon,
-            act: p.act.map(|a| (a.job.label(&g.rules).to_string(), (a.done / a.need).clamp(0.0, 1.0))),
-            hint: if p.down { None } else { g.hint(me) },
+            ammo: p.weapon.and_then(|w| r.weapon(w)?.ammo).map(|a| p.has(a)),
+            quick: quick(p, g.time, |i| g.helps(me, i)),
+            act: p.act.map(|a| (a.job.label(r).to_string(), (a.done / a.need).clamp(0.0, 1.0))),
+            hint: if p.down || p.asleep.is_some() { None } else { g.hint(me) },
             log: p.log.iter().cloned().collect(),
             journal: p.journal.clone(),
             down: p.down,
         },
-        kills: g.kills(),
-        end: g.end,
+        summary: g.summary(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::ITEMS;
+
+    fn man() -> (Player, Rules) {
+        let r = Rules::standard();
+        (Player::new([0.0; 3], &r), r)
+    }
+
+    /// Здоровому показывать нечего.
+    #[test]
+    fn healthy_has_no_signs() {
+        let (mut p, r) = man();
+        assert_eq!(signs(&p, &r), []);
+        p.heat = 35.5;
+        p.health.wounds.push(sim::Wound { part: sim::Part::ArmL, kind: Hurt::Cut, size: 0.5, dressed: false, tied: 0.0 });
+        let v = signs(&p, &r);
+        assert_eq!(v[0], Sign { text: "Рана, левая рука, кровит".into(), bad: true });
+        assert_eq!(v[1], Sign { text: "Мёрзнете, 35,5°".into(), bad: false });
+    }
+
+    /// Клавиша еды не берёт испорченное, клавиша лечения — бесполезное.
+    #[test]
+    fn quick_skips_useless() {
+        let (mut p, _) = man();
+        p.put(Item::Bread, 1, Some(sim::Thing { item: Item::Bread, wear: 1.0, until: 5.0 }));
+        p.put(Item::Can, 2, None);
+        p.put(Item::Bandage, 1, None);
+        assert_eq!(quick(&p, 1.0, |_| false)[3..], [Some((Item::Bread, 1)), None, None]);
+        assert_eq!(quick(&p, 9.0, |_| true)[3..], [Some((Item::Can, 2)), None, Some((Item::Bandage, 1))]);
+    }
+
+    /// Каждая вещь в сумке одной строкой, по группам.
+    #[test]
+    fn rows_cover_bag() {
+        let (mut p, r) = man();
+        ALL_ITEMS.into_iter().for_each(|i| p.put(i, 2, None));
+        let v = rows(&p, &r, 0.0);
+        assert_eq!(v.len(), ITEMS);
+        assert!(v.windows(2).all(|w| GROUPS.iter().position(|g| *g == w[0].group) <= GROUPS.iter().position(|g| *g == w[1].group)));
+        assert!(v.iter().all(|r| r.verb.is_some() || !r.name.is_empty()));
     }
 }

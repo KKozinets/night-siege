@@ -2,15 +2,15 @@
 //!
 //! `--seed 1` — номер города. Каждый `--shot путь.png` начинает новый кадр, следующие за ним ключи относятся к нему:
 //! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
-//! впереди), `--kit` (вещи и сообщения), `--pause`, `--journal`, `--steps 90` (шагов партии перед снимком),
-//! `--bare` (без интерфейса).
+//! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--crawl`, `--sleep`, `--end`,
+//! `--pause`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса).
 use crate::{
     Phase, Quit,
     chunks::Chunks,
-    hud::{JournalOpen, Screen},
     input::Controls,
     player::Eye,
     session::{Session, Stage},
+    ui::Screen,
 };
 use bevy::{
     prelude::*,
@@ -24,8 +24,8 @@ pub struct Shot {
     stage: Stage,
     light: bool,
     crouch: bool,
-    pause: bool,
-    journal: bool,
+    crawl: bool,
+    screen: Screen,
     bare: bool,
     steps: u32,
 }
@@ -75,8 +75,13 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--kit" => s.stage.kit = true,
             "--light" => s.light = true,
             "--crouch" => s.crouch = true,
-            "--pause" => s.pause = true,
-            "--journal" => s.journal = true,
+            "--pause" => s.screen = Screen::Pause,
+            "--journal" => s.screen = Screen::Journal,
+            "--bag" => s.screen = Screen::Bag,
+            "--drops" => s.stage.drops = true,
+            "--sleep" => s.stage.sleep = true,
+            "--end" => s.stage.end = true,
+            "--crawl" => s.crawl = true,
             "--bare" => s.bare = true,
             _ => return Err(format!("неизвестный ключ {k}")),
         }
@@ -90,7 +95,6 @@ fn run(
     mut s: ResMut<Session>,
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
-    mut journal: ResMut<JournalOpen>,
     mut ui: Query<&mut Node, Without<ChildOf>>,
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
@@ -107,8 +111,7 @@ fn run(
         let me = s.now().people[s.me()];
         info!("снимок {} с места {:?}, yaw {:.2}, pitch {:.2}", shot.path.display(), me.p, me.yaw, me.pitch);
         (c.yaw, c.pitch, c.light) = (me.yaw, me.pitch, shot.light);
-        *screen = if shot.pause { Screen::Pause } else { Screen::Game };
-        journal.0 = shot.journal;
+        *screen = shot.screen;
         for mut n in &mut ui {
             n.display = if shot.bare { Display::None } else { Display::Flex };
         }
@@ -117,7 +120,7 @@ fn run(
             let mut i = c.take();
             i.yaw = me.yaw;
             i.pitch = me.pitch;
-            i.crouch = shot.crouch;
+            (i.crouch, i.crawl) = (shot.crouch, shot.crawl);
             s.step(1.0 / 30.0, i);
         }
         q.wait = Some(0);

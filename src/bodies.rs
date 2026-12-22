@@ -24,7 +24,7 @@ const NECK: f32 = 0.6;
 /// Кого изображает фигура.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Who {
-    Body(usize),
+    Body(u32),
     Person(usize),
 }
 
@@ -150,7 +150,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
 
 fn spawn(commands: &mut Commands, w: &Wardrobe, who: Who) -> Figure {
     let (set, person) = match who {
-        Who::Body(i) => (i * 7 % ROT, None),
+        Who::Body(i) => (i as usize * 7 % ROT, None),
         Who::Person(k) => (ROT + k % (w.sets.len() - ROT), Some(k)),
     };
     let [torso_m, head_m, arm_m, leg_m] = &w.sets[set];
@@ -181,7 +181,8 @@ struct Pose {
     /// К чему стремятся размах шага, поднятые руки и падение.
     stride: f32,
     reach: f32,
-    dead: bool,
+    /// Лежит: мёртвый, спящий или ползущий.
+    flat: bool,
     /// Замах 0..1.
     blow: f32,
     crouch: f32,
@@ -195,7 +196,7 @@ fn pose(f: &mut Figure, p: &Pose, dt: f32, joints: &mut Query<&mut Transform>) {
     let ease = |a: &mut f32, b: f32, k: f32| *a += (b - *a) * if fresh { 1.0 } else { 1.0 - (-k * dt).exp() };
     ease(&mut f.stride, p.stride, 8.0);
     ease(&mut f.reach, p.reach, 5.0);
-    ease(&mut f.fall, f32::from(u8::from(p.dead)), 7.0);
+    ease(&mut f.fall, f32::from(u8::from(p.flat)), 7.0);
     let mut set = |e: Entity, t: Transform| {
         if let Ok(mut j) = joints.get_mut(e) {
             *j = t;
@@ -249,7 +250,7 @@ fn figures(
     let c = &mut *crowd;
     c.all.retain(|who, f| {
         let keep = match *who {
-            Who::Body(i) => now.bodies.get(i).is_some_and(|b| near(b.p)),
+            Who::Body(i) => now.body(i).is_some_and(|b| near(b.p)),
             Who::Person(k) => k < now.people.len(),
         };
         if !keep {
@@ -273,8 +274,8 @@ fn figures(
         pose(f, &p, dt, joints);
     };
 
-    for (i, b) in now.bodies.iter().enumerate().filter(|(_, b)| near(b.p)) {
-        let o: Walker = was.bodies.get(i).copied().unwrap_or(*b);
+    for b in now.bodies.iter().filter(|b| near(b.p)) {
+        let o: Walker = was.body(b.id).copied().unwrap_or(*b);
         let p = Pose {
             at: between(o.p, b.p, t),
             yaw: turn(o.yaw, b.yaw, t),
@@ -282,14 +283,14 @@ fn figures(
             walk: o.walk + (b.walk - o.walk) * t,
             stride: (b.speed / 2.2).clamp(0.0, 1.0),
             reach: if b.hunting { 1.0 } else { 0.0 },
-            dead: b.dead,
             // Замах длится полсекунды.
             blow: if b.windup > 0.0 { 1.0 - b.windup / 0.5 } else { 0.0 },
             crouch: 0.0,
             lean: if b.stun > 0.0 { -0.25 } else { 0.16 },
-            seed: i,
+            seed: b.id as usize,
+            flat: b.dead,
         };
-        show(Who::Body(i), p, b.hp, &mut commands, &mut joints);
+        show(Who::Body(b.id), p, b.hp, &mut commands, &mut joints);
     }
     for (k, b) in now.people.iter().enumerate().filter(|(k, _)| *k != s.me()) {
         let o = before(was, k, b);
@@ -301,12 +302,13 @@ fn figures(
             // Своей фазы шага у людей нет: считаем по пройденному месту.
             walk: (at.x + at.z) * 2.4,
             stride: if !b.moving { 0.0 } else if b.running { 1.0 } else { 0.6 },
-            reach: if b.weapon == Some(sim::Item::Pistol) { 1.0 } else { 0.0 },
-            dead: b.down,
+            reach: if b.weapon == Some(sim::Item::Pistol) && !b.prone { 1.0 } else { 0.0 },
             blow: (b.swing * 2.0).clamp(0.0, 1.0),
             crouch: f32::from(u8::from(b.crouch)),
             lean: 0.0,
-            seed: k,
+            // Нечётный номер: ползёт лицом вниз.
+            seed: k * 2 + 1,
+            flat: b.down || b.prone,
         };
         show(Who::Person(k), p, 0.0, &mut commands, &mut joints);
     }

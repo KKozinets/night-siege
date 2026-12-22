@@ -222,7 +222,7 @@ struct Bank {
     /// Секунд до следующего стона поблизости.
     groan: f32,
     /// Шаги ближних тел: номер и сколько полушагов уже прозвучало.
-    paces: Vec<(usize, i32)>,
+    paces: Vec<(u32, i32)>,
 }
 
 #[derive(Component)]
@@ -256,7 +256,7 @@ fn play(mut commands: Commands, mut s: ResMut<Session>, mut bank: ResMut<Bank>, 
         emit(&mut commands, &mut bank, Kind::of(f), Vec3::from(p) + Vec3::Y, eye);
     }
     // Тела поблизости шаркают и стонут: их слышно раньше, чем видно.
-    let near: Vec<_> = s.now().bodies.iter().enumerate().filter(|(_, b)| !b.dead).map(|(i, b)| (i, Vec3::from(b.p) + Vec3::Y, b.walk)).filter(|b| b.1.distance_squared(eye) < 30.0 * 30.0).collect();
+    let near: Vec<_> = s.now().bodies.iter().filter(|b| !b.dead).map(|b| (b.id, Vec3::from(b.p) + Vec3::Y, b.walk)).filter(|b| b.1.distance_squared(eye) < 30.0 * 30.0).collect();
     let b = &mut *bank;
     let mut paces = vec![];
     for &(i, p, walk) in &near {
