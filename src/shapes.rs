@@ -103,12 +103,6 @@ impl Block {
         self.form = Form::Bar(r);
         self
     }
-    /// Всё тело целиком повернуть и сдвинуть.
-    pub fn moved(mut self, q: Quat, by: Vec3) -> Self {
-        self.at = q * self.at + by;
-        self.turn = q * self.turn;
-        self
-    }
 }
 
 /// Готовая модель: вершины с нормалями и красками.

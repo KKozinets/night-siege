@@ -6,15 +6,16 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--row` (показать быстрые клавиши). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики.
 use crate::{
     Phase, Quit,
+    bodies::Parade,
     chunks::Chunks,
     hud::Hud,
     input::Controls,
     menu::{Menu, Page},
-    player::Eye,
+    player::{Eye, Moves},
     quality::Quality,
     screens::Point,
     session::{Session, Stage},
@@ -38,6 +39,12 @@ pub struct Shot {
     screen: Screen,
     bare: bool,
     steps: u32,
+    /// Все наряды и движения рядами.
+    parade: bool,
+    /// Доля удара от первого лица, на которой снять кадр.
+    swing: Option<f32>,
+    /// Сколько кадров замерить после снимка.
+    frames: u32,
     /// Быстрые клавиши на виду.
     row: bool,
     /// Вещь под курсором в сумке.
@@ -123,6 +130,9 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = value()?.split(',').map(|v| num(v.trim().into())).collect::<Result<Vec<_>, _>>()?;
                 s.stage.body_at = Some(v.try_into().map_err(|_| "--state: нужны здоровье,еда,вода,силы".to_string())?);
             }
+            "--parade" => s.parade = true,
+            "--frames" => s.frames = num(value()?)? as u32,
+            "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,
             "--row" => s.row = true,
             "--help" => s.screen = Screen::Help,
@@ -179,8 +189,9 @@ fn run(
     (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, Without<ChildOf>>),
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
-    busy: Query<(), With<Screenshot>>,
+    (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
     mut quit: MessageWriter<Quit>,
+    mut began: Local<Option<std::time::Instant>>,
 ) {
     let Some(shot) = q.list.first().cloned() else {
         info!("город: {}", chunks.report());
@@ -198,6 +209,7 @@ fn run(
             hud.row();
         }
         point.item = shot.point;
+        (parade.0, moves.still) = (shot.parade, shot.swing);
         let me = s.now().people[s.me()];
         info!("снимок {} с места {:?}, yaw {:.2}, pitch {:.2}", shot.path.display(), me.p, me.yaw, me.pitch);
         (c.yaw, c.pitch, c.light) = (me.yaw, me.pitch, shot.light);
@@ -227,7 +239,12 @@ fn run(
     if n == 8 {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path));
         q.asked = true;
-    } else if n > 10 && busy.is_empty() {
+    } else if n == 11 {
+        *began = Some(std::time::Instant::now());
+    } else if n > 11 + shot.frames && busy.is_empty() {
+        if let (Some(t), true) = (*began, shot.frames > 0) {
+            info!("кадр в среднем {:.2} мс", t.elapsed().as_secs_f32() * 1000.0 / (n - 11) as f32);
+        }
         q.list.remove(0);
         q.wait = None;
         q.asked = false;

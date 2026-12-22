@@ -103,7 +103,7 @@ const PRESETS: [[usize; SET - 1]; OWN] = [
     [0, 1, 0, 0, 0, 0, 0],
     [1, 2, 1, 0, 1, 0, 1],
     [2, 2, 2, 1, 2, 1, 1],
-    [3, 3, 2, 1, 2, 1, 2],
+    [3, 3, 2, 1, 2, 1, 1],
 ];
 
 /// Выбранные варианты, по номеру строки.
@@ -215,10 +215,8 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     }
     grade.global.exposure = q.exposure() + 0.12;
     grade.global.post_saturation = 1.04;
-    let g = &mut *grade;
-    for s in [&mut g.shadows, &mut g.midtones, &mut g.highlights] {
-        s.contrast = 1.07;
-    }
+    // Больше контраста — и ночью с фонариком тени становятся сплошь чёрными.
+    (grade.midtones.contrast, grade.highlights.contrast) = (1.02, 1.03);
     let mut e = commands.entity(e);
     e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
     match q.get(Opt::Edges) {
