@@ -156,8 +156,8 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, skin: Res<Mod
         .spawn((
             Torch,
             SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 42.0, radius: 0.02, inner_angle: 0.08, outer_angle: 0.54, shadow_maps_enabled: true, shadow_depth_bias: 0.03, ..default() },
-            // В левой руке: правая с оружием не попадает в луч и не слепит.
-            Transform::from_xyz(-0.24, -0.16, 0.05),
+            // На левом плече: руки и оружие остаются под лучом и не слепят.
+            Transform::from_xyz(-0.26, 0.04, 0.05),
         ))
         .id();
     commands

@@ -855,8 +855,8 @@ impl City {
         let y = G + 1;
         let tiles = self.r.pick(&[B::RoofR, B::Roof, B::WoodD, B::Metal, B::RoofR]);
         let trim = match wall {
-            B::Wood => self.r.pick(&[B::WoodD, B::StuccoB, B::StuccoG]),
-            B::WoodD => self.r.pick(&[B::Wood, B::StuccoB, B::BrickW]),
+            B::Wood => self.r.pick(&[B::WoodD, B::Siding, B::Siding]),
+            B::WoodD => self.r.pick(&[B::Wood, B::Siding, B::WoodD]),
             _ => self.r.pick(&[B::BrickW, B::WoodD, B::Brick]),
         };
         let panes = self.r.pick(&[Panes::Small, Panes::Pair, Panes::Mixed, Panes::Wide]);
