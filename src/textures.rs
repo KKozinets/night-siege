@@ -419,7 +419,7 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             let k = 1.0 - rect(u, v, [0.065, 0.065, 0.935, 0.935], 0.006);
             let dust = fbm(u, v, 5, 4, 52);
             let peel = step(0.6, 0.66, fbm(u, v, 12, 3, 53));
-            let c = mix(mix(rgb(0x7f949b), rgb(0xa39f8e), dust), mix(rgb(0xb9b4a4), rgb(0x8d7a60), peel * 0.55), k);
+            let c = mix(mix(rgb(0x7f949b), rgb(0xa39f8e), dust), mix(rgb(0xb9b4a4), rgb(0x8d7a60), peel * 0.22), k);
             let mut p = px(c, k * 0.03, 0.08 + 0.7 * k);
             p.a = 0.16 + 0.22 * dust * dust + k;
             p

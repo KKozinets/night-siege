@@ -94,7 +94,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.material.base_color = vec4(c, 1.0);
     pbr.material.perceptual_roughness = clamp(rough, 0.09, 1.0);
     pbr.material.metallic = metal;
-    pbr.material.reflectance = vec3(0.4);
+    pbr.material.reflectance = vec3(select(0.4, 0.22, stuff == 1 || stuff == 2));
     if near > 0.0 && h != 0.0 {
         pbr.N = bump(pbr.N, in.world_position.xyz, h);
     }
@@ -102,7 +102,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Под крышей неба меньше, снизу свет слабее.
     let open = (sky * sky * 0.6 + sky * 0.4) * (0.72 + 0.28 * pbr.N.y) * mix(1.75, 1.0, smoothstep(0.35, 0.95, sky));
     pbr.diffuse_occlusion *= max(open, 0.03);
-    pbr.specular_occlusion *= open * select(1.0, 0.45, stuff == 1 || stuff == 2);
+    pbr.specular_occlusion *= open * select(1.0, 0.25, stuff == 1 || stuff == 2);
     // Кожа и ткань у края чуть светлее: свет огибает форму.
     let rim = pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 4.0);
     if stuff == 1 || stuff == 2 {

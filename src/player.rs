@@ -204,7 +204,9 @@ fn torch(s: Res<Session>, mut light: Single<&mut SpotLight, With<Torch>>) {
 
 /// Движения рук: всё гаснет само.
 #[derive(Resource, Default)]
-struct Moves {
+pub struct Moves {
+    /// Для снимков: удар или отдача остановлены в этой доле.
+    pub still: Option<f32>,
     /// Идущий удар или отдача: 0 — начало, 1 — конец.
     blow: f32,
     /// Какой по счёту удар: замахи чередуются.
@@ -254,7 +256,7 @@ fn hand(s: Res<Session>, rig: Res<Rig>, c: Res<Controls>, time: Res<Time>, mut m
         m.count += 1;
     }
     m.last = me.swing;
-    m.blow = (m.blow + dt * if gun { 4.5 } else { 2.6 }).min(1.0);
+    m.blow = m.still.unwrap_or((m.blow + dt * if gun { 4.5 } else { 2.6 }).min(1.0));
     let busy = now.act.as_ref().map(|a| a.1.clamp(0.0, 1.0));
     ease(&mut m.low, if busy.is_some() { if gun { 0.35 } else { 0.8 } } else { 0.0 }, 9.0);
     ease(&mut m.run, if me.running && me.moving { 1.0 } else { 0.0 }, 8.0);

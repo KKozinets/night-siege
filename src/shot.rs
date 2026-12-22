@@ -6,7 +6,7 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--journal`, `--bag`, `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--parade` (все фигуры и движения рядами). `--menu home|new|help|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами). `--menu home|new|help|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики.
 use crate::{
     Phase, Quit,
@@ -15,7 +15,7 @@ use crate::{
     hud::Hud,
     input::Controls,
     menu::{Menu, Page},
-    player::Eye,
+    player::{Eye, Moves},
     quality::Quality,
     screens::Point,
     session::{Session, Stage},
@@ -41,6 +41,8 @@ pub struct Shot {
     steps: u32,
     /// Все наряды и движения рядами.
     parade: bool,
+    /// Доля удара от первого лица, на которой снять кадр.
+    swing: Option<f32>,
     /// Сколько кадров замерить после снимка.
     frames: u32,
     /// Быстрые клавиши на виду.
@@ -130,6 +132,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--parade" => s.parade = true,
             "--frames" => s.frames = num(value()?)? as u32,
+            "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,
             "--row" => s.row = true,
             "--help" => s.screen = Screen::Help,
@@ -184,7 +187,7 @@ fn run(
     (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, Without<ChildOf>>),
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
-    (busy, mut parade): (Query<(), With<Screenshot>>, ResMut<Parade>),
+    (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
     mut quit: MessageWriter<Quit>,
     mut began: Local<Option<std::time::Instant>>,
 ) {
@@ -204,7 +207,7 @@ fn run(
             hud.row();
         }
         point.item = shot.point;
-        parade.0 = shot.parade;
+        (parade.0, moves.still) = (shot.parade, shot.swing);
         let me = s.now().people[s.me()];
         info!("снимок {} с места {:?}, yaw {:.2}, pitch {:.2}", shot.path.display(), me.p, me.yaw, me.pitch);
         (c.yaw, c.pitch, c.light) = (me.yaw, me.pitch, shot.light);
