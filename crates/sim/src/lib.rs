@@ -341,6 +341,13 @@ impl Game {
 
     /// Сверка состояния партии: одинакова на всех машинах при одних и тех же входах.
     pub fn digest(&self) -> u64 {
+        let mut d = self.pulse();
+        self.c.w.digest(&mut d);
+        d.value()
+    }
+
+    /// Сверка людей и улья без блоков города: дешёвая, её можно считать хоть каждый шаг.
+    pub fn pulse(&self) -> Digest {
         let mut d = Digest::default();
         d.f(self.time);
         for p in &self.players {
@@ -371,7 +378,6 @@ impl Game {
             d.put((t.item as u64) << 32 | t.n as u64);
         }
         self.horde.digest(&mut d);
-        self.c.w.digest(&mut d);
-        d.value()
+        d
     }
 }

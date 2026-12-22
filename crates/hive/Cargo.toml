@@ -8,6 +8,7 @@ description = "Разум улья: донесения ИИ-агенту (Qwen, 
 world.workspace = true
 horde.workspace = true
 sim.workspace = true
+save.workspace = true
 serde_json.workspace = true
 
 [lints]

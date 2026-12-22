@@ -10,7 +10,7 @@ mod save;
 mod sense;
 
 pub use body::{Body, Mode};
-pub use pack::{Group, Task};
+pub use pack::{Group, Order, Task};
 pub use path::around;
 pub use save::Flow;
 
@@ -125,6 +125,9 @@ pub struct Horde {
     /// По номеру игрока.
     chase: Vec<Chase>,
     noise_t: f32,
+    /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
+    #[serde(skip)]
+    pub said: Vec<Order>,
     /// Узлы A* на этот шаг.
     budget: i32,
 }
@@ -183,6 +186,7 @@ impl Horde {
     /// Шаг улья после ходов людей: тела смотрят, гонятся, исполняют задания, закрывают двери.
     /// Возвращает удары по людям: (номер, урон) в порядке ударов.
     pub fn step(&mut self, env: &mut Env, humans: &[Human], dt: f32) -> Vec<(usize, f32)> {
+        self.said.clear();
         let mut hits = vec![];
         self.bodies_step(env, humans, dt, &mut hits);
         self.close_doors(env, humans, dt);

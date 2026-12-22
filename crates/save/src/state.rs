@@ -164,7 +164,8 @@ impl<'a> State<'a> {
         })
     }
 
-    fn game(self, setup: Setup, rules: Rules) -> Result<Game, Error> {
+    /// Партия и то, совпали ли данные игры.
+    fn game(self, setup: Setup, rules: Rules) -> Result<(Game, bool), Error> {
         let broken = |e: &str| Error::Broken(e.into());
         let fresh = Game::start(setup, rules).map_err(Error::Broken)?;
         if fresh.origin != self.origin {
@@ -196,7 +197,7 @@ impl<'a> State<'a> {
             players.iter_mut().for_each(|p| p.act = None);
             parts.resize(rules.car.len(), 0);
         }
-        Ok(Game {
+        let game = Game {
             setup,
             origin: self.origin,
             rules,
@@ -221,12 +222,13 @@ impl<'a> State<'a> {
             key_at: self.key_at,
             links,
             rng: self.rng.own(),
-        })
+        };
+        Ok((game, same_rules))
     }
 }
 
 /// FNV-1a по байтам: ловит обрезанный и испорченный файл.
-fn sum(b: &[u8]) -> u64 {
+pub(crate) fn sum(b: &[u8]) -> u64 {
     let mut d = Digest::default();
     d.write(b);
     d.finish()
@@ -269,7 +271,16 @@ pub fn meta(file: &[u8]) -> Result<Meta, Error> {
 
 /// Партия из байтов. rules — данные игры, обычно `Rules::standard()`; если они с тех пор изменились, партия идёт по новым.
 pub fn unpack(file: &[u8], rules: Rules) -> Result<(Game, Meta, Blocks), Error> {
+    unpack_with(file, rules).map(|(game, _, meta, blocks)| (game, meta, blocks))
+}
+/// То же и совпали ли данные игры с теми, что были при записи.
+pub(crate) fn unpack_with(file: &[u8], rules: Rules) -> Result<(Game, bool, Meta, Blocks), Error> {
     let (meta, blocks, state): (Meta, Blocks, State) = postcard::from_bytes(body(file)?).map_err(|e| Error::Broken(e.to_string()))?;
-    let game = state.game(meta.setup, rules)?;
-    Ok((game, meta, blocks))
+    let (game, same) = state.game(meta.setup, rules)?;
+    Ok((game, same, meta, blocks))
+}
+
+/// Сверка всего состояния партии, до последнего поля.
+pub(crate) fn full(g: &Game) -> Result<u64, Error> {
+    postcard::to_stdvec(&State::new(g)?).map(|b| sum(&b)).map_err(|e| Error::Broken(e.to_string()))
 }

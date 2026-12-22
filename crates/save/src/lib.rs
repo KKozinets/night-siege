@@ -6,11 +6,13 @@
 //! - поле в любой вложенной структуре меняет раскладку, и падает тест `layout_is_recorded`;
 //! - файл с другой раскладкой не читается вообще, а не читается со сдвигом.
 mod layout;
+mod record;
 mod records;
 mod shelf;
 mod state;
 
 pub use layout::layout;
+pub use record::{Recorder, Replay, Verdict};
 pub use records::{Entry, Place, Records, TOP};
 pub use shelf::{AUTO, AUTO_EVERY, Loaded, Shelf, Slot, home, now};
 pub use state::{Blocks, Meta, VERSION, meta, pack, unpack};
@@ -26,6 +28,8 @@ pub enum Error {
     Version,
     /// Файл повреждён. Внутри — подробность для журнала.
     Broken(String),
+    /// Запись партии сделана с другими данными игры, точного повтора не будет.
+    Rules,
     /// Генератор строит по этому сиду другой город.
     City,
     /// Партия изменила то, что сохранение считает постоянным. Ошибка программы, не игрока.
@@ -38,6 +42,7 @@ impl fmt::Display for Error {
             Error::Foreign => write!(f, "Это не сохранение Night Siege"),
             Error::Version => write!(f, "Сохранение от другой версии игры, открыть его нельзя"),
             Error::Broken(_) => write!(f, "Файл сохранения повреждён"),
+            Error::Rules => write!(f, "Запись сделана с другими данными игры (data/*.ron), повторить её нельзя"),
             Error::City => write!(f, "Город в этой версии игры строится иначе, продолжить партию нельзя"),
             Error::Unknown(what) => write!(f, "Партия не сохранена: изменилось то, чего сохранение не знает ({what})"),
             Error::Io(e) => write!(f, "Не удалось открыть или записать файл: {e}"),
