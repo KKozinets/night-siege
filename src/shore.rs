@@ -103,7 +103,7 @@ fn knot(r: &Region, l: &Light, s: &Spread, y: i32, x: i32, z: i32) -> Knot {
     let shore = (s.around(x, z, REACH) as f32 / (side * side) - 0.5) * side;
     let many = s.around(x, z, 8) as f32;
     let open = ((many - OPEN[0]) / (OPEN[1] - OPEN[0])).clamp(0.0, 1.0);
-    let light = |v: u32| if lit == 0 { 0 } else { (v * 20 / lit) as u8 };
+    let light = |v: u32| (v * 20).checked_div(lit).unwrap_or(0) as u8;
     let sky = if lit == 0 { SKY * 20 } else { light(sky) };
     let live = if soft + hard > 0.0 { soft / (soft + hard) } else { 1.0 };
     Knot { uv: [deep / n.max(1.0), shore], tint: [sky, light(lamp), (open * 255.0) as u8, (live * 255.0) as u8] }
