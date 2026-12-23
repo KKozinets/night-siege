@@ -34,8 +34,8 @@ fn play(seed: u64, steps: u32) -> (Game, Vec<u8>) {
         rec.step(&mut g, dt, &inputs, |g| {
             g.events.clear();
             let k = (n / 40) as usize;
-            if n % 40 == 5 && k < g.horde.groups.len() {
-                let at = g.nav.snap(cell(g.players[0].p)).unwrap();
+            // Пока человек падает с крыши, идти к нему некуда.
+            if n % 40 == 5 && k < g.horde.groups.len() && let Some(at) = g.nav.snap(cell(g.players[0].p)) {
                 let spots = around(&g.nav, at, 20, 2);
                 g.horde.order(&mut g.rng, k, Task::Go, "к человеку".into(), spots, None);
                 if k % 5 == 4 {
