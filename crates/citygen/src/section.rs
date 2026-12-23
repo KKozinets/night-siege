@@ -150,8 +150,8 @@ impl City {
         // Лестница с краю или между двумя сторонами дома, в каждой не уже пяти клеток.
         let cu = if w >= cw + 14 && self.r.chance(0.85) { self.r.range(7, w - 6 - cw) } else { 1 };
         let core = Core { kind, r: Rect::new(cu, cv, cu + cw - 1, cv + ch - 1) };
-        // Над лестницей у края вальма слишком низкая: на чердак не выйти.
-        let look = &Look { top: if cu == 1 && look.top == Top::Hip { Top::Gable } else { look.top }, ..*look };
+        // Над лестницей у края вальма слишком низкая, а в узком доме и пологий скат: на чердак не выйти.
+        let look = &Look { top: if cu == 1 && look.top == Top::Hip { Top::Gable } else { look.top }, soft: look.soft && d >= 13, ..*look };
         // Последний столбец левой стороны и первый правой.
         let (lr, rl) = (cu - 2, cu + cw + 1);
         let place = if floors <= 2 && !shops { Kind::Village } else { Kind::Flat };
@@ -160,7 +160,7 @@ impl City {
         let never = floors + 1;
         let low = |c: &mut City, k: f32| if floors >= 5 && c.r.chance(k) { floors - c.r.range(1, 2 + floors / 3) } else { never };
         let sl = if cu > 1 { low(self, 0.25) } else { never };
-        let sr = if cu > 1 && kind != Climb::Wide { low(self, 0.18) } else { never };
+        let sr = if cu > 1 && kind == Climb::Deep { low(self, 0.18) } else { never };
         let step = if d >= 15 && kind != Climb::Hall && floors >= 4 && self.r.chance(0.3) { floors - self.r.range(1, 3) } else { never };
         let set = self.r.range(2, d - 11).min(4);
         let body = |f: i32| {
@@ -527,7 +527,13 @@ impl City {
         match kind {
             Climb::Deep => self.door(p, cu + 2, y, cv - 1),
             Climb::Wide => self.door(p, cu, y, cv - 1),
-            Climb::Hall => self.door(p, cu + 2, y, end),
+            // Сбоку: в неглубоком доме будка достаёт до задней стены.
+            Climb::Hall => {
+                self.door(p, cu + cw, y, 6);
+                if end >= d - 1 && cu > 1 {
+                    self.door(p, cu - 1, y, 6);
+                }
+            }
         }
     }
 
@@ -670,7 +676,9 @@ impl City {
 
     /// Вход в подъезд: тамбур, козырёк на столбах или портал. u — столбец двери, yard — сколько места перед домом.
     pub(crate) fn gateway(&mut self, p: Pen, u: i32, yard: i32, look: &Look) {
-        let empty = |c: &City, k: i32| (u - 2..=u + 2).all(|u| (1..=k).all(|v| (1..5).all(|h| c.look(p, u, G + h, -v) == B::Air) && !c.look(p, u, G, -v).pass()));
+        // Рядом бывает дверь магазина.
+        let shop = (u - 2..=u + 2).any(|a| a != u && self.look(p, a, G + 1, 0) == B::Door);
+        let empty = |c: &City, k: i32| !shop && (u - 2..=u + 2).all(|u| (1..=k).all(|v| (1..5).all(|h| c.look(p, u, G + h, -v) == B::Air) && !c.look(p, u, G, -v).pass()));
         let street = |c: &City, k: i32| (1..=k).any(|v| (u - 2..=u + 2).any(|u| { let (x, z) = p.at(u, -v); c.plan.part(x, z) != roads::Part::None }));
         let roof = self.r.pick(&[B::Concrete, B::Metal, look.trim, look.trim]);
         match self.r.range(0, 4) {

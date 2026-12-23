@@ -274,7 +274,7 @@ impl City {
     pub(crate) fn storefront(&mut self, p: Pen, y: i32, area: Rect, more: &[Rect], high: bool) {
         let full = high || self.r.chance(0.6);
         let floor = self.r.pick(&[B::Tile, B::Tile, B::Lino, B::Granite]);
-        let open = |c: &City, u: i32| (0..2).all(|h| c.look(p, u, y + h, area.z0) == B::Air);
+        let open = |c: &City, u: i32| (0..2).all(|h| c.look(p, u, y + h, area.z0) == B::Air) && c.indoor(p, y, (u, area.z0));
         for u in area.x0..=area.x1 {
             for v in area.z0..=area.z1 {
                 if self.look(p, u, y - 1, v).floor() {
@@ -419,7 +419,7 @@ impl City {
     /// Балкон в два блока: ходовая часть и перила. С него можно перескочить на соседний.
     fn balcony(&mut self, p: Pen, y: i32, a: i32, b: i32, d: i32, wall: B, glazed: bool) {
         let (inner, wv, s) = if d == 0 { (1, 0, -1) } else { (d - 2, d - 1, 1) };
-        let doors: Vec<i32> = (a..=b).filter(|&u| (0..2).all(|h| self.look(p, u, y + h, inner) == B::Air)).collect();
+        let doors: Vec<i32> = (a..=b).filter(|&u| (0..2).all(|h| self.look(p, u, y + h, inner) == B::Air) && self.indoor(p, y, (u, inner))).collect();
         let v = wv + s;
         if doors.is_empty() || (a..=b).any(|u| (0..2).any(|k| (-1..3).any(|h| self.look(p, u, y + h, v + k * s) != B::Air))) {
             return;
@@ -433,6 +433,11 @@ impl City {
             if glazed {
                 self.put(p, u, y + 1, v + s, B::Glass);
                 self.put(p, u, y + 2, v + s, B::Glass);
+                // Крыша над стеклом, если выше нет другого балкона.
+                if self.look(p, u, y + 3, v + s) == B::Air {
+                    self.put(p, u, y + 3, v + s, wall);
+                    self.put(p, u, y + 3, v, wall);
+                }
             }
         }
         let u = self.r.pick(&doors);

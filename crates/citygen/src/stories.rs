@@ -509,7 +509,8 @@ impl City {
     fn roof_things(&mut self, i: usize) {
         let floors = self.places[i].floors;
         let mut cells = self.floor_cells(i, floors);
-        cells.retain(|c| self.w.get([c[0], c[1] - 1, c[2]]) == B::Roof);
+        // Под открытым небом: в будке над лестницей антенна перегородит выход.
+        cells.retain(|c| self.w.get([c[0], c[1] - 1, c[2]]) == B::Roof && (1..5).all(|y| self.w.get([c[0], c[1] + y, c[2]]) == B::Air));
         if cells.len() < 25 {
             return;
         }

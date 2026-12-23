@@ -661,8 +661,8 @@ impl City {
         self.sign(r, face, Kind::Flat, home.floors, if home.floors < 6 { "пятиэтажка" } else { "панельный дом" });
         if let Some(q) = home.last {
             let (a, b) = if q.x0 < r.x0 || q.z0 < r.z0 { (q, r) } else { (r, q) };
-            // Сквозь обе стены, в двух клетках от задней.
-            let row = |r: Rect| [r.z1 - 1, r.z0 + 1, r.x1 - 1, r.x0 + 1][face as usize];
+            // Сквозь обе стены там, где вдоль кладовых идёт коридор.
+            let row = |r: Rect| [r.z0 + 4, r.z1 - 4, r.x0 + 4, r.x1 - 4][face as usize];
             if face < 2 && a.x1 + 1 == b.x0 && a.z0 == b.z0 {
                 (a.x1..=b.x0).for_each(|x| (G - 3..G - 1).for_each(|y| self.w.put(x, y, row(r), B::Air)));
             } else if face > 1 && a.z1 + 1 == b.z0 && a.x0 == b.x0 {

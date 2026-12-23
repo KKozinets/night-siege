@@ -72,7 +72,11 @@ impl City {
         let vol = |r: Rect, floors: i32, top: Top| Vol { r, floors, top, car: false };
         let main_top = look.top;
         let shapes: &[i32] = if w >= 16 && floors == 2 { &[0, 1, 3, 4, 4, 2] } else if style == Villa::Dacha { &[0, 5, 5, 2] } else { &[0, 0, 1, 2, 3, 3, 5] };
-        let shape = self.r.pick(shapes);
+        let shape = match self.r.pick(shapes) {
+            // Рядом с гаражом главной части нужно не меньше десяти клеток: прихожая и комната.
+            3 if w < 15 => 1,
+            s => s,
+        };
         match shape {
             // Крыло к улице, во входящем углу веранда.
             0 => {
@@ -141,8 +145,8 @@ impl City {
         let door = match hall {
             Some(h) => h.x1 - i32::from(hw == 4 && self.r.chance(0.5)),
             None => {
-                let can: Vec<i32> = (2..w - 2).filter(|&u| main.has(u, main.z0) && !vols[1..].iter().any(|v| v.r.z0 < main.z0 && u >= v.r.x0 - 1 && u <= v.r.x1 + 1)).collect();
-                if can.is_empty() { 2 } else { self.r.pick(&can) }
+                let can: Vec<i32> = (main.x0 + 2..main.x1 - 1).filter(|&u| !vols[1..].iter().any(|v| v.r.z0 < main.z0 && u >= v.r.x0 - 1 && u <= v.r.x1 + 1)).collect();
+                if can.is_empty() { main.x0 + 2 } else { self.r.pick(&can) }
             }
         };
 
@@ -266,6 +270,18 @@ impl City {
             // Эркер или башенка на углу у комнат.
             if veranda.is_none() && self.r.chance(0.5) {
                 self.turret(p, (main.x1, main.z0), (0, floors), &look, &|u, v| foot(0, u, v));
+            }
+        }
+        // Навесы под карнизом: стоя на них, до карниза не выпрямиться и до комнат не дойти, поэтому карниза там нет.
+        for f in 1..floors {
+            let y = G + 1 + f * FLOOR;
+            for u in 0..w {
+                for v in 0..d {
+                    let (x, z) = p.at(u, v);
+                    if !foot(f, u, v) && self.w.stand([x, y, z]) {
+                        (y + 1..y + 8).for_each(|h| if self.look(p, u, h, v) == look.tiles { self.put(p, u, h, v, B::Air) });
+                    }
+                }
             }
         }
         (floors, p.at(door, main.z0))

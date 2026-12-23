@@ -126,7 +126,22 @@ impl City {
 
     /// В клетке можно стоять: ни стены, ни мебели.
     fn void(&self, p: Pen, y: i32, c: (i32, i32)) -> bool {
-        (0..2).all(|h| self.look(p, c.0, y + h, c.1) == B::Air)
+        (0..2).all(|h| self.look(p, c.0, y + h, c.1) == B::Air) && self.indoor(p, y, c)
+    }
+    /// Под клеткой пол дома, а не улица у срезанного угла и не пустота.
+    pub(crate) fn indoor(&self, p: Pen, y: i32, c: (i32, i32)) -> bool {
+        let b = self.look(p, c.0, y - 1, c.1);
+        b.solid() && !matches!(b, B::Grass | B::Gravel | B::Walk | B::Dirt | B::Sand | B::Paver | B::Asphalt | B::Roof)
+    }
+    /// К части комнаты не поставить дверь: она становится толстой стеной.
+    fn shut(&mut self, p: Pen, y: i32, r: Rect) {
+        for u in r.x0..=r.x1 {
+            for v in r.z0..=r.z1 {
+                if self.look(p, u, y, v) == B::Air && self.indoor(p, y, (u, v)) {
+                    self.partition(p, y, (u, v));
+                }
+            }
+        }
     }
 
     /// Квартира целиком: планировка, назначение комнат, мебель.
@@ -166,10 +181,7 @@ impl City {
             }
         }
         if can.is_empty() {
-            for u in r.x0..=r.x1 {
-                (r.z0..=r.z1).for_each(|v| self.partition(p, y, (u, v)));
-            }
-            return;
+            return self.shut(p, y, r);
         }
         // Лучше из прихожей, чем через спальню.
         let halls: Vec<_> = can.iter().copied().filter(|c| rooms[c.0].role == Role::Hall).collect();
@@ -183,6 +195,20 @@ impl City {
         } else {
             rooms.push(Room::new(r, vec![s]));
         }
+    }
+
+    /// Без клеток zone комната остаётся одним куском.
+    fn whole(&self, p: Pen, y: i32, rm: &Room, zone: Rect) -> bool {
+        let mut left: Vec<(i32, i32)> = (rm.r.x0..=rm.r.x1).flat_map(|u| (rm.r.z0..=rm.r.z1).map(move |v| (u, v))).filter(|&c| rm.has(c) && !zone.has(c.0, c.1) && self.void(p, y, c)).collect();
+        let mut q: Vec<(i32, i32)> = left.pop().into_iter().collect();
+        while let Some(c) = q.pop() {
+            for d in SIDES {
+                if let Some(i) = left.iter().position(|l| *l == step(c, d)) {
+                    q.push(left.swap_remove(i));
+                }
+            }
+        }
+        left.is_empty()
     }
 
     /// Санузел в углу комнаты: стены с двух сторон и дверь. Окна не закрывает.
@@ -202,7 +228,7 @@ impl City {
                     let lit = (zone.x0 - 1..=zone.x1 + 1).any(|u| (zone.z0 - 1..=zone.z1 + 1).any(|v| self.look(p, u, y + 1, v) == B::Glass));
                     // Двери с обеих сторон, между ними стена.
                     let doors: Vec<_> = (c.x0..=c.x1).map(|u| ((u, wv), (0, wv - if near { c.z1 } else { c.z0 }))).chain((c.z0..=c.z1).map(|v| ((wu, v), (wu - if left { c.x1 } else { c.x0 }, 0)))).filter(|(w, d)| self.void(p, y, step(*w, *d)) && r.has(w.0 + d.0, w.1 + d.1)).collect();
-                    if clear && !doors.is_empty() {
+                    if clear && !doors.is_empty() && self.whole(p, y, rm, zone) {
                         can.push((lit, r.w() * r.d() < 24, i, c, (wu, wv), doors));
                     }
                 }
@@ -362,10 +388,12 @@ impl City {
         // Комната в конце во всю ширину.
         let mut stop = len - 1;
         let ends: Vec<i32> = (4..=6).filter(|n| len - 1 - n >= 4).map(|n| len - 1 - n).collect();
+        let through = |c: &City, s: i32| (c0..=c1).filter(|&t| c.void(p, y, ax.at(s - 1, t)) && c.void(p, y, ax.at(s + 1, t))).collect::<Vec<i32>>();
+        let ends: Vec<i32> = ends.into_iter().filter(|&s| !through(self, s).is_empty()).collect();
         if !ends.is_empty() && self.r.chance(0.65) {
             let good: Vec<i32> = ends.iter().copied().filter(|s| pier(*s)).collect();
             let s = self.r.pick(if good.is_empty() { &ends } else { &good });
-            let t = self.r.range(c0, c1 + 1);
+            let t = self.r.pick(&through(self, s));
             (0..wide).for_each(|t| self.partition(p, y, ax.at(s, t)));
             let arch = self.r.chance(0.3);
             self.way(p, y, ax.at(s, t), arch);
@@ -399,8 +427,12 @@ impl City {
                         self.partition(p, y, ax.at(a - 1, t));
                     }
                 }
-                let can: Vec<i32> = (a..=b).filter(|&s| self.void(p, y, ax.at(s, near))).collect();
-                let s = if can.is_empty() { a } else { self.r.pick(&can) };
+                let can: Vec<i32> = (a..=b).filter(|&s| self.void(p, y, ax.at(s, near)) && self.void(p, y, ax.at(s, 2 * wall - near))).collect();
+                if can.is_empty() {
+                    self.shut(p, y, ax.rect(a, near, b, t_far));
+                    continue;
+                }
+                let s = self.r.pick(&can);
                 self.way(p, y, ax.at(s, wall), false);
                 hall.keep.push(ax.at(s, if wall < t0 { wall + 1 } else { wall - 1 }));
                 out.push(Room::new(ax.rect(a, near, b, t_far), vec![ax.at(s, near)]));
@@ -423,7 +455,11 @@ impl City {
                 (deep + 1..len).for_each(|s| self.partition(p, y, ax.at(s, a - 1)));
             }
             let can: Vec<i32> = (a..=b).filter(|&t| self.void(p, y, ax.at(deep + 1, t)) && self.void(p, y, ax.at(deep - 1, t))).collect();
-            let t = if can.is_empty() { a } else { self.r.pick(&can) };
+            if can.is_empty() {
+                self.shut(p, y, ax.rect(deep + 1, a, len - 1, b));
+                continue;
+            }
+            let t = self.r.pick(&can);
             self.way(p, y, ax.at(deep, t), false);
             hall.keep.push(ax.at(deep - 1, t));
             out.push(Room::new(ax.rect(deep + 1, a, len - 1, b), vec![ax.at(deep + 1, t)]));
@@ -442,7 +478,8 @@ impl City {
         let (a, b, wt) = if low { (0, m - 1, m) } else { (wide - m, wide - 1, wide - m - 1) };
         let area = ax.rect(0, 0, len - 1, wide - 1);
         let clear = (s0.min(ws)..=s1.max(ws)).all(|s| (a.min(wt)..=b.max(wt)).all(|t| self.void(p, y, ax.at(s, t))));
-        if near && (a.min(wt)..=b.max(wt)).contains(&t0) || !clear {
+        let doors: Vec<i32> = (a..=b).filter(|&t| self.void(p, y, ax.at(if near { ws + 1 } else { ws - 1 }, t))).collect();
+        if near && (a.min(wt)..=b.max(wt)).contains(&t0) || !clear || doors.is_empty() {
             return self.suite(p, y, area, e);
         }
         for t in a.min(wt)..=b.max(wt) {
@@ -451,7 +488,7 @@ impl City {
         for s in s0..=s1 {
             self.partition(p, y, ax.at(s, wt));
         }
-        let t = self.r.range(a, b + 1);
+        let t = self.r.pick(&doors);
         self.way(p, y, ax.at(ws, t), false);
         let out = ax.at(if near { ws + 1 } else { ws - 1 }, t);
         let inn = ax.at(if near { ws - 1 } else { ws + 1 }, t);
@@ -480,7 +517,12 @@ impl City {
             let (mut a, mut b) = (rm.clone(), rm.clone());
             let line = if wide { rm.r.z0..=rm.r.z1 } else { rm.r.x0..=rm.r.x1 };
             let can: Vec<i32> = line.clone().filter(|&k| [-1, 1].iter().all(|s| self.void(p, y, if wide { (c + s, k) } else { (k, c + s) }))).collect();
-            let at = if can.is_empty() { *line.start() } else { self.r.pick(&can) };
+            if can.is_empty() {
+                // За стеной срезанный угол дома: дверь некуда ставить.
+                done.push(rm);
+                continue;
+            }
+            let at = self.r.pick(&can);
             for i in 0..if wide { d } else { w } {
                 self.partition(p, y, if wide { (c, rm.r.z0 + i) } else { (rm.r.x0 + i, c) });
             }
@@ -510,6 +552,10 @@ impl City {
         let mut list: Vec<usize> = (0..rooms.len()).filter(|&i| rooms[i].role != Role::Hall).collect();
         // Тёмная комната скорее станет ванной, чем такая же с окном.
         list.sort_by_key(|&i| rooms[i].r.w() * rooms[i].r.d() * 2 + if bright(self, rooms[i].r) { 5 } else { 0 });
+        if list.is_empty() {
+            rooms.iter_mut().for_each(|r| r.role = Role::Studio);
+            return;
+        }
         if list.len() == 1 {
             rooms[list[0]].role = Role::Studio;
             return;
@@ -736,7 +782,7 @@ impl City {
     /// Можно ли занять клетки: комната остаётся проходимой, у ящиков остаётся подход.
     fn fits(&self, p: Pen, y: i32, rm: &Room, spots: &[(i32, i32)], b: B) -> bool {
         let r = rm.r;
-        let air = |s: (i32, i32)| rm.has(s) && self.look(p, s.0, y, s.1) == B::Air;
+        let air = |s: (i32, i32)| rm.has(s) && self.look(p, s.0, y, s.1) == B::Air && self.indoor(p, y, s);
         if !spots.iter().all(|&s| air(s) && !rm.keep.contains(&s) && (!tall(b) || self.look(p, s.0, y + 1, s.1) == B::Air)) {
             return false;
         }
