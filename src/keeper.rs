@@ -237,6 +237,12 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
             if let Some(v) = m.voice.take() {
                 speak(g, &v);
             }
+            // Чему улей научился, узнают все и сразу: это правило партии, а не чьи-то слова.
+            if let Some(l) = m.lesson.take() {
+                for k in 0..g.players.len() {
+                    g.say(k, format!("День {}. {l}", g.day));
+                }
+            }
             let now = (m.turns, m.fails);
             if turns != Some(now) {
                 turns = Some(now);

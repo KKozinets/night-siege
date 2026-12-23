@@ -163,7 +163,7 @@ pub(crate) fn target(at: &str, bridges: &[Cell], house: impl Fn(usize) -> Option
 }
 
 /// Проверить приказ, понять место, превратить в задание.
-pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
+pub fn command(g: &mut Game, o: &Order) -> Result<String, String> {
     let k = usize::try_from(o.pack - 1).ok().filter(|&k| k < g.horde.groups.len() && g.horde.felt(k) > 0).ok_or("такой стаи нет")?;
     if o.act == Act::Split {
         if g.horde.felt(k) < 2 {
