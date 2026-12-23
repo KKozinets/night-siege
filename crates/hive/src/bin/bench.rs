@@ -71,7 +71,8 @@ fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize, us
         }
     }
     if matches!(scene, Scene::Mind | Scene::Four) {
-        g.lived = g.rules.horde.growth.full as f64;
+        // День, с которого разум командует наибольшей долей стай.
+        g.day = g.rules.horde.minds.len() as u32;
     }
     let mut mind = matches!(scene, Scene::Mind | Scene::Four).then(|| Mind::new(&g));
     let (mut all, mut thought, mut hunted, mut routes) = (vec![], vec![], 0, 0);
