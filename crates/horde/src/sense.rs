@@ -6,6 +6,9 @@ use crate::*;
 const HARK: f32 = 2.5;
 /// Настороженность, при которой следующего шороха хватает, чтобы пойти на него.
 const WARY: f32 = 0.2;
+/// Дольше DIN секунд дверь ради обходящих не придерживают, а когда они дошли, дают им ещё SPARE.
+const DIN: f32 = 18.0;
+const SPARE: f32 = 3.0;
 
 impl Horde {
     pub(crate) fn bodies_step(&mut self, env: &mut Env, humans: &[Human], dt: f32, hits: &mut Vec<(usize, f32)>) {
@@ -20,7 +23,11 @@ impl Horde {
             self.chase[k].t -= dt;
             let chased = self.bodies.iter().any(|b| b.mode == Mode::Chase && b.target == Some(k));
             if self.bodies.iter().any(|b| b.mode == Mode::Chase && b.target == Some(k) && b.sees) {
-                self.chase[k].last = Some(h.p);
+                let c = &mut self.chase[k];
+                c.last = Some(h.p);
+                if dist(c.anchor, h.p) > 1.5 {
+                    (c.anchor, c.moved) = (h.p, env.time);
+                }
             }
             if chased && h.alive && self.chase[k].t <= 0.0 && fields > 0
                 && let Some(n) = reach(env.nav, env.links, cell(self.chase[k].last.unwrap_or(h.p))) {
@@ -28,7 +35,7 @@ impl Horde {
                     c.t = 0.2;
                     if n != c.at || c.field.is_empty() {
                         fields -= 1;
-                        c.field = hound(&env.city.w, env.nav, n, 90, std::mem::take(&mut c.field));
+                        c.field = hound(&env.city.w, env.nav, n, 90, std::mem::take(&mut c.field), &[]);
                         c.at = n;
                     }
                 }
@@ -121,7 +128,9 @@ impl Horde {
                     .copied();
                 if let Some((who, sees, rate)) = focus {
                     let hp = humans[who].p;
-                    if !chase && self.bodies[i].aware + rate * k >= 1.0 {
+                    let known = !chase && self.bodies[i].aware + rate * k >= 1.0;
+                    let holds = known && self.holds(env, &humans[who], i);
+                    if known && !holds {
                         self.leave(i);
                     }
                     let b = &mut self.bodies[i];
@@ -134,9 +143,13 @@ impl Horde {
                         b.turn = yaw_to(p, hp);
                         b.rest = b.rest.max(0.8);
                     }
-                    if b.aware >= 1.0 && !chase {
+                    if holds {
+                        // Узнало, но ждёт своего часа: только провожает взглядом.
+                        b.aware = b.aware.min(0.95);
+                    } else if b.aware >= 1.0 && !chase {
                         b.hunt(i, who, env.tune.send);
                         env.fx.push((Fx::Spotted, p));
+                        self.pounce(i, who, hp, env.tune.send);
                     }
                 }
             }
@@ -144,17 +157,24 @@ impl Horde {
                 continue;
             }
             let b = &mut self.bodies[i];
+            let mut call = None;
             if let (Mode::Chase, Some(k)) = (b.mode, b.target) {
                 if b.sees && b.stun <= 0.0 {
                     b.sending -= dt;
                     if b.sending <= 0.0 {
                         sees_any[k] = true;
+                        if !b.told {
+                            call = Some((b.group, humans[k].p));
+                        }
                         b.told = true;
                     }
                 }
                 if !b.sees {
                     lost[k] = true;
                 }
+            }
+            if let Some((g, at)) = call.filter(|_| !self.crafts.is_empty()) {
+                self.return_all(env.nav, g, at);
             }
             // Тот, кто только что бросился в погоню, дальше считает расстояние до своей цели.
             let near = match self.bodies[i].target.filter(|_| self.bodies[i].mode == Mode::Chase) {
@@ -177,6 +197,9 @@ impl Horde {
             return;
         }
         self.chase[k].turn = 0.7;
+        if self.crafts.has(Craft::Pincer) && self.behind(env, k, h, fields) {
+            return;
+        }
         let me = self.chase[k].last.unwrap_or(h.p);
         let (mut sum, mut n) = ([0.0f32; 2], 0.0f32);
         for b in self.bodies.iter().filter(|b| b.mode == Mode::Chase && b.target == Some(k)) {
@@ -196,12 +219,88 @@ impl Horde {
             match place {
                 Some(n) if n != way.at || way.field.is_empty() => {
                     *fields -= 1;
-                    *way = Way { field: hound(&env.city.w, env.nav, n, 60, std::mem::take(&mut way.field)), at: n };
+                    *way = Way { field: hound(&env.city.w, env.nav, n, 60, std::mem::take(&mut way.field), &[]), at: n };
                 }
                 Some(_) => {}
                 None => way.field.clear(),
             }
         }
+    }
+
+    /// Человек в доме или за оградой, и входов туда несколько: погоня делится. Одни идут ближним, треть — в обход через другой.
+    /// false — другого входа нет, обход считают как на улице.
+    fn behind(&mut self, env: &Env, k: usize, h: &Human, fields: &mut i32) -> bool {
+        let me = self.chase[k].last.unwrap_or(h.p);
+        let c = cell(me);
+        let place = env.city.place_at(c);
+        if self.chase[k].doors.as_ref().map(|d| d.0) != place {
+            (self.chase[k].doors, self.chase[k].front, self.chase[k].din) = (None, None, 0.0);
+        }
+        let (w, nav) = (&env.city.w, env.nav);
+        let Some(p) = place else {
+            self.chase[k].back.field.clear();
+            self.chase[k].stall = false;
+            return false;
+        };
+        let r = env.city.places[p].r;
+        if self.chase[k].doors.is_none() {
+            let open = !(c[1] + 2..NY).any(|y| w.get([c[0], y, c[2]]).solid());
+            let mut all: Vec<Vec<u32>> = if open { ways::breaches(nav, env.links, r).into_iter().map(|b| b.cells).collect() } else { vec![] };
+            if all.len() < 2 {
+                // Вход со всеми клетками рядом: створок бывает две, и порог проходят наискось.
+                let span = |c: Cell| (0..27).filter_map(|j| nav.at([c[0] + j % 3 - 1, c[1] + j / 9 - 1, c[2] + j / 3 % 3 - 1])).filter(|&n| !outdoor(w, nav.cells[n as usize])).collect();
+                all = ways(env.city, nav, r).into_iter().map(|e| span(e.at)).collect();
+            }
+            self.chase[k].doors = Some((p, all));
+            self.chase[k].front = None;
+        }
+        // Чем заходит погоня, идущая в лоб: первый вход на пути ближайшего тела снаружи.
+        let chase = &self.chase[k];
+        let field = &chase.field;
+        let steps = |n: u32| field.get(n as usize).copied().unwrap_or(FAR);
+        let doors = chase.doors.as_ref().map_or(&[][..], |d| &d.1[..]);
+        let mut front = chase.front;
+        if front.is_none() {
+            let out = self.bodies.iter().filter(|b| b.mode == Mode::Chase && b.target == Some(k) && steps(b.node) != FAR).min_by_key(|b| (steps(b.node), b.node));
+            let mut n = out.map(|b| b.node);
+            while let Some(m) = n {
+                front = doors.iter().position(|d| d.contains(&m));
+                if front.is_some() {
+                    break;
+                }
+                n = nav.near[m as usize].into_iter().filter(|&x| x != NONE).min_by_key(|&x| (steps(x), x)).filter(|&x| steps(x) < steps(m));
+            }
+        }
+        let Some(f) = front.filter(|_| doors.len() > 1 || !doors.is_empty() && env.city.places[p].floors < 3) else {
+            self.chase[k].back.field.clear();
+            self.chase[k].stall = false;
+            return false;
+        };
+        let (bar, core) = (doors[f].clone(), chase.at);
+        self.chase[k].front = front;
+        if bar.contains(&core) {
+            self.chase[k].back.field.clear();
+            return false;
+        }
+        if self.chase[k].back.at != core || self.chase[k].back.field.is_empty() {
+            let old = std::mem::take(&mut self.chase[k].back.field);
+            *fields -= 1;
+            // Вокруг большого места идти дольше.
+            let far = 120 + (r.w() + r.d()) as u16;
+            self.chase[k].back = Way { field: hound(w, nav, core, far, old, &bar), at: core };
+        }
+        // Пока обходящие в пути, у двери шумят и не спешат.
+        let back = &self.chase[k].back.field;
+        let going = self.bodies.iter().any(|b| b.mode == Mode::Chase && b.target == Some(k) && b.flank == Some(Side::Left) && back.get(b.node as usize).is_some_and(|&d| d != FAR));
+        let c = &mut self.chase[k];
+        if going {
+            c.until = env.time + SPARE;
+        }
+        c.stall = self.crafts.has(Craft::Knock) && env.time < c.until && c.din < DIN;
+        if c.stall {
+            c.din += 0.7;
+        }
+        true
     }
 
     /// Улей узнаёт, что человека видно или что его потеряли.
@@ -229,7 +328,7 @@ impl Horde {
             // Кто рядом, бросается помогать: это рефлекс стаи, а не стратегия.
             for i in 0..self.bodies.len() {
                 let b = &self.bodies[i];
-                if b.alive() && !b.asleep && b.mode != Mode::Chase && dist(b.p, me) < 16.0 {
+                if b.alive() && !b.asleep && b.mode != Mode::Chase && dist(b.p, me) < 16.0 && (self.crafts.is_empty() || self.groups[b.group].flee.is_none() && !matches!(b.mode, Mode::Look { at, .. } if self.at_lamp(at))) {
                     self.leave(i);
                     let b = &mut self.bodies[i];
                     b.hunt(i, k, 0.0);
@@ -291,6 +390,10 @@ impl Horde {
             let k = [c[0] + env.rng.range(-blur, blur + 1), c[1], c[2] + env.rng.range(-blur, blur + 1)];
             let b = &self.bodies[i];
             if !matches!(b.mode, Mode::Duty | Mode::Look { lost: false, .. }) {
+                continue;
+            }
+            // Засада и сторожа с места не сходят, но улью о шуме передадут.
+            if self.deaf(i) {
                 continue;
             }
             // Второй шорох подряд уже не кажется: тело идёт посмотреть.
@@ -399,7 +502,7 @@ impl Horde {
                 let trail = matches!(news, News::Clue(Clue::Blood, _));
                 self.note(env, i, news);
                 let b = &self.bodies[i];
-                if (b.mode == Mode::Duty || trail && b.path.is_empty() && matches!(b.mode, Mode::Look { lost: false, .. }))
+                if !self.deaf(i) && (b.mode == Mode::Duty || trail && b.path.is_empty() && matches!(b.mode, Mode::Look { lost: false, .. }))
                     && let Some(n) = env.nav.snap(c) {
                         self.leave(i);
                         self.bodies[i].check(n, 6.0, false);

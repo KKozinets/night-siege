@@ -105,6 +105,8 @@ pub struct BodyView {
     pub breed: Breed,
     pub lame: bool,
     pub asleep: bool,
+    /// Притаилось в засаде: молчит.
+    pub hush: bool,
 }
 
 /// Брошенная вещь или стрела в полёте.
@@ -994,7 +996,7 @@ impl Drop for Client {
 }
 
 fn ghost(b: &BodyState) -> BodyView {
-    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed, lame: b.lame, asleep: b.asleep }
+    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed, lame: b.lame, asleep: b.asleep, hush: b.hush }
 }
 
 fn mix(a: V3, b: V3, k: f32) -> V3 {

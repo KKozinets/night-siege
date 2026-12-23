@@ -26,6 +26,8 @@ pub struct Lamps {
     pub lasts: f32,
     pub noise: f32,
     pub every: f32,
+    /// Столько секунд обычное тело рвёт провода, прежде чем прожекторы погаснут.
+    pub hp: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Motor {
@@ -491,13 +493,13 @@ impl Game {
                 self.noise(at, Sound::Generator, r.lamps.noise * self.rules.level.hearing);
             }
         }
-        // Кто добрался до генератора, рвёт провода: прожекторы гаснут за несколько секунд.
-        let cut = self.c.field.gen_set.clone();
-        let pull = self.horde.bodies.iter().filter(|b| b.alive() && cut.iter().any(|c| dist(b.p, mid(*c)) < 1.8)).count();
-        if self.story.motor && self.story.lamps > 0.0 && pull > 0 {
-            self.story.lamps = (self.story.lamps - dt * r.lamps.lasts / 6.0 * pull.min(3) as f32).max(0.0);
-            if self.story.lamps <= 0.0 {
-                self.say_all("Прожекторы погасли: они добрались до генератора. Включите его снова");
+        // Улей знает о горящем генераторе и ломает его сам (`Horde::dim`).
+        if let Some(&at) = self.c.field.gen_set.first() {
+            let known = self.horde.lamps.iter().any(|l| l.at == at);
+            if self.story.lamps > 0.0 && !known {
+                self.horde.light_up(&self.nav, &self.links, at, r.lamps.hp);
+            } else if self.story.lamps <= 0.0 && known {
+                self.horde.light_out(at);
             }
         }
         let m = &r.motor;
@@ -525,6 +527,11 @@ impl Game {
             let at = self.c.field.stand;
             self.events.push(Event::Motor { at, on: false });
         }
+    }
+    /// Тела добрались до генератора и порвали провода.
+    pub(crate) fn blackout(&mut self) {
+        self.story.lamps = 0.0;
+        self.say_all("Прожекторы погасли: они добрались до генератора. Включите его снова");
     }
     /// Последняя минута: каждый знает, сколько осталось и кого нет. В ноль самолёт уходит с теми, кто рядом с ним.
     fn count_down(&mut self, was: f32, now: f32) {

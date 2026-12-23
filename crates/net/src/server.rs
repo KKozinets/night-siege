@@ -1137,7 +1137,7 @@ impl Party {
                 sent[i].tick = 0;
                 continue;
             }
-            let data = ghoul(i, b, self.breaking.get(i) == Some(&true)).pack();
+            let data = ghoul(i, b, self.breaking.get(i) == Some(&true), self.game.horde.silent(i)).pack();
             let s = &sent[i];
             // Стоящее тело уже известно точно: напоминаем раз в секунду.
             let gap = if data == s.data && s.same >= REPEATS { HZ } else { every(d) };
@@ -1192,12 +1192,12 @@ fn near(list: impl Iterator<Item = (V3, V3, Item)>, me: V3) -> Vec<Flight> {
 }
 
 /// Тело глазами игрока.
-fn ghoul(i: usize, b: &Ghoul, breaking: bool) -> BodyState {
+fn ghoul(i: usize, b: &Ghoul, breaking: bool, hush: bool) -> BodyState {
     let mode = match b.mode {
         _ if !b.alive() => 3,
         Mode::Chase => 2,
         Mode::Look { .. } => 1,
         _ => 0,
     };
-    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed, lame: b.limps(), asleep: b.asleep }
+    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed, lame: b.limps(), asleep: b.asleep, hush }
 }

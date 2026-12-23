@@ -296,3 +296,39 @@ fn boards_in_a_gap_fall_to_air() {
     let now: Vec<B> = g.c.field.gaps[1].iter().map(|c| g.c.w.get(*c)).collect();
     assert!(now.contains(&B::Air) && now.iter().all(|b| matches!(b, B::Air | B::Boards)), "{now:?}");
 }
+
+/// Генератор прожекторов: улей узнаёт о нём, как только он заработал, а порвав провода, гасит свет. С пятого дня идут к нему сами и без мотора.
+#[test]
+fn hive_puts_the_lights_out() {
+    let run = |day: u32, motor: bool| {
+        let mut g = party(1);
+        let at = g.c.field.gen_set[0];
+        // Одна стая в двух десятках клеток от генератора, на виду у него; человек далеко.
+        let mut all = Game::new(5).horde.bodies;
+        all.truncate(1);
+        g.horde.bodies.append(&mut all);
+        let from = horde::around(&g.nav, g.nav.snap(at).unwrap(), 900, 1).into_iter().find(|&n| {
+            let (p, q) = (mid(g.nav.cells[n as usize]), mid(at));
+            dist(p, q) > 12.0 && g.main(n) && g.c.w.sees([p[0], p[1] + 1.6, p[2]], [q[0] + (p[0] - q[0]) / dist(p, q), q[1] + 0.5, q[2] + (p[2] - q[2]) / dist(p, q)])
+        }).unwrap();
+        g.horde.put(0, mid(g.nav.cells[from as usize]), from, 0);
+        let b = &mut g.horde.bodies[0];
+        (b.mode, b.target, b.sees, b.aware) = (horde::Mode::Duty, None, false, 0.0);
+        let k = b.group;
+        let spots = horde::around(&g.nav, if motor { g.nav.snap(at).unwrap() } else { from }, 6, 2);
+        let Game { horde, rng, .. } = &mut g;
+        horde.order(rng, k, horde::Task::Go, "сюда".into(), spots, None);
+        g.players[0].p = [12.5, 40.0, 12.5];
+        (g.day, g.story.lamps, g.story.motor) = (day, 900.0, motor);
+        hold(&mut g, &[], 0.2);
+        assert!(g.horde.lamps.iter().any(|l| l.at == at), "улей не знает о генераторе");
+        for _ in 0..(40.0 / DT) as usize {
+            (g.players[0].p, g.players[0].hp, g.day) = ([12.5, 40.0, 12.5], 100.0, day);
+            g.step(DT, &[]);
+        }
+        (g.story.lamps <= 0.0, g.horde.lamps.is_empty(), g.players[0].log.iter().any(|l| l.1.contains("Прожекторы погасли")))
+    };
+    assert_eq!(run(4, false), (false, false, false), "на четвёртый день сами к свету ещё не идут");
+    assert_eq!(run(5, false), (true, true, true));
+    assert_eq!(run(1, true), (true, true, true), "при осаде свет рвут и в первый день");
+}

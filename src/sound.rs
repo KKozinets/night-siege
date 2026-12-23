@@ -880,7 +880,7 @@ const LIPS: Vec3 = Vec3::new(0.0, 1.5, 0.0);
 
 /// Кто скажет фразу: ближайшее живое тело, за ним вразнобой ещё двое, тише и другим голосом.
 fn mouths(bodies: &[Walker], eye: Vec3) -> Vec<Line> {
-    let mut near: Vec<(f32, u32)> = bodies.iter().filter(|b| !b.dead && !b.asleep).map(|b| (Vec3::from(b.p).distance(eye), b.id)).filter(|b| b.0 < keeper::EARSHOT + 2.0).collect();
+    let mut near: Vec<(f32, u32)> = bodies.iter().filter(|b| !b.dead && !b.asleep && !b.hush).map(|b| (Vec3::from(b.p).distance(eye), b.id)).filter(|b| b.0 < keeper::EARSHOT + 2.0).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     let voice = |id: u32| 0.94 + (id * 7 % 5) as f32 * 0.03;
     near.iter().zip([(0.0, 1.0), (0.16, 0.4), (0.34, 0.3)]).map(|(b, (wait, gain))| Line { wait, id: b.1, gain, speed: voice(b.1) }).collect()
@@ -998,8 +998,8 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
             ears.emit(Kind::Crackle, Vec3::from(*f));
         }
     }
-    // Тела поблизости шаркают и стонут: их слышно раньше, чем видно.
-    let near: Vec<_> = alive().map(|b| (b.id, Vec3::from(b.p) + Vec3::Y, b.walk, b.hunting)).filter(|b| b.1.distance_squared(eye) < 30.0 * 30.0).collect();
+    // Тела поблизости шаркают и стонут: их слышно раньше, чем видно. Засада себя не выдаёт: о ней говорят только скрипы, которые шлёт сам улей.
+    let near: Vec<_> = alive().filter(|b| !b.hush).map(|b| (b.id, Vec3::from(b.p) + Vec3::Y, b.walk, b.hunting)).filter(|b| b.1.distance_squared(eye) < 30.0 * 30.0).collect();
     let mut paces = vec![];
     for &(i, p, walk, _) in &near {
         let pace = (walk / (TAU * 0.5)) as i32;
@@ -1234,12 +1234,13 @@ mod tests {
     /// Говорят трое ближайших живых: первый в полный голос и сразу, дальние молчат.
     #[test]
     fn the_nearest_body_speaks() {
-        let body = |id: u32, x: f32, dead: bool| Walker { id, p: [x, 0.0, 0.0], yaw: 0.0, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, searching: false, dead, breed: sim::Breed::Plain, lame: false, asleep: false };
-        let all = [body(0, 20.0, false), body(1, 3.0, true), body(2, 9.0, false), body(3, 80.0, false), body(4, 25.0, false), body(5, 12.0, false)];
+        let body = |id: u32, x: f32, dead: bool| Walker { id, p: [x, 0.0, 0.0], yaw: 0.0, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, searching: false, dead, breed: sim::Breed::Plain, lame: false, asleep: false, hush: id == 6 };
+        // Шестой ближе всех, но сидит в засаде.
+        let all = [body(6, 2.0, false), body(0, 20.0, false), body(1, 3.0, true), body(2, 9.0, false), body(3, 80.0, false), body(4, 25.0, false), body(5, 12.0, false)];
         let lines = mouths(&all, Vec3::ZERO);
         assert_eq!(lines.iter().map(|l| l.id).collect::<Vec<_>>(), [2, 5, 0]);
         assert!(lines[0].wait == 0.0 && lines[0].gain > lines[1].gain);
-        assert!(mouths(&all[3..4], Vec3::ZERO).is_empty());
+        assert!(mouths(&all[4..5], Vec3::ZERO).is_empty());
     }
 
     /// Вся цепочка в настоящей партии: улей сказал, строка пришла в журнал, голос звучит из ближайшего тела и идёт за ним.

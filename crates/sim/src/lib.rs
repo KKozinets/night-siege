@@ -360,7 +360,12 @@ impl Game {
         let from = self.fx.len();
         self.horde.night = 1.0 - self.sun();
         self.horde.skill = self.day.clamp(1, horde::TOP);
+        self.horde.rush = self.story.motor;
+        let lit = self.horde.lamps.len();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
+        if self.horde.lamps.len() < lit {
+            self.blackout();
+        }
         let (lived, groups) = (self.lived, self.setup.groups());
         self.hive(|h, env| h.grow(env, &humans, lived, groups, dt));
         let bite = self.rules.level.bite;
