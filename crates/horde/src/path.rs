@@ -1,5 +1,6 @@
 //! Поиск пути по графу клеток.
 use crate::*;
+use citygen::Rect;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet, VecDeque};
 
@@ -42,10 +43,12 @@ pub(crate) fn leads(nav: &Nav, a: u32, b: u32) -> bool {
     nav.near[a as usize].contains(&b)
 }
 
-/// Шаги до цели для погони, не дальше max. d — прошлое поле: память под него уже есть, и новую не просят. Запертый проём стоит SHUT шагов: открытую дверь рядом тела предпочтут выламыванию.
-pub(crate) fn hound(w: &World, nav: &Nav, goal: u32, max: u16, mut d: Vec<u16>) -> Vec<u16> {
+/// Шаги до цели для погони, не дальше max. bar — клетки, через которые не ходят. d — прошлое поле: память под него уже есть, и новую не просят. Запертый проём стоит SHUT шагов: открытую дверь рядом тела предпочтут выламыванию.
+pub(crate) fn hound(w: &World, nav: &Nav, goal: u32, max: u16, mut d: Vec<u16>, bar: &[u32]) -> Vec<u16> {
     d.clear();
     d.resize(nav.cells.len(), FAR);
+    // Ноль дешевле любого шага, поэтому обход туда не зайдёт.
+    bar.iter().for_each(|&n| d[n as usize] = 0);
     let mut q = VecDeque::from([goal]);
     d[goal as usize] = 0;
     while let Some(c) = q.pop_front() {
@@ -63,6 +66,7 @@ pub(crate) fn hound(w: &World, nav: &Nav, goal: u32, max: u16, mut d: Vec<u16>) 
             }
         }
     }
+    bar.iter().filter(|&&n| n != goal).for_each(|&n| d[n as usize] = FAR);
     d
 }
 
@@ -148,7 +152,8 @@ struct Step {
 impl Horde {
     /// A* по графу клеток; None, если не хватило бюджета на этот шаг.
     /// who — чей это путь: каждому телу свои места кажутся удобнее, поэтому двое к одной цели идут разными дорогами.
-    pub(crate) fn path(&mut self, w: &World, nav: &Nav, a: u32, b: u32, who: u32) -> Option<Vec<u32>> {
+    /// shun — место, которое обходят снаружи: перед штурмом через дом к чёрному ходу не идут.
+    pub(crate) fn path(&mut self, w: &World, nav: &Nav, a: u32, b: u32, who: u32, shun: Option<Rect>) -> Option<Vec<u32>> {
         if a == b {
             return Some(vec![]);
         }
@@ -157,7 +162,7 @@ impl Horde {
         // Шаг стоит от 4 до 7: неровности размером в несколько клеток гнут путь, как гнёт его живой ходок.
         let cost = |c: Cell| {
             let h = ((c[0] >> 2) as u32).wrapping_mul(0x9E37_79B1) ^ ((c[2] >> 2) as u32).wrapping_mul(0x85EB_CA77) ^ who.wrapping_mul(0xC2B2_AE3D);
-            4 + ((h ^ (h >> 13)).wrapping_mul(0x2C1B_3C6D) >> 30) + if shut(w.get(c)) { SHUT * 5 } else { 0 }
+            4 + ((h ^ (h >> 13)).wrapping_mul(0x2C1B_3C6D) >> 30) + if shut(w.get(c)) { SHUT * 5 } else { 0 } + if shun.is_some_and(|r| r.has(c[0], c[2])) { 60 } else { 0 }
         };
         let Maze { seen, mark, q } = &mut self.maze;
         if seen.len() < nav.cells.len() || *mark == u32::MAX {
@@ -228,7 +233,7 @@ mod tests {
         }
         let nav = Nav::new(&w);
         let at = |x, z| nav.at([x, 5, z]).expect("клетка пола");
-        let f = hound(&w, &nav, at(10, 23), 90, vec![]);
+        let f = hound(&w, &nav, at(10, 23), 90, vec![], &[]);
         // Тело прямо за запертой дверью спускается по полю шагов.
         let mut n = at(10, 17);
         while f[n as usize] > 0 {
