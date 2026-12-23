@@ -1,7 +1,7 @@
 //! Лётное поле войсковой части: стоянка с самолётом за дальним забором и полоса вдоль шоссе, от карантинной стены к городу.
 //! Полоса завалена хламом, его растаскивают руками. Здесь же решается, где лежат вещи для самолёта: место каждой видно на карте.
 //!
-//! Чертёж тот же, что у части (`army`): u вдоль забора, v вглубь. Стоянка 23 на 24, полоса 13 на полторы сотни клеток, у большого города на сотню.
+//! Чертёж тот же, что у части (`army`): u вдоль забора, v вглубь. Стоянка 23 на 24, полоса 13 на 160 клеток, у большого города на 96.
 use crate::army::*;
 use crate::city::*;
 use world::*;
@@ -281,8 +281,11 @@ impl City {
         let mut out: Vec<Relic> = vec![];
         // Магнето: квартира прапорщика в невысоком доме неподалёку и кабинет в штабе.
         for (_, i) in by(self, from, 60, &|p| p.kind == Kind::Flat && (2..=5).contains(&p.floors)) {
+            let r = self.places[i].r;
+            // Балкон тоже за дверью квартиры, но вещь лежит в комнате.
+            let inside = |v: Vec<Cell>| v.into_iter().filter(|c| r.has(c[0], c[2])).collect::<Vec<_>>();
             if let Some((_, rooms, n)) = self.flat_of(i, 0).filter(|(d, ..)| self.w.get(*d) == B::Door && d[1] <= G + 1 + 2 * FLOOR)
-                && let Some(at) = self.on_view(&rooms).filter(|at| self.walks_out(*at)) {
+                && let Some(at) = self.on_view(&inside(rooms)).filter(|at| self.walks_out(*at)) {
                     out.push(Relic { need: Need::Magneto, n: 1, at, room: Room::Flat(n) });
                     break;
                 }

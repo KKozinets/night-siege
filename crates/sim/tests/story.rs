@@ -146,6 +146,103 @@ fn runway_is_cleared_piece_by_piece() {
     assert!(r.iter().all(|r| g.c.w.get([r.x0, G + 1, r.z0]) == B::Air && g.nav.at([r.x0, G + 1, r.z0]).is_some()));
 }
 
+/// Сколько секунд каждый из who держит E, пока вещь i не окажется на обочине.
+fn haul(g: &mut Game, who: &[usize], i: usize) -> f32 {
+    let from = g.time;
+    while !g.story.cleared[i] && g.time - from < 30.0 {
+        hold(g, who, DT);
+    }
+    assert!(g.story.cleared[i], "вещь {i} {:?} не убрана: {:.2}", g.c.field.junk[i], g.story.hauled[i]);
+    g.time - from
+}
+/// Все вещи на полосе по одной: номер каждого вида, первый по списку.
+fn kinds(g: &Game) -> Vec<usize> {
+    let all = &g.c.field.junk;
+    (0..all.len()).filter(|&i| all[..i].iter().all(|j| j.kind != all[i].kind)).collect()
+}
+
+/// Один убирает любую вещь, с какой бы стороны ни взялся, и она оказывается на обочине. С тяжёлой он идёт сам.
+#[test]
+fn one_person_hauls_every_kind() {
+    let mut g = party(1);
+    for i in kinds(&g) {
+        for side in [1, -1] {
+            (g.story.cleared[i], g.story.hauled[i]) = (false, 0.0);
+            let j = g.c.field.junk[i];
+            let rule = g.rules.story.junk[&j.kind].clone();
+            at_junk(&mut g, 0, i, side);
+            let from = g.players[0].p;
+            hold(&mut g, &[0], DT);
+            let need = g.players[0].act.expect("взялся").need;
+            assert!(need >= rule.secs);
+            let secs = haul(&mut g, &[0], i) + DT;
+            assert!((secs - need).abs() < 0.2, "{:?}, сторона {side}: {secs} вместо {need}", j.kind);
+            let went = math::hypot(g.players[0].p[0] - from[0], g.players[0].p[2] - from[2]);
+            let far = math::hypot(j.by.0 as f32, j.by.1 as f32) * rule.far;
+            assert!(if rule.walk { (went - far).abs() < 0.5 } else { went < 0.1 }, "{:?}, сторона {side}: прошёл {went}, вещь {far}", j.kind);
+            // На прежнем месте пусто.
+            assert!(g.c.w.get([j.r.x0, G + 1, j.r.z0]) == B::Air && g.junk_at(i).is_none());
+            // Вернуть, как было, и взяться с другой стороны.
+            for x in j.r.x0..=j.r.x1 {
+                for z in j.r.z0..=j.r.z1 {
+                    g.c.w.set([x + j.by.0, G + 1, z + j.by.1], B::Air);
+                    g.c.w.set([x, G + 1, z], B::CarBody);
+                }
+            }
+        }
+    }
+}
+
+/// Вдвоём одну вещь убирают вдвое быстрее, и оба идут рядом с ней.
+#[test]
+fn two_people_haul_twice_as_fast() {
+    for i in kinds(&party(1)) {
+        let secs = [1, 2].map(|n| {
+            let mut g = party(2);
+            let r = g.c.field.junk[i].r;
+            at_junk(&mut g, 0, i, 1);
+            at_junk(&mut g, 1, i, -1);
+            let who = [0, 1];
+            let secs = haul(&mut g, &who[..n], i);
+            if n == 2 {
+                let d = g.players[0].p[0] - g.players[1].p[0];
+                assert!((d - (r.w() + 1) as f32).abs() < 0.6, "разошлись: {d}");
+                assert_eq!(g.story.cleared.iter().filter(|c| **c).count(), 1);
+            }
+            secs
+        });
+        assert!((secs[0] / 2.0 - secs[1]).abs() < 0.15, "вещь {i}: {secs:?}");
+    }
+}
+
+/// Брошенная вещь ждёт там, где её оставили; дотащить её может и другой, и сделанное не пропадает.
+#[test]
+fn dropped_junk_waits_and_is_resumed() {
+    let mut g = party(2);
+    let all = kinds(&g);
+    for i in all {
+        let j = g.c.field.junk[i];
+        at_junk(&mut g, 0, i, 1);
+        hold(&mut g, &[0], DT);
+        let need = g.players[0].act.expect("взялся").need;
+        hold(&mut g, &[0], need * 0.5);
+        let (part, at) = (g.story.hauled[i], g.junk_at(i).expect("ещё не убрана"));
+        assert!((part - 0.5).abs() < 0.15, "{:?}: {part}", j.kind);
+        assert_eq!(g.story_view().expect("самолёт").hauled[i], (part * 20.0) as u8);
+        // Отошёл: вещь стоит, никто её не держит.
+        g.players[0].p = mid(g.c.start);
+        hold(&mut g, &[], 5.0);
+        assert_eq!((g.story.hauled[i], g.junk_at(i)), (part, Some(at)), "{:?} уехала сама", j.kind);
+        // Второй берётся за неё там, где она лежит теперь.
+        let near = [at[0] - j.r.w() as f32 / 2.0 - 0.7, at[1], at[2]];
+        face(&mut g, 1, near, [at[0], at[1] + 0.4, at[2]]);
+        assert!(g.hint(1).is_some_and(|h| h.contains(&g.rules.story.junk[&j.kind].how)), "{:?}: {:?}", j.kind, g.hint(1));
+        let rest = haul(&mut g, &[1], i);
+        assert!((rest - need * (1.0 - part)).abs() < 0.2, "{:?}: осталось {rest} из {need}, было {part}", j.kind);
+        g.players[1].p = mid(g.c.start);
+    }
+}
+
 /// Кто нёс вещь и упал, пропал со связи или бросил её — вещь лежит и видна на карте.
 #[test]
 fn carried_things_never_vanish() {

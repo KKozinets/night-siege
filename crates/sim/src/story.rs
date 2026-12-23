@@ -211,13 +211,13 @@ impl Game {
         if !self.plane() {
             return None;
         }
+        // Вещь уже сдвинута: блоков под ней нет, рука находит её по месту. С длинной мачтой уходят и дальше шести клеток от полосы.
+        if let Some(i) = self.held(k).or_else(|| self.shifted(k)) {
+            return Some(Spot::Junk(i));
+        }
         let f = &self.c.field;
         if !f.near(cell(self.players[k].p), 6) {
             return None;
-        }
-        // Вещь уже сдвинута: блоков под ней нет, рука находит её по месту.
-        if let Some(i) = self.held(k).or_else(|| self.shifted(k)) {
-            return Some(Spot::Junk(i));
         }
         let (c, _) = self.target(k).filter(|t| t.1 == B::CarBody)?;
         if f.hull.contains(&c) {

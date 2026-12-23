@@ -13,6 +13,21 @@ fn story_places_exist_and_can_be_reached() {
     });
 }
 
+/// В небольшом и большом городе аэродром и вещи тоже на месте, и обочина у полосы свободна.
+#[test]
+fn every_size_has_its_story() {
+    for size in [Size::Small, Size::Large] {
+        std::thread::scope(|s| {
+            for seed in 1..=3 {
+                s.spawn(move || {
+                    let g = Game::start(Setup { size, ..Setup::new(seed, &Rules::standard()) }, Rules::standard()).expect("обычные настройки подходят");
+                    assert_eq!(survey::survey(&g), Vec::<String>::new(), "{size:?}, сид {seed}");
+                });
+            }
+        });
+    }
+}
+
 #[test]
 fn quiet_city_is_left_by_plane() {
     std::thread::scope(|s| {
