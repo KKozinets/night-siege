@@ -142,6 +142,8 @@ pub struct View {
     pub clock: f32,
     /// Какой идёт день, с первого.
     pub day: u32,
+    /// Прожитое время, секунд.
+    pub lived: f64,
     /// Тучи, дождь и туман.
     pub air: Air,
     pub people: Vec<Person>,
@@ -797,6 +799,7 @@ fn view(g: &Game) -> View {
         time: g.time,
         clock: g.clock,
         day: g.day,
+        lived: g.lived,
         air: g.weather.air,
         people: g.players.iter().map(person).collect(),
         names: vec![],
@@ -834,6 +837,7 @@ fn net_view(c: &Client) -> View {
         time: v.time,
         clock: v.clock,
         day: v.day,
+        lived: v.lived,
         air: v.air,
         names: people.iter().map(|p| p.2.clone()).collect(),
         people: people.into_iter().map(|p| p.1).collect(),

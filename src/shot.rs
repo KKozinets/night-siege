@@ -9,6 +9,7 @@
 //! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
+//! `--film 31.5` — кадр финальной сцены на этой секунде. Без снимков `--finale` играет всю сцену, `--finale 31.5` — с этой секунды.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
     Phase, Quit,
@@ -91,6 +92,8 @@ pub struct Args {
     /// Вырез камеры слева, точек.
     pub notch: f32,
     pub shots: Vec<Shot>,
+    /// Показать финальную сцену с этой секунды.
+    pub reel: Option<f32>,
 }
 
 /// Разбор командной строки. Ошибка — текст для человека.
@@ -98,6 +101,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
     let (mut seed, mut size, mut quality, mut extra, mut shots) = (None, (1280, 720), Quality::default(), Vec::<(Opt, usize)>::new(), Vec::<Shot>::new());
     let (mut touch, mut phone, mut notch) = (cfg!(target_os = "android"), false, 0.0);
+    let mut reel = None;
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
@@ -110,6 +114,10 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--touch" => {
                 touch = true;
+                continue;
+            }
+            "--finale" => {
+                reel = Some(a.next_if(|v| v.parse::<f32>().is_ok()).and_then(|v| v.parse().ok()).unwrap_or(0.0));
                 continue;
             }
             "--phone" => {
@@ -158,6 +166,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 });
             }
             "--body" => s.stage.body = Some(num(value()?)?),
+            "--film" => s.stage.film = Some(num(value()?)?),
             "--steps" => s.steps = num(value()?)? as u32,
             "--kit" => s.stage.kit = true,
             "--light" => s.light = true,
@@ -211,7 +220,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         }
     }
     extra.into_iter().for_each(|(o, k)| quality.set(o, k));
-    Ok(Args { seed, size, quality, touch, phone, notch, shots })
+    Ok(Args { seed, size, quality, touch, phone, notch, shots, reel })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.
@@ -246,7 +255,7 @@ fn run(
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
     (mut hud, mut guide, mut point, mut bare): (ResMut<Hud>, ResMut<Guide>, ResMut<Point>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
-    chunks: Res<Chunks>,
+    (chunks, afar): (Res<Chunks>, Res<crate::afar::Afar>),
     mut eye: Single<&mut Camera, With<Eye>>,
     (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
     mut quit: MessageWriter<Quit>,
@@ -290,7 +299,7 @@ fn run(
         return;
     };
     // Чанки вокруг нового места ставятся в очередь на следующий кадр. Пока их нет, рисовать незачем.
-    let ready = q.asked || chunks.settled();
+    let ready = q.asked || chunks.settled() && (shot.stage.film.is_none() || afar.ready());
     eye.is_active = ready;
     if !ready {
         q.wait = Some(0);

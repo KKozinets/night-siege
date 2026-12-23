@@ -242,7 +242,7 @@ fn keys((keys, acts): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<Action>>), s: 
             Screen::Help | Screen::Settings => Screen::Pause,
             _ => Screen::Game,
         };
-    } else if !matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) && !s.now().me.down {
+    } else if !matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) && !s.now().me.down && s.now().flight.is_none() {
         if acts.just_pressed(Action::Bag) {
             *screen = toggle(*screen, Screen::Bag);
         }

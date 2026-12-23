@@ -223,7 +223,7 @@ impl Quality {
         (60.0 + 5.0 * self.get(Opt::Fov) as f32).to_radians()
     }
     /// Поправка яркости в ступенях экспозиции.
-    fn exposure(&self) -> f32 {
+    pub fn exposure(&self) -> f32 {
         (self.get(Opt::Bright) as f32 - 2.0) * 0.45
     }
 

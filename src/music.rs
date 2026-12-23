@@ -183,6 +183,8 @@ enum Layer {
     Calm,
     Alarm,
     Chase,
+    /// Финальная сцена: от накала не зависит.
+    Film,
 }
 /// Насколько слышен слой при этом накале.
 fn share(l: Layer, heat: f32) -> f32 {
@@ -194,6 +196,7 @@ fn share(l: Layer, heat: f32) -> f32 {
         Layer::Calm => 1.0 - 0.45 * rise(0.6, 1.8),
         Layer::Alarm => rise(0.1, 0.9),
         Layer::Chase => rise(1.15, 1.8),
+        Layer::Film => 1.0,
     }
 }
 
@@ -216,6 +219,9 @@ struct Wish {
     heat: AtomicU32,
     /// В меню и на паузе пьеса идёт без долгих пауз.
     steady: AtomicU32,
+    /// Секунда финальной сцены плюс один, 0 — сцены нет. И есть ли в ней план с оставшимися.
+    film: AtomicU32,
+    left: AtomicU32,
 }
 
 /// Пьеса как источник звука.
@@ -228,7 +234,7 @@ struct Score {
 impl Decodable for Score {
     type Decoder = Player;
     fn decoder(&self) -> Player {
-        Player { kit: self.kit.clone(), wish: self.wish.clone(), r: Rng::new(self.seed), heat: 0.0, tick: 0, left: 0, chord: 0, since: 0, chased: false, rest: 0, phrase: 3, notes: Vec::with_capacity(48), hall: Hall::new(Room::HALL), right: None }
+        Player { kit: self.kit.clone(), wish: self.wish.clone(), r: Rng::new(self.seed), heat: 0.0, tick: 0, left: 0, chord: 0, since: 0, chased: false, rest: 0, phrase: 3, film: None, notes: Vec::with_capacity(48), hall: Hall::new(Room::HALL), right: None }
     }
 }
 
@@ -248,6 +254,8 @@ struct Player {
     /// Аккордов тишины впереди и аккордов до неё.
     rest: u32,
     phrase: u32,
+    /// Шестнадцатая финальной сцены.
+    film: Option<u32>,
     notes: Vec<Note>,
     hall: Hall,
     right: Option<f32>,
@@ -267,6 +275,19 @@ impl Player {
 
     /// Очередная шестнадцатая: кому вступать.
     fn beat(&mut self) {
+        let film = f32::from_bits(self.wish.film.load(Relaxed));
+        if film > 0.0 {
+            // Часы у музыки свои. Сверяемся со сценой, только если разошлись на две четверти: после загрузки или обрыва.
+            let real = ((film - 1.0) * RATE as f32 / TICK as f32).round() as u32;
+            let at = self.film.filter(|f| f.abs_diff(real) < 8).unwrap_or(real);
+            self.film = Some(at + 1);
+            self.epic(at);
+            return;
+        }
+        if self.film.take().is_some() {
+            // Сцена кончилась: тихая музыка начинается с начала фразы.
+            (self.tick, self.since, self.rest, self.phrase, self.chord, self.chased) = (0, 0, 2, 3, 0, false);
+        }
         let at = self.tick % BAR;
         let bar = self.tick / BAR;
         self.tick = self.tick.wrapping_add(1);
@@ -296,6 +317,122 @@ impl Player {
         }
         self.chased = chase;
         self.run(at, bar, root);
+    }
+
+    /// Финальная сцена. Начинается той же погоней на ту же долю, на отрыве минор раскрывается в мажор, над домом
+    /// остаётся одна тема, у стены она звучит в полную силу и кончается на пианино.
+    fn epic(&mut self, tick: u32) {
+        use Tool::*;
+        let (bar, at) = (tick / BAR, tick % BAR);
+        // План с оставшимися вставлен после отрыва, такты за ним сдвинуты.
+        let left = self.wish.left.load(Relaxed) != 0;
+        let (bar, alone) = if !left || bar < 13 { (bar, false) } else if bar < 13 + sim::STAY { (bar - 13, true) } else { (bar - sim::STAY, false) };
+        let f = Layer::Film;
+        if alone {
+            // Один смычок и редкие ноты: самолёт ушёл.
+            if at == 0 && bar.is_multiple_of(2) {
+                self.hit(f, Bow, if bar == 0 { 12 } else { 8 }, 0.30, -0.2, 7.0);
+                self.hit(f, Bow, if bar == 0 { 19 } else { 15 }, 0.18, 0.3, 6.0);
+            }
+            if let Some(n) = [(0, 4, 39), (0, 10, 38), (1, 4, 36), (2, 4, 39), (2, 10, 36), (3, 4, 34)].iter().find(|n| (n.0, n.1) == (bar, at)) {
+                self.hit(f, Keys, n.2, 0.30, 0.1, 0.0);
+            }
+            return;
+        }
+        // Бас по тактам, полутоны от ля: фа −4, соль −2, ля 0, до 3.
+        const BASS: [i32; 35] = [0, 0, 0, -4, -2, 0, -4, -2, 0, -4, -2, 3, 3, 3, -2, 0, -4, -4, 3, -2, 0, -4, -2, -2, -4, -2, 0, 3, -4, 3, -2, 0, -4, 3, 3];
+        let Some(&root) = BASS.get(bar as usize) else { return };
+        // Трезвучие над басом: минор только на ля.
+        let third = if root == 0 { 3 } else { 4 };
+        let run = bar < 12;
+        let full = (24..28).contains(&bar);
+        if run {
+            const DRUM: [f32; 16] = [1.0, 0.0, 0.0, 0.6, 0.0, 0.0, 0.75, 0.0, 0.9, 0.0, 0.0, 0.6, 0.0, 0.0, 0.8, 0.0];
+            const LINE: [i32; 16] = [0, 0, 12, 0, 0, 12, 0, 0, 7, 0, 12, 0, 7, 0, 12, 7];
+            let i = at as usize;
+            let rise = 0.75 + 0.03 * bar as f32;
+            // Перед отрывом барабаны бьют сплошной дробью.
+            let roll = bar == 10 && at >= 8;
+            let drum = if roll { 0.5 + 0.06 * (at - 8) as f32 } else { DRUM[i] };
+            if drum > 0.0 && bar != 11 {
+                self.hit(f, Drum, if i.is_multiple_of(8) { 0 } else { 4 }, drum * 0.62 * rise, if i.is_multiple_of(8) { 0.0 } else { 0.35 }, 0.0);
+            }
+            if i % 8 == 4 && bar != 11 {
+                self.hit(f, Rim, 0, 0.26, 0.45, 0.0);
+            }
+            if bar < 11 {
+                self.hit(f, Jab, root + 12 + LINE[i], if i.is_multiple_of(4) { 0.42 } else { 0.26 } * rise, if LINE[i] == 0 { -0.35 } else { 0.35 }, 0.0);
+            }
+        }
+        // Долгие ноты: на разбеге поднимаются, дальше держат аккорд.
+        if at == 0 {
+            let loud = match bar { 0..3 => 0.12, 3..11 => 0.20, 11..13 => 0.30, 13..17 => 0.13, 17..21 => 0.20, 21..24 => 0.12, 24..28 => 0.30, _ => 0.13 };
+            let last = bar == 33;
+            if bar != 12 && bar != 34 && bar != 15 {
+                let hold = if last { 7.0 } else if matches!(bar, 11 | 14) { 4.2 } else { 2.4 };
+                self.hit(f, Bow, root + 12, loud * 1.25, 0.1, hold);
+                self.hit(f, Bow, root + 19, loud, -0.6, hold);
+                self.hit(f, Bow, root + 12 + 12 + third, loud * 0.85, 0.6, hold);
+            }
+            if matches!(bar, 0 | 3 | 5 | 8 | 11 | 24 | 26 | 27) {
+                self.hit(f, Horn, root, if bar == 11 || full { 0.60 } else { 0.42 }, 0.0, 0.0);
+            }
+            if bar == 11 || full {
+                self.hit(f, Horn, root + 7, 0.34, 0.4, 0.0);
+                self.hit(f, Drum, 0, 0.95, 0.0, 0.0);
+            }
+        }
+        if full && (at == 8 || at == 14) {
+            self.hit(f, Drum, 0, if at == 8 { 0.6 } else { 0.4 }, 0.1, 0.0);
+        }
+        if (bar == 9 || bar == 10) && at == 0 {
+            self.hit(f, Shiver, 43, 0.16, 0.5, 0.0);
+        }
+        // Тема: четыре такта, (такт, доля, нота).
+        const THEME: [(u32, u32, i32); 12] = [(0, 0, 39), (0, 6, 36), (0, 8, 39), (0, 12, 43), (1, 0, 43), (1, 8, 41), (1, 12, 39), (2, 0, 41), (2, 6, 38), (2, 8, 34), (3, 0, 39), (3, 8, 43)];
+        let note = |bar: u32| THEME.iter().find(|n| (n.0, n.1) == (bar, at)).map(|n| n.2);
+        match bar {
+            // В дверях: первые ноты темы, с паузами.
+            13..17 => {
+                if let Some(n) = [(13, 8, 43), (14, 0, 41), (14, 8, 38), (15, 4, 39), (16, 0, 36), (16, 8, 39)].iter().find(|n| (n.0, n.1) == (bar, at)) {
+                    self.hit(f, Keys, n.2, 0.40, -0.1, 0.0);
+                }
+            }
+            17..21 => {
+                if let Some(n) = note(bar - 17) {
+                    self.hit(f, Keys, n, 0.44, -0.1, 0.0);
+                    self.hit(f, Keys, n - 12, 0.20, 0.2, 0.0);
+                }
+                if at % 8 == 4 {
+                    self.hit(f, Keys, root + 24 + third, 0.14, 0.4, 0.0);
+                }
+            }
+            21..24 => {
+                if at == 4 && bar < 23 {
+                    self.hit(f, Keys, root + 36, 0.26, 0.2, 0.0);
+                }
+                if bar == 23 && at >= 8 {
+                    self.hit(f, Drum, 0, 0.16 + 0.05 * (at - 8) as f32, 0.0, 0.0);
+                }
+            }
+            24..28 => {
+                if let Some(n) = note(bar - 24) {
+                    self.hit(f, Keys, n, 0.42, -0.1, 0.0);
+                    self.hit(f, Bow, n - 12, 0.34, 0.3, 1.1);
+                    self.hit(f, Bow, n - 24, 0.24, -0.4, 1.4);
+                }
+                if at.is_multiple_of(2) {
+                    self.hit(f, Jab, root + 12 + [0, 7, 12, 7][(at / 2 % 4) as usize], 0.20, 0.35, 0.0);
+                }
+            }
+            28..32 => {
+                if let Some(n) = note(bar - 28) {
+                    self.hit(f, Keys, n, 0.40, -0.1, 0.0);
+                }
+            }
+            33 if at == 0 => [(15, 0.34), (27, 0.32), (31, 0.28), (34, 0.24), (43, 0.24)].iter().for_each(|n| self.hit(f, Keys, n.0, n.1, 0.0, 0.0)),
+            _ => {}
+        }
     }
 
     /// Погоня: струны бегут шестнадцатыми, барабаны ломают такт.
@@ -361,14 +498,16 @@ impl Player {
         if self.left == 0 {
             self.left = TICK;
             self.beat();
-            self.keys();
+            if self.film.is_none() {
+                self.keys();
+            }
         }
         self.left -= 1;
         // Накал растёт за секунду-полторы, остывает за десяток.
         let want = f32::from_bits(self.wish.heat.load(Relaxed));
         let pace = if want > self.heat { 1.5 } else { 0.16 } / RATE as f32;
         self.heat += (want - self.heat).clamp(-pace, pace);
-        let gain = [Layer::Calm, Layer::Alarm, Layer::Chase].map(|l| share(l, self.heat));
+        let gain = [Layer::Calm, Layer::Alarm, Layer::Chase, Layer::Film].map(|l| share(l, self.heat));
         let mut out = [0.0; 2];
         for n in &mut self.notes {
             let s = &self.kit.all[n.tool as usize];
@@ -478,7 +617,7 @@ fn start(mut commands: Commands, mut concert: ResMut<Concert>, mut scores: ResMu
     commands.spawn((Orchestra, AudioPlayer(scores.add(score)), PlaybackSettings { volume: Volume::SILENT, ..PlaybackSettings::ONCE }));
 }
 
-fn conduct(concert: Res<Concert>, phase: Res<State<Phase>>, s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, real: Res<Time<Real>>, game: Res<Time<Virtual>>, all: Query<&mut AudioSink, With<Orchestra>>, mut memory: Local<Memory>) {
+fn conduct(concert: Res<Concert>, film: Res<crate::finale::Film>, phase: Res<State<Phase>>, s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, real: Res<Time<Real>>, game: Res<Time<Virtual>>, all: Query<&mut AudioSink, With<Orchestra>>, mut memory: Local<Memory>) {
     let live = s.filter(|_| *phase.get() == Phase::Play && !game.is_paused());
     let heat = match &live {
         Some(s) if s.now().summary.is_none() => memory.feel(danger(s.now(), eye.translation), real.delta_secs()),
@@ -491,6 +630,9 @@ fn conduct(concert: Res<Concert>, phase: Res<State<Phase>>, s: Option<Res<Sessio
         }
     };
     concert.wish.heat.store(heat.to_bits(), Relaxed);
+    let scene = live.as_ref().filter(|s| s.now().summary.is_none()).and_then(|s| s.now().flight);
+    concert.wish.film.store(scene.map_or(0.0, |_| film.t + 1.0).to_bits(), Relaxed);
+    concert.wish.left.store(scene.is_some_and(|f| f.left()) as u32, Relaxed);
     concert.wish.steady.store(live.is_none() as u32, Relaxed);
     let volume = LEVEL * set.volume(Group::Music);
     for mut sink in all {

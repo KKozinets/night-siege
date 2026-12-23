@@ -953,8 +953,8 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
         };
         ears.emit(k, p + Vec3::Y);
     }
-    // Под итогом партии тела застыли: ни стонов, ни огня.
-    if view.summary.is_some() {
+    // Под итогом партии тела застыли: ни стонов, ни огня. У финальной сцены свои звуки.
+    if view.summary.is_some() || view.flight.is_some() {
         return;
     }
     ears.bank.later.iter_mut().for_each(|l| l.0 -= dt);

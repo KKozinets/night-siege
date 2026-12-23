@@ -1,7 +1,7 @@
 //! Раскадровка финальной сцены: какой план идёт на какой секунде, где в нём самолёт и камера. Здесь только счёт:
 //! один и тот же город и одна и та же секунда всегда дают один и тот же кадр. Ставит кадр на экран `finale`.
 use bevy::prelude::*;
-use citygen::{City, Kind, Rect};
+use citygen::{City, Rect};
 use sim::{BAR, Seat, Takeoff};
 use std::f32::consts::{PI, TAU};
 use world::{B, G, NX, NY, NZ, World};
@@ -53,6 +53,10 @@ pub fn start(f: &Takeoff, shot: Shot) -> f32 {
     PLAN.into_iter().filter(|p| p.0 != Shot::Left || f.left()).take_while(|p| p.0 != shot).map(|p| p.1 as f32 * BAR).sum()
 }
 
+/// Скорость отрыва и самый крутой набор высоты, м/с.
+const TAKEOFF: f32 = 24.0;
+const CLIMB: f32 = 9.0;
+
 /// Полоса: откуда бежит самолёт, куда, сколько метров и какой она ширины.
 #[derive(Clone, Copy, Debug)]
 pub struct Strip {
@@ -68,6 +72,8 @@ pub struct Place {
     pub strip: Strip,
     /// На сколько метров над полосой надо подняться, чтобы пройти над тем, что стоит за её концом.
     rise: f32,
+    /// И с какой скоростью подниматься дальше, м/с.
+    climb: f32,
     /// Дом, где началась партия: середина, крыша и название.
     pub home: Vec3,
     pub roof: f32,
@@ -163,12 +169,15 @@ impl Place {
         let strip = strip(c);
         let side = right(strip.dir);
         let floor = strip.from.y;
-        let mut rise = 0.0f32;
-        for a in 0..24 {
-            for b in -5..=5 {
-                let p = strip.from + strip.dir * (strip.long - 4.0 + a as f32 * 2.0) + side * b as f32 * 2.0;
-                rise = rise.max(top(w, p.x, p.z) - floor);
-            }
+        // Что стоит на пути за концом полосы: у самого конца это забор, дальше дома города.
+        let high = |d: f32| (-5..=5).map(|b| strip.from + strip.dir * (strip.long + d) + side * b as f32 * 2.0).map(|p| top(w, p.x, p.z) - floor).fold(0.0, f32::max);
+        let mut rise = (-4..14).map(|d| high(d as f32)).fold(1.5, f32::max) + 2.0;
+        let mut climb = 6.0f32;
+        for d in (14..96).step_by(2) {
+            let need = high(d as f32) + 4.0;
+            let secs = d as f32 / TAKEOFF;
+            climb = climb.max(((need - rise) / secs).min(CLIMB));
+            rise = rise.max(need - CLIMB * secs);
         }
         let start = c.start;
         let (r, name) = c.place_at(start).map_or((Rect::new(start[0] - 4, start[2] - 4, start[0] + 4, start[2] + 4), String::new()), |k| (c.places[k].r, c.places[k].name.clone()));
@@ -179,10 +188,10 @@ impl Place {
         let edge = if out > 0.0 { NX as f32 - 1.0 } else { 1.0 };
         let gate = c.gates.iter().find(|g| (g[0] as f32 - edge).abs() < 8.0).map_or(-1e3, |g| g[2] as f32);
         let spot = (-12..=12).map(|k| (mid.z + k as f32 * 24.0).clamp(120.0, NZ as f32 - 120.0)).filter(|z| (z - gate).abs() > 40.0);
-        let flat = |z: f32| (0..12).map(|k| top(w, edge - out * (3.0 + k as f32 * 4.0), z)).fold(0.0, f32::max);
+        let flat = |z: f32| (0..14).flat_map(|k| (-3..=3).map(move |j| (k, j))).map(|(k, j)| top(w, edge - out * (3.0 + k as f32 * 2.0), z + j as f32 * 4.0) - (G + 1) as f32).sum::<f32>();
         let z = spot.min_by(|a, b| (flat(*a) + (a - mid.z).abs() * 0.01).total_cmp(&(flat(*b) + (b - mid.z).abs() * 0.01))).unwrap_or(mid.z);
         let wall = Vec3::new(edge, top(w, edge, z), z);
-        Place { strip, rise: rise + 2.0, home, roof, name, yard: yard(w, r, home, roof, sun), wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 }
+        Place { strip, rise, climb, home, roof, name, yard: yard(w, r, home, roof, sun), wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 }
     }
 
     /// Точка полосы: вдоль, вправо, вверх.
@@ -206,18 +215,18 @@ impl Place {
             Shot::Side => Fly { roll: buzz(1.6), ..run(20.0 + 15.0 * s + 0.8 * s * s, 0.0, 15.0 + 1.6 * s, 0.01 + buzz(1.0)) },
             Shot::Wing => Fly { roll: buzz(1.6), ..run(48.0 + 20.0 * s, 0.0, 21.0, buzz(1.0)) },
             Shot::Fence => {
-                const SPEED: f32 = 24.0;
+                const SPEED: f32 = TAKEOFF;
                 const UP: f32 = 5.4;
                 let pass = 62.0 / SPEED;
                 let lift = (pass - (2.0 * self.rise / UP).sqrt()).max(0.15);
                 let a = 2.0 * self.rise / (pass - lift).powi(2);
-                let h = |s: f32| if s < lift { 0.0 } else if s < pass { 0.5 * a * (s - lift).powi(2) } else { self.rise + (a * (pass - lift)).min(7.5) * (s - pass) };
+                let h = |s: f32| if s < lift { 0.0 } else if s < pass { 0.5 * a * (s - lift).powi(2) } else { self.rise + self.climb * (s - pass) };
                 let along = self.strip.long - 62.0 + SPEED * s;
                 Fly { at: self.on(along, 0.0, h(s)), yaw: heading(self.strip.dir), pitch: 0.17 * smooth(lift - 0.2, lift + 0.8, s), roll: 0.05 * (s * 1.3).sin() * smooth(lift, lift + 1.0, s), speed: SPEED }
             }
             Shot::Left => {
                 let t = s + 1.0;
-                Fly { at: self.on(self.strip.long + 40.0 + 34.0 * t, 0.0, self.rise + 12.0 + 6.0 * t), yaw: heading(self.strip.dir), pitch: 0.13, roll: 0.10 * (s * 0.8).sin(), speed: 34.0 }
+                Fly { at: self.on(self.strip.long + 40.0 + 34.0 * t, 0.0, self.rise + (40.0 + 34.0 * t) / TAKEOFF * self.climb), yaw: heading(self.strip.dir), pitch: 0.13, roll: 0.10 * (s * 0.8).sin(), speed: 34.0 }
             }
             Shot::Door => {
                 // Солнце слева, за дверью. Летим мимо города, он между нами и зарёй.
@@ -236,9 +245,9 @@ impl Place {
             Shot::Yard => {
                 let (eye, look) = self.yard;
                 let view = (look - eye).with_y(0.0).normalize_or(Vec3::X);
-                // Над крышей наискось, от нас.
-                let d = (view * 0.8 + right(view)).normalize();
-                Fly { at: self.home.with_y(self.roof + 15.0) + d * (s - 2.7) * 36.0, yaw: heading(d), pitch: 0.03, roll: -0.10, speed: 36.0 }
+                // Над краем крыши, поперёк кадра и немного от нас.
+                let d = (view * 0.35 + right(view)).normalize();
+                Fly { at: look.with_y(self.roof + 8.0) + view * 5.0 + d * (s - 3.5) * 27.0, yaw: heading(d), pitch: 0.03, roll: -0.10, speed: 27.0 }
             }
             Shot::Wall => {
                 let d = Vec3::X * self.out;
@@ -272,8 +281,8 @@ impl Place {
             }
             Shot::Side => {
                 // Против солнца: силуэт и пыль.
-                let near = plane.at + self.strip.dir * (3.0 - 1.4 * s) - right(self.strip.dir) * lit * 13.5;
-                (see(near.with_y(self.strip.from.y + 1.5) + hand(s * 4.0, 0.03, 3.0), plane.at + Vec3::Y * 1.9), 50.0, 5.5, None)
+                let near = plane.at + self.strip.dir * (7.5 - 2.4 * s) - right(self.strip.dir) * lit * 16.5;
+                (see(near.with_y(self.strip.from.y + 1.4) + hand(s * 4.0, 0.03, 3.0), plane.at + Vec3::Y * 2.2 - self.strip.dir * 1.0), 48.0, 5.5, None)
             }
             Shot::Wing => {
                 let eye = body.transform_point(Vec3::new(-4.4, 2.5, 0.4) + hand(s * 9.0, 0.012, 4.0));
@@ -282,16 +291,20 @@ impl Place {
             Shot::Fence => {
                 let eye = self.on(self.strip.long - 10.0, -6.5 * lit, 1.2);
                 // Камера не успевает за самолётом.
-                let lag = self.fly(shot, s - 0.10).at + Vec3::Y * 2.2;
-                (see(eye + hand(s * 3.0, 0.03, 5.0), lag), 58.0 - 14.0 * smooth(2.8, 5.6, s), 5.58, Some(420.0))
+                let mut lag = self.fly(shot, s - 0.10).at + Vec3::Y * 2.2;
+                // Вслед смотрим так, чтобы в кадре остались земля и руки.
+                let far = (lag - eye).with_y(0.0).length();
+                let most = 0.95 - 0.68 * smooth(2.7, 4.3, s);
+                lag.y = lag.y.min(eye.y + (far * most).max(0.6));
+                (see(eye + hand(s * 3.0, 0.03, 5.0), lag), 62.0 - 8.0 * smooth(3.0, 5.6, s), 5.58, Some(420.0))
             }
             Shot::Left => {
                 let eye = self.on(56.0 * k - 5.2 - 0.55 * s, -1.6, 1.75 + 0.12 * s);
                 (see(eye + hand(s, 0.02, 6.0), self.on(56.0 * k + 60.0, 1.2, 9.0 + 0.6 * s)), 46.0, 5.62, Some(420.0))
             }
             Shot::Door => {
-                let eye = body.transform_point(Vec3::new(0.62, 2.55, 2.95 - 0.05 * s) + hand(s * 1.6, 0.012, 7.0));
-                (see(eye, body.transform_point(Vec3::new(-6.0, 1.95, 1.75 + 0.12 * s))), 58.0, 5.72, Some(1000.0))
+                let eye = body.transform_point(Vec3::new(0.60, 2.45, 2.55 - 0.05 * s) + hand(s * 1.6, 0.012, 7.0));
+                (see(eye, body.transform_point(Vec3::new(-6.0, 1.75, 1.95 + 0.10 * s))), 60.0, 5.72, Some(1000.0))
             }
             Shot::Home => {
                 // Снаружи круга, выше и чуть позади: дом под крылом.
@@ -303,9 +316,10 @@ impl Place {
             }
             Shot::Yard => {
                 let (eye, look) = self.yard;
-                let up = smooth(0.9, 3.4, s);
-                let to = look.lerp(look.with_y(self.roof + 6.0), up * 0.55);
-                (see(eye + hand(s, 0.015, 9.0), to), 56.0, 6.0, None)
+                // Сперва двор и окна, потом взгляд уходит вверх за самолётом.
+                let up = smooth(1.0, 2.9, s);
+                let to = look.lerp(look.with_y(self.roof + 2.0), up * 0.88);
+                (see(eye + hand(s, 0.015, 9.0), to), 60.0, 6.0, None)
             }
             Shot::Wall => {
                 let d = Vec3::X * self.out;
@@ -314,8 +328,8 @@ impl Place {
             }
             Shot::Names => {
                 let d = Vec3::new(self.out, 0.0, 0.30).normalize();
-                let eye = self.wall - d * 15.0 + Vec3::Y * 5.2;
-                (see(eye + hand(s * 0.7, 0.012, 11.0), eye + d * 60.0 + Vec3::Y * (5.0 + 3.0 * smooth(0.0, 9.0, s))), 50.0 - 0.5 * s, 6.12 + 0.012 * s, Some(1000.0))
+                let eye = self.wall - d * 25.0 + Vec3::Y * 5.6;
+                (see(eye + hand(s * 0.7, 0.012, 11.0), eye + d * 60.0 + Vec3::Y * (-13.0 + 17.0 * smooth(0.3, 6.5, s))), 54.0 - 0.6 * s, 6.12 + 0.012 * s, Some(1000.0))
             }
         };
         let mut eye = eye;
@@ -340,7 +354,8 @@ impl Place {
         let (now, _) = cue(f, t);
         let mut v = match now {
             Shot::Home | Shot::Yard => vec![self.home],
-            Shot::Wall | Shot::Names => vec![self.wall],
+            Shot::Wall => vec![self.fly(Shot::Wall, t - start(f, Shot::Wall) + 0.8).at],
+            Shot::Names => vec![self.wall],
             Shot::Door => vec![],
             // Полоса длиннее, чем видно на слабых настройках: ведём вдоль неё.
             Shot::Fence => vec![self.on(self.strip.long, 0.0, 0.0)],
@@ -351,7 +366,10 @@ impl Place {
         if near(Shot::Home, 60.0) {
             v.push(self.home);
         }
-        if near(Shot::Wall, 16.0) {
+        if near(Shot::Wall, 13.0) {
+            v.push(self.fly(Shot::Wall, 1.0).at);
+        }
+        if near(Shot::Names, 6.0) {
             v.push(self.wall);
         }
         if near(Shot::Fence, 14.0) {
@@ -361,15 +379,12 @@ impl Place {
     }
 }
 
-/// Полоса города. Пока её не построил генератор, самолёт бежит по шоссе от города к стене, ближнему к войсковой части.
+/// Полоса аэродрома: разбег от карантинной стены к городу.
 fn strip(c: &City) -> Strip {
-    let base = c.places.iter().find(|p| p.kind == Kind::Army).map_or([NX / 2, 0], |p| [(p.r.x0 + p.r.x1) / 2, (p.r.z0 + p.r.z1) / 2]);
-    let dirs = [Vec3::NEG_Z, Vec3::Z, Vec3::NEG_X, Vec3::X];
-    let k = (0..c.gates.len().min(4)).min_by_key(|k| (c.gates[*k][0] - base[0]).pow(2) + (c.gates[*k][2] - base[1]).pow(2)).unwrap_or(0);
-    let g = c.gates[k];
-    let end = Vec3::new(g[0] as f32 + 0.5, (G + 1) as f32, g[2] as f32 + 0.5);
-    let long = 150.0;
-    Strip { from: end - dirs[k] * (long + 12.0), dir: dirs[k], long, wide: 7.0 }
+    let [a, b] = c.field.run.map(|c| Vec3::from(world::mid(c)));
+    let r = c.field.strip[0];
+    let dir = (b - a).with_y(0.0).normalize_or(Vec3::X);
+    Strip { from: a.with_y((G + 1) as f32), dir, long: a.distance(b), wide: r.w().min(r.d()) as f32 }
 }
 
 /// Откуда смотреть на дом с земли: открытое место в полутора десятках метров, лучше со стороны, где окна заколочены и светит солнце.
@@ -397,9 +412,9 @@ fn yard(w: &World, r: Rect, home: Vec3, roof: f32, sun: Vec3) -> (Vec3, Vec3) {
             }
         }
         let look = if boards > 0.0 { mid / boards } else { face + Vec3::Y * 2.6 };
-        for a in -3..=3 {
-            for far in [13.0, 17.0, 21.0, 10.0] {
-                let p = face + out * far + along * a as f32 * 3.0;
+        for a in -5..=5 {
+            for far in [16.0, 20.0, 24.0, 28.0, 12.0] {
+                let p = face + out * far + along * a as f32 * 2.5;
                 let y = land(w, p.x, p.z);
                 let eye = p.with_y(y + 1.5);
                 if (y - home.y).abs() > 2.0 || top(w, p.x, p.z) > y + 0.5 {
@@ -414,7 +429,7 @@ fn yard(w: &World, r: Rect, home: Vec3, roof: f32, sun: Vec3) -> (Vec3, Vec3) {
                         w.ray(eye.into(), d.normalize().into(), d.length() - 0.5, |b| b != B::Air).is_none()
                     })
                     .count() as f32;
-                let score = open * 2.0 + (boards.min(8.0)) * 0.6 + sun.dot(out) * 2.0 - (far - 17.0).abs() * 0.1 - (a as f32).abs() * 0.2 - n * 0.01;
+                let score = open * 2.0 + (boards.min(8.0)) * 0.6 + sun.dot(out) * 2.0 - (far - 9.0 - (roof - home.y) * 0.6).abs() * 0.12 - (a as f32).abs() * 0.2 - n * 0.01;
                 if best.is_none_or(|b| score > b.0) {
                     best = Some((score, eye, look));
                 }

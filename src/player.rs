@@ -197,11 +197,11 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMu
     **eye = if now.down { Transform::from_translation(Vec3::from(now.p) + Vec3::Y * 0.35).with_rotation(Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch * 0.3, 1.2)) } else { Transform::from_translation(p + side).with_rotation(look) };
 }
 
-fn torch(s: Res<Session>, quality: Res<crate::quality::Quality>, mut light: Single<&mut SpotLight, With<Torch>>) {
+fn torch(s: Res<Session>, film: Res<crate::finale::Film>, quality: Res<crate::quality::Quality>, mut light: Single<&mut SpotLight, With<Torch>>) {
     let me = &s.now().people[s.me()];
     // Выключенные тени — это и тень от фонарика.
     light.shadow_maps_enabled = quality.shadows().is_some();
-    light.intensity = if me.light && !me.down && me.fallen.is_none() { 1_900_000.0 } else { 0.0 };
+    light.intensity = if me.light && !film.on && !me.down && me.fallen.is_none() { 1_900_000.0 } else { 0.0 };
 }
 
 /// Движения рук: всё гаснет само.
@@ -238,7 +238,7 @@ const SLASH: [(f32, [f32; 3], [f32; 3]); 5] = [(0.0, [0.0; 3], [0.0; 3]), (0.22,
 const CHOP: [(f32, [f32; 3], [f32; 3]); 5] = [(0.0, [0.0; 3], [0.0; 3]), (0.26, [-0.04, 0.17, 0.10], [0.85, 0.08, 0.0]), (0.44, [-0.10, 0.02, -0.18], [-0.65, 0.12, 0.05]), (0.60, [-0.12, -0.18, -0.12], [-1.25, 0.12, 0.05]), (1.0, [0.0; 3], [0.0; 3])];
 const PUNCH: [(f32, [f32; 3], [f32; 3]); 4] = [(0.0, [0.0; 3], [0.0; 3]), (0.2, [0.03, 0.0, 0.10], [0.1, -0.1, 0.0]), (0.45, [-0.10, 0.12, -0.26], [0.15, 0.25, 0.1]), (1.0, [0.0; 3], [0.0; 3])];
 
-fn hand(s: Res<Session>, rig: Res<Rig>, c: Res<Controls>, time: Res<Time>, mut m: ResMut<Moves>, mut hand: Single<&mut Transform, With<Hand>>, mut held: Query<(&Held, &mut Visibility)>, mut nock: Single<(&mut Transform, &mut Visibility), (With<Nock>, Without<Hand>, Without<Held>)>) {
+fn hand(s: Res<Session>, (rig, film): (Res<Rig>, Res<crate::finale::Film>), c: Res<Controls>, time: Res<Time>, mut m: ResMut<Moves>, mut hand: Single<&mut Transform, With<Hand>>, mut held: Query<(&Held, &mut Visibility)>, mut nock: Single<(&mut Transform, &mut Visibility), (With<Nock>, Without<Hand>, Without<Held>)>) {
     let (me, now) = (&s.now().people[s.me()], &s.now().me);
     let dt = time.delta_secs();
     let ease = |a: &mut f32, b: f32, k: f32| *a += (b - *a) * (1.0 - (-k * dt).exp());
@@ -247,7 +247,7 @@ fn hand(s: Res<Session>, rig: Res<Rig>, c: Res<Controls>, time: Res<Time>, mut m
         m.shown = me.weapon;
         (m.low, m.blow) = (1.0, 1.0);
     }
-    let alive = !me.down && me.fallen.is_none();
+    let alive = !me.down && me.fallen.is_none() && !film.on;
     for (h, mut v) in &mut held {
         v.set_if_neq(if h.0 == m.shown && alive { Visibility::Inherited } else { Visibility::Hidden });
     }

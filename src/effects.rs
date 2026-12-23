@@ -151,7 +151,7 @@ fn tongue() -> Mesh {
         .with_inserted_indices(Indices::U32(index))
 }
 /// Клуб дыма: круглое пятно, к краям сходит на нет.
-fn puff() -> Image {
+pub fn puff() -> Image {
     const N: u32 = 32;
     let data = (0..N * N)
         .flat_map(|i| {

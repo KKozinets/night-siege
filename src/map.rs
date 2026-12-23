@@ -225,7 +225,7 @@ fn leave(mut town: Single<&mut ImageNode, With<Town>>, mut all: Query<&mut Visib
 /// Клавиша карты открывает её и закрывает. Мёртвый тоже может посмотреть, где остальные.
 fn open(acts: Res<ButtonInput<Action>>, f: Res<Fonts>, s: Res<Session>, mut screen: ResMut<Screen>, mut look: ResMut<Look>, mut was: Local<Screen>) {
     let v = s.now();
-    if acts.just_pressed(Action::Map) && v.summary.is_none() && !v.me.asleep {
+    if acts.just_pressed(Action::Map) && v.summary.is_none() && v.flight.is_none() && !v.me.asleep {
         *screen = match *screen {
             Screen::Map => Screen::Game,
             Screen::Game | Screen::Bag | Screen::Journal => Screen::Map,
