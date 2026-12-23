@@ -183,6 +183,18 @@ fn low_perch_is_not_safe() {
     assert!(g.players[0].hp < 100.0, "тело стоит под забором и не бьёт: человек {:?}, тело {:?} {:?} замах {}", g.players[0].p, b.p, b.mode, b.hit);
 }
 
+/// Все связи графа путей двусторонние. Поле шагов считают от человека, а тела идут по нему к человеку: со связью в одну сторону
+/// погоня вставала у подножия пожарной лестницы, а человек висел над ней сутками.
+#[test]
+fn every_step_has_a_way_back() {
+    for seed in [3, 8] {
+        let g = Game::new(seed);
+        let near = |n: u32| g.nav.near[n as usize].into_iter().filter(|m| *m != NONE);
+        let odd = (0..g.nav.cells.len() as u32).find_map(|n| near(n).find(|&m| !near(m).any(|k| k == n)).map(|m| (g.nav.cells[n as usize], g.nav.cells[m as usize])));
+        assert_eq!(odd, None, "сид {seed}: туда можно, обратно нельзя");
+    }
+}
+
 /// Крыша с пожарной лестницей — передышка, а не убежище: стая видела, куда человек полез, поднимается следом и достаёт.
 #[test]
 fn roof_is_not_safe() {
