@@ -686,6 +686,9 @@ impl City {
         self.apart(lot.x0, lot.z0, |c| c.settle_lot(lot, face, street));
     }
     fn settle_lot(&mut self, lot: Rect, face: u8, street: &str) {
+        if self.odd_house(lot, face, street) {
+            return;
+        }
         let p = Pen::new(lot, face);
         let (lw, ld) = if face < 2 { (lot.w(), lot.d()) } else { (lot.d(), lot.w()) };
         let rich = self.rich.min(2) as usize;

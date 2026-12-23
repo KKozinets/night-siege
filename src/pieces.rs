@@ -89,10 +89,6 @@ pub fn draw(k: &mut Kit, b: B, c: Cell, get: &impl Fn(Cell) -> B, set: u32, own:
     }
 }
 
-/// Лист в плоскости x = const, лицом вправо или влево.
-fn wall_x(k: &mut Kit, x: f32, y: [f32; 2], z: [f32; 2], right: bool, ink: Ink) {
-    k.flat([[x, y[0], z[0]], [x, y[0], z[1]], [x, y[1], z[1]], [x, y[1], z[0]]], [if right { 1.0 } else { -1.0 }, 0.0, 0.0], ink);
-}
 /// Обод: кольцо из трубок в плоскости x (колесо, покрышка на боку) или y.
 fn hoop(k: &mut Kit, c: V3, r: f32, tube: f32, n: usize, axis: usize, ink: Ink) {
     let at = |i: usize| -> V3 {
@@ -1375,6 +1371,7 @@ pub fn far(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Vec<Piece> {
 }
 
 /// Все вещи отсюда: для проверок и снимков.
+#[allow(dead_code)]
 pub const ALL: [B; 45] = [
     B::Armchair, B::Desk, B::Nightstand, B::Washer, B::Piano, B::Plant, B::Torchere, B::Hanger, B::Crib, B::Toys, B::Vanity, B::Hearth, B::Kiln, B::Bike, B::Trainer, B::Aquarium, B::Clock, B::Sewing, B::Ironing, B::Bags, B::Easel, B::Guitar, B::Laundry, B::Boiler,
     B::Till, B::Freezer, B::Vending, B::Cooler, B::Copier, B::Drip, B::Wheelchair, B::Divider, B::Gurney, B::Barrel, B::Sacks, B::Lathe, B::Tyres, B::Cylinders, B::Booth, B::Postbox, B::Dumpster, B::Rocker, B::PingPong, B::Planter, B::Gondola,

@@ -72,7 +72,7 @@ impl City {
 
     /// Коробка, у которой этажи не одинаковы: перекрытия, стены с окнами, крыша и парапет там, где над этажом пусто.
     /// slant — окна есть и на косых стенах.
-    fn stack(&mut self, p: Pen, (w, d): (i32, i32), floors: i32, look: &Look, slant: bool, foot: &dyn Fn(i32, i32, i32) -> bool) {
+    pub(crate) fn stack(&mut self, p: Pen, (w, d): (i32, i32), floors: i32, look: &Look, slant: bool, foot: &dyn Fn(i32, i32, i32) -> bool) {
         for f in 0..=floors {
             let y = G + 1 + f * FLOOR;
             for u in 0..w {
