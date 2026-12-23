@@ -63,6 +63,7 @@ impl Game {
                     let l = &r.locks[self.lock_way(k)];
                     return Some(format!("{n} заперта. Держите E: {}{}", l.how, if l.noise > 10.0 { ", будет шумно" } else { "" }));
                 }
+                B::Grate => return Some(self.grate_hint(k)),
                 B::Gravel if self.players[k].has(Item::Stone) < 3 => return Some("Держите E: взять камень".into()),
                 B::Boards => return Some(if self.players[k].has(Item::Boards) > 0 { "Держите E: снять доску.  B: прибить ещё одну" } else { "Держите E: снять доску" }.into()),
                 B::Bed | B::Sofa => {
@@ -185,6 +186,7 @@ impl Game {
                     Some((self.door_base(c), Job::Lock(w), self.rules.locks[w].secs))
                 }
                 Some((c, B::Boards)) => Some((self.door_base(c), Job::Unboard, 2.5)),
+                Some((_, B::Grate)) => self.grate_job(k),
                 Some((_, B::Planks)) => self.window_at(k).map(|b| (b, Job::Unboard, 2.5)),
                 Some((c, b)) if b.loot() => self.box_at(c).filter(|b| !self.opened.contains(b) || !self.loot[b].is_empty()).map(|b| (b, Job::Search, self.rules.loot.search)),
                 Some((c, B::Gravel)) if self.players[k].has(Item::Stone) < 3 => Some((c, Job::Stone, 1.0)),
@@ -217,6 +219,9 @@ impl Game {
                 self.fx.push((Fx::Boards, mid(c)));
                 self.noise(mid(c), Sound::Knock, r);
             }
+        }
+        if job == Job::Bars && (had / 1.5) as i32 != ((had - dt) / 1.5) as i32 {
+            self.grate_blow(k, c);
         }
         if had < need {
             return;
@@ -260,6 +265,7 @@ impl Game {
             Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board => {}
             Job::Revive(m) => self.revived(k, m),
             Job::Stone => self.give_back(k, Item::Stone),
+            Job::Bars => self.unbarred(k),
             Job::Smear => {
                 self.players[k].slime = self.rules.needs.slime.smear;
                 self.say(k, "От вас пахнет ульем. Не бегайте и не подходите вплотную");
