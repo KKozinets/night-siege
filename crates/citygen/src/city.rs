@@ -158,6 +158,8 @@ pub struct City {
     pub cars: Vec<Auto>,
     /// Следы катастрофы: что случилось и где. Клетка — ящик, который там стоит.
     pub events: Vec<(crate::Event, Cell)>,
+    /// Лётное поле войсковой части: самолёт, полоса и всё, что нужно для побега.
+    pub field: crate::Field,
     pub(crate) river: Vec<i32>,
     /// Расстояние до воды, не больше 60; 0 в воде.
     shore: Vec<u8>,
@@ -231,7 +233,7 @@ impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], cars: vec![], events: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], shops: vec![], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], cars: vec![], events: vec![], field: crate::Field::default(), river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], shops: vec![], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
         let river = River { base: c.r.range(NX * 2 / 5, NX * 3 / 5) as f32, p: [c.r.f() * 6.3, c.r.f() * 6.3] };
         let bones = Bones::new(&mut c.r, &river);
         c.plan.enclose(&bones.ring);
@@ -256,6 +258,7 @@ impl City {
         c.bloom();
         c.signs();
         c.bars();
+        c.relics(&base);
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();
@@ -284,11 +287,11 @@ impl City {
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
         // built, busy, shops, sides, rich и parks нужны только стройке, дальше их никто не читает.
-        let City { w: _, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, gates, fittings, cars, events, river, shore, built: _, plan, busy: _, shops: _, sides: _, parks: _, core, theme, last: _, r } = self;
+        let City { w: _, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, gates, fittings, cars, events, field, river, shore, built: _, plan, busy: _, shops: _, sides: _, parks: _, core, theme, last: _, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
         (boxes, flats, places, blocks, grade, bridges, spans, start, car).hash(d);
-        (nests, gates, fittings, cars, events, river, shore, core, theme, r.0).hash(d);
+        (nests, gates, fittings, cars, events, field, river, shore, core, theme, r.0).hash(d);
         plan.digest(d);
     }
 
@@ -380,7 +383,7 @@ impl City {
             let (x, z, r) = (self.r.range(40, NX - 40), self.r.range(40, NZ - 40), self.r.range(14, 34));
             let out = x + r + 14 < A || x - r - 14 > E || z + r + 14 < A || z - r - 14 > E;
             let road = hx.iter().any(|h| (h - x).abs() < r + 16) || hz.iter().any(|h| (h - z).abs() < r + 16);
-            let farm = farms.iter().chain([&base.r, &base.road]).any(|f| x + r + 8 > f.x0 && x - r - 8 < f.x1 && z + r + 8 > f.z0 && z - r - 8 < f.z1);
+            let farm = farms.iter().chain(&base.lands()).any(|f| x + r + 8 > f.x0 && x - r - 8 < f.x1 && z + r + 8 > f.z0 && z - r - 8 < f.z1);
             if !out || road || farm || lakes >= 7 {
                 continue;
             }

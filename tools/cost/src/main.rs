@@ -19,6 +19,9 @@ mod mesher;
 #[path = "../../../src/relief.rs"]
 #[allow(dead_code)]
 mod relief;
+#[path = "../../../src/shore.rs"]
+#[allow(dead_code)]
+mod shore;
 #[path = "../../../src/trim.rs"]
 #[allow(dead_code)]
 mod trim;
@@ -35,10 +38,10 @@ fn main() {
     let city = citygen::City::shared(3);
     let w = &city.w;
     let marks = searched::marks(&city, 3);
-    println!("место | столбов | граней всего | вблизи | вдали | сплошных | дырявых | прозрачных | травы | мс/столб | МБ");
+    println!("место | столбов | граней всего | вблизи | вдали | сплошных | дырявых | прозрачных | травы | воды | мс/столб | МБ");
     for (name, x, z) in [("центр", 648, 498), ("жилой", 398, 734), ("окраина", 226, 600)] {
         let me = (x / S, z / S);
-        let (mut n, mut near, mut far, mut kinds) = (0, 0, 0, [0usize; 4]);
+        let (mut n, mut near, mut far, mut kinds) = (0, 0, 0, [0usize; 5]);
         let t = std::time::Instant::now();
         for dx in -reach..=reach { for dz in -reach..=reach {
             let d = dx * dx + dz * dz;
@@ -51,14 +54,14 @@ fn main() {
             let trim = if gap < trims { Trim::Big } else { Trim::None };
             let mut sum = 0;
             for m in build(&r, detail, trim, false) {
-                let q = [m.solid.quads(), m.cut.quads(), m.clear.quads(), m.grass.quads()];
-                (0..4).for_each(|i| kinds[i] += q[i]);
+                let q = [m.solid.quads(), m.cut.quads(), m.clear.quads(), m.grass.quads(), m.water.quads()];
+                (0..5).for_each(|i| kinds[i] += q[i]);
                 sum += q.iter().sum::<usize>();
             }
             if d > fine { far += sum } else { near += sum }
         } }
         let ms = t.elapsed().as_secs_f32() * 1000.0 / n as f32;
         // 4 вершины по 36 байт и 6 номеров по 4.
-        println!("{name} | {n} | {} | {near} | {far} | {} | {} | {} | {} | {ms:.1} | {:.0}", near + far, kinds[0], kinds[1], kinds[2], kinds[3], (near + far) as f32 * 168.0 / 1e6);
+        println!("{name} | {n} | {} | {near} | {far} | {} | {} | {} | {} | {} | {ms:.1} | {:.0}", near + far, kinds[0], kinds[1], kinds[2], kinds[3], kinds[4], (near + far) as f32 * 168.0 / 1e6);
     }
 }

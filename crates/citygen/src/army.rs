@@ -9,12 +9,12 @@ use world::*;
 
 /// Номер части: он на вывеске, в записках и в имени места.
 pub const UNIT: &str = "41872";
-const W: i32 = 70;
-const D: i32 = 54;
+pub(crate) const W: i32 = 70;
+pub(crate) const D: i32 = 54;
 /// Ворота: первый и последний столбец проезда.
-const GATE: (i32, i32) = (33, 36);
+pub(crate) const GATE: (i32, i32) = (33, 36);
 /// Пролом в дальнем заборе и калитка в боковом.
-const HOLE: (i32, i32) = (42, 44);
+pub(crate) const HOLE: (i32, i32) = (42, 44);
 const WICKET: i32 = 39;
 /// Шоссе по номеру ворот карантинной стены: какое оно, «на ... шоссе».
 const WAYS: [&str; 4] = ["Северном", "Южном", "Западном", "Восточном"];
@@ -25,16 +25,29 @@ pub(crate) struct Base {
     pub r: Rect,
     /// Подъезд от шоссе до ворот.
     pub road: Rect,
-    p: Pen,
+    /// Стоянка за дальним забором и взлётная полоса за ней, см. field.rs.
+    pub apron: Rect,
+    pub strip: Rect,
+    pub(crate) p: Pen,
     /// Номер шоссе и справа ли часть, если ехать из города.
     way: usize,
     right: bool,
-    r0: Rng,
+    pub(crate) r0: Rng,
 }
 impl Base {
-    /// Клетка на территории, на подъезде или ближе gap к ним.
+    pub(crate) fn road_name(&self) -> &'static str {
+        WAYS[self.way]
+    }
+    pub(crate) fn way(&self) -> usize {
+        self.way
+    }
+    /// Территория, подъезд, стоянка и полоса: земля под ними ровная, и ничего чужого там нет.
+    pub fn lands(&self) -> [Rect; 4] {
+        [self.r, self.road, self.apron, self.strip]
+    }
+    /// Клетка на территории, на подъезде, на лётном поле или ближе gap к ним.
     pub fn near(&self, x: i32, z: i32, gap: i32) -> bool {
-        [self.r, self.road].iter().any(|r| x >= r.x0 - gap && x <= r.x1 + gap && z >= r.z0 - gap && z <= r.z1 + gap)
+        self.lands().iter().any(|r| x >= r.x0 - gap && x <= r.x1 + gap && z >= r.z0 - gap && z <= r.z1 + gap)
     }
 }
 
@@ -72,9 +85,13 @@ impl City {
                             }
                             let p = Pen::new(q, face);
                             let road = p.rect((GATE.0, 5 - off), (GATE.1, -1));
-                            let dry = (q.z0 - 9..=q.z1 + 9).step_by(3).all(|z| (q.x0 - 9..=q.x1 + 9).step_by(3).all(|x| !inside([x, G, z]) || !water[(z * NX + x) as usize]));
+                            let (apron, strip) = crate::field::lands(p, k);
+                            if [apron, strip].iter().any(|r| r.x0 < 14 || r.z0 < 14 || r.x1 > NX - 15 || r.z1 > NZ - 15) {
+                                continue;
+                            }
+                            let dry = [(q, 9), (apron, 6), (strip, 6)].iter().all(|(q, gap)| (q.z0 - gap..=q.z1 + gap).step_by(3).all(|z| (q.x0 - gap..=q.x1 + gap).step_by(3).all(|x| !inside([x, G, z]) || !water[(z * NX + x) as usize])));
                             let farm = |q: Rect, gap: i32| farms.iter().any(|f| q.x1 + gap > f.x0 && q.x0 - gap < f.x1 && q.z1 + gap > f.z0 && q.z0 - gap < f.z1);
-                            if dry && !(strict && (farm(q, 8) || farm(road, 4))) {
+                            if dry && !(strict && (farm(q, 8) || farm(road, 4) || farm(apron, 4) || farm(strip, 6))) {
                                 // Едут от города: у северного и восточного шоссе плюс справа, у южного и западного слева.
                                 can.push((q, road, face, k, (side > 0) == (k == 0 || k == 3)));
                             }
@@ -83,10 +100,12 @@ impl City {
                 }
                 if !can.is_empty() {
                     let (q, road, face, way, right) = r.pick(&can);
-                    farms.retain(|f| !(q.x1 + 8 > f.x0 && q.x0 - 8 < f.x1 && q.z1 + 8 > f.z0 && q.z0 - 8 < f.z1 || road.x1 + 4 > f.x0 && road.x0 - 4 < f.x1 && road.z1 + 4 > f.z0 && road.z0 - 4 < f.z1));
                     let p = Pen::new(q, face);
                     let p = if r.chance(0.5) { p.mirror(W) } else { p };
-                    return Base { r: q, road, p, way, right, r0: r };
+                    let (apron, strip) = crate::field::lands(p, way);
+                    let hits = |q: &Rect, gap: i32, f: &Rect| q.x1 + gap > f.x0 && q.x0 - gap < f.x1 && q.z1 + gap > f.z0 && q.z0 - gap < f.z1;
+                    farms.retain(|f| ![(q, 8), (road, 4), (apron, 4), (strip, 6)].iter().any(|(q, gap)| hits(q, *gap, f)));
+                    return Base { r: q, road, apron, strip, p, way, right, r0: r };
                 }
             }
         }
@@ -126,6 +145,7 @@ impl City {
         let (x, z) = p.at(27, -1);
         self.fittings.push((Fitting::Sign, [x, G + 1, z], toward(p, (0, -1))));
         self.places.push(Place { r: b.r, kind: Kind::Army, floors: 2, name: format!("войсковая часть {UNIT}") });
+        self.airfield(b);
         self.r = main;
     }
 

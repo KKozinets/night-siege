@@ -44,7 +44,7 @@ impl Game {
             return;
         }
         let a = run.act;
-        if a.job == Job::Board && a.done as i32 != run.was as i32 {
+        if matches!(a.job, Job::Board | Job::Wall(_)) && a.done as i32 != run.was as i32 {
             self.fx.push((Fx::Boards, mid(a.at)));
             self.sound(mid(a.at), Sound::Hammer);
         } else if (a.done / 2.0) as i32 != (run.was / 2.0) as i32 {
@@ -58,6 +58,7 @@ impl Game {
             Job::Reload => self.loaded(k),
             Job::Place(it) => self.place(k, it),
             Job::Board => self.boarded(k, a.at),
+            Job::Wall(_) => self.story_done(k, a.job),
             Job::Vault => self.sound(from, Sound::Vault),
             _ => {}
         }
