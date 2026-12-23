@@ -61,3 +61,27 @@ fn flat_numbers_do_not_repeat_in_a_building() {
         }
     }
 }
+
+/// Сервер и клиент одной партии делят город: он такой же, как построенный заново, и правки одного другому не видны.
+#[test]
+fn shared_city_is_the_same_and_copies_are_apart() {
+    let sum = |c: &citygen::City| {
+        let mut d = world::Digest::default();
+        c.w.digest(&mut d);
+        c.digest(&mut d);
+        d.value()
+    };
+    let t = std::time::Instant::now();
+    let whole = citygen::City::new(3);
+    let built = t.elapsed();
+    let mut a = citygen::City::shared(3);
+    let t = std::time::Instant::now();
+    let b = citygen::City::shared(3);
+    println!("постройка {built:?}, копия {:?}, блоки занимают {:.1} МБ", t.elapsed(), a.w.bytes() as f32 / 1e6);
+    assert_eq!((sum(&whole), sum(&whole)), (sum(&a), sum(&b)));
+    let door = *a.flats.keys().next().expect("в городе есть квартиры");
+    a.w.set_door(door, world::B::Air);
+    assert!(a.w.get(door) == world::B::Air && b.w.get(door) != world::B::Air);
+    assert!(citygen::City::shared(3).w.same(&whole.w), "правки партии не попали в общий город");
+    assert!(a.w.bytes() < 40_000_000, "{} байт", a.w.bytes());
+}

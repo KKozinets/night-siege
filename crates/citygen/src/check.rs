@@ -351,9 +351,8 @@ pub fn check(c: &City, nav: &Nav) -> Report {
         }
     }
     let lost: Set<Cell> = r.boxes.lost.iter().map(|m| m.at).collect();
-    for (i, b) in w.b.iter().enumerate() {
+    for (at, b) in w.blocks() {
         if b.loot() {
-            let at = cell_of(i);
             // Высокая мебель занимает две клетки, вещи в нижней.
             if !known.contains(&at) && !known.contains(&[at[0], at[1] - 1, at[2]]) && !c.at_car(at) {
                 r.orphans.push(at);

@@ -121,11 +121,20 @@ pub struct Quality([usize; N]);
 impl Default for Quality {
     fn default() -> Self {
         // Телефон начинает с самого лёгкого набора.
-        Quality::preset(if cfg!(target_os = "android") { 0 } else { 2 })
+        Quality::fresh(cfg!(target_os = "android"))
     }
 }
 
 impl Quality {
+    /// С чего начинает новый игрок.
+    pub fn fresh(phone: bool) -> Self {
+        let mut q = Quality::preset(if phone { 0 } else { 2 });
+        if phone {
+            // 30 кадров: телефон меньше греется и дольше держит скорость.
+            q.set(Opt::Rate, 0);
+        }
+        q
+    }
     /// Набор по номеру, остальное по умолчанию.
     pub fn preset(k: usize) -> Self {
         let mut q = Quality([2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 1, if cfg!(target_os = "android") { 1 } else { 3 }]);
@@ -303,6 +312,15 @@ mod tests {
     fn careful_is_not_a_preset() {
         let q = Quality::careful();
         assert!(q.lightest() && q.get(Opt::Preset) == OWN && !Quality::preset(0).lightest());
+    }
+
+    /// Телефон начинает с лёгкого набора и 30 кадров, а после вылета получает набор ещё легче.
+    #[test]
+    fn phone_starts_light() {
+        let q = Quality::fresh(true);
+        assert_eq!((q.get(Opt::Preset), q.rate()), (0, Some(30.0)));
+        assert!(!q.lightest() && Quality::careful().lightest());
+        assert_eq!(Quality::fresh(false).get(Opt::Preset), 2);
     }
 
     #[test]

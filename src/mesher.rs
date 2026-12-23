@@ -36,8 +36,7 @@ impl Region {
         for wz in z - PAD..z + S + PAD {
             for wx in x - PAD..x + S + PAD {
                 if inside([wx, 0, wz]) {
-                    let i = idx([wx, 0, wz]);
-                    b.extend_from_slice(&w.b[i..i + NY as usize]);
+                    b.extend_from_slice(&w.column(wx, wz));
                 } else {
                     // За краем мира земля на уровне улиц: край не светится насквозь.
                     b.extend((0..NY).map(|y| if y <= G { B::Dirt } else { B::Air }));

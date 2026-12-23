@@ -192,7 +192,7 @@ mod tests {
     /// Человек в доме: ближняя дверь заперта, открытая дальше. Погоня идёт к открытой.
     #[test]
     fn open_door_beats_locked_one() {
-        let mut w = World { b: vec![B::Air; (NX * NY * NZ) as usize], dirty: vec![], edits: Default::default() };
+        let mut w = World::empty();
         for x in 0..40 {
             for z in 0..40 {
                 w.put(x, 4, z, B::Concrete);

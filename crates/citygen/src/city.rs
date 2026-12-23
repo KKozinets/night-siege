@@ -5,7 +5,7 @@ use crate::autos::Auto;
 use crate::houses::*;
 use crate::roads::*;
 use crate::villa::Villa;
-use std::hash::Hash;
+use std::{hash::Hash, sync::Mutex};
 use world::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
@@ -99,6 +99,7 @@ pub struct Place {
     pub name: String,
 }
 
+#[derive(Clone)]
 pub struct City {
     pub w: World,
     pub boxes: Vec<(Cell, Kind, Theme)>,
@@ -214,6 +215,23 @@ impl City {
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();
         c
+    }
+
+    /// Готовый город партии. Его строят один раз: сервер и клиент одиночной партии живут в одном процессе
+    /// и делят его блоки, своё у каждого только то, что изменилось. Заодно второй старт того же города не ждёт.
+    pub fn shared(seed: u64) -> Self {
+        static LAST: Mutex<Option<(u64, City)>> = Mutex::new(None);
+        // Замок держится всю стройку: второй ждёт готового города, а не строит такой же рядом.
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((s, c)) = &*last
+            && *s == seed {
+                return c.clone();
+            }
+        // Прошлый город освобождается до стройки нового.
+        *last = None;
+        let mut c = City::new(seed);
+        c.w.settle();
+        last.insert((seed, c)).1.clone()
     }
 
     /// Сверка всего, что в городе постоянно, кроме блоков: у них своя (`World::digest`), и они в партии меняются.

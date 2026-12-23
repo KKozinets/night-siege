@@ -977,7 +977,7 @@ mod tests {
 
     #[test]
     fn walls_are_counted_once_each() {
-        let mut w = World { b: vec![B::Air; (world::NX * world::NY * world::NZ) as usize], dirty: vec![], edits: default() };
+        let mut w = World::empty();
         for y in 0..5 {
             for z in 0..9 {
                 // Стена в два блока и ещё одна в один.

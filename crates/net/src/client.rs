@@ -709,8 +709,7 @@ impl Client {
                 } else if self.job.as_ref().is_none_or(|j| j.0 != seed) {
                     self.built = None;
                     let work = move || {
-                        let mut city = Box::new(City::new(seed));
-                        city.w.settle();
+                        let city = Box::new(City::shared(seed));
                         Built { seed, hash: city_print(&city), city }
                     };
                     self.job = Some((seed, std::thread::spawn(work)));

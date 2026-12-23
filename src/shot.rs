@@ -8,6 +8,7 @@
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
 //! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--touch` — кнопки для пальцев, как на телефоне, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
+//! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
     Phase, Quit,
@@ -15,6 +16,7 @@ use crate::{
     chunks::Chunks,
     hud::Hud,
     input::Controls,
+    measure::Meter,
     menu::{Menu, Page},
     player::{Eye, Moves},
     quality::{Opt, Quality},
@@ -56,6 +58,10 @@ pub struct Shot {
     page: Option<Page>,
 }
 impl Shot {
+    /// Нужны ли замеры.
+    pub fn timed(&self) -> bool {
+        self.frames > 0
+    }
     pub fn menu(&self) -> bool {
         self.page.is_some()
     }
@@ -77,6 +83,8 @@ pub struct Args {
     pub quality: Quality,
     /// Кнопки для пальцев.
     pub touch: bool,
+    /// Рисовать как на телефоне.
+    pub phone: bool,
     pub shots: Vec<Shot>,
 }
 
@@ -84,7 +92,7 @@ pub struct Args {
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
     let (mut seed, mut size, mut quality, mut extra, mut shots) = (None, (1280, 720), Quality::default(), Vec::<(Opt, usize)>::new(), Vec::<Shot>::new());
-    let mut touch = cfg!(target_os = "android");
+    let (mut touch, mut phone) = (cfg!(target_os = "android"), false);
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
@@ -97,6 +105,10 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--touch" => {
                 touch = true;
+                continue;
+            }
+            "--phone" => {
+                (touch, phone, quality) = (true, true, Quality::fresh(true));
                 continue;
             }
             "--size" => {
@@ -177,7 +189,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         }
     }
     extra.into_iter().for_each(|(o, k)| quality.set(o, k));
-    Ok(Args { seed, size, quality, touch, shots })
+    Ok(Args { seed, size, quality, touch, phone, shots })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.
@@ -217,6 +229,7 @@ fn run(
     (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
     mut quit: MessageWriter<Quit>,
     mut began: Local<Vec<std::time::Instant>>,
+    mut meter: Meter,
 ) {
     let Some(shot) = q.list.first().cloned() else {
         info!("город: {}", chunks.report());
@@ -266,6 +279,7 @@ fn run(
     q.wait = Some(n + 1);
     if (11..=11 + shot.frames).contains(&n) {
         began.push(std::time::Instant::now());
+        meter.note();
         if let (Some([x, y, z, yaw, pitch]), true) = (shot.stage.at, shot.go > 0.0) {
             let way = shot.go * began[0].elapsed().as_secs_f32();
             s.stage(&Stage { at: Some([x - yaw.sin() * way, y, z - yaw.cos() * way, yaw, pitch]), ..default() });
@@ -280,6 +294,7 @@ fn run(
         if !ms.is_empty() {
             ms.sort_by(f32::total_cmp);
             info!("кадр: середина {:.2} мс, худшие 5% от {:.2} мс, худший 1% от {:.2} мс", ms[ms.len() / 2], ms[ms.len() * 95 / 100], ms[ms.len() * 99 / 100]);
+            info!("{}", meter.report());
         }
         q.list.remove(0);
         q.wait = None;
@@ -289,6 +304,9 @@ fn run(
 
 pub fn plugin(shots: Vec<Shot>) -> impl Fn(&mut App) {
     move |app| {
+        if shots.iter().any(Shot::timed) {
+            app.add_plugins(crate::measure::plugin);
+        }
         if !shots.is_empty() {
             app.insert_resource(Shots { list: shots.clone(), wait: None, asked: false }).add_systems(PostUpdate, (pages.run_if(in_state(Phase::Menu)), run.run_if(in_state(Phase::Play))));
         }

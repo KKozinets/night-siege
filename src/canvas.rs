@@ -20,7 +20,7 @@ use bevy::{
 };
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicU32, Ordering::Relaxed},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     time::{Duration, Instant},
 };
 
@@ -39,19 +39,26 @@ struct Auto {
     time: f32,
     frames: u32,
 }
+/// Замер на компьютере с настройками и возможностями телефона, ключ `--phone`.
+pub static AS_PHONE: AtomicBool = AtomicBool::new(false);
+pub fn phone() -> bool {
+    cfg!(target_os = "android") || AS_PHONE.load(Relaxed)
+}
 /// С чего автоподстройка начинает и ниже чего не опускается.
-const FIRST: f32 = if cfg!(target_os = "android") { 0.7 } else { 1.0 };
+fn first() -> f32 {
+    if phone() { 0.7 } else { 1.0 }
+}
 const LEAST: f32 = 0.4;
 impl Default for Auto {
     fn default() -> Self {
         // Первые секунды партии строится город: по ним о видеокарте судить нельзя.
-        Auto { part: FIRST, time: -8.0, frames: 0 }
+        Auto { part: first(), time: -8.0, frames: 0 }
     }
 }
 
 /// Размер картинки для окна такого размера. На телефоне больше 1080 строк не бывает: на маленьком экране их не видно, а греют они сильно.
 fn size(window: UVec2, part: f32) -> UVec2 {
-    let most = if cfg!(target_os = "android") { (1080.0 / window.y.max(1) as f32).min(1.0) } else { 1.0 };
+    let most = if phone() { (1080.0 / window.y.max(1) as f32).min(1.0) } else { 1.0 };
     // Чётные стороны: половинные картинки свечения делятся нацело.
     (window.as_vec2() * most * part / 2.0).round().as_uvec2().max(UVec2::splat(32)) * 2
 }
