@@ -64,6 +64,8 @@ fn hang(mut commands: Commands, s: Res<Session>, mut meshes: ResMut<Assets<Mesh>
             Fitting::Truck => truck(),
             Fitting::Board(c) => board(c, &wide),
             Fitting::Clock => clock(),
+            // Таблички, вывески магазинов и надписи рисует signs.rs.
+            Fitting::Plate(_) | Fitting::Shop(..) | Fitting::Title(..) | Fitting::Scrawl(..) => continue,
         } {
             commands.spawn((Part, Mesh3d(meshes.add(mesh)), MeshMaterial3d(inks[ink as usize].clone()), base * t));
         }
