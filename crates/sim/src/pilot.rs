@@ -118,6 +118,14 @@ impl Pilot {
                 if brings {
                     return do_it(hull, How::Press);
                 }
+                // Начатую вещь тянет до конца, глядя туда, где она сейчас.
+                let mine = match me.act.map(|a| a.job) {
+                    Some(Job::Haul(i)) if !v.cleared[i] => Some(i),
+                    _ => (0..f.junk.len()).find(|&i| g.story.hauled[i] > 0.0 && g.junk_at(i).is_some_and(|p| flat(p, me.p) < 6.0)),
+                };
+                if let Some(p) = mine.and_then(|i| g.junk_at(i)) {
+                    return Some(Errand { at: [p[0], p[1] + 0.5, p[2]], reach: 4.0, how: How::Hold, hot: false });
+                }
                 // Полоса: ближняя вещь, а вдвоём каждый берёт свою через одну.
                 let turn = (0..k).filter(|m| g.players[*m].up()).count();
                 let mut junk: Vec<(i32, usize)> = (0..f.junk.len()).filter(|i| !v.cleared[*i]).map(|i| (flat(core([f.junk[i].r.x0, G + 1, f.junk[i].r.z0]), me.p) as i32, i)).collect();
