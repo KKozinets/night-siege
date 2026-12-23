@@ -46,6 +46,8 @@ struct Job {
     detail: Detail,
     trim: Trim,
     task: Task<(Ready, Built)>,
+    /// Собрано, но в этот кадр уже не поместилось.
+    ready: Option<(Ready, Built)>,
 }
 /// Цена одного столба: время сборки и число граней.
 struct Built {
@@ -76,8 +78,12 @@ impl Chunks {
     }
 }
 
-/// С какого расстояния до столба видно мелочи в его комнатах, м.
+/// С какого расстояния до столба видно мелочи в его комнатах, а простому набору и мебель в их глубине, м. Порог один, чтобы столб перестраивался один раз.
 const NEAR: f32 = 12.0;
+/// Отошли на столько дальше — лишнее убираем, м.
+const SLACK: f32 = 6.0;
+/// Квадрат расстояния в чанках, до которого деревья остаются ветками, а не кубами.
+const TREES: i32 = 4;
 /// Расстояние по земле до столба чанков.
 fn gap(p: [f32; 3], k: Key) -> f32 {
     let side = |v: f32, k: i32| ((k * S) as f32 - v).max(v - ((k + 1) * S) as f32).max(0.0);
@@ -154,10 +160,14 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     // Готовое: ставим по нескольку столбов за кадр.
     let (mut placed, mut quads) = (0, 0);
     c.jobs.retain_mut(|j| {
-        if placed >= PER_FRAME || quads >= QUADS_PER_FRAME {
+        if placed >= PER_FRAME {
             return true;
         }
-        let Some((ready, b)) = check_ready(&mut j.task) else { return true };
+        if j.ready.is_none() {
+            j.ready = check_ready(&mut j.task);
+        }
+        // Предел считаем вместе с самим столбом: два тяжёлых за кадр не ставим, один ставим любой.
+        let Some((ready, b)) = j.ready.take_if(|r| placed == 0 || quads + r.1.quads <= QUADS_PER_FRAME) else { return true };
         let col = c.done.entry(j.key).or_default();
         (col.detail, col.trim) = (j.detail, j.trim);
         place(&mut commands, &mut meshes, &looks, col, j.key, ready);
@@ -188,8 +198,14 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
 
     // Квадрат расстояния до столба решает, насколько он подробный.
     let lush = quality.grass();
-    let fine = quality.fine().pow(2);
-    let detail = |d: i32| if lush.is_some_and(|g| d <= g * g) { Detail::Lush } else if d <= fine { Detail::Fine } else { Detail::Far };
+    let fine = quality.fine();
+    let detail = |k: &Key, d: i32, room: f32| match d <= fine {
+        _ if lush.is_some_and(|g| d <= g * g) => Detail::Lush,
+        true if quality.rich() || gap(me, *k) < room => Detail::Fine,
+        true => Detail::Mid,
+        false if d <= TREES => Detail::Trees,
+        false => Detail::Far,
+    };
     // Мелочи в комнатах видны только вблизи и на своём этаже с соседними.
     let level = tier(me[1] as i32);
     let trim = |k: &Key, d: i32, room: f32| match (gap(me, *k) < room, quality.rich()) {
@@ -202,7 +218,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     for (k, col) in &c.done {
         let d = far(k);
         let back = ((d as f32).sqrt() - 1.0).max(0.0).powi(2) as i32;
-        if col.detail < detail(d) || col.detail > detail(back) || !fits(col.trim, trim(k, d, NEAR), trim(k, back, NEAR + 6.0), me[1]) {
+        if col.detail < detail(k, d, NEAR) || col.detail > detail(k, back, NEAR + SLACK) || !fits(col.trim, trim(k, d, NEAR), trim(k, back, NEAR + SLACK), me[1]) {
             c.stale.insert(*k);
         }
     }
@@ -228,8 +244,8 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
         let r = Region::cut(session.world(), key.0 * S, key.1 * S).with(&session.city().cars);
-        let (detail, trim, rich) = (detail(d), trim(&key, d, NEAR), quality.trim());
-        c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r, detail, trim, rich) }) });
+        let (detail, trim, rich) = (detail(&key, d, NEAR), trim(&key, d, NEAR), quality.trim());
+        c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r, detail, trim, rich) }), ready: None });
     }
 }
 
