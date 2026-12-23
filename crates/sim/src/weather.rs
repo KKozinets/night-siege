@@ -39,7 +39,7 @@ pub struct Weather {
 
 /// Блок держит дождь. Решётки и столбы не держат.
 pub fn sheds(b: B) -> bool {
-    !b.clear() || matches!(b, B::Glass | B::CarGlass)
+    !b.clear() || matches!(b, B::Glass | B::Grate | B::CarGlass)
 }
 /// Над клеткой ничего нет до самого неба: туда попадает дождь.
 pub fn open_sky(w: &World, c: Cell) -> bool {

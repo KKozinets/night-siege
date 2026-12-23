@@ -1,6 +1,6 @@
 //! У каждого здания своя история: находка, опасность или новый проход, и записка о нём.
 use crate::city::*;
-use crate::tales::{self, Facts, Tale};
+use crate::tales::{Facts, Tale, Told, Trace};
 use world::*;
 use std::collections::HashSet;
 
@@ -30,12 +30,11 @@ pub(crate) fn outer_wall(b: B) -> bool {
     matches!(b, Panel | PanelB | PanelT | Brick | BrickY | BrickW | Clinker | Stucco | StuccoG | StuccoR | StuccoB | StuccoY | Siding | Granite | Concrete)
 }
 
-/// Кто оставил записку, где она лежит и о чём.
-type Told = Vec<(Cell, Tale, Facts)>;
-
 impl City {
-    pub(crate) fn stories(&mut self) {
-        self.bridges_between();
+    /// Отдаёт пустые листки, на которых ещё писать, и следы без записки: проломы и доски между домами.
+    pub(crate) fn stories(&mut self) -> (Told, Vec<Trace>) {
+        let mut traces = vec![];
+        self.bridges_between(&mut traces);
         let mut told = Told::new();
         for i in 0..self.places.len() {
             let (k, floors) = (self.places[i].kind, self.places[i].floors);
@@ -77,22 +76,15 @@ impl City {
                 self.tell(i, s, &mut told);
             }
             if k == Kind::Flat {
-                self.breach(i);
+                self.breach(i, &mut traces);
                 self.roof_things(i);
             }
         }
-        // Тексты раздаём в конце, когда известно, сколько их нужно: без повторов на весь город.
-        let list: Vec<(Tale, Facts)> = told.iter().map(|t| (t.1, t.2)).collect();
-        for ((at, ..), text) in told.into_iter().zip(tales::deal(self.r.0, &list)) {
-            if let (Some(text), Some(page)) = (text, self.notes.get_mut(&at)) {
-                page.0 = text;
-            }
-        }
-        self.notes.retain(|_, page| !page.0.is_empty());
+        (told, traces)
     }
 
     /// Свободные клетки этажа внутри здания.
-    fn floor_cells(&self, i: usize, f: i32) -> Vec<Cell> {
+    pub(crate) fn floor_cells(&self, i: usize, f: i32) -> Vec<Cell> {
         let r = self.places[i].r;
         let y = G + 1 + f * FLOOR;
         let (mut v, mut up) = (vec![], vec![]);
@@ -130,12 +122,12 @@ impl City {
         let last = (0..8).step_by(2).filter(|&k| open[k]).count() < 2 && (0..8).step_by(2).any(|k| matches!(side(k), B::Bath | B::Bed));
         !doors && !shut && !last && turns == 2 && (0..8).step_by(2).any(|k| !open[k]) && (0..8).step_by(2).any(|k| open[k])
     }
-    fn put_box(&mut self, c: Cell, b: B, kind: Kind, theme: Theme) {
+    pub(crate) fn put_box(&mut self, c: Cell, b: B, kind: Kind, theme: Theme) {
         self.w.put(c[0], c[1], c[2], b);
         self.boxes.push((c, kind, theme));
     }
     /// Ставит ящики в подходящие места из списка, возвращает где.
-    fn scatter(&mut self, cells: &[Cell], what: &[(B, Theme)], kind: Kind) -> Vec<Cell> {
+    pub(crate) fn scatter(&mut self, cells: &[Cell], what: &[(B, Theme)], kind: Kind) -> Vec<Cell> {
         let mut out = vec![];
         for &(b, t) in what {
             for _ in 0..40 {
@@ -172,7 +164,7 @@ impl City {
     fn leaf(&mut self, i: usize, stash: Option<Cell>, about: Option<Cell>, tale: Tale, facts: Facts, told: &mut Told) {
         let page = self.note(i, stash, String::new(), about);
         if stash.is_some() || tale == Tale::Doctor {
-            told.extend(page.map(|c| (c, tale, facts)));
+            told.extend(page.map(|c| (c, tale, facts.words())));
         }
     }
     /// Комнаты квартиры за входной дверью: меньшая из двух сторон двери.
@@ -205,7 +197,7 @@ impl City {
         }
         best.unwrap_or_default()
     }
-    fn flat_of(&mut self, i: usize, low: i32) -> Option<(Cell, Vec<Cell>, u32)> {
+    pub(crate) fn flat_of(&mut self, i: usize, low: i32) -> Option<(Cell, Vec<Cell>, u32)> {
         let r = self.places[i].r;
         let mut can: Vec<(Cell, u32)> = self.flats.iter().filter(|(c, _)| r.has(c[0], c[2]) && c[1] >= G + 1 + low * FLOOR && self.w.get(**c) != B::Boards).map(|(c, n)| (*c, *n)).collect();
         can.sort();
@@ -320,7 +312,7 @@ impl City {
                 };
                 self.scatter(&cells, &[(B::Candle, Theme::Plain); 5], kind);
                 let c = self.scatter(&cells, &[(B::Crate, Theme::Doctor)], kind);
-                self.leaf(i, c.first().copied(), None, Tale::Cult, Facts::default(), told);
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Cult, Facts::default(), told);
             }
             S::Hatch => {
                 let cells = self.floor_cells(i, 0);
@@ -377,7 +369,8 @@ impl City {
             }
             S::Quarantine => {
                 self.tell(i, S::Nest, told);
-                self.leaf(i, None, None, Tale::Doctor, Facts::default(), told);
+                let nest = self.nests.last().copied();
+                self.leaf(i, None, nest, Tale::Doctor, Facts::default(), told);
             }
             S::Workshop => {
                 let cells: Vec<Cell> = self.floor_cells(i, 0);
@@ -464,7 +457,7 @@ impl City {
     }
 
     /// Доски между крышами и проломы в общих стенах соседних домов.
-    fn bridges_between(&mut self) {
+    fn bridges_between(&mut self, traces: &mut Vec<Trace>) {
         for i in 0..self.places.len() {
             for j in i + 1..self.places.len() {
                 let (p, q) = (self.places[i].clone(), self.places[j].clone());
@@ -492,6 +485,7 @@ impl City {
                                 self.w.put(c[0], c[1], c[2], B::Air);
                             }
                         }
+                        traces.push((Tale::Passage, i, j, at(from, y, s)));
                     }
                 } else if (3..=9).contains(&gap) && p.floors == q.floors && self.r.chance(0.55) {
                     let y = G + p.floors * FLOOR;
@@ -504,6 +498,7 @@ impl City {
                             self.w.put(c[0], c[1], c[2], B::WoodD);
                             self.w.put(c[0], c[1] + 1, c[2], B::Air);
                         }
+                        traces.push((Tale::Plank, i, j, at((from + to) / 2, y + 1, s)));
                     }
                 }
             }
@@ -511,7 +506,7 @@ impl City {
     }
 
     /// Проломы между соседними квартирами: мародёры не ломали двери, а шли сквозь стены.
-    fn breach(&mut self, i: usize) {
+    fn breach(&mut self, i: usize, traces: &mut Vec<Trace>) {
         let floors = self.places[i].floors;
         if floors < 3 || !self.r.chance(0.45) {
             return;
@@ -543,6 +538,7 @@ impl City {
             for h in 0..2 {
                 self.w.put(c[0], y + h, c[2], B::Air);
             }
+            traces.push((Tale::Breach, i, i, c));
         }
     }
 

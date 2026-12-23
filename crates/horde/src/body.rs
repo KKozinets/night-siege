@@ -81,6 +81,8 @@ pub struct Body {
     pub(crate) turn: f32,
     /// Своя скорость: одни волочат ноги, другие идут бодрее.
     pace: f32,
+    /// Бежит туда, где громко шумели.
+    pub(crate) rush: bool,
     /// В какую сторону тело обходит человека в этой погоне. None — идёт прямо.
     flank: Option<Side>,
     /// Место у цели погони. Считается заново каждый шаг.
@@ -120,6 +122,7 @@ impl Body {
             off: [r.f() * 0.5 - 0.25, r.f() * 0.5 - 0.25],
             turn: r.f() * 6.28,
             pace: 0.86 + r.f() * 0.26,
+            rush: false,
             flank: None,
             spot: None,
         }
@@ -138,6 +141,7 @@ impl Body {
     /// Пойти проверить место и осмотреться там t секунд.
     pub(crate) fn check(&mut self, at: u32, t: f32, lost: bool) {
         self.mode = Mode::Look { at, t, lost };
+        self.rush = false;
         self.path.clear();
         self.want = Some(at);
     }
@@ -285,7 +289,7 @@ impl Horde {
                     }
                     return;
                 }
-                if lost { pace.seek } else { pace.look }
+                if lost || b.rush { pace.seek } else { pace.look }
             }
             Mode::Duty => {
                 if b.path.is_empty() && b.want.is_none() {

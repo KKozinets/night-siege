@@ -111,6 +111,15 @@ pub enum Fitting {
     Board(crate::Civic),
     /// Часы на башне. Клетка — перед стеной, середина циферблата.
     Clock,
+    // Всё, что ниже, развешивает `signs`, текст отдаёт `City::words`. Клетка — перед стеной, у надписи с меньшей координатой.
+    /// Табличка с улицей и номером, две клетки: номер места.
+    Plate(u32),
+    /// Вывеска магазина: строка `SHOPS` и длина в клетках.
+    Shop(u8, u8),
+    /// Название здания над входом: номер места, длина и высота в клетках.
+    Title(u32, u8, u8),
+    /// Надпись краской, четыре клетки на две: номер текста и этаж гнезда, 0 — надпись не о гнезде.
+    Scrawl(u8, u8),
 }
 
 /// Здание, которое улей и карта называют по имени.
@@ -147,6 +156,8 @@ pub struct City {
     pub fittings: Vec<(Fitting, Cell, u8)>,
     /// Брошенные машины и та, на которой уезжают.
     pub cars: Vec<Auto>,
+    /// Следы катастрофы: что случилось и где. Клетка — ящик, который там стоит.
+    pub events: Vec<(crate::Event, Cell)>,
     pub(crate) river: Vec<i32>,
     /// Расстояние до воды, не больше 60; 0 в воде.
     shore: Vec<u8>,
@@ -156,6 +167,8 @@ pub struct City {
     pub(crate) plan: Plan,
     /// Занято домом, его двором и подходом к двери.
     pub(crate) busy: Vec<bool>,
+    /// Магазины без вывесок, пока город строится.
+    pub(crate) shops: Vec<crate::signs::Shop>,
     /// Торцы домов, пока город строится.
     pub(crate) sides: Vec<Side>,
     pub(crate) core: (i32, i32),
@@ -218,7 +231,7 @@ impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], cars: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], cars: vec![], events: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], shops: vec![], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
         let river = River { base: c.r.range(NX * 2 / 5, NX * 3 / 5) as f32, p: [c.r.f() * 6.3, c.r.f() * 6.3] };
         let bones = Bones::new(&mut c.r, &river);
         c.plan.enclose(&bones.ring);
@@ -227,9 +240,13 @@ impl City {
         c.quarters();
         c.country(&farms, &base);
         c.apart(0, 0, City::fleet);
+        c.number_houses();
         c.number_flats();
-        c.stories();
+        let (mut told, traces) = c.stories();
         c.army_notes(&base);
+        told.extend(c.events());
+        told.extend(c.clues(&traces));
+        c.letters(told);
         c.entries();
         c.finish();
         c.climbs();
@@ -237,6 +254,8 @@ impl City {
         c.ledges();
         c.halls();
         c.bloom();
+        c.signs();
+        c.bars();
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();
@@ -264,12 +283,12 @@ impl City {
     /// По ней сохранение узнаёт, что генератор изменился или что партия поменяла в городе то, о чём сохранение не знает.
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
-        // built, busy, sides, rich и parks нужны только стройке, дальше их никто не читает.
-        let City { w: _, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, gates, fittings, cars, river, shore, built: _, plan, busy: _, sides: _, parks: _, core, theme, last: _, r } = self;
+        // built, busy, shops, sides, rich и parks нужны только стройке, дальше их никто не читает.
+        let City { w: _, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, gates, fittings, cars, events, river, shore, built: _, plan, busy: _, shops: _, sides: _, parks: _, core, theme, last: _, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
         (boxes, flats, places, blocks, grade, bridges, spans, start, car).hash(d);
-        (nests, gates, fittings, cars, river, shore, core, theme, r.0).hash(d);
+        (nests, gates, fittings, cars, events, river, shore, core, theme, r.0).hash(d);
         plan.digest(d);
     }
 
@@ -577,8 +596,8 @@ impl City {
     }
 
     pub(crate) fn name(&mut self, r: Rect, kind: Kind, floors: i32, what: &str, street: &str) {
-        let n = self.places.iter().filter(|p| p.name.contains(street)).count() * 2 + 1;
-        self.places.push(Place { r, kind, floors, name: format!("{what}, {street} {n}") });
+        // Номер допишет number_houses, когда на улице появятся все дома.
+        self.places.push(Place { r, kind, floors, name: format!("{what}, {street}") });
     }
 
     /// Ряд участков; face говорит, куда выходят калитки.

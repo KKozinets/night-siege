@@ -5,6 +5,7 @@
 //! улей отвечает событиями для разума, вспышками для графики и ударами по людям.
 mod body;
 mod crowd;
+mod echo;
 mod grow;
 mod lairs;
 mod news;
@@ -17,6 +18,7 @@ mod sense;
 mod tuning;
 
 pub use body::{Body, Mode, Side};
+pub use echo::{Act, Acts, Hearing, Marks, Muffle};
 pub use pack::{Group, Order, Task};
 pub use path::{around, ledge};
 pub use peek::Whisper;
@@ -103,6 +105,54 @@ impl Default for Sighting {
     }
 }
 
+/// След, по которому видно, что здесь был человек.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Clue {
+    /// Выбитое окно.
+    Window,
+    /// С двери или окна сняли доски.
+    Boards,
+    Blood,
+    /// Стреляные гильзы.
+    Shells,
+}
+impl Clue {
+    pub fn name(self) -> &'static str {
+        match self {
+            Clue::Window => "выбитое окно",
+            Clue::Boards => "снятые доски",
+            Clue::Blood => "свежая кровь",
+            Clue::Shells => "стреляные гильзы",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Mark {
+    pub kind: Clue,
+    pub at: Cell,
+    /// Когда оставлен.
+    pub t: f32,
+}
+
+/// Кровь высыхает и больше никуда не ведёт.
+const DRY: f32 = 600.0;
+/// Больше следов не помнят: самые старые затаптывают.
+const MARKS: usize = 120;
+
+impl Traces {
+    /// Человек оставил след. Рядом с таким же нового не видно, он только освежает старый.
+    pub fn leave(&mut self, kind: Clue, at: Cell, t: f32) {
+        if let Some(m) = self.marks.iter_mut().find(|m| m.kind == kind && dist(mid(m.at), mid(at)) < 3.0) {
+            m.t = t;
+            return;
+        }
+        if self.marks.len() >= MARKS {
+            self.marks.remove(0);
+        }
+        self.marks.push(Mark { kind, at, t });
+    }
+}
+
 /// Следы людей, которые тела ещё не заметили.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Traces {
@@ -110,6 +160,8 @@ pub struct Traces {
     pub doors: Vec<Cell>,
     /// Обысканные ящики.
     pub boxes: Vec<Cell>,
+    /// Что ещё осталось после человека.
+    pub marks: Vec<Mark>,
     /// Кто-то ставит детали в машину.
     pub car_work: bool,
 }
@@ -191,6 +243,9 @@ pub struct Horde {
     /// Рабочая память поиска пути: между шагами в ней ничего нужного нет.
     #[serde(skip)]
     maze: path::Maze,
+    /// Рабочая память звука, такая же.
+    #[serde(skip)]
+    echo: echo::Echo,
     /// Клетка и тело погони, которое в ней стоит или уже шагает в неё. Собирается заново каждый шаг.
     #[serde(skip)]
     held: Map<u32, usize>,
@@ -275,6 +330,8 @@ impl Horde {
         (b.p, b.node, b.aware, b.saw) = (p, node, 1.0, Some(p));
         // Только что заметило: иначе тело, которое случайно стоит спиной, теряет человека на первом же шаге.
         (b.sees, b.since) = (true, 0.0);
+        // Кому нужен другой вид, тот ставит его после.
+        b.breed = Breed::Plain;
         b.hunt(i, who, 0.0);
     }
     /// Мёртвое тело рядом с точкой.

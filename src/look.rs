@@ -35,17 +35,16 @@ pub struct BlockLook {
     special: Vec4,
     #[uniform(105)]
     more: Vec4,
-    /// x: от 1 — с пятнами, потёками и зерном поверх текстур, сверх единицы — сила дождя. y, z: слои пламени и слизи. w: насколько мокро на улице.
+    /// x: 1 — с пятнами, потёками и зерном поверх текстур. y, z: слои пламени и слизи.
     #[uniform(106)]
     rich: Vec4,
+    /// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт.
+    #[uniform(107)]
+    air: Vec4,
 }
 impl BlockLook {
-    /// Насколько мокро и льёт ли сейчас: от дождя на лужах круги.
-    pub fn wet(&mut self, k: f32, rain: f32) {
-        self.rich.w = k;
-        if self.rich.x > 0.5 {
-            self.rich.x = 1.0 + rain;
-        }
+    pub fn weather(&mut self, wet: f32, gloom: f32, rain: f32) {
+        self.air = Vec4::new(wet, gloom, rain, 0.0);
     }
 }
 impl From<&BlockLook> for Plain {
@@ -89,7 +88,7 @@ impl Looks {
         let (side, rich) = (colors.width() as usize, quality.rich());
         let details = images.add(details);
         let water = waters.add(WaterMaterial::new(details.clone(), Kind::of(quality)));
-        let look = BlockLook { colors: images.add(colors), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, 0.0) };
+        let look = BlockLook { colors: images.add(colors), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, 0.0), air: Vec4::ZERO };
         let mut make = |alpha_mode: AlphaMode| all.add(ExtendedMaterial { base: StandardMaterial { alpha_mode, ..default() }, extension: look.clone() });
         Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend), water }
     }
