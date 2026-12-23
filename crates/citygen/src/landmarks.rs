@@ -676,11 +676,10 @@ impl City {
             }
         }
         for v in (15..d - 2).step_by(6) {
-            for u in (3..w - 7).step_by(8) {
-                if self.r.chance(0.6) {
+            for u in (3..w - 6).step_by(7) {
+                if self.r.chance(0.5) {
                     let r = p.rect((u, v), (u + 5, v + 1));
-                    let (paint, flip) = (self.r.pick(&[7, 7, 4]), self.r.chance(0.5));
-                    let state = self.r.pick(&[State::Whole, State::Whole, State::DoorOpen, State::Smashed]);
+                    let (paint, flip, state) = self.apart(r.x0, r.z0, |c| (c.r.pick(&[7, 7, 4]), c.r.chance(0.5), c.r.pick(&[State::Whole, State::Whole, State::DoorOpen, State::Smashed])));
                     self.stand_auto(Auto { at: [r.x0, G + 1, r.z0], model: Model::Minibus, state, paint, along: r.d() > r.w(), flip, yaw: 0 }, false);
                 }
             }

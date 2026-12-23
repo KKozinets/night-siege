@@ -121,6 +121,14 @@ impl Auto {
 }
 
 impl City {
+    /// Машины разыгрываются своими числами: новая модель или цвет не меняют остальной город.
+    pub(crate) fn apart<T>(&mut self, x: i32, z: i32, f: impl FnOnce(&mut Self) -> T) -> T {
+        let own = Rng::new(self.r.0 ^ (x as u64) << 40 ^ (z as u64) << 20);
+        let keep = std::mem::replace(&mut self.r, own);
+        let v = f(self);
+        self.r = keep;
+        v
+    }
     /// Что за машину бросили в этом месте: не длиннее long клеток.
     fn auto(&mut self, (x, z): (i32, i32), long: i32) -> (Model, State, u8) {
         use Model::*;
@@ -170,16 +178,17 @@ impl City {
     }
     /// То же на этаже паркинга: g — слой, на котором стоят колёса.
     pub(crate) fn park_at(&mut self, x: i32, g: i32, z: i32, along: bool) -> Option<Cell> {
-        let (model, state, paint) = self.auto((x, z), 4);
-        let flip = self.r.chance(0.5);
+        let ((model, state, paint), flip) = self.apart(x, z, |c| (c.auto((x, z), 4), c.r.chance(0.5)));
         self.stand_auto(Auto { at: [x, g + 1, z], model, state, paint, along, flip, yaw: 0 }, false)
     }
     /// Машина у обочины: точка середины, куда едут (вдоль оси и в сторону минуса ли).
     pub(crate) fn park_street(&mut self, (x, z): (f32, f32), along: bool, flip: bool) {
-        let (model, state, paint) = self.auto((x as i32, z as i32), 7);
+        let ((model, state, paint), back, yaw) = self.apart(x as i32, z as i32, |c| {
+            let auto = c.auto((x as i32, z as i32), 7);
+            (auto, c.r.chance(0.12), if c.r.chance(0.6) { c.r.range(-5, 6) as i8 } else { 0 })
+        });
         // Кто-то развернулся поперёк потока или бросил машину носом назад.
-        let flip = flip != self.r.chance(0.12);
-        let yaw = if self.r.chance(0.6) { self.r.range(-5, 6) as i8 } else { 0 };
+        let flip = flip != back;
         let mut a = Auto { at: [0, G + 1, 0], model, state, paint, along, flip, yaw };
         let (w, d) = a.size();
         (a.at[0], a.at[2]) = ((x - w as f32 / 2.0).round() as i32, (z - d as f32 / 2.0).round() as i32);

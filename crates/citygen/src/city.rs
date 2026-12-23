@@ -202,7 +202,7 @@ impl City {
         c.network(bones);
         c.quarters();
         c.country(&farms, &base);
-        c.fleet();
+        c.apart(0, 0, City::fleet);
         c.number_flats();
         c.stories();
         c.army_notes(&base);
