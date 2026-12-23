@@ -253,7 +253,7 @@ impl Horde {
     /// Поставить тело i на клетку графа node и пустить в погоню за человеком who. Для проверок.
     pub fn put(&mut self, i: usize, p: V3, node: u32, who: usize) {
         let b = &mut self.bodies[i];
-        (b.p, b.node, b.aware, b.saw) = (p, node, 1.0, Some(p));
+        (b.p, b.node, b.aware, b.saw, b.sees) = (p, node, 1.0, Some(p), true);
         b.hunt(i, who, 0.0);
     }
     /// Мёртвое тело рядом с точкой.
@@ -296,7 +296,7 @@ impl Horde {
         b.hp -= if quiet { 100.0 } else { dmg };
         // Удар сбивает замах, но не подряд: иначе одно тело в дверях можно было бы держать оглушённым, сколько хватит сил.
         if b.stun <= -body::STEADY || quiet {
-            b.stun = 0.55;
+            b.stun = b.stun.max(0.55);
         }
         b.aware = b.aware.max(if quiet { 0.0 } else { 0.8 });
         let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);

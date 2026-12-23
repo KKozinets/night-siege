@@ -15,6 +15,8 @@ fn live(g: &mut Game, secs: f64) -> usize {
     while g.lived < till {
         let was = g.horde.bodies.len();
         g.players[0].hp = 1000.0;
+        // Искусанный умер бы от заражения.
+        g.players[0].health = Health::default();
         g.step(DT, &[]);
         // После конца партии время стоит, и ждать новых стай можно вечно.
         assert!(g.end.is_none(), "человек погиб на {:.0} с: {:?}", g.lived, g.players[0].health.cause);
