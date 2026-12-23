@@ -1,0 +1,22 @@
+// Город шумит сам. Улей не отличает эти звуки от человека и ходит их проверять.
+// every — секунд между шумами днём, на весь город; глубокой ночью они чаще: пауза короче в night раз.
+// У шума: как он называется в донесении разуму, на сколько клеток слышен, где раздаётся, какой звук слышит игрок,
+// вес при выборе. times и gap — сколько раз повторяется и через сколько секунд. breaks — окно остаётся разбитым.
+(
+    every: 24.0,
+    night: 0.5,
+    kinds: [
+        (label: "хлопок двери", radius: 14.0, at: Door, fx: Door, weight: 5.0),
+        (label: "звон посуды", radius: 11.0, at: Kitchen, fx: Dishes, weight: 4.0),
+        (label: "удары по трубе", radius: 9.0, at: Kitchen, fx: Clang, weight: 2.0, times: Some((2, 5)), gap: 1.6),
+        (label: "звон стекла", radius: 24.0, at: Window, fx: Glass, weight: 1.5, breaks: true),
+        (label: "грохот обвала", radius: 40.0, at: Window, fx: Rubble, weight: 1.0),
+        (label: "лязг железа", radius: 20.0, at: Roof, fx: Clang, weight: 3.0, times: Some((1, 4)), gap: 2.5),
+        (label: "вой сигнализации", radius: 35.0, at: Car, fx: Alarm, weight: 1.0, times: Some((5, 9)), gap: 3.0),
+        (label: "лай собаки", radius: 28.0, at: Yard, fx: Dog, weight: 3.0, times: Some((2, 6)), gap: 1.4),
+        (label: "гул и треск проводов", radius: 12.0, at: Yard, fx: Hum, weight: 2.0),
+        (label: "грохот мусорного бака", radius: 16.0, at: Yard, fx: Clang, weight: 2.0),
+        (label: "треск дерева", radius: 16.0, at: Tree, fx: Crack, weight: 3.0),
+        (label: "скрип качелей", radius: 9.0, at: Yard, fx: Creak, weight: 2.0, times: Some((2, 5)), gap: 2.0),
+    ],
+)

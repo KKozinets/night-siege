@@ -168,6 +168,7 @@ impl Game {
             self.launch(k, w, round, 1.0, spread);
         } else {
             self.fx.push((Fx::Shot, p));
+            self.horde.traces.leave(Clue::Shells, cell(p), self.time);
             let spec = self.rules.rounds[round as usize].clone().expect("патрон описан в weapons.ron");
             for _ in 0..spec.pellets {
                 let d = self.scatter(d, spread + spec.spread);

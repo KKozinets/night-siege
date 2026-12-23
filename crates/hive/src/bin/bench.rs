@@ -16,6 +16,8 @@ enum Scene {
     Mind,
     /// Все стаи идут к человеку на улице и нападают.
     Siege,
+    /// То же, а в соседнем доме трижды в секунду топают и раз в секунду стреляют: звук расходится по комнатам.
+    Noise,
 }
 
 fn main() {
@@ -25,7 +27,7 @@ fn main() {
     }
     println!("тел | сцена | кадр в среднем, мс | 99 из 100 не дольше | худший | из них разум: в среднем, худший");
     for n in sizes {
-        for (scene, name) in [(Scene::Quiet, "тишина"), (Scene::Mind, "разум"), (Scene::Siege, "осада")] {
+        for (scene, name) in [(Scene::Quiet, "тишина"), (Scene::Mind, "разум"), (Scene::Siege, "осада"), (Scene::Noise, "осада и шум в доме")] {
             let (mut all, mut mind) = play(n, scene);
             let ms = |d: Duration| d.as_secs_f64() * 1000.0;
             let mean = |v: &[Duration]| ms(v.iter().sum::<Duration>()) / v.len() as f64;
@@ -44,18 +46,24 @@ fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>) {
     let density = bodies.div_ceil(PER) as f32 / horde::GROUPS as f32;
     let mut g = Game::start(Setup { density, ..Setup::new(1, &rules) }, rules).expect("настройки подходят");
     let street = around(&g.nav, g.nav.snap(cell(g.players[0].p)).expect("старт стоит на земле"), 3000, 1).into_iter().find(|&n| g.nav.cells[n as usize][1] == G + 1 && g.c.place_at(g.nav.cells[n as usize]).is_none()).expect("рядом есть улица");
-    let at = if scene == Scene::Siege { mid(g.nav.cells[street as usize]) } else { [12.5, 40.0, 12.5] };
-    if scene == Scene::Siege {
+    let siege = matches!(scene, Scene::Siege | Scene::Noise);
+    let at = if siege { mid(g.nav.cells[street as usize]) } else { [12.5, 40.0, 12.5] };
+    if siege {
         for k in 0..g.horde.groups.len() {
             g.horde.order(&mut g.rng, k, Task::Go, String::new(), around(&g.nav, street, 24, 3), None);
         }
     }
     let mut mind = (scene == Scene::Mind).then(|| Mind::new(&g));
     let (mut all, mut thought) = (vec![], vec![]);
-    for _ in 0..1800 {
+    // Комната на верхнем этаже ближайшего многоэтажного дома.
+    let room = (0..g.nav.cells.len()).map(|n| g.nav.cells[n]).filter(|&c| c[1] == G + 1 + 2 * FLOOR && g.roofed(c) && g.c.w.get(c) == B::Air).map(mid).min_by(|a, b| dist(*a, at).total_cmp(&dist(*b, at))).expect("рядом есть дом");
+    for n in 0..1800 {
         g.players[0].p = at;
         g.players[0].hp = 1000.0;
         let t = Instant::now();
+        if scene == Scene::Noise && n % 10 == 0 {
+            g.sound(room, if n % 30 == 0 { Sound::Shot } else { Sound::Stomp });
+        }
         g.step(DT, &[]);
         let a = t.elapsed();
         if let Some(m) = &mut mind {

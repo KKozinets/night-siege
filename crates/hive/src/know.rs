@@ -89,6 +89,11 @@ pub struct Heard {
 
 /// Дальше стольких клеток ошибки уже не ясно, в каком доме шумели.
 const SURE: f32 = 7.0;
+/// Шум считают человеческим, если человек с такой вероятностью и так был не дальше HERE клеток от этого места.
+const LIKELY: f32 = 0.04;
+const HERE: f32 = 60.0;
+/// При такой вероятности встретить человека рядом с шумом улей верит ему наполовину.
+const CITY: f32 = 0.01;
 
 /// Пропущенное при сохранении — постоянная часть: после загрузки она считается по городу заново.
 #[derive(Serialize, Deserialize)]
@@ -277,10 +282,16 @@ impl Knowledge {
                     if let Some(site) = self.site_at(*at).filter(|_| *err <= SURE) {
                         let h = Heard { t, site, at: *at };
                         self.heard = Some(h);
-                        self.habits.noise(h);
+                        // Там, где человека и не ждали, пустой шум ничего о нём не говорит: город шумит сам.
+                        if self.fields.iter().any(|f| self.within(f, mid(*at), HERE) > LIKELY) {
+                            self.habits.noise(h);
+                        }
                     }
                 }
-                self.hint(t, *at, err + 12.0, if *quiet { 0.6 } else { 0.8 });
+                // Мог шуметь и сам город. Чем меньше шансов, что человек успел туда дойти, тем меньше веры.
+                let r = err + 12.0;
+                let there = self.fields.iter().map(|f| self.within(f, mid(*at), r + 40.0)).fold(0.0, f32::max);
+                self.hint(t, *at, r, if *quiet { 0.6 } else { 0.8 } * there / (there + CITY));
             }
             // Когда человек оставил след, неизвестно: он мог уйти далеко.
             Event::Trace { at, what, .. } => {

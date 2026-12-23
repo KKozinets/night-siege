@@ -6,7 +6,7 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 use std::path::Path;
-use world::B;
+use world::{B, Fx};
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct ItemSpec {
@@ -494,6 +494,46 @@ pub struct Lamp {
     pub vis: f32,
 }
 
+/// Где в городе сам собой раздаётся шум.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Nook {
+    Door,
+    /// Целое окно; у высокого дома оно может быть на любом этаже.
+    Window,
+    /// Кухня, у холодильника.
+    Kitchen,
+    /// Брошенная машина.
+    Car,
+    /// Крыша дома.
+    Roof,
+    /// Дерево.
+    Tree,
+    /// Улица или двор под открытым небом.
+    Yard,
+}
+/// Шум самого города: смысл чисел описан в data/stray.ron.
+#[derive(Deserialize, Clone, Debug)]
+pub struct StrayKind {
+    pub label: String,
+    pub radius: f32,
+    pub at: Nook,
+    pub fx: Fx,
+    pub weight: f32,
+    #[serde(default)]
+    pub times: Option<(u32, u32)>,
+    #[serde(default)]
+    pub gap: f32,
+    /// Стекло и правда выпадает из окна.
+    #[serde(default)]
+    pub breaks: bool,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct StrayRules {
+    pub every: f32,
+    pub night: f32,
+    pub kinds: Vec<StrayKind>,
+}
+
 /// Границы настройки и обычное значение.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Scale {
@@ -554,6 +594,8 @@ pub struct Rules {
     pub sight: Sight,
     /// Поведение тел улья.
     pub horde: horde::Tuning,
+    /// Шумы самого города.
+    pub stray: StrayRules,
     pub modes: Modes,
     /// Сверка текста файлов данных: повтор партии возможен только с теми же данными.
     pub print: u64,
@@ -563,7 +605,7 @@ pub struct Rules {
     pub hour: f32,
 }
 
-const FILES: [(&str, &str); 10] = [
+const FILES: [(&str, &str); 12] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
     ("bombs.ron", include_str!("../data/bombs.ron")),
@@ -574,6 +616,8 @@ const FILES: [(&str, &str); 10] = [
     ("sight.ron", include_str!("../data/sight.ron")),
     ("horde.ron", include_str!("../data/horde.ron")),
     ("modes.ron", include_str!("../data/modes.ron")),
+    ("hearing.ron", include_str!("../data/hearing.ron")),
+    ("stray.ron", include_str!("../data/stray.ron")),
 ];
 
 impl Rules {
@@ -608,7 +652,11 @@ impl Rules {
         let sounds: HashMap<Sound, SoundSpec> = get(&read, "noise.ron")?;
         let loot: Loot = get(&read, "loot.ron")?;
         let sight: Sight = get(&read, "sight.ron")?;
-        let horde: horde::Tuning = get(&read, "horde.ron")?;
+        let horde: horde::Tuning = horde::Tuning { hearing: get(&read, "hearing.ron")?, ..get(&read, "horde.ron")? };
+        let stray: StrayRules = get(&read, "stray.ron")?;
+        if stray.kinds.is_empty() {
+            return Err("stray.ron: kinds пуст".into());
+        }
         let modes: Modes = get(&read, "modes.ron")?;
         if let Some(d) = DIFFICULTIES.iter().find(|d| !modes.levels.contains_key(d)) {
             return Err(format!("modes.ron: нет уровня сложности {d:?}"));
@@ -643,6 +691,7 @@ impl Rules {
             loot,
             sight,
             horde,
+            stray,
             print,
             level: modes.level(Difficulty::Normal).clone(),
             modes,
@@ -672,6 +721,9 @@ impl Rules {
         for s in &mut self.sounds {
             s.radius *= l.hearing;
             s.crouch = s.crouch.map(|r| r * l.hearing);
+        }
+        for n in &mut self.stray.kinds {
+            n.radius *= l.hearing;
         }
         for w in &mut self.locks {
             w.noise *= l.hearing;

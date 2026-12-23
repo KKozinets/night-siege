@@ -2,7 +2,7 @@
 use crate::{Error, layout};
 use horde::{Event, Flow, Horde};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use sim::{Bottle, Drop, End, Fire, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Trap};
+use sim::{Bottle, Drop, End, Fire, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Stray, Trap};
 use std::collections::BTreeMap;
 use std::hash::Hasher;
 use world::*;
@@ -100,6 +100,7 @@ pub(crate) struct State<'a> {
     end: Option<End>,
     key_at: (usize, i32),
     rng: Ref<'a, Rng>,
+    stray: Ref<'a, Stray>,
     /// Изменённые блоки города.
     blocks: Vec<(Cell, B)>,
     nav: NavPatch,
@@ -155,6 +156,7 @@ impl<'a> State<'a> {
             key_at,
             links,
             rng,
+            stray,
         } = g;
         Ok(State {
             gen_version: citygen::GEN,
@@ -182,6 +184,7 @@ impl<'a> State<'a> {
             end: *end,
             key_at: *key_at,
             rng: Ref::Live(rng),
+            stray: Ref::Live(stray),
             blocks: sorted(c.w.edits.iter().map(|&k| (k, c.w.get(k)))),
             nav: nav.patch(),
             links: links[nav.base()..].to_vec(),
@@ -207,7 +210,7 @@ impl<'a> State<'a> {
             return Err(Error::City);
         }
         let same_rules = fresh.rules.print == self.rules;
-        let Game { rules, mut c, mut nav, mut links, .. } = fresh;
+        let Game { rules, mut c, mut nav, mut links, stray, .. } = fresh;
         for (at, b) in self.blocks {
             c.w.set(at, b);
             // Дверь открыли и закрыли: блок прежний, но клетка числится изменённой.
@@ -232,6 +235,8 @@ impl<'a> State<'a> {
             players.iter_mut().for_each(|p| p.act = None);
             parts.resize(rules.car.len(), 0);
         }
+        // Шум, которого в новых данных нет, обрывается.
+        let stray = Some(self.stray.own()).filter(|s| s.fits(&rules)).unwrap_or(stray);
         let game = Game {
             setup,
             origin: self.origin,
@@ -261,6 +266,7 @@ impl<'a> State<'a> {
             key_at: self.key_at,
             links,
             rng: self.rng.own(),
+            stray,
         };
         Ok((game, same_rules))
     }

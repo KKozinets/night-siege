@@ -17,8 +17,9 @@ mod revive;
 pub mod rules;
 pub mod scout;
 mod shelter;
+mod stray;
 
-pub use horde::{Body, Breed, Event, Group, Horde, Mode, Task};
+pub use horde::{Body, Breed, Clue, Event, Group, Horde, Mode, Task};
 pub use arms::{Shaft, Zone};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
@@ -28,6 +29,7 @@ pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
+pub use stray::Stray;
 
 use citygen::City;
 use horde::{Env, Human};
@@ -132,6 +134,8 @@ pub struct Game {
     /// Шаги от старта: чего здесь нет, туда не дойти.
     pub links: Vec<u16>,
     pub rng: Rng,
+    /// Город, который шумит сам.
+    pub stray: Stray,
 }
 
 impl Game {
@@ -172,6 +176,7 @@ impl Game {
             key_at: (0, 0),
             links: vec![],
             rng: Rng::new(setup.seed ^ 0xBEE),
+            stray: Stray::new(setup.seed, &rules),
             setup,
             origin: Origin::default(),
             rules,
@@ -230,8 +235,12 @@ impl Game {
     pub fn noise(&mut self, at: V3, s: Sound, radius: f32) {
         let spec = self.rules.sound(s);
         let (what, quiet) = (spec.label.clone(), spec.quiet);
-        self.stir(at, radius, &what);
-        self.hive(|h, env| h.noise(env, at, radius, &what, quiet));
+        self.loud(at, radius, &what, quiet);
+    }
+    /// Любой звук, и человека, и самого города: он будит спящих и доходит до тел.
+    pub(crate) fn loud(&mut self, at: V3, radius: f32, what: &str, quiet: bool) {
+        self.stir(at, radius, what);
+        self.hive(|h, env| h.noise(env, at, radius, what, quiet));
     }
     /// Звук со стандартным радиусом.
     pub fn sound(&mut self, at: V3, s: Sound) {
@@ -301,6 +310,7 @@ impl Game {
         self.shafts_fly(dt);
         self.burn(dt);
         self.traps_step(dt);
+        self.stray_step(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
@@ -397,6 +407,7 @@ impl Game {
         let mut d = Digest::default();
         d.f(self.time);
         d.put(self.rng.0);
+        self.stray.digest(&mut d);
         for v in [self.loot.len(), self.opened.len()] {
             d.put(v as u64);
         }
