@@ -11,7 +11,7 @@
 //! Гостевые сети и некоторые роутеры широковещательные пакеты не пропускают. Тогда создатель называет свой
 //! адрес (`addresses`), а ищущий вводит его (`Finder::ask`): вопрос уходит прямо туда.
 use crate::proto::*;
-use crate::wire::{Udp, Wire};
+use crate::wire::{Udp, Wire, only_here};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::ops::RangeInclusive;
@@ -26,6 +26,9 @@ const GONE: Duration = Duration::from_millis(3500);
 
 /// Адреса, по которым слышно всех соседей: широковещательный каждой карты с IPv4 и этот же компьютер.
 pub fn networks() -> Vec<Ipv4Addr> {
+    if only_here() {
+        return vec![Ipv4Addr::LOCALHOST];
+    }
     let mut all = vec![Ipv4Addr::LOCALHOST, Ipv4Addr::BROADCAST];
     // Список карт получить не удалось — остаётся общий адрес.
     for i in if_addrs::get_if_addrs().unwrap_or_default() {
