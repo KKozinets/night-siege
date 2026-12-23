@@ -1,6 +1,11 @@
 //! Зрение, погоня, слух и следы: как тела замечают людей.
 use crate::*;
 
+/// Столько секунд тело стоит и слушает после шороха.
+const HARK: f32 = 2.5;
+/// Настороженность, при которой следующего шороха хватает, чтобы пойти на него.
+const WARY: f32 = 0.2;
+
 impl Horde {
     pub(crate) fn bodies_step(&mut self, env: &mut Env, humans: &[Human], dt: f32, hits: &mut Vec<(usize, f32)>) {
         self.budget = 70_000;
@@ -232,58 +237,94 @@ impl Horde {
         }
     }
 
-    /// Шум: ближайшие тела сразу идут проверить и передают услышанное улью. quiet — тихий звук (шаги, скрип),
-    /// его слышат только в радиусе и не считают срочным.
+    /// Во сколько раз дальше обычного слышит тело: засада прислушивается, слепое живёт слухом, а улей со временем учится.
+    fn ears(&self, env: &Env, b: &Body) -> f32 {
+        (if matches!(self.groups[b.group].task, Task::Ambush) { 1.4 } else { 1.0 }) * (1.0 + self.sharp) * env.tune.breeds.of(b.breed).ears
+    }
+
+    /// Шум радиуса r. До каждого тела он доходит через двери, стены и перекрытия (`Echo`), и от того, что осталось,
+    /// зависит ответ: повернуть голову, пойти проверить, бежать, сойтись всей округой. Кто шумел, человек или город, тело не знает.
+    /// quiet — тихий звук (шаги, скрип): разуму о нём говорят, но не срочно.
     pub fn noise(&mut self, env: &mut Env, at: V3, r: f32, what: &str, quiet: bool) {
-        let mut near: Vec<(f32, usize)> = vec![];
-        for (i, b) in self.bodies.iter().enumerate() {
-            let d = dist([b.p[0], at[1], b.p[2]], at) + (b.p[1] - at[1]).abs() * 2.2;
-            let k = if matches!(self.groups[b.group].task, Task::Ambush) { 1.4 } else { 1.0 } * (1.0 + self.sharp);
-            if b.alive() && d < r * k {
-                near.push((d, i));
-            }
-        }
-        if near.is_empty() {
-            return;
-        }
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let Some(n) = env.nav.snap(cell(at)) else { return };
+        let law = &env.tune.hearing;
+        let near: Vec<(usize, f32)> = self.bodies.iter().enumerate().filter(|(_, b)| b.alive()).map(|(i, b)| (i, r * self.ears(env, b))).filter(|&(i, far)| dist(self.bodies[i].p, at) < far).collect();
+        let Some(far) = near.iter().map(|n| n.1).reduce(f32::max) else { return };
+        let mut echo = std::mem::take(&mut self.echo);
+        echo.spread(&env.city.w, at, r, far, &law.muffle);
+        // Дорога звука до тела и сколько клеток слышимости от него осталось.
+        let mut heard: Vec<(f32, f32, usize)> = near.into_iter().filter_map(|(i, far)| echo.way(&env.city.w, self.bodies[i].p).filter(|&d| d < far).map(|d| (d, far - d, i))).collect();
+        self.echo = echo;
+        heard.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        let Some(n) = env.nav.snap(cell(at)).filter(|_| !heard.is_empty()) else { return };
+        let Acts { check, run, gather, .. } = law.act;
         let mut sent = 0;
         // Сходятся к месту, но не в одну точку.
         let ways = around(env.nav, n, 12, 7);
-        for &(d, i) in &near {
-            if sent >= if r > 50.0 { 12 } else { 3 } || (quiet && d > r) {
-                break;
-            }
+        for &(d, left, i) in &heard {
             // Слышат направление, а не точное место.
-            let blur = (d * 0.12) as i32;
+            let blur = (d * law.blur) as i32;
             let c = env.nav.cells[n as usize];
             let k = [c[0] + env.rng.range(-blur, blur + 1), c[1], c[2] + env.rng.range(-blur, blur + 1)];
-            let goal = if blur < 3 { ways[sent % ways.len()] } else { env.nav.snap(k).unwrap_or(n) };
-            if matches!(self.bodies[i].mode, Mode::Duty | Mode::Look { lost: false, .. }) {
+            let b = &self.bodies[i];
+            if !matches!(b.mode, Mode::Duty | Mode::Look { lost: false, .. }) {
+                continue;
+            }
+            // Второй шорох подряд уже не кажется: тело идёт посмотреть.
+            let again = b.aware >= WARY;
+            let act = if left >= gather.from { gather } else if left >= run.from { run } else if left >= check.from || again { check } else { Act::default() };
+            if sent < act.most {
+                let goal = if blur < 3 { ways[sent % ways.len()] } else { env.nav.snap(k).unwrap_or(n) };
                 self.leave(i);
                 let b = &mut self.bodies[i];
                 b.check(goal, 6.0, false);
+                b.rush = left >= run.from;
                 b.aware = b.aware.max(0.15);
                 sent += 1;
+            } else {
+                self.listen(i, k);
             }
         }
-        if env.time - self.noise_t > 4.0 || r > 20.0 {
+        // Тот, кому только показалось, улью не говорит.
+        let sure: Vec<(f32, f32, usize)> = heard.into_iter().filter(|h| h.1 >= check.from).take(3).collect();
+        if !sure.is_empty() && (env.time - self.noise_t > 4.0 || r > 20.0) {
             self.noise_t = env.time;
             self.noises += 1;
-            // Передают трое ближайших: убьют одного, дойдёт от другого.
-            for &(d, i) in near.iter().take(3) {
-                let err = d * 0.12;
+            // Передают трое, кому слышнее всех: убьют одного, дойдёт от другого.
+            for (d, left, i) in sure {
+                let err = d * law.blur;
                 let (k, c) = (err as i32, cell(at));
                 let at = [c[0] + env.rng.range(-k, k + 1), c[1], c[2] + env.rng.range(-k, k + 1)];
-                self.note(env, i, News::Noise { id: self.noises, what: what.to_string(), quiet, at, near: d < 8.0, err });
+                self.note(env, i, News::Noise { id: self.noises, what: what.to_string(), quiet, at, near: d < 8.0, err, all: left >= gather.from });
             }
         }
     }
 
-    /// Раз в секунду тела замечают открытые двери, выпотрошенные ящики и убитых сородичей, проверяют место и передают улью.
+    /// Сколько клеток слышимости останется у звука радиуса r из точки at, когда он дойдёт до стоящего в p обычного тела. 0 — не слышно.
+    pub fn loudness(&mut self, w: &World, tune: &Tuning, at: V3, r: f32, p: V3) -> f32 {
+        self.echo.spread(w, at, r, r, &tune.hearing.muffle);
+        self.echo.way(w, p).map_or(0.0, |d| (r - d).max(0.0))
+    }
+
+    /// Тело замерло и повернулось на звук. Тех, кто идёт по приказу, шорох не останавливает.
+    fn listen(&mut self, i: usize, at: Cell) {
+        let b = &self.bodies[i];
+        let idle = b.path.is_empty() && b.want.is_none();
+        if b.mode != Mode::Duty || !(idle || matches!(self.groups[b.group].task, Task::Rest)) {
+            return;
+        }
+        let b = &mut self.bodies[i];
+        b.path.clear();
+        b.want = None;
+        b.turn = yaw_to(b.p, mid(at));
+        b.rest = b.rest.max(HARK);
+        // Удар со спины ещё возможен: насторожилось, но человека не видит.
+        b.aware = b.aware.max((b.aware + 0.25).min(0.45));
+    }
+
+    /// Раз в секунду тела замечают открытые двери, выпотрошенные ящики, кровь, гильзы, выбитые окна и убитых сородичей, проверяют место и передают улью.
     fn evidence(&mut self, env: &mut Env) {
         let tick = (env.time * 20.0) as usize;
+        self.traces.marks.retain(|m| m.kind != Clue::Blood || env.time - m.t < DRY);
         let missed: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].missed).collect();
         for i in (0..self.bodies.len()).filter(|i| (i + tick).is_multiple_of(20)) {
             if !self.bodies[i].alive() {
@@ -310,6 +351,17 @@ impl Horde {
             if let Some(&c) = self.traces.boxes.iter().find(|&&c| see(c, far) && !self.sent(|n| matches!(n, News::Box(d) if *d == c))) {
                 found.push((News::Box(c), c));
             }
+            let seen = &env.tune.hearing.marks;
+            let clear = |k: Clue| match k {
+                Clue::Window => seen.window,
+                Clue::Boards => seen.boards,
+                Clue::Blood => seen.blood,
+                Clue::Shells => seen.shells,
+                Clue::Breach => seen.breach,
+            };
+            if let Some(m) = self.traces.marks.iter().rev().find(|m| see(m.at, clear(m.kind) * kind.eyes) && !self.sent(|n| matches!(n, News::Clue(k, c) if (*k, *c) == (m.kind, m.at)))) {
+                found.push((News::Clue(m.kind, m.at), m.at));
+            }
             if let Some(&k) = missed.iter().find(|&&k| see(cell(self.bodies[k].p), env.tune.corpse * kind.eyes) && !self.sent(|n| matches!(n, News::Corpse(d) if *d == k))) {
                 found.push((News::Corpse(k), cell(self.bodies[k].p)));
             }
@@ -318,8 +370,11 @@ impl Horde {
                 found.push((News::Car, car));
             }
             for (news, c) in found {
+                // По кровавому следу идут от пятна к пятну, не дожидаясь, пока осмотрятся у первого.
+                let trail = matches!(news, News::Clue(Clue::Blood, _));
                 self.note(env, i, news);
-                if self.bodies[i].mode == Mode::Duty
+                let b = &self.bodies[i];
+                if (b.mode == Mode::Duty || trail && b.path.is_empty() && matches!(b.mode, Mode::Look { lost: false, .. }))
                     && let Some(n) = env.nav.snap(c) {
                         self.leave(i);
                         self.bodies[i].check(n, 6.0, false);

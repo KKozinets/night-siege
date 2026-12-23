@@ -11,6 +11,8 @@ const KEEP: usize = 12;
 const TRUTH: f32 = 90.0;
 /// После стольких пустых шумов улей понимает, что его водят за нос.
 const FOOLED: u32 = 2;
+/// Через столько секунд без новых пустых шумов один забывается: город шумит и сам, и вечно не верить ушам нельзя.
+const FORGET: f32 = 240.0;
 
 /// Где улей замечал человека.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -29,6 +31,8 @@ pub struct Habits {
     open: Option<Heard>,
     /// Сколько раз на месте шума никого не было. Настоящая встреча у места шума снимает подозрение.
     pub empty: u32,
+    /// Когда это число менялось.
+    since: f32,
 }
 
 impl Habits {
@@ -55,9 +59,17 @@ impl Habits {
     }
 
     /// Дом обыскан: если шумели в нём и никого не встретили, это была приманка.
-    pub(crate) fn checked(&mut self, site: usize) {
+    pub(crate) fn checked(&mut self, site: usize, t: f32) {
         if self.open.take_if(|o| o.site == site).is_some() {
             self.empty += 1;
+            self.since = t;
+        }
+    }
+
+    pub(crate) fn fade(&mut self, t: f32) {
+        if self.empty > 0 && t - self.since > FORGET {
+            self.empty -= 1;
+            self.since = t;
         }
     }
 

@@ -29,6 +29,8 @@ impl Puppet {
     /// Строит вторую копию города: около секунды.
     pub fn new(setup: Setup, players: usize) -> Result<Self, String> {
         let mut game = Box::new(Game::start(setup, Rules::standard())?);
+        // Что в ящиках, знает только сервер: бот, как человек, обыскивает ближайшие.
+        game.loot.values_mut().for_each(Vec::clear);
         while game.players.len() < players && game.join().is_some() {}
         Ok(Puppet { game, head: Head::Bot(Bot::new()), medic: Medic::default(), empty: Set::default(), seen: vec![], left: 0.0, last: Input::default() })
     }

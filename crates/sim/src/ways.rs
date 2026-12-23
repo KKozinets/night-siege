@@ -16,6 +16,8 @@ pub enum Gate {
     Latch,
     /// Закрытое окно снаружи.
     Pane,
+    /// Окно за решёткой.
+    Bars,
     /// Перегородка и дощатая стена.
     Partition,
     Planking,
@@ -55,6 +57,13 @@ impl Game {
                 B::Prop => {
                     let at = self.prop_base(c);
                     return Some((at, if self.before_prop(k, at) { Gate::Prop } else { Gate::Shove }));
+                }
+                B::Grate => {
+                    let mut at = c;
+                    while self.c.w.get([at[0], at[1] - 1, at[2]]) == B::Grate {
+                        at[1] -= 1;
+                    }
+                    return Some((at, Gate::Bars));
                 }
                 b if b.partition() => {
                     let at = [c[0], cell(me.p)[1], c[2]];
@@ -105,6 +114,8 @@ impl Game {
         let head = match gate {
             Gate::Lock => self.c.flats.get(&at).map_or("Дверь заперта".into(), |n| format!("Квартира {n} заперта")),
             Gate::Steel if all.is_empty() => return Some(format!("{}. Нужен ключ или отмычка, иначе только взрывчатка", door("Железная дверь на замке"))),
+            Gate::Bars if all.is_empty() => return Some("На окне решётка. Её возьмёт монтировка или взрывчатка".into()),
+            Gate::Bars => "На окне решётка".into(),
             Gate::Steel => door("Железная дверь на замке"),
             Gate::Prop => "Дверь изнутри подпёрта шкафом".into(),
             _ => String::new(),
@@ -150,6 +161,17 @@ impl Game {
                 self.fx.push((if w.open { Fx::Boards } else { Fx::Door }, mid(at)));
             }
             B::Prop => self.prop_aside(k, at),
+            B::Grate => {
+                // Стекло за решёткой цело: дальше это обычное окно.
+                let mut c = at;
+                while self.c.w.get(c) == B::Grate {
+                    self.c.w.set(c, B::Glass);
+                    c[1] += 1;
+                }
+                self.windows.insert(at, true);
+                self.horde.traces.leave(Clue::Breach, at, self.time);
+                self.fx.push((Fx::Boards, mid(at)));
+            }
             B::Glass if w.by == By::Hands => self.swing_sash(at, true),
             B::Glass => {
                 self.break_pane(at);
@@ -163,6 +185,7 @@ impl Game {
                     }
                 }
                 self.passage(&[at]);
+                self.horde.traces.leave(Clue::Breach, at, self.time);
                 self.fx.push((Fx::Boards, mid(at)));
             }
         }
@@ -382,7 +405,7 @@ impl Game {
     }
     /// Забрать ключи, которые лежали в этом месте. Каждый ключ в городе один: место обыскивают один раз.
     pub(crate) fn take_keys(&mut self, k: usize, at: Cell) -> bool {
-        let Some(doors) = self.c.keys.get(&at).cloned() else { return false };
+        let Some(doors) = self.keys.get(&at).cloned() else { return false };
         let name = |g: &Game, d: Cell| g.c.place_at(d).map_or(String::new(), |p| g.c.places[p].name.clone());
         let (say, note) = if let [d] = doors[..] {
             let (n, floor) = (self.c.flats.get(&d).copied().unwrap_or(0), (d[1] - G - 1) / FLOOR + 1);
@@ -405,7 +428,7 @@ impl Game {
     }
     /// Записку на двери читают, как только подошли.
     pub(crate) fn read_sign(&mut self, k: usize, door: Cell) {
-        let Some(text) = self.c.signs.get(&door) else { return };
+        let Some(text) = self.signs.get(&door) else { return };
         let page = format!("Записка на двери: «{text}»");
         if self.players[k].journal.iter().all(|n| n.0 != page) {
             self.say(k, page.clone());

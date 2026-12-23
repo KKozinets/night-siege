@@ -2,10 +2,11 @@
 // остальные игрок перебирает сам (действие «Другой способ»).
 // gates — против какой преграды: Lock запертая деревянная дверь, Steel железная, Prop дверь, подпёртая шкафом (снаружи),
 //   Shove тот же шкаф изнутри, Latch окно с ручкой (изнутри или незапертое), Pane закрытое окно снаружи,
-//   Partition перегородка между комнатами и квартирами, Planking дощатая стена.
+//   Bars окно за решёткой, Partition перегородка между комнатами и квартирами, Planking дощатая стена.
 // by — чем: Hands, Key (ключ от этой двери) или Tool(вещь). Стены ломают только тем, что в руках.
 // secs — сколько держать; noise — на сколько клеток слышно; sound — что слышит улей, knock — удары каждые 1,5 с, а не один звук в конце.
 // breaks — шанс сломать инструмент. open — дверь остаётся распахнутой: такой след улей замечает (horde.ron, trace).
+// Разбитое окно, пролом в стене и снятая решётка тоже остаются следами: с какого расстояния их видно, записано в hearing.ron, marks.
 (
     ways: [
         (gates: [Lock, Steel], by: Key, how: "открыть ключом", secs: 1.0, noise: 3.0, sound: Door),
@@ -21,6 +22,7 @@
         (gates: [Shove], by: Hands, how: "отодвинуть шкаф", secs: 2.0, noise: 9.0, sound: Drag),
         (gates: [Latch], by: Hands, how: "открыть окно", secs: 0.8, noise: 4.0, sound: Door),
         (gates: [Pane], by: Tool(Tape), how: "выдавить стекло через скотч", secs: 5.0, noise: 5.0, sound: Rustle),
+        (gates: [Bars], by: Tool(Crowbar), how: "отогнуть решётку монтировкой", secs: 8.0, noise: 20.0, knock: true),
         (gates: [Partition, Planking], by: Tool(Sledge), how: "пробить стену кувалдой", secs: 4.5, noise: 32.0, knock: true),
         (gates: [Planking], by: Tool(Axe), how: "прорубить стену топором", secs: 7.0, noise: 26.0, knock: true),
     ],

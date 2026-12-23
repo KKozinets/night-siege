@@ -67,7 +67,7 @@ impl City {
         let mut had: Vec<(Rect, u32)> = vec![];
         for i in 0..self.places.len() {
             let p = self.places[i].clone();
-            if p.floors < 1 || matches!(p.kind, Kind::Garage | Kind::Gas | Kind::Car) {
+            if p.floors < 1 || matches!(p.kind, Kind::Garage | Kind::Gas | Kind::Car) || p.name.starts_with("развалины") {
                 continue;
             }
             let out = Outside::near(&self.w, p.r);

@@ -108,7 +108,7 @@ fn every_tool_opens_a_wooden_door() {
 #[test]
 fn key_from_under_the_mat() {
     let mut g = game(5);
-    let mut mats: Vec<(Cell, Cell)> = g.c.keys.iter().filter(|(at, _)| g.c.w.get(**at) == B::Mat).map(|(at, d)| (*at, d[0])).collect();
+    let mut mats: Vec<(Cell, Cell)> = g.keys.iter().filter(|(at, _)| g.c.w.get(**at) == B::Mat).map(|(at, d)| (*at, d[0])).collect();
     mats.sort_unstable();
     let (mat, door, back) = mats
         .into_iter()
@@ -145,7 +145,7 @@ fn key_from_under_the_mat() {
 #[test]
 fn keys_lie_in_boxes() {
     let mut g = game(5);
-    let mut all: Vec<(Cell, Vec<Cell>)> = g.c.keys.iter().filter(|(at, _)| g.c.w.get(**at).loot()).map(|(a, d)| (*a, d.clone())).collect();
+    let mut all: Vec<(Cell, Vec<Cell>)> = g.keys.iter().filter(|(at, _)| g.c.w.get(**at).loot()).map(|(a, d)| (*a, d.clone())).collect();
     all.sort();
     let mut seen = std::collections::BTreeSet::new();
     for (at, doors) in all {
@@ -466,4 +466,67 @@ fn wading_is_loud() {
     let r = loud(c);
     let steps = Rules::standard();
     assert!((r - steps.sound(Sound::Steps).radius * steps.ways.splash).abs() < 0.01, "шаг по воде слышно на {r}");
+}
+
+/// Где лежат ключи, решает тайна партии: города одинаковые, а ключи и записки на дверях разные. Записки говорят правду.
+#[test]
+fn keys_are_a_secret_of_the_party() {
+    for seed in [1, 5] {
+        let start = |secret: u64| Game::start_secret(Setup::new(seed, &Rules::standard()), Rules::standard(), secret).unwrap();
+        let all = [start(11), start(12)];
+        assert!(start(11).keys == all[0].keys && start(11).signs == all[0].signs);
+        assert_eq!(all[0].origin, all[1].origin);
+        let same = all[0].keys.iter().filter(|(at, d)| all[1].keys.get(*at) == Some(*d)).count();
+        assert!(same * 2 < all[0].keys.len(), "сид {seed}: {same} ключей из {} на тех же местах", all[0].keys.len());
+        for g in &all {
+            let locked = g.c.flats.keys().filter(|d| g.c.w.get(**d).locked()).count();
+            let keyed: world::Set<Cell> = g.keys.values().flatten().copied().collect();
+            let part = keyed.len() as f32 / locked as f32;
+            let of = |b: B| g.keys.keys().filter(|c| g.c.w.get(**c) == b).count();
+            println!("сид {seed}: заперто {locked}, с ключом {:.0}%: коврик {}, почта {}, тело {}, багажник {}, всего мест {}, записок {}", part * 100.0, of(B::Mat), of(B::Mail), of(B::Remains), of(B::Trunk), g.keys.len(), g.signs.len());
+            assert!((0.3..=0.55).contains(&part), "сид {seed}: ключ есть у {:.0}% запертых квартир", part * 100.0);
+            assert!([B::Mat, B::Mail, B::Remains, B::Trunk].iter().all(|b| of(*b) > 0));
+            for (at, doors) in &g.keys {
+                assert!(!doors.is_empty() && !g.bare(*at) && !g.c.guarded.contains(at));
+                assert!(doors.iter().all(|d| g.c.w.get(*d).locked()));
+            }
+            let texts: std::collections::HashSet<&String> = g.signs.values().collect();
+            assert!(texts.len() == g.signs.len() && g.signs.len() >= 6);
+            for (door, text) in &g.signs {
+                let at: Vec<Cell> = g.keys.iter().filter(|k| k.1.contains(door)).map(|k| *k.0).collect();
+                let has = |b: B| at.iter().any(|c| g.c.w.get(*c) == b);
+                // Номер соседней квартиры из записки — та, в чьём ящике ключ.
+                let flat = text.split(|c: char| !c.is_ascii_digit()).find_map(|n| n.parse::<u32>().ok());
+                let said = if let Some(n) = flat {
+                    g.c.hiding.iter().flat_map(|h| &h.open).any(|o| o.1 == n && o.2.iter().any(|b| at.contains(b)))
+                } else if text.contains("почтов") {
+                    has(B::Mail)
+                } else if text.contains("багажник") {
+                    has(B::Trunk)
+                } else if text.contains("ковриком") || text.contains("где всегда") {
+                    has(B::Mat)
+                } else {
+                    has(B::Remains)
+                };
+                assert!(said, "сид {seed}: записка врёт: {text}");
+            }
+        }
+    }
+}
+
+/// Решётку на окне отгибают монтировкой, шумно, и дальше это обычное окно.
+#[test]
+fn bars_give_way_to_a_crowbar() {
+    let mut g = game(3);
+    let mut all: Vec<Cell> = g.c.w.blocks().filter(|b| b.1 == B::Grate).map(|b| b.0).filter(|c| g.c.w.get([c[0], c[1] - 1, c[2]]) != B::Grate).collect();
+    all.sort_unstable();
+    let (at, out) = all.iter().find_map(|&c| SIDES.iter().map(|(x, z)| [c[0] + x, G + 1, c[2] + z]).find(|o| g.c.w.stand(*o) && g.c.w.get(*o) == B::Air && (0..4).all(|h| g.c.w.get([o[0], o[1] + h, o[2]]) == B::Air)).map(|o| (c, o))).expect("окно с решёткой у земли");
+    stand(&mut g, out);
+    aim(&mut g, mid_of(at, 0.5));
+    assert!(g.hint(0).is_some_and(|h| h.contains("решётка") && !h.contains("Держите")), "{:?}", g.hint(0));
+    g.players[0].put(Item::Crowbar, 1, None);
+    let i = aim(&mut g, mid_of(at, 0.5));
+    assert!(g.hint(0).is_some_and(|h| h.contains("отогнуть решётку")), "{:?}", g.hint(0));
+    act(&mut g, Input { hold: true, ..i }, 9.0);
+    assert_eq!(g.c.w.get(at), B::Glass);
 }

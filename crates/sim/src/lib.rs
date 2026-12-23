@@ -12,15 +12,17 @@ mod item;
 mod loot;
 mod mode;
 mod needs;
+mod keys;
 mod player;
 mod revive;
 pub mod rules;
 pub mod scout;
 mod shelter;
+mod stray;
 mod ways;
 mod weather;
 
-pub use horde::{BREEDS, Body, Breed, Event, Group, Horde, Mode, Task, ledge};
+pub use horde::{BREEDS, Body, Breed, Clue, Event, Group, Horde, Mode, Task, ledge};
 pub use arms::{Shaft, Zone};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
@@ -31,6 +33,7 @@ pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
 pub use ways::{By, Gate, relink};
+pub use stray::Stray;
 pub use weather::{Air, Sky, Weather, open_sky, sheds};
 
 use citygen::City;
@@ -107,6 +110,10 @@ pub struct Game {
     pub loot: Map<Cell, Vec<Item>>,
     /// Обысканные ящики.
     pub opened: Set<Cell>,
+    /// Ключи: ящик или коврик, где они лежат, и нижние клетки дверей, к которым подходят. Знает только сервер.
+    pub keys: Map<Cell, Vec<Cell>>,
+    /// Записки на дверях квартир.
+    pub signs: Map<Cell, String>,
     /// Прочность заколоченных и запертых дверей.
     pub boards: Map<Cell, f32>,
     /// Окна, которые били или заколачивали: нижняя клетка и цело ли стекло под досками.
@@ -138,6 +145,8 @@ pub struct Game {
     /// Шаги от старта: чего здесь нет, туда не дойти.
     pub links: Vec<u16>,
     pub rng: Rng,
+    /// Город, который шумит сам.
+    pub stray: Stray,
     pub weather: Weather,
 }
 
@@ -149,7 +158,13 @@ impl Game {
     }
 
     /// Партия с этими настройками, в ней один человек; остальных добавляет `join`.
-    pub fn start(setup: Setup, mut rules: Rules) -> Result<Self, String> {
+    pub fn start(setup: Setup, rules: Rules) -> Result<Self, String> {
+        Self::start_secret(setup, rules, 0)
+    }
+
+    /// То же с тайной сервера: город по-прежнему задаёт сид, а вещи в ящиках и места тел — сид вместе с тайной (M-08).
+    /// С одной тайной партия начинается одинаково. Игрокам тайну не сообщают.
+    pub fn start_secret(setup: Setup, mut rules: Rules, secret: u64) -> Result<Self, String> {
         setup.check(&rules)?;
         rules.tune(&setup);
         let c = City::shared(setup.seed);
@@ -160,6 +175,8 @@ impl Game {
             horde: Horde::default(),
             loot: Map::default(),
             opened: Set::default(),
+            keys: Map::default(),
+            signs: Map::default(),
             boards: Map::default(),
             windows: Map::default(),
             bottles: vec![],
@@ -178,7 +195,8 @@ impl Game {
             end: None,
             key_at: (0, 0),
             links: vec![],
-            rng: Rng::new(setup.seed ^ 0xBEE),
+            stray: Stray::new(setup.seed, &rules),
+            rng: Rng::new(setup.seed ^ 0xBEE ^ secret),
             weather: Weather::new(setup.seed, &rules),
             setup,
             origin: Origin::default(),
@@ -189,6 +207,7 @@ impl Game {
         g.links = g.nav.field(g.nav.snap(g.c.start).unwrap_or(0), FAR - 1);
         g.origin = Origin::new(&g.c, &g.links);
         g.fill();
+        g.hide_keys();
         g.horde.night = 1.0 - g.sun();
         g.hive(|h, env| h.populate(env, start, setup.groups()));
         g.join().expect("первый игрок");
@@ -239,9 +258,13 @@ impl Game {
     pub fn noise(&mut self, at: V3, s: Sound, radius: f32) {
         let spec = self.rules.sound(s);
         let (what, quiet) = (spec.label.clone(), spec.quiet);
+        self.loud(at, radius, &what, quiet);
+    }
+    /// Любой звук, и человека, и самого города: он будит спящих и доходит до тел.
+    pub(crate) fn loud(&mut self, at: V3, radius: f32, what: &str, quiet: bool) {
         let radius = radius * self.hush(at, quiet);
-        self.stir(at, radius, &what);
-        self.hive(|h, env| h.noise(env, at, radius, &what, quiet));
+        self.stir(at, radius, what);
+        self.hive(|h, env| h.noise(env, at, radius, what, quiet));
     }
     /// Звук со стандартным радиусом.
     pub fn sound(&mut self, at: V3, s: Sound) {
@@ -312,6 +335,7 @@ impl Game {
         self.shafts_fly(dt);
         self.burn(dt);
         self.traps_step(dt);
+        self.stray_step(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
         self.horde.night = 1.0 - self.sun();
@@ -424,6 +448,7 @@ impl Game {
         let mut d = Digest::default();
         d.f(self.time);
         d.put(self.rng.0);
+        self.stray.digest(&mut d);
         let w = &self.weather;
         d.put(w.rng.0);
         for v in [w.air.cloud, w.air.rain, w.air.fog, w.left, w.next] {

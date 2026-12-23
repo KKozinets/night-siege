@@ -18,6 +18,9 @@ pub struct Tuning {
     pub lairs: Vec<Lair>,
     pub breeds: Breeds,
     pub doors: Doors,
+    /// Слух и следы лежат в своём файле, hearing.ron.
+    #[serde(skip)]
+    pub hearing: crate::Hearing,
 }
 
 /// Сколько держит преграда, если её не укрепляли. Тело снимает 2,2 в секунду.

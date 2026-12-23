@@ -2,7 +2,7 @@
 use crate::{Error, layout};
 use horde::{Event, Flow, Horde};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use sim::{Bottle, Drop, End, Fire, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Trap, Weather};
+use sim::{Bottle, Drop, End, Fire, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Stray, Trap, Weather};
 use std::collections::BTreeMap;
 use std::hash::Hasher;
 use world::*;
@@ -83,6 +83,9 @@ pub(crate) struct State<'a> {
     // Таблицы записаны по порядку клеток: одинаковые партии дают одинаковые файлы.
     loot: Vec<(Cell, Ref<'a, Vec<Item>>)>,
     opened: Vec<Cell>,
+    /// Где лежат ключи и что написано на дверях.
+    keys: Vec<(Cell, Ref<'a, Vec<Cell>>)>,
+    signs: Vec<(Cell, Ref<'a, String>)>,
     boards: Vec<(Cell, f32)>,
     windows: Vec<(Cell, bool)>,
     bottles: Ref<'a, Vec<Bottle>>,
@@ -100,6 +103,7 @@ pub(crate) struct State<'a> {
     end: Option<End>,
     key_at: (usize, i32),
     rng: Ref<'a, Rng>,
+    stray: Ref<'a, Stray>,
     weather: Ref<'a, Weather>,
     /// Изменённые блоки города.
     blocks: Vec<(Cell, B)>,
@@ -137,6 +141,8 @@ impl<'a> State<'a> {
             horde,
             loot,
             opened,
+            keys: found,
+            signs,
             boards,
             windows,
             bottles,
@@ -156,6 +162,7 @@ impl<'a> State<'a> {
             key_at,
             links,
             rng,
+            stray,
             weather,
         } = g;
         Ok(State {
@@ -167,6 +174,8 @@ impl<'a> State<'a> {
             flows: horde.flows(&c.w, nav),
             loot: sorted(loot.iter().map(|(k, v)| (*k, Ref::Live(v)))),
             opened: keys(opened.iter().copied()),
+            keys: sorted(found.iter().map(|(k, v)| (*k, Ref::Live(v)))),
+            signs: sorted(signs.iter().map(|(k, v)| (*k, Ref::Live(v)))),
             boards: sorted(boards.iter().map(|(k, v)| (*k, *v))),
             windows: sorted(windows.iter().map(|(k, v)| (*k, *v))),
             bottles: Ref::Live(bottles),
@@ -184,6 +193,7 @@ impl<'a> State<'a> {
             end: *end,
             key_at: *key_at,
             rng: Ref::Live(rng),
+            stray: Ref::Live(stray),
             weather: Ref::Live(weather),
             blocks: sorted(c.w.edits.iter().map(|&k| (k, c.w.get(k)))),
             nav: nav.patch(),
@@ -210,7 +220,7 @@ impl<'a> State<'a> {
             return Err(Error::City);
         }
         let same_rules = fresh.rules.print == self.rules;
-        let Game { rules, mut c, mut nav, mut links, .. } = fresh;
+        let Game { rules, mut c, mut nav, mut links, stray, .. } = fresh;
         for (at, b) in self.blocks {
             c.w.set(at, b);
             // Дверь открыли и закрыли: блок прежний, но клетка числится изменённой.
@@ -236,6 +246,8 @@ impl<'a> State<'a> {
             players.iter_mut().for_each(|p| p.act = None);
             parts.resize(rules.car.len(), 0);
         }
+        // Шум, которого в новых данных нет, обрывается.
+        let stray = Some(self.stray.own()).filter(|s| s.fits(&rules)).unwrap_or(stray);
         let game = Game {
             setup,
             origin: self.origin,
@@ -246,6 +258,8 @@ impl<'a> State<'a> {
             horde,
             loot: self.loot.into_iter().map(|(k, v)| (k, v.own())).collect(),
             opened: self.opened.into_iter().collect(),
+            keys: self.keys.into_iter().map(|(k, v)| (k, v.own())).collect(),
+            signs: self.signs.into_iter().map(|(k, v)| (k, v.own())).collect(),
             boards: self.boards.into_iter().collect(),
             windows: self.windows.into_iter().collect(),
             bottles: self.bottles.own(),
@@ -265,6 +279,7 @@ impl<'a> State<'a> {
             key_at: self.key_at,
             links,
             rng: self.rng.own(),
+            stray,
             weather: self.weather.own(),
         };
         Ok((game, same_rules))

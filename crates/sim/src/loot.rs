@@ -2,9 +2,9 @@
 use crate::*;
 
 impl Game {
-    /// Вынесли ли ящик до игроков: его ещё не обыскивали, а внутри пусто. Ящик с запиской не в счёт: записку надо найти.
+    /// Вынесли ли ящик до игроков: его ещё не обыскивали, а внутри пусто. Ящик с запиской или ключом не в счёт: их надо найти.
     pub fn bare(&self, c: Cell) -> bool {
-        !self.opened.contains(&c) && self.loot.get(&c).is_some_and(Vec::is_empty) && !self.c.notes.contains_key(&c)
+        !self.opened.contains(&c) && self.loot.get(&c).is_some_and(Vec::is_empty) && !self.c.notes.contains_key(&c) && !self.keys.contains_key(&c)
     }
     /// Обыскан, но часть вещей не влезла в сумку и лежит дальше.
     pub fn kept(&self, c: Cell) -> bool {

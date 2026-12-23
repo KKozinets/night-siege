@@ -1,8 +1,8 @@
 //! Замки, ключи и состояние квартир. Дома уже стоят и обставлены, здесь решается, чем закрыта каждая дверь:
-//! железо, шкаф изнутри, вода по щиколотку, — и где лежит ключ. Доли — в data/locks.ron.
+//! железо, шкаф изнутри, вода по щиколотку, — и где может лежать ключ. Доли — в data/locks.ron.
 //!
-//! Ключ лежит там, где его оставили бы на самом деле: под ковриком, в почтовом ящике, у соседей, у тела хозяина,
-//! в багажнике у дома. Что это за ключ, видно по бирке, а на некоторых дверях висит записка.
+//! Здесь же готовятся места, где ключ оставили бы на самом деле: коврик, почтовый ящик, квартира соседей, тело хозяина,
+//! багажник у дома. Где он лежит, решает партия, см. `Hiding`.
 //! Заваренные гаражи и заложенные кладовые открывает только взрывчатка; в них нет ничего, без чего нельзя обойтись.
 use crate::city::*;
 use serde::Deserialize;
@@ -16,53 +16,34 @@ struct Odds {
     steel_locked: f32,
     barred: f32,
     flooded: f32,
-    key: f32,
-    spots: Spots,
-    sign: f32,
     mat: f32,
-    bundle: f32,
+    mail: f32,
+    body: f32,
+    keeper: f32,
     booth: f32,
     welded: usize,
     bricked: usize,
 }
-#[derive(Deserialize)]
-struct Spots {
-    mat: f32,
-    mail: f32,
-    neighbour: f32,
-    body: f32,
-    trunk: f32,
+/// Места в доме и у дома, где может лежать ключ. Который из них настоящий, решает партия (`sim::keys`):
+/// город целиком известен по номеру, а о ключах знает только сервер.
+#[derive(Clone, Default, Hash, Debug)]
+pub struct Hiding {
+    pub locked: Vec<Locked>,
+    /// Незапертые квартиры: дверь, номер и ящики внутри.
+    pub open: Vec<(Cell, u32, Vec<Cell>)>,
+    /// Багажники у дома и почтовые ящики.
+    pub trunks: Vec<Cell>,
+    pub mail: Option<Cell>,
+    /// Тело внизу: у него бывает связка от всего дома.
+    pub keeper: Option<Cell>,
 }
-
-/// Где лежит ключ.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Spot {
-    Mat,
-    Mail,
-    Neighbour,
-    Body,
-    Trunk,
+/// Запертая квартира: дверь, коврик и тело на той же площадке, если они есть.
+#[derive(Clone, Hash, Debug)]
+pub struct Locked {
+    pub door: Cell,
+    pub mat: Option<Cell>,
+    pub body: Option<Cell>,
 }
-
-/// Записки на дверях: где ключ и что в них сказано. {кв} — номер соседней квартиры.
-const SIGNS: [(Spot, &str); 16] = [
-    (Spot::Neighbour, "Серёжа, ключ у тёти Вали в {кв}-й. Мы с Катей у бабушки, телефон там не ловит. Мама"),
-    (Spot::Neighbour, "Дядь Миш, ваш ключ я отдал в {кв}-ю. Кота накормил. Лёша"),
-    (Spot::Neighbour, "Слава! Ждали тебя до шести, больше нельзя. Ключ у Фоминых, квартира {кв}. Догоняй по Объездной"),
-    (Spot::Neighbour, "Врачу. Я плохо слышу, не стучите. Ключ в {кв}-й, входите сами. Орлова"),
-    (Spot::Neighbour, "Наташа, замок заедает, дверь тяни на себя. Ключ у Рашида, квартира {кв}"),
-    (Spot::Neighbour, "Паша, я оставил ключ в {кв}-й, у них не заперто. Самих увезли во вторник"),
-    (Spot::Mail, "Оля, ключ бросил в почтовый ящик внизу. Дверцу я отогнул. Папа"),
-    (Spot::Mail, "Ира, мой ключ в почтовом ящике. Вернёшься раньше меня, полей фикус. Юля"),
-    (Spot::Mail, "Хозяину. Съезжаем, ключ в почтовом ящике, как договаривались. За ноябрь мы в расчёте"),
-    (Spot::Mail, "Витя, домофон умер, ключ внизу в почтовом ящике. Я у мамы"),
-    (Spot::Mat, "Костик, ключ где всегда. И вытирай ноги"),
-    (Spot::Mat, "Соцработнику. Ключ под ковриком, я сплю до обеда, звонок сломан. Зинаида Павловна"),
-    (Spot::Trunk, "Андрей, ключ от квартиры в багажнике, машина у дома. Аккумулятор сел, ушли пешком. Лена"),
-    (Spot::Trunk, "Дима, жду в машине до темноты. Если уйду без тебя, ключ будет в багажнике"),
-    (Spot::Body, "Вышел к соседям за водой, вернусь через пять минут. Ключ при мне. Гена"),
-    (Spot::Body, "Мам, я курю на лестнице. Дверь захлопнулась, ключ у меня. Стёпа"),
-];
 
 /// Квартира: дверь, клетка внутри за порогом, клетка снаружи перед ним и все клетки, где можно стоять.
 struct Home {
@@ -77,13 +58,11 @@ impl City {
         let odds: Odds = ron::from_str(include_str!("../data/locks.ron")).expect("данные о замках");
         self.brick_up(odds.bricked);
         self.weld(odds.welded);
-        let mut signs = SIGNS.to_vec();
         for i in 0..self.places.len() {
             if self.places[i].kind == Kind::Flat {
-                self.lock_house(i, &odds, &mut signs);
+                self.lock_house(i, &odds);
             }
         }
-        self.keys.values_mut().for_each(|v| v.sort_unstable());
     }
 
     /// Квартира за дверью: та сторона, откуда не выйти на лестницу и к чужим дверям.
@@ -115,7 +94,7 @@ impl City {
         best
     }
 
-    fn lock_house(&mut self, i: usize, odds: &Odds, signs: &mut Vec<(Spot, &str)>) {
+    fn lock_house(&mut self, i: usize, odds: &Odds) {
         let (r, floors) = (self.places[i].r, self.places[i].floors);
         // Будка на крыше.
         let top = G + 1 + floors * FLOOR;
@@ -147,63 +126,26 @@ impl City {
             v.sort_unstable();
             v
         };
-        let mut mail: Option<Option<Cell>> = None;
-        for h in homes.iter().filter(|h| self.w.get(h.door).locked()).map(|h| (h.door, h.hall)).collect::<Vec<_>>() {
-            if !self.r.chance(odds.key) {
-                continue;
-            }
-            let s = &odds.spots;
-            let mut order = [(Spot::Mat, s.mat), (Spot::Mail, s.mail), (Spot::Neighbour, s.neighbour), (Spot::Body, s.body), (Spot::Trunk, s.trunk)].map(|(k, w)| (self.r.f() / w.max(1e-3), k));
-            order.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (_, spot) in order {
-                let mut flat = 0;
-                let at = match spot {
-                    Spot::Mat => self.lay_mat(h.1).then_some(h.1),
-                    Spot::Mail => {
-                        if mail.is_none() {
-                            mail = Some(self.stand_by_wall(&lobby, B::Mail, Kind::Flat));
-                        }
-                        mail.flatten()
-                    }
-                    Spot::Neighbour => {
-                        let can: Vec<&(Cell, u32, Vec<Cell>)> = open.iter().filter(|o| (o.0[1] - h.0[1]).abs() <= FLOOR).collect();
-                        (!can.is_empty()).then(|| {
-                            let o = can[self.r.range(0, can.len() as i32) as usize];
-                            flat = o.1;
-                            self.r.pick(&o.2)
-                        })
-                    }
-                    Spot::Body => {
-                        let hall = self.landing(h.1);
-                        self.stand_by_wall(&hall, B::Remains, Kind::Flat)
-                    }
-                    Spot::Trunk => (!trunks.is_empty()).then(|| self.r.pick(&trunks)),
-                };
-                let Some(at) = at else { continue };
-                self.keys.entry(at).or_default().push(h.0);
-                if self.r.chance(odds.sign)
-                    && let Some(k) = signs.iter().position(|s| s.0 == spot)
-                {
-                    // Из подходящих по месту любая, а не первая.
-                    let all: Vec<usize> = (k..signs.len()).filter(|&k| signs[k].0 == spot).collect();
-                    let k = self.r.pick(&all);
-                    self.signs.insert(h.0, signs.remove(k).1.replace("{кв}", &flat.to_string()));
-                }
-                break;
-            }
-        }
-        // Управдом не ушёл: на поясе связка от всего дома.
-        let wooden: Vec<Cell> = homes.iter().map(|h| h.door).filter(|d| self.w.get(*d) == B::Locked).collect();
-        if wooden.len() >= 6
-            && self.r.chance(odds.bundle)
-            && let Some(at) = self.stand_by_wall(&lobby, B::Remains, Kind::Flat)
-        {
-            self.keys.insert(at, wooden);
-        }
+        let shut: Vec<(Cell, Cell)> = homes.iter().filter(|h| self.w.get(h.door).locked()).map(|h| (h.door, h.hall)).collect();
         for h in &homes {
             if self.r.chance(odds.mat) {
                 self.lay_mat(h.hall);
             }
+        }
+        let mail = if !shut.is_empty() && self.r.chance(odds.mail) { self.stand_by_wall(&lobby, B::Mail, Kind::Flat) } else { None };
+        let mut locked = vec![];
+        for (door, hall) in shut {
+            let body = if self.r.chance(odds.body) {
+                let near = self.landing(hall);
+                self.stand_by_wall(&near, B::Remains, Kind::Flat)
+            } else {
+                None
+            };
+            locked.push(Locked { door, mat: (self.w.get(hall) == B::Mat).then_some(hall), body });
+        }
+        let keeper = if locked.len() >= 6 && self.r.chance(odds.keeper) { self.stand_by_wall(&lobby, B::Remains, Kind::Flat) } else { None };
+        if !locked.is_empty() {
+            self.hiding.push(Hiding { locked, open, trunks, mail, keeper });
         }
     }
 
@@ -263,13 +205,12 @@ impl City {
         let set: Set<Cell> = cells.iter().copied().collect();
         all.iter().copied().filter(|b| SIDES.iter().any(|(x, z)| set.contains(&[b[0] + x, b[1], b[2] + z]))).collect()
     }
-    fn lay_mat(&mut self, c: Cell) -> bool {
+    fn lay_mat(&mut self, c: Cell) {
         let under = self.w.get([c[0], c[1] - 1, c[2]]);
-        let ok = self.w.get(c) == B::Air && under.solid() && under != B::Stair && self.roofed(c[0], c[2]) && c != self.start && !self.keys.contains_key(&c);
+        let ok = self.w.get(c) == B::Air && under.solid() && under != B::Stair && self.roofed(c[0], c[2]) && c != self.start;
         if ok {
             self.w.put(c[0], c[1], c[2], B::Mat);
         }
-        ok
     }
     /// Клетки коридора или площадки рядом с дверью.
     fn landing(&self, from: Cell) -> Vec<Cell> {

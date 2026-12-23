@@ -14,6 +14,8 @@ net.workspace = true
 save.workspace = true
 sim.workspace = true
 world.workspace = true
+# Набирает вывески и таблички. Уже есть в игре: им же Bevy рисует буквы интерфейса.
+swash = "0.2.11"
 
 [features]
 # Сборка разработчика: отладка улья на F3 (src/debug.rs). В игру для игроков не входит.

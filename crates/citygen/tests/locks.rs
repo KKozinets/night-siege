@@ -1,4 +1,4 @@
-//! Замки и ключи (B-05, B-07, B-08): состояния квартир встречаются все, ключ лежит в доме или у дома, а к запечатанному
+//! Замки и ключи (B-05, B-07, B-08): состояния квартир встречаются все, места для ключа есть в доме и у дома, а к запечатанному
 //! не ведёт ничего нужного.
 use citygen::*;
 use std::collections::BTreeMap;
@@ -7,33 +7,28 @@ use world::*;
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 #[test]
-fn keys_are_near_their_doors() {
+fn keys_have_places_near_doors() {
     for seed in [1, 5, 9] {
         let c = City::new(seed);
-        let locked: Vec<Cell> = c.flats.keys().copied().filter(|d| c.w.get(*d).locked()).collect();
-        let keyed: Set<Cell> = c.keys.values().flatten().copied().collect();
-        let part = keyed.len() as f32 / locked.len() as f32;
-        let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
-        for (at, doors) in &c.keys {
-            *kinds.entry(format!("{:?}", c.w.get(*at))).or_insert(0) += 1;
-            assert!(c.w.get(*at) == B::Mat || c.boxes.iter().any(|b| b.0 == *at), "сид {seed}: ключ {at:?} ни в чём не лежит");
-            assert!(!c.guarded.contains(at), "сид {seed}: ключ {at:?} сам под замком");
-            for d in doors {
-                assert!(c.w.get(*d).locked(), "сид {seed}: ключ от незапертой двери {d:?}");
-                let r = c.places[c.place_at(*d).expect("дверь в доме")].r;
-                assert!((r.x0 - 24..=r.x1 + 24).contains(&at[0]) && (r.z0 - 24..=r.z1 + 24).contains(&at[2]), "сид {seed}: ключ {at:?} далеко от двери {d:?}");
+        let mut n: BTreeMap<&str, usize> = BTreeMap::new();
+        for h in &c.hiding {
+            let r = c.places[c.place_at(h.locked[0].door).expect("дверь в доме")].r;
+            let near = |at: &Cell| (r.x0 - 24..=r.x1 + 24).contains(&at[0]) && (r.z0 - 24..=r.z1 + 24).contains(&at[2]);
+            for l in &h.locked {
+                assert!(c.w.get(l.door).locked(), "сид {seed}: дверь {:?} не заперта", l.door);
+                assert!(l.mat.is_none_or(|m| c.w.get(m) == B::Mat && SIDES.iter().any(|(x, z)| [m[0] + x, m[1], m[2] + z] == l.door)), "сид {seed}: {l:?}");
+                *n.entry("коврик").or_insert(0) += usize::from(l.mat.is_some());
+            }
+            let bodies = h.locked.iter().filter_map(|l| l.body);
+            for (what, at) in bodies.map(|b| ("тело", b)).chain(h.mail.map(|m| ("почта", m))).chain(h.keeper.map(|k| ("управдом", k))).chain(h.trunks.iter().map(|t| ("багажник", *t))).chain(h.open.iter().flat_map(|o| o.2.iter().map(|b| ("соседи", *b)))) {
+                assert!(near(&at) && c.boxes.iter().any(|b| b.0 == at) && !c.guarded.contains(&at), "сид {seed}: {what} {at:?}");
+                *n.entry(what).or_insert(0) += 1;
             }
         }
-        println!("сид {seed}: заперто {}, с ключом {:.0}%, где {kinds:?}, записок на дверях {}", locked.len(), part * 100.0, c.signs.len());
-        assert!((0.3..=0.5).contains(&part), "сид {seed}: ключ есть у {:.0}% запертых квартир", part * 100.0);
-        for b in ["Mat", "Mail", "Remains", "Trunk"] {
-            assert!(kinds.contains_key(b), "сид {seed}: ни одного ключа в {b}");
+        println!("сид {seed}: {n:?}");
+        for w in ["коврик", "тело", "почта", "управдом", "багажник", "соседи"] {
+            assert!(n.get(w).is_some_and(|k| *k > 0), "сид {seed}: {w}: {n:?}");
         }
-        assert!(kinds.keys().any(|k| !["Mat", "Mail", "Remains", "Trunk"].contains(&k.as_str())), "сид {seed}: ни одного ключа у соседей");
-        // Одинаковых записок на дверях нет, и каждая висит на двери, к которой есть ключ.
-        let texts: std::collections::HashSet<&String> = c.signs.values().collect();
-        assert!(texts.len() == c.signs.len() && c.signs.len() >= 6, "сид {seed}: {:?}", c.signs);
-        assert!(c.signs.keys().all(|d| keyed.contains(d)) && c.signs.values().all(|s| !s.contains('{')));
     }
 }
 

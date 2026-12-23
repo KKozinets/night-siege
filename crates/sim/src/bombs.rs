@@ -231,6 +231,10 @@ impl Game {
                     }
                     match self.c.w.get(q) {
                         B::Glass => self.smash(q),
+                        B::Grate => {
+                            self.c.w.set(q, B::Glass);
+                            self.smash(q);
+                        }
                         B::Planks => {
                             self.boards.remove(&q);
                             self.c.w.set(q, B::Air);
@@ -281,7 +285,8 @@ impl Game {
                 }
             }
         }
-        if !holes.is_empty() {
+        if let Some(&at) = holes.first() {
+            self.horde.traces.leave(Clue::Breach, at, self.time);
             self.passage(&holes);
         }
     }

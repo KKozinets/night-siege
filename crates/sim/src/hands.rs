@@ -262,7 +262,7 @@ impl Game {
                 self.horde.traces.boxes.push(c);
                 self.fx.push((Fx::Loot, mid(c)));
                 let note = self.c.notes.remove(&c);
-                let keys = first && self.c.keys.contains_key(&c);
+                let keys = first && self.keys.contains_key(&c);
                 self.rummage(k, c, note.is_some() || keys);
                 if keys {
                     self.take_keys(k, c);
@@ -298,6 +298,7 @@ impl Game {
             low[1] -= 1;
         }
         self.windows.insert(low, false);
+        self.horde.traces.leave(Clue::Window, low, self.time);
         for y in [c[1] - 1, c[1], c[1] + 1] {
             let k = [c[0], y, c[2]];
             if self.c.w.get(k) == B::Glass {
