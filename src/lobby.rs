@@ -4,7 +4,7 @@ use crate::{
     Phase,
     input::Controls,
     keeper::{self, Brain, Head, Shared, label},
-    menu::{Menu, Page, fields},
+    menu::{Menu, Page, fields, low},
     session::Session,
     ui::*,
 };
@@ -12,7 +12,7 @@ use bevy::{
     input_focus::{FocusCause, InputFocus, tab_navigation::TabIndex},
     prelude::*,
     text::{EditableText, EditableTextFilter, FontWeight, TextCursorStyle, TextEdit},
-    ui::InteractionDisabled,
+    ui::{InteractionDisabled, UiGlobalTransform},
     ui_widgets::TextInput,
 };
 use net::{Client, Finder, Found, Hosting, MAX_PLAYERS, Member, News, Ticket};
@@ -26,8 +26,8 @@ use std::{
 
 /// Сколько секунд ждать ответа по введённому адресу, прежде чем сказать, что там пусто.
 const PATIENCE: f32 = 4.0;
-/// Правый столбец лобби: настройки партии.
-const RIGHT: f32 = 860.0;
+/// Правый столбец лобби, настройки партии: под мышь и под пальцы.
+const RIGHT: [f32; 2] = [860.0, 640.0];
 
 /// Связь, пока партия не на экране, и поиск лобби.
 #[derive(Resource)]
@@ -410,7 +410,8 @@ fn field(p: &mut ChildSpawnerCommands, f: &Fonts, what: Field, value: &str, widt
         TextFont { font: f.head.clone().into(), font_size: FontSize::Px(32.0), weight: FontWeight(400), ..default() },
         TextColor(BONE),
         TextCursorStyle { color: RUST, selection_color: RUST.with_alpha(0.45), unfocused_selection_color: Color::NONE, ..default() },
-        Node { width: px(width), padding: UiRect::axes(px(12), px(4)), border: UiRect::all(px(2)), ..default() },
+        // Под палец поле высотой с кнопку.
+        Node { width: px(width), padding: UiRect::axes(px(12), px(f.pick(4.0, 18.0))), border: UiRect::all(px(2)), ..default() },
         BorderColor::all(DIM),
     ));
 }
@@ -421,13 +422,14 @@ fn line(p: &mut ChildSpawnerCommands, f: &Fonts, name: &str, fill: impl FnOnce(&
         fill(p);
     });
 }
-fn low() -> Node {
-    Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }
-}
+const HELP: &str = "Если лобби само не появилось. Создатель видит свой адрес у себя в лобби, например 192.168.1.5";
 
 /// Страница поиска.
 pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
     p.spawn(title(f, "ИГРА ПО СЕТИ"));
+    if f.touch {
+        return search_by_hand(p, f, l);
+    }
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(40), ..at(LEFT, BODY) }).with_children(|p| {
         line(p, f, "Ваше имя", |p| field(p, f, Field::Name, &l.name, 420.0));
         line(p, f, "Лобби рядом", |p| {
@@ -439,31 +441,54 @@ pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
                     field(p, f, Field::Address, "", 280.0);
                     p.spawn(item(f, "Найти", 32.0, Press::Ask));
                 });
-                if PHONE {
-                    digits(p, f, true);
-                }
-                p.spawn(text(f, "Если лобби само не появилось. Создатель видит свой адрес у себя в лобби, например 192.168.1.5", TEXT, DIM));
+                p.spawn(text(f, HELP, TEXT, DIM));
             });
         });
     });
-    p.spawn(low()).with_children(|p| {
+    p.spawn(low(f)).with_children(|p| {
         p.spawn((Notice, text(f, "", TEXT, ALARM)));
-        p.spawn((Body::Resume, row(28.0)));
-        if l.ticket.is_some() {
-            p.spawn(item(f, "Вернуться в прошлую партию", ITEM, Press::Rejoin));
-        }
-        p.spawn(item(f, "Создать лобби", ITEM, Press::Host));
+        ways(p, f, l);
         escape(p, f, "Назад");
     });
+}
+/// Куда зайти без адреса.
+fn ways(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
+    p.spawn((Body::Resume, row(28.0)));
+    if l.ticket.is_some() {
+        p.spawn(item(f, "Вернуться в прошлую партию", ITEM, Press::Rejoin));
+    }
+    p.spawn(item(f, "Создать лобби", ITEM, Press::Host));
+}
+/// То же под пальцы. Поля в верхней половине: нижнюю закрывает клавиатура телефона.
+fn search_by_hand(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), width: px(604), ..at(f.left(), f.body() - 8.0) }).with_children(|p| {
+        p.spawn(text(f, "Ваше имя", TEXT, DIM));
+        field(p, f, Field::Name, &l.name, 568.0);
+        p.spawn((text(f, "Адрес создателя", TEXT, DIM), Node { margin: UiRect::top(px(6)), ..default() }));
+        p.spawn(row(32.0)).with_children(|p| {
+            field(p, f, Field::Address, "", 420.0);
+            p.spawn(item(f, "Найти", 36.0, Press::Ask));
+        });
+        digits(p, f, true);
+        // Ответ сервера важнее пояснения, поэтому стоит выше.
+        p.spawn((Notice, text(f, "", TEXT, ALARM), Node { margin: UiRect::top(px(6)), ..default() }));
+        p.spawn(text(f, HELP, TEXT, DIM));
+    });
+    p.spawn(Node { flex_direction: FlexDirection::Column, ..at(720.0, f.body() - 8.0) }).with_children(|p| {
+        p.spawn(text(f, "Лобби рядом", TEXT, DIM));
+        p.spawn((Body::List, Scroll, Node { width: px(672), height: px(270), overflow: Overflow::scroll_y(), ..column(4.0) }));
+    });
+    p.spawn(Node { left: px(720), ..low(f) }).with_children(|p| ways(p, f, l));
 }
 
 /// Страница, где собираются игроки.
 pub fn gathering(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
-    p.spawn((Body::Title, at(LEFT, TOP - 4.0)));
-    p.spawn((Body::Mates, Node { flex_direction: FlexDirection::Column, row_gap: px(22), width: px(640), ..at(LEFT, BODY) }));
-    p.spawn((Mine, Node { flex_direction: FlexDirection::Column, row_gap: px(34), ..at(RIGHT, BODY) })).with_children(|p| fields(p, f, menu));
-    p.spawn((Body::Terms, Node { flex_direction: FlexDirection::Column, row_gap: px(22), width: px(940), ..at(RIGHT, BODY) }));
-    p.spawn(low()).with_children(|p| {
+    let right = f.pick(RIGHT[0], RIGHT[1]);
+    p.spawn((Body::Title, at(f.left(), f.pick(TOP - 4.0, 24.0))));
+    p.spawn((Body::Mates, Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(22.0, 6.0)), width: px(f.pick(640.0, 560.0)), ..at(f.left(), f.body()) }));
+    page(p, f, Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(34.0, 8.0)), ..at(right, f.body()) }, Mine, |p| fields(p, f, menu));
+    p.spawn((Body::Terms, Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(22.0, 8.0)), width: px(f.pick(940.0, 750.0)), ..at(right, f.body()) }));
+    p.spawn(Node { max_width: f.pick(auto(), px(560)), ..low(f) }).with_children(|p| {
         p.spawn((Notice, text(f, "", TEXT, BONE)));
         p.spawn((Body::Doors, column(26.0)));
         escape(p, f, "Выйти из лобби");
@@ -575,7 +600,7 @@ fn write(
             }
             Body::Title => {
                 let name = now.mates.get(now.host).map_or(String::new(), |m| m.name.to_uppercase());
-                p.spawn(stencil(&f, if name.is_empty() { "ЛОББИ".into() } else { format!("ЛОББИ: {name}") }, 58.0, 600, BONE));
+                p.spawn(stencil(&f, if name.is_empty() { "ЛОББИ".into() } else { format!("ЛОББИ: {name}") }, f.pick(58.0, 48.0), 600, BONE));
             }
             Body::Mates => mates(p, &f, &now, host),
             Body::Terms => {
@@ -591,7 +616,7 @@ fn write(
 
 fn list(p: &mut ChildSpawnerCommands, f: &Fonts, found: &[Found]) {
     if found.is_empty() {
-        p.spawn(Node { padding: UiRect::top(px(8)), ..default() }).with_child(text(f, "Пока ни одного. Ищем в вашей сети", TEXT, BONE));
+        p.spawn(Node { padding: UiRect::top(px(f.pick(8.0, 18.0))), ..default() }).with_child(text(f, "Пока ни одного. Ищем в вашей сети", TEXT, BONE));
         return;
     }
     // Больше на экран не влезет, да и компьютеров в одной сети столько не бывает.
@@ -607,7 +632,7 @@ fn list(p: &mut ChildSpawnerCommands, f: &Fonts, found: &[Found]) {
         } else {
             format!("{} из {}", l.players, l.max)
         };
-        p.spawn(row(28.0)).with_children(|p| {
+        p.spawn(Node { flex_shrink: 0.0, ..row(28.0) }).with_children(|p| {
             let mut e = p.spawn(item(f, l.name.clone(), 32.0, Press::Join(l.addr)));
             if !l.can_join() {
                 e.insert(InteractionDisabled);
@@ -636,13 +661,13 @@ fn mates(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
     }
     if host {
         let all = net::addresses();
-        p.spawn(Node { margin: UiRect::top(px(30)), ..column(8.0) }).with_children(|p| {
+        p.spawn(Node { margin: UiRect::top(px(f.pick(30.0, 14.0))), ..column(f.pick(8.0, 2.0)) }).with_children(|p| {
             p.spawn(text(f, "Друзья в вашей сети увидят лобби сами. Если нет, пусть введут адрес:", TEXT, DIM));
             if all.is_empty() {
-                p.spawn(text(f, "Этот компьютер не подключён к сети", TEXT, ALARM));
+                p.spawn(text(f, f.pick("Этот компьютер не подключён к сети", "Телефон не подключён к сети"), TEXT, ALARM));
             }
             // Лишние адреса дают виртуальные карты; домашний стоит первым.
-            for a in all.iter().take(3) {
+            for a in all.iter().take(f.pick(3, 2)) {
                 p.spawn(stencil(f, a.to_string(), 32.0, 400, BONE));
             }
         });
@@ -695,7 +720,7 @@ fn address(s: &str) -> String {
 }
 
 /// Клавиатура идёт в поле, пока открыт поиск: сразу в адрес, Tab переводит в соседнее поле.
-fn aim(menu: Res<Menu>, keys: Res<ButtonInput<KeyCode>>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field)>, mut was: Local<Option<Entity>>) {
+fn aim(menu: Res<Menu>, fonts: Res<Fonts>, keys: Res<ButtonInput<KeyCode>>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field)>, mut was: Local<Option<Entity>>) {
     let find = |f: Field| all.iter().find(|x| *x.1 == f).map(|x| x.0);
     let here = focus.get().and_then(|e| all.get(e).ok()).map(|x| *x.1);
     if menu.page != Page::Net {
@@ -709,8 +734,8 @@ fn aim(menu: Res<Menu>, keys: Res<ButtonInput<KeyCode>>, mut focus: ResMut<Input
     let first = find(Field::Address);
     let to = if first.is_some() && *was != first {
         *was = first;
-        // На телефоне фокус открывает клавиатуру на пол-экрана, а для адреса есть свои цифры.
-        first.filter(|_| !PHONE)
+        // На телефоне фокус открывает клавиатуру на пол-экрана: её зовут, коснувшись поля.
+        first.filter(|_| !fonts.touch)
     } else if keys.just_pressed(KeyCode::Tab) {
         find(if here == Some(Field::Address) { Field::Name } else { Field::Address })
     } else {
@@ -718,6 +743,35 @@ fn aim(menu: Res<Menu>, keys: Res<ButtonInput<KeyCode>>, mut focus: ResMut<Input
     };
     if let Some(e) = to {
         focus.set(e, FocusCause::Navigated);
+    }
+}
+
+/// Клавиатура телефона. Она открывается, когда поле получает фокус, поэтому касание сначала его снимает: клавиатуру,
+/// которую убрали кнопкой «Назад», новое касание поля откроет снова, а касание мимо поля её закроет.
+fn call(touches: Res<Touches>, window: Single<&Window>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>, mut wait: Local<Option<(Option<Entity>, u8)>>) {
+    if let Some(t) = touches.iter_just_pressed().next() {
+        let at = t.start_position() * window.scale_factor();
+        let hit = all.iter().find(|f| f.4.get() && !f.2.is_empty() && f.2.contains_point(*f.3, at)).map(|f| f.0);
+        *wait = Some((hit, 3));
+    }
+    let Some((hit, left)) = &mut *wait else { return };
+    *left -= 1;
+    if *left > 0 {
+        if focus.get().is_some_and(|e| all.contains(e)) {
+            focus.clear();
+        }
+        return;
+    }
+    if let Some(e) = hit.filter(|e| all.contains(*e)) {
+        focus.set(e, FocusCause::Navigated);
+    }
+    *wait = None;
+}
+/// Буквы, которых нет на английской раскладке: их `Game.java` передаёт файлами.
+fn letters(focus: Res<InputFocus>, mut all: Query<&mut EditableText, With<Field>>) {
+    let Some(mut t) = focus.get().and_then(|e| all.get_mut(e).ok()) else { return };
+    for s in crate::touch::typed() {
+        t.queue_edit(TextEdit::Insert(s.as_str().into()));
     }
 }
 
@@ -772,7 +826,7 @@ fn enter(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, focus: Res<Inp
 pub fn plugin(app: &mut App) {
     app.insert_resource(Lobby::new())
         .add_systems(OnEnter(Phase::Menu), back.before(crate::menu::open))
-        .add_systems(Update, (aim, typing, enter, write).chain().run_if(in_state(Phase::Menu)))
+        .add_systems(Update, (aim, (call, letters).chain().run_if(|f: Res<Fonts>| f.touch), typing, enter, write).chain().run_if(in_state(Phase::Menu)))
         .add_observer(seek)
         .add_observer(digit);
 }
@@ -797,7 +851,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(InputFocusPlugin).add_observer(acquire_focus_tab_index);
         let window = app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow)).id();
-        let fonts = Fonts { head: default(), text: default(), hand: default() };
+        let fonts = Fonts { head: default(), text: default(), hand: default(), touch: false };
         let mut q = app.world_mut().query::<(Entity, &Field)>();
         app.world_mut().commands().spawn(Node::default()).with_children(|p| field(p, &fonts, Field::Address, "", 280.0));
         app.world_mut().flush();

@@ -1,9 +1,9 @@
 # python bench.py EXE имя ["ключи"]  — три места днём и ночью; снимки и числа
 import sys,os,re,json
-sys.path.insert(0,'C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/tools'); import load
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import load
 from PIL import Image
 sys.stdout.reconfigure(encoding='utf8'); exe,name=sys.argv[1:3]; extra=(sys.argv[3] if len(sys.argv)>3 else '--phone').split()
-out='C:/Users/User/AppData/Local/Temp/claude/s/409793259271/scratchpad/bench'; os.makedirs(out,exist_ok=True)
+out=os.environ.get('OUT','bench'); os.makedirs(out,exist_ok=True)
 P=[('центр','648,9,498,-0.75,0.02'),('жилой','398,9,734,2.4,0.03'),('окраина','226,9,600,-1.3,0.02')]
 H=[('день','13'),('ночь','1')]
 a=[exe,'--seed','3','--size','2340x1080']+extra

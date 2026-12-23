@@ -1,4 +1,4 @@
-//! Вещь из сумки мышью: на землю рядом или в мусор насовсем.
+//! Вещь из сумки мышью или пальцем: на землю рядом или в мусор насовсем.
 //!
 //! Нажатие и отпускание смотрим сами, а не событиями ячеек: сетка сумки собирается заново при любой перемене,
 //! и ячейка под курсором за это время могла исчезнуть.
@@ -30,6 +30,9 @@ enum Line {
     Note(Zone),
     Count,
 }
+/// Оба места вместе. Под пальцы их видно, только пока вещь в руке или в мусоре.
+#[derive(Component)]
+struct Zones;
 /// Картинка вещи под курсором.
 #[derive(Component)]
 struct Ghost;
@@ -102,6 +105,20 @@ fn free(d: &Drag, bag: &[u32], i: Item) -> u32 {
 
 /// Два места справа от сетки, под биркой.
 pub fn zones(p: &mut ChildSpawnerCommands, f: &Fonts) {
+    if f.touch {
+        // Поверх правого столбца: оба места крупные, палец в них не промахнётся.
+        let node = Node { position_type: PositionType::Absolute, right: px(0), top: px(0), bottom: px(0), width: px(360), padding: UiRect::all(px(24)), justify_content: JustifyContent::Center, display: Display::None, ..column(24.0) };
+        p.spawn((Zones, node, ZIndex(1), BackgroundColor(INK))).with_children(|p| {
+            for z in [Zone::Ground, Zone::Trash] {
+                let node = Node { width: percent(100), height: px(220), padding: UiRect::all(px(24)), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, ..column(6.0) };
+                p.spawn((z, node, BorderColor::all(DIM), BackgroundColor(Color::NONE))).with_children(|p| {
+                    p.spawn((Line::Title(z), stencil(f, "", 40.0, 500, BONE)));
+                    p.spawn((Line::Note(z), text(f, "", 28.0, DIM)));
+                });
+            }
+        });
+        return;
+    }
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..at(930.0, 884.0) }).with_children(|p| {
         p.spawn(row(20.0)).with_children(|p| {
             for z in [Zone::Ground, Zone::Trash] {
@@ -112,7 +129,7 @@ pub fn zones(p: &mut ChildSpawnerCommands, f: &Fonts) {
                 });
             }
         });
-        p.spawn((text(f, if cfg!(target_os = "android") { "Перетащите сюда вещь" } else { "Перетащите сюда вещь, с Ctrl одну штуку" }, 22.0, DIM), TextLayout::no_wrap()));
+        p.spawn((text(f, "Перетащите сюда вещь, с Ctrl одну штуку", 22.0, DIM), TextLayout::no_wrap()));
     });
 }
 
@@ -124,7 +141,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
 
 fn hand(
     s: Res<Session>,
-    screen: Res<Screen>,
+    (screen, f, scale): (Res<Screen>, Res<Fonts>, Res<UiScale>),
     window: Single<&Window>,
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -132,6 +149,7 @@ fn hand(
     mut d: ResMut<Drag>,
     mut c: ResMut<Controls>,
     mut zones: Query<(&Zone, &ComputedNode, &UiGlobalTransform, &mut BorderColor, &mut BackgroundColor)>,
+    mut place: Query<&mut Node, With<Zones>>,
 ) {
     let me = &s.now().me;
     if *screen != Screen::Bag || me.asleep || me.down {
@@ -143,7 +161,8 @@ fn hand(
     let over = at.and_then(|at| zones.iter().find(|z| z.1.contains_point(*z.2, at)).map(|z| *z.0));
     let one = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     match at {
-        Some(at) => d.shift(at, SLACK * window.scale_factor()),
+        // Палец дрожит сильнее мыши.
+        Some(at) => d.shift(at, window.scale_factor() * f.pick(SLACK, crate::touch::SLACK * scale.0)),
         // Курсор ушёл из окна: где отпустят кнопку, уже не узнать.
         None => d.grab = None,
     }
@@ -152,6 +171,8 @@ fn hand(
     }
     if !buttons.pressed(MouseButton::Left) && d.grab.is_some() {
         match d.release(over, &me.bag, one) {
+            // Касание только выбирает вещь: съесть последнюю банку случайно нельзя. Действия — кнопками под биркой.
+            Fate::Use(_) if f.touch => {}
             Fate::Use(i) => c.apply(i),
             Fate::Lay(i, n) => c.put_down(i, n),
             Fate::Nothing => {}
@@ -161,6 +182,9 @@ fn hand(
         c.scrap(i, n);
     }
     let held = d.load(&me.bag, one).is_some();
+    for mut n in &mut place {
+        show(&mut n, held || !d.trash.is_empty());
+    }
     for (z, _, _, mut line, mut back) in &mut zones {
         let on = held && over == Some(*z);
         let accent = if *z == Zone::Trash { RED } else { RUST };
@@ -173,7 +197,7 @@ fn hand(
 fn show_all(
     s: Res<Session>,
     d: Res<Drag>,
-    icons: Res<Icons>,
+    (icons, f): (Res<Icons>, Res<Fonts>),
     window: Single<&Window>,
     scale: Res<UiScale>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -188,7 +212,8 @@ fn show_all(
     let (node, seen, image) = &mut *ghost;
     seen.set_if_neq(if load.is_some() { Visibility::Inherited } else { Visibility::Hidden });
     if let (Some((i, _)), Some(at)) = (load, window.cursor_position()) {
-        let to = at / scale.0 - ICON / 2.0;
+        // Из-под пальца картинку не видно, поэтому она выше него.
+        let to = at / scale.0 - ICON / 2.0 - Vec2::Y * f.pick(0.0, 72.0);
         (node.position_type, node.left, node.top) = (PositionType::Absolute, px(to.x), px(to.y));
         let new = icons.item(i);
         if image.image != new {

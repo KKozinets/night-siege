@@ -1,5 +1,6 @@
 //! Общее для всех экранов: краски, шрифты, клавиша в рамке, пункты меню, списки с прокруткой.
 //! Размеры даны для экрана высотой 1080 точек, на другом всё растёт и сжимается вместе с ним.
+//! Для пальцев свой макет, 720 точек по высоте: точка на телефоне — примерно полпункта, кнопка под палец — `TAP`.
 use crate::{
     Menu, Phase, Quit,
     icons::PAD,
@@ -43,6 +44,9 @@ pub const BODY: f32 = 192.0;
 /// Обычный текст и пункт меню.
 pub const TEXT: f32 = 26.0;
 pub const ITEM: f32 = 42.0;
+/// Кнопка под палец: 48 dp, около 9 мм. Мельче `SMALL` надписи на телефоне не читаются: это 14 sp.
+pub const TAP: f32 = 88.0;
+const SMALL: f32 = 28.0;
 
 #[derive(Resource)]
 pub struct Fonts {
@@ -51,6 +55,24 @@ pub struct Fonts {
     pub text: Handle<Font>,
     /// Почерк записок.
     pub hand: Handle<Font>,
+    /// Играют пальцами: надписи и кнопки крупнее, клавиши не упоминаются. Ставит `touch::plugin`.
+    pub touch: bool,
+}
+impl Fonts {
+    /// Значение для мыши или для пальцев.
+    pub fn pick<T>(&self, mouse: T, finger: T) -> T {
+        if self.touch { finger } else { mouse }
+    }
+    fn size(&self, s: f32) -> f32 {
+        if self.touch { s.max(SMALL) } else { s }
+    }
+    /// Поле экрана слева и верх содержимого.
+    pub fn left(&self) -> f32 {
+        self.pick(LEFT, 48.0)
+    }
+    pub fn body(&self) -> f32 {
+        self.pick(BODY, 116.0)
+    }
 }
 impl FromWorld for Fonts {
     fn from_world(w: &mut World) -> Self {
@@ -61,6 +83,7 @@ impl FromWorld for Fonts {
             head: add(include_bytes!("../assets/fonts/Oswald.ttf")),
             text: add(include_bytes!("../assets/fonts/RobotoCondensed.ttf")),
             hand: add(include_bytes!("../assets/fonts/Caveat.ttf")),
+            touch: false,
         }
     }
 }
@@ -107,6 +130,10 @@ pub enum Press {
     Go,
     /// Собрать всех снова после итога.
     Gather,
+    /// Под пальцы: применить выбранную вещь, положить столько штук на землю. Вкладка настроек: false — звук, true — графика.
+    Apply(Item),
+    Lay(Item, u32),
+    Tab(bool),
     /// Вещь в сумке: левая кнопка — главное действие, правая — положить.
     Thing(Item),
     /// Записка по порядку в списке.
@@ -130,17 +157,17 @@ pub enum Press {
 #[derive(Component)]
 pub struct Chosen;
 
-/// Список, который листают колесом.
+/// Список, который листают колесом или пальцем.
 #[derive(Component)]
 pub struct Scroll;
 
 /// Обычный текст.
 pub fn text(f: &Fonts, s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
-    (Text::new(s), TextFont { font: f.text.clone().into(), font_size: FontSize::Px(size), ..default() }, TextColor(color))
+    (Text::new(s), TextFont { font: f.text.clone().into(), font_size: FontSize::Px(f.size(size)), ..default() }, TextColor(color))
 }
 /// Заголовок по трафарету, который может перейти на вторую строку. `weight` от 200 до 700.
 pub fn head(f: &Fonts, s: impl Into<String>, size: f32, weight: u16, color: Color) -> impl Bundle {
-    (Text::new(s), TextFont { font: f.head.clone().into(), font_size: FontSize::Px(size), weight: FontWeight(weight), ..default() }, LineHeight::RelativeToFont(1.1), TextColor(color))
+    (Text::new(s), TextFont { font: f.head.clone().into(), font_size: FontSize::Px(f.size(size)), weight: FontWeight(weight), ..default() }, LineHeight::RelativeToFont(1.1), TextColor(color))
 }
 /// То же одной строкой: число, клавиша, пункт меню.
 pub fn stencil(f: &Fonts, s: impl Into<String>, size: f32, weight: u16, color: Color) -> impl Bundle {
@@ -155,7 +182,7 @@ pub fn shade() -> TextShadow {
     TextShadow { offset: Vec2::new(0.0, 2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.75) }
 }
 pub fn title(f: &Fonts, s: impl Into<String>) -> impl Bundle {
-    (at(LEFT, TOP - 4.0), children![stencil(f, s, 58.0, 600, BONE)])
+    (at(f.left(), f.pick(TOP - 4.0, 24.0)), children![stencil(f, s, f.pick(58.0, 48.0), 600, BONE)])
 }
 /// Клавиша в рамке.
 pub fn key(f: &Fonts, s: impl Into<String>, color: Color) -> impl Bundle {
@@ -207,37 +234,59 @@ pub fn tone(v: f32) -> Color {
 pub fn full() -> Node {
     Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() }
 }
+/// Что лежит в этом листе, не заходит под вырез камеры. Сам лист закрашен до края.
+#[derive(Component)]
+pub struct Inset;
+/// Вырез камеры: сколько точек окна занято слева, сверху, справа и снизу.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
+pub struct Safe(pub [f32; 4]);
+
+/// Содержимое страницы. Под пальцами оно до низа экрана и листается, под мышью всегда помещается.
+pub fn page(p: &mut ChildSpawnerCommands, f: &Fonts, mut n: Node, what: impl Bundle, fill: impl FnOnce(&mut ChildSpawnerCommands)) {
+    if f.touch {
+        (n.bottom, n.overflow) = (px(0), Overflow::scroll_y());
+        n.padding.bottom = px(24);
+        p.spawn((what, n, Scroll)).with_children(fill);
+    } else {
+        p.spawn((what, n)).with_children(fill);
+    }
+}
+/// Рамка кнопки, у которой есть край: «−», «+», цифры.
+pub fn framed(node: Node) -> impl Bundle {
+    (Node { border: UiRect::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..node }, BorderColor::all(DIM))
+}
 /// Пункт меню: одна надпись, под курсором ржавая.
 pub fn item(f: &Fonts, label: impl Into<String>, size: f32, p: Press) -> impl Bundle {
-    (p, Button, Hovered::default(), Node::default(), children![stencil(f, label, size, 400, BONE)])
+    let node = if f.touch { Node { min_width: px(TAP), min_height: px(TAP), flex_shrink: 0.0, align_items: AlignItems::Center, ..default() } } else { Node::default() };
+    (p, Button, Hovered::default(), node, children![stencil(f, label, size, 400, BONE)])
 }
 /// Ступени: меньше, значение, больше. `width` — место под самое длинное значение.
 pub fn steps(p: &mut ChildSpawnerCommands, f: &Fonts, value: impl Component, width: f32, less: Press, more: Press) {
     const SIZE: f32 = 32.0;
     p.spawn(row(0.0)).with_children(|p| {
-        let square = || (Node { width: px(48), height: px(48), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BorderColor::all(DIM));
+        let side = f.pick(48.0, TAP);
+        let square = || framed(Node { width: px(side), height: px(side), ..default() });
         p.spawn(item(f, "−", SIZE, less)).insert(square());
         p.spawn(Node { width: px(width), justify_content: JustifyContent::Center, ..default() }).with_child((value, stencil(f, "", SIZE, 400, BONE)));
         p.spawn(item(f, "+", SIZE, more)).insert(square());
     });
 }
-/// Играют пальцами: клавиатуры нет, вернуться можно кнопкой «Закрыть».
-pub const PHONE: bool = cfg!(target_os = "android");
-/// Клавиша, которая закрывает страницу.
+/// Клавиша, которая закрывает страницу. Под пальцами для этого есть кнопка «Назад».
 pub fn escape(p: &mut ChildSpawnerCommands, f: &Fonts, what: &str) {
-    if !PHONE {
+    if !f.touch {
         p.spawn(row(16.0)).with_children(|p| {
             p.spawn(key(f, "Esc", DIM));
             p.spawn(text(f, what, TEXT, DIM));
         });
     }
 }
-/// Цифры для телефона. `address` — набирают адрес, а не номер города.
+/// Цифры для телефона, по шесть в ряд. `address` — набирают адрес, а не номер города.
 pub fn digits(p: &mut ChildSpawnerCommands, f: &Fonts, address: bool) {
-    p.spawn(row(10.0)).with_children(|p| {
+    const GAP: f32 = 8.0;
+    p.spawn(Node { max_width: px(6.0 * (TAP + GAP) + 28.0), flex_wrap: FlexWrap::Wrap, row_gap: px(GAP), ..row(GAP) }).with_children(|p| {
         for c in "1234567890.".chars().filter(|c| address || *c != '.').map(Some).chain([None]) {
             let label = c.map_or("Стереть".into(), |c| c.to_string());
-            p.spawn(item(f, label, 32.0, Press::Digit(c, address))).insert((Node { min_width: px(64), height: px(64), padding: UiRect::horizontal(px(12)), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BorderColor::all(DIM)));
+            p.spawn(item(f, label, 32.0, Press::Digit(c, address))).insert(framed(Node { min_width: px(TAP), height: px(TAP), padding: UiRect::horizontal(px(12)), ..default() }));
         }
     });
 }
@@ -296,8 +345,9 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
             }
         }
         // Записку открывает свой экран.
-        Press::Note(_) => {}
-        Press::Thing(i) => c.apply(i),
+        Press::Note(_) | Press::Tab(_) => {}
+        Press::Thing(i) | Press::Apply(i) => c.apply(i),
+        Press::Lay(i, n) => c.put_down(i, n),
         Press::Day(d) => menu.day(d),
         Press::Density(d) => menu.density(d),
         Press::Level(l) => menu.setup.difficulty = l,
@@ -344,11 +394,28 @@ fn wheel(mut wheel: MessageReader<MouseWheel>, mut lists: Query<(&mut ScrollPosi
     }
 }
 
-/// Макет рассчитан на 1920×1080. На узком экране решает ширина, иначе сумка не влезет.
-fn scale(window: Single<&Window>, mut s: ResMut<UiScale>) {
-    let to = (window.height() / 1080.0).min(window.width() / 1920.0).max(0.3);
+/// Во сколько раз растянут макет. Для мыши он рассчитан на 1920×1080, и на узком экране решает ширина, иначе сумка не влезет.
+/// Для пальцев — 720 точек по высоте и не меньше 1440 по ширине там, где нет выреза камеры.
+fn fit(size: Vec2, safe: Safe, touch: bool) -> f32 {
+    if !touch {
+        return (size.y / 1080.0).min(size.x / 1920.0).max(0.3);
+    }
+    let [l, t, r, b] = safe.0;
+    let to = ((size.y - t - b) / 720.0).min((size.x - l - r) / 1440.0).max(0.2);
+    // Окно Android меряется в dp: на планшете кнопки не растут вместе с экраном.
+    if cfg!(target_os = "android") { to.min(0.62) } else { to }
+}
+fn scale(window: Single<&Window>, f: Res<Fonts>, safe: Res<Safe>, mut s: ResMut<UiScale>, mut all: Query<&mut Node, With<Inset>>) {
+    let to = fit(window.size(), *safe, f.touch);
     if (s.0 - to).abs() > 1e-4 {
         s.0 = to;
+    }
+    let [left, top, right, bottom] = safe.0.map(|v| px((v / to).ceil()));
+    let edge = UiRect { left, right, top, bottom };
+    for mut n in &mut all {
+        if n.border != edge {
+            n.border = edge;
+        }
     }
 }
 
@@ -364,5 +431,23 @@ fn blur(mut commands: Commands, screen: Res<Screen>, s: Option<Res<Session>>, ey
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Fonts>().init_resource::<crate::icons::Icons>().init_resource::<Screen>().add_systems(Update, (scale, tint, wheel, blur)).add_observer(pressed);
+    app.init_resource::<Fonts>().init_resource::<Safe>().init_resource::<crate::icons::Icons>().init_resource::<Screen>().add_systems(Update, (scale, tint, wheel, blur)).add_observer(pressed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// На телефоне кнопка не меньше 44 dp и текст не меньше 14 sp, под мышью масштаб прежний.
+    #[test]
+    fn phone_layout_fits_the_finger() {
+        assert_eq!(fit(Vec2::new(1920.0, 1080.0), default(), false), 1.0);
+        assert_eq!(fit(Vec2::new(1366.0, 768.0), default(), false), 768.0 / 1080.0);
+        // Размер экрана и вырез в dp: 2340×1080 при 420 dpi, 2400×1080 при 440, 1600×720 при 320.
+        for (w, h, notch) in [(891.0, 411.0, 0.0), (873.0, 393.0, 36.0), (800.0, 360.0, 30.0)] {
+            let k = fit(Vec2::new(w, h), Safe([notch, 0.0, 0.0, 0.0]), true);
+            assert!(TAP * k >= 44.0 && SMALL * k >= 14.0, "{w}×{h}: палец {}, буквы {}", TAP * k, SMALL * k);
+            assert!((w - notch) / k >= 1440.0 && h / k >= 720.0 - 1e-3);
+        }
+    }
 }
