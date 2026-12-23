@@ -2,6 +2,8 @@
 //! view tour СИД выход.png СТОЛБЦОВ слово#номер:этаж ...   комнаты дома изнутри (слово из названия или вид: Hospital, Police, School)
 //! view at СИД выход.png СТОЛБЦОВ x,y,z,поворот,наклон ...  отдельные места
 //! view scan СИД выход.png СТОЛБЦОВ ЧИСЛО                  столько случайных комнат со всего города: сводка споров и дыр, на снимке худшие
+//! view boxes СИД выход.png СТОЛБЦОВ ЧИСЛО               столько ящиков каждого вида вблизи; SEARCHED=game, bare, empty, kept — какими их рисовать
+//! PHONE=1 — простой набор, как на телефоне.
 //! view empty СИД                                          просторные комнаты без мебели по видам домов
 //! view dump СИД x,y,z,радиус                               блоки слоями вокруг места
 //! view cars СИД выход.png СТОЛБЦОВ Модель:сторона ...      машины во всех состояниях на пустой площадке; сторона — градусы от носа, 40 спереди слева
@@ -37,6 +39,8 @@ mod picture {
     }
 }
 mod forms;
+#[path = "../../searched.rs"]
+mod searched;
 mod fit { include!(concat!(env!("OUT_DIR"), "/fit.rs")); }
 mod textures { include!(concat!(env!("OUT_DIR"), "/tex.rs")); }
 use blocks::*;
@@ -212,7 +216,7 @@ fn hang(c: &citygen::City, at: [i32; 2], m: &mut [ChunkMesh; LEVELS]) {
 }
 
 /// Столбы вокруг места. full — только ближние, с полной отделкой: их строят раньше дальних, иначе у другого снимка мебель останется грубой.
-fn need(c: &citygen::City, cols: &mut Cols, at: [f32; 5], full: bool) {
+fn need(c: &citygen::City, marks: &Marks, cols: &mut Cols, at: [f32; 5], full: bool) {
     let w = &c.w;
     let here = ((at[0] as i32).div_euclid(S), (at[2] as i32).div_euclid(S));
     let t = tier(at[1] as i32);
@@ -221,8 +225,8 @@ fn need(c: &citygen::City, cols: &mut Cols, at: [f32; 5], full: bool) {
         if !(0..NX / S).contains(&k.0) || !(0..NZ / S).contains(&k.1) || cols.contains_key(&k) { continue }
         let near = a.abs() <= 1 && b.abs() <= 1;
         if full && !near { continue }
-        let cut = Region::cut(w, k.0 * S, k.1 * S).with(&c.cars);
-        let mut m = build(&cut, Detail::Fine, if near { Trim::Full(t) } else { Trim::Big }, true);
+        let cut = Region::cut(w, k.0 * S, k.1 * S).with(&c.cars).marked(marks);
+        let mut m = if std::env::var("PHONE").is_ok() { build(&cut, Detail::Fine, Trim::Big, false) } else { build(&cut, Detail::Fine, if near { Trim::Full(t) } else { Trim::Big }, true) };
         hang(c, [k.0, k.1], &mut m);
         cols.insert(k, (m, relief::Shell::new(&cut)));
     } }
@@ -319,9 +323,28 @@ fn main() {
     if a[0] == "times" { return times(w) }
     let tex = Tex(textures::all(SIDE));
     let mark = std::env::var("MARK").is_ok();
-    if a[0] == "scan" { return scan(&c, &tex, &a) }
+    let marks = searched::marks(&c, a[1].parse().unwrap());
+    if a[0] == "scan" { return scan(&c, &marks, &tex, &a) }
     // tour СИД выход столбцов слово#номер:этаж ... | at СИД выход столбцов x,y,z,yaw,pitch ...
-    for q in a[4..].iter().filter(|_| a[0] != "cars") {
+    if a[0] == "boxes" {
+        let n: usize = a[4].parse().unwrap();
+        for b in [B::Fridge, B::Cabinet, B::Wardrobe, B::MedBox, B::Shelf, B::Crate, B::Locker, B::Trunk] {
+            // Перед ящиком должно быть место для съёмки.
+            let spots: Vec<_> = c.boxes.iter().filter(|x| w.get(x.0) == b).filter_map(|x| {
+                let k = facing(x.0, &|c| w.get(c)); let d = TURNS[k];
+                let far = if b == B::Trunk { 3 } else { 2 };
+                let y = x.0[1] - i32::from(b == B::MedBox);
+                (1..=far).all(|i| (0..2).all(|h| w.get([x.0[0] + d[0] * i, y + h, x.0[2] + d[2] * i]) == B::Air)).then(|| {
+                    let (l, side) = (far as f32 - 0.1, 0.55);
+                    let e = [x.0[0] as f32 + 0.5 + d[0] as f32 * l + d[2] as f32 * side, y as f32, x.0[2] as f32 + 0.5 + d[2] as f32 * l - d[0] as f32 * side];
+                    let (dx, dz) = (x.0[0] as f32 + 0.5 - e[0], x.0[2] as f32 + 0.5 - e[2]);
+                    ([e[0], e[1], e[2], (-dx).atan2(-dz), if b == B::MedBox { -0.1 } else { -0.42 }], format!("{b:?} {:?} {:?}", x.0, x.1))
+                })
+            }).collect();
+            for i in 0..n.min(spots.len()) { list.push(spots[(i * 2 + 1) * spots.len() / (n * 2)].clone()) }
+        }
+    }
+    for q in a[4..].iter().filter(|_| !matches!(a[0].as_str(), "cars" | "boxes")) {
         if a[0] == "at" { let v: Vec<f32> = q.split(',').map(|v| v.parse().unwrap()).collect(); list.push((v.try_into().unwrap(), q.clone())); continue }
         let (name, f) = q.split_once(':').unwrap(); let (name, n) = name.split_once('#').unwrap_or((name, "0"));
         let all: Vec<_> = c.places.iter().filter(|p| p.name.to_lowercase().contains(name) || format!("{:?}", p.kind) == name).collect();
@@ -333,7 +356,7 @@ fn main() {
     }
     let (mut cols, mut imgs) = (Cols::new(), vec![]);
     let imgs2 = Mutex::new(vec![]);
-    for full in [true, false] { for (at, _) in &list { need(&c, &mut cols, *at, full) } }
+    for full in [true, false] { for (at, _) in &list { need(&c, &marks, &mut cols, *at, full) } }
     std::thread::scope(|s| { for t in 0..4 { let (list, cols, tex, imgs2) = (&list, &cols, &tex, &imgs2); s.spawn(move || for (i, (at, _)) in list.iter().enumerate().skip(t).step_by(4) { let o = render(w, cols, tex, *at, mark); imgs2.lock().unwrap().push((i, o)) }); } });
     let mut v = imgs2.into_inner().unwrap(); v.sort_by_key(|v| v.0);
     for (i, o) in v {
@@ -345,7 +368,7 @@ fn main() {
 }
 
 /// Случайные комнаты города, каждая с четырёх поворотов: какие краски спорят, где дыры, какие комнаты пустые.
-fn scan(c: &citygen::City, tex: &Tex, a: &[String]) {
+fn scan(c: &citygen::City, marks: &Marks, tex: &Tex, a: &[String]) {
     let want: usize = a[4].parse().unwrap();
     let mut rnd = Rng::new(std::env::var("PICK").map_or(1, |v| v.parse().unwrap()));
     let mut list = vec![];
@@ -361,7 +384,7 @@ fn scan(c: &citygen::City, tex: &Tex, a: &[String]) {
     let all = Mutex::new(vec![]);
     std::thread::scope(|s| { for t in 0..4 { let (list, all) = (&list, &all); s.spawn(move || for (i, (at, _)) in list.iter().enumerate().skip(t).step_by(4) {
         let mut cols = Cols::new();
-        [true, false].into_iter().for_each(|full| need(c, &mut cols, *at, full));
+        [true, false].into_iter().for_each(|full| need(c, marks, &mut cols, *at, full));
         for k in 0..4 { let mut at = *at; at[3] += k as f32 * std::f32::consts::FRAC_PI_2; let o = render(&c.w, &cols, tex, at, true); all.lock().unwrap().push((i, at, o)) }
     }); } });
     let mut all = all.into_inner().unwrap();

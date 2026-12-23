@@ -460,6 +460,10 @@ pub enum Msg {
     Note(String, Option<u32>),
     Fx(Vec<(u8, Point)>),
     End(Summary),
+    /// Какие ящики вынесли до игроков: по биту на каждый из `City::boxes`, младшие биты первыми.
+    Bare(Vec<u8>),
+    /// Все обысканные ящики, где что-то осталось.
+    Kept(Vec<u32>),
 }
 /// Отличие нового списка от старого: с места at убрать cut записей и вставить put.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
