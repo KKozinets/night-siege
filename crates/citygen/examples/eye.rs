@@ -1,6 +1,6 @@
+// Снимок без видеокарты: eye сид папка вид:достаток:номер... вид = центр|старый|панель|частный — квартал, усадьба — один частный дом с участком; или @x,y,z,поворот,наклон
 // Только картинка: в партию отсюда ничего не попадает, системная тригонометрия годится.
 #![allow(clippy::disallowed_methods, clippy::manual_range_contains)]
-// Снимок без видеокарты: eye сид папка вид[:достаток[:сколько]]... вид = центр|старый|панель|частный|часть или @x,y,z,поворот,наклон
 use citygen::*;
 use std::io::Write;
 use world::*;
@@ -8,7 +8,7 @@ const W: usize = 640; const H: usize = 400;
 fn col(b: B) -> [f32; 3] {
     let h = (b as u32).wrapping_mul(2654435761);
     let c: [i32; 3] = match b {
-        B::Grass => [96,140,70], B::Moss => [84,128,74], B::Water => [60,110,180], B::Asphalt => [70,70,75], B::Mark => [220,220,220], B::Walk => [160,160,160], B::Gravel => [140,128,112], B::Sand => [205,190,140], B::Dirt => [120,85,50],
+        B::Grass => [96,140,70], B::Moss => [84,128,74], B::Water => [60,110,180], B::Asphalt => [70,70,75], B::Mark | B::Chalk => [220,220,220], B::Walk => [160,160,160], B::Gravel => [140,128,112], B::Sand => [205,190,140], B::Dirt => [120,85,50],
         B::Leaves => [50,110,45], B::Pine => [30,84,58], B::Crop => [170,170,70], B::Door | B::DoorOpen => [120,70,40], B::Locked => [90,60,50], B::Boards | B::Planks => [140,100,60], B::Glass => [70,95,120], B::Stair => [150,150,150], B::Ladder => [90,90,90],
         B::Floor => [200,170,120], B::Tile => [210,220,220], B::Fence => [120,125,120], B::Roof => [92,96,104], B::RoofR => [158,74,58], B::Panel => [186,186,180], B::PanelB => [150,170,190], B::Brick => [160,84,66], B::BrickY => [206,178,110],
         B::Stucco => [226,208,170], B::StuccoG => [150,184,156], B::BrickW => [214,210,198], B::StuccoR => [190,118,94], B::StuccoB => [142,172,192], B::PanelT => [160,178,168], B::Carpet => [150,50,46], B::Parquet => [186,140,90], B::Lino => [168,156,128],
@@ -93,6 +93,19 @@ fn main() {
         }
         let q: Vec<&str> = q.split(':').collect();
         let g: u8 = q[1].parse().unwrap(); let k: usize = q[2].parse().unwrap();
+        if q[0] == "усадьба" {
+            let list: Vec<&Place> = c.places.iter().filter(|p| p.kind == Kind::Village && !p.name.starts_with("таунхаус") && !p.name.starts_with("избушка") && c.wealth((p.r.x0 + p.r.x1) / 2, (p.r.z0 + p.r.z1) / 2) == g).collect();
+            let Some(p) = list.get(k) else { println!("{n}: нет такого дома"); continue };
+            println!("{n}: {} {:?}", p.name, p.r);
+            // Место на высоте забора и крыши сарая, откуда к дому ничего не мешает.
+            let m = [(p.r.x0 + p.r.x1) as f32 / 2.0, G as f32 + 3.0, (p.r.z0 + p.r.z1) as f32 / 2.0];
+            let mut best = (f32::MIN, m, 0.0f32);
+            for s in 0..48 { let y = s as f32 * std::f32::consts::TAU / 48.0; let o = [m[0] - y.sin() * 25.0, G as f32 + 9.0, m[2] - y.cos() * 25.0];
+                let sc: f32 = (-5..=5).flat_map(|a| (-3..=0).map(move |b| (a, b))).map(|(a, b)| { let (h, v) = (y + a as f32 * 0.1, b as f32 * 0.14 - 0.08); trace(&c.w, o, [h.sin() * v.cos(), v.sin(), h.cos() * v.cos()], 40.0).map_or(40.0, |t| t.3).min(24.0) }).sum();
+                if sc > best.0 { best = (sc, o, y); } }
+            shot(&c.w, &name("home"), best.1, best.2, -0.26);
+            continue;
+        }
         let want = |d: District| match q[0] { "центр" => d == District::Center, "старый" => d == District::Old, "панель" => d == District::Panel, "частный" => d == District::Village, _ => false };
         // Самые большие кварталы нужного вида: сколько жилья внутри.
         let homes = |r: Rect| c.places.iter().filter(|p| matches!(p.kind, Kind::Flat | Kind::Village) && p.r.x0 >= r.x0 && p.r.x1 <= r.x1 && p.r.z0 >= r.z0 && p.r.z1 <= r.z1).collect::<Vec<_>>();

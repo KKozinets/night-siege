@@ -4,6 +4,8 @@
 //! view scan СИД выход.png СТОЛБЦОВ ЧИСЛО                  столько случайных комнат со всего города: сводка споров и дыр, на снимке худшие
 //! view empty СИД                                          просторные комнаты без мебели по видам домов
 //! view dump СИД x,y,z,радиус                               блоки слоями вокруг места
+//! view cars СИД выход.png СТОЛБЦОВ Модель:сторона ...      машины во всех состояниях на пустой площадке; сторона — градусы от носа, 40 спереди слева
+//! view parts СИД                                          где стоят вывеска части, техника и автобусы
 //! view times СИД                                          время сборки столбов и число граней
 //! В отчёте «дыр» — сетка дальше блока (скаты и тонкие плиты не в счёт), «изнанка» — сквозь грань видно то, что за ней, «спор» — две краски в одной плоскости (мерцание, стык двух плоскостей не считается); MARK=1 красит на снимке: дыры лиловым, изнанку голубым, спор жёлтым.
 #![allow(dead_code, unused_imports)]
@@ -34,6 +36,8 @@ mod picture {
         }
     }
 }
+mod forms;
+mod fit { include!(concat!(env!("OUT_DIR"), "/fit.rs")); }
 mod textures { include!(concat!(env!("OUT_DIR"), "/tex.rs")); }
 use blocks::*;
 use decor::{Trim, tier};
@@ -189,6 +193,24 @@ fn render(w: &World, cols: &Cols, tex: &Tex, at: [f32; 5], mark: bool) -> Out {
     Out { img, holes, hole, back, fights, dark: lum[lum.len() / 2] }
 }
 
+/// Детали поверх блоков, которые игра вешает отдельно от сеток. Краски похожие, свет — под открытым небом.
+fn hang(c: &citygen::City, at: [i32; 2], m: &mut [ChunkMesh; LEVELS]) {
+    use citygen::Fitting;
+    use std::f32::consts::{FRAC_PI_2, PI};
+    for &(what, p, face) in c.fittings.iter().filter(|f| [f.1[0].div_euclid(S), f.1[2].div_euclid(S)] == at) {
+        let turn = forms::Quat::from_rotation_y([PI, 0.0, -FRAC_PI_2, FRAC_PI_2][face as usize]);
+        let kit = match what { Fitting::Sign => fit::sign(), Fitting::Btr => fit::btr(), Fitting::Truck => fit::truck(), _ => vec![] };
+        for (mesh, ink, t) in kit {
+            let layer = match ink { fit::Ink::Olive => L::Cloth, fit::Ink::Iron => L::Metal, fit::Ink::Tire => L::Tire, fit::Ink::Light => L::HeadLight, _ => L::Trim };
+            for q in mesh.0 {
+                let v = q.map(|v| { let v = turn.turn(t.go(v)); [v[0] + (p[0] - at[0] * S) as f32 + 0.5, v[1] + p[1] as f32, v[2] + (p[2] - at[1] * S) as f32 + 0.5] });
+                let n = unit(cross(sub(v[1], v[0]), sub(v[2], v[0])));
+                m[0].solid.quad(v, n, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], [[240, 0, 220, layer as u8]; 4]);
+            }
+        }
+    }
+}
+
 fn need(c: &citygen::City, cols: &mut Cols, at: [f32; 5]) {
     let w = &c.w;
     let here = ((at[0] as i32).div_euclid(S), (at[2] as i32).div_euclid(S));
@@ -198,7 +220,9 @@ fn need(c: &citygen::City, cols: &mut Cols, at: [f32; 5]) {
         if !(0..NX / S).contains(&k.0) || !(0..NZ / S).contains(&k.1) || cols.contains_key(&k) { continue }
         let near = a.abs() <= 1 && b.abs() <= 1;
         let cut = Region::cut(w, k.0 * S, k.1 * S).with(&c.cars);
-        cols.insert(k, (build(&cut, Detail::Fine, if near { Trim::Full(t) } else { Trim::Big }, true), relief::Shell::new(&cut)));
+        let mut m = build(&cut, Detail::Fine, if near { Trim::Full(t) } else { Trim::Big }, true);
+        hang(c, [k.0, k.1], &mut m);
+        cols.insert(k, (m, relief::Shell::new(&cut)));
     } }
 }
 
@@ -245,7 +269,29 @@ fn save(path: &str, imgs: &[Vec<u8>], cols: usize) {
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let c = citygen::City::new(a[1].parse().unwrap());
+    let mut c = citygen::City::new(a[1].parse().unwrap());
+    let mut list: Vec<([f32; 5], String)> = vec![];
+    if a[0] == "cars" {
+        // Площадка на месте города: по машине на каждые 24 клетки.
+        c.w = World::empty();
+        (c.cars, c.fittings) = (vec![], vec![]);
+        for x in 0..320 { for z in 0..320 { for y in 0..=G { c.w.put(x, y, z, B::Asphalt) } } }
+        for (n, q) in a[4..].iter().enumerate() {
+            let (name, side) = q.split_once(':').unwrap();
+            let model = citygen::MODELS.into_iter().chain([citygen::Model::Bus]).find(|m| format!("{m:?}") == name).expect("модель");
+            let states: &[citygen::State] = if model == citygen::Model::Bus { &citygen::STATES[..1] } else { &citygen::STATES };
+            for (k, &state) in states.iter().enumerate() {
+                let car = citygen::Auto { at: [40 + k as i32 * 24, G + 1, 40 + n as i32 * 24], model, state, paint: (n * 6 + k) as u8 % citygen::PAINTS, along: true, flip: false, yaw: 0 };
+                let (w, d) = car.size();
+                let (cx, cz) = (car.at[0] as f32 + w as f32 / 2.0, car.at[2] as f32 + d as f32 / 2.0);
+                let turn = side.parse::<f32>().unwrap().to_radians();
+                let far = 1.3 + d as f32 * 0.62;
+                list.push(([cx + turn.sin() * far, (G + 1) as f32, cz + turn.cos() * far, turn, -0.16], format!("{model:?} {state:?}")));
+                car.cells().for_each(|(p, b)| c.w.put(p[0], p[1], p[2], b));
+                c.cars.push(car);
+            }
+        }
+    }
     let w = &c.w;
     if a[0] == "dump" {
         let v: Vec<i32> = a[2].split(',').map(|v| v.parse().unwrap()).collect();
@@ -267,13 +313,13 @@ fn main() {
         for (k, (n, e, l)) in by { if e > 0 { println!("{k}: пустых {e} из {n}: {}", l.iter().step_by(l.len().div_ceil(3)).cloned().collect::<Vec<_>>().join("; ")) } }
         return;
     }
+    if a[0] == "parts" { c.cars.iter().for_each(|a| println!("{a:?}")); c.fittings.iter().for_each(|f| println!("{f:?}")); return }
     if a[0] == "times" { return times(w) }
     let tex = Tex(textures::all(SIDE));
     let mark = std::env::var("MARK").is_ok();
     if a[0] == "scan" { return scan(&c, &tex, &a) }
     // tour СИД выход столбцов слово#номер:этаж ... | at СИД выход столбцов x,y,z,yaw,pitch ...
-    let mut list: Vec<([f32; 5], String)> = vec![];
-    for q in &a[4..] {
+    for q in a[4..].iter().filter(|_| a[0] != "cars") {
         if a[0] == "at" { let v: Vec<f32> = q.split(',').map(|v| v.parse().unwrap()).collect(); list.push((v.try_into().unwrap(), q.clone())); continue }
         let (name, f) = q.split_once(':').unwrap(); let (name, n) = name.split_once('#').unwrap_or((name, "0"));
         let all: Vec<_> = c.places.iter().filter(|p| p.name.to_lowercase().contains(name) || format!("{:?}", p.kind) == name).collect();

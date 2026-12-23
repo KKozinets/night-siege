@@ -41,7 +41,7 @@ enum Ground {
 /// Блок, из которого сделана земля. Всё остальное на ней стоит.
 fn ground(b: B) -> Option<Ground> {
     Some(match b {
-        B::Grass | B::Moss => Ground::Grass,
+        B::Grass | B::Chalk | B::Moss => Ground::Grass,
         B::Dirt | B::Sand | B::Gravel => Ground::Yard,
         B::Water => Ground::Water,
         B::Asphalt | B::Mark => Ground::Road,

@@ -36,6 +36,8 @@ fn field(at: &[(f32, f32)]) -> Game {
     for (b, (x, z)) in g.horde.bodies.iter_mut().zip(at) {
         b.p = [c[0] as f32 + 0.5 + x, c[1] as f32, c[2] as f32 + 0.5 + z];
         b.stun = 1e6;
+        // Первые тела города бывают и полицейскими: броня сбила бы счёт пуль.
+        (b.breed, b.hp) = (Breed::Plain, g.rules.horde.breeds.plain.hp);
         // Спиной к игроку: он стоит с юга.
         b.yaw = 0.0;
     }
@@ -206,11 +208,9 @@ fn arrows_fly_in_an_arc_and_can_be_picked_up() {
     give(&mut g, Item::Arrow, 40);
     g.players[0].weapon = Some(Item::SportBow);
     let mut hits = 0;
-    let post = g.horde.bodies[0].p;
     for _ in 0..20 {
         let b = &mut g.horde.bodies[0];
-        // Раненое тело приходит в себя и уходит с площадки по городу под ней: на каждый выстрел оно снова стоит на месте.
-        (b.hp, b.mode, b.p, b.stun) = (1000.0, Mode::Duty, post, 1e6);
+        (b.hp, b.mode) = (1000.0, Mode::Duty);
         // Поправка на падение стрелы: 20 клеток при скорости 38 — полсекунды.
         let i = aim(&g, 0, 1.1 + 1.36);
         run(&mut g, 1.6, Input { attack: true, ..i });
@@ -410,12 +410,26 @@ fn thrown_stone_breaks_a_window_and_stays() {
 #[test]
 fn guns_are_rare() {
     // L-05: за оружием идут в войсковую часть и в полицию. Кроме них и тайников стволы единицы, автоматов и пулемётов там нет.
+    // Автомат в тайнике — находка на несколько городов, четыре города о такой редкости ничего не говорят: считаем двенадцать.
+    let sum = std::thread::scope(|s| {
+        let jobs: Vec<_> = (1..=3).map(|k| s.spawn(move || (k..=12).step_by(3).map(guns_in_city).fold((0, 0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2)))).collect();
+        jobs.into_iter().map(|j| j.join().expect("город проверен")).fold((0, 0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2))
+    });
+    let (out, auto, chance) = sum;
+    println!("за 12 городов вне оружейных мест {out}, автоматов и пулемётов вне части, полиции и тайников {auto}, в тайниках в среднем {chance:.1}");
+    assert!((12..=108).contains(&out), "за 12 городов вне оружейных мест {out}");
+    assert_eq!(auto, 0, "автоматы и пулемёты вне части, полиции и тайников");
+    // Для тайников считаем шанс, а не находки: он не зависит от удачи.
+    assert!(chance <= 4.5, "автоматов и пулемётов в тайниках за 12 городов в среднем {chance}");
+}
+/// Стволы и отдельно автоматы с пулемётами вне части, полиции и тайников и сколько автоматов в среднем лежит в тайниках одного города. Заодно проверяет сами оружейные места.
+fn guns_in_city(seed: u64) -> (usize, usize, f32) {
     use citygen::{Kind, Theme};
     let (mut out, mut auto, mut chance) = (0, 0, 0.0);
-    for seed in 1..=4 {
-        let g = Game::new(seed);
-        let loud = |i: &Item| matches!(i, Item::Rifle | Item::MachineGun);
-        let hoard: f32 = g.rules.loot.themes.iter().filter(|t| t.theme == Theme::Stash).flat_map(|t| &t.items).filter(|t| loud(&t.0)).map(|t| t.1).sum();
+    let g = Game::new(seed);
+    let loud = |i: &Item| matches!(i, Item::Rifle | Item::MachineGun);
+    let hoard: f32 = g.rules.loot.themes.iter().filter(|t| t.theme == Theme::Stash).flat_map(|t| &t.items).filter(|t| loud(&t.0)).map(|t| t.1).sum();
+    {
         let guns = |c: &world::Cell| g.loot[c].iter().filter(|i| g.rules.weapon(**i).is_some_and(|w| w.gun())).count();
         let inside = |p: &citygen::Place, only: Option<B>| g.c.boxes.iter().map(|b| b.0).filter(|c| p.r.has(c[0], c[2]) && only.is_none_or(|b| g.c.w.get(*c) == b)).collect::<Vec<world::Cell>>();
         for (c, k, t) in &g.c.boxes {
@@ -438,10 +452,7 @@ fn guns_are_rare() {
         let (n, m): (usize, usize) = (all.iter().map(guns).sum(), safe.iter().map(guns).sum());
         assert!(n >= 4 && m * all.len() > 3 * n * safe.len(), "сид {seed}: в части стволов {n}, в оружейной {m}");
     }
-    assert!((4..=36).contains(&out), "за 4 города вне оружейных мест {out}");
-    assert_eq!(auto, 0, "автоматы и пулемёты вне части, полиции и тайников");
-    // В тайниках их один на три города. Считаем шанс, а не находки: на четырёх городах три штуки выпадают и так.
-    assert!(chance <= 1.5, "автоматов и пулемётов в тайниках за 4 города в среднем {chance}");
+    (out, auto, chance)
 }
 
 #[test]
