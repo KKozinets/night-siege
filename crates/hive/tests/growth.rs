@@ -16,6 +16,8 @@ fn live(g: &mut Game, secs: f64) -> usize {
         let was = g.horde.bodies.len();
         g.players[0].hp = 1000.0;
         g.step(DT, &[]);
+        // После конца партии время стоит, и ждать новых стай можно вечно.
+        assert!(g.end.is_none(), "человек погиб на {:.0} с: {:?}", g.lived, g.players[0].health.cause);
         for b in &g.horde.bodies[was..] {
             let me = &g.players[0];
             assert!(dist(b.p, me.p) >= near, "стая появилась в {} клетках", dist(b.p, me.p));
