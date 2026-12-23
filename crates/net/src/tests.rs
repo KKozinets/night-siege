@@ -94,9 +94,7 @@ fn begin(cs: &mut [Client]) {
     wait(cs, "партия началась", |cs| all_in(cs, Phase::Playing) && cs.iter().all(|c| c.view().time > 0.2));
 }
 fn same_worlds(cs: &[Client]) -> bool {
-    let b = |c: &Client| c.city().map(|c| c.w.b.as_ptr());
-    assert!(b(&cs[0]).is_some());
-    cs.windows(2).all(|p| p[0].city().unwrap().w.b == p[1].city().unwrap().w.b)
+    cs.windows(2).all(|p| p[0].city().unwrap().w.same(&p[1].city().unwrap().w))
 }
 
 /// Партия на двоих: старт рядом, ходьба видна другому, мир одинаков, нажатия исполняются ровно один раз.
