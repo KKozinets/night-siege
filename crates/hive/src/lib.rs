@@ -3,6 +3,7 @@
 //! Тела и их рефлексы живут в крейте `horde`, правила игры — в `sim`. Здесь решают, куда послать стаи.
 //! Решает либо модель (`Model`), либо встроенный разум (`Builtin`): оба видят одно и то же и отдают одинаковые приказы.
 //! Встроенный разум работает, когда модели нет, когда она отказала и пока она не ответит снова.
+mod asks;
 mod brief;
 mod builtin;
 mod habits;
@@ -14,6 +15,7 @@ pub mod play;
 mod report;
 mod view;
 
+pub use asks::{Desk, tools};
 pub use brief::{SQ, briefing, spot, square};
 pub use builtin::Builtin;
 pub use habits::{Habits, Lair};
@@ -24,10 +26,12 @@ pub use orders::{Act, Exit, Order, Reply, schema, ways};
 pub use report::{Memory, report};
 pub use view::{Pack, View};
 
+use asks::{CALM, HURRY, Town};
 use horde::Event;
 use link::Line;
 use serde::{Deserialize, Serialize};
 use sim::Game;
+use std::sync::Arc;
 
 /// Срочное донесение не чаще: не больше 600 запросов в час при любой активности (U-06).
 const URGENT: f32 = 6.0;
@@ -74,6 +78,15 @@ pub struct Mind {
     sent: usize,
     /// Донесение ушло, ответа ещё нет.
     asked: bool,
+    /// О чём модель спросила перед последним ответом. На ход игры не влияет и не сохраняется.
+    #[serde(skip)]
+    pub questions: Vec<String>,
+    /// Сколько лишних запросов на это ушло.
+    #[serde(skip)]
+    more: u32,
+    /// План города для ответов.
+    #[serde(skip)]
+    town: Option<Arc<Town>>,
     /// Есть срочное для модели и для встроенного разума.
     urgent: (bool, bool),
     /// Когда ушло последнее донесение и когда думал встроенный разум.
@@ -108,6 +121,9 @@ impl Mind {
             events: vec![],
             sent: 0,
             asked: false,
+            questions: vec![],
+            more: 0,
+            town: None,
             urgent: (false, false),
             last: None,
             thinking: None,
@@ -198,8 +214,9 @@ impl Mind {
         let Some(line) = &mut self.line else { return };
         let Some(answer) = line.poll(&mut self.spend) else { return };
         let name = line.name;
+        (self.questions, self.more) = (answer.asked, answer.usage.more);
         self.took = g.time - self.last.unwrap_or(g.time);
-        match answer.and_then(|t| Reply::parse(&t)) {
+        match answer.text.and_then(|t| Reply::parse(&t)) {
             Ok(r) => {
                 self.error.clear();
                 self.fails = 0;
@@ -230,7 +247,8 @@ impl Mind {
         let gap = if self.fails >= FAILS {
             PROBE
         } else if self.urgent.0 {
-            URGENT
+            // Вопросы — тоже запросы: и с ними в час их выходит не больше 600.
+            URGENT * (1 + self.more) as f32
         } else if idle {
             IDLE
         } else {
@@ -244,19 +262,34 @@ impl Mind {
         }
         let extra = self.refused.len().saturating_sub(20);
         self.refused.drain(..extra);
-        let Some(line) = self.line.as_mut().filter(|l| !l.waiting() && due(g.time, self.last, gap)) else { return };
+        if self.line.as_ref().is_none_or(|l| l.waiting()) || !due(g.time, self.last, gap) {
+            return;
+        }
         if self.limit.reached(&self.spend) {
             self.error = format!("лимит модели на партию исчерпан: {}", self.spend.text());
             return;
         }
         self.n += 1;
         let memory = Memory { n: self.n, passed: self.last.map(|t| g.time - t), notes: &self.notes, refused: &self.refused };
-        line.send(report(&View::new(g), &self.know, &self.events, &memory));
+        let report = report(&View::new(g), &self.know, &self.events, &memory);
+        let desk = self.desk(g);
+        if let Some(line) = &mut self.line {
+            line.send(report, desk);
+        }
         self.spend.requests += 1;
         self.sent = self.events.len();
         self.last = Some(g.time);
         self.asked = true;
         self.urgent.0 = false;
+    }
+
+    /// Справки к донесению этой секунды: что модель может спросить и сколько на это потратить.
+    pub fn desk(&mut self, g: &Game) -> Desk {
+        let (v, pace) = (View::new(g), &g.rules.horde.pace);
+        let town = self.town.get_or_insert_with(|| Arc::new(Town::new(g.setup.seed, &v, &self.know, [pace.march, pace.chase])));
+        // Пришло срочное — на долгие расспросы времени нет.
+        let rounds = if self.urgent.0 { HURRY } else { CALM };
+        Desk::new(town.clone(), &v, &self.know, rounds, self.limit.left(&self.spend))
     }
 
     fn obey(&mut self, g: &mut Game, r: Reply) {

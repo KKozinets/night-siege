@@ -17,8 +17,9 @@ mod revive;
 pub mod rules;
 pub mod scout;
 mod shelter;
+mod weather;
 
-pub use horde::{Body, Breed, Event, Group, Horde, Mode, Task};
+pub use horde::{BREEDS, Body, Breed, Event, Group, Horde, Mode, Task, ledge};
 pub use arms::{Shaft, Zone};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
@@ -28,6 +29,7 @@ pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
+pub use weather::{Air, Sky, Weather, open_sky, sheds};
 
 use citygen::City;
 use horde::{Env, Human};
@@ -132,6 +134,7 @@ pub struct Game {
     /// Шаги от старта: чего здесь нет, туда не дойти.
     pub links: Vec<u16>,
     pub rng: Rng,
+    pub weather: Weather,
 }
 
 impl Game {
@@ -172,6 +175,7 @@ impl Game {
             key_at: (0, 0),
             links: vec![],
             rng: Rng::new(setup.seed ^ 0xBEE),
+            weather: Weather::new(setup.seed, &rules),
             setup,
             origin: Origin::default(),
             rules,
@@ -181,6 +185,7 @@ impl Game {
         g.links = g.nav.field(g.nav.snap(g.c.start).unwrap_or(0), FAR - 1);
         g.origin = Origin::new(&g.c, &g.links);
         g.fill();
+        g.horde.night = 1.0 - g.sun();
         g.hive(|h, env| h.populate(env, start, setup.groups()));
         g.join().expect("первый игрок");
         Ok(g)
@@ -230,6 +235,7 @@ impl Game {
     pub fn noise(&mut self, at: V3, s: Sound, radius: f32) {
         let spec = self.rules.sound(s);
         let (what, quiet) = (spec.label.clone(), spec.quiet);
+        let radius = radius * self.hush(at, quiet);
         self.stir(at, radius, &what);
         self.hive(|h, env| h.noise(env, at, radius, &what, quiet));
     }
@@ -276,6 +282,7 @@ impl Game {
         }
         let dt = dt.min(0.05);
         self.pass(dt);
+        self.weather_step(dt);
         self.horde.waves(&self.c.w, &self.nav);
         for k in 0..self.players.len() {
             if !self.players[k].up() {
@@ -303,6 +310,7 @@ impl Game {
         self.traps_step(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
+        self.horde.night = 1.0 - self.sun();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
         let (lived, groups) = (self.lived, self.setup.groups());
         self.hive(|h, env| h.grow(env, &humans, lived, groups, dt));
@@ -331,7 +339,7 @@ impl Game {
             if what == Fx::Glass {
                 s.radius = self.rules.sound(Sound::Window).radius;
             }
-            self.stir(at, s.radius, &s.label);
+            self.stir(at, s.radius * self.hush(at, s.quiet), &s.label);
         }
     }
 
@@ -346,9 +354,22 @@ impl Game {
             aim: p.aim(),
             slime: p.slime > 0.0,
             loud: p.running || p.swing > 0.0,
+            steps: self.steps(k),
             gun: p.weapon.and_then(|w| self.rules.weapon(w)).is_some_and(|w| w.gun()),
             alive: p.up(),
             lying: p.fallen.is_some() && p.away.is_none(),
+        }
+    }
+
+    /// На сколько клеток слышно, как человек идёт или машет оружием. Стоящего, крадущегося и ползущего не слышно.
+    fn steps(&self, k: usize) -> f32 {
+        let p = &self.players[k];
+        if p.running || p.swing > 0.0 {
+            self.rules.sound(Sound::Stomp).radius
+        } else if p.moving && !p.crouch && !p.prone {
+            self.rules.sound(Sound::Steps).radius
+        } else {
+            0.0
         }
     }
 
@@ -357,7 +378,8 @@ impl Game {
         let (s, me) = (&self.rules.sight, &self.players[k]);
         let pose = if me.prone { s.prone } else if me.crouch { s.crouch } else { self.haste(k) };
         let v = self.light(k) * pose * if me.wet { s.wet } else { 1.0 };
-        v.max(self.glare(k) * s.lamp.vis)
+        let haze = if self.roofed(cell(me.p)) { 1.0 } else { self.weather.haze(&self.rules) };
+        v.max(self.glare(k) * s.lamp.vis) * haze
     }
 
     /// С какого расстояния человека можно разглядеть, в клетках. Сложность партии учтена.
@@ -365,7 +387,7 @@ impl Game {
         let (s, me) = (&self.rules.sight, &self.players[k]);
         let v = self.light(k) * self.haste(k) * self.rules.level.notice * if me.wet { s.wet } else { 1.0 };
         let body = s.far * v.clamp(s.dark, 1.0) * if me.prone { s.prone } else if me.crouch { s.crouch } else { 1.0 };
-        body.max(s.least).max(self.glare(k) * s.lamp.far)
+        self.through_air(body.max(self.glare(k) * s.lamp.far)).max(s.least)
     }
 
     /// Бегущий бросается в глаза.
@@ -377,7 +399,8 @@ impl Game {
     fn light(&self, k: usize) -> f32 {
         let s = &self.rules.sight;
         let roof = self.roofed(cell(self.players[k].p));
-        (s.night + (1.0 - s.night) * self.sun()) * if roof { s.roof } else { 1.0 }
+        let gloom = 1.0 - self.rules.weather.gloom * self.weather.air.cloud;
+        (s.night + (1.0 - s.night) * self.sun() * gloom) * if roof { s.roof } else { 1.0 }
     }
 
     /// Как сильно выделяется фонарь человека: 0 выключен или на дневном свету, 1 глубокой ночью. Поза не важна.
@@ -397,6 +420,15 @@ impl Game {
         let mut d = Digest::default();
         d.f(self.time);
         d.put(self.rng.0);
+        let w = &self.weather;
+        d.put(w.rng.0);
+        for v in [w.air.cloud, w.air.rain, w.air.fog, w.left, w.next] {
+            d.f(v);
+        }
+        for v in &w.vessels {
+            d.put(idx(v.0) as u64);
+            d.f(v.1);
+        }
         for v in [self.loot.len(), self.opened.len()] {
             d.put(v as u64);
         }

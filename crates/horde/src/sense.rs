@@ -53,9 +53,12 @@ impl Horde {
                 None => humans.iter().enumerate().filter(|h| h.1.alive).map(|(k, h)| (dist(p, h.p), k)).min_by(|a, b| a.0.total_cmp(&b.0)),
             };
             self.bodies[i].since += dt;
-            // Зрение: пять раз в секунду и только рядом с людьми.
-            let reach = |h: &Human| if chase { h.far.max(eyes.chase) } else { h.far };
-            let close = humans.iter().any(|h| h.alive && dist(p, h.p) < h.far.max(eyes.chase));
+            // Зрение: пять раз в секунду и только рядом с людьми. Слепое вместо этого слышит шаги, если между ним и человеком нет стены.
+            let kind = env.tune.breeds.of(self.bodies[i].breed);
+            let blind = kind.eyes <= 0.0;
+            let limit = |h: &Human| if blind { (h.steps * kind.ears).max(eyes.touch) } else { h.far.max(eyes.chase) * kind.eyes };
+            let reach = |h: &Human| if blind || chase { limit(h) } else { h.far * kind.eyes };
+            let close = humans.iter().any(|h| h.alive && dist(p, h.p) < limit(h));
             if !close {
                 // Дальше предела видимости не видно никого, даже того, на кого только что смотрели.
                 self.bodies[i].sees = false;
@@ -69,13 +72,13 @@ impl Horde {
                 let mut look: Vec<(usize, bool, f32)> = vec![];
                 for (n, h) in humans.iter().enumerate() {
                     let d = dist(p, h.p);
-                    if !h.alive || d >= h.far.max(eyes.chase) {
+                    if !h.alive || d >= limit(h) {
                         continue;
                     }
                     let side = turn_to(self.bodies[i].yaw, yaw_to(p, h.p), 9.0) - self.bodies[i].yaw;
                     let ahead = side.abs() < eyes.cone;
-                    let sees = d < reach(h) && (ahead || d < eyes.touch || (chase && side.abs() < eyes.cone_chase)) && h.aim.iter().any(|&a| env.city.w.sees(from, a));
-                    let mut rate = if sees { h.vis * (9.0 / d.max(2.0)).min(3.0) } else { -0.25 };
+                    let sees = d < reach(h) && (blind || ahead || d < eyes.touch || (chase && side.abs() < eyes.cone_chase)) && h.aim.iter().any(|&a| env.city.w.sees(from, a));
+                    let mut rate = if !sees { -0.25 } else if blind { (0.5 * limit(h) / d.max(1.0)).min(eyes.sure) } else { h.vis * (9.0 * kind.eyes / d.max(2.0)).min(3.0) };
                     if sees && ahead && d < eyes.touch {
                         rate = rate.max(eyes.sure);
                     }
@@ -104,7 +107,7 @@ impl Horde {
                         b.saw = Some(hp);
                     }
                     b.aware = (b.aware + rate * k).clamp(0.0, 1.3);
-                    if sees && b.aware > 0.35 && b.mode == Mode::Duty {
+                    if sees && b.aware > body::GUESS && b.mode == Mode::Duty {
                         b.turn = yaw_to(p, hp);
                         b.rest = b.rest.max(0.8);
                     }
@@ -297,7 +300,8 @@ impl Horde {
                     w.ray(from, d, l - 0.9, |b| !b.clear()).is_none()
                 }
             };
-            let far = env.tune.trace;
+            let kind = env.tune.breeds.of(self.bodies[i].breed);
+            let far = env.tune.trace * kind.eyes;
             let mut found = vec![];
             if let Some(&c) = self.traces.doors.iter().find(|&&c| see(c, far) && !self.sent(|n| matches!(n, News::Door(d) if *d == c))) {
                 self.doors.push((c, 3.0));
@@ -306,7 +310,7 @@ impl Horde {
             if let Some(&c) = self.traces.boxes.iter().find(|&&c| see(c, far) && !self.sent(|n| matches!(n, News::Box(d) if *d == c))) {
                 found.push((News::Box(c), c));
             }
-            if let Some(&k) = missed.iter().find(|&&k| see(cell(self.bodies[k].p), env.tune.corpse) && !self.sent(|n| matches!(n, News::Corpse(d) if *d == k))) {
+            if let Some(&k) = missed.iter().find(|&&k| see(cell(self.bodies[k].p), env.tune.corpse * kind.eyes) && !self.sent(|n| matches!(n, News::Corpse(d) if *d == k))) {
                 found.push((News::Corpse(k), cell(self.bodies[k].p)));
             }
             let car = env.city.car;

@@ -5,6 +5,7 @@ edition = "2024"
 [dependencies]
 world = { path = "../../crates/world" }
 citygen = { path = "../../crates/citygen" }
+sim = { path = "../../crates/sim" }
 [profile.release]
 debug = false
 [workspace]

@@ -123,8 +123,9 @@ fn board(c: Civic, wide: &[f32]) -> Kit {
         }
     }
     vec![
-        (Cuboid::new(size.x + 0.08, size.y + 0.08, 0.12).into(), Ink::Iron, Transform::from_xyz(0.0, 0.0, -0.44)),
-        (face, Ink::Board, Transform::from_xyz(0.0, 0.0, -0.37)),
+        // Короб толще самого широкого карниза (16/64 блока), иначе пояс стены режет буквы.
+        (Cuboid::new(size.x + 0.08, size.y + 0.08, 0.3).into(), Ink::Iron, Transform::from_xyz(0.0, 0.0, -0.36)),
+        (face, Ink::Board, Transform::from_xyz(0.0, 0.0, -0.2)),
     ]
 }
 
