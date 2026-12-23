@@ -65,7 +65,7 @@ cargo run --release -p citygen --bin map -- out # проверка города 
 cargo run --release -p citygen --example peek -- 2 театр   # найти место в городе; с x y z показывает блоки вокруг
 cargo run --release -p hive --bin trial -- 1 60 20 16 1    # сложность: с какого сида, сколько, минут, потоков, 1 — осторожный бот
 cargo run --release -- --shot кадр.png --at x,y,z,поворот,наклон --hour 22 --set shadows=0   # снимок; --parade живые, --dead мёртвые, --menu settings страница меню
-SOUNDS=папка cargo test --release -p night-siege sounds_to_files   # все звуки в wav
+SOUNDS=папка cargo test --release -p night-siege _to_files   # звуки, музыка и голос улья в wav
 bash android/build.sh night-siege.apk                      # APK, из Git Bash; ABIS="arm64-v8a x86_64" добавит эмулятор
 cargo test --release --workspace
 cargo clippy --release --workspace --all-targets -- -D warnings
