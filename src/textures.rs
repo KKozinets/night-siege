@@ -256,6 +256,245 @@ fn doors(u: f32, v: f32, n: i32, base: Px, knob: f32) -> Px {
     p
 }
 
+/// Высота над полом этажа, 0..2 м, по месту на слое: этаж в четыре блока, повтор текстуры в два.
+fn elev(v: f32) -> f32 {
+    (0.5 - v).rem_euclid(1.0) * 2.0
+}
+/// Крашеный низ стены с линейкой, выше побелка.
+fn dado(u: f32, v: f32, c: Rgb, s: u32) -> Px {
+    let h = elev(v);
+    let up = step(1.5, 1.506, h);
+    let line = step(1.484, 1.488, h) * (1.0 - up);
+    let chip = step(0.71, 0.72, fbm(u, v, 7, 5, s)) * (1.0 - up);
+    // Внизу краску обтёрли и забрызгали.
+    let foot = step(0.45, 0.0, h + 0.25 * fbm(u, v, 6, 3, s + 1));
+    let dirt = fbm(u, v, 3, 4, s + 2);
+    let lime = mul(rgb(0xbdb9ac), 0.86 + 0.2 * fbm(u, v, 4, 4, s + 3));
+    let oil = mix(mul(c, (0.84 + 0.24 * dirt) * (1.0 - 0.3 * foot)), rgb(0xa39d90), chip);
+    px(mix(mix(oil, mul(c, 0.5), line), lime, up), -chip * 0.008 + 0.0015 * noise(u, v, 70, 70, s + 4), 0.45 + 0.4 * up + 0.3 * chip)
+}
+/// Цветок из n лепестков.
+fn rosette(a: f32, b: f32, n: f32, r: f32) -> f32 {
+    let d = (a * a + b * b).sqrt();
+    step(0.02, -0.02, d - r * (0.72 + 0.28 * (b.atan2(a) * n).cos()))
+}
+/// Почка, лист: вытянутое пятно.
+fn bud(a: f32, b: f32, r: f32) -> f32 {
+    step(1.1, 0.8, ((a / r).powi(2) * 2.2 + (b / r).powi(2) * 0.8).sqrt())
+}
+/// Дамасский рисунок: медальоны в шахматном порядке.
+fn damask(u: f32, v: f32, nu: i32, nv: i32) -> f32 {
+    let t = std::f32::consts::TAU;
+    let (x, y) = (u * nu as f32 * t, v * nv as f32 * t);
+    let w = x.cos() * y.cos() + 0.45 * (x * 2.0).cos() * (y * 3.0).cos() + 0.3 * (x * 3.0).cos() * y.cos();
+    let vein = step(0.0, 0.12, (w - 0.75).abs());
+    step(0.32, 0.42, w) * vein + step(0.42, 0.32, (w + 0.95).abs() + 0.2) * 0.5
+}
+/// Шпон: длинные волокна вдоль V, без досок.
+fn veneer(u: f32, v: f32, a: Rgb, b: Rgb, s: u32) -> Px {
+    let wave = fbm(u, v, 3, 3, s) * 0.25;
+    let g = noise(u + wave, v, 26, 2, s + 1) * 0.5 + noise(u + wave, v, 90, 4, s + 2) * 0.35 + noise(u, v, 256, 10, s + 3) * 0.15;
+    let worn = fbm(u, v, 4, 4, s + 4);
+    px(mul(mix(a, b, g), 0.86 + 0.2 * worn), g * 0.001, 0.38 + 0.25 * worn)
+}
+
+/// Краски клеток слоя `Swatch`: цвет и шероховатость. Номера — `decor::paint`.
+pub const SWATCH: [(u32, f32); 40] = [
+    (0xcfcdc1, 0.35), (0xd2c6a6, 0.5), (0x93a68e, 0.5), (0x869fad, 0.5), (0x62302e, 0.8), (0x2f3a4e, 0.8), (0x232120, 0.55), (0x868682, 0.5),
+    (0xb4b8ba, 0.22), (0xa38647, 0.3), (0x3a281b, 0.6), (0x684730, 0.6), (0xa87f4b, 0.55), (0xbda57c, 0.6), (0x8f4c37, 0.7), (0xa98a3f, 0.7),
+    (0x3c4d3e, 0.5), (0x2b4238, 0.75), (0xcfc9b5, 0.9), (0x282828, 0.8), (0xbcb9ac, 0.5), (0x9c7b52, 0.85), (0x8d2d25, 0.5), (0xb89a3c, 0.5),
+    (0x365680, 0.5), (0x4e6b4d, 0.15), (0x452d18, 0.15), (0xd9d5c4, 0.25), (0x9a9d9c, 0.3), (0xac837d, 0.8), (0x4d7976, 0.6), (0x67653f, 0.8),
+    (0x74777a, 0.35), (0x5a615c, 0.5), (0x1a2523, 0.12), (0x8fa3a4, 0.1), (0x5e4a3a, 0.9), (0x7c6a54, 0.9), (0xa8a294, 0.9), (0xe0ddd0, 0.6),
+];
+
+/// Клетки слоя `Art`: 0–6 картины и снимки, 7 детский рисунок, 8 часы, 9 отрывной календарь, 10 вышивка, 11 карта, 12 ящики, 13 счётчик, 14 таблица окулиста, 15 зеркало.
+fn art(k: usize, u: f32, v: f32) -> Px {
+    let s = 200 + k as u32 * 5;
+    let n = |f: i32, o: u32| fbm(u, v, f, 4, s + o);
+    let mut r = 0.7;
+    let c = match k {
+        0 => {
+            // Озеро, берёзы на берегу.
+            let far = 0.44 + 0.05 * noise(u, 0.0, 7, 1, s);
+            let mut c = if v < far { mix(rgb(0xb8b79c), rgb(0x8fa3a4), 1.0 - v * 1.8) } else if v < 0.52 { rgb(0x4d5f42) } else if v < 0.76 { mix(rgb(0x6d8a92), rgb(0x9bab9f), n(9, 1)) } else { mix(rgb(0x5f6d3a), rgb(0x8a8246), n(9, 2)) };
+            for (x, w) in [(0.16, 0.022), (0.24, 0.015), (0.8, 0.02)] {
+                if (u - x - (v - 0.5) * 0.04).abs() < w && v > 0.12 && v < 0.84 {
+                    c = if noise(u, v, 6, 26, s + 3) > 0.68 { rgb(0x33302c) } else { rgb(0xd8d5c6) };
+                }
+                if (u - x).powi(2) * 1.6 + (v - 0.2).powi(2) < 0.02 + 0.02 * n(8, 4) {
+                    c = mix(c, mix(rgb(0x9a8a3a), rgb(0x5f7038), n(16, 5)), 0.85);
+                }
+            }
+            c
+        }
+        1 => {
+            // Горы.
+            let a = 0.32 + 0.35 * (u - 0.55).abs() + 0.12 * noise(u, 0.0, 9, 1, s);
+            let b = 0.62 + 0.16 * noise(u, 0.3, 4, 1, s + 1);
+            if v > b { mix(rgb(0x37452f), rgb(0x5c6b3e), n(10, 2)) } else if v > a { mix(rgb(0x5e6a78), rgb(0xd5d6d0), step(0.16, 0.05, v - a) * step(0.35, 0.6, n(8, 3))) } else { mix(rgb(0x9fb2b8), rgb(0xd6c9a6), v * 1.6) }
+        }
+        2 => {
+            // Натюрморт: ваза с сиренью на столе.
+            let mut c = if v > 0.74 { mix(rgb(0x6d4a2e), rgb(0x875f3b), n(6, 1)) } else { mix(rgb(0x4a4236), rgb(0x77694f), n(3, 2)) };
+            let w = 0.1 + 0.04 * ((v - 0.55) * 9.0).sin();
+            if (0.5..0.82).contains(&v) && (u - 0.5).abs() < w {
+                c = mix(rgb(0x35556a), rgb(0x8fabb4), step(0.05, 0.0, (u - 0.46).abs()));
+            }
+            if (u - 0.5).powi(2) * 0.8 + (v - 0.33).powi(2) < 0.045 + 0.02 * n(9, 3) {
+                c = if n(20, 4) > 0.53 { rgb(0xa695b3) } else { rgb(0x4f6340) };
+            }
+            c
+        }
+        3 | 5 => {
+            // Старый снимок: один человек или семья.
+            let mut c = mix(rgb(0x8d7c61), rgb(0xb6a585), 1.0 - v + 0.2 * n(4, 1));
+            let who: &[(f32, f32, f32)] = if k == 3 { &[(0.5, 0.4, 1.0)] } else { &[(0.3, 0.36, 0.62), (0.64, 0.33, 0.66), (0.47, 0.58, 0.5)] };
+            for &(x, y, z) in who {
+                let body = ((u - x) / (0.3 * z)).powi(2) + ((v - y - 0.52 * z) / (0.34 * z)).powi(2);
+                if body < 1.0 {
+                    c = mix(rgb(0x3a3126), rgb(0x57493a), (u - x) * 3.0 + 0.5);
+                }
+                let head = ((u - x) / (0.115 * z)).powi(2) + ((v - y) / (0.15 * z)).powi(2);
+                if head < 1.0 {
+                    c = mix(rgb(0xc9b48e), rgb(0x9c8662), (u - x) * 5.0 + 0.4);
+                    if v < y - 0.06 * z {
+                        c = rgb(0x3d3022);
+                    }
+                }
+            }
+            if inner(u, v, 0.1, 0.1) < 0.5 { rgb(0xcfc6ad) } else { c }
+        }
+        4 => {
+            // Море и парусник.
+            let mut c = if v < 0.55 { mix(rgb(0x8c9ea3), rgb(0xcdbf9c), v * 1.7) } else { mix(rgb(0x2f4f5c), rgb(0x5f828a), noise(u, v, 6, 30, s)) };
+            let (a, b) = (u - 0.56, v - 0.55);
+            if (0.0..0.06).contains(&b) && a.abs() < 0.15 - b * 0.8 {
+                c = rgb(0x4a3020);
+            } else if b < 0.0 && b > -0.32 && (a > 0.01 && a < (b + 0.32) * 0.45 || a < -0.01 && a > -(b + 0.27) * 0.4) {
+                c = rgb(0xd9d2ba);
+            }
+            c
+        }
+        6 => {
+            // Абстракция: прямоугольники.
+            let mut c = rgb(0xb9ad92);
+            for (q, h) in [([0.12, 0.15, 0.55, 0.5], 0x8f4c37), ([0.42, 0.36, 0.86, 0.66], 0x3f5660), ([0.2, 0.56, 0.5, 0.86], 0xa98a3f), ([0.62, 0.14, 0.8, 0.34], 0x33302c)] {
+                c = mix(c, rgb(h), rect(u, v, q, 0.004) * 0.92);
+            }
+            mul(c, 0.88 + 0.2 * n(24, 1))
+        }
+        7 => {
+            // Детский рисунок: дом, солнце, трава.
+            let mut c = rgb(0xd6d0bd);
+            let pen = step(0.32, 0.45, noise(u, v, 40, 90, s));
+            let mut put = |k: f32, h: u32| c = mix(c, rgb(h), k * (0.5 + 0.5 * pen));
+            put(rect(u, v, [0.28, 0.45, 0.68, 0.8], 0.006), 0xa9653f);
+            put(step(0.0, 0.01, v - 0.24 - (u - 0.48).abs() * 0.8) * step(0.45, 0.44, v), 0x8d2d25);
+            put(rect(u, v, [0.42, 0.54, 0.55, 0.66], 0.005), 0x365680);
+            put(step(0.105, 0.1, ((u - 0.82).powi(2) + (v - 0.17).powi(2)).sqrt()), 0xb89a3c);
+            put(step(0.79, 0.81, v), 0x4e6b4d);
+            c
+        }
+        8 => {
+            // Часы встали без двадцати пяти четыре.
+            let (a, b) = (u - 0.5, v - 0.5);
+            let d = (a * a + b * b).sqrt();
+            let t = (b.atan2(a) / std::f32::consts::TAU * 12.0).rem_euclid(1.0);
+            let mark = f32::from(u8::from(t.min(1.0 - t) * d < 0.018)) * step(0.33, 0.34, d) * step(0.42, 0.41, d);
+            let hand = |ang: f32, len: f32, w: f32| {
+                let (s, c) = ang.sin_cos();
+                let (l, o) = (a * s - b * c, a * c + b * s);
+                f32::from(u8::from(o.abs() < w && (-0.04..len).contains(&l)))
+            };
+            let t = std::f32::consts::TAU;
+            let ink = mark.max(hand(t * 3.58 / 12.0, 0.2, 0.02)).max(hand(t * 35.0 / 60.0, 0.32, 0.013));
+            r = 0.35;
+            if d > 0.46 { rgb(0x4a3020) } else { mix(rgb(0xd5d0bf), rgb(0x232120), ink) }
+        }
+        9 => {
+            // Отрывной календарь: 14.
+            let c = if v < 0.2 { rgb(0x8d2d25) } else { rgb(0xd6d0bd) };
+            let one = rect(u, v, [0.32, 0.32, 0.38, 0.76], 0.004).max(rect(u, v, [0.25, 0.36, 0.36, 0.41], 0.004));
+            let four = rect(u, v, [0.66, 0.32, 0.72, 0.76], 0.004).max(rect(u, v, [0.48, 0.56, 0.78, 0.615], 0.004)).max(rect(u, v, [0.48, 0.32, 0.54, 0.6], 0.004));
+            mix(c, rgb(0x232120), one.max(four))
+        }
+        10 => {
+            // Вышивка крестом: маки в рамке из уголков.
+            let (x, y) = ((u * 40.0).floor() / 40.0 + 0.0125, (v * 40.0).floor() / 40.0 + 0.0125);
+            let mut c = rgb(0xcdc5ad);
+            for (a, b, z) in [(0.35, 0.36, 0.13), (0.64, 0.3, 0.1), (0.55, 0.52, 0.12)] {
+                let d = ((x - a).powi(2) + (y - b).powi(2)).sqrt();
+                if (x - a + (y - b) * 0.2).abs() < 0.014 && y > b && y < 0.84 || ((x - a - 0.07).powi(2) * 3.0 + (y - 0.7).powi(2)) < 0.004 {
+                    c = rgb(0x4e6b4d);
+                }
+                if d < z {
+                    c = if d < z * 0.3 { rgb(0x232120) } else { mix(rgb(0x8d2d25), rgb(0xac5a45), hash((u * 40.0) as i32, (v * 40.0) as i32, s)) };
+                }
+            }
+            if inner(x, y, 0.07, 0.07) < 0.5 && ((x * 40.0) as i32 + (y * 40.0) as i32) % 4 < 2 {
+                c = rgb(0x7a4a30);
+            }
+            let (a, b) = ((u * 40.0).fract() - 0.5, (v * 40.0).fract() - 0.5);
+            mul(c, 0.78 + 0.3 * step(0.2, 0.05, (a.abs() - b.abs()).abs()))
+        }
+        11 => {
+            // Карта: материки и сетка.
+            let land = step(0.53, 0.54, fbm(u, v, 3, 5, s + 1));
+            let grid = step(0.012, 0.006, ((u * 8.0).fract() - 0.5).abs().min(((v * 6.0).fract() - 0.5).abs()) * 0.5);
+            let c = mix(mix(rgb(0x7d9aa5), mix(rgb(0xb7a56f), rgb(0x7f8f5a), n(5, 2)), land), rgb(0x55707c), grid * 0.6);
+            if inner(u, v, 0.05, 0.05) < 0.5 { rgb(0xcfc9b5) } else { c }
+        }
+        12 => {
+            // Почтовый ящик: щель, замочек, дырочки.
+            let rust = step(0.62, 0.7, n(5, 1));
+            let gap = inner(u, v, 0.05, 0.05);
+            let slot = rect(u, v, [0.2, 0.18, 0.8, 0.27], 0.01);
+            let lock = step(0.045, 0.035, ((u - 0.5).powi(2) + (v - 0.44).powi(2)).sqrt());
+            let hole = (0..3).map(|i| step(0.035, 0.025, ((u - 0.38 - 0.12 * i as f32).powi(2) + (v - 0.74).powi(2)).sqrt())).fold(0.0, f32::max);
+            r = 0.45;
+            mix(mix(mul(mix(rgb(0x4f6d83), rgb(0x6d4128), rust * 0.6), 0.45 + 0.55 * gap), rgb(0x15161a), slot.max(hole)), rgb(0xb4b8ba), lock)
+        }
+        13 => {
+            // Счётчик: окошко с цифрами и диск.
+            let mut c = rgb(0x26282a);
+            c = mix(c, rgb(0x8fa3a4), rect(u, v, [0.12, 0.1, 0.88, 0.66], 0.01) * 0.5);
+            c = mix(c, rgb(0xd0ccbc), rect(u, v, [0.2, 0.2, 0.8, 0.36], 0.005));
+            for i in 0..5 {
+                let x = 0.24 + 0.11 * i as f32;
+                c = mix(c, rgb(0x15161a), rect(u, v, [x, 0.22, x + 0.085, 0.34], 0.004));
+            }
+            mix(c, rgb(0xb4b8ba), rect(u, v, [0.2, 0.46, 0.8, 0.5], 0.004))
+        }
+        14 => {
+            // Таблица для проверки зрения: кольца с разрывом, книзу мельче.
+            let mut c = rgb(0xd6d0bd);
+            let (mut y, mut z) = (0.13, 0.085);
+            for row in 0..6 {
+                let n = row + 1 + row / 2;
+                for i in 0..n {
+                    let (a, b) = (u - 0.5 - (i as f32 - (n - 1) as f32 * 0.5) * (0.66 / n as f32).min(0.3), v - y);
+                    let d = (a * a + b * b).sqrt();
+                    let q = (hash(row, i, s) * 3.99) as i32;
+                    let (along, off) = [(a, b), (-a, b), (b, a), (-b, a)][q as usize];
+                    if d < z && d > z * 0.6 && !(along > 0.0 && off.abs() < z * 0.2) {
+                        c = rgb(0x232120);
+                    }
+                }
+                y += z + z * 0.72 + 0.05;
+                z *= 0.72;
+            }
+            c
+        }
+        _ => {
+            // Зеркало: мутное, с пятнами по краю.
+            let e = inner(u, v, 0.16, 0.12);
+            r = 0.1 + 0.4 * (1.0 - e);
+            mix(rgb(0x6f6a5c), mix(rgb(0x6c7b7d), rgb(0xa9b3b0), step(0.35, 0.0, (u + v * 0.5 - 0.7).abs())), 0.5 + 0.5 * e)
+        }
+    };
+    px(mul(c, 0.9 + 0.14 * n(3, 9)), 0.0, r)
+}
+
 /// Разметка: белая полоса с потёртостями. t — поперёк дороги.
 fn stripe(u: f32, v: f32, t: f32) -> Px {
     let mut p = paint(L::Asphalt, u * 0.25, v * 0.25);
@@ -478,33 +717,147 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             px(mul(mix(rgb(0x3c352c), c, k), 0.72 + 0.3 * dirt + 0.12 * id), k * 0.008, 0.35 + 0.4 * dirt)
         }
         L::PaperA => {
-            // Бежевые полосы с цветком.
-            let s = step(0.44, 0.5, ((u * 10.0).fract() - 0.5).abs() * 2.0) * 0.5;
-            let (x, y, _) = courses(u, v, 5, 5, 0.5, 40);
-            let (a, b) = (x - 0.5, y - 0.5);
-            let r = (a * a + b * b).sqrt();
-            let petal = step(0.02, -0.02, r - 0.13 - 0.07 * (b.atan2(a) * 5.0).cos());
-            let mut p = paper(u, v, rgb(0xcdb98e), rgb(0xa98d5c), s, 41);
-            p.c = mix(p.c, rgb(0x9a4b3c), petal * 0.75);
+            // Бежевые: узкие полосы, между ними букетики.
+            let s = step(0.86, 0.94, ((u * 10.0).fract() - 0.5).abs() * 2.0);
+            let (x, y, id) = courses(u, v, 10, 12, 0.5, 40);
+            let (a, b) = (x - 0.5, (y - 0.5) * 0.83);
+            let mut p = paper(u, v, rgb(0xc9b993), rgb(0xa89468), s, 41);
+            let stem = step(0.03, 0.01, (a + 0.25 * b * b).abs()) * step(-0.02, 0.02, b) * step(0.3, 0.26, b);
+            p.c = mix(p.c, rgb(0x66754d), stem.max(bud(a - 0.1, b - 0.16, 0.055)).max(bud(a + 0.1, b - 0.12, 0.05)) * 0.8);
+            p.c = mix(p.c, mix(rgb(0x9a5648), rgb(0xb07a5c), id), rosette(a, b + 0.05, 5.0, 0.15) * 0.85);
             p
         }
         L::PaperB => {
-            // Зелёные ромбы.
-            let (a, b) = ((u * 6.0 + v * 6.0).fract() - 0.5, (u * 6.0 - v * 6.0).rem_euclid(1.0) - 0.5);
-            let line = step(0.4, 0.46, a.abs().max(b.abs()));
-            let dot = step(0.13, 0.1, (a * a + b * b).sqrt());
-            paper(u, v, rgb(0x8fa57c), rgb(0xd5d3a4), line.max(dot), 43)
+            // Зелёная сетка с узелком.
+            let (a, b) = ((u * 8.0 + v * 8.0).fract() - 0.5, (u * 8.0 - v * 8.0).rem_euclid(1.0) - 0.5);
+            let line = step(0.44, 0.47, a.abs().max(b.abs())) * 0.55;
+            let dot = rosette(a, b, 4.0, 0.12);
+            paper(u, v, rgb(0x93a384), rgb(0xcfceac), line.max(dot), 43)
         }
         L::PaperC => {
-            // Голубые в мелкую полоску.
-            let s = (u * 32.0 * std::f32::consts::TAU).sin() * 0.5 + 0.5;
-            let wide = step(0.6, 0.65, ((u * 4.0).fract() - 0.5).abs() * 2.0);
-            paper(u, v, rgb(0x8ea9b8), rgb(0xd9dfdc), s * 0.35 + wide * 0.5, 44)
+            // Голубые в тонкую полоску.
+            let x = (u * 16.0).fract();
+            let s = rect(x, 0.5, [0.08, 0.0, 0.42, 1.0], 0.02) * 0.45 + rect(x, 0.5, [0.64, 0.0, 0.70, 1.0], 0.012) + rect(x, 0.5, [0.80, 0.0, 0.86, 1.0], 0.012);
+            paper(u, v, rgb(0x93a9b3), rgb(0xd3d8d2), s, 44)
         }
-        L::PaperD => {
-            // Розовато-коричневые завитки.
-            let w = ((u * 8.0 + (v * 6.0 * std::f32::consts::TAU).sin() * 0.25) * std::f32::consts::TAU).sin();
-            paper(u, v, rgb(0xb08a7a), rgb(0xe0c5ae), step(0.55, 0.75, w), 45)
+        L::PaperD => paper(u, v, rgb(0xb09383), rgb(0xd0b9a4), damask(u, v, 8, 6), 45),
+        L::PaperE => {
+            // Семидесятые: круги в кругах.
+            let (a, b) = ((u * 10.0).fract() - 0.5, (v * 10.0).fract() - 0.5);
+            let r = (a * a + b * b).sqrt();
+            let ring = (step(0.46, 0.44, r) - step(0.36, 0.34, r)).max(step(0.2, 0.18, r));
+            let mut p = paper(u, v, rgb(0xc4ab7c), rgb(0x9c6b3c), ring, 141);
+            p.c = mix(p.c, rgb(0x7a4a30), (step(0.32, 0.3, r) - step(0.24, 0.22, r)).max(0.0) * 0.7);
+            p
+        }
+        L::PaperF => {
+            // Светло-жёлтые, веточки врассыпную.
+            let (x, y, id) = courses(u, v, 9, 9, 0.5, 142);
+            let (s, c) = ((id - 0.5) * 2.4).sin_cos();
+            let (a, b) = ((x - 0.5) * c + (y - 0.5) * s, (y - 0.5) * c - (x - 0.5) * s);
+            let bow = a + b * b * 0.5;
+            let mut k = step(0.022, 0.008, bow.abs()) * step(0.34, 0.32, b.abs());
+            for (j, side) in [(-0.22, 1.0), (-0.08, -1.0), (0.06, 1.0), (0.2, -1.0)] {
+                k = k.max(bud((bow - side * 0.09) * 0.8 + side * (b - j) * 0.35, b - j, 0.06));
+            }
+            let mut p = paper(u, v, rgb(0xcfc08f), rgb(0x7b8a57), k, 143);
+            p.c = mix(p.c, rgb(0xb1743e), bud(bow, b + 0.36, 0.055) * 0.9);
+            p
+        }
+        L::PaperG => {
+            // Под льняную ткань.
+            let w = noise(u, v, 12, 220, 144) * 0.5 + noise(u, v, 220, 12, 145) * 0.5;
+            let mut p = paper(u, v, rgb(0x9f9a8b), rgb(0xc2bcaa), step(0.35, 0.65, w), 146);
+            p.h += w * 0.002;
+            p
+        }
+        L::PaperH => {
+            // Детская: кораблики и звёзды.
+            let (x, y, _) = courses(u, v, 8, 8, 0.0, 147);
+            let odd = ((u * 8.0) as i32 + (v * 8.0) as i32) & 1 == 1;
+            let (a, b) = (x - 0.5, y - 0.5);
+            let mut p = paper(u, v, rgb(0xa9bcc2), rgb(0xd8dccf), 0.0, 148);
+            if odd {
+                let hull = step(0.0, 0.02, b - 0.1) * step(0.21, 0.19, b) * step(0.0, 0.02, 0.27 - b * 0.7 - a.abs());
+                let sail = step(0.0, 0.015, 0.06 - b) * step(0.0, 0.015, a - 0.015) * step(0.0, 0.015, b + 0.27 - a * 1.3);
+                let jib = step(0.0, 0.015, 0.06 - b) * step(0.0, 0.015, -a - 0.015) * step(0.0, 0.015, b + 0.18 + a * 1.3);
+                p.c = mix(mix(p.c, rgb(0x9a5648), hull), rgb(0xe2ddca), sail.max(jib));
+            } else {
+                p.c = mix(p.c, rgb(0xcdb765), rosette(a, b, 5.0, 0.1));
+            }
+            p
+        }
+        L::PaperI => {
+            // Бордовые с тусклым золотом.
+            let s = step(0.9, 0.95, ((u * 6.0).fract() - 0.5).abs() * 2.0);
+            paper(u, v, rgb(0x6f3b38), rgb(0xa98656), (damask(u, v, 12, 9) * 0.6).max(s * 0.8), 149)
+        }
+        L::PaperJ => {
+            // Светло-серые, тонкие стебли вверх.
+            let mut k: f32 = 0.0;
+            for i in 0..8 {
+                let r = |j: i32| hash(i, j, 150);
+                let x = (i as f32 + 0.5 + (r(0) - 0.5) * 0.5) / 8.0 + 0.012 * ((v + r(1)) * std::f32::consts::TAU).sin();
+                let d = (u - x + 0.5).rem_euclid(1.0) - 0.5;
+                k = k.max(step(0.0035, 0.0018, d.abs()));
+                for j in 0..7 {
+                    let q = (j as f32 + r(2 + j)) / 7.0;
+                    let e = (v - q + 0.5).rem_euclid(1.0) - 0.5;
+                    let side = if j % 2 == 0 { 1.0 } else { -1.0 };
+                    k = k.max(bud((d - side * 0.02) * 9.0 + side * e * 5.0, e * 9.0, 0.17) * 0.9);
+                }
+            }
+            paper(u, v, rgb(0xb7b4a8), rgb(0x7d8579), k, 151)
+        }
+        L::DadoG => dado(u, v, rgb(0x5f7f68), 152),
+        L::DadoB => dado(u, v, rgb(0x56788a), 153),
+        L::DadoT => dado(u, v, rgb(0x94764c), 154),
+        L::TileW | L::TileB => {
+            // Плитка выше роста, над ней ряд бордюра и краска.
+            let (x, y, id) = courses(u, v, 14, 14, 0.0, 155);
+            let h = elev(v);
+            let k = inner(x, y, 0.035, 0.035);
+            let gone = f32::from(u8::from(hash((u * 14.0) as i32, (v * 14.0) as i32, 156) > 0.975));
+            let band = step(1.42, 1.43, h) * step(1.572, 1.571, h);
+            let up = step(1.571, 1.573, h);
+            let dirt = fbm(u, v, 4, 4, 157);
+            let (a, b, trim) = if l == L::TileW { (rgb(0xc4c3b6), rgb(0xd3d1c4), rgb(0x55758a)) } else { (rgb(0x6d9692), rgb(0x83aaa2), rgb(0xc4c1ad)) };
+            let c = mix(mix(a, b, id), trim, band * (0.55 + 0.45 * step(0.3, 0.26, ((x - 0.5).powi(2) + (y - 0.5).powi(2)).sqrt())));
+            let c = mix(rgb(0x6b655a), c, k * (1.0 - gone));
+            let q = paint(L::Ceiling, u, v);
+            px(mix(mul(c, 0.8 + 0.25 * dirt), mul(q.c, 0.93), up), (1.0 - up) * k * (1.0 - gone) * 0.006, 0.28 + 0.3 * dirt + up * 0.4)
+        }
+        L::Lining => {
+            // Вагонка: узкие доски стоймя, крашенные лаком.
+            let x = u * 20.0;
+            let id = hash(x.floor() as i32, 0, 158);
+            let groove = step(0.0, 0.1, x.fract().min(1.0 - x.fract()));
+            let g = noise(u, v + id, 160, 5, 159) * 0.6 + noise(u, v + id, 320, 9, 160) * 0.4;
+            let (d, _, knot) = pebbles(u, v, 9, 161);
+            let k = if knot > 0.6 { step(0.09, 0.05, d) } else { 0.0 };
+            px(mix(mul(mix(rgb(0x9a7042), rgb(0xc09a63), g * 0.6 + id * 0.4), 0.45 + 0.55 * groove), rgb(0x5b3a20), k * 0.7), groove * 0.008, 0.5)
+        }
+        L::LogIn => {
+            // Сруб изнутри: брёвна, между ними пакля.
+            let y = v * 8.0;
+            let (row, f) = (y.floor() as i32, y.fract());
+            let round = (1.0 - ((f - 0.5) * 2.0).powi(4)).max(0.0);
+            let id = hash(row, 0, 162);
+            let g = noise(u + id, v, 5, 130, 163) * 0.6 + noise(u + id, v, 11, 260, 164) * 0.4;
+            let split = step(0.0, 0.05, (f - 0.45 - 0.2 * id - 0.08 * fbm(u, id, 4, 3, 165)).abs());
+            let tow = step(0.045, 0.02, f.min(1.0 - f));
+            let c = mul(mix(rgb(0x7a5735), rgb(0xa9845a), g), (0.45 + 0.55 * round) * (0.55 + 0.45 * split));
+            px(mix(c, mul(rgb(0x8c8163), 0.6 + 0.6 * noise(u, v, 200, 90, 166)), tow), round * 0.05, 0.8)
+        }
+        L::Plaster => {
+            // Обои сняты: штукатурка, шпаклёвка пятнами, клочья старой бумаги.
+            let f = fbm(u, v, 5, 5, 167);
+            let filler = step(0.52, 0.58, fbm(u, v, 3, 4, 168)) * 0.6;
+            let rag = step(0.655, 0.665, fbm(u, v, 4, 6, 169));
+            let trowel = noise(u, v, 6, 40, 174);
+            let old = paint(L::PaperC, u, v);
+            let c = mix(mix(mul(rgb(0x98928a), 0.8 + 0.35 * f), rgb(0xc2bfb6), filler), mul(old.c, 0.9), rag);
+            px(c, f * 0.004 + filler * 0.004 + rag * 0.004 + trowel * 0.002, 0.92)
         }
         L::Paint => {
             let peel = step(0.66, 0.68, fbm(u, v, 5, 5, 46));
@@ -718,6 +1071,96 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             let seam = step(0.0, 0.02, (u * 4.0).fract().min(1.0 - (u * 4.0).fract()));
             px(mul(rgb(0x6d5540), (0.7 + 0.4 * f + 0.15 * w) * (0.6 + 0.4 * seam)), w * 0.004 + seam * 0.02, 0.97)
         }
+        L::SofaB => {
+            // Гобелен: тусклая зелень с тонкой полосой.
+            let w = noise(u, v, 128, 128, 175);
+            let f = fbm(u, v, 4, 4, 176);
+            let x = (u * 16.0).fract();
+            let s = rect(x, 0.5, [0.1, 0.0, 0.2, 1.0], 0.02) * 0.7 + rect(x, 0.5, [0.5, 0.0, 0.8, 1.0], 0.02) * 0.4;
+            px(mul(mix(rgb(0x5a5c46), rgb(0x94845c), s), 0.72 + 0.35 * f + 0.15 * w), w * 0.004, 0.97)
+        }
+        L::SofaC => {
+            // Рогожка в мелкую клетку.
+            let w = ((u * 96.0 * std::f32::consts::TAU).sin() * (v * 96.0 * std::f32::consts::TAU).sin()) * 0.5 + 0.5;
+            let f = fbm(u, v, 4, 4, 177);
+            px(mul(mix(rgb(0x4d5a68), rgb(0x76818a), w), 0.75 + 0.4 * f), w * 0.003, 0.96)
+        }
+        L::BlanketB => {
+            // Стёганое синее одеяло.
+            let (a, b) = ((u * 10.0 + v * 10.0).fract() - 0.5, (u * 10.0 - v * 10.0).rem_euclid(1.0) - 0.5);
+            let puff = (0.5 - a.abs().max(b.abs())) * 2.0;
+            let f = fbm(u, v, 5, 4, 178);
+            px(mul(rgb(0x52687c), (0.55 + 0.45 * step(0.0, 0.25, puff)) * (0.75 + 0.4 * f)), puff * 0.02 + f * 0.03, 0.95)
+        }
+        L::BlanketC => {
+            // Вязаные квадраты.
+            let (x, y, id) = courses(u, v, 8, 8, 0.0, 179);
+            let r = (x - 0.5).abs().max((y - 0.5).abs());
+            let yarn = noise(u, v, 100, 100, 180);
+            let core = mix(rgb(0x9b5b3a), rgb(0x5d6f55), step(0.45, 0.55, id));
+            let c = mix(mix(rgb(0xb79c62), core, step(0.3, 0.28, r)), rgb(0x463a32), step(0.42, 0.44, r));
+            px(mul(c, 0.7 + 0.4 * yarn), yarn * 0.01, 0.98)
+        }
+        L::DrapeA => {
+            // Плотная штора: охра, крупные листья в тон.
+            let w = noise(u, v, 128, 200, 181);
+            let f = fbm(u, v, 3, 3, 182);
+            px(mul(mix(rgb(0x94703f), rgb(0xb7965c), damask(u, v, 6, 5) * 0.8), 0.74 + 0.2 * w + 0.2 * f), w * 0.002, 0.96)
+        }
+        L::DrapeB => {
+            // Ситец: светлый, в мелкий цветок.
+            let (x, y, id) = courses(u, v, 16, 16, 0.5, 183);
+            let k = rosette(x - 0.5, y - 0.5, 5.0, 0.2);
+            let w = noise(u, v, 160, 160, 184);
+            px(mul(mix(rgb(0xc9c2ae), if id > 0.5 { rgb(0x7a8fa0) } else { rgb(0xa9685a) }, k * 0.85), 0.78 + 0.2 * w + 0.15 * fbm(u, v, 3, 3, 185)), w * 0.002, 0.95)
+        }
+        L::Rug => {
+            // Настенный ковёр: кайма, поле, большой медальон.
+            let (a, b) = ((u - 0.5).abs() * 2.0, (v - 0.5).abs() * 2.0);
+            let e = (1.0 - a).min((1.0 - b) * 0.62);
+            let m = a + b * 0.95;
+            let (red, gold, navy) = (rgb(0x74251f), rgb(0xb18f56), rgb(0x2c3547));
+            let mut c = red;
+            c = mix(c, gold, step(0.63, 0.65, m) * step(0.7, 0.68, m));
+            c = mix(c, navy, step(0.5, 0.48, m));
+            c = mix(c, gold, (step(0.34, 0.32, m) - step(0.24, 0.22, m)).max(0.0));
+            let small = damask(u, v, 9, 6);
+            c = mix(c, if m > 0.7 { navy } else { red }, small * 0.55 * step(0.24, 0.22, e - 0.1).max(step(0.5, 0.48, m)));
+            if e < 0.17 {
+                let t = if a > 1.0 - 0.17 && (1.0 - a) < (1.0 - b) * 0.62 { v * 11.0 } else { u * 17.0 };
+                let d = ((t.fract() - 0.5).abs() * 2.0 + ((e - 0.09) / 0.06).abs()) * 0.7;
+                c = mix(navy, gold, step(0.6, 0.5, d));
+            }
+            c = mix(c, gold, step(0.165, 0.17, e) * step(0.19, 0.185, e));
+            c = mix(c, gold, step(0.022, 0.018, e));
+            let nap = noise(u, v, 128, 90, 186);
+            px(mul(c, 0.72 + 0.36 * nap), nap * 0.006, 0.98)
+        }
+        L::Veneer => veneer(u, v, rgb(0x9a6f41), rgb(0xc09a66), 187),
+        L::VeneerD => veneer(u, v, rgb(0x46301f), rgb(0x6d4c32), 188),
+        L::CabinetB => {
+            let mut p = doors(u, v, 2, px(mul(rgb(0xa9b3a4), 0.88 + 0.16 * fbm(u, v, 5, 4, 189)), 0.0, 0.5), 0.3);
+            p.c = mix(p.c, rgb(0x857a66), step(0.7, 0.75, fbm(u, v, 11, 4, 190)) * 0.7);
+            p
+        }
+        L::WardrobeB => doors(u, v, 2, veneer(u, v, rgb(0x9a6f41), rgb(0xc09a66), 191), 0.5),
+        L::Carton => {
+            // Картон: гофра, клапаны заклеены лентой.
+            let g = noise(u, v, 90, 4, 192);
+            let tape = rect(u, v, [0.42, -0.1, 0.58, 1.1], 0.004);
+            let dent = fbm(u, v, 5, 4, 193);
+            let edge = inner(u, v, 0.02, 0.02);
+            px(mul(mix(mix(rgb(0x94754d), rgb(0xa98a60), g), rgb(0xb7a67f), tape), (0.7 + 0.3 * edge) * (0.8 + 0.3 * dent)), dent * 0.02, 0.85 - tape * 0.35)
+        }
+        L::Swatch => {
+            let i = (v * 8.0) as usize * 8 + (u * 8.0) as usize;
+            let (c, r) = SWATCH.get(i).copied().unwrap_or((0x808080, 0.7));
+            px(rgb(c), 0.0, r)
+        }
+        L::Art => {
+            let (x, y) = (u * 4.0, v * 4.0);
+            art(y as usize * 4 + x as usize, x.fract(), y.fract())
+        }
         L::Screen => {
             let k = rect(u, v, [0.08, 0.08, 0.92, 0.8], 0.015);
             let shine = step(0.25, 0.0, (u - v * 0.6 - 0.15).abs());
@@ -875,6 +1318,17 @@ pub fn paint_all(side: usize) -> (Image, Image) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// LAYERS=папка — все слои картинками, чтобы посмотреть глазами.
+    #[test]
+    fn layers_to_files() {
+        let Ok(dir) = std::env::var("LAYERS") else { return };
+        for l in ALL {
+            let mut f = b"P6 256 256 255\n".to_vec();
+            f.extend(layer(l, 256).0[..256 * 256 * 4].chunks(4).flat_map(|c| [c[0], c[1], c[2]]));
+            std::fs::write(format!("{dir}/{:03}_{l:?}.ppm", l as u8), f).expect("запись слоя");
+        }
+    }
 
     /// Размер данных совпадает с тем, что ждёт видеокарта: все слои со всеми уменьшенными копиями.
     #[test]
