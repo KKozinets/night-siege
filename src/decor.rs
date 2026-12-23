@@ -2,7 +2,7 @@
 //!
 //! Мир об этом ничего не знает: всё считается из блоков вокруг и координат, поэтому при перестройке чанка ничего не прыгает.
 //! Комната — связное пустое место на высоте двух блоков над полом: выше мебели и дверей, там она всегда замкнута стенами.
-use crate::blocks::{DIRS, L, TURNS, add, facade, full, is_door, leafy, pane, wreck};
+use crate::blocks::{DIRS, L, TURNS, add, facade, face, full, is_door, leafy, pane, wreck};
 use crate::home;
 use crate::kit::*;
 use crate::mesher::{PAD, Region, S};
@@ -227,8 +227,9 @@ impl Rooms {
         let roof = r.get(up(c, 3));
         let ground = r.get(up(c, -1));
         // Люк с лестницей в полу или в потолке комнату не прерывает.
-        let shut = roof == B::Ladder || roof.floor() || wreck(roof) || wood(roof) || matches!(roof, B::Roof | B::RoofR | B::Concrete);
-        let paved = ground == B::Ladder || ground.floor() || wreck(ground) && matches!(ground, B::Slime | B::Burnt) || ground == B::Dirt && roof.floor();
+        // Эркер стоит между двумя плитами из материала фасада.
+        let shut = roof == B::Ladder || facade(roof) || roof.floor() || wreck(roof) || wood(roof) || matches!(roof, B::Roof | B::RoofR | B::Concrete);
+        let paved = ground == B::Ladder || facade(ground) && facade(roof) || ground.floor() || wreck(ground) && matches!(ground, B::Slime | B::Burnt) || ground == B::Dirt && roof.floor();
         (shut || !full(roof) && stair(0, 2)) && (paved || stair(-4, -1))
     }
     fn flood(&mut self, r: &Region, from: Cell) {
@@ -284,6 +285,16 @@ impl Rooms {
             let free = |b: B| b == B::Air || is_door(b);
             free(r.get(foot)) && free(r.get(up(foot, 1))) && full(r.get(up(foot, 2))) && TURNS.iter().any(|d| self.style(r, add(foot, *d)).is_some())
         };
+        // Пол и потолок эркера — продолжение комнаты.
+        if matches!(dir, 2 | 3) && facade(b) && self.style(r, foot).is_some() {
+            if dir == 3 {
+                return (h == 2).then_some(L::Ceiling);
+            }
+            let near = TURNS.iter().flat_map(|d| (1..4).map(move |n| [c[0] + d[0] * n, c[1], c[2] + d[2] * n])).find(|c| r.get(*c).floor() && self.style(r, up(*c, 1)).is_some());
+            if let Some(n) = near.filter(|_| h == 0) {
+                return Some(face(r.get(n), 2, n, &|c| r.get(c)));
+            }
+        }
         if dir == 2 {
             return (h == 0 && facade(b) && pass()).then_some(L::Concrete);
         }
@@ -345,8 +356,9 @@ impl Rooms {
                         if near {
                             self.edges(r, c, s, &mut out);
                         }
-                    } else if opening(c, &get) {
-                        self.casing(r, c, near, &mut out);
+                    } else if let Some(h) = (0..2).find(|h| opening(up(c, *h), &get) && (*h == 0 || full(get(c)) && is_door(get(up(c, 1))))) {
+                        // Дверь с крыльца бывает на клетку выше пола.
+                        self.casing(r, c, h, near, &mut out);
                     }
                 }
             }
@@ -395,15 +407,16 @@ impl Rooms {
     }
 
     /// Доборы и наличники дверного проёма, порог.
-    fn casing(&self, r: &Region, c: Cell, near: bool, out: &mut impl FnMut(Cell, Vec<Quad>)) {
+    fn casing(&self, r: &Region, c: Cell, h: i32, near: bool, out: &mut impl FnMut(Cell, Vec<Quad>)) {
         let get = |c: Cell| r.get(c);
         let turn = usize::from(!runs_x(c, &get));
         let (front, back) = (add(c, TURNS[turn]), behind(c, turn));
         let sides = [self.style(r, front), self.style(r, back)];
+        let (c, front, back) = (up(c, h), up(front, h), up(back, h));
         let Some(style) = sides[0].or(sides[1]) else { return };
         let ink = Ink::Flat(style.trim);
         // Снаружи дома отделки нет: доборы доходят только до полотна.
-        let (z1, z0) = (if sides[0].is_some() { 1.0 } else { 0.56 }, if sides[1].is_some() { 0.0 } else { 0.44 });
+        let (z1, z0) = (if sides[0].is_some() { 1.0 } else { 0.53 }, if sides[1].is_some() { 0.0 } else { 0.47 });
         // Рядом такая же дверь: двустворчатый проём, столба между створками нет.
         let twin = |s: i32| opening(along(c, turn, s), &get);
         let mut kit = Kit::new(turn);
@@ -498,7 +511,7 @@ fn glazed(r: &Region, c: Cell, k: usize) -> Option<(i32, i32)> {
     }
     // Проём от самого пола — это вход, а не выбитое окно.
     let own = gap(w).filter(|g| g.0 > 0)?;
-    let near = |s: i32| (1..6).map(|n| along(w, k, n * s)).take_while(|q| gap(*q).is_some_and(|g| g.0 == own.0)).any(glass);
+    let near = |s: i32| (1..6).map(|n| along(w, k, n * s)).take_while(|q| gap(*q).is_some_and(|g| g.0 == own.0) && r.get(*q) == r.get(w)).any(glass);
     (near(1) || near(-1)).then_some(own)
 }
 

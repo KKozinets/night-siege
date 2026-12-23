@@ -380,6 +380,13 @@ impl Piece {
         self.faces[2] = l;
         self
     }
+    /// Лежит ли грань dir бруска p внутри этого бруска: тогда её не видно.
+    pub fn hides(&self, p: &Piece, dir: usize) -> bool {
+        const E: f32 = 1e-4;
+        let n = dir / 2;
+        let inside = if dir.is_multiple_of(2) { self.lo[n] <= p.hi[n] + E && self.hi[n] > p.hi[n] + E } else { self.hi[n] >= p.lo[n] - E && self.lo[n] < p.lo[n] - E };
+        inside && (0..3).filter(|&i| i != n).all(|i| self.lo[i] <= p.lo[i] + E && self.hi[i] >= p.hi[i] - E)
+    }
     /// Повернуть на k четвертей вокруг середины клетки: лицо с +Z уходит на `TURNS[k]`.
     fn turn(self, k: usize) -> Self {
         let mut p = self;
@@ -804,6 +811,15 @@ mod tests {
     #[test]
     fn layers_match_order() {
         assert!(ALL.iter().enumerate().all(|(i, l)| *l as usize == i));
+    }
+
+    /// Ступень лежит на нижней: её дна не видно, а верх и передняя сторона остаются.
+    #[test]
+    fn steps_hide_their_undersides() {
+        let up = |c: Cell| if c == [0, 0, 0] || c == [0, 1, 1] { B::Stair } else { B::Air };
+        let s = shape(B::Stair, [0, 0, 0], &up);
+        let hidden = |dir: usize| s.pieces.iter().filter(|p| s.pieces.iter().any(|q| q.hides(p, dir))).count();
+        assert_eq!([0, 1, 2, 3, 4, 5].map(hidden), [0, 0, 0, 3, 0, 0]);
     }
 
     /// Простенок другой отделки рисуется стеной, а стык двух отделок по высоте остаётся.
