@@ -507,6 +507,22 @@ impl City {
         self.put(p, u, top, d - 1, B::Air);
     }
 
+    /// Лестница по задней стене на скат: без неё на крыше отсиживаются, а тела туда не поднимутся.
+    /// us — среди каких столбцов искать, y — первая клетка чердака.
+    pub(crate) fn eave_ladder(&mut self, p: Pen, us: (i32, i32), d: i32, y: i32) {
+        // Свес над лестницей прорезан, стена за ней глухая.
+        let fits = |c: &City, u: i32| {
+            (G + 1..=y + 2).all(|h| c.look(p, u, h, d) == B::Air || h >= y - 1 && c.look(p, u, h + 1, d) == B::Air)
+                && (G + 1..y - 1).all(|h| { let b = c.look(p, u, h, d - 1); b.solid() && !matches!(b, B::Glass | B::Door | B::Locked | B::Boards) })
+                && c.look(p, u, y, d - 1).solid() && !c.look(p, u, G, d).pass()
+                && (y + 1..y + 3).all(|h| c.look(p, u, h, d - 1) == B::Air)
+                && { let (x, z) = p.at(u, d); !c.by_door(x, G + 1, z, 1) }
+        };
+        if let Some(u) = (us.0..us.1).rev().find(|&u| fits(self, u)) {
+            (G + 1..=y + 1).for_each(|h| self.put(p, u, h, d, B::Ladder));
+        }
+    }
+
     /// Подвал под домом: кладовки жильцов, вход с лестницы и со двора.
     pub(crate) fn cellar(&mut self, p: Pen, w: i32, d: i32, (cu, ce): (i32, i32), arch: bool) {
         let y = G - 3;
@@ -819,6 +835,7 @@ impl City {
         }
         if pitched {
             self.roof(p, (w, d), G + h + 1, Top::Gable, B::Metal, wall);
+            self.eave_ladder(p, (4, w - 2), d, G + h + 1);
         } else if kind == Kind::Factory && w >= 13 && self.r.chance(0.6) {
             // Пилообразная крыша цеха: пологий скат и отвесное окно на север.
             for u in 0..w / 6 * 6 {

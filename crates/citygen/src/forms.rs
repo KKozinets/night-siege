@@ -412,6 +412,10 @@ impl City {
         let y = G + 1 + floors * FLOOR;
         self.roof(p, (w, d), y, look.top, look.tiles, look.wall);
         self.loft(p, Rect::new(0, 0, w - 1, d - 1), y, Rect::new(0, 0, 3, 6), Kind::Village);
+        let (x, z) = p.at(0, 0);
+        if self.apart(x, z, |c| c.r.chance(0.7)) {
+            self.eave_ladder(p, (1, w - 1), d, y);
+        }
         for u in 1..=3 {
             if self.look(p, u, G + 4, -1) == B::Air {
                 self.put(p, u, G + 4, -1, look.trim);
