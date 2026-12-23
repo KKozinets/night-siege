@@ -99,7 +99,7 @@ pub fn plugin(app: &mut App) {
     app.insert_resource(Began(Instant::now()));
     app.add_systems(First, |mut b: ResMut<Began>| b.0 = Instant::now()).add_systems(Last, |b: Res<Began>| WORK[0].store(b.0.elapsed().as_micros() as u64, Relaxed));
     if let Some(r) = app.get_sub_app_mut(RenderApp) {
-        use RenderSystems::*;
+        use RenderSystems::{Cleanup, ExtractCommands, PostCleanup, PrepareAssets, PrepareMeshes, PrepareViews, Queue, Specialize};
         // Счёт прерывается на PrepareViews: там кадр ждёт, пока освободится экран.
         r.insert_resource(Began(Instant::now())).insert_resource(Half(0));
         r.add_systems(

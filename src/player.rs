@@ -201,8 +201,10 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMu
     **eye = if now.down { Transform::from_translation(Vec3::from(now.p) + Vec3::Y * 0.35).with_rotation(Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch * 0.3, 1.2)) } else { Transform::from_translation(p + side).with_rotation(look) };
 }
 
-fn torch(s: Res<Session>, mut light: Single<&mut SpotLight, With<Torch>>) {
+fn torch(s: Res<Session>, quality: Res<crate::quality::Quality>, mut light: Single<&mut SpotLight, With<Torch>>) {
     let me = &s.now().people[s.me()];
+    // Выключенные тени — это и тень от фонарика.
+    light.shadow_maps_enabled = quality.shadows().is_some();
     light.intensity = if me.light && !me.down && me.fallen.is_none() { 1_900_000.0 } else { 0.0 };
 }
 
