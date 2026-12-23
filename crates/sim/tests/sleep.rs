@@ -142,8 +142,9 @@ fn steps_wake_silence_does_not() {
 #[test]
 fn noise_wakes() {
     let (mut g, b) = bed(1);
-    let p = g.horde.bodies[b].p;
-    g.noise([p[0] + 3.0, p[1], p[2]], Sound::Window, 24.0);
+    // Звенит там, где стоит человек: до спящего три-четыре клетки и ни одной стены.
+    let p = g.players[0].p;
+    g.noise(p, Sound::Window, 24.0);
     assert!(!g.horde.bodies[b].asleep, "не проснулся от разбитого окна");
 }
 
