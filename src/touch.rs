@@ -31,6 +31,7 @@ pub fn name(a: Action) -> &'static str {
     match a {
         Action::Use => "Действие",
         Action::Board => "Доска",
+        Action::Way => "Способ",
         Action::Reload => "Заряд",
         Action::Strike => "Удар",
         a => a.name(),
@@ -134,7 +135,7 @@ const PADS: [Pad; 18] = [
     pad(Act::Flip(KeyCode::KeyC), "Лечь", 312.0, 268.0, 108.0, When::Always),
     pad(Act::Key(KeyCode::KeyR), "Заряд", 312.0, 392.0, 108.0, When::Gun),
     pad(Act::Key(KeyCode::KeyB), "Доска", 188.0, 440.0, 108.0, When::Board),
-    pad(Act::Key(KeyCode::KeyX), "Способ", 436.0, 332.0, 108.0, When::Way),
+    pad(Act::Key(KeyCode::KeyX), "Способ", 312.0, 512.0, 108.0, When::Way),
     pad(Act::Key(KeyCode::KeyT), "Взрыв", 52.0, 456.0, 108.0, When::Charge),
     upper(Act::Key(KeyCode::Escape), "Пауза", 24.0, 128.0, When::Always),
     upper(Act::Key(KeyCode::Tab), "Сумка", 164.0, 128.0, When::Always),
