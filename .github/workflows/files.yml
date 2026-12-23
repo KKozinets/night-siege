@@ -7,10 +7,6 @@ on:
     paths-ignore: ["docs/**", "tools/**", "**.md"]
   workflow_dispatch:
 
-# Сборка идёт полчаса. Начатая доходит до конца, из ждущих остаётся последняя.
-concurrency:
-  group: files-${{ github.ref }}
-
 permissions:
   contents: read
 
@@ -20,6 +16,9 @@ env:
 jobs:
   windows:
     name: Windows
+    # Сборка идёт полчаса. Начатая доходит до конца, из ждущих остаётся последняя.
+    concurrency:
+      group: files-windows-${{ github.ref }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -105,6 +104,8 @@ jobs:
 
   android:
     name: Android
+    concurrency:
+      group: files-android-${{ github.ref }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
