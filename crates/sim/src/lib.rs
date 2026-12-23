@@ -3,6 +3,7 @@
 //! Числа баланса лежат в data/*.ron (см. `rules`).
 mod arms;
 mod away;
+mod bars;
 mod bombs;
 pub mod bot;
 mod deeds;
