@@ -414,6 +414,7 @@ fn decay(t: f32, at: f32, k: f32) -> f32 {
 fn synth(k: Kind, take: usize) -> Vec<f32> {
     let n = (k.secs() * RATE as f32) as usize;
     let mut z = Noise::new((take * 100 + k as usize) as u64 + 11);
+    let mut sand = Noise::new((take * 100 + k as usize) as u64 + 503);
     let mut r = Rng::new((take * 100 + k as usize) as u64 + 77);
     // Чем варианты отличаются: высота, когда носок догоняет пятку, насколько второй удар слабее.
     let (tune, toe, weak) = (0.88 + r.f() * 0.24, 0.05 + r.f() * 0.035, 0.45 + r.f() * 0.35);
