@@ -25,6 +25,11 @@ const AMBUSH: f32 = 30.0;
 const BRIDGE: f32 = 25.0;
 const PATROL: f32 = 10.0;
 const SWITCH: f32 = 30.0;
+/// С какой доли послушных стай улей делает больше, чем окружить дом и войти: закрывает соседние дома и мосты.
+/// В первые сутки человеку есть куда уйти.
+const WIDE: f32 = 0.3;
+/// Столько секунд после последней встречи держат в осаде дом, который ещё не обыскали целиком: дорога до него занимает минуту-две.
+const SIEGE: f32 = 270.0;
 /// Раньше этого стаю с дела не снимают, что бы ни случилось.
 const SETTLE: f32 = 12.0;
 /// Столько секунд контакт считается горячим: человека ищут там, где видели.
@@ -108,7 +113,7 @@ impl Builtin {
     /// иначе при каждом сбое связи стаи поворачивали бы на полпути.
     pub fn think(&mut self, v: &View, k: &Knowledge, jobs: &[Option<Order>]) -> Reply {
         // Номера вразброс, чтобы послушные стаи были по всему городу; со временем к ним добавляются остальные.
-        let packs: Vec<Pack> = v.packs().into_iter().filter(|p| (p.g * 7 % 10) as f32 + 0.5 < v.share * 10.0).collect();
+        let packs: Vec<Pack> = v.packs().into_iter().filter(|p| !v.horde.groups[p.g].lair && (p.g * 7 % 10) as f32 + 0.5 < v.share * 10.0).collect();
         self.plans.resize_with(v.horde.groups.len(), || None);
         self.mine.resize(v.horde.groups.len(), None);
         self.forget(v, k, jobs);
@@ -151,7 +156,7 @@ impl Builtin {
 
     /// Планы, которые выполнены, устарели или заменены чужим приказом.
     fn forget(&mut self, v: &View, k: &Knowledge, jobs: &[Option<Order>]) {
-        let hot: Vec<_> = k.fields.iter().zip(&v.taken).filter(|(_, t)| !**t).filter_map(|(f, _)| f.seen).filter(|s| v.time - s.t < HOT).collect();
+        let hot: Vec<_> = k.fields.iter().zip(&v.taken).filter(|(_, t)| !**t).filter_map(|(f, _)| f.seen).filter(|s| v.time - s.t < SIEGE).collect();
         for (g, slot) in self.plans.iter_mut().enumerate() {
             let job = jobs.get(g).and_then(|j| j.as_ref());
             if job.is_some() && job != self.mine[g].as_ref() {
@@ -194,17 +199,21 @@ impl Builtin {
     fn pursuit(&self, v: &View, k: &Knowledge, why: &mut Vec<String>) -> Vec<Need> {
         let mut needs = vec![];
         for (n, f) in k.fields.iter().enumerate() {
-            let Some(s) = f.seen.filter(|s| !v.taken[n] && v.time - s.t < HOT) else { continue };
+            let Some(s) = f.seen.filter(|s| !v.taken[n] && v.time - s.t < SIEGE) else { continue };
             let (at, age) = (mid(s.at), v.time - s.t);
             let who = if k.fields.len() > 1 { format!("человек {}", n + 1) } else { "человек".into() };
             why.push(if s.now { format!("видим: {who} — {}", spot(v.c, s.at)) } else { format!("{who} пропал {} с назад: {}, ищем рядом", age as i32, spot(v.c, s.at)) });
-            match k.site_at(s.at).filter(|&h| k.searched[h].is_none_or(|t| t < s.t)) {
+            let shut = k.site_at(s.at).filter(|&h| k.searched[h].is_none_or(|t| t < s.t));
+            if age >= HOT && shut.is_none() {
+                continue;
+            }
+            match shut {
                 Some(h) => {
                     let wide = k.sites[h].r.w().max(k.sites[h].r.d()) > 45;
                     needs.push(Need { goal: Goal::Ring(h), value: RING, want: 1 + wide as usize, far: 220.0, hold: 120.0 });
                     needs.push(Need { goal: Goal::Site(h), value: STORM, want: 1 + (v.share > 0.5) as usize, far: 220.0, hold: 240.0 });
                     // Через подвал или по крышам он уйдёт в соседний дом, пока ломают дверь этого.
-                    needs.extend(k.links[h].iter().take(1 + (v.share > 0.6) as usize).map(|&(n, _)| Need { goal: Goal::Ring(n), value: NEARBY, want: 1, far: 160.0, hold: 90.0 }));
+                    needs.extend(k.links[h].iter().take((v.share > WIDE) as usize + (v.share > 0.6) as usize).map(|&(n, _)| Need { goal: Goal::Ring(n), value: NEARBY, want: 1, far: 160.0, hold: 90.0 }));
                 }
                 None if age < 30.0 => {
                     // Наперерез: туда, где он будет, если не свернёт.
@@ -226,7 +235,7 @@ impl Builtin {
                 // Ложный уход: стаи расходятся на виду, а одна остаётся и молчит.
                 needs.push(Need { goal: Goal::Ambush(h), value: NEARBY, want: 1, far: 90.0, hold: 120.0 });
                 why.push("обыскали, уходим на виду, одна стая ждёт".into());
-                needs.extend(k.next_door(h, s.t, 45.0).into_iter().take(1 + (v.share * 2.0) as usize).map(|i| Need { goal: Goal::Site(i), value: NEARBY, want: 1, far: 220.0, hold: 240.0 }));
+                needs.extend(k.next_door(h, s.t, 45.0).into_iter().take((v.share > WIDE) as usize + (v.share * 2.0) as usize).map(|i| Need { goal: Goal::Site(i), value: NEARBY, want: 1, far: 220.0, hold: 240.0 }));
             }
             if !s.now {
                 // Куда он вероятнее всего спрятался.
@@ -237,7 +246,7 @@ impl Builtin {
             // Река держит его на этом берегу, если закрыть мосты.
             let mut gates: Vec<(f32, usize)> = v.c.bridges.iter().enumerate().map(|(i, b)| (flat(at, mid(*b)), i)).filter(|b| b.0 < 320.0).collect();
             gates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            for (_, i) in gates.into_iter().take(2) {
+            for (_, i) in gates.into_iter().take(if v.share > WIDE { 2 } else { 0 }) {
                 needs.push(Need { goal: Goal::Bridge(i), value: GATE, want: 1, far: 320.0, hold: HOT });
             }
         }

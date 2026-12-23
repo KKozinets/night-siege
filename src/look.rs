@@ -82,7 +82,7 @@ impl FromWorld for ModelSkin {
 /// Метка экземпляра: сколько неба видно (0..1), вспышка раны (0..1), номер для своего оттенка (0 — без оттенка).
 pub fn tag(sky: f32, flash: f32, seed: u8) -> MeshTag {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u32;
-    MeshTag { value: byte(sky) | byte(flash) << 8 | u32::from(seed) << 16 }
+    MeshTag::new(byte(sky) | byte(flash) << 8 | u32::from(seed) << 16)
 }
 
 pub fn plugin(app: &mut App) {

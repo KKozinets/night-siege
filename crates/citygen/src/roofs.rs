@@ -158,3 +158,43 @@ impl City {
         }
     }
 }
+
+impl City {
+    /// Пожарная лестница на каждую плоскую крышу, куда нет другого подъёма: человек туда всё равно спрыгнет с соседнего дома,
+    /// и без лестницы улей его там не достанет.
+    pub(crate) fn climbs(&mut self) {
+        for i in 0..self.places.len() {
+            let r = self.places[i].r;
+            // Высота, на которой стоят над каждым столбцом дома. Крыша плоская, если почти половина на одной.
+            let tops: Vec<i32> = (r.z0..=r.z1).flat_map(|z| (r.x0..=r.x1).map(move |x| (x, z))).filter_map(|(x, z)| (G + 4..NY - 3).rev().find(|&y| self.w.get([x, y - 1, z]) != B::Air).filter(|&y| self.w.stand([x, y, z]))).collect();
+            let Some((many, y)) = (G + 4..NY - 3).map(|y| (tops.iter().filter(|t| **t == y).count() as i32, y)).max_by_key(|m| (m.0, -m.1)) else { continue };
+            if many < 40 || many * 5 < r.w() * r.d() * 2 {
+                continue;
+            }
+            let up = (r.x0 - 1..=r.x1 + 1).any(|x| (r.z0 - 1..=r.z1 + 1).any(|z| (0..=1).any(|h| self.w.get([x, y - h, z]) == B::Ladder || self.w.get([x, y - h - 1, z]) == B::Stair)));
+            if !up && let Some((at, back)) = self.foothold(r, y) {
+                for h in at[1]..=y {
+                    self.w.put(at[0], h, at[2], B::Ladder);
+                }
+                // Лаз в парапете.
+                for h in y..=y + 1 {
+                    self.w.put(back.0, h, back.1, B::Air);
+                }
+            }
+        }
+    }
+    /// Где поставить лестницу до высоты y: глухая стена от земли, наверху есть куда ступить. Клетка у земли и столбец стены.
+    pub(crate) fn foothold(&self, r: Rect, y: i32) -> Option<(Cell, (i32, i32))> {
+        let bare = |c: Cell| matches!(self.w.get(c), B::Air | B::Leaves | B::Pine);
+        let fits = |x: i32, z: i32, (a, b): (i32, i32)| {
+            let wall = |h: i32| self.w.get([x + a, h, z + b]);
+            let bottom = (G..y).rev().find(|&h| !bare([x, h, z]))? + 1;
+            let ground = self.w.stand([x, bottom, z]) && bottom <= G + 3 && !self.by_door(x, bottom, z, 1);
+            let blind = (bottom..y).all(|h| wall(h).solid() && !matches!(wall(h), B::Glass | B::Door | B::Locked | B::Boards | B::Planks) && !wall(h).loot());
+            let free = (y..=y + 2).all(|h| bare([x, h, z])) && wall(y + 1).pass() && !wall(y).loot() && self.w.stand([x + 2 * a, y, z + 2 * b]);
+            (ground && blind && free).then_some(([x, bottom, z], (x + a, z + b)))
+        };
+        let along = |n: i32| (2..n - 1).rev();
+        along(r.w()).flat_map(|u| [((r.x0 + u, r.z0 - 1), (0, 1)), ((r.x0 + u, r.z1 + 1), (0, -1))]).chain(along(r.d()).flat_map(|u| [((r.x0 - 1, r.z0 + u), (1, 0)), ((r.x1 + 1, r.z0 + u), (-1, 0))])).find_map(|((x, z), side)| fits(x, z, side))
+    }
+}

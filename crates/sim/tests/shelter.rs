@@ -77,7 +77,7 @@ fn house(near: Near) -> House {
                     }
                 }
             }
-            g.nav.near[n as usize] = [NONE; 4];
+            g.nav.near[n as usize] = [NONE; world::WAYS];
         }
     };
     for x in r.x0..=r.x1 {

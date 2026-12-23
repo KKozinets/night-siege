@@ -41,9 +41,9 @@ fn each<T: Send>(seeds: u64, f: impl Fn(u64) -> T + Sync) -> Vec<T> {
     v.into_iter().map(|x| x.1).collect()
 }
 
-/// Места, где оружию положено лежать: полиция и тайники (L-05).
+/// Места, где оружию положено лежать: полиция, войсковая часть и тайники (L-05).
 fn armed(k: Kind, t: citygen::Theme) -> bool {
-    k == Kind::Police || t == citygen::Theme::Stash
+    matches!(k, Kind::Police | Kind::Army) || t == citygen::Theme::Stash
 }
 
 fn loot(seeds: u64) {
@@ -53,8 +53,19 @@ fn loot(seeds: u64) {
         let (mut all, mut out) = ([0.0f32; ITEMS], [0.0f32; ITEMS]);
         let (mut boxes, mut empty) = (0, 0);
         let mut kinds: Vec<(String, u32)> = vec![];
+        // Стволы по местам: оружейная части, остальная часть, участки полиции, тайники, всё прочее. И сколько их в каждом участке.
+        let mut guns = [0u32; 5];
+        let posts: Vec<usize> = g.c.places.iter().filter(|p| p.kind == Kind::Police).map(|p| g.loot.iter().filter(|(c, _)| p.r.has(c[0], c[2])).map(|(_, v)| v.iter().filter(|i| g.rules.weapon(**i).is_some_and(|w| w.gun())).count()).sum()).collect();
         for (c, k, t) in &g.c.boxes {
             let v = &g.loot[c];
+            let at = match k {
+                Kind::Army if g.c.w.get(*c) == world::B::Locker => 0,
+                Kind::Army => 1,
+                _ if g.c.place_at(*c).is_some_and(|i| g.c.places[i].kind == Kind::Police) => 2,
+                _ if *t == citygen::Theme::Stash => 3,
+                _ => 4,
+            };
+            guns[at] += v.iter().filter(|i| g.rules.weapon(**i).is_some_and(|w| w.gun())).count() as u32;
             empty += u32::from(v.is_empty());
             let name = format!("{k:?}/{:?}", g.c.w.get(*c));
             match kinds.iter_mut().find(|x| x.0 == name) {
@@ -69,13 +80,13 @@ fn loot(seeds: u64) {
             }
             boxes += u32::from(!armed(*k, *t));
         }
-        (g.c.boxes.len() as u32, boxes, empty, all, out, kinds)
+        (g.c.boxes.len() as u32, boxes, empty, all, out, kinds, guns, posts)
     });
     let n = rows.len() as f32;
     let avg = |f: &dyn Fn(usize) -> f32| (0..rows.len()).map(f).sum::<f32>() / n;
     let total = avg(&|r| rows[r].0 as f32);
     let plain = avg(&|r| rows[r].1 as f32);
-    println!("ящиков {total:.0}, вне полиции и тайников {plain:.0}, пустых {:.0}%", avg(&|r| rows[r].2 as f32) / total * 100.0);
+    println!("ящиков {total:.0}, вне оружейных мест {plain:.0}, пустых {:.0}%", avg(&|r| rows[r].2 as f32) / total * 100.0);
     println!("{:<24} {:>8} {:>12} {:>14}", "вещь", "в городе", "вне оружейных", "ящиков на штуку");
     let r = Rules::standard();
     for i in ALL_ITEMS {
@@ -86,8 +97,10 @@ fn loot(seeds: u64) {
     let sum = |f: &dyn Fn(Item) -> bool, col: usize| ALL_ITEMS.into_iter().filter(|i| f(*i)).map(|i| avg(&|k| if col == 0 { rows[k].3[i as usize] } else { rows[k].4[i as usize] })).sum::<f32>();
     let gun = |i: Item| r.weapon(i).is_some_and(|w| w.gun());
     let round = |i: Item| r.rounds[i as usize].is_some();
-    println!("патронов всего {:.0}, вне полиции и тайников один на {:.0} ящиков", sum(&round, 0), plain / sum(&round, 1));
-    println!("огнестрела всего {:.1}, вне полиции и тайников {:.1}, автоматов и пулемётов {:.1}", sum(&gun, 0), sum(&gun, 1), sum(&|i| matches!(i, Item::Rifle | Item::MachineGun), 0));
+    println!("патронов всего {:.0}, вне оружейных мест один на {:.0} ящиков", sum(&round, 0), plain / sum(&round, 1));
+    println!("огнестрела всего {:.1}, вне оружейных мест {:.1}, автоматов и пулемётов {:.1}", sum(&gun, 0), sum(&gun, 1), sum(&|i| matches!(i, Item::Rifle | Item::MachineGun), 0));
+    println!("стволов на город: оружейная {:.1}, остальная часть {:.1}, полиция {:.1} (участков {:.1}), тайники {:.1}, прочий город {:.1}", avg(&|k| rows[k].6[0] as f32), avg(&|k| rows[k].6[1] as f32), avg(&|k| rows[k].6[2] as f32), avg(&|k| rows[k].7.len() as f32), avg(&|k| rows[k].6[3] as f32), avg(&|k| rows[k].6[4] as f32));
+    println!("по сидам:\n{}", rows.iter().map(|r| format!("{:?}, участки {:?}", r.6, r.7)).collect::<Vec<_>>().join("\n"));
     let mut kinds: Vec<(String, u32)> = rows[0].5.clone();
     kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
     println!("ящики на сиде 1: {}", kinds.iter().map(|k| format!("{} {}", k.0, k.1)).collect::<Vec<_>>().join(", "));

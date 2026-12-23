@@ -387,9 +387,10 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
     }
 }
 
-fn said(l: Res<crate::lobby::Lobby>, mut t: Single<&mut Text, With<Said>>) {
+fn said(l: Res<crate::lobby::Lobby>, s: Res<Session>, mut t: Single<&mut Text, With<Said>>) {
     let r = crate::keeper::lock(&l.report);
-    let all: Vec<&str> = [r.save.as_str(), r.mind.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+    let guest = if s.pausable() || s.can_gather() { "" } else { "Партию сохраняет создатель. Если выйдете, ваши вещи и место в ней останутся" };
+    let all: Vec<&str> = [guest, r.save.as_str(), r.mind.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
     t.set_if_neq(Text(all.join("\n")));
 }
 

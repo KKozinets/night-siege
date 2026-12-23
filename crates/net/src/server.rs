@@ -25,6 +25,8 @@ const QUEUE: usize = 4;
 const LOST: i8 = 8;
 /// Тело не изменилось и отправлено столько раз — дальше раз в секунду.
 const REPEATS: u8 = 3;
+/// На сколько блоков дальше SIGHT шлют тело, которое клиент уже видит. Клиент показывает до SIGHT + 10.
+const EDGE: f32 = 8.0;
 /// Удары и выстрелы засчитываются по телам, какими их видел игрок. Задержка сети больше этой не прощается (M-05), тиков.
 const REWIND: f64 = 6.0;
 /// Сколько прошлых мест тел помнить, тиков: REWIND и самая долгая задержка показа.
@@ -1078,7 +1080,8 @@ impl Party {
         let mut due: Vec<(f32, usize, [u8; BODY])> = vec![];
         for (i, b) in all.iter().enumerate().take(MAX_BODIES) {
             let d = dist(b.p, me);
-            if d > SIGHT {
+            // Уже показанное тело уходит с запасом: на самой границе оно то пропадало бы, то прыгало на новое место.
+            if d > if sent[i].tick > 0 { SIGHT + EDGE } else { SIGHT } {
                 sent[i].tick = 0;
                 continue;
             }
@@ -1144,5 +1147,5 @@ fn ghoul(i: usize, b: &Ghoul, breaking: bool) -> BodyState {
         Mode::Look { .. } => 1,
         _ => 0,
     };
-    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking }
+    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed }
 }

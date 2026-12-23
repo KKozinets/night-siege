@@ -137,7 +137,7 @@ impl Knowledge {
                 let lure = match p.kind {
                     Kind::Hospital | Kind::Market => 3.0,
                     Kind::Shop => 2.5,
-                    Kind::Police | Kind::Gas | Kind::Garage => 1.6,
+                    Kind::Police | Kind::Army | Kind::Gas | Kind::Garage => 1.6,
                     Kind::Factory | Kind::Yard => 0.6,
                     _ => 1.0,
                 };
@@ -150,7 +150,7 @@ impl Knowledge {
         // карта после загрузки должна получиться той же, что в начале.
         let mut links = vec![[0u32; 4]; N * N];
         for (i, a) in nav.cells[..nav.base()].iter().enumerate() {
-            for (d, &n) in nav.near[i].iter().enumerate() {
+            for (d, &n) in nav.near[i][..4].iter().enumerate() {
                 if (n as usize) < nav.base() {
                     let b = nav.cells[n as usize];
                     if slot(a[0], a[2]) != slot(b[0], b[2]) {

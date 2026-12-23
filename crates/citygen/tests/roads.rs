@@ -39,6 +39,13 @@ fn bridges_and_main_buildings_differ_by_seed() {
             assert!(n > 0, "сид {seed}: нет {k:?}");
             set.push(n);
         }
+        // Войсковая часть одна, за городом, и к ней ведёт дорога.
+        let army: Vec<&Place> = c.places.iter().filter(|p| p.kind == Kind::Army).collect();
+        assert_eq!(army.len(), 1, "сид {seed}");
+        let r = army[0].r;
+        assert!(army[0].name.starts_with("войсковая часть") && r.w().min(r.d()) >= 46 && r.w().max(r.d()) >= 60, "сид {seed}: {} {r:?}", army[0].name);
+        assert!(r.x1 < A || r.x0 > E || r.z1 < A || r.z0 > E, "сид {seed}: часть в городе, {r:?}");
+        println!("сид {seed}: часть {r:?}");
         sets.insert(set);
     }
     assert!(sets.len() >= 15, "разных наборов всего {}", sets.len());

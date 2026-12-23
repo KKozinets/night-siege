@@ -60,6 +60,8 @@ impl City {
                 Kind::School if ["школа", "институт", "техникум", "детский сад"].iter().any(|s| self.places[i].name.starts_with(s)) => vec![S::Shelter, S::Nest],
                 Kind::School => vec![self.r.pick(&[S::Shelter, S::Shelter, S::Hatch, S::Nest])],
                 Kind::Factory | Kind::Garage => vec![S::Workshop],
+                // Записки части пишет army.
+                Kind::Army => vec![],
                 _ => vec![S::Hatch],
             };
             // Пожар первым: он уничтожает на этаже ящики, а с ними и чужие записки.
@@ -138,7 +140,7 @@ impl City {
         out
     }
     /// Кладёт записку в случайный ящик здания, но не в сам тайник.
-    fn note(&mut self, i: usize, not: Option<Cell>, text: String, about: Option<Cell>) {
+    pub(crate) fn note(&mut self, i: usize, not: Option<Cell>, text: String, about: Option<Cell>) {
         let r = self.places[i].r;
         let can: Vec<Cell> = self.boxes.iter().map(|b| b.0).filter(|c| r.has(c[0], c[2]) && Some(*c) != not && !self.notes.contains_key(c)).collect();
         if !can.is_empty() {
@@ -221,7 +223,7 @@ impl City {
                         self.put_box([c[0], c[1], c[2] - 1], B::Crate, kind, Theme::Stash);
                         self.w.put(c[0] + 1, c[1], c[2] + 2, B::Candle);
                         let at = [c[0], c[1], c[2] - 1];
-                        self.note(i, Some(at), format!("«Мы на крыше, {name}. По пожарной лестнице они не лезут. Есть палатка и еда. Стучи три раза».",), Some(at));
+                        self.note(i, Some(at), format!("«Мы на крыше, {name}. По пожарной лестнице они лезут по одному. Есть палатка и еда. Стучи три раза».",), Some(at));
                         return;
                     }
                 }

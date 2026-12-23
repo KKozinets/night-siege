@@ -44,8 +44,9 @@ fn idle_bodies_wander() {
 }
 
 /// Открытое место: перекрёсток или площадь, вокруг которых далеко видно и можно бежать по прямой.
+/// За спиной тоже чисто: оттуда гонятся, и забор между телом и человеком увёл бы погоню в обход.
 fn field(g: &Game) -> (Cell, f32) {
-    let long = |c: Cell, d: (i32, i32)| (0..70).all(|k| (-4..=4).all(|s| {
+    let long = |c: Cell, d: (i32, i32)| (-6..70).all(|k| (-4..=4).all(|s| {
         let p = [c[0] + d.0 * k + d.1 * s, c[1], c[2] + d.1 * k + d.0 * s];
         g.c.w.get(p) == B::Air && g.c.w.get([p[0], p[1] + 1, p[2]]) == B::Air && g.nav.at(p).is_some()
     }));
@@ -173,7 +174,99 @@ fn low_perch_is_not_safe() {
     g.players[0].p = [mid(c)[0], c[1] as f32 + 2.0, mid(c)[2]];
     let n = g.nav.snap([c[0] + 3, c[1], c[2]]).unwrap();
     g.horde.put(0, mid(g.nav.cells[n as usize]), n, 0);
-    run(&mut g, 8.0, Input { yaw, ..Default::default() });
+    // Тело не сразу поворачивается лицом к забору.
+    run(&mut g, 25.0, Input { yaw, ..Default::default() });
     assert!(g.players[0].p[1] > c[1] as f32 + 1.9, "упал с забора");
-    assert!(g.players[0].hp < 100.0, "тело стоит под забором и не бьёт");
+    let b = &g.horde.bodies[0];
+    assert!(g.players[0].hp < 100.0, "тело стоит под забором и не бьёт: человек {:?}, тело {:?} {:?} замах {}", g.players[0].p, b.p, b.mode, b.hit);
+}
+
+/// Крыша с пожарной лестницей — передышка, а не убежище: стая видела, куда человек полез, поднимается следом и достаёт.
+#[test]
+fn roof_is_not_safe() {
+    let mut g = Game::new(3);
+    let eye = |c: Cell| [mid(c)[0], c[1] as f32 + 1.6, mid(c)[2]];
+    // Лестница на улице у глухой стены: низ, верх, в какой стороне стена и откуда низ видно.
+    let (low, top, wall, start) = g.nav.cells.iter().filter(|c| c[1] == G + 1 && g.c.w.get(**c) == B::Ladder && !g.roofed(**c)).find_map(|&c| {
+        let top = (c[1]..NY - 2).take_while(|&y| g.c.w.get([c[0], y, c[2]]) == B::Ladder).last()?;
+        let wall = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().find(|d| g.c.w.get([c[0] + d.0, c[1], c[2] + d.1]).solid())?;
+        let roof = (1..4).all(|k| g.nav.at([c[0] + wall.0 * k, top, c[2] + wall.1 * k]).is_some());
+        let foot = g.nav.field(g.nav.at(c)?, 12);
+        let start: Vec<u32> = (0..foot.len()).filter(|&n| (7..12).contains(&foot[n]) && g.nav.cells[n][1] == c[1] && g.c.w.sees(eye(c), eye(g.nav.cells[n]))).map(|n| n as u32).step_by(3).take(4).collect();
+        (top - c[1] >= 8 && roof && start.len() == 4).then_some((c, top, wall, start))
+    }).expect("в городе есть дом с пожарной лестницей");
+    g.players[0].p = mid(low);
+    g.horde.bodies.truncate(start.len());
+    for (i, &n) in start.iter().enumerate() {
+        g.horde.put(i, mid(g.nav.cells[n as usize]), n, 0);
+    }
+    let yaw = math::atan2(-wall.0 as f32, -wall.1 as f32);
+    let mut up = 0.0;
+    for t in 0..180 {
+        // Лезет, отходит от края и стоит.
+        let me = &g.players[0];
+        let on = (me.p[0] - mid(low)[0]) * wall.0 as f32 + (me.p[2] - mid(low)[2]) * wall.1 as f32;
+        let go = if on < 2.5 { [0.0, 1.0] } else { [0.0; 2] };
+        up = me.p[1];
+        run(&mut g, 0.5, Input { yaw, go, ..Default::default() });
+        if g.players[0].hp < 100.0 {
+            println!("поднялся до {up}, крыша {top}, добрались за {} с", t as f32 / 2.0);
+            assert!(up >= top as f32 && t > 10, "достали раньше, чем поднялся: высота {up}, крыша {top}");
+            return;
+        }
+    }
+    panic!("не поднялись: человек на {up}, крыша {top}, тела {:?}", g.horde.bodies.iter().map(|b| (b.p, b.mode)).collect::<Vec<_>>());
+}
+
+/// В больнице тел много с самого начала, без шума они оттуда не уходят, а у места старта жильцов нет.
+#[test]
+fn hospital_is_full_and_stays_so() {
+    for seed in 1..=4 {
+        let mut g = Game::new(seed);
+        let start = g.players[0].p;
+        let of = |g: &Game, name: &str| -> usize {
+            g.horde.bodies.iter().filter(|b| b.alive() && g.c.places.iter().any(|p| p.name.starts_with(name) && p.r.has(cell(b.p)[0], cell(b.p)[2]))).count()
+        };
+        let (was, police) = (of(&g, "больница"), of(&g, "полиция"));
+        println!("сид {seed}: больница {was}, полиция {police}, поликлиники {}, опорные пункты {}, часть {}, стадион {}, вокзал {}, всего тел {}", of(&g, "поликлиника"), of(&g, "опорный пункт"), of(&g, "войсковая часть"), of(&g, "стадион"), of(&g, "автовокзал"), g.horde.bodies.len());
+        assert!((35..=140).contains(&was), "сид {seed}: в больнице {was}");
+        assert!((6..=40).contains(&police), "сид {seed}: в полиции {police}");
+        let groups = &g.horde.groups;
+        assert!(g.horde.bodies.iter().filter(|b| groups[b.group].lair).all(|b| dist(b.p, start) >= 39.0));
+        for _ in 0..20 * 60 {
+            g.step(0.05, &[Input::default()]);
+        }
+        assert!(of(&g, "больница") * 10 >= was * 9, "сид {seed}: через минуту в больнице {} из {was}", of(&g, "больница"));
+    }
+}
+
+/// Кто в форме, тот крепче: в туловище и в голову военному нужно больше попаданий, по ногам броня не помогает.
+/// В полиции с начала партии сидят полицейские.
+#[test]
+fn uniforms_are_tougher() {
+    let g = Game::new(2);
+    let b = &g.rules.horde.breeds;
+    let hits = |breed: Breed, zone: Zone, dmg: f32| {
+        let m = b.of(breed);
+        let part = match zone {
+            Zone::Head => g.rules.zones.head * m.head,
+            Zone::Torso => m.torso,
+            Zone::Leg => g.rules.zones.leg,
+        };
+        (m.hp / (dmg * part)).ceil()
+    };
+    let pistol = g.rules.weapon(Item::Pistol).unwrap().damage;
+    for z in [Zone::Head, Zone::Torso, Zone::Leg] {
+        println!("{z:?}: обычный {}, полицейский {}, военный {}", hits(Breed::Plain, z, pistol), hits(Breed::Police, z, pistol), hits(Breed::Soldier, z, pistol));
+    }
+    assert!(hits(Breed::Plain, Zone::Torso, pistol) < hits(Breed::Police, Zone::Torso, pistol));
+    assert!(hits(Breed::Police, Zone::Torso, pistol) < hits(Breed::Soldier, Zone::Torso, pistol));
+    assert!(hits(Breed::Soldier, Zone::Head, pistol) <= 3.0, "военного нельзя убить в голову");
+    assert!(b.plain.bite < b.police.bite && b.police.bite < b.soldier.bite);
+    let station = g.c.places.iter().position(|p| p.name.starts_with("полиция")).unwrap();
+    let in_station: Vec<Breed> = g.horde.bodies.iter().filter(|b| g.horde.groups[b.group].place == Some(station)).map(|b| b.breed).collect();
+    assert!(in_station.len() >= 6 && in_station.iter().all(|b| *b == Breed::Police));
+    let street = g.horde.bodies.iter().filter(|b| !g.horde.groups[b.group].lair);
+    let armed = street.clone().filter(|b| b.breed != Breed::Plain).count();
+    assert!(armed * 5 < street.count(), "на улицах слишком много военных: {armed}");
 }

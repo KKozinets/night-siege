@@ -33,7 +33,7 @@ impl City {
             self.w.put(x, G + 1, z, what);
         }
     }
-    fn lantern(&mut self, x: i32, z: i32, h: i32) {
+    pub(crate) fn lantern(&mut self, x: i32, z: i32, h: i32) {
         for y in 1..h {
             self.w.put(x, G + y, z, B::Post);
         }

@@ -3,12 +3,12 @@
 use crate::{
     Phase,
     blocks::full,
-    figure::{self, ARM, GRIP, HIP, LEG, NECK, PARTS, Part, ROT, SETS, SHOULDER, SPINE, THIGH},
+    figure::{self, ARM, GRIP, HIP, LEG, NECK, PARTS, PEOPLE, POLICE, Part, ROT, SETS, SOLDIER, SHOULDER, SPINE, THIGH},
     look::{ModelSkin, tag},
     session::{Session, melee},
 };
 use bevy::{light::NotShadowCaster, mesh::MeshTag, platform::collections::HashMap, prelude::*};
-use sim::{ALL_ITEMS, Item};
+use sim::{ALL_ITEMS, Breed, Item};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use world::{NY, cell};
 
@@ -106,10 +106,19 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     });
 }
 
-fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, at: Vec3, phase: f32) -> Figure {
+/// Наряд тела с этим номером.
+fn attire(i: u32, breed: Breed) -> usize {
+    match breed {
+        Breed::Plain => i as usize * 7 % ROT,
+        Breed::Police => POLICE + i as usize % 2,
+        Breed::Soldier => SOLDIER + i as usize % 2,
+    }
+}
+
+fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, breed: Breed, at: Vec3, phase: f32) -> Figure {
     let (set, person) = match who {
-        Who::Body(i) => (i as usize * 7 % ROT, None),
-        Who::Person(k) => (ROT + k % (SETS - ROT), Some(k)),
+        Who::Body(i) => (attire(i, breed), None),
+        Who::Person(k) => (PEOPLE + k % (SETS - PEOPLE), Some(k)),
     };
     let parts: [Entity; PARTS] = std::array::from_fn(|k| commands.spawn((Mesh3d(w.sets[set][1][k].clone()), MeshMaterial3d(skin.0.clone()), MeshTag::default(), Transform::default())).id());
     use Part::*;
@@ -446,8 +455,8 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
         keep
     });
 
-    let mut show = |who: Who, mut p: Pose, hit: bool, held: Option<Item>, phase: f32, commands: &mut Commands, places: &mut Query<&mut Transform>| {
-        let f = c.all.entry(who).or_insert_with(|| spawn(commands, &w, &skin, who, p.at, phase));
+    let mut show = |who: Who, breed: Breed, mut p: Pose, hit: bool, held: Option<Item>, phase: f32, commands: &mut Commands, places: &mut Query<&mut Transform>| {
+        let f = c.all.entry(who).or_insert_with(|| spawn(commands, &w, &skin, who, breed, p.at, phase));
         if hit && !f.hit {
             (f.flash, f.jolt) = (1.0, 1.0);
         } else {
@@ -531,9 +540,10 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
                 seed: 7 * k + col,
                 time: k as f32,
             };
-            // Номер подобран так, чтобы наряды шли по порядку: 7 · 13 ≡ 1 по модулю 15.
-            let who = if person { Who::Person(90 + k as usize) } else { Who::Body(SHOW + k * 13 % 15 + 15 * k) };
-            show(who, p, false, person.then_some([Item::Axe, Item::Rifle, Item::Bat, Item::Shotgun, Item::Machete, Item::Pistol, Item::Crowbar, Item::Carbine][col as usize]), col as f32 * TAU / 8.0, &mut commands, &mut places);
+            // Номер подобран так, чтобы наряды шли по порядку: 7 · 2 ≡ 1 по модулю 13. Последние в ряду в форме.
+            let who = if person { Who::Person(90 + k as usize) } else { Who::Body(SHOW + k * 2 % 13 + 13 * k) };
+            let breed = [Breed::Police, Breed::Police, Breed::Soldier, Breed::Soldier].get((col as usize).wrapping_sub(4)).copied().unwrap_or_default();
+            show(who, breed, p, false, person.then_some([Item::Axe, Item::Rifle, Item::Bat, Item::Shotgun, Item::Machete, Item::Pistol, Item::Crowbar, Item::Carbine][col as usize]), col as f32 * TAU / 8.0, &mut commands, &mut places);
         }
     }
     // Глаза живых: на них смотрят те, кто гонится.
@@ -559,7 +569,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             seed: b.id,
             time: now.time,
         };
-        show(Who::Body(b.id), p, b.hit, None, b.walk, &mut commands, &mut places);
+        show(Who::Body(b.id), b.breed, p, b.hit, None, b.walk, &mut commands, &mut places);
     }
     for (k, b) in now.people.iter().enumerate().filter(|(k, p)| *k != s.me() && p.here) {
         let p = Pose {
@@ -581,7 +591,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             seed: k as u32,
             time: now.time,
         };
-        show(Who::Person(k), p, false, b.weapon, 0.0, &mut commands, &mut places);
+        show(Who::Person(k), Breed::Plain, p, false, b.weapon, 0.0, &mut commands, &mut places);
     }
     for (l, mut spot) in &mut lamps {
         let on = now.people.get(l.0).is_some_and(|p| p.light && !p.down);

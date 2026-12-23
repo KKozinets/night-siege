@@ -2,6 +2,7 @@
 //! life <первый сид> <сколько сидов> <суток> <потоков>
 //! С переменной ONLY=<сид> печатает дневник одной партии осторожного бота.
 use hive::Mind;
+use world::cell;
 use sim::scout::{Scout, Style};
 use sim::*;
 use std::sync::Mutex;
@@ -54,6 +55,11 @@ fn play(seed: u64, style: Style, days: f32, diary: bool) -> Row {
         let me = &g.players[0];
         r.hits += u32::from(me.hp < hp - 4.0);
         hp = me.hp;
+        if diary && now && i.attack && std::env::var("HITS").is_ok() {
+            for b in g.horde.bodies.iter().filter(|b| b.alive() && (0..3).map(|k| (b.p[k] - me.p[k]).powi(2)).sum::<f32>() < 9.0) {
+                println!("   удар {:.2}: я {:.2?} yaw {:.2} pitch {:.2}, тело {:.2?} hp {} {:?} замах {} клетка тела {:?} бьёт {:.2} луч {:?} здоровье {:.0}", g.time, me.p, me.yaw, me.pitch, b.p, b.hp, b.mode, me.swing, g.c.w.get(cell(b.p)), b.hit, g.c.w.ray(me.eye(), me.dir(), 1.9, |b| b.solid()).map(|r| (g.c.w.get(r.0), r)), me.hp);
+            }
+        }
         if diary && now && (g.time * 2.0) as u32 != ((g.time - 0.05) * 2.0) as u32 {
             let mut d: Vec<f32> = g.horde.bodies.iter().filter(|b| b.alive() && b.target == Some(0)).map(|b| (0..3).map(|k| (b.p[k] - me.p[k]).powi(2)).sum::<f32>().sqrt()).collect();
             d.sort_by(f32::total_cmp);

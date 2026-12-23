@@ -248,16 +248,13 @@ fn apart(v: &[u32]) -> Vec<u32> {
     out.into_iter().map(|k| v[k]).collect()
 }
 
-/// Точки, которые надо обойти при обыске: комнаты здания по этажам или улицы квадрата.
+/// С одной точки осматривают столько шагов вокруг, но не дальше дверей комнаты.
+const GLANCE: u32 = 6;
+
+/// Точки, которые надо обойти при обыске: по одной на комнату здания, в длинных комнатах больше, или улицы квадрата.
 fn rooms(g: &Game, place: Option<usize>, center: Cell, floor: Option<i64>) -> Vec<u32> {
     let mut seen = HashSet::new();
     let mut left = vec![];
-    let mut visit = |c: Cell, step: i32| {
-        if let Some(n) = g.nav.at(c).filter(|&n| g.main(n))
-            && seen.insert((c[0] / step, c[1], c[2] / step)) {
-                left.push(n);
-            }
-    };
     match place {
         Some(p) => {
             let p = &g.c.places[p];
@@ -265,9 +262,12 @@ fn rooms(g: &Game, place: Option<usize>, center: Cell, floor: Option<i64>) -> Ve
             for f in (-2..(NY - G - 1) / FLOOR).filter(|f| floor.is_none_or(|n| *f as i64 + 1 == n)) {
                 for z in p.r.z0..=p.r.z1 {
                     for x in p.r.x0..=p.r.x1 {
-                        if p.r.has(x, z) {
-                            visit([x, G + 1 + f * FLOOR, z], 3);
-                        }
+                        let Some(n) = g.nav.at([x, G + 1 + f * FLOOR, z]).filter(|&n| g.main(n) && !seen.contains(&n) && !door(g, n)) else { continue };
+                        // Смотреть лучше не из угла, а с середины.
+                        let at = room(g, n, GLANCE / 2).into_iter().max_by_key(|&(m, d)| (g.nav.near[m as usize].iter().filter(|k| **k != NONE).count(), d, m)).map_or(n, |m| m.0);
+                        left.push(at);
+                        seen.extend(room(g, at, GLANCE).into_iter().map(|m| m.0));
+                        seen.insert(n);
                     }
                 }
             }
@@ -277,14 +277,37 @@ fn rooms(g: &Game, place: Option<usize>, center: Cell, floor: Option<i64>) -> Ve
             let houses: Vec<_> = g.c.places.iter().map(|p| p.r).filter(|r| r.x1 >= x0 && r.x0 <= x1 && r.z1 >= z0 && r.z0 <= z1).collect();
             for z in z0..=z1 {
                 for x in x0..=x1 {
-                    if houses.iter().all(|r| !r.has(x, z)) {
-                        visit([x, G + 1, z], 14);
+                    if houses.iter().all(|r| !r.has(x, z))
+                        && let Some(n) = g.nav.at([x, G + 1, z]).filter(|&n| g.main(n))
+                        && seen.insert(((x / 14) << 16 | (z / 14)) as u32)
+                    {
+                        left.push(n);
                     }
                 }
             }
         }
     }
     left
+}
+
+fn door(g: &Game, n: u32) -> bool {
+    matches!(g.c.w.get(g.nav.cells[n as usize]), B::Door | B::DoorOpen | B::Locked | B::Boards)
+}
+/// Клетки вокруг n не дальше far шагов, не проходя через двери, и сколько до них шагов.
+fn room(g: &Game, n: u32, far: u32) -> Vec<(u32, u32)> {
+    let mut out = vec![(n, 0)];
+    let mut k = 0;
+    while let Some(&(c, d)) = out.get(k) {
+        k += 1;
+        if d < far {
+            for m in g.nav.near[c as usize] {
+                if m != NONE && !door(g, m) && !out.iter().any(|o| o.0 == m) {
+                    out.push((m, d + 1));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Ближайшая к точке клетка, до которой можно дойти с улиц.

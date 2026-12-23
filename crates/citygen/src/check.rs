@@ -283,6 +283,41 @@ fn crown(w: &World, c: Cell) -> bool {
     leaf([c[0], c[1] - 1, c[2]]) || SIDES.iter().any(|(x, z)| (0..=2).any(|y| leaf([c[0] + x, c[1] + y, c[2] + z])))
 }
 
+/// Места, куда человек залезет, а тела улья не достанут: крыши без лестницы, уступы. Клетка и сколько там места.
+/// Окна считаются выбитыми, если их убрать из мира и графа до вызова: человек сам открывает этим путём дорогу телам.
+pub fn havens(c: &City, nav: &Nav) -> Vec<(Cell, usize)> {
+    let w = &c.w;
+    let man = Walker::new(w, c.start);
+    let hive = nav.snap(c.start).map_or(vec![FAR; nav.cells.len()], |n| nav.field(n, FAR - 1));
+    // Рука тела достаёт на соседнюю клетку и на два блока вверх.
+    let near = |c: Cell| (-1..=1).any(|x| (-1..=1).any(|z| (-2..=1).any(|y| nav.at([c[0] + x, c[1] + y, c[2] + z]).is_some_and(|n| hive[n as usize] != FAR))));
+    let free: Set<Cell> = man.order.iter().map(|&i| cell_of(i as usize)).filter(|&c| w.get([c[0], c[1] - 1, c[2]]).solid() && w.get(c) != B::Water && !crown(w, c) && !near(c)).collect();
+    let mut left = free.clone();
+    let mut out = vec![];
+    let mut all: Vec<Cell> = free.iter().copied().collect();
+    all.sort_unstable();
+    for c in all {
+        if !left.remove(&c) {
+            continue;
+        }
+        let (mut q, mut n) = (vec![c], 0);
+        while let Some(c) = q.pop() {
+            n += 1;
+            for (x, z) in SIDES {
+                for y in -1..=1 {
+                    let m = [c[0] + x, c[1] + y, c[2] + z];
+                    if left.remove(&m) {
+                        q.push(m);
+                    }
+                }
+            }
+        }
+        out.push((c, n));
+    }
+    out.sort_by_key(|h| std::cmp::Reverse(h.1));
+    out
+}
+
 /// Проверка готового города. nav — граф тел этого же мира.
 pub fn check(c: &City, nav: &Nav) -> Report {
     let w = &c.w;

@@ -6,6 +6,7 @@
 mod body;
 mod crowd;
 mod grow;
+mod lairs;
 mod news;
 mod pack;
 mod path;
@@ -17,7 +18,7 @@ pub use body::{Body, Mode, Side};
 pub use pack::{Group, Order, Task};
 pub use path::around;
 pub use save::Flow;
-pub use tuning::{Eyes, Growth, Pace, Reflex, Tuning};
+pub use tuning::{Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, reach, shut, stroll, yard};
 
 use citygen::{A, City, E};
@@ -35,8 +36,6 @@ pub(crate) const SPREAD: usize = 9;
 pub(crate) const DRIFT: f32 = 110.0;
 /// Сколько секунд тело стоит там, где упал человек.
 pub const WATCH: f32 = 25.0;
-/// Урон от удара тела.
-pub const BITE: f32 = 11.0;
 
 /// Что улей узнаёт и передаёт разуму. Всё это дошло от тел: чего тела не заметили, того здесь нет.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -188,7 +187,7 @@ pub struct Horde {
 
 impl Horde {
     /// Расставляет стаи по городу: часть в гнёздах, остальные по улицам подальше от старта.
-    /// groups — сколько стай, обычно `GROUPS`.
+    /// groups — сколько стай, обычно `GROUPS`; жильцы больницы и других таких мест сверх них.
     pub fn populate(&mut self, env: &mut Env, start: V3, groups: usize) {
         for g in 0..groups {
             let r = &mut *env.rng;
@@ -210,6 +209,7 @@ impl Horde {
             let n = [5, 3, 10, 7, 2, 9, 6, 12][g % 8];
             self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest }, n);
         }
+        self.settle(env, start, groups as f32 / GROUPS as f32);
     }
 
     /// Новая стая у клетки at.
@@ -218,7 +218,8 @@ impl Horde {
         let (g, spots) = (self.groups.len(), if skip == SPREAD { yard(&env.city.w, env.nav, at, PER * 5, skip) } else { around(env.nav, at, PER * 5, skip) });
         for k in 0..size {
             let n = spots[(k * 7) % spots.len()];
-            self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng));
+            let breed = env.tune.breeds.passer(env.rng);
+            self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng).of(breed, env.tune));
         }
         let mut group = Group::new(task, String::new(), spots, None, true);
         group.drift = env.rng.f() * DRIFT;
@@ -293,13 +294,22 @@ impl Horde {
         // Со спины, пока тело ничего не заметило.
         let quiet = stealth && b.aware < 0.5;
         b.hp -= if quiet { 100.0 } else { dmg };
-        b.stun = 0.55;
+        // Удар сбивает замах, но не подряд: иначе одно тело в дверях можно было бы держать оглушённым, сколько хватит сил.
+        if b.stun <= -body::STEADY || quiet {
+            b.stun = 0.55;
+        }
         b.aware = b.aware.max(if quiet { 0.0 } else { 0.8 });
         let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);
         env.fx.push((Fx::Hit, at));
         if dead {
             let b = &mut self.bodies[i];
             b.mode = Mode::Dead;
+            // Убитый на лестнице падает вниз.
+            let mut c = cell(b.p);
+            while c[1] > 1 && !env.city.w.get([c[0], c[1] - 1, c[2]]).solid() {
+                c[1] -= 1;
+                b.p[1] = c[1] as f32;
+            }
             // Замах убитого не считается: иначе он навсегда занимал бы место среди бьющих.
             (b.hit, b.target) = (0.0, None);
             b.since = env.time;
