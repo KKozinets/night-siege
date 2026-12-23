@@ -5,7 +5,7 @@
 //! В отчёте «дыр» — сетка дальше блока, «спор» — две краски в одной плоскости (мерцание); MARK=1 красит их на снимке.
 #![allow(dead_code, unused_imports)]
 macro_rules! m { ($($n:ident $p:literal),*) => { $(#[path = $p] mod $n;)* } }
-m!(blocks "../../../src/blocks.rs", cars "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/cars.rs", decor "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/decor.rs", home "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/home.rs", kit "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/kit.rs", mesher "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/mesher.rs", relief "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/relief.rs", trim "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/trim.rs");
+m!(blocks "../../../src/blocks.rs", cars "../../../src/cars.rs", decor "../../../src/decor.rs", home "../../../src/home.rs", kit "../../../src/kit.rs", mesher "../../../src/mesher.rs", relief "../../../src/relief.rs", trim "../../../src/trim.rs");
 mod textures { include!(concat!(env!("OUT_DIR"), "/tex.rs")); }
 use blocks::*;
 use decor::{Trim, tier};
