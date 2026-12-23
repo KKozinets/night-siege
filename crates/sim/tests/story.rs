@@ -117,21 +117,29 @@ fn runway_is_cleared_piece_by_piece() {
     let mut g = party(2);
     let n = g.c.field.junk.len();
     assert!(n >= 10);
-    let secs = |g: &Game, i: usize| g.rules.story.junk[&g.c.field.junk[i].kind].secs;
     at_junk(&mut g, 0, 0, 1);
     at_junk(&mut g, 1, 0, -1);
-    let t = secs(&g, 0);
-    hold(&mut g, &[0, 1], t + 0.2);
+    // С тяжёлой вещью идут не быстрее шага, поэтому ждём саму вещь, а не её секунды.
+    let pull = |g: &mut Game, all: &[usize]| {
+        for _ in 0..200 {
+            if all.iter().all(|&i| g.story.cleared[i]) {
+                break;
+            }
+            hold(g, &[0, 1], 0.1);
+        }
+    };
+    pull(&mut g, &[0]);
     assert_eq!(g.story.cleared.iter().filter(|c| **c).count(), 1, "вещь убрана один раз");
     for i in (1..n).step_by(2) {
         at_junk(&mut g, 0, i, 1);
-        let mut t = secs(&g, i);
         if i + 1 < n {
             at_junk(&mut g, 1, i + 1, -1);
-            t = t.max(secs(&g, i + 1));
         }
         hold(&mut g, &[], 0.1);
-        hold(&mut g, &[0, 1], t + 0.2);
+        // Снова лицом: руки отпускали вещь.
+        at_junk(&mut g, 0, i, 1);
+        let both = [i, i + 1];
+        pull(&mut g, if i + 1 < n { &both[..] } else { &both[..1] });
     }
     assert!(g.story.cleared.iter().all(|c| *c), "{:?}", g.story.cleared);
     let r = g.c.field.junk.iter().map(|j| j.r).collect::<Vec<_>>();
