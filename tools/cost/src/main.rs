@@ -32,7 +32,7 @@ fn main() {
     let a: Vec<f32> = std::env::args().skip(1).map(|v| v.parse().unwrap()).collect();
     let arg = |k: usize, d: f32| a.get(k).copied().unwrap_or(d);
     let (reach, fine, rooms, trims) = (arg(0, 4.0) as i32, arg(1, 2.0) as i32, arg(2, 12.0), arg(3, 12.0));
-    let city = citygen::City::shared(3);
+    let city = citygen::City::shared(3, citygen::Size::default());
     let w = &city.w;
     let marks = searched::marks(&city, 3);
     println!("место | столбов | граней всего | вблизи | вдали | сплошных | дырявых | прозрачных | травы | мс/столб | МБ");

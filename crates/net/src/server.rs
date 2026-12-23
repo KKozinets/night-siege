@@ -481,7 +481,7 @@ impl Host {
             let mut c = Conn::new(from, h.nonce, now);
             c.link.push(&Msg::Setup(self.hosting.setup));
             if let Stage::Play(Party { seed, .. }) | Stage::Building { seed, .. } = &self.stage {
-                c.link.push(&Msg::Load { seed: *seed });
+                c.link.push(&Msg::Load { seed: *seed, size: self.hosting.setup.size });
             }
             s.conn = Some(c);
             self.roster();
@@ -721,7 +721,7 @@ impl Host {
         for s in &mut self.slots {
             s.built = None;
             if let Some(c) = &mut s.conn {
-                c.link.push(&Msg::Load { seed });
+                c.link.push(&Msg::Load { seed, size: setup.size });
             }
         }
         self.roster();

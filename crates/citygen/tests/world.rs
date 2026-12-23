@@ -74,14 +74,14 @@ fn shared_city_is_the_same_and_copies_are_apart() {
     let t = std::time::Instant::now();
     let whole = citygen::City::new(3);
     let built = t.elapsed();
-    let mut a = citygen::City::shared(3);
+    let mut a = citygen::City::shared(3, citygen::Size::default());
     let t = std::time::Instant::now();
-    let b = citygen::City::shared(3);
+    let b = citygen::City::shared(3, citygen::Size::default());
     println!("постройка {built:?}, копия {:?}, блоки занимают {:.1} МБ", t.elapsed(), a.w.bytes() as f32 / 1e6);
     assert_eq!((sum(&whole), sum(&whole)), (sum(&a), sum(&b)));
     let door = *a.flats.keys().next().expect("в городе есть квартиры");
     a.w.set_door(door, world::B::Air);
     assert!(a.w.get(door) == world::B::Air && b.w.get(door) != world::B::Air);
-    assert!(citygen::City::shared(3).w.same(&whole.w), "правки партии не попали в общий город");
+    assert!(citygen::City::shared(3, citygen::Size::default()).w.same(&whole.w), "правки партии не попали в общий город");
     assert!(a.w.bytes() < 40_000_000, "{} байт", a.w.bytes());
 }
