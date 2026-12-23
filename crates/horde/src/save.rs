@@ -1,6 +1,10 @@
 //! Что нужно сохранению от улья сверх обычного `Serialize`: большие поля шагов в коротком виде.
 use crate::{pack::toll, *};
 use std::collections::VecDeque;
+use std::sync::Mutex;
+
+/// Клеток в куске, который сравнивается сразу целиком.
+const PART: usize = 4096;
 
 /// Поле шагов стаи до цели приказа. Хранить его целиком нельзя: это миллионы чисел на стаю.
 /// Поэтому записано, откуда и докуда дошёл обход; само поле считается заново.
@@ -24,21 +28,29 @@ fn tolls(w: &World, nav: &Nav) -> Vec<u16> {
 }
 
 impl Flow {
-    fn new(g: &Group, tolls: &[u16], nav: &Nav) -> Option<Self> {
+    /// flow — рабочая память: на стаю уходит 2,5 МБ, и заводить её каждый раз заново дольше самого обхода.
+    fn new(g: &Group, tolls: &[u16], nav: &Nav, flow: &mut Vec<u16>) -> Option<Self> {
         // Начало обхода — клетка с нулём шагов. У первой точки приказа его искать нельзя: стая без дела меняет точки,
         // а поле остаётся старым, и тогда отличалось бы всё поле.
         let goal = g.flow.iter().position(|&v| v == 0)? as u32;
         let mut f = Flow { goal, len: g.flow.len() as u32, done: g.done, fix: vec![], wave: None };
-        let (flow, wave) = f.count(tolls, nav);
+        let wave = f.count(tolls, nav, flow);
         let mut skip = 0;
-        for (a, b) in flow.iter().zip(&g.flow) {
-            let d = *b as i32 - *a as i32;
-            match f.fix.last_mut() {
-                _ if d == 0 => skip += 1,
-                Some(r) if skip == 0 && r.2 == d => r.1 += 1,
-                _ => {
-                    f.fix.push((skip, 1, d));
-                    skip = 0;
+        // Почти везде поля совпадают: сравниваются сразу куски.
+        for (a, b) in flow.chunks(PART).zip(g.flow.chunks(PART)) {
+            if a == b {
+                skip += a.len() as u32;
+                continue;
+            }
+            for (a, b) in a.iter().zip(b) {
+                let d = *b as i32 - *a as i32;
+                match f.fix.last_mut() {
+                    _ if d == 0 => skip += 1,
+                    Some(r) if skip == 0 && r.2 == d => r.1 += 1,
+                    _ => {
+                        f.fix.push((skip, 1, d));
+                        skip = 0;
+                    }
                 }
             }
         }
@@ -49,8 +61,9 @@ impl Flow {
     }
 
     /// Тот же обход, что в `Horde::waves`.
-    fn count(&self, tolls: &[u16], nav: &Nav) -> (Vec<u16>, VecDeque<u32>) {
-        let mut flow = vec![FAR; self.len as usize];
+    fn count(&self, tolls: &[u16], nav: &Nav, flow: &mut Vec<u16>) -> VecDeque<u32> {
+        flow.clear();
+        flow.resize(self.len as usize, FAR);
         flow[self.goal as usize] = 0;
         let mut wave = VecDeque::from([self.goal]);
         for _ in 0..self.done {
@@ -66,14 +79,15 @@ impl Flow {
                 }
             }
         }
-        (flow, wave)
+        wave
     }
 
     fn restore(self, tolls: &[u16], nav: &Nav) -> Result<(Vec<u16>, VecDeque<u32>, u32), String> {
         if self.len as usize > nav.cells.len() || self.goal >= self.len {
             return Err("маршрут стаи не подходит к этому городу".into());
         }
-        let (mut flow, wave) = self.count(tolls, nav);
+        let mut flow = vec![];
+        let wave = self.count(tolls, nav, &mut flow);
         let mut at = 0usize;
         for (skip, len, d) in self.fix {
             let from = at.saturating_add(skip as usize);
@@ -86,30 +100,32 @@ impl Flow {
     }
 }
 
-/// Работа по стаям, разложенная на все ядра. Порядок ответов — порядок стай.
-fn spread<T: Send, R: Send>(jobs: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+/// Работа по стаям на всех ядрах: свободный поток берёт следующую. Порядок ответов — порядок стай. f получает рабочую память потока.
+fn spread<T: Send, R: Send>(jobs: Vec<T>, f: impl Fn(T, &mut Vec<u16>) -> R + Sync) -> Vec<R> {
     let n = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let size = jobs.len().div_ceil(n).max(1);
-    let mut jobs = jobs.into_iter();
-    std::thread::scope(|s| {
-        let mut run = vec![];
+    let queue = Mutex::new(jobs.into_iter().enumerate());
+    let work = || {
+        let (mut out, mut room) = (vec![], vec![]);
         loop {
-            let part: Vec<T> = jobs.by_ref().take(size).collect();
-            if part.is_empty() {
-                break;
-            }
-            let f = &f;
-            run.push(s.spawn(move || part.into_iter().map(f).collect::<Vec<R>>()));
+            // Замок отпускается до работы.
+            let next = queue.lock().expect("поток не падал, пока держал очередь").next();
+            let Some((k, job)) = next else { return out };
+            out.push((k, f(job, &mut room)));
         }
+    };
+    let mut all: Vec<(usize, R)> = std::thread::scope(|s| {
+        let run: Vec<_> = (0..n).map(|_| s.spawn(work)).collect();
         run.into_iter().flat_map(|r| r.join().expect("расчёт маршрута")).collect()
-    })
+    });
+    all.sort_by_key(|x| x.0);
+    all.into_iter().map(|x| x.1).collect()
 }
 
 impl Horde {
     /// Поля шагов всех стай для сохранения, по номеру стаи.
     pub fn flows(&self, w: &World, nav: &Nav) -> Vec<Option<Flow>> {
         let tolls = tolls(w, nav);
-        spread(self.groups.iter().collect(), |g| Flow::new(g, &tolls, nav))
+        spread(self.groups.iter().collect(), |g, room| Flow::new(g, &tolls, nav, room))
     }
 
     /// Вернуть поля шагов загруженному улью.
@@ -118,7 +134,7 @@ impl Horde {
             return Err("маршрутов не столько, сколько стай".into());
         }
         let tolls = tolls(w, nav);
-        let done = spread(flows, |f| f.map(|f| f.restore(&tolls, nav)).transpose());
+        let done = spread(flows, |f, _| f.map(|f| f.restore(&tolls, nav)).transpose());
         for (g, r) in self.groups.iter_mut().zip(done) {
             (g.flow, g.wave, g.done) = r?.unwrap_or_default();
         }
