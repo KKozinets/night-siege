@@ -37,6 +37,7 @@
 | Крейт | Что внутри | Чей |
 |---|---|---|
 | корень (`src/`, будущая `assets/`) | клиент на Bevy: графика, звук, интерфейс | графика |
+| `crates/lang`, `lang/` | все тексты игры в `lang/ru/*.txt`, в коде `t!("группа.ключ")`; новую строку пиши туда, а не в код; см. [lang/README.md](../lang/README.md) | общий |
 | `crates/world` | блоки `B`, `World`, лучи, граф путей `Nav`, `Rng`, `Fx`, `Map`/`Set`, `Digest` | общий |
 | `crates/citygen` | генератор города `City`: улицы `roads.rs`, кварталы `quarters.rs`, парки `parks.rs`, формы домов `forms.rs`, лестницы и квартиры `houses.rs`, приметные места `landmarks.rs`, истории домов `stories.rs` и `clues.rs`, места событий `events.rs`, тексты записок `tales.rs` и `letters.rs`; бинарник `map`, пример `peek` | город |
 | `crates/horde` | тела улья: `Body`, стаи `Group`/`Task`, зрение, слух, погоня, следы, A* | ИИ |
