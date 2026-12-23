@@ -50,7 +50,7 @@ pub fn tools() -> [(&'static str, &'static str, Value); 3] {
     ]
 }
 
-/// План города до партии. Улицы и выходы считаются при первом вопросе о них, в потоке модели.
+/// План города до партии. Улицы и выходы считаются один раз, пока модель думает над первым донесением, в стороне от игры.
 pub(crate) struct Town {
     seed: u64,
     houses: Vec<House>,
@@ -355,6 +355,15 @@ impl<'a> Talk<'a> {
             && self.start.elapsed() + self.habit.took * 2 <= self.timeout
             && self.used.tokens() + u.tokens() * 2 <= d.left.tokens
             && self.used.usd + u.usd * 2.0 <= d.left.usd
+    }
+    /// Уходит запрос, на который могут ответить вопросом: план города считается, пока модель думает.
+    pub fn prepare(&self) {
+        if let Some(d) = self.desk.filter(|d| self.sent == 0 && d.town.plan.get().is_none()) {
+            let town = d.town.clone();
+            std::thread::spawn(move || {
+                town.plan();
+            });
+        }
     }
     /// Сколько осталось до срока. Ошибка — запрос слать уже нельзя.
     pub fn time(&self) -> Result<Duration, String> {

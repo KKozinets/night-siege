@@ -112,6 +112,9 @@ impl Claude {
         loop {
             let (left, start) = (talk.time()?, Instant::now());
             let ask = talk.may_ask();
+            if ask {
+                talk.prepare();
+            }
             let body = Self::body(brief, &messages, talk.desk.map(|_| ask));
             let r = post(&self.agent, &format!("{}/v1/messages", self.url), &head, &body, left);
             talk.spent(start.elapsed(), r.as_ref().ok().map(Self::usage));
@@ -257,6 +260,9 @@ impl Local {
         loop {
             let (left, start) = (talk.time()?, Instant::now());
             let ask = self.curious && talk.may_ask();
+            if ask {
+                talk.prepare();
+            }
             let r = self.send(&self.body(&messages, ask), left);
             talk.spent(start.elapsed(), r.as_ref().ok().map(Self::usage));
             let v = match r {

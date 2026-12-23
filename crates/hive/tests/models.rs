@@ -329,7 +329,10 @@ fn desk() -> Desk {
     g.players[0].p = [12.5, 40.0, 12.5];
     let mut m = Mind::new(&g);
     m.tick(&mut g);
-    m.desk(&g)
+    let d = m.desk(&g);
+    // План города готов заранее: сроки в тестах короткие, а машина бывает занята.
+    assert!(d.answer("house", &json!({ "number": 1 })).is_ok());
+    d
 }
 /// Claude спрашивает: раздумья и вопросы (имя, параметры).
 fn claude_asks(calls: &[(&str, Value)]) -> String {
@@ -399,7 +402,6 @@ fn questions_stay_inside_the_time_limit() {
     let more = || Some((200, claude_asks(&[("house", json!({ "number": 12 }))])));
     let done = || Some((200, claude(&orders(), "end_turn")));
     let d = desk();
-    assert!(d.answer("house", &json!({ "number": 1 })).is_ok(), "план города готов заранее");
     let (url, got) = slow_server(vec![more(), done(), done()], Duration::from_millis(800));
     let mut m = Claude::new(&url, KEY, Duration::from_secs(2));
     // На второй круг и ответ после него времени уже нет.
