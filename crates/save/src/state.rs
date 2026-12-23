@@ -2,7 +2,7 @@
 use crate::{Error, layout};
 use horde::{Event, Flow, Horde};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use sim::{Bottle, Drop, End, Fire, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Stray, Trap, Weather};
+use sim::{Bottle, Drop, End, Fire, Takeoff, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Stray, Trap, Weather};
 use std::collections::BTreeMap;
 use std::hash::Hasher;
 use world::*;
@@ -98,6 +98,7 @@ pub(crate) struct State<'a> {
     parts: Ref<'a, Vec<u32>>,
     engine: f32,
     end: Option<End>,
+    flight: Option<Takeoff>,
     key_at: (usize, i32),
     rng: Ref<'a, Rng>,
     stray: Ref<'a, Stray>,
@@ -154,6 +155,7 @@ impl<'a> State<'a> {
             parts,
             engine,
             end,
+            flight,
             key_at,
             links,
             rng,
@@ -184,6 +186,7 @@ impl<'a> State<'a> {
             parts: Ref::Live(parts),
             engine: *engine,
             end: *end,
+            flight: *flight,
             key_at: *key_at,
             rng: Ref::Live(rng),
             stray: Ref::Live(stray),
@@ -266,6 +269,7 @@ impl<'a> State<'a> {
             parts,
             engine: self.engine,
             end: self.end,
+            flight: self.flight,
             key_at: self.key_at,
             links,
             rng: self.rng.own(),

@@ -323,6 +323,8 @@ struct Party {
     past: VecDeque<Vec<V3>>,
     breaking: Vec<bool>,
     ended: bool,
+    /// На какой секунде сцены и со сколькими просьбами её пропустить клиенты знают о ней.
+    flight: Option<(f32, usize)>,
     seats: Vec<Seat>,
 }
 /// Своя программа шлёт пакеты не реже десяти раз в секунду. Дольше этого молчит только свёрнутая.
@@ -786,7 +788,7 @@ impl Host {
         // Первый игрок уже есть, новые встают рядом с тем, кто играет.
         while game.players.len() < self.slots.len() && game.join().is_some() {}
         let mind = self.hosting.mind.as_mut().map(|m| m(&game));
-        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), bare: bare(&game), kept: vec![], parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
+        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), bare: bare(&game), kept: vec![], parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, flight: None, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
         for k in 0..self.slots.len() {
             enter(&mut party, &mut self.slots, k);
         }
@@ -976,6 +978,9 @@ fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     for (t, s) in log {
         l.push(&Msg::Say(t, s));
     }
+    if let Some(f) = p.game.flight {
+        l.push(&Msg::Takeoff(f));
+    }
     if let Some(s) = p.game.summary() {
         l.push(&Msg::End(s));
     }
@@ -1007,6 +1012,14 @@ impl Party {
         if g.parts != self.parts {
             self.parts.clone_from(&g.parts);
             common.push(Msg::Parts(g.parts.clone()));
+        }
+        // Чужие неполные секунды на клавише никому не нужны, шлём только принятые просьбы.
+        if let Some(f) = g.flight.filter(|_| !self.ended) {
+            let asked = (0..sim::MAX_PLAYERS).filter(|k| f.voted(*k)).count();
+            if self.flight.is_none_or(|w| w.1 != asked || f.t - w.0 > 2.0) {
+                self.flight = Some((f.t, asked));
+                common.push(Msg::Takeoff(f));
+            }
         }
         if let Some(s) = g.summary().filter(|_| !self.ended) {
             self.ended = true;

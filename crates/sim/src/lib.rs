@@ -6,6 +6,7 @@ mod away;
 mod bombs;
 pub mod bot;
 mod deeds;
+mod flight;
 mod hands;
 mod health;
 mod item;
@@ -24,6 +25,7 @@ pub use horde::{BREEDS, Body, Breed, Clue, Event, Group, Horde, Mode, Task, ledg
 pub use arms::{Shaft, Zone};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
+pub use flight::{BAR, BARS, SKIP, STAY, Seat, Takeoff};
 pub use health::{Cause, Health, Hurt, Part, Wound};
 pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
 pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
@@ -131,6 +133,8 @@ pub struct Game {
     pub parts: Vec<u32>,
     pub engine: f32,
     pub end: Option<End>,
+    /// Самолёт взлетел: идёт финальная сцена.
+    pub flight: Option<Takeoff>,
     /// Где ключи: здание и этаж.
     pub key_at: (usize, i32),
     /// Шаги от старта: чего здесь нет, туда не дойти.
@@ -182,6 +186,7 @@ impl Game {
             parts: vec![0; rules.car.len()],
             engine: 0.0,
             end: None,
+            flight: None,
             key_at: (0, 0),
             links: vec![],
             stray: Stray::new(setup.seed, &rules),
@@ -296,6 +301,9 @@ impl Game {
             return;
         }
         let dt = dt.min(0.05);
+        if self.flight.is_some() {
+            return self.fly(dt, inputs);
+        }
         self.pass(dt);
         self.weather_step(dt);
         self.horde.waves(&self.c.w, &self.nav);
@@ -501,6 +509,12 @@ impl Game {
             d.put((t.item as u64) << 32 | t.n as u64);
         }
         self.horde.digest(&mut d);
+        // Пока самолёт на земле, сверка прежняя.
+        if let Some(f) = &self.flight {
+            d.f(f.t);
+            f.who.iter().for_each(|s| d.put(*s as u64));
+            f.skip.iter().for_each(|s| d.f(*s));
+        }
         d
     }
 }
