@@ -280,6 +280,10 @@ impl City {
             for k in -2..9 {
                 let z = z0 + k;
                 let deck = self.wet(x, z, 2);
+                // Шоссе лежит поверх путей и там, где под ними ручей.
+                if matches!(self.w.get([x, G, z]), B::Asphalt | B::Mark) {
+                    continue;
+                }
                 if deck || matches!(self.w.get([x, G, z]), B::Grass | B::Dirt | B::Sand) {
                     if deck && matches!(k, -2 | 8) {
                         self.w.put(x, G + 1, z, B::Fence);

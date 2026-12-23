@@ -191,6 +191,7 @@ impl City {
             Fitting::Plate(i) => self.places[i as usize].address().map(|(s, n)| format!("{s}\n{n}")),
             Fitting::Shop(n, _) => Some(SHOPS[n as usize].1.into()),
             Fitting::Title(i, ..) => self.places[i as usize].title().map(Into::into),
+            Fitting::Village(n) => Some(crate::lanes::VILLAGES[n as usize].0.to_uppercase()),
             Fitting::Scrawl(n, 0) => Some(WALLS[n as usize].into()),
             Fitting::Scrawl(n, f) => Some(NESTS[n as usize].replace("{эт}", &f.to_string())),
             _ => None,

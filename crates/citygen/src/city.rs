@@ -120,6 +120,8 @@ pub enum Fitting {
     Title(u32, u8, u8),
     /// Надпись краской, четыре клетки на две: номер текста и этаж гнезда, 0 — надпись не о гнезде.
     Scrawl(u8, u8),
+    /// Щит с названием деревни у съезда, пять клеток: номер деревни. Висит на своей доске.
+    Village(u8),
 }
 
 /// Здание, которое улей и карта называют по имени.
@@ -278,6 +280,7 @@ impl City {
         c.network(bones);
         c.quarters();
         c.country(&farms, &base);
+        c.lanes(&farms, &base);
         c.apart(0, 0, City::fleet);
         c.number_houses();
         c.number_flats();
@@ -527,7 +530,7 @@ impl City {
     /// Всё за чертой города: деревни, поля, лес, избушки, войсковая часть.
     fn country(&mut self, farms: &[Rect], base: &Base) {
         let (a, e) = (self.size.lo(), self.size.hi());
-        let names = ["Ольховка", "Берёзовка", "Сосновка", "Заречье", "Малинино", "Лисьи Горки", "Дубрава", "Тихий Хутор"];
+        let names = crate::lanes::VILLAGES.map(|v| v.0);
         // Одна деревня из четырёх — дачный посёлок побогаче, ещё в одной почти никого не осталось.
         let shift = self.r.range(0, 4) as usize;
         for (i, f) in farms.iter().enumerate() {

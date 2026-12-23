@@ -658,23 +658,28 @@ impl City {
                 self.build(lot);
                 let p = Pen::new(lot, f.face);
                 if stop {
-                    for u in 0..w {
-                        for v in 0..deep {
-                            self.put(p, u, G, v, B::Walk);
-                            self.put(p, u, G + 4, v, B::Metal);
-                        }
-                        for h in 1..4 {
-                            self.put(p, u, G + h, deep - 1, if u % 4 == 0 { B::Metal } else { B::Glass });
-                        }
-                    }
-                    self.put(p, 1, G + 1, 0, B::Bench);
-                    self.put(p, 2, G + 1, 0, B::Bench);
+                    self.shelter(p);
                 } else {
                     self.kiosk(lot, f.face);
                 }
                 break;
             }
         }
+    }
+
+    /// Автобусная остановка, пять клеток на две.
+    pub(crate) fn shelter(&mut self, p: Pen) {
+        for u in 0..5 {
+            for v in 0..2 {
+                self.put(p, u, G, v, B::Walk);
+                self.put(p, u, G + 4, v, B::Metal);
+            }
+            for h in 1..4 {
+                self.put(p, u, G + h, 1, if u % 4 == 0 { B::Metal } else { B::Glass });
+            }
+        }
+        self.put(p, 1, G + 1, 0, B::Bench);
+        self.put(p, 2, G + 1, 0, B::Bench);
     }
 
     // ---------- Участки частных домов ----------
