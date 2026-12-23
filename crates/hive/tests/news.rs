@@ -117,7 +117,10 @@ fn pack_checks_a_broken_window_without_a_mind() {
     let mut g = scene(3);
     let b = g.horde.bodies.iter().find(|b| (190.0..830.0).contains(&b.p[0]) && b.p[1] < 10.0).map(|b| b.p).expect("тело на улице");
     let n = horde::around(&g.nav, g.nav.snap(cell(b)).expect("тело стоит на графе"), 1200, 1);
-    let at = mid(g.nav.cells[*n.last().expect("улица") as usize]);
+    // Самое дальнее место, откуда звон ещё доходит до тела так, что оно пойдёт проверить: дома вокруг глушат.
+    let r = g.rules.sound(Sound::Window).radius;
+    let Game { horde, c, rules, nav, .. } = &mut g;
+    let at = n.iter().rev().map(|&n| mid(nav.cells[n as usize])).find(|&at| horde.loudness(&c.w, &rules.horde, at, r, b) > rules.horde.hearing.act.check.from + 1.0).expect("место рядом");
     g.sound(at, Sound::Window);
     let mut best = f32::INFINITY;
     let mut checking = 0;
