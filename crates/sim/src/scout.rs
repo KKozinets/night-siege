@@ -50,6 +50,9 @@ impl Scout {
     pub fn plan(&self) -> String {
         format!("{:?}, осталось {} клеток, застрял {:.1}", self.goal, self.path.len(), self.stuck)
     }
+    pub fn next(&self, g: &Game) -> Option<Cell> {
+        self.path.last().map(|n| g.nav.cells[*n as usize])
+    }
     /// Опасные места: там больше добычи и чаще стоят стаи.
     fn risky(k: Kind) -> bool {
         matches!(k, Kind::Hospital | Kind::Police | Kind::Army | Kind::Market | Kind::Factory | Kind::School | Kind::Gas)
@@ -70,24 +73,22 @@ impl Scout {
             .collect()
     }
 
-    /// Дорога от человека до клетки по полю шагов от него.
-    fn trail(g: &Game, field: &[u16], to: u32) -> Vec<u32> {
+    /// Дорога от человека до клетки, шаги с конца. Связи графа бывают в одну сторону (сойти с лестницы на стене можно не везде,
+    /// где можно на неё встать), поэтому дорога идёт по тем же шагам, какими `around` дошёл, а не спускается по числам обратно:
+    /// иначе она обрывается на полпути, и бот идёт к её началу напрямик через край крыши.
+    fn trail(from: &[u32], to: u32) -> Vec<u32> {
         let mut v = vec![to];
-        let mut n = to;
-        while field[n as usize] > 0 {
-            let Some(m) = g.nav.near[n as usize].into_iter().filter(|m| *m != NONE).min_by_key(|m| (field[*m as usize], *m)) else { break };
-            if field[m as usize] >= field[n as usize] {
-                break;
-            }
+        while let Some(&m) = v.last().map(|n| &from[*n as usize])
+            && m != NONE
+        {
             v.push(m);
-            n = m;
         }
         v.pop();
         v
     }
-    /// Шаги от человека в обход тел: через них не пробежать.
-    fn around(g: &Game, here: u32, far: u16, foes: &[V3]) -> Vec<u16> {
-        let mut f = vec![FAR; g.nav.cells.len()];
+    /// Шаги от человека в обход тел: через них не пробежать. Второе — из какой клетки в эту пришёл.
+    fn around(g: &Game, here: u32, far: u16, foes: &[V3]) -> (Vec<u16>, Vec<u32>) {
+        let (mut f, mut from) = (vec![FAR; g.nav.cells.len()], vec![NONE; g.nav.cells.len()]);
         f[here as usize] = 0;
         let mut q = std::collections::VecDeque::from([here]);
         while let Some(n) = q.pop_front() {
@@ -96,14 +97,14 @@ impl Scout {
                 break;
             }
             for m in g.nav.near[n as usize].into_iter().filter(|m| *m != NONE) {
-                let p = mid(g.nav.cells[m as usize]);
-                if f[m as usize] == FAR && (foes.iter().all(|t| dist(*t, p) > 1.9)) {
+                if f[m as usize] == FAR && (foes.is_empty() || foes.iter().all(|t| dist(*t, mid(g.nav.cells[m as usize])) > 1.9)) {
                     f[m as usize] = d + 1;
+                    from[m as usize] = n;
                     q.push_back(m);
                 }
             }
         }
-        f
+        (f, from)
     }
     /// Клетка рядом с целью, откуда до неё достать рукой, ближайшая по шагам.
     fn beside(g: &Game, field: &[u16], c: Cell) -> Option<(u16, u32)> {
@@ -131,7 +132,7 @@ impl Scout {
         let foes: Vec<V3> = seen.iter().filter(|s| s.2 || !hunted && s.0 < 12.0).map(|s| s.1).collect();
         if hunted || self.goal == Some(Goal::Hide) && seen.iter().any(|s| s.0 < 9.0) {
             self.goal = Some(Goal::Flee);
-            let field = Self::around(g, here, 120, &foes);
+            let (field, from) = Self::around(g, here, 120, &foes);
             // Туда, где погоня потеряет из виду: за угол, в дом. Тела бросают погоню, когда не видят человека пару секунд.
             let foe = |p: V3| foes.iter().map(|s| dist(*s, p)).fold(f32::MAX, f32::min);
             let step = (g.nav.cells.len() / 6000).max(1);
@@ -150,11 +151,11 @@ impl Scout {
                 foes.iter().all(|s| !g.c.w.sees([s[0], s[1] + 1.6, s[2]], [c[0], c[1] + 1.4, c[2]]))
             };
             if let Some((_, n)) = list.iter().take(400).find(|x| hidden(x.1)).or(list.first()) {
-                self.path = Self::trail(g, &field, *n);
+                self.path = Self::trail(&from, *n);
             }
             return;
         }
-        let field = g.nav.field(here, LOOK);
+        let (field, from) = Self::around(g, here, LOOK, &[]);
         // Не идти туда, где стоят тела.
         let clear = |v: &[u32]| v.iter().rev().take(40).all(|n| seen.iter().all(|s| dist(s.1, mid(g.nav.cells[*n as usize])) > self.margin));
         if self.night(g) || self.calm > g.time || me.tired > 80.0 {
@@ -164,7 +165,7 @@ impl Scout {
             }
             let roof = (0..g.nav.cells.len()).filter(|n| field[*n] < 150 && g.roofed(g.nav.cells[*n]) && g.c.place_at(g.nav.cells[*n]).is_some()).min_by_key(|n| (field[*n], *n));
             if let Some(n) = roof {
-                self.path = Self::trail(g, &field, n as u32);
+                self.path = Self::trail(&from, n as u32);
             }
             return;
         }
@@ -193,7 +194,7 @@ impl Scout {
                 }
             }
             if let Some((_, q, n)) = best {
-                let v = Self::trail(g, &field, n);
+                let v = Self::trail(&from, n);
                 if clear(&v) {
                     self.goal = Some(Goal::Water(q));
                     self.path = v;
@@ -225,7 +226,7 @@ impl Scout {
         }
         list.sort();
         for (_, c, n) in list.into_iter().take(12) {
-            let v = Self::trail(g, &field, n);
+            let v = Self::trail(&from, n);
             if clear(&v) {
                 self.goal = Some(Goal::Box(c));
                 self.path = v;
@@ -484,5 +485,29 @@ impl Scout {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Каждый шаг дороги — сосед предыдущего, а первый — сосед клетки, где стоит бот: дорога не начинается через край крыши.
+    #[test]
+    fn trail_never_skips() {
+        let g = Game::new(4);
+        let near = |n: u32| g.nav.near[n as usize].into_iter().filter(|m| *m != NONE);
+        // Клетки, откуда уйти можно, а вернуться тем же шагом нельзя.
+        let odd: Vec<u32> = (0..g.nav.cells.len() as u32).filter(|&n| near(n).any(|m| !near(m).any(|k| k == n))).collect();
+        assert!(!odd.is_empty(), "связей в одну сторону в городе нет, проверять нечего");
+        for &here in odd.iter().step_by((odd.len() / 40).max(1)) {
+            let (field, from) = Scout::around(&g, here, 60, &[]);
+            for to in (0..field.len() as u32).filter(|n| (1..FAR).contains(&field[*n as usize])).step_by(97) {
+                let v = Scout::trail(&from, to);
+                assert_eq!(v.len(), field[to as usize] as usize, "дорога до {:?} оборвалась", g.nav.cells[to as usize]);
+                assert!(v.last().is_some_and(|n| near(here).any(|m| m == *n)));
+                assert!(v.windows(2).all(|w| near(w[1]).any(|m| m == w[0])));
+            }
+        }
     }
 }
