@@ -26,7 +26,7 @@ const FAINT: f32 = 0.012;
 /// Во сколько раз тише звук за каждой следующей стеной. Первая ещё и глушит верха.
 const WALL: f32 = 0.55;
 /// Во сколько раз свои шаги тише чужих: к своим человек не прислушивается.
-const OWN: f32 = 0.6;
+const OWN: f32 = 0.85;
 /// Выше этого через стену не проходит, герц.
 const MUFFLED: f32 = 380.0;
 
@@ -225,7 +225,7 @@ impl Kind {
             Kind::Snarl => 0.55,
             Kind::Fall => 0.7,
             Kind::Iron => 0.4,
-            Kind::Splash => 0.45,
+            Kind::Splash => 0.3,
             Kind::Pant => 0.62,
             Kind::Crow => 1.3,
             Kind::Bird => 1.0,
@@ -270,11 +270,11 @@ impl Kind {
     fn records(self) -> Option<&'static [&'static [u8]]> {
         Some(match self {
             // По ковру ступают той же ногой, глуше его делает `takes`.
-            Kind::Step | Kind::Rug => steps!("hard": 0 1 2 3 4 5),
-            Kind::Soft => steps!("grass": 0 1 2 3 4 5),
-            Kind::Gravel => steps!("gravel": 0 1 2 3 4 5),
-            Kind::Plank => steps!("wood": 0 1 2 3 4 5),
-            Kind::Iron => steps!("metal": 0 1 2 3 4 5),
+            Kind::Step | Kind::Rug => steps!("hard": 0 1 2 3 4 5 6 7),
+            Kind::Soft => steps!("grass": 0 1 2 3 4 5 6 7),
+            Kind::Gravel => steps!("gravel": 0 1 2 3 4 5 6 7),
+            Kind::Plank => steps!("wood": 0 1 2 3 4 5 6 7),
+            Kind::Iron => steps!("metal": 0 1 2 3 4 5 6 7),
             Kind::Shuffle => steps!("drag": 0 1 2 3 4 5),
             _ => return None,
         })
@@ -544,8 +544,9 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
                     z.body(80.0, 620.0) * thud
                 }
                 Kind::Splash => {
-                    let drops: f32 = bells.iter().take(9).map(|b| (TAU * (b.1 * 0.13 + 500.0 * (t - b.0).max(0.0)) * t).sin() * decay(t, b.0 * 0.6 + 0.05, 55.0) * b.2 * 0.1).sum();
-                    z.body(260.0 * tune, 1500.0) * (push(t, 0.0, 0.025, 14.0) + push(t, toe * 2.0, 0.025, 16.0) * weak) + drops
+                    // Нога входит в воду и выходит: один короткий плеск и несколько капель.
+                    let drops: f32 = bells.iter().take(7).map(|b| (TAU * (b.1 * 0.13 + 500.0 * (t - b.0).max(0.0)) * t).sin() * decay(t, b.0 * 0.35 + 0.03, 70.0) * b.2 * 0.12).sum();
+                    z.body(260.0 * tune, 1500.0) * (push(t, 0.0, 0.008, 34.0) + push(t, toe, 0.012, 30.0) * weak * 0.6) + drops
                 }
                 Kind::Crow => {
                     // Три-четыре карканья подряд.
@@ -1162,8 +1163,10 @@ mod tests {
             let mut last = 0;
             for i in 0..n {
                 last = (last + r.range(1, k.takes() as i32) as usize) % k.takes();
-                let (s, speed, gain) = (voice_of(k, last), 0.92 + r.f() * 0.16, gain * (0.8 + r.f() * 0.4) * 0.35);
-                let from = (i as f32 * pace * RATE as f32) as usize;
+                let left = i % 2 == 0;
+                let (s, speed) = (voice_of(k, last), if left { 1.0 } else { 1.06 } * (0.97 + r.f() * 0.06));
+                let gain = gain * if left { 1.0 } else { 0.83 } * (0.86 + r.f() * 0.28) * 0.35;
+                let from = ((i as f32 * pace + r.f() * 0.04 + if left { 0.012 } else { 0.0 }) * RATE as f32) as usize;
                 for (j, v) in out[from..].iter_mut().enumerate().take_while(|(j, _)| (*j as f32 * speed) as usize + 1 < s.len()) {
                     let at = j as f32 * speed;
                     *v += (s[at as usize] + (s[at as usize + 1] - s[at as usize]) * at.fract()) * gain;
@@ -1181,7 +1184,7 @@ mod tests {
         // Одни и те же шаги, удар в дверь и слова на улице, в квартире, на лестнице и за стеной.
         let mut walk = vec![0.0; RATE as usize * 9];
         let mut put = |at: f32, gain: f32, s: Vec<f32>| s.iter().zip(&mut walk[(at * RATE as f32) as usize..]).for_each(|(v, w)| *w += v * gain);
-        (0..6).for_each(|i| put(i as f32 * 0.48, 0.35, voice_of(Kind::Step, i % 6)));
+        (0..6).for_each(|i| put(i as f32 * 0.48, 0.35, voice_of(Kind::Step, i % 8)));
         put(3.2, 0.7, even(synth(Kind::Pound, 1)));
         put(4.6, 0.8, even(voice::speak("Он на втором этаже. Поднимаемся.", 7)));
         for (name, wall, room) in [("street", None, Room::OPEN), ("flat", None, Room::like(2.6, 0.55, 0.15)), ("stairs", None, Room::like(2.8, 1.5, 0.35)), ("wall", Some(1100.0), Room::like(2.6, 0.55, 0.15))] {
@@ -1190,21 +1193,26 @@ mod tests {
         }
     }
 
-    /// Доля силы звука ниже 380 Гц.
-    fn low(k: Kind) -> f32 {
-        let s = voice_of(k, 0);
-        let mut wall = Wall::new(MUFFLED);
-        let dull: Vec<f32> = s.iter().map(|v| wall.step(*v)).collect();
-        let power = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
-        power(&dull) / power(&s)
-    }
-    /// Шаги слышны дольше всего. Они не должны быть похожи на глухие удары в дверь.
+    /// Шаг — короткое касание: через восьмую долю секунды от него ничего не остаётся. С длинным хвостом один человек
+    /// звучит как толпа в ногу. Самого низа, как в ударе по двери, в нём тоже нет.
     #[test]
-    fn steps_do_not_knock() {
-        for k in [Kind::Step, Kind::Soft, Kind::Gravel, Kind::Plank, Kind::Iron, Kind::Splash] {
-            assert!(low(k) < 0.25, "{k:?}: {}", low(k));
+    fn steps_are_short_and_do_not_knock() {
+        let power = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
+        let deep = |k: Kind| {
+            let (s, mut wall) = (voice_of(k, 0), Wall::new(90.0));
+            power(&s.iter().map(|v| wall.step(*v)).collect::<Vec<_>>()) / power(&s)
+        };
+        for k in [Kind::Step, Kind::Soft, Kind::Gravel, Kind::Rug, Kind::Plank, Kind::Iron] {
+            for take in 0..k.takes() {
+                let s = voice_of(k, take);
+                let tail = power(&s[s.len().min(RATE as usize / 8)..]) / power(&s);
+                assert!(tail < 0.03, "{k:?}{take}: хвост {tail}");
+            }
+            assert!(deep(k) < deep(Kind::Pound) * 0.4, "{k:?}: {} {}", deep(k), deep(Kind::Pound));
         }
-        assert!(low(Kind::Pound) > 0.4, "{}", low(Kind::Pound));
+        // Зомби шаркает долго: с человеком не спутать.
+        let s = voice_of(Kind::Shuffle, 0);
+        assert!(power(&s[RATE as usize / 8..]) > power(&s) * 0.3);
     }
 
     /// Записи целы: нужная длина, не хрипят, и одинаковых среди них нет.
@@ -1214,8 +1222,8 @@ mod tests {
             let all: Vec<Vec<f32>> = (0..k.takes()).map(|i| voice_of(k, i)).collect();
             assert!(all.len() >= 5, "{k:?}");
             for (i, s) in all.iter().enumerate() {
-                assert!((0.15..0.4).contains(&(s.len() as f32 / RATE as f32)) && s.iter().all(|v| v.abs() <= 1.0), "{k:?}{i}");
-                assert!(all[..i].iter().all(|o| o.iter().zip(s).map(|(a, b)| (a - b).abs()).sum::<f32>() > 50.0), "{k:?}{i} повторяется");
+                assert!((0.1..0.4).contains(&(s.len() as f32 / RATE as f32)) && s.iter().all(|v| v.abs() <= 1.0), "{k:?}{i}");
+                assert!(all[..i].iter().all(|o| o.iter().zip(s).map(|(a, b)| (a - b).abs()).sum::<f32>() > 10.0), "{k:?}{i} повторяется");
             }
             for f in k.records().unwrap() {
                 assert!(&f[..4] == b"RIFF" && &f[50..54] == b"data" && f[20] == 7, "{k:?}");

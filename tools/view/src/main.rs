@@ -239,7 +239,7 @@ fn need(c: &citygen::City, marks: &Marks, cols: &mut Cols, at: [f32; 5], full: b
         let mut m = if std::env::var("PHONE").is_ok() { build(&cut, Detail::Fine, Trim::Big, false) } else { build(&cut, Detail::Fine, if near { Trim::Full(t) } else { Trim::Big }, true) };
         hang(c, [k.0, k.1], &mut m);
         m.iter_mut().for_each(flat);
-        cols.insert(k, (m, relief::Shell::new(&cut)));
+        cols.insert(k, (m, relief::Shell::new(&cut, true)));
     } }
 }
 
