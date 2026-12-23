@@ -89,7 +89,7 @@ fn belt(x: &Ctx, c: Cell, dir: usize, out: &mut Out) {
     for &(y0, y1, w, layer) in list {
         let base = c.map(|v| v * Q);
         let (mut lo, mut hi) = ([base[0], base[1] + y0, base[2]], [base[0] + Q, base[1] + y1, base[2] + Q]);
-        if dir % 2 == 0 { (lo[n], hi[n]) = (hi[n], hi[n] + w) } else { (lo[n], hi[n]) = (lo[n] - w, lo[n]) }
+        if dir.is_multiple_of(2) { (lo[n], hi[n]) = (hi[n], hi[n] + w) } else { (lo[n], hi[n]) = (lo[n] - w, lo[n]) }
         let mut skip = vec![dir ^ 1];
         for (front, wrap, cap) in ends {
             if wrap {
@@ -115,7 +115,7 @@ fn eave(x: &Ctx, c: Cell, out: &mut Out) {
     for dir in SIDES.into_iter().filter(|d| x.street(add(c, DIRS[*d]))) {
         let (n, axis) = (dir / 2, 2 - dir / 2);
         let (mut lo, mut hi) = ([base[0], base[1] + 54, base[2]], [base[0] + Q, base[1] + Q + 4, base[2] + Q]);
-        if dir % 2 == 0 { (lo[n], hi[n]) = (hi[n] - 9, hi[n] + 6) } else { (lo[n], hi[n]) = (lo[n] - 6, lo[n] + 9) }
+        if dir.is_multiple_of(2) { (lo[n], hi[n]) = (hi[n] - 9, hi[n] + 6) } else { (lo[n], hi[n]) = (lo[n] - 6, lo[n] + 9) }
         for e in across(DIRS[dir]).into_iter().filter(|e| x.street(add(c, *e))) {
             if e[axis] > 0 { hi[axis] += 6 } else { lo[axis] -= 6 }
         }
@@ -136,7 +136,7 @@ fn coping(x: &Ctx, c: Cell, out: &mut Out) {
         let n = add(c, DIRS[dir]);
         if full(x.get(n)) {
             skip.push(dir);
-        } else if dir % 2 == 0 {
+        } else if dir.is_multiple_of(2) {
             hi[dir / 2] += 5;
         } else {
             lo[dir / 2] -= 5;
@@ -156,8 +156,8 @@ fn corner(x: &Ctx, c: Cell, s: Style, (a, b): (usize, usize), out: &mut Out) {
         let (n, axis) = (dir / 2, other / 2);
         let (mut lo, mut hi) = (base, base.map(|v| v + Q));
         (lo[1], hi[1]) = (base[1] + y0, base[1] + y1);
-        if dir % 2 == 0 { (lo[n], hi[n]) = (hi[n], hi[n] + w) } else { (lo[n], hi[n]) = (lo[n] - w, lo[n]) }
-        if other % 2 == 0 { (lo[axis], hi[axis]) = (hi[axis] - len, hi[axis] + w) } else { (lo[axis], hi[axis]) = (lo[axis] - w, lo[axis] + len) }
+        if dir.is_multiple_of(2) { (lo[n], hi[n]) = (hi[n], hi[n] + w) } else { (lo[n], hi[n]) = (lo[n] - w, lo[n]) }
+        if other.is_multiple_of(2) { (lo[axis], hi[axis]) = (hi[axis] - len, hi[axis] + w) } else { (lo[axis], hi[axis]) = (lo[axis] - w, lo[axis] + len) }
         let g = x.glow(add(c, DIRS[dir]));
         for (d, ao) in [(dir, 240), (other ^ 1, 215), (3, 150)] {
             if d != 3 || !flat {
@@ -213,7 +213,7 @@ fn drain(x: &Ctx, c: Cell, (a, b): (usize, usize), out: &mut Out) {
             (lo[i], hi[i]) = (mid[i] - r, mid[i] + r);
         }
         (lo[1], hi[1]) = (y0, y1);
-        if dir % 2 == 0 { hi[n] += push } else { lo[n] -= push }
+        if dir.is_multiple_of(2) { hi[n] += push } else { lo[n] -= push }
         out.bar(lo, hi, axis, L::Tin, g, &[]);
     };
     // Отвод внизу, воронка наверху, хомуты.
