@@ -40,7 +40,9 @@ fn flat(a: V3, b: V3) -> f32 {
 
 impl Pilot {
     pub fn new(style: Style, prep: Prep) -> Self {
-        Pilot { scout: Scout::new(style), prep, want: None, lost: vec![] }
+        let mut scout = Scout::new(style);
+        scout.sly = true;
+        Pilot { scout, prep, want: None, lost: vec![] }
     }
 
     /// Что бот делает сейчас, для дневника.
@@ -67,8 +69,10 @@ impl Pilot {
         let marks: Vec<(Need, Cell)> = v.marks.iter().filter(|m| lack.iter().any(|l| l.0 == m.0) && !self.lost.contains(&m.1) && !mates.iter().flatten().any(|o| o.1 == m.1)).copied().collect();
         // Сколько лежит на месте: на заправке по две канистры, в ангаре одна.
         let count = |m: &(Need, Cell)| g.c.field.relics.iter().find(|r| r.need == m.0 && r.at == m.1).map_or(1, |r| r.n);
+        // В часть за солдатами лезет, только если в городе крюк совсем большой.
+        let army = |m: &(Need, Cell)| if g.c.field.relics.iter().any(|r| r.at == m.1 && matches!(r.room, citygen::Room::Office | citygen::Room::Hangar)) { 400.0 } else { 0.0 };
         let plane = mid(g.c.field.plane.0);
-        fn best(at: V3, lack: &[(Need, u32)], marks: &[(Need, Cell)], count: &dyn Fn(&(Need, Cell)) -> u32, plane: V3) -> (f32, Option<usize>) {
+        fn best(at: V3, lack: &[(Need, u32)], marks: &[(Need, Cell)], count: &dyn Fn(&(Need, Cell)) -> u32, army: &dyn Fn(&(Need, Cell)) -> f32, plane: V3) -> (f32, Option<usize>) {
             if lack.iter().all(|l| l.1 == 0) {
                 return (flat(at, plane), None);
             }
@@ -79,8 +83,8 @@ impl Pilot {
                 lack[l].1 = lack[l].1.saturating_sub(count(m));
                 let mut rest = marks.to_vec();
                 rest.remove(i);
-                let step = flat(at, mid(m.1)) + (mid(m.1)[1] - at[1]).abs();
-                let (tail, _) = best(mid(m.1), &lack, &rest, count, plane);
+                let step = flat(at, mid(m.1)) + (mid(m.1)[1] - at[1]).abs() + army(m);
+                let (tail, _) = best(mid(m.1), &lack, &rest, count, army, plane);
                 if step + tail < out.0 {
                     out = (step + tail, Some(i));
                 }
@@ -88,7 +92,7 @@ impl Pilot {
             out
         }
         // Вещей столько, что полного обхода может не быть: другие уже несут свою часть.
-        best(me.p, &lack, &marks, &count, plane).1.map(|i| marks[i]).or_else(|| marks.iter().min_by(|a, b| dist(mid(a.1), me.p).total_cmp(&dist(mid(b.1), me.p))).copied())
+        best(me.p, &lack, &marks, &count, &army, plane).1.map(|i| marks[i]).or_else(|| marks.iter().min_by(|a, b| dist(mid(a.1), me.p).total_cmp(&dist(mid(b.1), me.p))).copied())
     }
 
     /// Дело на сейчас. None — жить дальше: искать еду, спать.
@@ -162,6 +166,13 @@ impl Pilot {
     pub fn drive(&mut self, g: &Game, k: usize, dt: f32, mates: &[Option<(Need, Cell)>]) -> Input {
         let e = self.next(g, k, mates);
         self.scout.send(e);
-        self.scout.drive(g, k, dt)
+        let mut i = self.scout.drive(g, k, dt);
+        // Вещь для самолёта важнее запасов: у неё освобождает место.
+        let me = &g.players[k];
+        if self.want.is_some_and(|w| flat(mid(w.1), me.p) < 6.0 && me.room(&g.rules) - me.litres(&g.rules) < g.rules.item(item_of(w.0)).l) {
+            let kept = |i: Item| Some(i) == me.weapon || matches!(i, Item::Bandage | Item::Medkit | Item::Backpack | Item::Magneto | Item::Jacket | Item::Vest);
+            i.drop = ALL_ITEMS.into_iter().filter(|i| me.has(*i) > 0 && !kept(*i) && g.rules.item(*i).l > 0.0).max_by(|a, b| g.rules.item(*a).l.total_cmp(&g.rules.item(*b).l)).map(|i| (i, 1));
+        }
+        i
     }
 }

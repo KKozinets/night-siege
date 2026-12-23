@@ -169,13 +169,17 @@ impl City {
 
     /// Ровный пятачок w × d среди клеток, вокруг которого ещё клетка свободна.
     fn clearing(&mut self, cells: &[Cell], w: i32, d: i32) -> Option<Spot> {
-        let has: Set<Cell> = cells.iter().copied().filter(|&c| self.w.get(c) == B::Air && self.w.stand(c) && !self.nests.contains(&c)).collect();
+        let has: Set<Cell> = cells.iter().copied().filter(|&c| self.w.get(c) == B::Air && self.w.stand(c) && !self.nests.contains(&c) && !self.by_relic(c)).collect();
         let can: Vec<Spot> = cells
             .iter()
             .flat_map(|&c| [true, false].map(|along| Spot { c, along }))
             .filter(|o| (-1..=w).all(|u| (-1..=d).all(|v| has.contains(&o.at(u, v)))))
             .collect();
         (!can.is_empty()).then(|| self.r.pick(&can))
+    }
+    /// Здесь лежит вещь для самолёта: сценка её не закрывает и подход к ней не занимает.
+    fn by_relic(&self, c: Cell) -> bool {
+        self.field.relics.iter().any(|r| r.at[1] == c[1] && (r.at[0] - c[0]).abs().max((r.at[2] - c[2]).abs()) <= 2)
     }
     /// Ящик без записки не дальше шести клеток от места.
     fn paper(&self, at: Cell) -> Option<Cell> {
@@ -227,7 +231,7 @@ impl City {
                 let by = |h: i32| SIDES.map(|(x, z)| [c[0] + x, c[1] + h, c[2] + z]);
                 (0..2).all(|h| by(h).into_iter().any(firm)) && by(1).into_iter().all(|c| self.w.get(c) != B::Glass) && self.w.get([c[0], c[1] + 1, c[2]]) == B::Air
             };
-            let mut can: Vec<Cell> = cells.iter().copied().filter(|c| self.w.get([c[0], c[1] - 1, c[2]]) != B::Tile && self.spare(*c) && wall(c)).collect();
+            let mut can: Vec<Cell> = cells.iter().copied().filter(|c| self.w.get([c[0], c[1] - 1, c[2]]) != B::Tile && self.spare(*c) && !self.by_relic(*c) && wall(c)).collect();
             // Все в одной комнате: первая вещь выбирает, остальные рядом.
             let first = (!can.is_empty()).then(|| self.r.pick(&can))?;
             let page = self.paper(first)?;
@@ -264,7 +268,7 @@ impl City {
         while !all.is_empty() {
             let k = self.r.range(0, all.len() as i32) as usize;
             let c = all.swap_remove(k);
-            let near: Vec<Cell> = SIDES.iter().map(|(x, z)| [c[0] + x, c[1], c[2] + z]).filter(|n| self.w.get(*n) == B::Air && self.w.stand(*n) && !self.by_door(n[0], n[1], n[2], 1) && self.aside_of(*n)).collect();
+            let near: Vec<Cell> = SIDES.iter().map(|(x, z)| [c[0] + x, c[1], c[2] + z]).filter(|n| self.w.get(*n) == B::Air && self.w.stand(*n) && !self.by_door(n[0], n[1], n[2], 1) && !self.by_relic(*n) && self.aside_of(*n)).collect();
             if !near.is_empty() {
                 let at = self.r.pick(&near);
                 self.put_box(at, B::Remains, Kind::Flat, Theme::Plain);

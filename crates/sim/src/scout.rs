@@ -62,6 +62,8 @@ pub struct Scout {
     margin: f32,
     /// Поручение: важнее обыска ящиков, но не важнее жизни.
     errand: Option<Errand>,
+    /// Мажется слизью убитых и потом идёт в рост, как это делает человек.
+    pub sly: bool,
     /// Поручение только что дали или сменили.
     fresh: bool,
     /// Откуда до поручения уже не дотянулся: встанет в другом месте.
@@ -78,7 +80,7 @@ const LOOK: u16 = 220;
 
 impl Scout {
     pub fn new(style: Style) -> Self {
-        Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 }, errand: None, fresh: false, tried: vec![], chased: -99.0, lost: 0, retry: 0.0 }
+        Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 }, errand: None, sly: false, fresh: false, tried: vec![], chased: -99.0, lost: 0, retry: 0.0 }
     }
 
     /// Поручить дело. То же самое можно поручать каждый кадр.
@@ -470,6 +472,7 @@ impl Scout {
                 Item::Jacket | Item::Backpack | Item::Vest | Item::Burner | Item::Tablets | Item::Pick => 1,
                 Item::Bandage => 4,
                 Item::Painkiller => 0,
+                Item::Magneto | Item::Battery | Item::Fuel => 99,
                 _ if s.eaten() || s.medicine() || g.rules.rounds[i as usize].is_some() => 99,
                 _ if me.weapon == Some(i) => 1,
                 _ => 0,
@@ -526,17 +529,33 @@ impl Scout {
         if safe && i.item.is_none() && me.room(&g.rules) - me.litres(&g.rules) < 2.0 {
             i.drop = self.junk(g, k);
         }
+        // Убил — измазался: пока слизь пахнет, мимо остальных идёт шагом.
+        if self.sly && !hunted && near > 2.0 && me.slime < 5.0 && let Some(b) = g.corpse(k) {
+            let p = g.horde.bodies[b].p;
+            look(&mut i, [p[0], p[1] + 0.2, p[2]]);
+            i.hold = true;
+            i.crouch = true;
+            return i;
+        }
+        let masked = self.sly && !hunted && me.slime > 3.0;
         // Через стену не дерётся: иначе бил бы её, пока за ней кто-то стоит.
         // Дерётся с одним-двумя, а от стаи бежит, пока есть куда.
         let pack = seen.iter().filter(|s| s.2 && s.0 < 7.0).count();
         let hot = self.errand.is_some_and(|e| e.hot);
-        let brave = pack <= 2 && me.hp > 45.0 && me.weapon.is_some() || hot;
+        // Погоня позади, а дорога по делу свободна: быстрым шагом и бегом от неё отрываются, а не прячутся на чердак.
+        let clear = self.sly
+            && self.goal == Some(Goal::Errand)
+            && self.path.len() > 6
+            && me.stamina > 8.0
+            && near > 1.8
+            && self.path.iter().rev().take(16).all(|n| seen.iter().all(|s| dist(s.1, mid(g.nav.cells[*n as usize])) > 3.0 + near.min(3.0)));
+        let brave = pack <= 2 && me.hp > 45.0 && me.weapon.is_some() || hot || clear;
         if hunted && !brave && self.think <= g.time && (self.goal != Some(Goal::Flee) || self.path.is_empty() || near < 3.0) {
             self.think = g.time + 0.7;
             self.decide(g, k, &seen);
         }
         let cornered = self.goal != Some(Goal::Flee) || self.path.is_empty();
-        if (brave || cornered)
+        if (brave || cornered) && !clear
             && let Some(foe) = seen.iter().filter(|s| s.0 < if s.2 { 2.4 } else { 1.8 } && g.c.w.sees(e, [s.1[0], s.1[1] + 1.3, s.1[2]])).min_by(|a, b| a.0.total_cmp(&b.0)) {
             look(&mut i, [foe.1[0], foe.1[1] + 1.3, foe.1[2]]);
             i.attack = me.swing <= 0.0;
@@ -566,9 +585,9 @@ impl Scout {
             Some(Goal::Errand) => self.errand.is_none_or(|e| !self.fit(g, k, &e) || self.path.is_empty() && dist(me.eye(), e.at) > e.reach) || g.time - self.since > 180.0,
             Some(Goal::Hide) if near < 9.0 => true,
             Some(Goal::Hide) => self.path.is_empty() && !self.night(g) && self.calm <= g.time && me.tired < 80.0,
-        } || (hunted && !fleeing);
+        } || (hunted && !fleeing && !clear);
         // Впереди показались тела: выбрать другую дорогу.
-        let blocked = !hunted && !self.path.is_empty() && self.style == Style::Careful && self.path.iter().rev().take(14).any(|n| seen.iter().any(|s| dist(s.1, mid(g.nav.cells[*n as usize])) < self.margin * 0.6));
+        let blocked = !masked && !hunted && !self.path.is_empty() && self.style == Style::Careful && self.path.iter().rev().take(14).any(|n| seen.iter().any(|s| dist(s.1, mid(g.nav.cells[*n as usize])) < self.margin * 0.6));
         if (stale || blocked || self.stuck > 4.0) && self.think <= g.time {
             if (self.stuck > 4.0 || g.time - self.since > 55.0 || blocked)
                 && let Some(Goal::Box(c) | Goal::Water(c)) = self.goal
@@ -628,7 +647,8 @@ impl Scout {
             let hurry = self.goal == Some(Goal::Errand) && (hot || self.style == Style::Bold && near > 30.0) && me.stamina > if me.running { 25.0 } else { 80.0 };
             // По делу от погони бежит, только пока она близко: силы ещё понадобятся.
             i.run = if self.goal == Some(Goal::Errand) && hunted { near < 10.0 } else { hunted || hurry };
-            i.crouch = !hunted && !hot && near < if self.style == Style::Careful { 42.0 } else { 30.0 };
+            i.run &= !masked;
+            i.crouch = !masked && !hunted && !hot && near < if self.style == Style::Careful { 42.0 } else { 30.0 };
             // Клетка пути не даётся: подпрыгнуть, а потом бросить эту цель.
             i.jump = self.stuck > 1.6 && self.stuck < 1.8;
             // Дверь соседа, мимо которой поворачивает дорога, не помеха: ломать и отпирать только то, что стоит на ней самой.

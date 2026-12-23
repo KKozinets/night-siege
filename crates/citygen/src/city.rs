@@ -619,8 +619,8 @@ impl City {
                     continue;
                 }
                 let (x, z) = (x + self.r.range(0, 3), z + self.r.range(0, 3));
-                // Сюда оттащат хлам с полосы.
-                if self.field.junk.iter().any(|j| j.aside(2).has(x, z)) {
+                // Сюда оттащат хлам с полосы. Над самой полосой ветвей нет.
+                if self.field.junk.iter().any(|j| j.aside(2).has(x, z)) || base.near(x, z, 4) {
                     continue;
                 }
                 let t = self.ground_at(x, z);

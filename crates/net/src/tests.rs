@@ -1266,12 +1266,18 @@ fn boxes_are_a_secret_of_the_server() {
     f.hello(GEN);
     cs[0].ready(true);
     let (mut asked, mut started) = (false, false);
+    // Город строит отдельный поток: пока строит этот, Аня молчала бы, и на занятой машине сервер считал бы её пропавшей.
+    let (built, ready) = std::sync::mpsc::channel();
     wait(&mut cs, "партия началась", |cs| {
         for m in f.poll(Body::None) {
             if let Msg::Load { seed, size } = m {
-                f.link.as_mut().unwrap().push(&Ask::Built { seed, hash: crate::server::city_print(&citygen::City::shared(seed, size)) });
+                let built = built.clone();
+                std::thread::spawn(move || built.send((seed, crate::server::city_print(&citygen::City::shared(seed, size)))));
             }
             heard += &format!("{m:?}");
+        }
+        if let Ok((seed, hash)) = ready.try_recv() {
+            f.link.as_mut().unwrap().push(&Ask::Built { seed, hash });
         }
         if let Some(l) = f.link.as_mut().filter(|_| !asked) {
             l.push(&Ask::Ready(true));

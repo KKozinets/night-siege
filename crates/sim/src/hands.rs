@@ -25,7 +25,7 @@ impl Game {
         let d = [c[0], c[1] - 1, c[2]];
         if self.c.w.get(d).door() { d } else { c }
     }
-    fn corpse(&self, k: usize) -> Option<usize> {
+    pub(crate) fn corpse(&self, k: usize) -> Option<usize> {
         self.horde.corpse(self.players[k].p, 1.9)
     }
     /// Деталь, которую игрок может поставить в машину сейчас.
@@ -108,7 +108,8 @@ impl Game {
             return Some(s);
         }
         if self.players[k].slime < 5.0 && self.corpse(k).is_some() {
-            return Some("Держите E: измазаться слизью, улей примет за своего".into());
+            let secs = self.rules.needs.slime.smear / self.rules.needs.slime.fade;
+            return Some(format!("Держите E: измазаться слизью. {secs:.0} с зомби не узнают вас, если идти шагом"));
         }
         None
     }

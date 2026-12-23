@@ -97,9 +97,18 @@ impl Builtin {
                 self.put(v, Goal::Lurk(c), order(p, Act::Go, c), VALUE, f32::INFINITY, &mut out);
             }
         let fit = kinds(v);
+        let ours = |g: Option<Goal>| matches!(g, Some(Goal::Rush | Goal::Muster(_) | Goal::Lurk(_)));
+        // Гонятся рядом с самолётом — тоже в счёт.
+        let mut going: usize = v.packs().iter().filter(|p| ours(self.at(p.g)) || p.chase > 0 && flat(p.at, at) < OUT * 2.0).map(|p| p.n).sum();
         for p in &packs {
             if out.len() >= CALL {
                 break;
+            }
+            if !ours(self.at(p.g)) {
+                if going >= e.crowd {
+                    continue;
+                }
+                going += p.n;
             }
             let near = flat(p.at, at) < NEAR;
             match self.at(p.g) {

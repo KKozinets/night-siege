@@ -68,8 +68,9 @@ fn everyone_comes_to_the_plane_and_the_day_decides_how() {
     });
     for (day, s) in &all {
         println!("день {day}: у самолёта по минутам {:?}, приказов {}, худшая мысль {:?}, стороны {:?}; {:?}", s.near, s.orders.len(), s.mind, s.sides, s.words);
-        assert!(s.near.last().is_some_and(|n| *n >= 60), "день {day}: к самолёту дошли {:?}", s.near);
-        assert!(s.near.windows(2).filter(|w| w[1] > w[0]).count() >= 2, "день {day}: идут не потоком: {:?}", s.near);
+        // Никого не убивают, поэтому держится столько, сколько ведёт улей: стая приходит целиком, отсюда запас.
+        let mob = sim::Rules::standard().story.motor.mob(*day);
+        assert!(s.near[1..].iter().all(|n| (mob / 2..=mob * 2).contains(n)), "день {day}: к самолёту дошли {:?}, а должно быть около {mob}", s.near);
         assert!(!s.words.is_empty());
     }
     let waits = |s: &Siege| s.orders.iter().any(|o| o.contains("засада"));

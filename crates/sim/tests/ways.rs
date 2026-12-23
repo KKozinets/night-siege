@@ -387,7 +387,7 @@ fn wardrobe_holds_the_door() {
     stand(&mut g, far);
     let mut other = Game::new(5);
     let mut b = other.horde.bodies.swap_remove(0);
-    b.group = 0;
+    (b.group, b.breed) = (0, horde::Breed::Plain);
     g.horde.bodies.push(b);
     let n = g.nav.at(hall).unwrap();
     g.horde.put(0, mid(hall), n, 0);
@@ -401,7 +401,8 @@ fn wardrobe_holds_the_door() {
     }
     let held = g.time - t;
     println!("шкаф держал {held:.1} с");
-    assert!((10.0..30.0).contains(&held), "шкаф держал {held} с");
+    // Сила у каждого тела своя, поэтому границы с запасом.
+    assert!((8.0..30.0).contains(&held), "шкаф держал {held} с");
 }
 
 /// Верёвка с крыши: спускаются до окон и до земли, потом её сматывают.
