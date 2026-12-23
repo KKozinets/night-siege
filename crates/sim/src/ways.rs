@@ -59,6 +59,9 @@ impl Game {
                 B::SteelLocked => return Some((self.door_base(c), Gate::Steel)),
                 B::Prop => {
                     let at = self.prop_base(c);
+                    if self.parked(at) {
+                        return None;
+                    }
                     return Some((at, if self.before_prop(k, at) { Gate::Prop } else { Gate::Shove }));
                 }
                 B::Grate => return Some((self.grate(c)[0], Gate::Bars)),
@@ -297,17 +300,37 @@ impl Game {
         self.passage(&[from]);
         self.fx.push((Fx::Door, mid(to)));
     }
-    /// Отодвинуть шкаф от двери: вбок к стене, а если некуда, то назад. Совсем некуда — он разваливается.
+    /// Шкаф в клетке c мешал бы пройти: стоит у двери или делит проход надвое. gone — клетка, которую он освободил.
+    fn plugs(&self, c: Cell, gone: Cell) -> bool {
+        const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+        let free = RING.map(|(x, z)| {
+            let n = [c[0] + x, c[1], c[2] + z];
+            n == gone || self.c.w.stand(n)
+        });
+        // Кусок считается, если к нему можно шагнуть прямо, а не наискось.
+        let runs = (0..8).filter(|&i| free[i] && !free[(i + 7) % 8]).filter(|&i| (0..8).take_while(|k| free[(i + k) % 8]).any(|k| (i + k) % 2 == 0)).count();
+        runs > 1 || SIDES.iter().any(|(x, z)| self.c.w.get([c[0] + x, c[1], c[2] + z]).door())
+    }
+    /// Шкаф стоит в стороне и никому не мешает: двигать его снова незачем.
+    pub(crate) fn parked(&self, c: Cell) -> bool {
+        self.c.w.get(c) == B::Prop && !self.plugs(c, c)
+    }
+    /// Отодвинуть шкаф от двери: туда, где он не загородит проход, лучше к стене. Совсем некуда — он разваливается.
     fn prop_aside(&mut self, k: usize, at: Cell) {
         let wall = |c: Cell| SIDES.iter().filter(|(x, z)| self.c.w.get([c[0] + x, c[1], c[2] + z]).solid()).count();
-        let door = |c: Cell| SIDES.iter().any(|(x, z)| self.c.w.get([c[0] + x, c[1], c[2] + z]).door());
         let round = |c: Cell| SIDES.map(|(x, z)| [c[0] + x, c[1], c[2] + z]);
-        let mut all: Vec<Cell> = vec![];
-        for c in round(at).into_iter().filter(|c| self.c.w.stand(*c) && !self.c.w.get(*c).door()) {
-            all.push(c);
-            all.extend(round(c).into_iter().filter(|n| *n != at));
+        // Обычно хватает клетки рядом, из узкого коридора толкают дальше.
+        let (mut all, mut n) = (vec![(at, 0)], 0);
+        while n < all.len() {
+            let (c, d) = all[n];
+            n += 1;
+            for to in round(c) {
+                if d < 6 && self.c.w.stand(to) && !self.c.w.get(to).door() && !all.iter().any(|a| a.0 == to) {
+                    all.push((to, d + 1));
+                }
+            }
         }
-        let best = all.into_iter().filter(|&c| !door(c) && self.vacant(c)).max_by_key(|&c| (wall(c), std::cmp::Reverse((c[0] - at[0]).abs() + (c[2] - at[2]).abs()), std::cmp::Reverse(c)));
+        let best = all.into_iter().filter(|&(c, d)| d > 0 && self.vacant(c) && !self.plugs(c, at)).max_by_key(|&(c, d)| (d <= 2, wall(c), std::cmp::Reverse(d), std::cmp::Reverse(c))).map(|a| a.0);
         match best {
             Some(to) => self.shift(at, to),
             None => {

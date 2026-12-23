@@ -131,8 +131,13 @@ impl Scout {
         v.pop();
         v
     }
+    /// Железная дверь, к которой нет ни ключа, ни отмычки, или отодвинутый шкаф: дороги через них нет.
+    fn steel(g: &Game, k: usize, n: u32) -> bool {
+        let c = g.nav.cells[n as usize];
+        g.parked(c) || g.c.w.get(c) == B::SteelLocked && g.ways(k, c, Gate::Steel).is_empty()
+    }
     /// Шаги от человека в обход тел: через них не пробежать. Второе — из какой клетки в эту пришёл.
-    fn around(g: &Game, here: u32, far: u16, foes: &[V3]) -> (Vec<u16>, Vec<u32>) {
+    fn around(g: &Game, k: usize, here: u32, far: u16, foes: &[V3]) -> (Vec<u16>, Vec<u32>) {
         let (mut f, mut from) = (vec![FAR; g.nav.cells.len()], vec![NONE; g.nav.cells.len()]);
         f[here as usize] = 0;
         let mut q = std::collections::VecDeque::from([here]);
@@ -142,7 +147,7 @@ impl Scout {
                 break;
             }
             for m in g.nav.near[n as usize].into_iter().filter(|m| *m != NONE) {
-                if f[m as usize] == FAR && (foes.is_empty() || foes.iter().all(|t| dist(*t, mid(g.nav.cells[m as usize])) > 1.9)) {
+                if f[m as usize] == FAR && !Self::steel(g, k, m) && (foes.is_empty() || foes.iter().all(|t| dist(*t, mid(g.nav.cells[m as usize])) > 1.9)) {
                     f[m as usize] = d + 1;
                     from[m as usize] = n;
                     q.push_back(m);
@@ -152,7 +157,7 @@ impl Scout {
         (f, from)
     }
     /// Шаги по всему городу в обход видимых тел: `gap` — на сколько клеток.
-    fn across(g: &Game, here: u32, foes: &[V3], gap: f32) -> (Vec<u16>, Vec<u32>) {
+    fn across(g: &Game, k: usize, here: u32, foes: &[V3], gap: f32) -> (Vec<u16>, Vec<u32>) {
         let (mut f, mut from) = (vec![FAR; g.nav.cells.len()], vec![NONE; g.nav.cells.len()]);
         let shut = |c: Cell| foes.iter().any(|t| dist(*t, mid(c)) < gap);
         // Тела видно не дальше полусотни клеток: за этим кругом проверять нечего.
@@ -167,7 +172,7 @@ impl Scout {
             for m in g.nav.near[n as usize].into_iter().filter(|m| *m != NONE) {
                 let c = g.nav.cells[m as usize];
                 // Свои же доски в воротах и проломе не ломает.
-                if f[m as usize] == FAR && (g.c.w.get(c) != B::Boards || g.c.field.gap(c).is_none()) && (foes.is_empty() || dist(me, mid(c)) > 48.0 + gap || !shut(c)) {
+                if f[m as usize] == FAR && !Self::steel(g, k, m) && (g.c.w.get(c) != B::Boards || g.c.field.gap(c).is_none()) && (foes.is_empty() || dist(me, mid(c)) > 48.0 + gap || !shut(c)) {
                     f[m as usize] = d + 1;
                     from[m as usize] = n;
                     q.push_back(m);
@@ -236,7 +241,7 @@ impl Scout {
         let Some(e) = self.errand.filter(|e| e.hot || !self.night(g) && me.water > 10.0 && me.tired < 90.0 && dist(me.p, e.at) > 25.0) else { return false };
         let spots: Vec<V3> = seen.iter().map(|s| s.1).collect();
         for gap in [7.0, 3.5] {
-            let (field, from) = Self::across(g, here, &spots, gap);
+            let (field, from) = Self::across(g, k, here, &spots, gap);
             let Some(n) = self.stand(g, &field, &e) else { continue };
             let v = Self::trail(&from, n);
             // На каждом шаге погоня должна быть дальше от этого места, чем он сам.
@@ -267,7 +272,7 @@ impl Scout {
                 return;
             }
             self.goal = Some(Goal::Flee);
-            let (field, from) = Self::around(g, here, 120, &foes);
+            let (field, from) = Self::around(g, k, here, 120, &foes);
             // Туда, где погоня потеряет из виду: за угол, в дом. Тела бросают погоню, когда не видят человека пару секунд.
             let foe = |p: V3| foes.iter().map(|s| dist(*s, p)).fold(f32::MAX, f32::min);
             let step = (g.nav.cells.len() / 6000).max(1);
@@ -296,7 +301,7 @@ impl Scout {
             // В обход, а если так не выйти, то ближе к телам. К самолёту — напролом.
             let gaps: &[f32] = if e.hot { &[1.9, 0.0] } else if self.style == Style::Careful { &[14.0, 8.0, 4.0] } else { &[8.0, 4.0, 1.9] };
             for gap in gaps {
-                let (field, from) = Self::across(g, here, &spots, *gap);
+                let (field, from) = Self::across(g, k, here, &spots, *gap);
                 if let Some(n) = self.stand(g, &field, &e) {
                     (self.goal, self.path, self.lost) = (Some(Goal::Errand), Self::trail(&from, n), 0);
                     return;
@@ -305,7 +310,7 @@ impl Scout {
             self.lost += 1;
             self.retry = g.time + 4.0;
         }
-        let near = Self::around(g, here, LOOK, &[]);
+        let near = Self::around(g, k, here, LOOK, &[]);
         let (field, from) = (&near.0, &near.1);
         // Не идти туда, где стоят тела.
         let clear = |v: &[u32]| v.iter().rev().take(40).all(|n| seen.iter().all(|s| dist(s.1, mid(g.nav.cells[*n as usize])) > self.margin));
@@ -361,7 +366,7 @@ impl Scout {
         // Рядом ничего нет, как в лесу у стены или в обысканном квартале: ищет дальше.
         let mut far = None;
         for wide in [false, true] {
-            let (reach, (field, from)) = if wide { (400.0, &*far.insert(Self::around(g, here, 700, &[]))) } else { (130.0, &near) };
+            let (reach, (field, from)) = if wide { (400.0, &*far.insert(Self::around(g, k, here, 700, &[]))) } else { (130.0, &near) };
             let mut list: Vec<(i32, Cell, u32)> = vec![];
             for (c, kind, _) in &g.c.boxes {
                 if g.opened.contains(c) || g.bare(*c) || self.bad.get(c).is_some_and(|t| *t > g.time) || dist(mid(*c), me.p) > reach {
@@ -521,6 +526,7 @@ impl Scout {
         if safe && i.item.is_none() && me.room(&g.rules) - me.litres(&g.rules) < 2.0 {
             i.drop = self.junk(g, k);
         }
+        // Через стену не дерётся: иначе бил бы её, пока за ней кто-то стоит.
         // Дерётся с одним-двумя, а от стаи бежит, пока есть куда.
         let pack = seen.iter().filter(|s| s.2 && s.0 < 7.0).count();
         let hot = self.errand.is_some_and(|e| e.hot);
@@ -531,7 +537,7 @@ impl Scout {
         }
         let cornered = self.goal != Some(Goal::Flee) || self.path.is_empty();
         if (brave || cornered)
-            && let Some(foe) = seen.iter().filter(|s| s.0 < if s.2 { 2.4 } else { 1.8 }).min_by(|a, b| a.0.total_cmp(&b.0)) {
+            && let Some(foe) = seen.iter().filter(|s| s.0 < if s.2 { 2.4 } else { 1.8 } && g.c.w.sees(e, [s.1[0], s.1[1] + 1.3, s.1[2]])).min_by(|a, b| a.0.total_cmp(&b.0)) {
             look(&mut i, [foe.1[0], foe.1[1] + 1.3, foe.1[2]]);
             i.attack = me.swing <= 0.0;
             i.go = [0.0, if foe.0 < 1.4 { -1.0 } else { 0.0 }];
@@ -639,7 +645,8 @@ impl Scout {
             if ahead.is_some_and(|b| b.locked() || matches!(b, B::Boards | B::Prop)) {
                 i.hold = true;
                 i.go = [0.0; 2];
-                self.stuck = 0.0;
+                // Держит, а дело не идёт: этой дорогой не пройти.
+                self.stuck = if me.act.is_some() { 0.0 } else { self.stuck + dt };
             }
             return i;
         }
@@ -710,7 +717,7 @@ mod tests {
         let g = Game::new(4);
         let near = |n: u32| g.nav.near[n as usize].into_iter().filter(|m| *m != NONE);
         for here in (0..g.nav.cells.len() as u32).step_by(g.nav.cells.len() / 40) {
-            let (field, from) = Scout::around(&g, here, 60, &[]);
+            let (field, from) = Scout::around(&g, 0, here, 60, &[]);
             for to in (0..field.len() as u32).filter(|n| (1..FAR).contains(&field[*n as usize])).step_by(97) {
                 let v = Scout::trail(&from, to);
                 assert_eq!(v.len(), field[to as usize] as usize, "дорога до {:?} оборвалась", g.nav.cells[to as usize]);

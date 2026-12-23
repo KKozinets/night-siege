@@ -9,6 +9,7 @@ const Y: i32 = 62;
 fn party() -> Game {
     let mut g = Game::new(3);
     g.horde.bodies.truncate(1);
+    g.drops.clear();
     g.horde.groups.iter_mut().for_each(|g| g.arrived = true);
     for x in 390..=470 {
         for z in 396..=404 {

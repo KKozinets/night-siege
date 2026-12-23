@@ -789,6 +789,8 @@ impl City {
         for [x, y, z] in last {
             self.w.put(x, y, z, B::Stair);
             self.w.put(x, y + 1, z, B::Air);
+            // Под убранным ковриком ключа уже нет.
+            self.hiding.iter_mut().flat_map(|h| &mut h.locked).filter(|l| l.mat == Some([x, y + 1, z])).for_each(|l| l.mat = None);
         }
     }
 

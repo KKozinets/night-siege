@@ -134,7 +134,20 @@ impl Horde {
             doors.sort_unstable();
             doors.dedup();
             let core = chase.at;
-            let near: Vec<usize> = pack.iter().copied().filter(|&i| far(self.bodies[i].node) < NEAR && !self.astray(k, i)).collect();
+            // Очередь у занятой лестницы тоже стоит на своих местах, иначе внизу все лезли бы в одно тело.
+            let mut order: Vec<usize> = pack.iter().copied().filter(|&i| far(self.bodies[i].node) < DEEP as u16).collect();
+            order.sort_by_key(|&i| (far(self.bodies[i].node), i));
+            let stands: Set<u32> = order.iter().filter(|&&i| self.bodies[i].speed == 0.0).map(|&i| self.bodies[i].node).collect();
+            let mut line: Set<u32> = Set::default();
+            for &i in &order {
+                let n = self.bodies[i].node;
+                let Some(m) = nav.near[n as usize].into_iter().filter(|&m| m != NONE && far(m) < far(n)).min_by_key(|&m| (far(m), m)) else { continue };
+                let (a, b) = (nav.cells[n as usize], nav.cells[m as usize]);
+                if (a[0], a[2]) == (b[0], b[2]) && stands.contains(&m) || line.contains(&m) {
+                    line.insert(n);
+                }
+            }
+            let near: Vec<usize> = pack.iter().copied().filter(|&i| (far(self.bodies[i].node) < NEAR || line.contains(&self.bodies[i].node)) && !self.astray(k, i)).collect();
             let mut jobs = vec![];
             if !near.is_empty() {
                 jobs.push((Patch::new(w, nav, core, chase.last.unwrap_or(h.p), &[], None), None, near));
@@ -171,7 +184,7 @@ impl Horde {
                     let (a, b) = ((key(a), a), (key(b), b));
                     weak(a.1).cmp(&weak(b.1)).then(a.0.0.total_cmp(&b.0.0)).then(a.0.1.total_cmp(&b.0.1)).then(a.1.cmp(&b.1))
                 });
-                let on = |c: Cell| humans.iter().any(|h| h.alive && (h.p[1] - c[1] as f32).abs() < 1.5 && math::hypot(h.p[0] - c[0] as f32 - 0.5, h.p[2] - c[2] as f32 - 0.5) < 0.6);
+                let on = |c: Cell| humans.iter().any(|h| h.alive && (h.p[1] - c[1] as f32).abs() < 1.0 && math::hypot(h.p[0] - c[0] as f32 - 0.5, h.p[2] - c[2] as f32 - 0.5) < 0.6);
                 let mut free: Vec<bool> = patch.cells.iter().map(|&n| !taken.contains(&n) && Some(n) != door && !on(nav.cells[n as usize])).collect();
                 let mut jam = 0;
                 for &i in &who {

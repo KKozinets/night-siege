@@ -53,6 +53,8 @@ struct Figure {
     /// Поворот тела догоняет настоящий, и как быстро оно сейчас вертится.
     yaw: f32,
     turn: f32,
+    /// Куда ноги идут относительно плеч: боком или спиной вперёд тело переступает, а не скользит.
+    side: f32,
     /// Куда повёрнута голова относительно тела: вбок и вверх.
     look: Vec2,
     /// Размах шага, поднятые руки, падение, присед: 0..1.
@@ -191,7 +193,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, bree
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
     commands.entity(id(ForeR)).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
-    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, lod: LODS - 1, was: at, foot: None, phase, yaw: f32::NAN, turn: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, hang: 0.0, over: 0.0, rise: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
+    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, lod: LODS - 1, was: at, foot: None, phase, yaw: f32::NAN, turn: 0.0, side: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, hang: 0.0, over: 0.0, rise: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
 }
 
 /// Что фигура делает сейчас.
@@ -235,6 +237,16 @@ struct Pose {
 const CLIMB_TURN: f32 = PI;
 fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
+}
+
+/// Метров за два шага: на бегу шаг длиннее.
+fn pair(run: f32, step: f32) -> f32 {
+    (1.35 + 1.0 * run) * step
+}
+/// Мах бедра от 1 вперёд до -1 назад. Опорная нога уходит назад ровно с той скоростью, с какой идёт тело, и по земле не скользит.
+fn sweep(phase: f32) -> f32 {
+    let u = phase.rem_euclid(TAU);
+    if (FRAC_PI_2..=PI + FRAC_PI_2).contains(&u) { 1.0 - 2.0 * (u - FRAC_PI_2) / PI } else { u.sin() }
 }
 
 /// Повороты суставов и место таза над ногами.
@@ -299,13 +311,13 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
     let roll = if p.alive { 0.05 } else { (0.05 + 0.09 * r(33)) * own.roll } * f.phase.sin() * f.stride + f.turn * 0.035 * (0.3 + run);
 
     // Ноги: одна в полшага от другой. Опорная почти прямая, переносимая сгибается.
-    let wide = 0.30 + 0.12 * f.stride + 0.26 * run;
+    let wide = pair(run, if p.alive { 1.0 } else { own.step }) / 3.45;
     let mut sole = [0.0f32; 2];
     let mut legs = [(0.0f32, 0.0f32); 2];
     for k in 0..2 {
         let phase = f.phase + if k == 0 { 0.0 } else { PI };
         let weak = if k == bad { limp } else { 0.0 };
-        let thigh = f.stride * (phase.sin() * wide * (1.0 - 0.55 * weak) + 0.10 + 0.18 * run) + f.low * if k == 0 { 1.35 } else { 0.75 } + if p.alive || k != bad { 0.0 } else { 0.42 * f.follow * calm };
+        let thigh = f.stride * (sweep(phase) * wide * (1.0 - 0.55 * weak) + 0.10 + 0.18 * run) + f.low * if k == 0 { 1.35 } else { 0.75 } + if p.alive || k != bad { 0.0 } else { 0.42 * f.follow * calm };
         let lift = phase.cos().max(0.0).powf(0.8);
         let bend = 0.07 + 0.05 * hunch + f.stride * (lift * (0.62 + 0.85 * run) * (1.0 - 0.75 * weak) + 0.10 + 0.22 * run) + f.low * if k == 0 { 1.55 } else { 1.75 } + f.jolt * 0.25 + if p.alive || k != bad { 0.0 } else { 0.5 * f.follow * calm };
         // Больная нога не сгибается и тащится сзади.
@@ -326,7 +338,7 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
     let lean = 0.05 * f.stride + 0.16 * run + hunch * 0.5 + 0.35 * f.low + 1.0 * f.over - 0.42 * f.jolt - if p.stun { 0.12 } else { 0.0 };
     let strike = f.follow;
     let wind = p.blow * (1.0 - f.follow);
-    t[Pelvis as usize] = Quat::from_euler(EulerRot::YXZ, twist * up, (-lean * 0.45) * up, (drop + roll + sway * 0.02 * calm) * up);
+    t[Pelvis as usize] = Quat::from_euler(EulerRot::YXZ, (twist + 0.6 * f.side) * up, (-lean * 0.45) * up, (drop + roll + sway * 0.02 * calm) * up);
     let breath = (p.time * 1.7 + r(7) * TAU).sin() * 0.018;
     let side = if r(8) < 0.5 { -1.0 } else { 1.0 };
     // Слепое поворачивает к звуку ухо, зоркое водит головой из стороны в сторону с остановками.
@@ -335,7 +347,7 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
         Breed::Sharp => 1.05 * ((p.time * 0.9 + r(6) * TAU).sin() * 1.8).clamp(-1.0, 1.0),
         _ => 0.0,
     } * (1.0 - f.reach) * if p.alive || p.stun || p.asleep { 0.0 } else { 1.0 };
-    t[Chest as usize] = Quat::from_euler(EulerRot::YXZ, (-2.0 * twist + side * (0.35 * wind - 0.55 * strike) + 0.4 * f.jolt * side) * up, (-lean * 0.75 - hunch * 0.35 + 0.22 * wind - 0.42 * strike + breath) * up, (-drop * 1.5 - roll * 0.6 + sway * 0.03 * calm + tilt * 0.12) * up) * Quat::from_rotation_y(f.look.x * 0.25 * up);
+    t[Chest as usize] = Quat::from_euler(EulerRot::YXZ, (-2.0 * twist - 0.6 * f.side + side * (0.35 * wind - 0.55 * strike) + 0.4 * f.jolt * side) * up, (-lean * 0.75 - hunch * 0.35 + 0.22 * wind - 0.42 * strike + breath) * up, (-drop * 1.5 - roll * 0.6 + sway * 0.03 * calm + tilt * 0.12) * up) * Quat::from_rotation_y(f.look.x * 0.25 * up);
     let nod = if p.alive { p.pitch * 0.8 + lean * 0.9 } else { lean * 1.1 + hunch * 0.35 + 0.05 * (f.phase * 2.0).sin() * f.stride + 0.3 * f.jolt };
     // Изредка голова дёргается.
     let tic = if p.alive || p.reach || p.asleep { 0.0 } else { ((p.time * 0.37 + r(9) * 9.0).fract() * 14.0 - 13.0).max(0.0) * 0.35 * (p.time * 31.0).sin() };
@@ -346,7 +358,7 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
         let (thigh, bend) = legs[k];
         // Пелвис наклонён, ноги нет.
         let level = t[Pelvis as usize].inverse();
-        t[ThighL as usize + k] = level.slerp(Quat::IDENTITY, f.fall) * Quat::from_euler(EulerRot::ZXY, s * (0.03 + 0.07 * f.low + 0.10 * own.wide + 0.22 * f.hang), thigh * up, -s * 0.06);
+        t[ThighL as usize + k] = level.slerp(Quat::IDENTITY, f.fall) * Quat::from_rotation_y(f.side * up) * Quat::from_euler(EulerRot::ZXY, s * (0.03 + 0.07 * f.low + 0.10 * own.wide + 0.22 * f.hang), thigh * up, -s * 0.06);
         t[ShinL as usize + k] = rx(-bend * up);
 
         // Руки: болтаются в такт противоположной ноге, у погони вытянуты вперёд вразнобой.
@@ -455,11 +467,23 @@ fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform
     ease(&mut f.hang, f32::from(u8::from(p.rung.is_some() && !p.flat)), 7.0);
     ease(&mut f.over, f32::from(u8::from(p.ledge && !p.flat)), 7.0);
     // Путь за кадр крутит фазу шага: полный цикл — два шага.
-    let way = Vec2::new(p.at.x - f.was.x, p.at.z - f.was.z).length();
+    let gone = Vec2::new(p.at.x - f.was.x, p.at.z - f.was.z);
+    let way = gone.length();
     f.was = p.at;
+    let mut back = 1.0;
+    let mut side = 0.0;
+    if way > 0.25 * dt && way < 1.5 && !p.flat && !f.yaw.is_nan() {
+        side = ((-gone.x).atan2(-gone.y) - f.yaw + PI).rem_euclid(TAU) - PI;
+        // Пятится: таз разворачивается в другую сторону, шаги идут назад.
+        if side.abs() > 1.85 {
+            side -= PI * side.signum();
+            back = -1.0;
+        }
+    }
+    ease(&mut f.side, side.clamp(-1.3, 1.3), 9.0);
     let run = ((p.speed - 2.2) / 2.5).clamp(0.0, 1.0);
     if way < 1.5 {
-        f.phase = (f.phase + way * TAU / ((1.35 + 1.0 * run) * own.step) * if p.crawl { 1.6 } else { 1.0 }) % TAU;
+        f.phase = (f.phase + back * way * TAU / (pair(run, own.step) * f.stride.max(0.35)) * if p.crawl { 1.6 } else { 1.0 }).rem_euclid(TAU);
     }
     // Ломает дверь: бьёт в неё руками, пока не поддастся.
     f.pound = if p.walk > f.walk + 1e-4 && way < 0.002 { 0.3 } else { f.pound - dt };
@@ -858,6 +882,15 @@ mod tests {
     }
 
     /// Кисть приходит в заданную точку, куда бы ни тянулись.
+    #[test]
+    fn feet_do_not_slide() {
+        for run in [0.0f32, 0.5, 1.0] {
+            let sole = |phase: f32| (THIGH + SHIN) * (sweep(phase) * pair(run, 1.0) / 3.45 + 0.05).sin();
+            // Пройдено за четверть цикла вокруг середины опоры.
+            let slip = (sole(PI * 0.75) - sole(PI * 1.25)) / (pair(run, 1.0) / 4.0) - 1.0;
+            assert!(slip.abs() < 0.12, "бег {run}: нога уходит на {slip}");
+        }
+    }
     #[test]
     fn hand_reaches() {
         for to in [Vec3::new(0.1, -0.1, -0.35), Vec3::new(-0.2, 0.2, -0.3), Vec3::new(0.0, -0.5, 0.05)] {

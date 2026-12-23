@@ -416,6 +416,10 @@ fn hive_puts_the_lights_out() {
             let (p, q) = (mid(g.nav.cells[n as usize]), mid(at));
             dist(p, q) > 12.0 && g.main(n) && g.c.w.sees([p[0], p[1] + 1.6, p[2]], [q[0] + (p[0] - q[0]) / dist(p, q), q[1] + 0.5, q[2] + (p[2] - q[2]) / dist(p, q)])
         }).unwrap();
+        // На шум генератора ближние приходят в любой день, здесь проверяется только свет.
+        if !motor {
+            g.rules.story.lamps.noise = 0.0;
+        }
         g.horde.put(0, mid(g.nav.cells[from as usize]), from, 0);
         let b = &mut g.horde.bodies[0];
         (b.mode, b.target, b.sees, b.aware) = (horde::Mode::Duty, None, false, 0.0);
