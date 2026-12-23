@@ -184,12 +184,27 @@ impl Controls {
 #[derive(Resource, Default)]
 pub struct Captured(pub bool);
 
-pub fn gather(mut c: ResMut<Controls>, on: Res<Captured>, (set, f): (Res<Settings>, Res<Fonts>), s: Option<Res<Session>>, acts: Res<ButtonInput<Action>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>) {
+/// За сколько секунд человек набирает шаг и за сколько останавливается. Мгновенный старт ощущается как рывок камеры.
+const START: f32 = 0.12;
+const STOP: f32 = 0.08;
+
+/// Ход клавишами: от прежнего к нужному не сразу. Рычаг под пальцем плавный сам.
+fn ease(was: [f32; 2], to: [f32; 2], dt: f32) -> [f32; 2] {
+    let to = Vec2::from(to).clamp_length_max(1.0);
+    let secs = if to == Vec2::ZERO { STOP } else { START };
+    Vec2::from(was).clamp_length_max(1.0).move_towards(to, dt / secs).into()
+}
+
+pub fn gather(mut c: ResMut<Controls>, time: Res<Time<Real>>, on: Res<Captured>, (set, f): (Res<Settings>, Res<Fonts>), s: Option<Res<Session>>, acts: Res<ButtonInput<Action>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>) {
     // Щелчок, который захватил курсор, ударом не считается.
     match s {
         Some(s) if on.0 && !on.is_changed() => {
             let me = &s.now().me;
+            let was = c.go;
             c.feed(&acts, motion.delta * set.look(f.touch), me);
+            if !f.touch {
+                c.go = ease(was, c.go, time.delta_secs());
+            }
             if wheel.delta.y != 0.0 {
                 c.roll(wheel.delta.y > 0.0, me);
             }
@@ -222,6 +237,19 @@ mod tests {
             self.c.feed(&self.acts, Vec2::ZERO, &self.me);
             self.acts.clear();
         }
+    }
+
+    /// Шаг набирается за десятую долю секунды и так же гаснет, а наискосок идут не быстрее, чем прямо.
+    #[test]
+    fn walk_starts_and_stops_softly() {
+        let mut go = [0.0; 2];
+        let mut speed = vec![];
+        for k in 0..24 {
+            go = ease(go, if k < 12 { [1.0, 1.0] } else { [0.0; 2] }, 1.0 / 60.0);
+            speed.push(Vec2::from(go).length());
+        }
+        assert!(speed[0] > 0.1 && speed[0] < 0.2 && (speed[8] - 1.0).abs() < 1e-5, "{speed:?}");
+        assert!(speed[12] > 0.5 && speed[17] == 0.0, "{speed:?}");
     }
 
     /// Нажал и отпустил за один кадр, шаг был позже: нажатие не пропало и сработало один раз.
