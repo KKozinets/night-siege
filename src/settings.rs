@@ -62,6 +62,10 @@ fn file() -> PathBuf {
 }
 
 impl Settings {
+    /// Для съёмки и замеров: игра идёт сама, слушать её некому.
+    pub fn silent() -> Self {
+        Settings { sound: [0; GROUPS.len()], sample: None }
+    }
     pub fn load() -> Self {
         std::fs::read_to_string(file()).map(|t| Self::parse(&t)).unwrap_or_default()
     }
