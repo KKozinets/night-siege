@@ -236,7 +236,7 @@ impl Buf {
         self.index.extend(order.map(|i| i + k));
     }
     /// Гладкий кусок со своей нормалью в каждом углу.
-    fn patch(&mut self, p: [V3; 4], n: [V3; 4], uv: [[f32; 2]; 4], tint: [[u8; 4]; 4]) {
+    pub(crate) fn patch(&mut self, p: [V3; 4], n: [V3; 4], uv: [[f32; 2]; 4], tint: [[u8; 4]; 4]) {
         let k = self.pos.len() as u32;
         self.pos.extend(p);
         self.normal.extend(n);
@@ -474,10 +474,13 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, deta
                     let b = r.get(c);
                     // Вблизи листву и стволы рисуют ветки и круглые столбы.
                     let window = dull(c);
-                    if !(full(b) || leafy(b) || b == B::Water || window) || trees && (leafy(b) || thin(r, c)) || k.carved(c) || dir == 2 && k.split(c) {
+                    if !(full(b) || leafy(b) || b == B::Water || window) || trees && (leafy(b) || thin(r, c)) || k.carved(c) || dir == 2 && k.split(c) && !k.flooded(r, c) {
                         continue;
                     }
                     let f = [c[0] + DIRS[dir][0], c[1] + DIRS[dir][1], c[2] + DIRS[dir][2]];
+                    if dir / 2 != 1 && k.joined(r, c, f) {
+                        continue;
+                    }
                     // Дно мира никто не видит.
                     if f[1] < 0 || dull(f) || !visible(b, r.get(f)) && !(trees && thin(r, f)) && !k.open(f, dir) {
                         continue;
@@ -487,7 +490,8 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, deta
                     if !fine && own.0 < DEEP && own.1 == 0 && f[1] < NY {
                         continue;
                     }
-                    let layer = if window { L::Glass } else if k.painted(c) && b == B::Mark { L::Asphalt } else { rooms.coat(r, b, dir, c).unwrap_or_else(|| face(b, dir, c, &|c| r.get(c))) };
+                    // Вместо верха пологого берега здесь вода: сам берег рисует рельеф, а линия воды выходит плавной.
+                    let layer = if dir == 2 && k.split(c) { L::Water } else if window { L::Glass } else if k.painted(c) && b == B::Mark { L::Asphalt } else { rooms.coat(r, b, dir, c).unwrap_or_else(|| face(b, dir, c, &|c| r.get(c))) };
                     let (sky, lamp, ao) = if fine { corners(r, l, f, ua, va) } else { even(own) };
                     let glow = if b == B::Slime { [240; 4] } else { lamp };
                     mask[(v * size[ua] + u) as usize] = Key { layer: layer as u8 + 1, sky, lamp: glow, ao };
@@ -611,7 +615,7 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: 
                     s.pieces.retain(|p| (0..3).filter(|&i| p.hi[i] - p.lo[i] < THIN).count() < 2);
                 }
                 let light = cube_light(r, l, c);
-                let o = [(x - r.x) as f32, (y - y0) as f32, (z - r.z) as f32];
+                let o = [(x - r.x) as f32, (y - y0) as f32 + k.stand(r, c), (z - r.z) as f32];
                 for p in &s.pieces {
                     for (dir, d) in DIRS.iter().enumerate() {
                         let (na, ua, va) = axes(dir);
@@ -841,7 +845,9 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                         ([0.5 + c * r, y, 0.5 + s * r], [c, 0.0, s])
                     };
                     // У корня ствол расширяется плавно.
-                    let steps: &[(f32, f32)] = if foot { &[(0.0, r0), (0.18, r1 + 0.05), (0.5, r1 + 0.01), (1.0, r1)] } else { &[(0.0, r0), (1.0, r1)] };
+                    // На склоне корень уходит до земли с нижней стороны.
+                    let deep = if foot { [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]].map(|[a, b]| k.lift([x, y - 1, z], a, b)).into_iter().fold(0.0, f32::min) } else { 0.0 };
+                    let steps: &[(f32, f32)] = if foot { &[(deep, r0), (0.18, r1 + 0.05), (0.5, r1 + 0.01), (1.0, r1)] } else { &[(0.0, r0), (1.0, r1)] };
                     for (a, b) in steps.iter().zip(&steps[1..]) {
                         for k in 0..sides {
                             let v = [point(k + 1, a.0, a.1), point(k, a.0, a.1), point(k, b.0, b.1), point(k + 1, b.0, b.1)];
@@ -881,7 +887,7 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                     for _ in 0..count {
                         let (h, w) = (if b == B::Grass { 0.30 + 0.34 * rnd.f() + 0.16 * patch.max(0.0) } else { 0.2 + 0.2 * rnd.f() }, 0.36 + 0.14 * rnd.f());
                         let (at, turn) = ([rnd.f(), rnd.f()], rnd.f() * tau);
-                        let mid = [o[0] + at[0], o[1] + 1.0, o[2] + at[1]];
+                        let mid = [o[0] + at[0], o[1] + 1.0 + k.lift(c, at[0], at[1]), o[2] + at[1]];
                         if k.lost(r, c, at[0], at[1]) {
                             continue;
                         }

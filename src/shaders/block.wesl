@@ -40,6 +40,29 @@ fn noise(p: vec3<f32>) -> f32 {
     let b = mix(mix(hash(i + vec3(0.0, 0.0, 1.0)), hash(i + vec3(1.0, 0.0, 1.0)), t.x), mix(hash(i + vec3(0.0, 1.0, 1.0)), hash(i + vec3(1.0, 1.0, 1.0)), t.x), t.y);
     return mix(a, b, t.z);
 }
+/// Второй грунт в клетке: номер слоя и его доля лежат вместо развёртки. Числа те же, что в relief.rs.
+const MIXED: f32 = 4096.0;
+struct Ground {
+    /// Слой, который здесь виден, и сколько в нём от другого у самой границы.
+    layer: i32,
+    other: i32,
+    uv: vec2<f32>,
+    uv2: vec2<f32>,
+    k: f32,
+}
+/// Граница грунтов рваная: доля второго в углах клетки сдвинута шумом по месту в мире.
+fn ground(uv: vec2<f32>, layer: i32, p: vec3<f32>) -> Ground {
+    let code = i32(round(uv.x - MIXED));
+    let own = p.xz / select(4.0, 2.0, (code & 1) != 0);
+    let by = p.xz / select(4.0, 2.0, (code & 2) != 0);
+    let n = noise(vec3(p.x * 1.1, 0.0, p.z * 1.1)) * 0.65 + noise(vec3(p.x * 4.3, 0.0, p.z * 4.3)) * 0.35;
+    let v = uv.y + (n - 0.5) * 1.1;
+    let k = smoothstep(0.42, 0.58, v);
+    if k > 0.5 {
+        return Ground(code >> 2u, layer, by, own, 1.0 - k);
+    }
+    return Ground(layer, code >> 2u, own, by, k);
+}
 /// Наклон нормали по осям развёртки: вправо и вниз по грани.
 fn tilt(n: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
     if abs(n.y) > 0.5 {
@@ -111,7 +134,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let sky = in.color.r * 255.0 / 240.0;
     // Свет считается до отсечения листвы: после него программная видеокарта падает на поиске тени.
     let sun = direct(in.world_position, n, in.position.xy, sky);
-    let paint = textureSample(colors, colors_sampler, uv, i32(layer));
+    let dx = dpdx(in.world_position.xz) * 0.25;
+    let dy = dpdy(in.world_position.xz) * 0.25;
+    var paint = textureSample(colors, colors_sampler, uv, i32(layer));
+    if in.uv.x > MIXED - 1.0 {
+        let g = ground(in.uv, i32(layer), in.world_position.xyz);
+        paint = mix(textureSampleGrad(colors, colors_sampler, g.uv, g.layer, dx, dy), textureSampleGrad(colors, colors_sampler, g.uv2, g.other, dx, dy), g.k);
+    }
     var color = alpha_discard(material.flags, material.alpha_cutoff, paint);
     let glass = abs(layer - special.y) < 0.5 && paint.a < 0.7;
     if glass && color.a == 1.0 {
@@ -147,7 +176,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, is_front);
-    let layer = i32(round(in.color.a * 255.0));
+    var layer = i32(round(in.color.a * 255.0));
+    let dx = dpdx(in.world_position.xz) * 0.25;
+    let dy = dpdy(in.world_position.xz) * 0.25;
+    let mixed = in.uv.x > MIXED - 1.0;
+    var two: Ground;
+    if mixed {
+        two = ground(in.uv, layer, in.world_position.xyz);
+        layer = two.layer;
+    }
     let water = abs(f32(layer) - special.x) < 0.5;
     let glass = abs(f32(layer) - special.y) < 0.5;
     // Асфальт, два слоя разметки и тротуар идут подряд.
@@ -161,7 +198,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         uv += vec2(globals.time * 0.012, globals.time * 0.008);
     }
     var color = textureSample(colors, colors_sampler, uv, layer);
-    let detail = textureSample(details, details_sampler, uv, layer);
+    var detail = textureSample(details, details_sampler, uv, layer);
+    if mixed {
+        color = mix(textureSampleGrad(colors, colors_sampler, two.uv, two.layer, dx, dy), textureSampleGrad(colors, colors_sampler, two.uv2, two.other, dx, dy), two.k);
+        detail = mix(textureSampleGrad(details, details_sampler, two.uv, two.layer, dx, dy), textureSampleGrad(details, details_sampler, two.uv2, two.other, dx, dy), two.k);
+    }
     // Краска вершины здесь несёт свет, а не цвет: оттенок, который она дала затенению углов, убираем.
     pbr.diffuse_occlusion = vec3(pbr.diffuse_occlusion.g);
     let sky = in.color.r * 255.0 / 240.0;

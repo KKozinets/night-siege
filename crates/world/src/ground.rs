@@ -1,0 +1,187 @@
+//! Плавная земля: склон вместо ступенек поверх тех же блоков.
+//!
+//! Правила игры стоят на блоках, рисуется поверхность по углам клеток. Высота угла зависит только от блоков вокруг него,
+//! поэтому у соседних клеток и чанков она одна. Ту же поверхность берут ноги, вещи на земле и выстрелы: всё, что стоит
+//! на склоне, сдвинуто на `lift`, и целиться можно туда, где тело нарисовано.
+use crate::*;
+
+/// Как клетка ведёт себя на склоне.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Soil {
+    /// Грунт: ступень становится скатом.
+    Soft,
+    /// Дорога и тротуар: между собой тоже скат, а грунт рядом подходит к их кромке.
+    Road,
+    /// Плита, брусчатка, гранит: края остаются прямыми.
+    Slab,
+}
+pub fn soil(b: B) -> Option<Soil> {
+    Some(match b {
+        B::Grass | B::Chalk | B::Dirt | B::Sand | B::Moss | B::Snow | B::Gravel => Soil::Soft,
+        B::Asphalt | B::Mark | B::Walk => Soil::Road,
+        B::Paver | B::Granite | B::Concrete => Soil::Slab,
+        _ => return None,
+    })
+}
+
+/// Стоит ли это на склоне само по себе: дерево, куст, забор, столб. Они сдвигаются вместе с землёй.
+/// Под стеной, дверью и машиной земля остаётся ровной.
+fn light(b: B) -> bool {
+    use B::*;
+    matches!(b, Air | Water | Leaves | Pine | Crop | Flowers | Fence | Iron | Picket | Profile | Post | Lamp | Bin | Cross | Bench)
+}
+
+/// Верх земли: над клеткой ничего, что держит её ровной.
+pub fn top(get: &impl Fn(Cell) -> B, c: Cell) -> bool {
+    if soil(get(c)).is_none() {
+        return false;
+    }
+    let above = [c[0], c[1] + 1, c[2]];
+    let b = get(above);
+    light(b) || b == B::Log && [[1, 0], [-1, 0], [0, 1], [0, -1]].iter().all(|d| get([above[0] + d[0], above[1], above[2] + d[1]]) != B::Log)
+}
+
+/// На сколько выше земля в столбце, считая от высоты y. None — её там нет, она далеко или занята.
+fn level(get: &impl Fn(Cell) -> B, x: i32, z: i32, y: i32, reach: i32) -> Option<i32> {
+    [0i32, 1, -1, 2, -2].into_iter().filter(|s| s.abs() <= reach).find(|s| top(get, [x, y + s, z]))
+}
+
+/// Угол клетки: на сколько поверхность выше её верха и куда она наклонена (рост высоты вдоль X и Z).
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Corner {
+    pub h: f32,
+    pub lean: [f32; 2],
+}
+
+/// Углы клетки земли в порядке (0,0), (1,0), (1,1), (0,1) по X и Z. Клетка должна быть верхом земли.
+pub fn corners(get: &impl Fn(Cell) -> B, c: Cell) -> [Corner; 4] {
+    [[0, 0], [1, 0], [1, 1], [0, 1]].map(|[sx, sz]| corner(get, c, sx, sz))
+}
+
+fn corner(get: &impl Fn(Cell) -> B, c: Cell, sx: i32, sz: i32) -> Corner {
+    let flat = Corner::default();
+    let own = get(c);
+    let Some(kind) = soil(own).filter(|k| *k != Soil::Slab) else { return flat };
+    // Четыре столбца вокруг угла: номера 1 и 2 по каждой оси из четырёх, крайние нужны для плавности.
+    let (x0, z0) = (c[0] + sx - 2, c[2] + sz - 2);
+    let mut v = [[0; 4]; 4];
+    let mut hard: Vec<(i32, Soil)> = vec![];
+    for j in 1..3 {
+        for i in 1..3 {
+            let (x, z) = (x0 + i, z0 + j);
+            let own = (x == c[0]) as i32 + (z == c[2]) as i32;
+            let Some(s) = (if own == 2 { Some(0) } else { level(get, x, z, c[1], 2 - own) }) else { return flat };
+            v[j as usize][i as usize] = s;
+            let k = soil(get([x, c[1] + s, z])).unwrap_or(Soil::Slab);
+            if k != Soil::Soft {
+                hard.push((s, k));
+            }
+        }
+    }
+    let lean = |v: [[i32; 4]; 4]| [v[1][2] + v[2][2] - v[1][1] - v[2][1], v[2][1] + v[2][2] - v[1][1] - v[1][2]].map(|d| d as f32 / 2.0);
+    if kind == Soil::Road {
+        // Дорога равняется только на дорогу: кромка тротуара над берегом остаётся на месте.
+        let list: Vec<i32> = hard.iter().filter(|h| h.1 == Soil::Road).map(|h| h.0).collect();
+        let h = list.iter().sum::<i32>() as f32 / list.len() as f32;
+        return if h == 0.0 && list.iter().all(|s| *s == 0) || h.abs() > 1.0 { flat } else { Corner { h, lean: lean(v) } };
+    }
+    if !hard.is_empty() {
+        // К плите выше себя поднимается только песок у воды: у крыльца и цоколя земля лежит ровно.
+        if own != B::Sand && hard.iter().any(|h| h.1 == Soil::Slab && h.0 > 0) {
+            return flat;
+        }
+        let h = hard.iter().map(|h| h.0).sum::<i32>() as f32 / hard.len() as f32;
+        return if h.abs() > 1.0 { flat } else { Corner { h, lean: lean(v) } };
+    }
+    for j in 0..4usize {
+        for i in 0..4usize {
+            if (1..3).contains(&i) && (1..3).contains(&j) {
+                continue;
+            }
+            let (ni, nj) = (i.clamp(1, 2), j.clamp(1, 2));
+            let near = v[nj][ni];
+            let (x, z) = (x0 + i as i32, z0 + j as i32);
+            let s = level(get, x, z, c[1] + near, if ni != i && nj != j { 2 } else { 1 });
+            // За стеной и обрывом земля считается такой же, как здесь: перед ними склон выравнивается.
+            v[j][i] = near + s.filter(|s| soil(get([x, c[1] + near + s, z])) != Some(Soil::Slab)).unwrap_or(0);
+        }
+    }
+    const W: [f32; 4] = [0.125, 0.375, 0.375, 0.125];
+    const D: [f32; 4] = [-0.25, -0.25, 0.25, 0.25];
+    let sum = |a: &[f32; 4], b: &[f32; 4]| (0..16).map(|k| v[k / 4][k % 4] as f32 * a[k % 4] * b[k / 4]).sum::<f32>();
+    let h = sum(&W, &W);
+    if h.abs() > 1.0 { flat } else { Corner { h, lean: [sum(&D, &W), sum(&W, &D)] } }
+}
+
+/// Верх земли под точкой: клетка не ниже чем на `deep` блоков под ногами.
+pub fn under(get: &impl Fn(Cell) -> B, p: V3, deep: i32) -> Option<Cell> {
+    let c = cell([p[0], p[1] - 0.5, p[2]]);
+    (0..=deep).map(|n| [c[0], c[1] - n, c[2]]).find(|c| get(*c) != B::Air && get(*c) != B::Water).filter(|c| top(get, *c))
+}
+
+/// На сколько нарисованная земля в точке выше блоков под ней. На ровном месте и в домах 0.
+pub fn lift(get: &impl Fn(Cell) -> B, p: V3) -> f32 {
+    let Some(c) = under(get, p, 2) else { return 0.0 };
+    let h = corners(get, c).map(|c| c.h);
+    let (x, z) = (p[0] - c[0] as f32, p[2] - c[2] as f32);
+    let (a, b) = (h[0] + (h[1] - h[0]) * x, h[3] + (h[2] - h[3]) * x);
+    a + (b - a) * z
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Склон в одну сторону: ступень через каждые `run` блоков.
+    fn slope(run: i32) -> impl Fn(Cell) -> B {
+        move |[x, y, _]| if y <= 20 + x.div_euclid(run) { B::Grass } else { B::Air }
+    }
+
+    /// Поверхность непрерывна через границы клеток и не уходит от блоков дальше чем на блок.
+    #[test]
+    fn slope_has_no_steps() {
+        for run in 1..=5 {
+            let get = slope(run);
+            let at = |x: f32| {
+                let c = [x.floor() as i32, 20 + (x.floor() as i32).div_euclid(run), 3];
+                let up = lift(&get, [x, c[1] as f32 + 1.0, 3.4]);
+                assert!(up.abs() <= 1.0);
+                c[1] as f32 + 1.0 + up
+            };
+            let mut last = at(0.01);
+            for k in 1..400 {
+                let now = at(0.01 + k as f32 * 0.05);
+                assert!(now >= last - 1e-4 && now - last < 0.05 * 1.6 / run as f32 + 1e-3, "ступень {run}: {last} -> {now}");
+                last = now;
+            }
+        }
+    }
+
+    /// Ровная земля, двор у стены и плиты остаются на месте до бита.
+    #[test]
+    fn flat_stays_flat() {
+        let get = |[x, y, _]: Cell| match y {
+            ..=8 => B::Grass,
+            9..=14 if x >= 10 => B::Brick,
+            _ => B::Air,
+        };
+        assert!((0..10).all(|x| corners(&get, [x, 8, 4]) == [Corner::default(); 4]));
+        let steps = |[x, y, _]: Cell| if y <= 8 + x { B::Granite } else { B::Air };
+        assert!((0..10).all(|x| corners(&steps, [x, 8 + x, 4]) == [Corner::default(); 4]));
+    }
+
+    /// Песок у воды поднимается к кромке набережной и уходит под воду, а сама кромка стоит.
+    #[test]
+    fn bank_meets_the_pavement() {
+        let get = |[x, y, _]: Cell| match (x, y) {
+            (..=9, ..=8) => B::Walk,
+            (10, ..=7) => B::Sand,
+            (11.., ..=6) => B::Sand,
+            (11.., 7) => B::Water,
+            _ => B::Air,
+        };
+        assert_eq!(corners(&get, [9, 8, 4]), [Corner::default(); 4]);
+        let h = corners(&get, [10, 7, 4]).map(|c| c.h);
+        assert!(h[0] == 1.0 && h[3] == 1.0 && h[1] < -0.3 && h[2] == h[1], "{h:?}");
+    }
+}
