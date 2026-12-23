@@ -119,6 +119,10 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     commands.spawn((Sheet::Sleep, Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, flex_direction: FlexDirection::Column, row_gap: px(24), ..full() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.94)), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
         p.spawn((SleepClock, stencil(&f, "", 84.0, 500, BONE)));
         p.spawn(row(12.0)).with_children(|p| {
+            if PHONE {
+                p.spawn(text(&f, "Коснитесь экрана, чтобы встать", TEXT, BONE));
+                return;
+            }
             p.spawn(key(&f, "E", BONE));
             p.spawn(text(&f, "Встать", TEXT, BONE));
         });
@@ -203,7 +207,7 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Scr
         }
     }
     // Ушли в другое окно — пауза.
-    if !window.focused && window.is_changed() && auto.is_none() && *screen == Screen::Game {
+    if !window.focused && window.is_changed() && auto.is_none() && !matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) {
         *screen = Screen::Pause;
     }
 }
@@ -273,7 +277,7 @@ struct Shown {
     wounds: Option<(Vec<Wound>, Option<Part>)>,
     levels: Option<[u32; 4]>,
     state: Option<(u32, u32, Vec<Sign>)>,
-    notes: Option<(usize, usize, String)>,
+    notes: Option<(Vec<String>, usize, String)>,
     end: Option<Summary>,
 }
 
@@ -350,7 +354,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
         let notes: Vec<_> = me.journal.iter().rev().collect();
         let open = reading.0.min(notes.len().saturating_sub(1));
         let place = notes.get(open).and_then(|n| n.1).map(|c| s.place(c)).unwrap_or_default();
-        let now = (notes.len(), open, place);
+        let now = (notes.iter().map(|n| n.0.clone()).collect(), open, place);
         if shown.notes.as_ref() != Some(&now) {
             rebuild(Body::Notes, &mut |p| {
                 for (k, n) in notes.iter().enumerate() {

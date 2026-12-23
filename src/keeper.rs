@@ -72,9 +72,23 @@ impl Brain {
     }
 }
 
-/// Последнее сохранение, которое открывается: партии по сети или на одного.
+/// Сохранения, которые открываются, новые сверху.
+pub fn saves() -> Vec<(String, Meta)> {
+    Shelf::default().list().unwrap_or_default().into_iter().filter_map(|s| Some((s.slot, s.meta.ok()?))).collect()
+}
+/// Последнее из них: партии по сети или на одного.
 pub fn latest(lan: bool) -> Option<(String, Meta)> {
-    Shelf::default().list().ok()?.into_iter().filter_map(|s| Some((s.slot, s.meta.ok()?))).find(|s| lan != s.1.seats.is_empty())
+    saves().into_iter().find(|s| lan != s.1.seats.is_empty())
+}
+/// Когда сохранено, словами.
+pub fn ago(m: &Meta) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    match now.saturating_sub(m.at) / 60 {
+        0..=1 => "сохранено только что".into(),
+        n @ 2..=59 => format!("сохранено {n} мин назад"),
+        n @ 60..=2879 => format!("сохранено {} ч назад", n / 60),
+        n => format!("сохранено {} дн. назад", n / 1440),
+    }
 }
 
 /// Что видно создателю на паузе.

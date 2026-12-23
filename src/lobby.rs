@@ -197,10 +197,15 @@ impl Lobby {
         let Some(t) = self.ticket.clone() else { return Ok(()) };
         self.begin(Client::rejoin(&t, &self.name, Rules::standard()), false)
     }
-    /// Уйти самому: возвращаться уже некуда.
+    /// Уйти самому. Из лобби возвращаться некуда, а в партию, которая без нас идёт дальше, можно попробовать ещё раз.
     pub fn leave(&mut self) {
-        self.client = None;
-        self.forget();
+        if self.client.take().is_some_and(|c| c.phase() == net::Phase::Lobby) {
+            self.forget();
+        }
+    }
+    /// Последняя партия — на одного.
+    pub fn alone(&self) -> bool {
+        self.solo
     }
     pub fn forget(&mut self) {
         if self.ticket.take().is_some() {
@@ -240,7 +245,12 @@ pub fn drive(mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, time: Res<Time<Real>>
     let l = &mut *l;
     let Some(c) = &mut l.client else { return };
     let was = c.phase();
-    c.poll(time.delta_secs(), &Input::default());
+    let [yaw, pitch] = c.look();
+    c.poll(time.delta_secs(), &Input { yaw, pitch, ..Input::default() });
+    if l.solo && c.phase() == net::Phase::Playing && c.view().time > 0.0 {
+        // Партия ждёт, пока её не видно: дорисовываются краски и дома.
+        c.pause(true);
+    }
     for n in c.take_news() {
         match n {
             News::Joined(who) if l.told.is_some() => l.news = format!("{who} теперь в лобби"),
@@ -306,7 +316,9 @@ pub fn play(mut s: ResMut<Session>, mut c: ResMut<Controls>, time: Res<Time<Real
 
 /// Партия ушла с экрана. Если все собираются снова, связь остаётся, иначе закрывается.
 fn back(world: &mut World) {
-    let Some(c) = world.remove_resource::<Session>().and_then(Session::into_client) else { return };
+    let Some(mut c) = world.remove_resource::<Session>().and_then(Session::into_client) else { return };
+    // Кто ушёл и вернулся за партию, в лобби уже не новость.
+    c.take_news();
     let phase = c.phase();
     let mut l = world.resource_mut::<Lobby>();
     match phase {

@@ -123,7 +123,9 @@ impl Shelf {
             let path = f.map_err(io)?.path();
             if path.extension().is_some_and(|e| e == EXT) {
                 let slot = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                all.push(Slot { slot, meta: fs::read(&path).map_err(io).and_then(|b| meta(&b)) });
+                let about = |p: &Path| fs::read(p).map_err(io).and_then(|b| meta(&b));
+                // Испорченную запись при открытии заменит прошлая, поэтому и описание берётся из неё.
+                all.push(Slot { slot, meta: about(&path).or_else(|e| about(&path.with_extension(OLD)).map_err(|_| e)) });
             }
         }
         all.sort_by_key(|s| (std::cmp::Reverse(s.meta.as_ref().map_or(0, |m| m.at)), s.slot.clone()));

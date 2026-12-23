@@ -2,6 +2,9 @@
 use crate::*;
 use std::collections::VecDeque;
 
+/// Через столько секунд после выполнения приказ забывается, если нового нет.
+const STALE: f32 = 300.0;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Task {
     Rest,
@@ -43,10 +46,13 @@ pub struct Group {
     pub(crate) flow: Vec<u16>,
     #[serde(skip)]
     pub(crate) wave: VecDeque<u32>,
+    /// Сколько клеток обход уже обработал.
+    #[serde(skip)]
+    pub(crate) done: u32,
 }
 impl Group {
     pub fn new(task: Task, what: String, spots: Vec<u32>, place: Option<usize>, arrived: bool) -> Self {
-        Group { task, what, spots, place, arrived, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new() }
+        Group { task, what, spots, place, arrived, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new(), done: 0 }
     }
 }
 
@@ -56,6 +62,11 @@ pub enum Order {
     Task { g: usize, task: Task, what: String, spots: Vec<u32>, place: Option<usize> },
     Split { k: usize },
     Merge { k: usize, to: usize },
+}
+
+/// Шагов за вход в клетку: запертую дверь стая обходит.
+pub(crate) fn toll(w: &World, nav: &Nav, n: u32) -> u16 {
+    if shut(w.get(nav.cells[n as usize])) { 60 } else { 1 }
 }
 
 impl Horde {
@@ -119,7 +130,18 @@ impl Horde {
     pub(crate) fn roam(&mut self, env: &mut Env, dt: f32) {
         for g in 0..self.groups.len() {
             let s = &mut self.groups[g];
-            if !matches!(s.task, Task::Rest) || s.spots.is_empty() {
+            if s.spots.is_empty() {
+                continue;
+            }
+            if !matches!(s.task, Task::Rest) {
+                // Засада и кольцо, о которых разум забыл, расходятся. Гнёзда стоят с начала партии: у них нет приказа.
+                if s.arrived && !s.what.is_empty() {
+                    s.drift -= dt;
+                    if s.drift <= 0.0 {
+                        (s.task, s.drift) = (Task::Rest, DRIFT * env.rng.f());
+                        s.what.clear();
+                    }
+                }
                 continue;
             }
             s.drift -= dt;
@@ -153,7 +175,9 @@ impl Horde {
         for b in self.bodies.iter().filter(|b| b.alive()) {
             let g = &self.groups[b.group];
             if !g.arrived {
-                let near = g.spots.first().is_some_and(|&n| dist(b.p, mid(nav.cells[n as usize])) < 26.0);
+                let by = |n: &u32| dist(b.p, mid(nav.cells[*n as usize])) < 26.0;
+                // Кольцо вокруг длинного дома больше этого круга: считается ближайшее место кольца.
+                let near = if matches!(g.task, Task::Surround | Task::Guard) { g.spots.iter().any(by) } else { g.spots.first().is_some_and(by) };
                 let s = &mut sum[b.group];
                 for (k, is) in [true, b.mode != Mode::Duty, b.path.is_empty() && b.want.is_none(), near].into_iter().enumerate() {
                     s[k] += is as usize;
@@ -173,8 +197,9 @@ impl Horde {
             };
             if done {
                 self.groups[g].arrived = true;
+                self.groups[g].drift = STALE;
                 // Дорога больше не нужна: отставшие посчитают её заново, если далеко.
-                (self.groups[g].flow, self.groups[g].wave) = Default::default();
+                (self.groups[g].flow, self.groups[g].wave, self.groups[g].done) = Default::default();
                 let what = self.groups[g].what.clone();
                 let search = matches!(self.groups[g].task, Task::Search { .. });
                 events.push(Event::Done { g, what, search, place: self.groups[g].place });
@@ -194,12 +219,13 @@ impl Horde {
             while left > 0 {
                 let Some(c) = g.wave.pop_front() else { break };
                 left -= 1;
+                g.done += 1;
                 let at = g.flow[c as usize];
                 for n in nav.near[c as usize] {
                     if n == NONE {
                         continue;
                     }
-                    let k = at.saturating_add(if shut(w.get(nav.cells[n as usize])) { 60 } else { 1 });
+                    let k = at.saturating_add(toll(w, nav, n));
                     // Через дом дошли раньше, а в обход вышло короче: шаги пересчитываются.
                     if g.flow.get(n as usize).is_some_and(|&v| v > k) {
                         g.flow[n as usize] = k;

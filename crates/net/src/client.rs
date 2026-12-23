@@ -276,6 +276,8 @@ pub struct Client {
     next: u32,
     lead: f32,
     paused: bool,
+    /// Куда человек смотрит в начале партии: поворот и наклон.
+    look: [f32; 2],
     // Чужие движения
     tick: u32,
     epoch: Instant,
@@ -358,6 +360,7 @@ impl Client {
             next: 1,
             lead: 1.0,
             paused: false,
+            look: [0.0; 2],
             tick: 0,
             epoch: now,
             shift: None,
@@ -464,6 +467,10 @@ impl Client {
 
     // Партия
 
+    /// Куда смотреть, пока партия не на экране и взгляд ещё не за игроком: с этого он и начнёт.
+    pub fn look(&self) -> [f32; 2] {
+        self.look
+    }
     /// Состояние для рисования.
     pub fn view(&self) -> &View {
         &self.view
@@ -715,7 +722,8 @@ impl Client {
                     self.lose(Why::Start);
                 }
             }
-            Msg::Begin { k, names } => {
+            Msg::Begin { k, names, look } => {
+                self.look = look;
                 self.rules = self.base.clone();
                 self.rules.tune(&self.setup);
                 let me = Player::new([0.0; 3], &self.rules);
@@ -731,6 +739,10 @@ impl Client {
                 self.held = Input::default();
                 self.news.push(News::Began);
                 self.set(Phase::Playing, now);
+                // Паузу могли снять или поставить, пока связи не было.
+                if self.members.len() == 1 {
+                    self.ask(&Ask::Pause(self.paused));
+                }
             }
             Msg::Blocks(list) => {
                 if let Some(b) = &mut self.built {

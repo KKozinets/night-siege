@@ -162,7 +162,7 @@ impl<'a> State<'a> {
             rules: rules.print,
             players: Ref::Live(players),
             horde: Ref::Live(horde),
-            flows: horde.flows(nav),
+            flows: horde.flows(&c.w, nav),
             loot: sorted(loot.iter().map(|(k, v)| (*k, Ref::Live(v)))),
             opened: keys(opened.iter().copied()),
             boards: sorted(boards.iter().map(|(k, v)| (*k, *v))),
@@ -225,7 +225,7 @@ impl<'a> State<'a> {
             return Err(broken("части файла не подходят друг к другу"));
         }
         horde.check(&nav, &c, players.len()).map_err(Error::Broken)?;
-        horde.set_flows(&nav, self.flows).map_err(Error::Broken)?;
+        horde.set_flows(&c.w, &nav, self.flows).map_err(Error::Broken)?;
         let mut parts = self.parts.own();
         if !same_rules {
             // Данные игры поправили: начатые действия ссылаются на них номерами, их нужно начать заново.

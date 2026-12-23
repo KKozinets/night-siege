@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 4;
+pub const PROTO: u16 = 5;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -430,7 +430,7 @@ pub enum Msg {
     /// Старт не состоялся, все снова в лобби.
     Cancel(String),
     /// Партия идёт, вы игрок с этим номером. Дальше приходит всё, что изменилось с начала.
-    Begin { k: u8, names: Vec<String> },
+    Begin { k: u8, names: Vec<String>, look: [f32; 2] },
     Blocks(Vec<(u32, u8)>),
     Opened(Vec<u32>),
     Parts(Vec<u32>),

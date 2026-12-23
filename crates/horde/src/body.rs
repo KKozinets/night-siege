@@ -115,6 +115,7 @@ impl Body {
         self.sending = sending;
         self.path.clear();
         self.want = None;
+        self.rest = 0.0;
         self.flank = [None, Some(Side::Left), Some(Side::Right), None, Some(Side::Right), Some(Side::Left)][i * 5 % 6];
     }
 }
@@ -129,8 +130,13 @@ impl Horde {
     /// Ход тела. near — ближайший человек (для погони — тот, за кем гонится): расстояние и номер.
     pub(crate) fn act_body(&mut self, env: &mut Env, humans: &[Human], i: usize, dt: f32, near: Option<(f32, usize)>, hits: &mut Vec<(usize, f32)>) {
         let d = near.map_or(f32::INFINITY, |n| n.0);
-        let ready = d < 1.45 && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
-        let crowded = ready && self.bodies.iter().filter(|b| b.hit > 0.0 && b.target == self.bodies[i].target).count() >= CLAWS;
+        // Дотянется ли до человека: на забор или кузов в два блока рука достаёт, на этаж выше нет.
+        let reaches = |b: &Body, far: f32| near.is_some_and(|(_, k)| {
+            let p = humans[k].p;
+            math::hypot(p[0] - b.p[0], p[2] - b.p[2]) < far && (-1.5..2.3).contains(&(p[1] - b.p[1]))
+        });
+        let ready = reaches(&self.bodies[i], 1.45) && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
+        let crowded = ready && self.bodies.iter().filter(|b| b.alive() && b.hit > 0.0 && b.target == self.bodies[i].target).count() >= CLAWS;
         let b = &mut self.bodies[i];
         b.speed = 0.0;
         b.recover -= dt;
@@ -140,7 +146,7 @@ impl Horde {
             if b.hit <= 0.0 {
                 b.recover = AGAIN;
             }
-            if b.hit <= 0.0 && b.stun <= 0.0 && d < 1.75
+            if b.hit <= 0.0 && b.stun <= 0.0 && reaches(b, 1.75)
                 && let Some((_, k)) = near {
                     hits.push((k, BITE));
                     env.fx.push((Fx::Hurt, humans[k].p));
@@ -157,7 +163,7 @@ impl Horde {
                 let Some(k) = b.target else { return };
                 let last = self.chase[k].last.unwrap_or(humans[k].p);
                 b.yaw = turn_to(b.yaw, yaw_to(b.p, if b.sees { humans[k].p } else { last }), dt * 9.0);
-                if d < 1.45 && b.sees {
+                if reaches(b, 1.45) && b.sees {
                     if b.recover <= 0.0 && !crowded {
                         b.hit = 0.5;
                     }
@@ -177,8 +183,10 @@ impl Horde {
                 let at = field.get(b.node as usize).copied().unwrap_or(FAR);
                 if at == FAR {
                     // Человек недосягаем: идёт к месту, где его видели.
-                    if b.path.is_empty() {
-                        b.want = env.nav.snap(cell(last));
+                    // Дороги не нашлось — следующая попытка не сразу: поиск по всему городу дорог.
+                    b.rest -= dt;
+                    if b.path.is_empty() && b.rest <= 0.0 {
+                        b.want = reach(env.nav, env.links, cell(last)).filter(|&n| n != b.node);
                     }
                 } else {
                     let near = env.nav.near[b.node as usize];
@@ -240,7 +248,7 @@ impl Horde {
                     let mut f = vec![FAR; env.nav.cells.len()];
                     f[s as usize] = 0;
                     self.groups[g].flow = f;
-                    self.groups[g].wave = VecDeque::from([s]);
+                    (self.groups[g].wave, self.groups[g].done) = (VecDeque::from([s]), 0);
                 }
                 if self.groups[g].flow.get(a as usize).is_none_or(|&v| v == FAR) && !self.groups[g].wave.is_empty() {
                     self.groups[g].wait = true;
@@ -267,6 +275,9 @@ impl Horde {
                 let r = self.path(&env.city.w, env.nav, a, w, i as u32);
                 let b = &mut self.bodies[i];
                 b.want = None;
+                if r.is_none() && b.mode == Mode::Chase {
+                    b.rest = 3.0;
+                }
                 b.path = r.unwrap_or_default();
             }
             return;
@@ -296,6 +307,8 @@ impl Horde {
                     self.doors.push((c, 4.0));
                 }
                 env.fx.push((Fx::Glass, mid(c)));
+                // Проём открыт: погоня посчитает дорогу через него.
+                self.new_paths();
             } else if (old / 2.0) as i32 != (*hp / 2.0) as i32 {
                 env.fx.push((Fx::Boards, mid(c)));
             }

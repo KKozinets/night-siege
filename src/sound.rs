@@ -9,6 +9,7 @@ use crate::{
 use bevy::{
     audio::{AudioSinkPlayback, PlaybackMode, SpatialScale, Volume},
     prelude::*,
+    window::AppLifecycle,
 };
 use sim::Item;
 use std::{cell::Cell, f32::consts::TAU};
@@ -602,6 +603,40 @@ struct Bank {
     pant: f32,
 }
 
+/// Сколько ещё секунд хранить разовый звук. Без устройства вывода он не кончается сам и копился бы вечно.
+#[derive(Component)]
+struct Spent(f32);
+impl Spent {
+    fn after(k: Kind) -> Self {
+        Spent(k.secs() * 1.3 + 3.0)
+    }
+}
+fn sweep(mut commands: Commands, time: Res<Time<Real>>, mut all: Query<(Entity, &mut Spent)>) {
+    for (e, mut s) in &mut all {
+        s.0 -= time.delta_secs();
+        if s.0 < 0.0 {
+            commands.entity(e).try_despawn();
+        }
+    }
+}
+
+/// Свёрнутая игра молчит: система кадров не даёт, а звук идёт сам по себе.
+fn hush(mut life: MessageReader<AppLifecycle>, near: Query<&AudioSink>, far: Query<&SpatialAudioSink>) {
+    for l in life.read() {
+        match l {
+            AppLifecycle::WillSuspend | AppLifecycle::Suspended => {
+                near.iter().for_each(|s| s.pause());
+                far.iter().for_each(|s| s.pause());
+            }
+            AppLifecycle::WillResume | AppLifecycle::Running => {
+                near.iter().for_each(|s| s.play());
+                far.iter().for_each(|s| s.play());
+            }
+            AppLifecycle::Idle => {}
+        }
+    }
+}
+
 /// Петля, которая звучит всегда, меняется только громкость.
 #[derive(Component)]
 struct Breeze(Kind);
@@ -671,7 +706,7 @@ impl Ears<'_, '_, '_> {
         let volume = volume * (0.5 + self.bank.r.f() * 0.5) * self.set.volume(k.group());
         if volume > 0.0 {
             let far = PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed: 0.9 + self.bank.r.f() * 0.2, spatial: true, spatial_scale: Some(SpatialScale::new(1.0 / reach)), ..default() };
-            self.commands.spawn((AudioPlayer(v.clear[v.last].clone()), far, Transform::from_translation(at)));
+            self.commands.spawn((Spent::after(k), AudioPlayer(v.clear[v.last].clone()), far, Transform::from_translation(at)));
         }
     }
     fn sound(&mut self, k: Kind, at: Vec3, gain: f32, who: Option<usize>) -> bool {
@@ -701,6 +736,7 @@ impl Ears<'_, '_, '_> {
         }
         // Свои звуки идут без направления: источник в голове игрока щёлкал бы между ушами.
         self.commands.spawn((
+            Spent::after(k),
             AudioPlayer(sound),
             PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed: 0.92 + bank.r.f() * 0.16, spatial: !own, spatial_scale: Some(SpatialScale::new(1.0 / reach)), ..default() },
             Transform::from_translation(at),
@@ -746,6 +782,10 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
             (k, _) => k,
         };
         ears.emit(k, p + Vec3::Y);
+    }
+    // Под итогом партии тела застыли: ни стонов, ни огня.
+    if view.summary.is_some() {
+        return;
     }
     ears.bank.later.iter_mut().for_each(|l| l.0 -= dt);
     let ripe: Vec<_> = ears.bank.later.extract_if(.., |l| l.0 <= 0.0).collect();
@@ -839,9 +879,10 @@ fn mood(ears: &mut Ears, clock: f32, dt: f32) {
 }
 
 /// Ветер звучит всегда, под крышей тише; гул нарастает, когда за игроком гонятся. Громкость меняется плавно.
-fn breeze(s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, time: Res<Time<Real>>, mut loops: Query<(&Breeze, &mut AudioSink)>, mut now: Local<[f32; 2]>) {
+fn breeze(s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, time: Res<Time<Real>>, game: Res<Time<Virtual>>, mut loops: Query<(&Breeze, &mut AudioSink)>, mut now: Local<[f32; 2]>) {
     let roof = s.as_ref().is_some_and(|s| s.world().ray(eye.translation.into(), [0.0, 1.0, 0.0], world::NY as f32, |b| !b.clear()).is_some());
-    let chase = s.as_ref().map_or(0, |s| s.now().bodies.iter().filter(|b| b.hunting && !b.dead && Vec3::from(b.p).distance_squared(eye.translation) < 28.0 * 28.0).count());
+    // На паузе и после конца никто не гонится.
+    let chase = s.as_ref().filter(|s| !game.is_paused() && s.now().summary.is_none()).map_or(0, |s| s.now().bodies.iter().filter(|b| b.hunting && !b.dead && Vec3::from(b.p).distance_squared(eye.translation) < 28.0 * 28.0).count());
     let to = [if roof { 0.4 } else { 1.0 }, (chase as f32 / 5.0).min(1.0)];
     for (b, mut sink) in &mut loops {
         let i = usize::from(b.0 == Kind::Dread);
@@ -865,7 +906,7 @@ fn sample(mut commands: Commands, mut set: ResMut<Settings>, bank: Res<Bank>) {
         Some(Group::All | Group::Things) => Kind::Loot,
     };
     let volume = k.level().0 * set.volume(k.group());
-    commands.spawn((AudioPlayer(bank.all[k as usize].clear[0].clone()), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), ..default() }));
+    commands.spawn((Spent::after(k), AudioPlayer(bank.all[k as usize].clear[0].clone()), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), ..default() }));
 }
 
 fn begin(mut bank: ResMut<Bank>) {
@@ -874,7 +915,7 @@ fn begin(mut bank: ResMut<Bank>) {
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, setup).add_systems(OnEnter(Phase::Play), begin).add_systems(Update, (play.after(crate::effects::drain).run_if(in_state(Phase::Play)), breeze, sample));
+    app.add_systems(Startup, setup).add_systems(OnEnter(Phase::Play), begin).add_systems(Update, (play.after(crate::effects::drain).run_if(in_state(Phase::Play)), breeze, sample, sweep)).add_systems(Last, hush);
 }
 
 #[cfg(test)]

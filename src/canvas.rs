@@ -151,7 +151,7 @@ fn count(cache: Res<PipelineCache>) {
 }
 /// Занавес: новую партию показываем, когда вокруг всё построено и нарисовано.
 #[derive(Component)]
-struct Curtain(f32);
+pub struct Curtain(f32);
 /// Дольше стольких секунд занавес не держим, что бы ни случилось.
 const LONGEST: f32 = 12.0;
 fn draw_curtain(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<crate::menu::Back>) {

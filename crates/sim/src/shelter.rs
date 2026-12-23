@@ -78,6 +78,7 @@ impl Game {
             }
             _ => {}
         }
+        self.horde.new_paths();
         let hp = self.boards.entry(at).or_insert(0.0);
         *hp = (*hp + b.hp).min(b.hp * b.layers as f32);
         self.fx.push((Fx::Boards, mid(at)));

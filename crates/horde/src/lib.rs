@@ -18,7 +18,7 @@ pub use pack::{Group, Order, Task};
 pub use path::around;
 pub use save::Flow;
 pub use tuning::{Eyes, Growth, Pace, Reflex, Tuning};
-use path::{shut, stroll, yard};
+use path::{hound, reach, shut, stroll, yard};
 
 use citygen::{A, City, E};
 use news::{News, Note};
@@ -276,6 +276,7 @@ impl Horde {
     pub fn new_paths(&mut self) {
         for c in &mut self.chase {
             c.field.clear();
+            c.sides.iter_mut().for_each(|s| s.field.clear());
             (c.t, c.turn) = (0.0, 0.0);
         }
     }
@@ -299,6 +300,8 @@ impl Horde {
         if dead {
             let b = &mut self.bodies[i];
             b.mode = Mode::Dead;
+            // Замах убитого не считается: иначе он навсегда занимал бы место среди бьющих.
+            (b.hit, b.target) = (0.0, None);
             b.since = env.time;
             // Если тело не успело передать, что видит человека, улей узнает о потере только по трупу.
             b.missed = !b.told;

@@ -1,5 +1,5 @@
 //! Главное меню, создание партии (город, сутки, улей, сложность, режим, P-03) и экран загрузки.
-use crate::{Phase, keeper::{label, latest}, lobby::{Lobby, save_name}, ui::*};
+use crate::{Phase, keeper::{ago, label, saves}, lobby::{Lobby, save_name}, ui::*};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
@@ -22,12 +22,31 @@ pub struct Menu {
     /// Что игра изменила сама и почему.
     pub warning: Option<String>,
     pub page: Page,
+    /// Сохранения, новые сверху, и то, которое просят удалить.
+    pub saves: Vec<(String, save::Meta)>,
+    doomed: Option<usize>,
     rules: Rules,
 }
 impl Menu {
     pub fn new(seed: u64) -> Self {
         let rules = Rules::standard();
-        Menu { setup: Setup::new(seed, &rules), error: None, warning: None, page: Page::Home, rules }
+        Menu { setup: Setup::new(seed, &rules), error: None, warning: None, page: Page::Home, saves: vec![], doomed: None, rules }
+    }
+    /// Первое нажатие спрашивает, второе удаляет.
+    pub fn erase(&mut self, k: usize) {
+        if self.doomed != Some(k) {
+            self.doomed = Some(k);
+            return;
+        }
+        self.doomed = None;
+        if k < self.saves.len() {
+            match save::Shelf::default().remove(&self.saves[k].0) {
+                Ok(()) => {
+                    self.saves.remove(k);
+                }
+                Err(e) => self.error = Some(e.to_string()),
+            }
+        }
     }
     /// Другой город.
     pub fn shuffle(&mut self) {
@@ -67,6 +86,8 @@ pub enum Page {
     #[default]
     Home,
     New,
+    /// Все сохранённые партии.
+    Saves,
     Help,
     Settings,
     /// Поиск лобби.
@@ -79,6 +100,8 @@ pub enum Page {
 struct Root;
 #[derive(Component)]
 struct Wait;
+#[derive(Component)]
+struct Saved;
 #[derive(Component, Clone, Copy)]
 enum Label {
     Seed,
@@ -99,23 +122,35 @@ impl FromWorld for Back {
     }
 }
 
-pub fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Back>, l: Res<Lobby>) {
+pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, back: Res<Back>, l: Res<Lobby>) {
+    (menu.saves, menu.doomed) = (saves(), None);
     commands.spawn((Root, full(), ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }, GlobalZIndex(10))).with_children(|p| {
         p.spawn((Page::Home, full())).with_children(|p| {
             p.spawn(at(LEFT, TOP - 4.0)).with_child(stencil(&f, "NIGHT SIEGE", 110.0, 600, BONE));
             p.spawn(Node { max_width: px(900), ..at(LEFT, TOP + 150.0) }).with_child((Label::Warning, text(&f, "", TEXT, BONE)));
             p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
-                if let Some((_, m)) = latest(false) {
+                if let Some((_, m)) = menu.saves.iter().find(|s| s.1.seats.is_empty()) {
                     p.spawn(row(28.0)).with_children(|p| {
                         p.spawn(item(&f, "Продолжить", ITEM, Press::Load(false)));
-                        p.spawn(text(&f, label(&m), TEXT, DIM));
+                        p.spawn(text(&f, label(m), TEXT, DIM));
                     });
                 }
                 p.spawn(item(&f, "Новая партия", ITEM, Press::Page(Page::New)));
+                if menu.saves.len() > 1 {
+                    p.spawn(item(&f, "Сохранения", ITEM, Press::Page(Page::Saves)));
+                }
                 p.spawn(item(&f, "Игра по сети", ITEM, Press::Page(Page::Net)));
                 p.spawn(item(&f, "Управление", ITEM, Press::Page(Page::Help)));
                 p.spawn(item(&f, "Настройки", ITEM, Press::Page(Page::Settings)));
                 p.spawn(item(&f, "Выйти", ITEM, Press::Quit));
+            });
+        });
+        p.spawn((Page::Saves, full())).with_children(|p| {
+            p.spawn(title(&f, "СОХРАНЕНИЯ"));
+            p.spawn((Saved, Scroll, Node { width: px(1500), height: px(700), flex_direction: FlexDirection::Column, row_gap: px(24), overflow: Overflow::scroll_y(), ..at(LEFT, BODY) }));
+            p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
+                p.spawn((Label::Error, text(&f, "", TEXT, ALARM)));
+                escape(p, &f, "Назад");
             });
         });
         p.spawn((Page::Help, full())).with_children(|p| crate::screens::help(p, &f));
@@ -132,6 +167,27 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Ba
             });
         });
     });
+}
+
+/// Список сохранений: собирается заново, когда одно удалили или спросили об удалении.
+#[allow(clippy::type_complexity)]
+fn list(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, all: Query<Entity, With<Saved>>, fresh: Query<(), Added<Saved>>, mut was: Local<(Vec<String>, Option<usize>)>) {
+    let now = (menu.saves.iter().map(|s| s.0.clone()).collect(), menu.doomed);
+    if *was == now && fresh.is_empty() {
+        return;
+    }
+    *was = now;
+    for e in &all {
+        commands.entity(e).despawn_children().with_children(|p| {
+            for (k, (_, m)) in menu.saves.iter().enumerate() {
+                p.spawn(Node { flex_shrink: 0.0, ..row(36.0) }).with_children(|p| {
+                    p.spawn(Node { width: px(760), flex_shrink: 0.0, overflow: Overflow::clip(), ..default() }).with_child(item(&f, label(m), 32.0, Press::Open(k)));
+                    p.spawn(Node { width: px(330), flex_shrink: 0.0, ..default() }).with_child(text(&f, ago(m), TEXT, DIM));
+                    p.spawn(item(&f, if menu.doomed == Some(k) { "Точно удалить" } else { "Удалить" }, 28.0, Press::Erase(k)));
+                });
+            }
+        });
+    }
 }
 
 /// Настройки партии: слева название, справа значение и то, чем его меняют.
@@ -219,7 +275,7 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut l: ResMut<L
         }
         // Из лобби — назад к поиску, оттуда — в начало.
         menu.page = if menu.page == Page::Lobby { Page::Net } else { Page::Home };
-        menu.error = None;
+        (menu.error, menu.doomed) = (None, None);
         if l.client.is_some() {
             l.leave();
         }
@@ -243,7 +299,10 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut l: ResMut<L
 }
 
 fn waiting(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Back>) {
-    commands.spawn((Wait, full(), waiting_sheet(&back), GlobalZIndex(10))).with_children(|p| waiting_text(p, &f, menu.setup.seed));
+    commands.spawn((Wait, full(), waiting_sheet(&back), GlobalZIndex(10))).with_children(|p| {
+        waiting_text(p, &f, menu.setup.seed);
+        p.spawn(Node { position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| escape(p, &f, "Отменить"));
+    });
 }
 pub fn waiting_sheet(back: &Back) -> impl Bundle + use<> {
     ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }
@@ -262,7 +321,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(OnExit(Phase::Menu), close::<Root>)
         .add_systems(OnEnter(Phase::Loading), waiting)
         .add_systems(OnExit(Phase::Loading), close::<Wait>)
-        .add_systems(Update, (keys, write).run_if(in_state(Phase::Menu)));
+        .add_systems(Update, (keys, write, list).run_if(in_state(Phase::Menu)));
 }
 
 #[cfg(test)]
