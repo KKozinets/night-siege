@@ -250,6 +250,7 @@ impl City {
         c.halls();
         c.bloom();
         c.signs();
+        c.bars();
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();

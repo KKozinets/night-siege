@@ -24,7 +24,7 @@ fn color(b: B) -> [u8; 3] {
         B::Door | B::DoorOpen => [230, 120, 20],
         B::Locked => [180, 60, 20],
         B::Boards => [110, 60, 20],
-        B::Glass => [150, 210, 240],
+        B::Glass | B::Grate => [150, 210, 240],
         B::Stair => [255, 0, 200],
         B::Ladder => [200, 0, 255],
         B::Floor => [230, 215, 190],

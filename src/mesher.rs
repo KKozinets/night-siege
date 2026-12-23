@@ -356,10 +356,10 @@ fn windows(r: &Region) -> Vec<bool> {
     for z in 1..W - 1 {
         for x in 1..W - 1 {
             let c = at(x, 0, z);
-            for y in (0..NY as usize).filter(|y| r.b[c + y] == B::Glass) {
+            for y in (0..NY as usize).filter(|y| matches!(r.b[c + y], B::Glass | B::Grate)) {
                 let covered = |i: usize| r.b[i + y..i + NY as usize].iter().any(|b| full(*b));
                 let (sx, sz) = (NY as usize, (NY * W) as usize);
-                out[c + y] = [c - sx, c + sx, c - sz, c + sz].into_iter().any(|i| !full(r.b[i + y]) && r.b[i + y] != B::Glass && covered(i));
+                out[c + y] = [c - sx, c + sx, c - sz, c + sz].into_iter().any(|i| !full(r.b[i + y]) && !matches!(r.b[i + y], B::Glass | B::Grate) && covered(i));
             }
         }
     }
