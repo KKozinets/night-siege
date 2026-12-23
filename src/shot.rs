@@ -1,7 +1,7 @@
 //! Проверочный запуск из командной строки: снять кадры с заданных мест и выйти.
 //!
 //! `--seed 1` — номер города. Каждый `--shot путь.png` начинает новый кадр, следующие за ним ключи относятся к нему:
-//! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
+//! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--weather rain|storm|fog`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
 //! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
@@ -149,6 +149,14 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 s.stage.at = Some(v.try_into().map_err(|_| "--at: нужны x,y,z,yaw,pitch".to_string())?);
             }
             "--hour" => s.stage.hour = Some(num(value()?)?),
+            "--weather" => {
+                s.stage.sky = Some(match value()?.as_str() {
+                    "rain" => sim::Sky::Rain,
+                    "storm" => sim::Sky::Storm,
+                    "fog" => sim::Sky::Fog,
+                    v => return Err(format!("--weather: rain, storm или fog, а не {v}")),
+                });
+            }
             "--body" => s.stage.body = Some(num(value()?)?),
             "--steps" => s.steps = num(value()?)? as u32,
             "--kit" => s.stage.kit = true,
@@ -250,7 +258,7 @@ fn run(
         return;
     };
     let Some(n) = q.wait else {
-        s.stage(&Stage { loot: false, ..shot.stage.clone() });
+        s.stage(&Stage { loot: false, sky: shot.stage.sky.or(Some(sim::Sky::Clear)), ..shot.stage.clone() });
         // То, что дано сразу, новостью не считается, подобранное — считается.
         hud.reset(&s.now().me);
         if shot.stage.loot {
@@ -337,11 +345,11 @@ mod tests {
 
     #[test]
     fn several_shots() {
-        let a = args("--seed 3 --shot a.png --at 1,2,3,-1.5,0.2 --light --shot b.png --hour 23.5 --body 3").unwrap();
+        let a = args("--seed 3 --shot a.png --at 1,2,3,-1.5,0.2 --light --shot b.png --hour 23.5 --weather fog --body 3").unwrap();
         assert_eq!((a.seed, a.shots.len()), (Some(3), 2));
         assert_eq!(a.shots[0].stage.at, Some([1.0, 2.0, 3.0, -1.5, 0.2]));
         assert!(a.shots[0].light && !a.shots[1].light);
-        assert_eq!(a.shots[1].stage.hour, Some(23.5));
+        assert_eq!((a.shots[1].stage.hour, a.shots[1].stage.sky), (Some(23.5), Some(sim::Sky::Fog)));
         let a = args("--size 1920x1080 --shot m.png --menu new --shot b.png --bag --point Bandage --state 36,80,15,90").unwrap();
         assert_eq!((a.size, a.shots[0].menu(), a.shots[1].menu()), ((1920, 1080), true, false));
         assert_eq!((a.shots[1].point, a.shots[1].stage.body_at), (Some(Item::Bandage), Some([36.0, 80.0, 15.0, 90.0])));

@@ -1,8 +1,9 @@
 //! Подсказки первых минут: что нажать и чем это кончится. Каждая появляется там, где пригодится, и один раз.
-//! Кто сделал сам, тому не подсказывают. Что уже показано, хранится в `guide.txt` рядом с настройками.
+//! Кто сделал сам, тому не подсказывают. Что уже показано, хранится в `guide.txt`,
+//! выключатель стоит на экране настроек. Клавиши называются те, что выбрал игрок.
 use crate::{
     Phase,
-    keys::Action,
+    keys::{Action, Keys},
     player::{LIE, SIT, STAND},
     session::{Me, Person, Session, View, melee},
     settings::Settings,
@@ -11,7 +12,7 @@ use crate::{
 };
 use bevy::{prelude::*, ui::FocusPolicy};
 use std::path::PathBuf;
-use world::{B, Cell, V3, World, dist, mid};
+use world::{B, Cell, V3, World, dist};
 
 /// Чему учит подсказка. Порядок — кто важнее, если к месту сразу две.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -83,9 +84,8 @@ impl Lesson {
     fn urgent(self) -> bool {
         matches!(self, Run | Heal | Stab | Crouch)
     }
-    /// Клавиша, а под пальцы — кнопка или сторона экрана. Названия те же, что на экране управления.
-    /// Клавиши подсказки: какие сейчас выбраны, решает экран «Управление».
-    fn actions(self) -> &'static [Action] {
+    /// Чем это делают.
+    fn acts(self) -> &'static [Action] {
         match self {
             Walk => &[Action::Ahead, Action::Left, Action::Back, Action::Right],
             Run => &[Action::Run],
@@ -99,7 +99,7 @@ impl Lesson {
             Heal => &[Action::Heal],
         }
     }
-    /// Место или кнопка на экране телефона.
+    /// То же под пальцами: кнопка или сторона экрана, как на странице управления.
     fn button(self) -> &'static str {
         match self {
             Walk | Run => "Слева",
@@ -109,10 +109,12 @@ impl Lesson {
             Bag => "Сумка",
             Board => "Доска",
             Lamp => "Фонарь",
-            // Быстрый ряд на телефоне подписан обычными цифрами.
             Drink => "5",
             Heal => "6",
         }
+    }
+    fn names(self, touch: bool, keys: &Keys) -> Vec<&'static str> {
+        if touch { vec![self.button()] } else { self.acts().iter().map(|a| keys.name(*a)).collect() }
     }
     fn text(self, touch: bool) -> &'static str {
         match self {
@@ -120,14 +122,14 @@ impl Lesson {
             Walk => "Идите. Осматриваются мышью",
             Run if touch => "Отведите палец дальше, чтобы бежать: шагом от погони не уйти",
             Run => "Бегите: шагом от погони не уйти, а сил хватит ненадолго",
-            Heal => "Остановите кровь, пока она не унесла всё здоровье",
+            Heal => "Остановите кровь: пока она идёт, здоровье уходит",
             Stab => "Бейте в спину, пока вас не заметили: часто хватает одного удара",
             Crouch => "Пригнитесь: зомби заметит вас только вблизи и не услышит шагов",
             Door => "Открывайте дверь пригнувшись, тогда скрип слышно только рядом",
             Search => "Держите, пока круг не замкнётся, иначе обыск начнётся заново",
             Close => "Закройте за собой: открытую дверь зомби заметят и проверят",
             Bag => "Откройте сумку: в ней находки и раны. Время при этом идёт",
-            Board => "Прибейте доску: дверь продержится дольше, но стук услышат рядом",
+            Board => "Прибейте доску: дверь продержится дольше, но стук услышат зомби",
             Lamp => "Включите фонарик. Ночью зомби видят его издалека",
             Drink => "Попейте: пока воды мало, здоровье не восстанавливается",
         }
@@ -157,8 +159,8 @@ struct Shown {
 
 #[derive(Resource)]
 pub struct Guide {
-    /// Показывать ли вообще: выключатель на экране настроек.
-    pub on: bool,
+    /// Показывать ли вообще. За этим следит `switch`.
+    on: bool,
     known: [bool; N],
     now: Option<Shown>,
     rest: f32,
@@ -197,17 +199,14 @@ impl Guide {
     fn parse(text: &str) -> Self {
         let mut g = Self::default();
         for l in text.lines().map(str::trim) {
-            if l == "off" {
-                g.on = false;
-            } else if let Some(l) = Lesson::named(l) {
+            if let Some(l) = Lesson::named(l) {
                 g.known[l as usize] = true;
             }
         }
         g
     }
     fn write(&self) -> String {
-        let known = ALL.into_iter().filter(|l| self.known[*l as usize]).map(Lesson::code);
-        known.chain((!self.on).then_some("off")).map(|s| format!("{s}\n")).collect()
+        ALL.into_iter().filter(|l| self.known[*l as usize]).map(|l| format!("{}\n", l.code())).collect()
     }
     fn save(&self) {
         if !self.keep {
@@ -219,13 +218,15 @@ impl Guide {
         }
     }
     /// Выключить или включить. Включённые заново начинаются сначала.
-    fn flip(&mut self) {
-        self.on = !self.on;
-        self.now = None;
-        if self.on {
-            self.known = [false; N];
+    fn switch(&mut self, on: bool) {
+        if self.on == on {
+            return;
         }
-        self.save();
+        (self.on, self.now) = (on, None);
+        if on {
+            self.known = [false; N];
+            self.save();
+        }
     }
     /// Для снимка: эта подсказка на экране и не гаснет.
     pub fn pose(&mut self, l: Option<Lesson>) {
@@ -250,7 +251,7 @@ impl Guide {
             Walk => self.still.is_some_and(|t| t > LOST),
             Door => hint.starts_with(SHUT) && !low,
             Search => hint.contains(RUMMAGE) && me.act.is_none(),
-            Close => a.door.is_some_and(|d| (1.6..7.0).contains(&d)),
+            Close => a.door.is_some_and(|d| (1.2..7.0).contains(&d)),
             Bag => self.bag > self.had && me.act.is_none(),
             Board => me.boards && hint.contains(NAIL) && me.act.is_none(),
             Lamp => !own.light && !(5.5..21.0).contains(&clock),
@@ -355,7 +356,7 @@ fn door(w: &World, p: &Person) -> Option<Cell> {
 /// Кто из зомби рядом и на виду.
 fn around(w: &World, v: &View, own: &Person, left: Option<Cell>) -> Around {
     let from = eye(own);
-    let mut a = Around { door: left.filter(|c| w.get(*c) == B::DoorOpen).map(|c| dist(own.p, mid(c))), ..default() };
+    let mut a = Around { door: left.filter(|c| w.get(*c) == B::DoorOpen).map(|c| dist(own.p, [c[0] as f32 + 0.5, own.p[1], c[2] as f32 + 0.5])), ..default() };
     for b in v.bodies.iter().filter(|b| !b.dead) {
         let d = dist(own.p, b.p);
         if d > if b.hunting { CHASED } else { NEAR } || !w.sees(from, [b.p[0], b.p[1] + 1.5, b.p[2]]) {
@@ -393,7 +394,7 @@ struct Words;
 const HIGH: f32 = 72.0;
 const LOWER: f32 = 112.0;
 /// Самая длинная строка.
-const WIDE: f32 = 760.0;
+const WIDE: f32 = 960.0;
 const NARROW: f32 = 470.0;
 
 fn setup(mut commands: Commands, f: Res<Fonts>) {
@@ -409,7 +410,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     });
 }
 
-fn draw(g: Res<Guide>, set: Res<Settings>, s: Option<Res<Session>>, screen: Res<Screen>, f: Res<Fonts>, mut place: Single<&mut Node, (With<Place>, Without<Key>)>, mut keys: Query<(&Key, &mut Node, &Children), Without<Place>>, mut texts: Query<&mut Text, Without<Words>>, mut words: Single<&mut Text, With<Words>>) {
+fn draw(g: Res<Guide>, s: Option<Res<Session>>, screen: Res<Screen>, (f, set): (Res<Fonts>, Res<Settings>), mut place: Single<&mut Node, (With<Place>, Without<Key>)>, mut keys: Query<(&Key, &mut Node, &Children), Without<Place>>, mut texts: Query<&mut Text, Without<Words>>, mut words: Single<&mut Text, With<Words>>) {
     // Беда с товарищем написана на том же месте и важнее.
     let clear = s.is_some_and(|s| {
         let v = s.now();
@@ -418,7 +419,7 @@ fn draw(g: Res<Guide>, set: Res<Settings>, s: Option<Res<Session>>, screen: Res<
     let now = g.now.filter(|_| clear && g.on && *screen == Screen::Game);
     show(&mut place, now.is_some());
     let Some(n) = now else { return };
-    let names: Vec<&str> = if f.touch { vec![n.what.button()] } else { n.what.actions().iter().map(|a| set.keys.name(*a)).collect() };
+    let names = n.what.names(f.touch, &set.keys);
     for (k, mut node, kids) in &mut keys {
         let name = names.get(k.0).copied().unwrap_or_default();
         show(&mut node, !name.is_empty());
@@ -436,15 +437,14 @@ fn enter(s: Res<Session>, mut g: ResMut<Guide>) {
     g.reset(&s.now().me);
 }
 /// Снимок показывает только ту подсказку, которую просили ключом.
-fn recall(mut g: ResMut<Guide>, auto: Option<Res<Shots>>) {
+fn recall(mut g: ResMut<Guide>, set: Res<Settings>, auto: Option<Res<Shots>>) {
     if auto.is_none() {
-        *g = Guide::load();
+        *g = Guide { on: set.hints(), ..Guide::load() };
     }
 }
-/// Выключатель живёт в настройках.
-fn obey(set: Res<Settings>, mut g: ResMut<Guide>) {
-    if set.is_changed() && g.keep && g.on != set.hints() {
-        g.flip();
+fn switch(set: Res<Settings>, mut g: ResMut<Guide>, auto: Option<Res<Shots>>) {
+    if set.is_changed() && auto.is_none() {
+        g.switch(set.hints());
     }
 }
 fn leave(mut g: ResMut<Guide>, mut place: Single<&mut Node, With<Place>>) {
@@ -457,7 +457,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, (setup, recall))
         .add_systems(OnEnter(Phase::Play), enter)
         .add_systems(OnExit(Phase::Play), leave)
-        .add_systems(Update, obey)
+        .add_systems(Update, switch)
         .add_systems(Update, (follow, draw).chain().run_if(in_state(Phase::Play)));
 }
 
@@ -611,16 +611,16 @@ mod tests {
         assert_eq!(d.live(60.0), Some(Door));
         d.screen = Screen::Game;
         d.live(MOST);
-        d.g.flip();
+        d.g.switch(false);
         assert_eq!(d.live(30.0), None);
-        d.g.flip();
+        d.g.switch(true);
         assert_eq!(d.live(REST + 1.0), Some(Door));
     }
 
     #[test]
     fn file_survives_garbage() {
-        let g = Guide::parse("door\r\nчто-то\n bag \noff\n");
-        assert!(!g.on && g.known[Door as usize] && g.known[Bag as usize] && !g.known[Run as usize]);
+        let g = Guide::parse("door\r\nчто-то\n bag \n");
+        assert!(g.known[Door as usize] && g.known[Bag as usize] && !g.known[Run as usize]);
         assert_eq!(Guide::parse(&g.write()).known, g.known);
         assert!(ALL.into_iter().enumerate().all(|(k, l)| l as usize == k && Lesson::named(l.code()) == Some(l)));
     }
@@ -628,12 +628,10 @@ mod tests {
     /// Подсказка называет клавишу или кнопку с экрана управления, помещается в две строки и ничем не кончается, как и остальные надписи.
     #[test]
     fn texts_fit() {
-        use crate::{input::Hold, touch};
         for l in ALL {
             for touch in [false, true] {
-                let s = l.text(touch);
-                assert!(touch::HELP.iter().any(|h| h.0.contains(&l.button())), "{}", l.button());
-                assert!(l.actions().iter().all(|a| crate::input::HELP.iter().any(|h| h.0.iter().any(|k| matches!(k, Hold::Own(b) if b == a)))), "{l:?}");
+                let (s, keys) = (l.text(touch), l.names(touch, &Keys::default()));
+                assert!(!keys.is_empty() && keys.iter().all(|k| !k.is_empty()) && (!touch || crate::touch::HELP.iter().any(|h| h.0.contains(&keys[0]))), "{keys:?}");
                 // Знак этого шрифта в среднем уже половины его высоты.
                 let (size, wide) = if touch { (28.0, NARROW) } else { (27.0, WIDE) };
                 assert!(s.chars().count() as f32 * size * 0.47 < 2.0 * wide * 0.92, "{s}");
@@ -657,7 +655,7 @@ mod tests {
                         continue;
                     }
                     // Вперёд — это минус синус и минус косинус поворота.
-                    (g.players[0].p, g.players[0].yaw, g.players[0].pitch) = (mid(p), (dx as f32).atan2(dz as f32), -0.5);
+                    (g.players[0].p, g.players[0].yaw, g.players[0].pitch) = (world::mid(p), (dx as f32).atan2(dz as f32), -0.5);
                     if let Some(h) = g.hint(0).filter(|_| g.target(0).is_some_and(|t| want.contains(&t.1))) {
                         return Some((h, c));
                     }
@@ -671,5 +669,21 @@ mod tests {
         assert!(h.starts_with(SHUT) && h.contains(NAIL), "{h}");
         g.c.w.set_door(c, B::DoorOpen);
         assert!(g.hint(0).unwrap().starts_with(OPEN));
+        // Открытую дверь находим сами, тем же лучом.
+        let p = &g.players[0];
+        let own = Person { p: p.p, yaw: p.yaw, pitch: p.pitch, ..Desk::new().own };
+        let left = door(&g.c.w, &own);
+        assert!(left.is_some_and(|d| d[0] == c[0] && d[2] == c[2]), "{left:?}");
+        // Зомби в шаге перед человеком: спиной, лицом и в погоне.
+        let mut b = crate::session::Walker { id: 0, p: [p.p[0] - p.yaw.sin() * 0.8, p.p[1], p.p[2] - p.yaw.cos() * 0.8], yaw: p.yaw, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, dead: false, breed: sim::Breed::Plain, searching: false };
+        let mut look = |yaw: f32, hunting: bool| {
+            (b.yaw, b.hunting) = (yaw, hunting);
+            let a = around(&g.c.w, &View { bodies: vec![b], ..default() }, &own, left);
+            assert!(a.door.is_some_and(|d| d < 1.2));
+            (a.chased, a.calm, a.back)
+        };
+        assert_eq!(look(own.yaw, false), (false, true, true));
+        assert_eq!(look(own.yaw + std::f32::consts::PI, false), (false, true, false));
+        assert_eq!(look(own.yaw, true), (true, false, false));
     }
 }

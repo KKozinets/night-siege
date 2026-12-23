@@ -36,7 +36,7 @@ fn soaks(b: B) -> f32 {
         B::Stucco | B::StuccoG | B::StuccoR | B::StuccoB | B::StuccoY | B::Clinker | B::Siding | B::Lino | B::Bath | B::Stove | B::Sink | B::Fridge => 0.09,
         B::Wood | B::WoodD | B::Floor | B::Parquet | B::Door | B::Locked | B::Boards | B::Planks | B::Log | B::Table => 0.16,
         B::Wallpaper => 0.22,
-        B::Carpet | B::Cloth | B::Bed | B::Sofa | B::Snow | B::Grass | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Crop | B::Slime => 0.6,
+        B::Carpet | B::Cloth | B::Bed | B::Sofa | B::Snow | B::Grass | B::Chalk | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Crop | B::Slime => 0.6,
         // Мебель, полки, ящики: рассеивают и глушат.
         _ => 0.3,
     }
@@ -104,11 +104,10 @@ impl Hall {
     }
     /// Отзвук слева и справа.
     pub fn step(&mut self, x: f32) -> [f32; 2] {
-        let mut out = [0.0; LINES];
         for i in 0..LINES {
             self.low[i] += (self.line[i][self.at[i]] * self.keep[i] - self.low[i]) * (1.0 - self.dark);
         }
-        out.copy_from_slice(&self.low);
+        let out = self.low;
         let spread = out.iter().sum::<f32>() * 2.0 / LINES as f32;
         for i in 0..LINES {
             self.line[i][self.at[i]] = out[i] - spread + x * self.feed;

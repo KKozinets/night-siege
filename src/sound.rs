@@ -116,6 +116,8 @@ impl Kind {
             Fx::Pop => Kind::Pop,
             Fx::Trap => Kind::Trap,
             Fx::Alarm => Kind::Alarm,
+            // Гром звучит в weather.rs, `play` его пропускает.
+            Fx::Thunder => Kind::Blast,
         }
     }
     /// Громкость и расстояние в блоках, до которого звук слышно в полную силу. Дальше гаснет с квадратом.
@@ -811,7 +813,7 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
     let (view, eye) = (s.now(), eye.translation);
     let me = view.people[s.me()];
     let alive = || view.bodies.iter().filter(|b| !b.dead);
-    for &(f, q) in &news.0 {
+    for &(f, q) in news.0.iter().filter(|f| f.0 != Fx::Thunder) {
         let p = Vec3::from(q);
         // Что именно звенит, видно по ловушке на этом месте.
         let what = view.traps.iter().find(|t| Vec3::from(t.1).distance_squared(p) < 0.01).map(|t| t.0);
