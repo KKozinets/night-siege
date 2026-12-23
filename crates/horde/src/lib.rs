@@ -22,7 +22,7 @@ pub use pack::{Group, Order, Task};
 pub use path::{around, ledge};
 pub use peek::Whisper;
 pub use save::Flow;
-pub use sleep::{AWAY, Sleeper};
+pub use sleep::Sleeper;
 pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, leads, reach, shut, stroll, yard};
 

@@ -30,6 +30,8 @@ fn sight(at: Cell) -> Event {
 fn hive_does_not_know_where_the_human_is() {
     let play = |at: V3| {
         let mut g = game(4, at);
+        // Вдали от человека тела ходят крупными шагами и оказываются на долю клетки в стороне. Здесь сравнивается разум, поэтому шаг у всех один.
+        g.rules.horde.away = f32::INFINITY;
         let mut m = Mind::new(&g);
         let mut all = vec![];
         for n in 0..1800 {

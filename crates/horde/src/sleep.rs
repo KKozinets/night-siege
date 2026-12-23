@@ -4,8 +4,7 @@
 //! Спящий не видит. Он слышит шаги и шум, но хуже обычного, и просыпается насовсем: дальше это обычное тело ближайшей стаи.
 use crate::*;
 
-/// Дальше этого от всех людей тело считается раз в `LAZY` шагов. Больше, чем видит игрок (`net::SIGHT` с запасом), поэтому разницу не заметить.
-pub const AWAY: f32 = 170.0;
+/// Дальше `Tuning::away` от всех людей тело считается раз в столько шагов.
 pub(crate) const LAZY: u32 = 8;
 /// Спящих больше этого в город не ставят, какой бы ни была плотность.
 const MOST: usize = 8000;
@@ -13,8 +12,8 @@ const MOST: usize = 8000;
 const NEAR: f32 = 44.0;
 /// Если его при этом видно, он ждёт в списке, но не ближе этого.
 const HERE: f32 = 14.0;
-/// Место тела, до которого всем людям дальше этого, можно отдать другому спящему: на экранах его давно нет.
-const GONE: f32 = AWAY + 40.0;
+/// Место тела, до которого всем людям на столько дальше `Tuning::away`, можно отдать другому спящему: на экранах его давно нет.
+const GONE: f32 = 40.0;
 /// Проснувшийся идёт в стаю не дальше этого. Нет такой — начинает свою.
 const PACK: f32 = 40.0;
 /// Ближе этого к началу партии никто не спит.
@@ -40,6 +39,8 @@ impl Horde {
         self.dorm = Some(self.groups.len());
         self.groups.push(Group { lair: true, ..Group::new(Task::Ambush, String::new(), vec![], None, true) });
         let (w, nav) = (&env.city.w, env.nav);
+        // Свои случайные числа: сколько бы ни спало, остальная партия на этом сиде та же.
+        let mut r = Rng::new((nav.cells.len() as u64) << 32 ^ idx(cell(start)) as u64);
         let busy: Vec<bool> = env.city.places.iter().map(|p| env.tune.lairs.iter().any(|l| p.name.starts_with(&l.name))).collect();
         let mut near: Set<Cell> = Set::default();
         // Смесь видов одна на квартал: считать её у каждого тела долго.
@@ -49,7 +50,7 @@ impl Horde {
             if self.sleepers.len() >= want {
                 break;
             }
-            let n = env.rng.range(0, nav.cells.len() as i32) as usize;
+            let n = r.range(0, nav.cells.len() as i32) as usize;
             let c = nav.cells[n];
             // Под крышей, на полу, куда можно дойти, и не посреди улицы.
             if env.links[n] == FAR || w.get(c) != B::Air || dist(mid(c), start) < START || near.contains(&slot(c)) {
@@ -61,9 +62,9 @@ impl Horde {
             near.insert(slot(c));
             // Стоят лицом к стене, если она рядом.
             let wall = [[1, 0], [-1, 0], [0, 1], [0, -1]].into_iter().find(|d| !w.get([c[0] + d[0], c[1] + 1, c[2] + d[1]]).clear());
-            let yaw = wall.map_or(env.rng.f() * std::f32::consts::TAU, |d| math::atan2(-d[0] as f32, -d[1] as f32));
+            let yaw = wall.map_or(r.f() * std::f32::consts::TAU, |d| math::atan2(-d[0] as f32, -d[1] as f32));
             let mix = mixes.entry((c[0] >> 5, c[2] >> 5)).or_insert_with(|| env.tune.breeds.mix(env.city, mid(c), self.night));
-            self.sleepers.push(Sleeper { node: n as u32, yaw, breed: Breeds::pick(mix, env.rng) });
+            self.sleepers.push(Sleeper { node: n as u32, yaw, breed: Breeds::pick(mix, &mut r) });
         }
     }
 
@@ -87,9 +88,9 @@ impl Horde {
         });
         let mut old = 0;
         for s in up {
-            let mut b = Body::new(mid(nav.cells[s.node as usize]), dorm, s.node, env.rng).of(s.breed, env.tune);
+            let mut b = Body::new(mid(nav.cells[s.node as usize]), dorm, s.node, &mut Rng::new(s.node as u64)).of(s.breed, env.tune);
             (b.yaw, b.turn, b.asleep) = (s.yaw, s.yaw, true);
-            match (old..self.bodies.len()).find(|&i| self.bodies[i].asleep && self.bodies[i].alive() && nearest(humans, self.bodies[i].p) > GONE) {
+            match (old..self.bodies.len()).find(|&i| self.bodies[i].asleep && self.bodies[i].alive() && nearest(humans, self.bodies[i].p) > env.tune.away + GONE) {
                 Some(i) => {
                     let o = std::mem::replace(&mut self.bodies[i], b);
                     self.sleepers.push(Sleeper { node: o.node, yaw: o.yaw, breed: o.breed });

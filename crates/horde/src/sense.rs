@@ -53,7 +53,7 @@ impl Horde {
             let chase = self.bodies[i].mode == Mode::Chase;
             // Далеко от всех людей тело живёт теми же правилами, но крупными шагами. Каждый шаг в своей очереди, чтобы работа шла ровно.
             let b = &mut self.bodies[i];
-            let dt = if !chase && nearest(humans, p) > AWAY {
+            let dt = if !chase && nearest(humans, p) > env.tune.away {
                 b.late += dt;
                 if b.asleep || !(self.tick.wrapping_add(i as u32)).is_multiple_of(LAZY) {
                     continue;

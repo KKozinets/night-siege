@@ -16,6 +16,8 @@ pub struct Tuning {
     pub reflex: Reflex,
     pub growth: Growth,
     pub lairs: Vec<Lair>,
+    /// Дальше этого от всех людей тела считаются крупными шагами. Должно быть больше, чем видит игрок (`net::SIGHT`).
+    pub away: f32,
     pub sleep: Sleep,
     pub breeds: Breeds,
 }
