@@ -677,6 +677,27 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             p
         }
         L::Board => board(u, v),
+        L::Trim => {
+            // Старая масляная краска: потёртая, кое-где до дерева и штукатурки.
+            let (blot, grain) = (fbm(u, v, 4, 4, 121), fbm(u, v, 48, 2, 122));
+            let peel = step(0.7, 0.74, fbm(u, v, 9, 4, 123));
+            px(mix(mul(rgb(0xc2bcab), (0.84 + 0.22 * blot) * (0.95 + 0.1 * grain)), rgb(0x8f8268), peel * 0.6), grain * 0.002 - peel * 0.004, 0.8)
+        }
+        L::Tin => {
+            // Оцинковка: пятна цинка и редкая ржавчина.
+            let (blot, spot) = (fbm(u, v, 3, 4, 124), noise(u, v, 14, 14, 125));
+            let rust = step(0.55, 0.85, fbm(u, v, 5, 4, 126));
+            px(mix(mul(rgb(0x737a7e), 0.8 + 0.22 * blot + 0.1 * spot), rgb(0x6b5443), rust * 0.35), 0.001 * spot, 0.55 + 0.25 * rust)
+        }
+        L::Kerb => {
+            // Бортовой камень метровыми кусками.
+            let mut p = concrete(u, v, rgb(0xa29f96), 127);
+            let joint = (u * 2.0).fract().min(1.0 - (u * 2.0).fract()).min((v * 2.0).fract().min(1.0 - (v * 2.0).fract()));
+            let k = step(0.0, 0.015, joint);
+            p.c = mul(p.c, 0.45 + 0.55 * k);
+            p.h += k * 0.006;
+            p
+        }
         L::Wood => planks(u, v, 8, rgb(0x86704f), rgb(0xa68c67), 26),
         L::WoodD => planks(u, v, 8, rgb(0x4d3421), rgb(0x79573a), 27),
         L::Roof => {
@@ -696,7 +717,8 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             // Профнастил с ржавчиной.
             let rib = ((u * 16.0 * std::f32::consts::TAU).sin() * 1.6).clamp(-1.0, 1.0) * 0.5 + 0.5;
             let mut p = painted(u, v, rgb(0x7d868a), 31);
-            p.c = mul(p.c, 0.75 + 0.3 * rib);
+            // Ржавчина бледная: на ровных скатах яркие пятна повторялись бы заметной сеткой.
+            p.c = mul(mix(p.c, rgb(0x777d7e), 0.6), 0.75 + 0.3 * rib);
             p.h += rib * 0.02;
             p
         }

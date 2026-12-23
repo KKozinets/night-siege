@@ -131,6 +131,10 @@ pub enum L {
     WardrobeB,
     /// Картонная коробка.
     Carton,
+    /// Крашеные доски и лепнина, оцинкованная жесть, бортовой камень.
+    Trim,
+    Tin,
+    Kerb,
     // Дальше только то, что качается на ветру: шейдер узнаёт эти слои по номеру. Новые неподвижные слои — выше.
     /// Пучок травы, ветка листьев, ветка хвои.
     Tuft,
@@ -145,7 +149,7 @@ pub const ALL: [L; LAYERS] = {
     [
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
-        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, PaperE, PaperF, PaperG, PaperH, PaperI, PaperJ, DadoG, DadoB, DadoT, TileW, TileB, Lining, LogIn, Plaster, Swatch, Art, SofaB, SofaC, BlanketB, BlanketC, DrapeA, DrapeB, Rug, Veneer, VeneerD, CabinetB, WardrobeB, Carton,
+        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, PaperE, PaperF, PaperG, PaperH, PaperI, PaperJ, DadoG, DadoB, DadoT, TileW, TileB, Lining, LogIn, Plaster, Swatch, Art, SofaB, SofaC, BlanketB, BlanketC, DrapeA, DrapeB, Rug, Veneer, VeneerD, CabinetB, WardrobeB, Carton, Trim, Tin, Kerb,
         Tuft, Sprig, Twig,
     ]
 };
@@ -223,7 +227,7 @@ pub fn wreck(b: B) -> bool {
     matches!(b, B::Slime | B::Burnt | B::Dirt)
 }
 /// Пол под клеткой, если она в помещении: над ней есть потолок, под ней настелен пол.
-fn indoors(c: Cell, get: &impl Fn(Cell) -> B) -> Option<B> {
+pub fn indoors(c: Cell, get: &impl Fn(Cell) -> B) -> Option<B> {
     let roof = (1..=FLOOR).map(|d| get([c[0], c[1] + d, c[2]])).any(|b| b.floor() || wreck(b) || matches!(b, B::Roof | B::RoofR | B::WoodD));
     let floor = (1..=FLOOR).map(|d| get([c[0], c[1] - d, c[2]])).find(|b| full(*b))?;
     // Выгоревший или заросший пол: стены всё равно в обоях, а каких, видно по уцелевшему полу рядом.
@@ -301,6 +305,8 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         B::Wood => L::Wood,
         B::WoodD => L::WoodD,
         B::Roof if down => L::Ceiling,
+        // Торец плоской крыши — та же стена, что под ним, а не метровая полоса рубероида.
+        B::Roof if !up && facade(get(add(at, [0, -1, 0]))) && !full(get(add(at, [0, 1, 0]))) => face(get(add(at, [0, -1, 0])), dir, add(at, [0, -1, 0]), get),
         B::Roof => L::Roof,
         B::RoofR => L::RoofR,
         B::Metal => L::Metal,
@@ -390,7 +396,7 @@ pub struct Shape {
 pub fn add(c: Cell, d: Cell) -> Cell {
     [c[0] + d[0], c[1] + d[1], c[2] + d[2]]
 }
-fn hash(c: Cell) -> u32 {
+pub fn hash(c: Cell) -> u32 {
     let h = (c[0] as u32).wrapping_mul(0x9E37_79B1) ^ (c[1] as u32).wrapping_mul(0x85EB_CA77) ^ (c[2] as u32).wrapping_mul(0xC2B2_AE3D);
     (h ^ (h >> 15)).wrapping_mul(0x27D4_EB2F) >> 8
 }
@@ -404,7 +410,7 @@ pub fn facing(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
     (0..4).max_by_key(|&k| (score(k), 4 - k)).unwrap_or(0)
 }
 /// Дверь и окно стоят вдоль стены. true — стена идёт вдоль X.
-fn wall_along_x(c: Cell, get: &impl Fn(Cell) -> B, same: impl Fn(B) -> bool) -> bool {
+pub fn wall_along_x(c: Cell, get: &impl Fn(Cell) -> B, same: impl Fn(B) -> bool) -> bool {
     let n = |d: Cell| {
         let b = get(add(c, d));
         i32::from(full(b)) * 2 + i32::from(same(b))

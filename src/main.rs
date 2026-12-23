@@ -32,6 +32,7 @@ mod plan;
 mod player;
 mod props;
 mod quality;
+mod relief;
 mod screens;
 mod sculpt;
 mod session;
@@ -42,6 +43,7 @@ mod sky;
 mod sound;
 mod textures;
 mod touch;
+mod trim;
 mod ui;
 
 use bevy::{

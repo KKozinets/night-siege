@@ -197,6 +197,10 @@ impl Quality {
     pub fn rich(&self) -> bool {
         self.get(Opt::Textures) > 0
     }
+    /// Мелкая отделка домов и бордюры. Скаты и балконы ровные всегда.
+    pub fn trim(&self) -> bool {
+        self.rich()
+    }
     /// Угол обзора по высоте, радианы.
     pub fn fov(&self) -> f32 {
         (60.0 + 5.0 * self.get(Opt::Fov) as f32).to_radians()

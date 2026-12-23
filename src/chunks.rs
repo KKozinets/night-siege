@@ -113,9 +113,9 @@ fn mesh(b: Buf) -> Option<(Mesh, Aabb)> {
     Some((m, Aabb::from_min_max(lo, hi)))
 }
 
-fn compute(r: Region, detail: Detail, trim: Trim) -> (Ready, Built) {
+fn compute(r: Region, detail: Detail, trim: Trim, rich: bool) -> (Ready, Built) {
     let t = Instant::now();
-    let m = build(&r, detail, trim);
+    let m = build(&r, detail, trim, rich);
     let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads()).sum();
     let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear), mesh(m.grass)]);
     (ready, Built { secs: t.elapsed().as_secs_f32(), quads })
@@ -225,8 +225,8 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
         let r = Region::cut(session.world(), key.0 * S, key.1 * S);
-        let (detail, trim) = (detail(d), trim(&key, d, NEAR));
-        c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r, detail, trim) }) });
+        let (detail, trim, rich) = (detail(d), trim(&key, d, NEAR), quality.trim());
+        c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r, detail, trim, rich) }) });
     }
 }
 
