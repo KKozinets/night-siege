@@ -20,6 +20,30 @@ enum Goal {
     Flee,
     /// Переждать ночь или погоню под крышей.
     Hide,
+    /// Дойти до дела, которое поручил `errand`.
+    Errand,
+}
+
+/// Дело, ради которого бот идёт через город. Что делать, решает `pilot`, а дорогу, сон, еду и погоню берёт на себя `Scout`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Errand {
+    /// Куда смотреть и тянуться.
+    pub at: V3,
+    /// С какого расстояния от глаз до него достать.
+    pub reach: f32,
+    pub how: How,
+    /// Самое важное: ни ночь, ни усталость, ни тела у цели не повод уйти. Так держат самолёт.
+    pub hot: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum How {
+    /// Держать «использовать».
+    Hold,
+    Press,
+    /// Прибить доску.
+    Board,
+    /// Просто быть рядом.
+    Stay,
 }
 
 pub struct Scout {
@@ -36,6 +60,16 @@ pub struct Scout {
     calm: f32,
     /// На сколько клеток обходит тела. Если долго не выйти, решается пройти ближе.
     margin: f32,
+    /// Поручение: важнее обыска ящиков, но не важнее жизни.
+    errand: Option<Errand>,
+    /// Поручение только что дали или сменили.
+    fresh: bool,
+    /// Откуда до поручения уже не дотянулся: встанет в другом месте.
+    tried: Vec<u32>,
+    /// Когда за ним гнались в последний раз.
+    chased: f32,
+    /// Сколько раз подряд до поручения не нашлось дороги.
+    pub lost: u32,
 }
 
 /// Насколько далеко по шагам ищет цель.
@@ -43,7 +77,19 @@ const LOOK: u16 = 220;
 
 impl Scout {
     pub fn new(style: Style) -> Self {
-        Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 } }
+        Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 }, errand: None, fresh: false, tried: vec![], chased: -99.0, lost: 0 }
+    }
+
+    /// Поручить дело. То же самое можно поручать каждый кадр.
+    pub fn send(&mut self, e: Option<Errand>) {
+        if self.errand != e {
+            (self.errand, self.fresh, self.lost) = (e, true, 0);
+            self.tried.clear();
+        }
+    }
+    /// Дошёл до дела и стоит у него.
+    pub fn there(&self) -> bool {
+        self.goal == Some(Goal::Errand) && self.path.is_empty()
     }
 
     /// Что бот делает сейчас, для дневника.
@@ -104,6 +150,58 @@ impl Scout {
         }
         (f, from)
     }
+    /// Шаги по всему городу в обход видимых тел: `gap` — на сколько клеток.
+    fn across(g: &Game, here: u32, foes: &[V3], gap: f32) -> (Vec<u16>, Vec<u32>) {
+        let (mut f, mut from) = (vec![FAR; g.nav.cells.len()], vec![NONE; g.nav.cells.len()]);
+        let shut = |c: Cell| foes.iter().any(|t| dist(*t, mid(c)) < gap);
+        // Тела видно не дальше полусотни клеток: за этим кругом проверять нечего.
+        let me = mid(g.nav.cells[here as usize]);
+        f[here as usize] = 0;
+        let mut q = std::collections::VecDeque::from([here]);
+        while let Some(n) = q.pop_front() {
+            let d = f[n as usize];
+            if d >= FAR - 1 {
+                break;
+            }
+            for m in g.nav.near[n as usize].into_iter().filter(|m| *m != NONE) {
+                let c = g.nav.cells[m as usize];
+                if f[m as usize] == FAR && (foes.is_empty() || dist(me, mid(c)) > 48.0 + gap || !shut(c)) {
+                    f[m as usize] = d + 1;
+                    from[m as usize] = n;
+                    q.push_back(m);
+                }
+            }
+        }
+        (f, from)
+    }
+    /// Откуда дотянуться до дела: ближайшая по шагам клетка, с которой его видно и достаёт рука.
+    fn stand(&self, g: &Game, field: &[u16], e: &Errand) -> Option<u32> {
+        let (c, r) = (cell(e.at), e.reach.ceil() as i32);
+        let mut best: Option<(u16, u32)> = None;
+        for x in -r..=r {
+            for z in -r..=r {
+                for y in -4..=2 {
+                    let q = [c[0] + x, c[1] + y, c[2] + z];
+                    let Some(n) = g.nav.at(q).filter(|n| field[*n as usize] != FAR && !self.tried.contains(n)) else { continue };
+                    let eye = [mid(q)[0], mid(q)[1] + 1.62, mid(q)[2]];
+                    // Чуть ближе предела: бот встаёт не ровно посередине клетки.
+                    if dist(eye, e.at) < e.reach - 0.25 && best.is_none_or(|b| (field[n as usize], n) < b) && Self::open(g, eye, e.at) {
+                        best = Some((field[n as usize], n));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+    /// Между глазами и делом нет стены. Само дело может быть блоком.
+    fn open(g: &Game, a: V3, b: V3) -> bool {
+        let d = dist(a, b);
+        let v = [(b[0] - a[0]) / d, (b[1] - a[1]) / d, (b[2] - a[2]) / d];
+        // До вещи на полу взгляд должен дойти целиком, у блока хватит его края.
+        let slack = if g.c.w.get(cell(b)).solid() { 1.2 } else { 0.4 };
+        g.c.w.ray(a, v, d, |b| !b.clear()).is_none_or(|h| h.2 > d - slack)
+    }
+
     /// Клетка рядом с целью, откуда до неё достать рукой, ближайшая по шагам.
     fn beside(g: &Game, field: &[u16], c: Cell) -> Option<(u16, u32)> {
         [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -119,16 +217,49 @@ impl Scout {
         self.style == Style::Careful && !(6.0..20.0).contains(&g.clock)
     }
 
+    /// Хватает ли сил идти за делом, а не искать воду, еду и ночлег.
+    fn fit(&self, g: &Game, k: usize, e: &Errand) -> bool {
+        let me = &g.players[k];
+        let quiet = g.time - self.chased > if self.style == Style::Careful { 12.0 } else { 4.0 };
+        e.hot || !self.night(g) && quiet && me.tired < 80.0 && me.water > 20.0 && me.food > 12.0 && !me.health.bleeding()
+    }
+
+    /// Погоня пешком медленнее человека: если дорога к делу ведёт прочь от тел, по ней и уходит, а не мечется.
+    fn onward(&mut self, g: &Game, k: usize, here: u32, foes: &[V3], seen: &[(f32, V3, bool)]) -> bool {
+        let me = &g.players[k];
+        let Some(e) = self.errand.filter(|e| e.hot || !self.night(g) && me.water > 10.0 && me.tired < 90.0 && dist(me.p, e.at) > 25.0) else { return false };
+        let spots: Vec<V3> = seen.iter().map(|s| s.1).collect();
+        for gap in [7.0, 3.5] {
+            let (field, from) = Self::across(g, here, &spots, gap);
+            let Some(n) = self.stand(g, &field, &e) else { continue };
+            let v = Self::trail(&from, n);
+            // На каждом шаге погоня должна быть дальше от этого места, чем он сам.
+            let ahead = v.iter().rev().take(45).enumerate().all(|(n, c)| {
+                let p = mid(g.nav.cells[*c as usize]);
+                foes.iter().all(|f| dist(*f, p) > (n as f32 * 0.72).max(1.5))
+            });
+            if ahead {
+                (self.goal, self.path) = (Some(Goal::Errand), v);
+                return true;
+            }
+        }
+        false
+    }
+
     fn decide(&mut self, g: &Game, k: usize, seen: &[(f32, V3, bool)]) {
         let me = &g.players[k];
         let Some(here) = g.nav.snap(cell(me.p)) else { return };
         self.path.clear();
         self.since = g.time;
         self.stuck = 0.0;
+        self.fresh = false;
         let hunted = seen.iter().any(|s| s.2);
         // Услышал тела рядом, пока прятался: уходит тихо, не дожидаясь, пока найдут.
         let foes: Vec<V3> = seen.iter().filter(|s| s.2 || !hunted && s.0 < 12.0).map(|s| s.1).collect();
         if hunted || self.goal == Some(Goal::Hide) && seen.iter().any(|s| s.0 < 9.0) {
+            if hunted && self.onward(g, k, here, &foes, seen) {
+                return;
+            }
             self.goal = Some(Goal::Flee);
             let (field, from) = Self::around(g, here, 120, &foes);
             // Туда, где погоня потеряет из виду: за угол, в дом. Тела бросают погоню, когда не видят человека пару секунд.
@@ -152,6 +283,19 @@ impl Scout {
                 self.path = Self::trail(&from, *n);
             }
             return;
+        }
+        if let Some(e) = self.errand.filter(|e| self.fit(g, k, e)) {
+            let spots: Vec<V3> = seen.iter().map(|s| s.1).collect();
+            // В обход, а если так не выйти, то ближе к телам. К самолёту — напролом.
+            let gaps: &[f32] = if e.hot { &[1.9, 0.0] } else if self.style == Style::Careful { &[14.0, 8.0, 4.0] } else { &[8.0, 4.0, 1.9] };
+            for gap in gaps {
+                let (field, from) = Self::across(g, here, &spots, *gap);
+                if let Some(n) = self.stand(g, &field, &e) {
+                    (self.goal, self.path, self.lost) = (Some(Goal::Errand), Self::trail(&from, n), 0);
+                    return;
+                }
+            }
+            self.lost += 1;
         }
         let near = Self::around(g, here, LOOK, &[]);
         let (field, from) = (&near.0, &near.1);
@@ -350,7 +494,7 @@ impl Scout {
         let near = seen.iter().map(|s| s.0).fold(99.0, f32::min);
         let hunted = seen.iter().any(|s| s.2);
         if hunted {
-            self.calm = g.time + 40.0;
+            (self.calm, self.chased) = (g.time + 40.0, g.time);
         }
         let safe = !hunted && near > 9.0;
         // Лечится и ест стоя.
@@ -371,7 +515,8 @@ impl Scout {
         }
         // Дерётся с одним-двумя, а от стаи бежит, пока есть куда.
         let pack = seen.iter().filter(|s| s.2 && s.0 < 7.0).count();
-        let brave = pack <= 2 && me.hp > 45.0 && me.weapon.is_some();
+        let hot = self.errand.is_some_and(|e| e.hot);
+        let brave = pack <= 2 && me.hp > 45.0 && me.weapon.is_some() || hot;
         if hunted && !brave && self.think <= g.time && (self.goal != Some(Goal::Flee) || self.path.is_empty() || near < 3.0) {
             self.think = g.time + 0.7;
             self.decide(g, k, &seen);
@@ -399,9 +544,12 @@ impl Scout {
         let fleeing = self.goal == Some(Goal::Flee);
         let stale = match self.goal {
             None => true,
+            Some(Goal::Box(_) | Goal::Water(_) | Goal::Hide) if self.fresh && self.errand.is_some_and(|e| self.fit(g, k, &e)) => true,
             Some(Goal::Flee) => self.path.is_empty() || g.time - self.since > if hunted { 6.0 } else { 12.0 },
             Some(Goal::Box(c)) => g.opened.contains(&c) || g.time - self.since > 180.0,
             Some(Goal::Water(_)) => g.time - self.since > 60.0 || (me.has(Item::Bottle) == 0 && me.water > 90.0),
+            // Поручение сменилось или силы кончились.
+            Some(Goal::Errand) => self.errand.is_none_or(|e| !self.fit(g, k, &e) || self.path.is_empty() && dist(me.eye(), e.at) > e.reach) || g.time - self.since > 180.0,
             Some(Goal::Hide) if near < 9.0 => true,
             Some(Goal::Hide) => self.path.is_empty() && !self.night(g) && self.calm <= g.time && me.tired < 80.0,
         } || (hunted && !fleeing);
@@ -412,6 +560,10 @@ impl Scout {
                 && let Some(Goal::Box(c) | Goal::Water(c)) = self.goal
             {
                 self.bad.insert(c, g.time + if blocked { 120.0 } else { 1e9 });
+            }
+            if self.stuck > 3.0 && self.there()
+                && let Some(n) = g.nav.snap(cell(me.p)) {
+                self.tried.push(n);
             }
             // Дело сделано: снова осторожничает.
             if matches!(self.goal, Some(Goal::Box(c)) if g.opened.contains(&c)) {
@@ -458,8 +610,11 @@ impl Scout {
                 self.stuck += dt;
             }
             i.go = [0.0, 1.0];
-            i.run = hunted;
-            i.crouch = !hunted && near < if self.style == Style::Careful { 42.0 } else { 30.0 };
+            // Смелый с поручением спешит, пока вокруг никого.
+            let hurry = self.goal == Some(Goal::Errand) && (hot || self.style == Style::Bold && near > 30.0) && me.stamina > if me.running { 25.0 } else { 80.0 };
+            // По делу от погони бежит, только пока она близко: силы ещё понадобятся.
+            i.run = if self.goal == Some(Goal::Errand) && hunted { near < 10.0 } else { hunted || hurry };
+            i.crouch = !hunted && !hot && near < if self.style == Style::Careful { 42.0 } else { 30.0 };
             // Клетка пути не даётся: подпрыгнуть, а потом бросить эту цель.
             i.jump = self.stuck > 1.6 && self.stuck < 1.8;
             let ahead = g.target(k).map(|t| t.1);
@@ -485,6 +640,20 @@ impl Scout {
                 look(&mut i, [c[0] as f32 + 0.5, c[1] as f32 + if water { 0.9 } else { 0.5 }, c[2] as f32 + 0.5]);
                 i.hold = true;
                 self.stuck = if me.act.is_some() { 0.0 } else { self.stuck + dt };
+            }
+            Some(Goal::Errand) if self.errand.is_some() => {
+                let e = self.errand.expect("проверено");
+                look(&mut i, e.at);
+                match e.how {
+                    How::Hold => i.hold = true,
+                    How::Press | How::Board if self.press <= 0.0 => {
+                        (i.press, i.board) = (e.how == How::Press, e.how == How::Board);
+                        self.press = 0.6;
+                    }
+                    _ => {}
+                }
+                i.crouch = !hot && near < 30.0;
+                self.stuck = if me.act.is_some() || e.how == How::Stay { 0.0 } else { self.stuck + dt };
             }
             Some(Goal::Hide) if !hunted => {
                 // Закрыться досками, если есть, и спать.
