@@ -33,6 +33,8 @@ items! {
     // Метательное и ловушки
     Stone, Firecracker, Molotov, Grenade,
     Tripwire, Snare, Charge, Alarm, Boombox, GasTank, Siren,
+    // Чтобы войти тихо
+    Tape, Rope,
 }
 
 /// Вещь, у которой есть своё состояние: еда портится, газ в горелке кончается, оружие изнашивается.

@@ -59,7 +59,7 @@ impl Patch {
         let rank = cells.iter().zip(&deep).map(|(&n, &d)| {
             let c = nav.cells[n as usize];
             // В проёме стоят, только если больше негде: через него идут остальные.
-            let door = if w.get(c) == B::DoorOpen || w.get(c) == B::Door { 1.0 } else { 0.0 };
+            let door = if w.get(c).ajar() || w.get(c).latched() { 1.0 } else { 0.0 };
             // Откуда человека достают, оттуда и бьют: ближе подходить незачем, и за идущим не забегают вперёд.
             dist(mid(c), at).max(d as f32 * 0.7).max(REACH) + door
         }).collect();

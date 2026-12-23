@@ -7,7 +7,7 @@
 //! `civic` ставит вокзал, банк и другие особенные здания (чертежи в `station`, `trade` и `rare`),
 //! `autos` расставляет брошенные машины, `army` строит за городом войсковую часть, `parks` разбивает парки и ставит всё, что вдоль улиц, `stories` раздаёт домам истории,
 //! `events` ставит следы катастрофы, `clues` пишет истории, которые ведут из дома в дом, тексты лежат в `tales` и `letters`,
-//! `entries` добавляет домам вторые входы по счёту из `exits`, `halls` ставит мебель в пустые холлы и коридоры, `signs` раздаёт адреса и развешивает таблички, вывески и надписи, `check` проверяет, что до всего можно добраться.
+//! `entries` добавляет домам вторые входы по счёту из `exits`, `halls` ставит мебель в пустые холлы и коридоры, `signs` раздаёт адреса и развешивает таблички, вывески и надписи, `locks` запирает двери и готовит места для ключей, `check` проверяет, что до всего можно добраться.
 mod army;
 mod autos;
 mod check;
@@ -22,6 +22,7 @@ mod halls;
 mod houses;
 mod landmarks;
 mod letters;
+mod locks;
 mod lots;
 mod parks;
 mod quarters;
@@ -45,6 +46,7 @@ pub use city::*;
 pub use civic::Civic;
 pub use events::Event;
 pub use exits::*;
+pub use locks::{Hiding, Locked};
 pub use signs::{SHOPS, Trade};
 pub use roads::{Bridge, Road, Streets, WAYS, Way, streets};
 

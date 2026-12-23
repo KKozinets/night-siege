@@ -1,7 +1,7 @@
 //! Числа поведения улья. Сами значения лежат в данных игры (`crates/sim/data/horde.ron`), чтобы подбирать их без пересборки.
 use serde::{Deserialize, Serialize};
 use citygen::City;
-use world::{Rng, V3, math};
+use world::{B, Rng, V3, math};
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Tuning {
@@ -20,6 +20,7 @@ pub struct Tuning {
     pub away: f32,
     pub sleep: Sleep,
     pub breeds: Breeds,
+    pub doors: Doors,
     /// Слух и следы лежат в своём файле, hearing.ron.
     #[serde(skip)]
     pub hearing: crate::Hearing,
@@ -32,6 +33,26 @@ pub struct Sleep {
     pub bodies: usize,
     /// Во сколько раз ближе обычного спящий слышит шаги и шум.
     pub ears: f32,
+}
+
+/// Сколько держит преграда, если её не укрепляли. Тело снимает 2,2 в секунду.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Doors {
+    /// Стекло; запертая дверь; железная дверь на замке; шкаф, которым подпёрли дверь.
+    pub glass: f32,
+    pub wood: f32,
+    pub steel: f32,
+    pub prop: f32,
+}
+impl Doors {
+    pub fn of(&self, b: B) -> f32 {
+        match b {
+            B::Glass => self.glass,
+            B::SteelLocked => self.steel,
+            B::Prop => self.prop,
+            _ => self.wood,
+        }
+    }
 }
 
 /// Место, где с начала партии много тел.
