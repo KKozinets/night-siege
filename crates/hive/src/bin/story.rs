@@ -1,5 +1,6 @@
 //! Проходит сюжет «Самолёт» ботом от первой секунды до взлёта и меряет каждый этап.
-//! story <первый сид> <сколько сидов> [--people 1] [--style bold|careful] [--calm] [--days 6] [--walls] [--lamps] [--stock секунд] [--threads 4] [--log] [--data папка]
+//! story <первый сид> <сколько сидов> [--people 1] [--style bold|careful] [--calm] [--days 6] [--walls] [--lamps] [--stock секунд] [--threads 4] [--log] [--saves] [--leave секунда] [--data папка]
+//! story <первый сид> <сколько> --check — только места: есть ли всё из списка и дойти ли до него. Полминуты на 60 сидов.
 //! --calm — без зомби: проверка, что всё нужное есть и до него можно дойти. Код возврата 1, если хоть одна такая партия не долетела.
 use hive::Mind;
 use sim::pilot::{Pilot, Prep};
@@ -20,6 +21,10 @@ struct Args {
     days: f32,
     prep: Prep,
     log: bool,
+    /// Сохраняться и загружаться при каждом новом этапе и раз в минуту.
+    saves: bool,
+    /// На какой секунде второй человек отключится: и вещи, и дела остаются остальным.
+    leave: f32,
     rules: Rules,
 }
 
@@ -35,6 +40,22 @@ struct Row {
     plan: String,
     warm: f32,
     left: String,
+    broken: bool,
+}
+
+/// Партия и память улья через файл сохранения. Повторная запись загруженного должна совпасть до байта.
+fn reload(g: &Game, m: &Mind) -> Result<(Game, Mind), String> {
+    let file = |g: &Game, m: &Mind| save::pack(g, &save::Meta::new(g, "", 0), &save::Blocks::from([("hive".to_string(), m.store())])).map_err(|e| e.to_string());
+    let bytes = file(g, m)?;
+    let (l, _, blocks) = save::unpack(&bytes, Rules::standard()).map_err(|e| e.to_string())?;
+    let mind = Mind::restore(&l, None, &blocks["hive"]).map_err(|e| format!("{e:?}"))?;
+    if l.story != g.story || l.story_view() != g.story_view() {
+        return Err(format!("сюжет после загрузки другой: {:?} вместо {:?}", l.story, g.story));
+    }
+    if file(&l, &mind)? != bytes {
+        return Err("повторная запись другая".into());
+    }
+    Ok((l, mind))
 }
 
 fn stage_name(s: Stage) -> &'static str {
@@ -64,7 +85,7 @@ fn play(seed: u64, a: &Args) -> Row {
     }
     let mut mind = Mind::new(&g);
     let mut bots: Vec<Pilot> = (0..a.people).map(|_| Pilot::new(a.style, a.prep)).collect();
-    let mut r = Row { seed, at: vec![(Stage::Gather, 0.0)], end: 0.0, flown: 0, stalls: 0, cause: None, place: String::new(), plan: String::new(), warm: 0.0, left: String::new() };
+    let mut r = Row { seed, at: vec![(Stage::Gather, 0.0)], end: 0.0, flown: 0, stalls: 0, cause: None, place: String::new(), plan: String::new(), warm: 0.0, left: String::new(), broken: false };
     let mut n = 0u32;
     while g.end.is_none() && g.time < a.days * DAY {
         if a.calm {
@@ -83,6 +104,9 @@ fn play(seed: u64, a: &Args) -> Row {
             (r.plan, r.place) = (bots[k].plan(), place(&g, k));
         }
         let was = g.stage();
+        if a.leave > 0.0 && a.people > 1 && g.time >= a.leave && g.players[1].away.is_none() && g.players[1].up() {
+            g.leave(1, false);
+        }
         g.step(DT, &all);
         if !a.calm {
             mind.tick(&mut g);
@@ -95,6 +119,16 @@ fn play(seed: u64, a: &Args) -> Row {
             r.at.push((now, g.time));
         }
         n += 1;
+        if a.saves && g.end.is_none() && (now != was || n.is_multiple_of(1200)) {
+            match reload(&g, &mind) {
+                Ok(x) => (g, mind) = x,
+                Err(e) => {
+                    r.plan = format!("СОХРАНЕНИЕ на {:.0} с, этап {}: {e}", g.time, stage_name(now));
+                    r.broken = true;
+                    break;
+                }
+            }
+        }
         if a.log && n.is_multiple_of(400) {
             for (k, p) in g.players.iter().enumerate() {
                 println!("{:5.0} {} {k}: {} hp {:.0} вода {:.0} силы {:.0} груз {:.0}, гонятся {}, {}", g.time, stage_name(now), place(&g, k), p.hp, p.water, p.stamina, p.kg(&g.rules), g.horde.hunted(), bots[k].plan());
@@ -118,16 +152,40 @@ fn median(mut v: Vec<f32>) -> f32 {
 fn main() {
     let mut words: Vec<String> = std::env::args().skip(1).collect();
     let on = |words: &mut Vec<String>, name: &str| words.iter().position(|w| w == name).map(|i| words.remove(i)).is_some();
+    let check = on(&mut words, "--check");
+    let saves = on(&mut words, "--saves");
     let (calm, walls, lamps, log) = (on(&mut words, "--calm"), on(&mut words, "--walls"), on(&mut words, "--lamps"), on(&mut words, "--log"));
     let mut flag = |name: &str| words.iter().position(|w| w == name).map(|i| words.drain(i..=i + 1).nth(1).expect("после ключа нужно значение"));
     let num = |v: Option<String>, d: f32| v.map_or(d, |v| v.parse().expect("после ключа нужно число"));
     let rules = flag("--data").map_or_else(Rules::standard, |d| Rules::load(std::path::Path::new(&d)).expect("правила из папки"));
     let style = if flag("--style").as_deref() == Some("careful") { Style::Careful } else { Style::Bold };
-    let a = Args { people: num(flag("--people"), 1.0) as usize, style, calm, days: num(flag("--days"), if calm { 2.0 } else { 6.0 }), prep: Prep { walls, lamps, stock: num(flag("--stock"), 0.0) }, log, rules };
+    let a = Args { people: num(flag("--people"), 1.0) as usize, style, calm, days: num(flag("--days"), if calm { 2.0 } else { 6.0 }), prep: Prep { walls, lamps, stock: num(flag("--stock"), 0.0) }, log, saves, leave: num(flag("--leave"), 0.0), rules };
     let threads = num(flag("--threads"), 4.0) as usize;
     let pos: Vec<u64> = words.iter().map(|v| v.parse().expect("сиды — целые числа")).collect();
     let (from, count) = (pos.first().copied().unwrap_or(1), pos.get(1).copied().unwrap_or(16));
     let (next, rows) = (AtomicU64::new(from), Mutex::new(vec![]));
+    if check {
+        let bad = AtomicU64::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    loop {
+                        let seed = next.fetch_add(1, Ordering::Relaxed);
+                        if seed >= from + count {
+                            return;
+                        }
+                        let g = Game::start(Setup::new(seed, &a.rules), a.rules.clone()).expect("обычные настройки подходят");
+                        let v = sim::survey::survey(&g);
+                        bad.fetch_add(!v.is_empty() as u64, Ordering::Relaxed);
+                        v.iter().for_each(|b| println!("сид {seed}: {b}"));
+                    }
+                });
+            }
+        });
+        let bad = bad.into_inner();
+        println!("городов {count}, с ошибками {bad}");
+        std::process::exit((bad > 0) as i32);
+    }
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
@@ -147,7 +205,7 @@ fn main() {
     println!("== {:?}, людей {}, {:?}{}", a.style, a.people, a.prep, if calm { ", без зомби" } else { "" });
     for r in &rows {
         let steps: Vec<String> = r.at.iter().map(|(s, t)| format!("{} {:.0}", stage_name(*s), t)).collect();
-        let what = if r.flown > 0 { format!("улетели {}", r.flown) } else { format!("{} у «{}», прогрев {:.0}%, {}, {}", r.cause.map_or("не успел", Cause::name), r.place, r.warm * 100.0, r.left, r.plan) };
+        let what = if r.broken { r.plan.clone() } else if r.flown > 0 { format!("улетели {}", r.flown) } else { format!("{} у «{}», прогрев {:.0}%, {}, {}", r.cause.map_or("не успел", Cause::name), r.place, r.warm * 100.0, r.left, r.plan) };
         println!("сид {:3}: {:4.0} с ({:.2} сут), заглох {}, {}; {what}", r.seed, r.end, r.end / DAY, r.stalls, steps.join(", "));
     }
     let won = rows.iter().filter(|r| r.flown > 0).count();
@@ -157,5 +215,5 @@ fn main() {
         let t: Vec<f32> = rows.iter().filter_map(|r| r.at.iter().find(|x| x.0 == s).map(|x| x.1)).collect();
         println!("  до этапа «{}» дошли {}, обычно к {:.0} с", stage_name(s), t.len(), median(t));
     }
-    std::process::exit((calm && won < rows.len()) as i32);
+    std::process::exit((calm && won < rows.len() || rows.iter().any(|r| r.broken)) as i32);
 }
