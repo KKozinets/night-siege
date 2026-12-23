@@ -16,6 +16,9 @@ pub const DIFFICULTIES: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Normal,
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Setup {
     pub seed: u64,
+    /// Размер города: на одном сиде города разного размера разные.
+    #[serde(default)]
+    pub size: Size,
     /// Минут на игровые сутки.
     pub day: f32,
     /// Во сколько раз стай больше обычного.
@@ -28,7 +31,7 @@ pub struct Setup {
 impl Setup {
     /// Обычные настройки на этом сиде.
     pub fn new(seed: u64, r: &Rules) -> Self {
-        Setup { seed, day: r.modes.day.usual, density: r.modes.density.usual, difficulty: Difficulty::default(), escape: false }
+        Setup { seed, size: Size::default(), day: r.modes.day.usual, density: r.modes.density.usual, difficulty: Difficulty::default(), escape: false }
     }
 
     /// Можно ли начать партию с такими настройками. Ошибка — готовый текст для экрана.
@@ -47,9 +50,9 @@ impl Setup {
         self.day * 60.0 / 24.0
     }
 
-    /// Сколько стай ставить в начале.
+    /// Сколько стай ставить в начале: в большом городе их больше, чтобы на улицах было так же людно.
     pub fn groups(&self) -> usize {
-        (horde::GROUPS as f32 * self.density).round().max(1.0) as usize
+        (horde::GROUPS as f32 * self.density * self.size.share()).round().max(1.0) as usize
     }
 }
 

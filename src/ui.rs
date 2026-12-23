@@ -22,7 +22,8 @@ use bevy::{
     ui::InteractionDisabled,
     ui_widgets::{Activate, Button},
 };
-use sim::{Difficulty, Item};
+use lang::t;
+use sim::{Difficulty, Item, Size};
 use std::net::SocketAddr;
 
 pub const BONE: Color = Color::srgb(0.914, 0.882, 0.812);
@@ -150,6 +151,7 @@ pub enum Press {
     Day(i32),
     Density(i32),
     Level(Difficulty),
+    Size(Size),
     Escape(bool),
     Seed,
     /// Экранные цифры: в номер города или, если true, в адрес. None стирает.
@@ -293,7 +295,7 @@ pub fn digits(p: &mut ChildSpawnerCommands, f: &Fonts, address: bool) {
     const GAP: f32 = 8.0;
     p.spawn(Node { max_width: px(6.0 * (TAP + GAP) + 28.0), flex_wrap: FlexWrap::Wrap, row_gap: px(GAP), ..row(GAP) }).with_children(|p| {
         for c in "1234567890.".chars().filter(|c| address || *c != '.').map(Some).chain([None]) {
-            let label = c.map_or("Стереть".into(), |c| c.to_string());
+            let label = c.map_or(t!("ui.erase").into(), |c| c.to_string());
             p.spawn(item(f, label, 32.0, Press::Digit(c, address))).insert(framed(Node { min_width: px(TAP), height: px(TAP), padding: UiRect::horizontal(px(12)), ..default() }));
         }
     });
@@ -367,6 +369,7 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Day(d) => menu.day(d),
         Press::Density(d) => menu.density(d),
         Press::Level(l) => menu.setup.difficulty = l,
+        Press::Size(s) => menu.setup.size = s,
         Press::Escape(on) => menu.setup.escape = on,
         Press::Seed => menu.shuffle(),
         Press::Digit(c, true) => commands.trigger(crate::lobby::Digit(c)),

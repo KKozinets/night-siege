@@ -8,7 +8,7 @@ use crate::houses::*;
 use crate::roads::*;
 use crate::section::Build;
 use crate::sights::Sight;
-use lang::base;
+use lang::{base, list};
 use world::*;
 
 /// Красная линия квартала с одной стороны света: face — куда смотрят фасады,
@@ -145,6 +145,8 @@ impl City {
         let mut plan = std::mem::take(&mut self.plan);
         let mut names = Names::new(&mut self.r);
         let core = bones.core;
+        // Числа заданы для обычного города.
+        let belt = RING * self.size.scale();
         self.core = (core[0] as i32, core[1] as i32);
         let far = |x: f32, z: f32| ((x - core[0]).powi(2) + (z - core[1]).powi(2)).sqrt();
         // У воды улица кончается набережной, если это не мост.
@@ -170,7 +172,7 @@ impl City {
             let road = Road { way: d.way, name, line: d.line, main: !d.core, bridge: d.bridge };
             plan.lay(&road, |x, z| {
                 let r = far(x, z);
-                inside([x as i32, 0, z as i32]) && inner[at(x as i32, z as i32)] && (d.bridge.is_some() || d.way == Way::Bank || dry(self, x, z)) && !(d.outer && r < RING - 1.0) && !(d.core && r > RING + 1.0) && (x - self.river[z as usize] as f32) * d.side >= 0.0
+                inside([x as i32, 0, z as i32]) && inner[at(x as i32, z as i32)] && (d.bridge.is_some() || d.way == Way::Bank || dry(self, x, z)) && !(d.outer && r < belt - 1.0) && !(d.core && r > belt + 1.0) && (x - self.river[z as usize] as f32) * d.side >= 0.0
             });
         }
         plan.square = (core, 29.0);
@@ -208,8 +210,9 @@ impl City {
 
     /// Покрытие улиц, мосты, парапеты.
     fn pave(&mut self) {
-        for z in A - 12..E + 12 {
-            for x in A - 12..E + 12 {
+        let (lo, hi) = (self.size.lo() - 12, self.size.hi() + 12);
+        for z in lo..hi {
+            for x in lo..hi {
                 let i = at(x, z);
                 let part = self.plan.part[i];
                 if part == Part::None {
@@ -249,8 +252,8 @@ impl City {
         }
         // Щели между настилом и берегом: из колодца в одну клетку не выбраться.
         for _ in 0..3 {
-            for z in A - 12..E + 12 {
-                for x in A - 12..E + 12 {
+            for z in lo..hi {
+                for x in lo..hi {
                     if self.w.get([x, G, z]).pass() && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|(a, c)| !self.w.get([x + a, G, z + c]).pass()).count() > 2 {
                         self.w.put(x, G, z, B::Concrete);
                     }
@@ -258,8 +261,8 @@ impl City {
             }
         }
         // Парапет набережной вдоль воды; каждые 26 блоков спуск, иначе из реки не выбраться.
-        for z in A - 12..E + 12 {
-            for x in A - 12..E + 12 {
+        for z in lo..hi {
+            for x in lo..hi {
                 let i = at(x, z);
                 if self.plan.part[i] == Part::Walk && self.plan.roads[self.plan.owner[i] as usize].way == Way::Bank && !self.wet(x, z, 2) {
                     let water = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(a, c)| self.plan.part(x + a, z + c) == Part::None && self.wet(x + a, z + c, 5));
@@ -273,7 +276,8 @@ impl City {
 
     /// Железная дорога по краю города с мостом через реку: по бокам фермы, под ними перила.
     fn rails(&mut self, z0: i32) {
-        for x in A..E {
+        let (lo, hi) = (self.size.lo(), self.size.hi());
+        for x in lo..hi {
             for k in -2..9 {
                 let z = z0 + k;
                 let deck = self.wet(x, z, 2);
@@ -292,8 +296,8 @@ impl City {
             }
         }
         self.spans.push(([self.river[(z0 + 4) as usize], G + 1, z0 + 4], Bridge::Rail));
-        let mut x = A + self.r.range(12, 40);
-        while x < E - 24 {
+        let mut x = lo + self.r.range(12, 40);
+        while x < hi - 24 {
             let row = z0 + self.r.pick(&[0, 4]);
             let lot = Rect::new(x, row, x + 9, row + 3);
             if self.free(lot) && !self.wet(lot.x0, row, 6) && !self.wet(lot.x1, row, 6) && (lot.x0 - 2..=lot.x1 + 2).all(|x| matches!(self.w.get([x, G, row + 1]), B::Rail | B::WoodD | B::Gravel)) && self.r.chance(0.6) {
@@ -497,7 +501,7 @@ impl City {
     /// Улица, на которую смотрит дом.
     fn street(&self, r: Rect, face: u8) -> String {
         let (x, z) = [((r.x0 + r.x1) / 2, r.z0 - 1), ((r.x0 + r.x1) / 2, r.z1 + 1), (r.x0 - 1, (r.z0 + r.z1) / 2), (r.x1 + 1, (r.z0 + r.z1) / 2)][face as usize];
-        self.plan.nearest(x, z).map_or("Садовая".into(), |i| self.plan.roads[i].name.clone())
+        self.plan.nearest(x, z).map_or(list!("street.name").key(0).base().into(), |i| self.plan.roads[i].name.clone())
     }
     pub(crate) fn sign(&mut self, r: Rect, face: u8, kind: Kind, floors: i32, what: &str) {
         let street = self.street(r, face);
@@ -1180,20 +1184,22 @@ struct Mood {
 }
 impl Mood {
     fn new(c: &mut City) -> Self {
-        let mill = if c.core.1 < C { c.r.range(A + 430, A + 520) } else { c.r.range(A + 120, A + 210) };
-        Mood { mill, p: [c.r.f() * 6.3, c.r.f() * 6.3], old: c.r.range(150, 180) }
+        let (lo, s) = (c.size.lo(), c.size);
+        let mill = lo + s.fit(if c.core.1 < C { c.r.range(430, 520) } else { c.r.range(120, 210) });
+        Mood { mill, p: [c.r.f() * 6.3, c.r.f() * 6.3], old: s.fit(c.r.range(150, 180)) }
     }
     fn district(&self, c: &City, x: i32, z: i32) -> District {
+        let k = c.size.scale();
         let rx = c.river[z.clamp(0, NZ - 1) as usize];
         let far = (((x - c.core.0).pow(2) + (z - c.core.1).pow(2)) as f32).sqrt();
         // Граница районов неровная.
         let wave = math::sin(x as f32 * 0.021 + self.p[0]) + math::sin(z as f32 * 0.024 + self.p[1]);
         if (x < rx) == (c.core.0 < rx) {
-            return if far < RING { District::Center } else if far + wave * 26.0 < self.old as f32 { District::Old } else { District::Panel };
+            return if far < RING * k { District::Center } else if far + wave * 26.0 < self.old as f32 { District::Old } else { District::Panel };
         }
-        if (z - self.mill).abs() as f32 + wave * 14.0 < 105.0 && (x - rx).abs() < 200 {
+        if (z - self.mill).abs() as f32 + wave * 14.0 < 105.0 * k && (x - rx).abs() < c.size.fit(200) {
             District::Industry
-        } else if (z - self.mill).abs() as f32 + wave * 30.0 > 250.0 && (x - rx).abs() < 160 {
+        } else if (z - self.mill).abs() as f32 + wave * 30.0 > 250.0 * k && (x - rx).abs() < c.size.fit(160) {
             District::Panel
         } else {
             District::Village

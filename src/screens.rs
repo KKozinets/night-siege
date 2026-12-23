@@ -732,7 +732,7 @@ fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, v: &View, score
     }
     line(t!("end.kills").into(), e.kills.to_string());
     line(t!("end.searched").into(), e.searched.to_string());
-    line(t!("end.city").into(), format!("№ {}", e.setup.seed));
+    line(t!("end.city").into(), crate::menu::city(&e.setup));
     if e.players.len() > 1 {
         for (k, x) in e.players.iter().enumerate() {
             let how = x.cause.map_or(t!("end.standing").into(), |c| c.name().to_string());

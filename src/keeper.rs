@@ -122,7 +122,7 @@ struct Desk {
 
 /// Строка о городе и времени: ею подписано сохранение в списке. В сетевой партии ещё и с кем играли.
 pub fn label(m: &Meta) -> String {
-    let city = t!("save.city", seed = m.setup.seed, day = m.day);
+    let city = t!("save.city", city = crate::menu::city(&m.setup), day = m.day);
     // Создатель в списке первый, и это он сам.
     let mates: Vec<&str> = m.seats.iter().skip(1).map(|s| s.name.as_str()).collect();
     if mates.is_empty() { city } else { t!("save.mates", city, names = mates.join(", ")) }

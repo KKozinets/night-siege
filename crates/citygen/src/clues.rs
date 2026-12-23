@@ -305,7 +305,8 @@ impl City {
         self.page(i, None, at, Tale::Moved, words, told)
     }
     fn dacha(&mut self, i: usize, told: &mut Told) -> bool {
-        let out = |r: &Rect| r.x1 < A || r.x0 > E || r.z1 < A || r.z0 > E;
+        let (lo, hi) = (self.size.lo(), self.size.hi());
+        let out = |r: &Rect| r.x1 < lo || r.x0 > hi || r.z1 < lo || r.z0 > hi;
         let Some(j) = self.other(i, (40, 700), &|p| p.kind == Kind::Village && out(&p.r) && !p.name.starts_with(base!("place.hut"))) else { return false };
         let Some(at) = self.stock(j, &[STASH, FOOD]) else { return false };
         let words = vec![("address", self.address(j))];

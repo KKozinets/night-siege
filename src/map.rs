@@ -17,7 +17,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages},
     ui::{FocusPolicy, RelativeCursorPosition},
 };
-use citygen::{A, E};
+use citygen::Size;
 use sim::MAX_PLAYERS;
 use world::{NX, cell};
 
@@ -60,8 +60,8 @@ impl Default for Look {
 }
 impl Look {
     /// Весь город и все люди, даже если кто-то ушёл в лес.
-    fn around(all: impl Iterator<Item = Vec2>, side: f32) -> Self {
-        let (a, b) = all.fold((Vec2::splat(A as f32), Vec2::splat(E as f32)), |(a, b), p| (a.min(p), b.max(p)));
+    fn around(size: Size, all: impl Iterator<Item = Vec2>, side: f32) -> Self {
+        let (a, b) = all.fold((Vec2::splat(size.lo() as f32), Vec2::splat(size.hi() as f32)), |(a, b), p| (a.min(p), b.max(p)));
         Look { mid: (a + b) / 2.0, wide: (b - a).max_element() + 2.0 * ROOM, side }.fit()
     }
     /// Не дальше края мира и не крупнее `CLOSE`.
@@ -234,7 +234,7 @@ fn open(acts: Res<ButtonInput<Action>>, f: Res<Fonts>, s: Res<Session>, mut scre
         };
     }
     if *screen == Screen::Map && *was != Screen::Map {
-        *look = Look::around(v.people.iter().filter(|p| alive(p)).map(flat), f.pick(FIELD, HAND[0]));
+        *look = Look::around(s.city().size, v.people.iter().filter(|p| alive(p)).map(flat), f.pick(FIELD, HAND[0]));
     }
     *was = *screen;
 }
@@ -525,10 +525,10 @@ mod tests {
     /// Открытая карта показывает город целиком, а ушедшего в лес — вместе с городом.
     #[test]
     fn everyone_is_on_the_map() {
-        let l = Look::around([Vec2::splat(500.0)].into_iter(), FIELD);
-        assert_eq!((l.mid, l.wide), (Vec2::splat(NX as f32 / 2.0), (E - A) as f32 + 2.0 * ROOM));
+        let l = Look::around(Size::Medium, [Vec2::splat(500.0)].into_iter(), FIELD);
+        assert_eq!((l.mid, l.wide), (Vec2::splat(NX as f32 / 2.0), Size::Medium.side() as f32 + 2.0 * ROOM));
         let far = Vec2::new(20.0, 1000.0);
-        let c = Look::around([Vec2::splat(500.0), far].into_iter(), FIELD).place(far);
+        let c = Look::around(Size::Medium, [Vec2::splat(500.0), far].into_iter(), FIELD).place(far);
         assert!(c.cmpge(Vec2::ZERO).all() && c.cmple(Vec2::splat(FIELD)).all(), "{c}");
     }
 

@@ -7,7 +7,7 @@ use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
 use lang::t;
-use sim::{Air, Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
+use sim::{Air, Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Size, Summary, Trap, foresee};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
@@ -239,9 +239,10 @@ struct Ghost {
     view: BodyView,
 }
 
-/// Построенный мир и его сид.
+/// Построенный мир, его сид и размер.
 struct Built {
     seed: u64,
+    size: Size,
     hash: u64,
     city: Box<City>,
 }
@@ -712,18 +713,18 @@ impl Client {
                 }
             }
             Msg::Setup(s) => self.setup = s,
-            Msg::Load { seed } => {
+            Msg::Load { seed, size } => {
                 if self.phase != Phase::Returning {
                     self.set(Phase::Building, now);
                 }
-                if self.built.as_ref().is_some_and(|b| b.seed == seed) {
+                if self.built.as_ref().is_some_and(|b| (b.seed, b.size) == (seed, size)) {
                     // Вернулись в ту же партию: мир уже есть, сервер пришлёт все изменения заново.
                     self.built_ask(seed);
                 } else if self.job.as_ref().is_none_or(|j| j.0 != seed) {
                     self.built = None;
                     let work = move || {
-                        let city = Box::new(City::shared(seed));
-                        Built { seed, hash: city_print(&city), city }
+                        let city = Box::new(City::shared(seed, size));
+                        Built { seed, size, hash: city_print(&city), city }
                     };
                     self.job = Some((seed, std::thread::spawn(work)));
                 }
