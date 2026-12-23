@@ -73,6 +73,8 @@ pub struct Report {
     pub posts: Tally,
     /// Квартиры с одинаковыми номерами в одном здании: здание и номер.
     pub repeats: Vec<(usize, u32)>,
+    /// Проёмы, которые откроет только взрывчатка. Потерян тот, за которым ничего нет.
+    pub sealed: Tally,
     /// Ящики, записанные дважды.
     pub twins: Vec<Cell>,
     /// Мебель, которую обыскивают, но в списке ящиков её нет.
@@ -90,7 +92,7 @@ pub struct Report {
 impl Report {
     /// Всё задуманное доступным доступно человеку, номера и записки верны.
     pub fn ok(&self) -> bool {
-        [&self.boxes, &self.cramped, &self.rooms, &self.cellars, &self.flats, &self.traps, &self.posts, &self.hive_rooms].iter().all(|t| t.lost.is_empty())
+        [&self.boxes, &self.cramped, &self.rooms, &self.cellars, &self.flats, &self.traps, &self.posts, &self.hive_rooms, &self.sealed].iter().all(|t| t.lost.is_empty())
             && self.repeats.is_empty()
             && [&self.twins, &self.orphans, &self.stray_notes, &self.false_notes].iter().all(|v| v.is_empty())
     }
@@ -107,6 +109,7 @@ impl fmt::Display for Report {
             ("ловушки", &self.traps),
             ("мосты и ворота", &self.posts),
             ("улью: комнаты", &self.hive_rooms),
+            ("запечатано", &self.sealed),
         ];
         for (what, t) in list {
             writeln!(f, "  {what}: всего {}, недоступно {}", t.all, t.lost.len())?;
@@ -192,7 +195,7 @@ impl<'a> Walker<'a> {
     fn opens(&self, c: Cell) -> bool {
         inside(c) && {
             let b = self.w.get(c);
-            !b.solid() || matches!(b, B::Door | B::Locked | B::Boards | B::Planks | B::Glass)
+            !b.solid() || b.door() || b.sealed() || matches!(b, B::Planks | B::Glass | B::Prop)
         }
     }
     fn fits(&self, c: Cell) -> bool {
@@ -239,7 +242,7 @@ impl<'a> Walker<'a> {
                 let (o, g) = ([o[0], o[1] + h, o[2]], [t[0] as f32 + 0.5, t[1] as f32 + 0.5, t[2] as f32 + 0.5]);
                 let l = dist(o, g).max(1e-3);
                 let d = std::array::from_fn(|i| (g[i] - o[i]) / l);
-                self.w.ray(o, d, HAND, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers)).is_some_and(|hit| hit.0 == t)
+                self.w.ray(o, d, HAND, B::grab).is_some_and(|hit| hit.0 == t)
             })
         })
     }
@@ -318,6 +321,25 @@ pub fn havens(c: &City, nav: &Nav) -> Vec<(Cell, usize)> {
     out
 }
 
+/// Замкнутая комната, где стоит эта клетка: из неё не выйти ни в одну дверь. None — отсюда есть выход.
+fn behind_wall(w: &World, from: Cell) -> Option<Vec<Cell>> {
+    let (mut v, mut k) = (vec![from], 0);
+    while k < v.len() {
+        let c = v[k];
+        k += 1;
+        for (x, z) in SIDES {
+            let n = [c[0] + x, c[1], c[2] + z];
+            if w.stand(n) && !v.contains(&n) {
+                v.push(n);
+            }
+        }
+        if v.len() > 60 {
+            return None;
+        }
+    }
+    w.stand(from).then_some(v)
+}
+
 /// Проверка готового города. nav — граф тел этого же мира.
 pub fn check(c: &City, nav: &Nav) -> Report {
     let w = &c.w;
@@ -360,6 +382,17 @@ pub fn check(c: &City, nav: &Nav) -> Report {
         }
     }
 
+    // Запечатанные комнаты: человек входит туда со взрывчаткой, улей не входит вовсе.
+    let mut vault: Set<Cell> = Set::default();
+    r.sealed.all = c.sealed.len();
+    for &d in &c.sealed {
+        let rooms = SIDES.map(|(x, z)| behind_wall(w, [d[0] + x, d[1], d[2] + z]));
+        match rooms.into_iter().flatten().min_by_key(|v| v.len()) {
+            Some(v) if w.get(d).sealed() => vault.extend(v),
+            _ => r.sealed.lost.push(Miss { at: d, why: Why::Stale, place: place(d) }),
+        }
+    }
+
     // Комнаты и подвалы.
     // Бетон и гранит здесь не стена: из них полы гаражей, цехов и проездов.
     let masonry = |c: Cell| Some(w.get([c[0], c[1] - 1, c[2]])).is_some_and(|b| crate::stories::outer_wall(b) && !matches!(b, B::Concrete | B::Granite));
@@ -385,7 +418,7 @@ pub fn check(c: &City, nav: &Nav) -> Report {
         if !man.here[idx(at)] {
             a.lost.push(miss);
         }
-        if hive[i] == FAR {
+        if hive[i] == FAR && !vault.contains(&at) {
             b.lost.push(miss);
         }
     }
@@ -402,7 +435,7 @@ pub fn check(c: &City, nav: &Nav) -> Report {
                 r.repeats.push((p, n));
             }
         let ways = |a: (i32, i32)| [1, -1].iter().all(|k| man.here[idx([at[0] + a.0 * k, at[1], at[2] + a.1 * k])]);
-        if !matches!(w.get(at), B::Door | B::Locked | B::Boards) {
+        if !w.get(at).door() {
             r.flats.lost.push(Miss { at, why: Why::Stale, place: p });
         } else if !man.here[idx(at)] || !(ways((1, 0)) || ways((0, 1))) {
             r.flats.lost.push(Miss { at, why: Why::Cut, place: p });

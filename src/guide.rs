@@ -58,7 +58,7 @@ const REACH: f32 = 3.5;
 const SHUT: &str = "E: открыть";
 const OPEN: &str = "E: закрыть";
 const RUMMAGE: &str = "обыскать";
-const NAIL: &str = "B: ";
+const NAIL: &str = "B: заколотить";
 
 impl Lesson {
     /// Имя строки в файле и в ключе `--guide`.
@@ -351,12 +351,12 @@ fn eye(p: &Person) -> V3 {
 /// Дверь под прицелом. Луч тот же, что у партии.
 fn door(w: &World, p: &Person) -> Option<Cell> {
     let ((s, c), (up, flat)) = (p.yaw.sin_cos(), p.pitch.sin_cos());
-    w.ray(eye(p), [-s * flat, up, -c * flat], 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers)).map(|h| h.0).filter(|c| w.get(*c) == B::DoorOpen)
+    w.ray(eye(p), [-s * flat, up, -c * flat], 3.0, B::grab).map(|h| h.0).filter(|c| w.get(*c).ajar())
 }
 /// Кто из зомби рядом и на виду.
 fn around(w: &World, v: &View, own: &Person, left: Option<Cell>) -> Around {
     let from = eye(own);
-    let mut a = Around { door: left.filter(|c| w.get(*c) == B::DoorOpen).map(|c| dist(own.p, [c[0] as f32 + 0.5, own.p[1], c[2] as f32 + 0.5])), ..default() };
+    let mut a = Around { door: left.filter(|c| w.get(*c).ajar()).map(|c| dist(own.p, [c[0] as f32 + 0.5, own.p[1], c[2] as f32 + 0.5])), ..default() };
     for b in v.bodies.iter().filter(|b| !b.dead) {
         let d = dist(own.p, b.p);
         if d > if b.hunting { CHASED } else { NEAR } || !w.sees(from, [b.p[0], b.p[1] + 1.5, b.p[2]]) {

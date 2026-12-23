@@ -179,7 +179,7 @@ fn up(c: Cell, h: i32) -> Cell {
     [c[0], c[1] + h, c[2]]
 }
 fn tall(b: B) -> bool {
-    matches!(b, B::Fridge | B::Wardrobe | B::Shelf)
+    matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Prop | B::Mail)
 }
 fn wood(b: B) -> bool {
     matches!(b, B::Wood | B::WoodD | B::Log | B::Siding)
@@ -782,7 +782,8 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
             if porch {
                 put(take(&|c, _| low(c) == B::Air), What::Meter);
             }
-            if porch && lo[1] == G + 1 {
+            // Ящики, где может лежать ключ, стоят блоком: вторые рядом с ними не вешаем.
+            if porch && lo[1] == G + 1 && of(B::Mail) == 0 {
                 put(take(&|c, _| low(c) == B::Air), What::Mail);
             }
         }

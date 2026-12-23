@@ -106,7 +106,7 @@ impl Outside {
 }
 
 pub(crate) fn shut(b: B) -> bool {
-    matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards)
+    b.door()
 }
 
 /// Номер здания каждого столбца: верно первое, как в `place_at`.
@@ -180,7 +180,7 @@ pub fn exits_of(c: &City, out: &Outside, plan: &[u32], i: usize) -> Exits {
                         if to && y <= G {
                             cellar.push(n);
                         } else if to {
-                            match b { B::Locked => &mut locked, B::Boards => &mut boarded, _ => &mut open }.push(n);
+                            match b { b if b.locked() => &mut locked, B::Boards => &mut boarded, _ => &mut open }.push(n);
                         }
                     } else if w.stand(n) && !shut(b) && b != B::Ladder && out.has(o) && own(x, z) {
                         if y <= G { cellar.push(n) } else { holes.push(n) }

@@ -42,7 +42,7 @@ fn a_grate_needs_a_tool() {
     assert_eq!(g.hint(0).as_deref(), Some("Окно за решёткой. Держите E: выломать монтировкой, будет шумно"));
     let all = g.grate_at(0).unwrap();
     assert!(all.len() >= 2 && all.contains(&c));
-    let secs = g.rules.needs.bars[0].secs;
+    let secs = g.rules.ways.list.iter().find(|w| w.gates.contains(&Gate::Bars)).unwrap().secs;
     hold(&mut g, i, secs - 1.0);
     assert_eq!(g.c.w.get(c), B::Grate, "раньше времени не поддаётся");
     hold(&mut g, i, 1.5);

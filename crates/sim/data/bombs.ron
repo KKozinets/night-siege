@@ -1,4 +1,5 @@
 // Метательное и ловушки. radius — в клетках, damage — в центре взрыва, к краю убывает.
+// breach — в таком радиусе взрыв пробивает стены, железные и заваренные двери, кирпичную кладку.
 (
     throw_speed: 15.0,
     // Что происходит с брошенной вещью. Fuse — взрывается через секунды после броска, Pop — хлопает несколько раз.
@@ -19,10 +20,10 @@
     traps: {
         Snare: (secs: 4.0, kind: Jaws(damage: 25.0, hold: 12.0)),
         Tripwire: (secs: 6.0, kind: Mine(reach: 1.1, blast: (radius: 6.0, damage: 150.0))),
-        Charge: (secs: 5.0, kind: Remote(range: 150.0, blast: (radius: 8.0, damage: 220.0))),
+        Charge: (secs: 5.0, kind: Remote(range: 150.0, blast: (radius: 8.0, damage: 220.0, breach: 2.3))),
         Alarm: (secs: 1.5, kind: Clock(delay: 30.0, rings: 25.0, sound: Alarm)),
         Boombox: (secs: 1.5, kind: Clock(delay: 20.0, rings: 90.0, sound: Boombox)),
-        GasTank: (secs: 3.0, kind: Tank(blast: (radius: 7.5, damage: 200.0))),
+        GasTank: (secs: 3.0, kind: Tank(blast: (radius: 7.5, damage: 200.0, breach: 2.3))),
         Siren: (secs: 3.0, kind: Siren(reach: 3.0, rest: 20.0)),
     },
 )

@@ -83,6 +83,9 @@ pub(crate) struct State<'a> {
     // Таблицы записаны по порядку клеток: одинаковые партии дают одинаковые файлы.
     loot: Vec<(Cell, Ref<'a, Vec<Item>>)>,
     opened: Vec<Cell>,
+    /// Где лежат ключи и что написано на дверях.
+    keys: Vec<(Cell, Ref<'a, Vec<Cell>>)>,
+    signs: Vec<(Cell, Ref<'a, String>)>,
     boards: Vec<(Cell, f32)>,
     windows: Vec<(Cell, bool)>,
     bottles: Ref<'a, Vec<Bottle>>,
@@ -138,6 +141,8 @@ impl<'a> State<'a> {
             horde,
             loot,
             opened,
+            keys: found,
+            signs,
             boards,
             windows,
             bottles,
@@ -169,6 +174,8 @@ impl<'a> State<'a> {
             flows: horde.flows(&c.w, nav),
             loot: sorted(loot.iter().map(|(k, v)| (*k, Ref::Live(v)))),
             opened: keys(opened.iter().copied()),
+            keys: sorted(found.iter().map(|(k, v)| (*k, Ref::Live(v)))),
+            signs: sorted(signs.iter().map(|(k, v)| (*k, Ref::Live(v)))),
             boards: sorted(boards.iter().map(|(k, v)| (*k, *v))),
             windows: sorted(windows.iter().map(|(k, v)| (*k, *v))),
             bottles: Ref::Live(bottles),
@@ -225,6 +232,7 @@ impl<'a> State<'a> {
         c.notes.retain(|k, _| left.contains(k));
         nav.apply(self.nav).map_err(Error::Broken)?;
         links.extend(self.links);
+        sim::relink(&nav, &mut links);
         let mut players = self.players.own();
         let mut horde = self.horde.own();
         if links.len() != nav.cells.len() || players.is_empty() || players.len() > MAX_PLAYERS || self.key_at.0 >= c.places.len() {
@@ -250,6 +258,8 @@ impl<'a> State<'a> {
             horde,
             loot: self.loot.into_iter().map(|(k, v)| (k, v.own())).collect(),
             opened: self.opened.into_iter().collect(),
+            keys: self.keys.into_iter().map(|(k, v)| (k, v.own())).collect(),
+            signs: self.signs.into_iter().map(|(k, v)| (k, v.own())).collect(),
             boards: self.boards.into_iter().collect(),
             windows: self.windows.into_iter().collect(),
             bottles: self.bottles.own(),

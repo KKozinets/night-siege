@@ -115,6 +115,8 @@ pub enum Clue {
     Blood,
     /// Стреляные гильзы.
     Shells,
+    /// Дыра в стене или снятая решётка.
+    Breach,
 }
 impl Clue {
     pub fn name(self) -> &'static str {
@@ -123,6 +125,7 @@ impl Clue {
             Clue::Boards => "снятые доски",
             Clue::Blood => "свежая кровь",
             Clue::Shells => "стреляные гильзы",
+            Clue::Breach => "пролом",
         }
     }
 }
@@ -436,8 +439,8 @@ impl Horde {
             let busy = humans.iter().any(|h| h.alive && dist(mid(c), h.p) < 1.3) || self.bodies.iter().any(|b| b.alive() && dist(b.p, mid(c)) < 1.1);
             if busy {
                 self.doors.push((c, 0.5));
-            } else if env.city.w.get(c) == B::DoorOpen {
-                env.city.w.set_door(c, B::Door);
+            } else if env.city.w.get(c).ajar() {
+                env.city.w.set_door(c, env.city.w.get(c).closed());
                 self.traces.doors.retain(|d| *d != c);
             }
         }
