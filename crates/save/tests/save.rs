@@ -126,20 +126,26 @@ fn chase_survives_loading() {
     same_after_load(g, t, "погоня");
 }
 
-/// Стая без дела сменила место, пока шла издалека, а поле шагов у неё осталось от прежнего. Файл от этого не растёт.
+/// Полторы сотни стай идут издалека через весь город, а в нём тем временем открывают двери и бьют окна. Файл от этого
+/// не растёт ни в одном городе: в длинной партии он доходил до 56 МБ.
 #[test]
 fn drifting_packs_keep_the_file_small() {
-    let (mut g, mut t) = (start(2), team());
-    let at = g.nav.snap(cell(g.players[0].p)).expect("игрок стоит на земле");
-    for k in 0..g.horde.groups.len() {
-        let spots = around(&g.nav, at, 24, 3);
-        g.horde.order(&mut g.rng, k, Task::Rest, String::new(), spots, None);
-    }
-    t.play(&mut g, 130.0);
-    let kb = bytes(&g).len() / 1024;
-    println!("файл {kb} КБ");
-    assert!(kb < 1024, "файл {kb} КБ");
-    same_after_load(g, t, "стаи бродят");
+    let one = |seed: u64| {
+        let (mut g, mut t) = (start(seed), team());
+        let at = g.nav.snap(cell(g.players[0].p)).expect("игрок стоит на земле");
+        for k in 0..g.horde.groups.len() {
+            let spots = around(&g.nav, at, 24, 3);
+            g.horde.order(&mut g.rng, k, Task::Rest, String::new(), spots, None);
+        }
+        t.play(&mut g, 60.0);
+        smash(&mut g);
+        t.play(&mut g, 70.0);
+        let kb = bytes(&g).len() / 1024;
+        println!("сид {seed}: файл {kb} КБ");
+        assert!(kb < 1024, "сид {seed}: файл {kb} КБ");
+        same_after_load(g, t, "стаи бродят");
+    };
+    std::thread::scope(|s| [2, 7, 11].into_iter().for_each(|seed| _ = s.spawn(move || one(seed))));
 }
 
 /// Стрелы в воздухе, огонь, ловушки, доски на окне, заряженное оружие.
