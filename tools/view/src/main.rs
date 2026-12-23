@@ -2,6 +2,7 @@
 //! view tour СИД выход.png СТОЛБЦОВ слово#номер:этаж ...   комнаты дома изнутри (слово из названия или вид: Hospital, Police, School)
 //! view at СИД выход.png СТОЛБЦОВ x,y,z,поворот,наклон ...  отдельные места
 //! view scan СИД выход.png СТОЛБЦОВ ЧИСЛО                  столько случайных комнат со всего города: сводка споров и дыр, на снимке худшие
+//! view empty СИД                                          просторные комнаты без мебели по видам домов
 //! view dump СИД x,y,z,радиус                               блоки слоями вокруг места
 //! view times СИД                                          время сборки столбов и число граней
 //! В отчёте «дыр» — сетка дальше блока (скаты и тонкие плиты не в счёт), «изнанка» — сквозь грань видно то, что за ней, «спор» — две краски в одной плоскости (мерцание, стык двух плоскостей не считается); MARK=1 красит на снимке: дыры лиловым, изнанку голубым, спор жёлтым.
@@ -224,7 +225,11 @@ fn tour(c: &citygen::City, p: &citygen::Place, y: i32) -> Vec<([f32; 5], usize, 
             if s > best.0 { best = (s, [c[0] as f32 + 0.5, y as f32, c[2] as f32 + 0.5, yaw, -0.22]) }
         } }
         let near: Set<Cell> = room.iter().flat_map(|c| TURNS.iter().map(|d| add(*c, *d))).filter(|c| shaped(w.get(*c)) && !is_door(w.get(*c)) && !pane(w.get(*c))).collect();
-        out.push((best.1, room.len(), near.len()));
+        // Подъезд и лестница пустыми не считаются, коридор без окна тоже.
+        let wide = |f: &dyn Fn(B) -> bool| room.iter().any(|c| (0..FLOOR).any(|h| TURNS.iter().any(|d| f(w.get([c[0] + d[0], c[1] + h, c[2] + d[2]])))));
+        let bare = near.is_empty() || near.len() * 12 <= room.len();
+        let lived = wide(&pane) && !wide(&|b| matches!(b, B::Stair | B::Ladder));
+        out.push((best.1, room.len(), if bare && !lived { usize::MAX } else { near.len() }));
     } }
     out
 }
@@ -249,6 +254,19 @@ fn main() {
         println!("{}", names.iter().enumerate().map(|(i, b)| format!("{}={b:?}", (if i < 26 { b'a' + i as u8 } else { b'A' + (i - 26) as u8 }) as char)).collect::<Vec<_>>().join(" "));
         return;
     }
+    if a[0] == "empty" {
+        // Комната с окном — от 9 клеток под крышей; пустая — не больше одной вещи на 12 клеток.
+        let mut by: std::collections::BTreeMap<String, (usize, usize, Vec<String>)> = Default::default();
+        for p in &c.places { for f in 0..p.floors.max(1) { for (at, n, m) in tour(&c, p, G + 1 + f * FLOOR) {
+            if n < 9 || m == usize::MAX || indoors([at[0] as i32, at[1] as i32, at[2] as i32], &|c| w.get(c)).is_none() { continue }
+            let word = p.name.split(',').next().unwrap().split('№').next().unwrap();
+            let e = by.entry(format!("{:?} {word}", p.kind)).or_default();
+            e.0 += 1;
+            if m * 12 <= n { e.1 += 1; e.2.push(format!("{n}/{m} {:.1},{:.0},{:.1},{:.2},-0.22", at[0], at[1], at[2], at[3])) }
+        } } }
+        for (k, (n, e, l)) in by { if e > 0 { println!("{k}: пустых {e} из {n}: {}", l.iter().step_by(l.len().div_ceil(3)).cloned().collect::<Vec<_>>().join("; ")) } }
+        return;
+    }
     if a[0] == "times" { return times(w) }
     let tex = Tex(textures::all(SIDE));
     let mark = std::env::var("MARK").is_ok();
@@ -263,7 +281,7 @@ fn main() {
         let p = all[n.parse::<usize>().unwrap() % all.len()];
         let y = G + 1 + f.parse::<i32>().unwrap() * FLOOR;
         let mut rooms = tour(&c, p, y); if rooms.is_empty() { rooms = tour(&c, p, y + 1) }
-        for (v, n, m) in rooms { list.push((v, format!("{} эт {f} клеток {n} мебели {m}", p.name))) }
+        for (v, n, m) in rooms { list.push((v, format!("{} эт {f} клеток {n} мебели {}", p.name, m.min(999)))) }
     }
     let (mut cols, mut imgs) = (Cols::new(), vec![]);
     let imgs2 = Mutex::new(vec![]);
@@ -286,9 +304,11 @@ fn scan(c: &citygen::City, tex: &Tex, a: &[String]) {
     while list.len() < want {
         let p = &c.places[rnd.range(0, c.places.len() as i32) as usize];
         let f = rnd.range(0, p.floors.max(1));
-        let rooms = tour(c, p, G + 1 + f * FLOOR);
+        let mut rooms = tour(c, p, G + 1 + f * FLOOR);
+        // STAIR=1 — только места у лестниц.
+        if std::env::var("STAIR").is_ok() { rooms.retain(|(at, _, _)| (-3..=3).any(|a| (-3..=3).any(|b| c.w.get([at[0] as i32 + a, at[1] as i32, at[2] as i32 + b]) == B::Stair))) }
         if rooms.is_empty() { continue }
-        for k in 0..3.min(rooms.len()) { let k = rnd.range(k as i32, rooms.len() as i32) as usize; let (at, n, m) = rooms[k]; if list.iter().any(|l: &([f32; 5], String)| l.0 == at) { continue } list.push((at, format!("{:?} {} эт {f} клеток {n} мебели {m}", p.kind, p.name))) }
+        for k in 0..3.min(rooms.len()) { let k = rnd.range(k as i32, rooms.len() as i32) as usize; let (at, n, m) = rooms[k]; if list.iter().any(|l: &([f32; 5], String)| l.0 == at) { continue } list.push((at, format!("{:?} {} эт {f} клеток {n} мебели {}", p.kind, p.name, m.min(999)))) }
     }
     let all = Mutex::new(vec![]);
     std::thread::scope(|s| { for t in 0..4 { let (list, all) = (&list, &all); s.spawn(move || for (i, (at, _)) in list.iter().enumerate().skip(t).step_by(4) {

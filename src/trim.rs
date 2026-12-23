@@ -323,8 +323,8 @@ fn window(x: &Ctx, c: Cell, out: &mut Out) {
     let Some(s) = x.style(far(c, e, -1)).or_else(|| x.style(up(c, -1))) else { return };
     for dir in q.fronts(x) {
         let g = x.glow(add(c, DIRS[dir]));
-        // У стекла от самой земли отлива нет.
-        let low = full(x.get(up(add(c, DIRS[dir]), -1)));
+        // У стекла от самой земли и над балконной дверью отлива нет.
+        let low = full(x.get(up(add(c, DIRS[dir]), -1))) || (0..q.w).any(|a| !full(x.get(up(far(c, e, a), -1))));
         let sill = |out: &mut Out, side: i32, high: i32, deep: i32, l: L| if !low { q.bar(out, dir, (-side, w + side), (-high, 0), (0, deep), l, g, &[dir ^ 1]) };
         match s {
             Style::Wood => {
