@@ -159,6 +159,8 @@ fn street(g: &mut Game, keep: usize) -> V3 {
     // Пределы заданы для обычного тела: у слепых и зорких свои.
     g.horde.bodies[0].breed = Breed::Plain;
     g.horde.bodies.iter_mut().skip(keep).for_each(|b| b.mode = Mode::Dead);
+    // Слепые и зоркие слышат и видят по-своему, меряем на обычном.
+    g.horde.bodies[0].breed = Breed::Plain;
     // Засада слышит дальше других.
     g.horde.groups.iter_mut().for_each(|g| g.task = Task::Rest);
     g.horde.bodies[0].p
