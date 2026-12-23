@@ -1,4 +1,5 @@
 //! Связь с моделью: общий интерфейс `Model` и поток, в котором она думает, пока игра идёт дальше.
+use crate::asks::Desk;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -13,16 +14,22 @@ pub trait Model: Send {
     }
     /// brief — постоянная часть, report — донесение. Вызывается в отдельном потоке, по одному запросу за раз.
     fn ask(&mut self, brief: &str, report: &str) -> Answer;
+    /// То же, но перед ответом можно спросить о городе у desk (U-09). Кто спрашивать не умеет, отвечает сразу.
+    fn talk(&mut self, brief: &str, report: &str, _desk: &Desk) -> Answer {
+        self.ask(brief, report)
+    }
 }
 
 /// Ответ модели или причина, почему его нет, и сколько он стоил: оборванный ответ тоже стоит денег.
 pub struct Answer {
     pub text: Result<String, String>,
     pub usage: Usage,
+    /// О чём модель спросила перед ответом.
+    pub asked: Vec<String>,
 }
 impl From<Result<String, String>> for Answer {
     fn from(text: Result<String, String>) -> Self {
-        Answer { text, usage: Usage::default() }
+        Answer { text, usage: Usage::default(), asked: vec![] }
     }
 }
 
@@ -33,6 +40,13 @@ pub struct Usage {
     pub cached: u64,
     pub output: u64,
     pub usd: f64,
+    /// Запросов сверх первого: после каждого круга вопросов нужен ещё один.
+    pub more: u32,
+}
+impl Usage {
+    pub fn tokens(&self) -> u64 {
+        self.input + self.output
+    }
 }
 
 /// Расход за партию.
@@ -47,6 +61,7 @@ pub struct Spend {
 }
 impl Spend {
     fn add(&mut self, u: Usage) {
+        self.requests += u.more;
         self.input += u.input;
         self.cached += u.cached;
         self.output += u.output;
@@ -54,6 +69,10 @@ impl Spend {
     }
     pub fn text(&self) -> String {
         format!("запросов {}, токенов {} (из кэша {}) и {} в ответах, примерно ${:.3}", self.requests, self.input, self.cached, self.output, self.usd)
+    }
+    /// Доллары за час такой игры. За первую минуту судить рано.
+    pub fn hour(&self, secs: f32) -> Option<f64> {
+        (secs >= 60.0).then(|| self.usd * 3600.0 / secs as f64)
     }
 }
 
@@ -74,13 +93,17 @@ impl Limit {
     pub fn reached(&self, s: &Spend) -> bool {
         s.requests >= self.requests || s.input + s.output >= self.tokens || s.usd >= self.usd
     }
+    /// Сколько ещё можно потратить.
+    pub fn left(&self, s: &Spend) -> Limit {
+        Limit { requests: self.requests.saturating_sub(s.requests), tokens: self.tokens.saturating_sub(s.input + s.output), usd: (self.usd - s.usd).max(0.0) }
+    }
 }
 
 /// Модель в своём потоке. Одновременно не больше одного запроса.
 pub(crate) struct Line {
     pub name: &'static str,
     timeout: Duration,
-    ask: Sender<(u32, String)>,
+    ask: Sender<(u32, String, Desk)>,
     got: Receiver<(u32, Answer)>,
     n: u32,
     wait: Option<(u32, Instant)>,
@@ -88,12 +111,12 @@ pub(crate) struct Line {
 
 impl Line {
     pub fn new(mut model: Box<dyn Model>, brief: String) -> Self {
-        let (ask, rx) = channel::<(u32, String)>();
+        let (ask, rx) = channel::<(u32, String, Desk)>();
         let (tx, got) = channel();
         let (name, timeout) = (model.name(), model.timeout());
         std::thread::spawn(move || {
-            while let Ok((n, report)) = rx.recv() {
-                if tx.send((n, model.ask(&brief, &report))).is_err() {
+            while let Ok((n, report, desk)) = rx.recv() {
+                if tx.send((n, model.talk(&brief, &report, &desk))).is_err() {
                     return;
                 }
             }
@@ -103,14 +126,14 @@ impl Line {
     pub fn waiting(&self) -> bool {
         self.wait.is_some()
     }
-    pub fn send(&mut self, report: String) {
+    pub fn send(&mut self, report: String, desk: Desk) {
         self.n += 1;
         self.wait = Some((self.n, Instant::now()));
         // Поток жив, пока жив Line. Если модель в нём упала, это заметит poll.
-        let _ = self.ask.send((self.n, report));
+        let _ = self.ask.send((self.n, report, desk));
     }
     /// Ответ на последнее донесение, отказ или молчание дольше срока. Ответы на отменённые донесения выбрасываются.
-    pub fn poll(&mut self, spend: &mut Spend) -> Option<Result<String, String>> {
+    pub fn poll(&mut self, spend: &mut Spend) -> Option<Answer> {
         let (n, since) = self.wait?;
         loop {
             match self.got.try_recv() {
@@ -119,12 +142,12 @@ impl Line {
                     spend.add(r.usage);
                     if k == n {
                         self.wait = None;
-                        return Some(r.text);
+                        return Some(r);
                     }
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.wait = None;
-                    return Some(Err("связь с моделью оборвалась".into()));
+                    return Some(Err("связь с моделью оборвалась".into()).into());
                 }
                 Err(TryRecvError::Empty) => break,
             }
@@ -132,7 +155,7 @@ impl Line {
         // Секунда сверху: обычно модель сама вернёт более понятную причину.
         if since.elapsed() > self.timeout + Duration::from_secs(1) {
             self.wait = None;
-            return Some(Err(format!("модель не ответила за {} с", self.timeout.as_secs())));
+            return Some(Err(format!("модель не ответила за {} с", self.timeout.as_secs())).into());
         }
         None
     }

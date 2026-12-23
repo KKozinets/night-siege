@@ -1,6 +1,6 @@
+// Снимок без видеокарты: eye сид папка вид:достаток:номер... вид = центр|старый|панель|частный — квартал, усадьба — один частный дом с участком; или @x,y,z,поворот,наклон
 // Только картинка: в партию отсюда ничего не попадает, системная тригонометрия годится.
 #![allow(clippy::disallowed_methods, clippy::manual_range_contains)]
-// Снимок без видеокарты: eye сид папка вид[:достаток[:сколько]]... вид = центр|старый|панель|частный|часть или @x,y,z,поворот,наклон
 use citygen::*;
 use std::io::Write;
 use world::*;
@@ -54,6 +54,8 @@ fn trace(w: &World, o: V3, d: V3, max: f32) -> Option<(Cell, B, usize, f32, f32,
     None
 }
 fn shot(w: &World, path: &str, o: V3, yaw: f32, pitch: f32) {
+    // Второй набор чисел — для `tools/view at`: там поворот считают от противоположной стороны.
+    println!("  {path} @{x:.1},{y:.1},{z:.1},{yaw:.2},{pitch:.2} view {x:.1},{y:.1},{z:.1},{:.2},{pitch:.2}", yaw + std::f32::consts::PI, x = o[0], y = o[1], z = o[2]);
     let mut buf = format!("P6 {W} {H} 255\n").into_bytes();
     let (sy, cy) = yaw.sin_cos(); let (sp, cp) = pitch.sin_cos();
     let sun = { let s: V3 = [0.45, 0.8, -0.4]; let l = (s[0]*s[0]+s[1]*s[1]+s[2]*s[2]).sqrt(); s.map(|v| v / l) };
@@ -93,6 +95,19 @@ fn main() {
         }
         let q: Vec<&str> = q.split(':').collect();
         let g: u8 = q[1].parse().unwrap(); let k: usize = q[2].parse().unwrap();
+        if q[0] == "усадьба" {
+            let list: Vec<&Place> = c.places.iter().filter(|p| p.kind == Kind::Village && !p.name.starts_with("таунхаус") && !p.name.starts_with("избушка") && c.wealth((p.r.x0 + p.r.x1) / 2, (p.r.z0 + p.r.z1) / 2) == g).collect();
+            let Some(p) = list.get(k) else { println!("{n}: нет такого дома"); continue };
+            println!("{n}: {} {:?}", p.name, p.r);
+            // Место на высоте забора и крыши сарая, откуда к дому ничего не мешает.
+            let m = [(p.r.x0 + p.r.x1) as f32 / 2.0, G as f32 + 3.0, (p.r.z0 + p.r.z1) as f32 / 2.0];
+            let mut best = (f32::MIN, m, 0.0f32);
+            for s in 0..48 { let y = s as f32 * std::f32::consts::TAU / 48.0; let o = [m[0] - y.sin() * 25.0, G as f32 + 9.0, m[2] - y.cos() * 25.0];
+                let sc: f32 = (-5..=5).flat_map(|a| (-3..=0).map(move |b| (a, b))).map(|(a, b)| { let (h, v) = (y + a as f32 * 0.1, b as f32 * 0.14 - 0.08); trace(&c.w, o, [h.sin() * v.cos(), v.sin(), h.cos() * v.cos()], 40.0).map_or(40.0, |t| t.3).min(24.0) }).sum();
+                if sc > best.0 { best = (sc, o, y); } }
+            shot(&c.w, &name("home"), best.1, best.2, -0.26);
+            continue;
+        }
         let want = |d: District| match q[0] { "центр" => d == District::Center, "старый" => d == District::Old, "панель" => d == District::Panel, "частный" => d == District::Village, _ => false };
         // Самые большие кварталы нужного вида: сколько жилья внутри.
         let homes = |r: Rect| c.places.iter().filter(|p| matches!(p.kind, Kind::Flat | Kind::Village) && p.r.x0 >= r.x0 && p.r.x1 <= r.x1 && p.r.z0 >= r.z0 && p.r.z1 <= r.z1).collect::<Vec<_>>();

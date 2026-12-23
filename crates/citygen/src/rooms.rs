@@ -21,6 +21,8 @@ pub(crate) enum Role {
     Single,
     /// Всё вместе с кухней.
     Studio,
+    /// Кухня и гостиная одной большой комнатой, спят в других.
+    Salon,
     /// Комната в коммуналке: чужая семья.
     Lodger,
 }
@@ -53,6 +55,8 @@ enum Taste {
     Poor,
     /// Ремонт: мебели почти нет, мешки и доски.
     Bare,
+    /// Дорогая отделка: паркет, плитка, два дивана, книжная стена.
+    Luxe,
 }
 
 /// Вход в квартиру: дверной проём в стене, шаг внутрь и можно ли ставить стену комнаты напротив этого места фасада.
@@ -310,6 +314,9 @@ impl City {
         let taste = self.r.pick(&match self.theme {
             Theme::Drunk => [Taste::Poor, Taste::Poor, Taste::Poor, Taste::Soviet, Taste::Soviet, Taste::Bare, Taste::Poor, Taste::Poor],
             Theme::Doctor => [Taste::Modern, Taste::Modern, Taste::Soviet, Taste::Soviet, Taste::Modern, Taste::Modern, Taste::Soviet, Taste::Modern],
+            Theme::Rich => [Taste::Luxe, Taste::Luxe, Taste::Luxe, Taste::Luxe, Taste::Luxe, Taste::Luxe, Taste::Modern, Taste::Modern],
+            _ if self.rich == 0 => [Taste::Poor, Taste::Poor, Taste::Poor, Taste::Poor, Taste::Soviet, Taste::Soviet, Taste::Soviet, Taste::Bare],
+            _ if self.rich == 2 => [Taste::Modern, Taste::Modern, Taste::Modern, Taste::Modern, Taste::Luxe, Taste::Soviet, Taste::Soviet, Taste::Bare],
             _ => [Taste::Soviet, Taste::Soviet, Taste::Soviet, Taste::Modern, Taste::Modern, Taste::Modern, Taste::Poor, Taste::Bare],
         });
         let base = match taste {
@@ -317,6 +324,7 @@ impl City {
             Taste::Modern => self.r.pick(&[B::Parquet, B::Lino, B::Parquet]),
             Taste::Poor => self.r.pick(&[B::Floor, B::Lino]),
             Taste::Bare => B::Floor,
+            Taste::Luxe => B::Parquet,
         };
         let wet = self.r.pick(&[B::Tile, B::Tile, B::Lino]);
         for area in more.iter().chain([&area]) {
@@ -324,7 +332,9 @@ impl City {
                 for v in area.z0..=area.z1 {
                     // Срезанный угол дома остаётся улицей.
                     if self.look(p, u, y - 1, v).floor() {
-                        self.put(p, u, y - 1, v, base);
+                        // Протёртый линолеум: местами видны доски.
+                        let worn = taste == Taste::Poor && base == B::Lino && (u * 7 + v * 13 + u * v).rem_euclid(9) < 2;
+                        self.put(p, u, y - 1, v, if worn { B::Floor } else { base });
                     }
                 }
             }
@@ -332,6 +342,7 @@ impl City {
         for rm in rooms {
             let b = match rm.role {
                 Role::Bath => B::Tile,
+                Role::Hall if taste == Taste::Luxe => B::Tile,
                 Role::Kitchen => wet,
                 _ => continue,
             };
@@ -385,6 +396,14 @@ impl City {
         if len >= 5 && wide >= 5 && len * wide <= 54 && !e.shared {
             ways.push(3);
         }
+        // Большая кухня-гостиная у входа, спальни за ней. В новых домах чаще.
+        if len >= 9 && wide >= 5 && !e.shared {
+            ways.extend([&[4][..], &[4], &[4, 4, 4]][self.rich.min(2) as usize]);
+        }
+        // Распашонка: гостиная насквозь посередине, по комнате или по две с каждого бока.
+        if wide >= 12 && len >= 5 && (4..wide - 4).contains(&t0) && !e.shared {
+            ways.extend([5, 5]);
+        }
         if ways.is_empty() {
             return if len.max(wide) >= 6 { self.suite(p, y, area, e) } else { vec![Room::new(area, vec![e.at])] };
         }
@@ -392,6 +411,8 @@ impl City {
             0 => self.passage(p, y, ax, (len, wide), t0, e),
             1 => self.across(p, y, ax, (len, wide), t0, e),
             2 => self.suite(p, y, area, e),
+            4 => self.salon(p, y, ax, (len, wide), t0, e),
+            5 => self.wings(p, y, ax, (len, wide), t0, e),
             _ => self.open_plan(p, y, ax, (len, wide), t0, e),
         }
     }
@@ -468,6 +489,73 @@ impl City {
             }
         }
         out.push(hall);
+        out
+    }
+
+    /// Входят сразу в большую комнату с кухней, за ней поперёк стоят спальни. Ванную в углу выгородит `nook`.
+    fn salon(&mut self, p: Pen, y: i32, ax: Axes, (len, wide): (i32, i32), t0: i32, e: Entry) -> Vec<Room> {
+        let (along, across) = (ax.a.0 != 0, ax.b.0 != 0);
+        let pier = |s: i32| (e.pier)(along, if along { ax.at(s, 0).0 } else { ax.at(s, 0).1 });
+        let split = |t: i32| (e.pier)(across, if across { ax.at(0, t).0 } else { ax.at(0, t).1 });
+        let through = |c: &City, s: i32, (a, b): (i32, i32)| (a..=b).filter(|&t| c.void(p, y, ax.at(s - 1, t)) && c.void(p, y, ax.at(s + 1, t))).collect::<Vec<i32>>();
+        // Спальням остаётся от трёх до пяти клеток глубины.
+        let cuts: Vec<i32> = (len - 6..=len - 4).filter(|&s| s >= 5).collect();
+        let good: Vec<i32> = cuts.iter().copied().filter(|s| pier(*s)).collect();
+        let s = self.r.pick(if good.is_empty() { &cuts } else { &good });
+        let parts = segments(&mut self.r, wide, 3, 6, split);
+        if parts.iter().any(|q| through(self, s, *q).is_empty()) {
+            return self.suite(p, y, ax.rect(0, 0, len - 1, wide - 1), e);
+        }
+        (0..wide).for_each(|t| self.partition(p, y, ax.at(s, t)));
+        let mut big = Room { role: Role::Salon, ..Room::new(ax.rect(0, 0, s - 1, wide - 1), vec![ax.at(0, t0)]) };
+        let mut out = vec![];
+        for (i, &(a, b)) in parts.iter().enumerate() {
+            if i > 0 {
+                (s + 1..len).for_each(|k| self.partition(p, y, ax.at(k, a - 1)));
+            }
+            let can: Vec<i32> = (a..=b).filter(|&t| self.void(p, y, ax.at(s + 1, t)) && self.void(p, y, ax.at(s - 1, t))).collect();
+            let t = self.r.pick(&can);
+            self.way(p, y, ax.at(s, t), false);
+            big.keep.push(ax.at(s - 1, t));
+            out.push(Room::new(ax.rect(s + 1, a, len - 1, b), vec![ax.at(s + 1, t)]));
+        }
+        out.push(big);
+        out
+    }
+
+    /// Гостиная от входа до противоположной стены, двери в боковые комнаты прямо из неё.
+    fn wings(&mut self, p: Pen, y: i32, ax: Axes, (len, wide): (i32, i32), t0: i32, e: Entry) -> Vec<Room> {
+        let (along, across) = (ax.a.0 != 0, ax.b.0 != 0);
+        let pier = |s: i32| (e.pier)(along, if along { ax.at(s, 0).0 } else { ax.at(s, 0).1 });
+        let split = |t: i32| (e.pier)(across, if across { ax.at(0, t).0 } else { ax.at(0, t).1 });
+        // Стены гостиной: между ними от трёх до пяти клеток, по бокам не меньше трёх.
+        let mut can: Vec<(i32, i32)> = (3..t0).flat_map(|a| (t0 + 1..wide - 3).map(move |b| (a, b))).filter(|(a, b)| (4..=6).contains(&(b - a))).collect();
+        if can.is_empty() {
+            return self.suite(p, y, ax.rect(0, 0, len - 1, wide - 1), e);
+        }
+        let best = can.iter().map(|c| i32::from(!split(c.0)) + i32::from(!split(c.1))).min();
+        can.retain(|c| Some(i32::from(!split(c.0)) + i32::from(!split(c.1))) == best);
+        let (l, r) = self.r.pick(&can);
+        let mut mid = Room::new(ax.rect(0, l + 1, len - 1, r - 1), vec![ax.at(0, t0)]);
+        let mut out = vec![];
+        for (wall, near, far) in [(l, l - 1, 0), (r, r + 1, wide - 1)] {
+            (0..len).for_each(|s| self.partition(p, y, ax.at(s, wall)));
+            for (i, &(a, b)) in segments(&mut self.r, len, 3, 7, pier).iter().enumerate() {
+                if i > 0 {
+                    (near.min(far)..=near.max(far)).for_each(|t| self.partition(p, y, ax.at(a - 1, t)));
+                }
+                let can: Vec<i32> = (a..=b).filter(|&s| self.void(p, y, ax.at(s, near)) && self.void(p, y, ax.at(s, 2 * wall - near))).collect();
+                if can.is_empty() {
+                    self.shut(p, y, ax.rect(a, near, b, far));
+                    continue;
+                }
+                let s = self.r.pick(&can);
+                self.way(p, y, ax.at(s, wall), false);
+                mid.keep.push(ax.at(s, 2 * wall - near));
+                out.push(Room::new(ax.rect(a, near, b, far), vec![ax.at(s, near)]));
+            }
+        }
+        out.push(mid);
         out
     }
 
@@ -589,6 +677,14 @@ impl City {
             rooms[list[0]].role = Role::Studio;
             return;
         }
+        // Кухня уже есть: остальное, кроме ванной, спальни.
+        if rooms.iter().any(|r| r.role == Role::Salon) {
+            list.retain(|&i| rooms[i].role != Role::Salon);
+            for (n, &i) in list.iter().rev().enumerate() {
+                rooms[i].role = if n == 0 { Role::Sleep } else if n + 1 == list.len() { Role::Bath } else { self.r.pick(&[Role::Kids, Role::Kids, Role::Study, Role::Sleep]) };
+            }
+            return;
+        }
         rooms[list[0]].role = Role::Bath;
         if list.len() == 2 {
             rooms[list[1]].role = Role::Studio;
@@ -639,7 +735,7 @@ impl City {
                 one
             }
             Single | Studio | Lodger => {
-                let double = taste == Taste::Modern && area >= 20;
+                let double = matches!(taste, Taste::Modern | Taste::Luxe) && area >= 20;
                 let mat = taste == Taste::Bare || (taste == Taste::Poor && self.r.chance(0.5));
                 self.bed(p, y, rm, double, mat)
             }
@@ -655,10 +751,12 @@ impl City {
         let odds = |c: &mut City, k: f32| c.r.chance(k * spare);
         // Вещи того, кто здесь жил.
         let more: &[(B, f32)] = match (self.theme, rm.role) {
-            (Theme::Doctor, Bath | Kitchen | Living | Single | Studio) => &[(B::MedBox, 1.0), (B::MedBox, 0.5)],
-            (Theme::Hunter, Living | Single | Studio) => &[(B::Locker, 1.0)],
-            (Theme::Hoarder, Kitchen | Kids | Pantry | Single | Studio) => &[(B::Shelf, 1.0), (B::Shelf, 0.8), (B::Crate, 0.7)],
-            (Theme::Master, Living | Kids | Study | Single | Studio) => &[(B::Crate, 1.0), (B::Crate, 0.6)],
+            (Theme::Doctor, Bath | Kitchen | Living | Single | Studio | Salon) => &[(B::MedBox, 1.0), (B::MedBox, 0.5)],
+            (Theme::Rich, Bath) => &[(B::MedBox, 1.0)],
+            (Theme::Rich, Kitchen | Salon) => &[(B::Cabinet, 0.6)],
+            (Theme::Hunter, Living | Single | Studio | Salon) => &[(B::Locker, 1.0)],
+            (Theme::Hoarder, Kitchen | Kids | Pantry | Single | Studio | Salon) => &[(B::Shelf, 1.0), (B::Shelf, 0.8), (B::Crate, 0.7)],
+            (Theme::Master, Living | Kids | Study | Single | Studio | Salon) => &[(B::Crate, 1.0), (B::Crate, 0.6)],
             _ => &[],
         };
         for &(b, k) in more {
@@ -687,7 +785,32 @@ impl City {
                     self.wallside(p, y, rm, B::Shelf, kind);
                 }
             }
+            Salon => {
+                self.counter(p, y, rm, taste, kind);
+                self.long(p, y, rm, B::Sofa);
+                let n = self.r.range(2, 5);
+                self.table(p, y, rm, n);
+                self.wallside(p, y, rm, B::Tv, kind);
+                if taste == Taste::Luxe || self.r.chance(0.4) {
+                    self.rug(p, y, rm);
+                }
+                if odds(self, 0.6) {
+                    self.wallside(p, y, rm, B::Shelf, kind);
+                }
+            }
             Living => match taste {
+                Taste::Luxe => {
+                    // Книжная стена, два дивана у ковра, обеденный стол на четверых.
+                    self.row(p, y, rm, &[B::Shelf, B::Shelf, B::Tv, B::Shelf][..if spare < 1.0 { 1 } else { 4 }], kind);
+                    self.long(p, y, rm, B::Sofa);
+                    if area >= 14 {
+                        self.long(p, y, rm, B::Sofa);
+                    }
+                    self.rug(p, y, rm);
+                    if area >= 18 {
+                        self.table(p, y, rm, 4);
+                    }
+                }
                 Taste::Soviet => {
                     // Стенка во всю сторону, диван напротив, ковёр между ними.
                     let unit = self.r.pick(&[[B::Wardrobe, B::Shelf, B::Tv, B::Shelf], [B::Shelf, B::Tv, B::Cabinet, B::Wardrobe], [B::Cabinet, B::Tv, B::Shelf, B::Wardrobe]]);
@@ -731,7 +854,7 @@ impl City {
                 if odds(self, 0.5) {
                     self.wallside(p, y, rm, B::Cabinet, kind);
                 }
-                if taste == Taste::Soviet && self.r.chance(0.6) {
+                if matches!(taste, Taste::Soviet | Taste::Luxe) && self.r.chance(0.6) {
                     self.rug(p, y, rm);
                 }
             }
@@ -1020,6 +1143,7 @@ impl City {
         let list: &[B] = match taste {
             Taste::Bare => &[B::Stove, B::Sink],
             Taste::Poor => &[B::Fridge, B::Stove, B::Sink, B::Cabinet],
+            Taste::Luxe => &[B::Fridge, B::Cabinet, B::Sink, B::Cabinet, B::Stove, B::Cabinet],
             _ if self.r.chance(0.5) => &[B::Fridge, B::Cabinet, B::Stove, B::Sink, B::Cabinet],
             _ => &[B::Cabinet, B::Sink, B::Cabinet, B::Stove, B::Fridge],
         };

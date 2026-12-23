@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use world::*;
 
 const DT: f32 = 1.0 / 30.0;
+/// Столько шагов стаи сходятся к человеку до начала замера осады: по дороге они почти ничего не стоят.
+const GATHER: usize = 3600;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
@@ -25,22 +27,22 @@ fn main() {
     if sizes.is_empty() {
         sizes = vec![448, 1000, 2000];
     }
-    println!("тел | сцена | кадр в среднем, мс | 99 из 100 не дольше | худший | из них разум: в среднем, худший");
+    println!("тел | сцена | кадр в среднем, мс | 99 из 100 не дольше | худший | из них разум: в среднем, худший | гонится тел");
     for n in sizes {
         for (scene, name) in [(Scene::Quiet, "тишина"), (Scene::Mind, "разум"), (Scene::Siege, "осада"), (Scene::Noise, "осада и шум в доме")] {
-            let (mut all, mut mind) = play(n, scene);
+            let (mut all, mut mind, hunted) = play(n, scene);
             let ms = |d: Duration| d.as_secs_f64() * 1000.0;
             let mean = |v: &[Duration]| ms(v.iter().sum::<Duration>()) / v.len() as f64;
             let (a, m) = (mean(&all), mean(&mind));
             all.sort();
             mind.sort();
-            println!("{n} | {name} | {a:.2} | {:.2} | {:.2} | {m:.2}, {:.2}", ms(all[all.len() * 99 / 100]), ms(all[all.len() - 1]), ms(mind[mind.len() - 1]));
+            println!("{n} | {name} | {a:.2} | {:.2} | {:.2} | {m:.2}, {:.2} | {hunted}", ms(all[all.len() * 99 / 100]), ms(all[all.len() - 1]), ms(mind[mind.len() - 1]));
         }
     }
 }
 
-/// Минута партии: время каждого кадра и время разума в нём.
-fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>) {
+/// Минута партии: время каждого кадра, время разума в нём и сколько тел в среднем гналось за человеком.
+fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize) {
     let mut rules = Rules::standard();
     rules.modes.density.max = 100.0;
     let density = bodies.div_ceil(PER) as f32 / horde::GROUPS as f32;
@@ -54,15 +56,18 @@ fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>) {
         }
     }
     let mut mind = (scene == Scene::Mind).then(|| Mind::new(&g));
-    let (mut all, mut thought) = (vec![], vec![]);
     // Комната на верхнем этаже ближайшего многоэтажного дома.
     let room = (0..g.nav.cells.len()).map(|n| g.nav.cells[n]).filter(|&c| c[1] == G + 1 + 2 * FLOOR && g.roofed(c) && g.c.w.get(c) == B::Air).map(mid).min_by(|a, b| dist(*a, at).total_cmp(&dist(*b, at))).expect("рядом есть дом");
-    for n in 0..1800 {
+    let (mut all, mut thought, mut hunted) = (vec![], vec![], 0);
+    let gather = if siege { GATHER } else { 0 };
+    for k in 0..gather + 1800 {
         g.players[0].p = at;
+        // Человек стоит под ударами и не умирает: с его смертью партия кончается и мерить нечего.
         g.players[0].hp = 1000.0;
+        g.players[0].health = Health::default();
         let t = Instant::now();
-        if scene == Scene::Noise && n % 10 == 0 {
-            g.sound(room, if n % 30 == 0 { Sound::Shot } else { Sound::Stomp });
+        if scene == Scene::Noise && k % 10 == 0 {
+            g.sound(room, if k % 30 == 0 { Sound::Shot } else { Sound::Stomp });
         }
         g.step(DT, &[]);
         let a = t.elapsed();
@@ -71,8 +76,14 @@ fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>) {
         }
         g.events.clear();
         g.fx.clear();
+        if k < gather {
+            continue;
+        }
+        hunted += g.horde.hunted();
         all.push(t.elapsed());
         thought.push(t.elapsed() - a);
     }
-    (all, thought)
+    assert!(g.end.is_none(), "партия кончилась посреди замера: {:?}", g.end);
+    let mean = hunted / all.len();
+    (all, thought, mean)
 }

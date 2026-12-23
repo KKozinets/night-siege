@@ -314,7 +314,7 @@ fn every_city_noise_has_a_place() {
     assert!(kinds.len() >= 10);
     for k in kinds {
         // Из города убраны все шумы, кроме этого.
-        g.rules.stray = rules::StrayRules { every: 0.1, night: 1.0, kinds: vec![k.clone()] };
+        g.rules.stray = rules::StrayRules { every: 0.1, night: 1.0, storm: 1.0, kinds: vec![k.clone()] };
         g.stray = Stray::new(7, &g.rules);
         g.fx.clear();
         for _ in 0..60 {

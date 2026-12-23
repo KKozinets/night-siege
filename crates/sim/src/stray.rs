@@ -52,7 +52,8 @@ impl Game {
         self.stray.left -= dt;
         if self.stray.left <= 0.0 {
             let law = &self.rules.stray;
-            let pause = law.every * (law.night + (1.0 - law.night) * self.sun());
+            let part = |to: f32, k: f32| 1.0 + (to - 1.0) * k;
+            let pause = law.every * part(law.night, 1.0 - self.sun()) * part(law.storm, self.weather.air.rain);
             let s = &mut self.stray;
             s.left = pause * (0.5 + s.rng.f());
             let mut k = s.rng.f() * law.kinds.iter().map(|n| n.weight).sum::<f32>();

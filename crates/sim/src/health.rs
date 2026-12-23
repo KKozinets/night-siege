@@ -212,7 +212,7 @@ impl Game {
             self.wound(k, part, Hurt::Bruise, size);
         }
         if !was && self.players[k].health.bleeding() {
-            self.say(k, format!("Кровь: {}. Нужен бинт", part.name()));
+            self.say(k, format!("Кровь: {}. Нужен бинт, по каплям вас найдут", part.name()));
         }
     }
 

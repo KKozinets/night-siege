@@ -134,8 +134,8 @@ fn every_flat_has_a_bed_and_its_own_plan() {
                         continue;
                     }
                     assert!(beds > 0.99 && s.sleepy == 0, "{line}");
-                    // Видов было больше 220, пока тест принимал за квартиру улицу за дверью: в каждом городе 30–80 таких «видов».
-                    assert!(top(&s.plans) < 0.01 && top(&s.kinds) < 0.06 && s.kinds.len() > 200, "{line}");
+                    // Видов квартир не меньше, чем домов: в маленьком городе их меньше, но каждый дом добавляет свой.
+                    assert!(top(&s.plans) < 0.01 && top(&s.kinds) < 0.06 && s.kinds.len() >= s.houses.values().sum::<usize>(), "{line}");
                     assert!(top(&s.fronts) < 0.05 && top(&s.houses) < 0.05, "{line}");
                 }
             });
@@ -162,7 +162,7 @@ fn parks_are_not_alike() {
         let have = kinds.iter().filter(|k| c.places.iter().any(|p| p.name.starts_with(**k))).count();
         assert!(have >= 2, "сид {seed}: видов парков {have}");
         // Дома необычной формы есть в каждом городе.
-        let forms = ["дом-колодец", "крестовая башня", "галерейный дом", "таунхаус"];
+        let forms = ["дом-колодец", "крестовая башня", "трёхлучевая башня", "галерейный дом", "таунхаус"];
         let have = forms.iter().filter(|k| c.places.iter().any(|p| p.name.starts_with(**k))).count();
         assert!(have >= 3, "сид {seed}: необычных домов {have} вида");
     }

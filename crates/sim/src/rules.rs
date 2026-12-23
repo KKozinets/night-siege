@@ -1,6 +1,6 @@
 //! Данные игры из data/*.ron: предметы, оружие, потребности, шум, добыча, поведение улья.
 //! Файлы встроены в программу при сборке; `Rules::load` читает их из папки, чтобы подбирать баланс без пересборки.
-use crate::{DIFFICULTIES, Difficulty, HOUR, Hurt, Item, Part, Setup};
+use crate::{DIFFICULTIES, Difficulty, HOUR, Hurt, Item, Part, Setup, Sky};
 use citygen::{Kind, Theme};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -152,6 +152,8 @@ pub struct Zones {
     pub head_melee: f32,
     pub leg: f32,
     pub leg_stun: f32,
+    /// Насколько хромает тело, которому снесли в ногу всё здоровье: 1 — нога волочится. От меньшего урона меньше.
+    pub leg_lame: f32,
     pub back: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
@@ -531,7 +533,63 @@ pub struct StrayKind {
 pub struct StrayRules {
     pub every: f32,
     pub night: f32,
+    pub storm: f32,
     pub kinds: Vec<StrayKind>,
+}
+
+/// Непогода: смысл чисел описан в data/weather.ron.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Front {
+    pub sky: Sky,
+    pub weight: f32,
+    pub hours: (f32, f32),
+    pub power: (f32, f32),
+    pub from: (f32, f32),
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Drift {
+    pub cloud: f32,
+    pub rain: f32,
+    pub fog: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Veil {
+    pub rain: f32,
+    pub fog: f32,
+    pub near: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Hush {
+    pub quiet: f32,
+    pub loud: f32,
+    pub roof: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Thunder {
+    pub every: (f32, f32),
+    pub far: (f32, f32),
+    pub lasts: f32,
+    pub hush: f32,
+    pub speed: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Soak {
+    pub secs: f32,
+    pub most: f32,
+    pub chill: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct WeatherRules {
+    pub first: (f32, f32),
+    pub gap: (f32, f32),
+    pub fronts: Vec<Front>,
+    pub pace: Drift,
+    pub sight: Veil,
+    pub gloom: f32,
+    pub hush: Hush,
+    pub thunder: Thunder,
+    pub soak: Soak,
+    pub fill: f32,
 }
 
 /// Границы настройки и обычное значение.
@@ -596,6 +654,9 @@ pub struct Rules {
     pub horde: horde::Tuning,
     /// Шумы самого города.
     pub stray: StrayRules,
+    /// Дальность зрения тел в погоне при ясном небе: в `horde` лежит поправленная на погоду.
+    pub chase: f32,
+    pub weather: WeatherRules,
     pub modes: Modes,
     /// Сверка текста файлов данных: повтор партии возможен только с теми же данными.
     pub print: u64,
@@ -605,7 +666,7 @@ pub struct Rules {
     pub hour: f32,
 }
 
-const FILES: [(&str, &str); 12] = [
+const FILES: [(&str, &str); 13] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
     ("bombs.ron", include_str!("../data/bombs.ron")),
@@ -618,6 +679,7 @@ const FILES: [(&str, &str); 12] = [
     ("modes.ron", include_str!("../data/modes.ron")),
     ("hearing.ron", include_str!("../data/hearing.ron")),
     ("stray.ron", include_str!("../data/stray.ron")),
+    ("weather.ron", include_str!("../data/weather.ron")),
 ];
 
 impl Rules {
@@ -658,6 +720,7 @@ impl Rules {
             return Err("stray.ron: kinds пуст".into());
         }
         let modes: Modes = get(&read, "modes.ron")?;
+        let weather: WeatherRules = get(&read, "weather.ron")?;
         if let Some(d) = DIFFICULTIES.iter().find(|d| !modes.levels.contains_key(d)) {
             return Err(format!("modes.ron: нет уровня сложности {d:?}"));
         }
@@ -690,8 +753,10 @@ impl Rules {
             sounds: list,
             loot,
             sight,
+            chase: horde.eyes.chase,
             horde,
             stray,
+            weather,
             print,
             level: modes.level(Difficulty::Normal).clone(),
             modes,

@@ -3,12 +3,14 @@
 //! `View`, изменённые блоки и события звука.
 use crate::{
     about::{Deed, about, deed},
+    home::Mark,
     icons::Glyph,
+    mesher::{Marks, home_of},
 };
 use bevy::prelude::Resource;
 use citygen::City;
 use net::Client;
-use sim::{ALL_ITEMS, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing, Wound};
+use sim::{ALL_ITEMS, Air, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing, Wound};
 use world::{Cell, FLOOR, Fx, G, V3, World};
 
 pub use sim::End;
@@ -51,9 +53,13 @@ pub struct Walker {
     /// Оглушено ударом: сколько ещё секунд.
     pub stun: f32,
     pub hunting: bool,
+    /// Проверяет место: что-то услышало или увидело.
+    pub searching: bool,
     pub dead: bool,
-    /// Чью форму носит.
+    /// Вид: по нему наряд и походка.
     pub breed: Breed,
+    /// Нога перебита выстрелом.
+    pub lame: bool,
 }
 
 /// Чего не хватает организму: знак на экране игры, слова в сумке. `bad` — здоровье уже уходит или скоро начнёт.
@@ -136,6 +142,8 @@ pub struct View {
     pub clock: f32,
     /// Какой идёт день, с первого.
     pub day: u32,
+    /// Тучи, дождь и туман.
+    pub air: Air,
     pub people: Vec<Person>,
     /// Имена людей по номерам. Пусто, если играют не по сети.
     pub names: Vec<String>,
@@ -196,6 +204,8 @@ pub struct Stage {
     /// Место ног и взгляд: x, y, z, yaw, pitch.
     pub at: Option<[f32; 5]>,
     pub hour: Option<f32>,
+    /// Погода, которая уже разошлась в полную силу.
+    pub sky: Option<sim::Sky>,
     /// Поставить тело на столько блоков впереди, второе рядом лежит.
     pub body: Option<f32>,
     /// Дать вещи, записки, раны и болезни, чтобы интерфейс был не пустым.
@@ -218,6 +228,8 @@ pub struct Stage {
     pub end: bool,
     /// Ещё трое: рядом, поодаль и далеко без сил.
     pub mates: bool,
+    /// Улей говорит эти слова.
+    pub say: Option<String>,
 }
 
 /// Откуда берётся партия.
@@ -232,6 +244,11 @@ enum Source {
 pub struct Session {
     from: Source,
     now: View,
+    /// Обысканные ящики, чтобы рисовать их открытыми, и какими по счёту они были, когда это считалось.
+    marks: Marks,
+    stock: Option<u32>,
+    /// Ящики, которые стали выглядеть иначе.
+    restocked: Vec<Cell>,
 }
 
 impl Session {
@@ -241,14 +258,63 @@ impl Session {
         c.take_fx();
         let mut now = net_view(&c);
         [now.people[now.k].yaw, now.people[now.k].pitch] = c.look();
-        Session { from: Source::Net(Box::new(c)), now }
+        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        s.restock();
+        s
     }
     /// Партия для снимков. Город строится несколько секунд, поэтому зовут из фонового потока.
     /// Ошибка — текст для экрана.
     pub fn here(setup: Setup) -> Result<Self, String> {
         let game = Game::start(setup, Rules::standard())?;
         let now = view(&game);
-        Ok(Session { from: Source::Here(Box::new(game)), now })
+        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        s.restock();
+        Ok(s)
+    }
+    /// Пересчитать, как выглядят ящики, если что-то обыскали.
+    fn restock(&mut self) {
+        let stock = match &self.from {
+            Source::Net(c) => c.view().stock,
+            Source::Here(g) => g.opened.len() as u32,
+        };
+        if self.stock == Some(stock) {
+            return;
+        }
+        self.stock = Some(stock);
+        let mark = |c: Cell| {
+            let (opened, kept, bare) = match &self.from {
+                Source::Net(n) => {
+                    let v = n.view();
+                    (v.opened.contains(&c), v.kept.contains(&c), v.bare.contains(&c))
+                }
+                Source::Here(g) => (g.opened.contains(&c), g.kept(c), g.bare(c)),
+            };
+            match (opened, kept, bare) {
+                (true, true, _) => Mark::Kept,
+                (true, ..) => Mark::Empty,
+                (_, _, true) => Mark::Bare,
+                _ => Mark::Shut,
+            }
+        };
+        let mut new = Marks::default();
+        for b in &self.city().boxes {
+            let m = mark(b.0);
+            if m != Mark::Shut {
+                new.entry(home_of(b.0)).or_default().push((b.0, m));
+            }
+        }
+        for (a, b) in [(&new, &self.marks), (&self.marks, &new)] {
+            self.restocked.extend(a.iter().filter(|(k, l)| b.get(*k) != Some(*l)).flat_map(|(k, l)| l.iter().filter(|m| !b.get(k).is_some_and(|o| o.contains(m)))).map(|m| m.0));
+        }
+        self.marks = new;
+    }
+    /// Как выглядят тронутые ящики.
+    pub fn marks(&self) -> &Marks {
+        &self.marks
+    }
+    /// Забрать ящики, которые стали выглядеть иначе.
+    pub fn take_restocked(&mut self) -> Vec<Cell> {
+        std::mem::take(&mut self.restocked)
     }
 
     /// Кадр: отдать ввод, забрать новое состояние.
@@ -268,6 +334,7 @@ impl Session {
                 self.now = view(g);
             }
         }
+        self.restock();
     }
     /// Что со связью. У партии для снимков её нет.
     pub fn phase(&self) -> net::Phase {
@@ -379,6 +446,12 @@ impl Session {
         if let Some(h) = s.hour {
             g.clock = h;
         }
+        if let Some(sky) = s.sky {
+            let w = &mut g.weather;
+            (w.sky, w.power, w.left) = (sky, 1.0, 1e9);
+            let (wet, fog) = (matches!(sky, sim::Sky::Rain | sim::Sky::Storm) as u8 as f32, (sky == sim::Sky::Fog) as u8 as f32);
+            w.air = Air { cloud: wet, rain: wet, fog };
+        }
         let p = &mut g.players[0];
         if let Some([x, y, z, yaw, pitch]) = s.at {
             (p.p, p.yaw, p.pitch) = ([x, y, z], yaw, pitch);
@@ -479,6 +552,9 @@ impl Session {
         if s.sleep {
             g.players[0].asleep = Some(sim::Sleep { t: 0.0, faint: true, rest: 1.0 });
             g.players[0].tired = 99.0;
+        }
+        if let Some(v) = &s.say {
+            crate::keeper::speak(g, v);
         }
         if s.end {
             g.harm(0, 1000.0, sim::Cause::Thirst);
@@ -710,6 +786,7 @@ fn view(g: &Game) -> View {
         time: g.time,
         clock: g.clock,
         day: g.day,
+        air: g.weather.air,
         people: g.players.iter().map(person).collect(),
         names: vec![],
         bodies: g
@@ -717,7 +794,7 @@ fn view(g: &Game) -> View {
             .bodies
             .iter()
             .enumerate()
-            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, dead: !b.alive(), breed: b.breed })
+            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, searching: matches!(b.mode, sim::Mode::Look { .. }), dead: !b.alive(), breed: b.breed, lame: b.limps() })
             .collect(),
         flying: g.bottles.iter().map(|b| Flyer { item: b.item, p: b.p, v: b.v }).chain(g.shafts.iter().map(|s| Flyer { item: s.item, p: s.p, v: s.v })).collect(),
         traps: g.traps.iter().map(|t| (t.item, t.p)).collect(),
@@ -744,12 +821,13 @@ fn net_view(c: &Client) -> View {
         time: v.time,
         clock: v.clock,
         day: v.day,
+        air: v.air,
         names: people.iter().map(|p| p.2.clone()).collect(),
         people: people.into_iter().map(|p| p.1).collect(),
         bodies: v
             .bodies
             .iter()
-            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, dead: !b.alive, breed: b.breed })
+            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, searching: b.look, dead: !b.alive, breed: b.breed, lame: b.lame })
             .collect(),
         flying: v.bottles.iter().chain(&v.shafts).map(|f| Flyer { item: f.item, p: f.p, v: f.v }).collect(),
         traps: v.traps.iter().map(|t| (t.item, t.p)).collect(),

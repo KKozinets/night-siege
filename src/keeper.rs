@@ -12,7 +12,7 @@ use std::{
 /// Дольше ждать нет смысла: приказ устареет (U-08).
 pub const WAIT: Duration = Duration::from_secs(20);
 /// На таком расстоянии слышно, что говорят тела.
-const EARSHOT: f32 = 30.0;
+pub const EARSHOT: f32 = 30.0;
 /// Память улья в сохранении.
 const BLOCK: &str = "hive";
 
@@ -97,6 +97,9 @@ pub struct Report {
     pub mind: String,
     /// Когда сохранено или почему не вышло.
     pub save: String,
+    /// Карта улья для отладки, см. `debug`.
+    #[cfg(feature = "dev")]
+    pub glass: crate::debug::Glass,
 }
 pub type Shared = Arc<Mutex<Report>>;
 
@@ -138,13 +141,20 @@ fn write(g: &Game, seats: &[Seat], d: &mut Desk, shelf: &Shelf, report: &Shared)
     };
 }
 
+/// Так в журнале начинаются слова улья. По ним же клиент узнаёт, что пора подать голос.
+const SAY: &str = "Они говорят: «";
+/// Что сказал улей, если строка журнала об этом.
+pub fn words(line: &str) -> Option<&str> {
+    line.strip_prefix(SAY)?.strip_suffix('»')
+}
+
 /// Слова улья слышит тот, рядом с кем стоит тело.
-fn speak(g: &mut Game, v: &str) {
+pub fn speak(g: &mut Game, v: &str) {
     for k in 0..g.players.len() {
         let me = g.players[k].p;
         let near = |p: world::V3| (0..3).map(|i| (p[i] - me[i]).powi(2)).sum::<f32>() < EARSHOT * EARSHOT;
         if g.players[k].up() && g.horde.bodies.iter().any(|b| b.mode != Mode::Dead && near(b.p)) {
-            g.say(k, format!("Они говорят: «{}»", v.trim_matches(['«', '»', '"', ' '])));
+            g.say(k, format!("{SAY}{}»", v.trim_matches(['«', '»', '"', ' '])));
         }
     }
 }
@@ -210,10 +220,20 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
         drop(d);
         let (desk, report, head) = (desk.clone(), report.clone(), brain.head);
         let mut turns = None;
+        #[cfg(feature = "dev")]
+        let mut probe = crate::debug::Probe::default();
         Box::new(move |g| {
             let mut d = lock(&desk);
             let Some(m) = &mut d.mind else { return };
-            m.tick(g);
+            #[cfg(feature = "dev")]
+            probe.listen(g);
+            {
+                #[cfg(feature = "trace")]
+                let _span = bevy::log::info_span!("разум улья").entered();
+                m.tick(g);
+            }
+            #[cfg(feature = "dev")]
+            probe.publish(g, m, &report);
             if let Some(v) = m.voice.take() {
                 speak(g, &v);
             }
@@ -248,7 +268,8 @@ fn describe(head: Head, m: &Mind, trouble: Option<&str>) -> String {
     } else if m.turns.0 == 0 {
         format!("{who} думает над первым ходом")
     } else {
-        format!("Улей ведёт {}, последний ответ за {:.0} с", if head == Head::Local { "ваша модель" } else { "Claude" }, m.took.max(1.0))
+        let cost = if head == Head::Claude { format!(". Партия стоила примерно ${}", format!("{:.2}", m.spend().usd).replace('.', ",")) } else { String::new() };
+        format!("Улей ведёт {}, последний ответ за {:.0} с{cost}", if head == Head::Local { "ваша модель" } else { "Claude" }, m.took.max(1.0))
     }
 }
 
@@ -294,5 +315,8 @@ mod tests {
         g.horde.bodies[0].p = [me[0] + 5.0, me[1], me[2]];
         speak(&mut g, "«мы слышим»");
         assert_eq!(g.players[0].log.back().map(|l| l.1.as_str()), Some("Они говорят: «мы слышим»"));
+        // Клиент узнаёт в этой строке те же слова.
+        assert_eq!(g.players[0].log.back().and_then(|l| words(&l.1)), Some("мы слышим"));
+        assert_eq!(words("Не влезло: доска"), None);
     }
 }

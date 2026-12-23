@@ -63,8 +63,13 @@
     ],
     themes: [
         (theme: Doctor, blocks: [MedBox, Cabinet], items: [(Bandage, 0.25), (Painkiller, 0.15), (Antibiotic, 0.03), (Splint, 0.04), (Medkit, 0.04)]),
+        // Общий ящик тех, кто мажется слизью: в их записках он с лекарствами и едой. Ящики в квартирах врачей такие же.
+        (theme: Doctor, blocks: [Crate], items: [(Bandage, 0.6), (Painkiller, 0.3), (Antibiotic, 0.15), (Medkit, 0.12), (Water, 0.3), (Can, 0.25)]),
         (theme: Hunter, blocks: [Locker], items: [(Shotgun, 0.008), (Sawnoff, 0.003), (Carbine, 0.004), (SportBow, 0.004), (CompoundBow, 0.003), (Crossbow, 0.004), (Arrow, 0.03), (Bolt, 0.02), (Buck, 0.15), (Slug, 0.1), (Ammo762, 0.08), (Machete, 0.03), (Snare, 0.04), (Knife, 0.1), (Vest, 0.04), (SleepBag, 0.06), (Burner, 0.06)]),
         (theme: Hoarder, blocks: [Shelf, Crate, Fridge], items: [(Can, 0.2), (Water, 0.27), (Grain, 0.16), (Rusk, 0.11)]),
+        // Зажиточная семья: запасы на кухне и полная аптечка. Оружия здесь не больше, чем у соседей.
+        (theme: Rich, blocks: [Fridge, Cabinet], items: [(Sausage, 0.1), (Can, 0.06), (Water, 0.08), (Grain, 0.05), (Tablets, 0.004)]),
+        (theme: Rich, blocks: [MedBox], items: [(Bandage, 0.12), (Painkiller, 0.12), (Antibiotic, 0.03), (Medkit, 0.02), (Tourniquet, 0.015)]),
         (theme: Master, blocks: [Crate, Cabinet, Shelf], items: [(Pick, 0.1), (Boards, 0.25), (Axe, 0.05), (Battery, 0.01)]),
         (theme: Stash, items: [(Can, 0.2), (Water, 0.28), (Medkit, 0.1), (Antibiotic, 0.04), (Pistol, 0.02), (Pistol45, 0.006), (Revolver, 0.006), (Shotgun, 0.008), (Sawnoff, 0.006), (Carbine, 0.003), (Rifle, 0.0004), (MachineGun, 0.0003), (Crossbow, 0.005), (CompoundBow, 0.004), (Ammo, 0.08), (Ammo45, 0.04), (Buck, 0.05), (Slug, 0.02), (Ammo545, 0.02), (Ammo762, 0.02), (Arrow, 0.03), (Bolt, 0.02), (Silencer, 0.008), (Grenade, 0.01), (Molotov, 0.03), (Tripwire, 0.02), (Charge, 0.015), (Machete, 0.03), (Pick, 0.15), (Tablets, 0.1), (Burner, 0.08), (Backpack, 0.08), (Fuel, 0.05), (Battery, 0.03)]),
         (theme: Parts, items: [(Fuel, 0.5), (Battery, 0.4), (Axe, 0.1)]),

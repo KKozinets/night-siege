@@ -72,7 +72,7 @@ impl City {
             let set: &[B] = match (home, r.range(0, 5)) {
                 (true, 0 | 1) => &[B::Sofa, B::Sofa],
                 (true, 2 | 3) => &[B::Table, B::Chair],
-                (false, 0 | 1 | 2) => &[B::Bench, B::Bench],
+                (false, 0..=2) => &[B::Bench, B::Bench],
                 (false, 3) => &[B::Table, B::Chair],
                 _ => &[B::Chair],
             };
@@ -89,10 +89,11 @@ impl City {
                     v.iter().all(|&((x, z), back, along)| {
                         let wall = (0..2).all(|h| {
                             let b = get(self, x + back.0, h, z + back.1);
+                            // Шкаф или ящик — не стена: к нему нужен подход.
                             b.solid() && !b.loot() && !matches!(b, B::Door | B::Locked | B::Boards)
                         });
                         let front = (-1..=1).all(|n| free.contains(&(x - back.0 + along.0 * n, z - back.1 + along.1 * n)));
-                        let door = (-1..=1).any(|n| matches!(get(self, x + along.0 * n, 0, z + along.1 * n), B::Door | B::DoorOpen | B::Locked | B::Boards | B::Ladder | B::Stair));
+                        let door = (-1..=1).map(|n| get(self, x + along.0 * n, 0, z + along.1 * n)).any(|b| b.loot() || matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards | B::Ladder | B::Stair));
                         // Проход перед местом не должен быть и проходом к двери напротив.
                         let past = matches!(get(self, x - 2 * back.0, 0, z - 2 * back.1), B::Door | B::Locked | B::Ladder | B::Stair);
                         // К ящику сбоку остаётся другой подход.
