@@ -57,6 +57,24 @@ pub fn survey(g: &Game) -> Vec<String> {
             bad.push(format!("в полосе яма {c:?}"));
         }
     }
+    // Обочина: там, куда оттащат каждую вещь, пусто, под ней земля, и она не ложится ни на полосу, ни на другую вещь.
+    for (i, j) in f.junk.iter().enumerate() {
+        let r = j.aside(0);
+        for c in (r.x0..=r.x1).flat_map(|x| (r.z0..=r.z1).map(move |z| [x, G + 1, z])) {
+            if w.get(c) != B::Air || !w.get([c[0], G, c[2]]).solid() {
+                bad.push(format!("хлам {i} {:?}: на обочине в {c:?} {:?}, под ним {:?}", j.kind, w.get(c), w.get([c[0], G, c[2]])));
+            } else if f.near(c, 0) {
+                bad.push(format!("хлам {i} {:?}: {c:?} всё ещё на полосе", j.kind));
+            } else if let Some(n) = f.junk[..i].iter().position(|o| o.aside(0).has(c[0], c[2])) {
+                bad.push(format!("хлам {i} {:?}: в {c:?} уже лежит хлам {n}", j.kind));
+            }
+        }
+    }
+    // Разбега хватает: 160 клеток, у большого города около сотни.
+    let long = (f.run[0][0] - f.run[1][0]).abs() + (f.run[0][2] - f.run[1][2]).abs();
+    if long < 90 {
+        bad.push(format!("полоса короткая: {long}"));
+    }
     if f.letter.is_empty() || !g.players.iter().all(|p| p.journal.iter().any(|n| n.0 == f.letter)) {
         bad.push("письма нет".into());
     }

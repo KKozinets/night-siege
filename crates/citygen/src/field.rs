@@ -1,7 +1,7 @@
 //! Лётное поле войсковой части: стоянка с самолётом за дальним забором и полоса вдоль шоссе, от карантинной стены к городу.
 //! Полоса завалена хламом, его растаскивают руками. Здесь же решается, где лежат вещи для самолёта: место каждой видно на карте.
 //!
-//! Чертёж тот же, что у части (`army`): u вдоль забора, v вглубь. Стоянка 23 на 24, полоса 13 на полторы сотни клеток, у большого города на сотню.
+//! Чертёж тот же, что у части (`army`): u вдоль забора, v вглубь. Стоянка 23 на 24, полоса 13 на 160 клеток, у большого города на 96.
 use crate::army::*;
 use crate::city::*;
 use world::*;
@@ -64,6 +64,14 @@ pub struct Litter {
     pub by: (i32, i32),
     /// Свой поворот и помятость каждой вещи.
     pub look: u8,
+}
+
+impl Litter {
+    /// Клетки на обочине, куда вещь оттащат, и ещё gap вокруг.
+    pub fn aside(&self, gap: i32) -> Rect {
+        let (r, (x, z)) = (self.r, self.by);
+        Rect::new(r.x0 + x - gap, r.z0 + z - gap, r.x1 + x + gap, r.z1 + z + gap)
+    }
 }
 
 /// Вещь, без которой не взлететь.
@@ -243,24 +251,50 @@ impl City {
         for k in 0..list.len() {
             let kind = list[(k + turn) % list.len()];
             let (across, along) = kind.size();
-            let u = u0 + 14 + k as i32 * room + self.r.range(0, (room - along).max(1));
-            // Поперёк ближе к середине: там идут колёса.
-            let v = STRIP.0 + 1 + self.r.range(0, STRIP.1 - STRIP.0 - across);
-            let r = p.rect((u, v), (u + along - 1, v + across - 1));
-            // На ту обочину, что ближе, но не к стоянке: там самолёт выезжает.
-            let front = (APRON[0] - 6..=APRON[2] + 6).contains(&u);
-            let far = front || 2 * v + across > STRIP.0 + STRIP.1;
-            // Дальше гравия и низких огней, что стоят на нём.
-            let mast = [46, 70].iter().any(|m| (u - 1..=u + along).contains(m));
-            let to = if far { STRIP.1 + 3 + i32::from(mast) } else { STRIP.0 - 2 - across };
-            let (a, b) = (p.at(u, v), p.at(u, to));
+            let mut spot = None;
+            for _ in 0..12 {
+                let u = u0 + 14 + k as i32 * room + self.r.range(0, (room - along).max(1));
+                // Поперёк ближе к середине: там идут колёса.
+                let v = STRIP.0 + 1 + self.r.range(0, STRIP.1 - STRIP.0 - across);
+                let r = p.rect((u, v), (u + along - 1, v + across - 1));
+                // На ту обочину, что ближе, но не к стоянке: там самолёт выезжает. Стоит там забор — на другую.
+                let front = (APRON[0] - 6..=APRON[2] + 6).contains(&u);
+                let far = front || 2 * v + across > STRIP.0 + STRIP.1;
+                // Дальше гравия и низких огней, что стоят на нём.
+                let mast = [46, 70].iter().any(|m| (u - 1..=u + along).contains(m));
+                let by = |far: bool| {
+                    let (a, b) = (p.at(u, v), p.at(u, if far { STRIP.1 + 3 + i32::from(mast) } else { STRIP.0 - 2 - across }));
+                    (b.0 - a.0, b.1 - a.1)
+                };
+                let j = Litter { kind, r, by: by(far), look: 0 };
+                spot = [Some(j), (!front).then(|| Litter { by: by(!far), ..j })].into_iter().flatten().find(|j| self.bare_ground(j.aside(0)));
+                if spot.is_some() {
+                    break;
+                }
+                spot = Some(j);
+            }
+            let Some(Litter { r, by, .. }) = spot else { continue };
+            let aside = Litter { kind, r, by, look: 0 }.aside(0);
+            for x in aside.x0..=aside.x1 {
+                for z in aside.z0..=aside.z1 {
+                    // Грядки у полосы не препятствие.
+                    if self.w.get([x, G + 1, z]) == B::Crop {
+                        self.w.put(x, G + 1, z, B::Air);
+                    }
+                }
+            }
             for x in r.x0..=r.x1 {
                 for z in r.z0..=r.z1 {
                     self.w.put(x, G + 1, z, B::CarBody);
                 }
             }
-            f.junk.push(Litter { kind, r, by: (b.0 - a.0, b.1 - a.1), look: self.r.range(0, 256) as u8 });
+            f.junk.push(Litter { kind, r, by, look: self.r.range(0, 256) as u8 });
         }
+    }
+
+    /// На земле пусто, посевы не в счёт.
+    fn bare_ground(&self, r: Rect) -> bool {
+        (r.x0..=r.x1).all(|x| (r.z0..=r.z1).all(|z| self.w.get([x, G, z]).solid() && [1, 2].iter().all(|y| matches!(self.w.get([x, G + y, z]), B::Air | B::Crop))))
     }
 
     /// Раскладывает по городу вещи для самолёта. Зовут последним: клетки должны остаться пустыми.
@@ -281,8 +315,11 @@ impl City {
         let mut out: Vec<Relic> = vec![];
         // Магнето: квартира прапорщика в невысоком доме неподалёку и кабинет в штабе.
         for (_, i) in by(self, from, 60, &|p| p.kind == Kind::Flat && (2..=5).contains(&p.floors)) {
+            let r = self.places[i].r;
+            // Балкон тоже за дверью квартиры, но вещь лежит в комнате.
+            let inside = |v: Vec<Cell>| v.into_iter().filter(|c| r.has(c[0], c[2])).collect::<Vec<_>>();
             if let Some((_, rooms, n)) = self.flat_of(i, 0).filter(|(d, ..)| self.w.get(*d) == B::Door && d[1] <= G + 1 + 2 * FLOOR)
-                && let Some(at) = self.on_view(&rooms).filter(|at| self.walks_out(*at)) {
+                && let Some(at) = self.on_view(&inside(rooms)).filter(|at| self.walks_out(*at)) {
                     out.push(Relic { need: Need::Magneto, n: 1, at, room: Room::Flat(n) });
                     break;
                 }

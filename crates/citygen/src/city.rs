@@ -617,6 +617,10 @@ impl City {
                     continue;
                 }
                 let (x, z) = (x + self.r.range(0, 3), z + self.r.range(0, 3));
+                // Сюда оттащат хлам с полосы.
+                if self.field.junk.iter().any(|j| j.aside(2).has(x, z)) {
+                    continue;
+                }
                 let t = self.ground_at(x, z);
                 let clear = (-1..=1).all(|a| (-1..=1).all(|b| self.w.get([x + a, t + 1, z + b]).pass() && !matches!(self.w.get([x + a, t + 3, z + b]), B::Log)));
                 if !matches!(self.w.get([x, t, z]), B::Grass | B::Moss) || !clear || self.wet(x, z, 2) || self.by_door(x, t + 1, z, 2) {

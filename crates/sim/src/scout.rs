@@ -70,6 +70,7 @@ pub struct Scout {
     chased: f32,
     /// Сколько раз подряд до поручения не нашлось дороги.
     pub lost: u32,
+    retry: f32,
 }
 
 /// Насколько далеко по шагам ищет цель.
@@ -77,7 +78,7 @@ const LOOK: u16 = 220;
 
 impl Scout {
     pub fn new(style: Style) -> Self {
-        Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 }, errand: None, fresh: false, tried: vec![], chased: -99.0, lost: 0 }
+        Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 }, errand: None, fresh: false, tried: vec![], chased: -99.0, lost: 0, retry: 0.0 }
     }
 
     /// Поручить дело. То же самое можно поручать каждый кадр.
@@ -289,7 +290,8 @@ impl Scout {
             }
             return;
         }
-        if let Some(e) = self.errand.filter(|e| self.fit(g, k, e)) {
+        // Дороги не нашлось: обход города дорог, ищет снова не каждую секунду.
+        if let Some(e) = self.errand.filter(|e| self.fit(g, k, e) && (self.lost == 0 || g.time > self.retry)) {
             let spots: Vec<V3> = seen.iter().map(|s| s.1).collect();
             // В обход, а если так не выйти, то ближе к телам. К самолёту — напролом.
             let gaps: &[f32] = if e.hot { &[1.9, 0.0] } else if self.style == Style::Careful { &[14.0, 8.0, 4.0] } else { &[8.0, 4.0, 1.9] };
@@ -301,6 +303,7 @@ impl Scout {
                 }
             }
             self.lost += 1;
+            self.retry = g.time + 4.0;
         }
         let near = Self::around(g, here, LOOK, &[]);
         let (field, from) = (&near.0, &near.1);
@@ -622,7 +625,8 @@ impl Scout {
             i.crouch = !hunted && !hot && near < if self.style == Style::Careful { 42.0 } else { 30.0 };
             // Клетка пути не даётся: подпрыгнуть, а потом бросить эту цель.
             i.jump = self.stuck > 1.6 && self.stuck < 1.8;
-            let ahead = g.target(k).map(|t| t.1);
+            // Дверь соседа, мимо которой поворачивает дорога, не помеха: ломать и отпирать только то, что стоит на ней самой.
+            let ahead = g.target(k).filter(|t| !(t.1.locked() || matches!(t.1, B::Boards | B::Prop)) || self.path.iter().rev().take(4).any(|n| { let c = g.nav.cells[*n as usize]; (c[0], c[2]) == (t.0[0], t.0[2]) })).map(|t| t.1);
             if ahead.is_some_and(B::latched) && self.press <= 0.0 {
                 i.press = true;
                 self.press = 0.4;
