@@ -165,7 +165,8 @@ impl Scout {
             }
             for m in g.nav.near[n as usize].into_iter().filter(|m| *m != NONE) {
                 let c = g.nav.cells[m as usize];
-                if f[m as usize] == FAR && (foes.is_empty() || dist(me, mid(c)) > 48.0 + gap || !shut(c)) {
+                // Свои же доски в воротах и проломе не ломает.
+                if f[m as usize] == FAR && (g.c.w.get(c) != B::Boards || g.c.field.gap(c).is_none()) && (foes.is_empty() || dist(me, mid(c)) > 48.0 + gap || !shut(c)) {
                     f[m as usize] = d + 1;
                     from[m as usize] = n;
                     q.push_back(m);
@@ -182,6 +183,10 @@ impl Scout {
             for z in -r..=r {
                 for y in -4..=2 {
                     let q = [c[0] + x, c[1] + y, c[2] + z];
+                    // Стоя в самом проёме, его не заложить.
+                    if e.how == How::Board && g.c.field.gap(q).is_some() {
+                        continue;
+                    }
                     let Some(n) = g.nav.at(q).filter(|n| field[*n as usize] != FAR && !self.tried.contains(n)) else { continue };
                     let eye = [mid(q)[0], mid(q)[1] + 1.62, mid(q)[2]];
                     // Чуть ближе предела: бот встаёт не ровно посередине клетки.

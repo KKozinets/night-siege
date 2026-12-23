@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use world::*;
 
+mod story;
+
 const WAIT: f32 = 60.0;
 
 type Job = Box<dyn FnOnce(&mut Game) + Send>;

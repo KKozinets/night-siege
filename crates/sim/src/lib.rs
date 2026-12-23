@@ -21,6 +21,7 @@ pub mod scout;
 mod shelter;
 mod story;
 mod stray;
+pub mod survey;
 mod weather;
 
 pub use horde::{BREEDS, Body, Breed, Clue, Event, Group, Horde, Mode, Task, ledge};
