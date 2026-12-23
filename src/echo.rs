@@ -107,8 +107,8 @@ impl Hall {
         let mut out = [0.0; LINES];
         for i in 0..LINES {
             self.low[i] += (self.line[i][self.at[i]] * self.keep[i] - self.low[i]) * (1.0 - self.dark);
-            out[i] = self.low[i];
         }
+        out.copy_from_slice(&self.low);
         let spread = out.iter().sum::<f32>() * 2.0 / LINES as f32;
         for i in 0..LINES {
             self.line[i][self.at[i]] = out[i] - spread + x * self.feed;

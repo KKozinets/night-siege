@@ -306,7 +306,7 @@ impl Player {
         let i = at as usize;
         let drum = if bar % 4 == 3 { FILL } else { DRUM }[i];
         if drum > 0.0 {
-            self.hit(Layer::Chase, Tool::Drum, if i % 8 == 0 { 0 } else { 4 }, drum * 0.62, if i % 8 == 0 { 0.0 } else { 0.35 }, 0.0);
+            self.hit(Layer::Chase, Tool::Drum, if i.is_multiple_of(8) { 0 } else { 4 }, drum * 0.62, if i.is_multiple_of(8) { 0.0 } else { 0.35 }, 0.0);
         }
         if i % 8 == 4 || self.r.chance(0.07) {
             self.hit(Layer::Chase, Tool::Rim, 0, if i % 8 == 4 { 0.26 } else { 0.1 }, 0.45, 0.0);

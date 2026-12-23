@@ -166,7 +166,7 @@ impl Scout {
             }
             let roof = (0..g.nav.cells.len()).filter(|n| field[*n] < 150 && g.roofed(g.nav.cells[*n]) && g.c.place_at(g.nav.cells[*n]).is_some()).min_by_key(|n| (field[*n], *n));
             if let Some(n) = roof {
-                self.path = Self::trail(&from, n as u32);
+                self.path = Self::trail(from, n as u32);
             }
             return;
         }

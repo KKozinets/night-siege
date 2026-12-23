@@ -72,7 +72,7 @@ impl City {
             let set: &[B] = match (home, r.range(0, 5)) {
                 (true, 0 | 1) => &[B::Sofa, B::Sofa],
                 (true, 2 | 3) => &[B::Table, B::Chair],
-                (false, 0 | 1 | 2) => &[B::Bench, B::Bench],
+                (false, 0..=2) => &[B::Bench, B::Bench],
                 (false, 3) => &[B::Table, B::Chair],
                 _ => &[B::Chair],
             };
