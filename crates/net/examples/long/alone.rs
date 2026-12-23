@@ -93,8 +93,10 @@ fn play(seed: u64, a: &Args) -> u32 {
             let file = bytes(&g, &mind);
             (saving, size) = (saving.max(t.elapsed()), file.len());
             let kb = |b: Vec<u8>| b.len() / 1024;
+            let t = Instant::now();
             let flows = g.horde.flows(&g.c.w, &g.nav);
-            println!("сид {seed}: файл {} КБ: дороги стай {} (стай {}), улей {}, разум {}", kb(file.clone()), kb(postcard::to_stdvec(&flows).expect("запись в память")), flows.iter().flatten().count(), kb(postcard::to_stdvec(&g.horde).expect("запись в память")), kb(mind.store()));
+            let ways = t.elapsed();
+            println!("сид {seed}: файл {} КБ: дороги стай {} за {:.0} мс (стай {}), улей {}, разум {}", kb(file.clone()), kb(postcard::to_stdvec(&flows).expect("запись в память")), ways.as_secs_f32() * 1e3, flows.iter().flatten().count(), kb(postcard::to_stdvec(&g.horde).expect("запись в память")), kb(mind.store()));
             let (l, m) = load(&file);
             if bytes(&l, &m) != file {
                 println!("сид {seed}: повторная запись загруженной партии другая, секунда {:.1}", g.time);
