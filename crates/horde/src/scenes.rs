@@ -332,7 +332,7 @@ fn rooms_are_searched_floor_by_floor() {
                 }
                 last = left.clone();
             }
-            guard += usize::from(s.h.bodies.iter().any(|b| matches!(b.part, Part::Post { at, face } if b.node == at && at == face)));
+            guard += usize::from(s.h.bodies.iter().any(|b| matches!(b.part, Role::Post { at, face } if b.node == at && at == face)));
         }
         let twice = seen.len() - seen.iter().collect::<std::collections::BTreeSet<_>>().len();
         println!("ступень {level}: точек {total}, осмотрено {}, дважды {twice}, не по порядку {mixed}, за {t:.0} с, сторож у лестницы {:.0} с", seen.len(), guard as f32 * DT);

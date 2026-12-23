@@ -29,7 +29,7 @@ pub use pack::{Group, Order, Task};
 pub use path::{around, ledge};
 pub use peek::Whisper;
 pub use plan::{Gate, Lamp, Plan, Stage};
-use plan::{Flee, Part};
+use plan::{Flee, Role};
 pub use save::Flow;
 pub use ways::{Exit, gate, gates, lurk, outdoor, stair, ways};
 pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};

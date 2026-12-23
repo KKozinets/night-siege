@@ -69,7 +69,7 @@ impl Plan {
 
 /// Своё дело тела внутри плана стаи.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
-pub(crate) enum Part {
+pub(crate) enum Role {
     /// Как все.
     Free,
     /// Стоит на месте at лицом к face.
@@ -207,13 +207,13 @@ impl Horde {
         }
         let guards = who.split_off(who.len() - posts.len().min(who.len()));
         for (i, k) in guards.into_iter().zip(posts) {
-            self.bodies[i].part = Part::Post { at: gates[k].post, face: gates[k].at };
+            self.bodies[i].part = Role::Post { at: gates[k].post, face: gates[k].at };
         }
         let half = if back == front { who.len() } else { who.len().div_ceil(2) };
         let spots = [front, back].map(|k| yard(w, nav, gates[k].post, 12, 2));
         for (n, i) in who.into_iter().enumerate() {
             let (gate, line, n) = if n < half { (front, &spots[0], n) } else { (back, &spots[1], n - half) };
-            self.bodies[i].part = Part::Team { gate, at: line[n % line.len()] };
+            self.bodies[i].part = Role::Team { gate, at: line[n % line.len()] };
         }
         front
     }
@@ -259,8 +259,8 @@ impl Horde {
                     for b in self.bodies.iter().filter(|b| b.alive() && (b.group == g || all.contains(&b.group) && late(b.group))) {
                         size += 1;
                         there += usize::from(match b.part {
-                            Part::Post { at, .. } | Part::Team { at, .. } => b.mode == Mode::Duty && dist(b.p, mid(env.nav.cells[at as usize])) < 3.5,
-                            Part::Free | Part::Stay { .. } => true,
+                            Role::Post { at, .. } | Role::Team { at, .. } => b.mode == Mode::Duty && dist(b.p, mid(env.nav.cells[at as usize])) < 3.5,
+                            Role::Free | Role::Stay { .. } => true,
                         });
                     }
                     let t = if there * 3 >= size { t + dt } else { t };
@@ -292,17 +292,17 @@ impl Horde {
     }
     /// Стая входит: последний из команд встаёт у лестницы, если там ещё никого.
     fn enter(&mut self, g: usize, stair: Option<u32>, blown: bool) {
-        let team: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].group == g && matches!(self.bodies[i].part, Part::Team { .. })).collect();
+        let team: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].group == g && matches!(self.bodies[i].part, Role::Team { .. })).collect();
         if let Some(at) = stair.filter(|_| !blown && self.crafts.has(Craft::Rooms) && team.len() >= 3)
-            && !self.bodies.iter().any(|b| b.alive() && matches!(b.part, Part::Post { at: p, .. } if p == at))
+            && !self.bodies.iter().any(|b| b.alive() && matches!(b.part, Role::Post { at: p, .. } if p == at))
             && let Some(&i) = team.iter().rev().find(|&&i| self.bodies[i].alive())
         {
-            self.bodies[i].part = Part::Post { at, face: at };
+            self.bodies[i].part = Role::Post { at, face: at };
         }
         for i in team {
             let b = &mut self.bodies[i];
-            if matches!(b.part, Part::Team { .. }) {
-                b.part = Part::Free;
+            if matches!(b.part, Role::Team { .. }) {
+                b.part = Role::Free;
             }
             b.rest = b.rest.min(0.5);
         }
@@ -311,10 +311,10 @@ impl Horde {
     /// Сроки ложного ухода, загона и отхода.
     fn timers(&mut self, env: &mut Env, dt: f32) {
         for b in &mut self.bodies {
-            if let Part::Stay { t, .. } = &mut b.part {
+            if let Role::Stay { t, .. } = &mut b.part {
                 *t -= dt;
                 if *t <= 0.0 {
-                    b.part = Part::Free;
+                    b.part = Role::Free;
                 }
             }
         }
@@ -357,7 +357,7 @@ impl Horde {
             let spots = lurk(&env.city.w, env.nav, self.bodies[who[0]].node, &doors, n);
             for (i, at) in who.into_iter().zip(spots) {
                 let b = &mut self.bodies[i];
-                (b.part, b.rest) = (Part::Stay { at, face: doors[0], t: WAIT }, 0.0);
+                (b.part, b.rest) = (Role::Stay { at, face: doors[0], t: WAIT }, 0.0);
                 self.groups[g].left = true;
             }
         }
@@ -395,7 +395,7 @@ impl Horde {
     /// План кончился: тела снова как все.
     pub(crate) fn settle_down(&mut self, g: usize) {
         self.groups[g].plan = None;
-        self.bodies.iter_mut().filter(|b| b.group == g && !matches!(b.part, Part::Stay { .. })).for_each(|b| b.part = Part::Free);
+        self.bodies.iter_mut().filter(|b| b.group == g && !matches!(b.part, Role::Stay { .. })).for_each(|b| b.part = Role::Free);
     }
     /// Свободные тела стаи не дальше far спешат к клетке at и ищут там.
     fn recall(&mut self, nav: &Nav, g: usize, at: u32, far: f32) {
@@ -406,7 +406,7 @@ impl Horde {
             let b = &self.bodies[i];
             if b.group == g && matches!(b.mode, Mode::Duty | Mode::Look { .. }) && dist(b.p, p) < far {
                 self.leave(i);
-                self.bodies[i].part = Part::Free;
+                self.bodies[i].part = Role::Free;
                 self.bodies[i].check(spots[k % spots.len()], 18.0, true);
                 self.bodies[i].rush = true;
                 k += 1;
@@ -418,7 +418,7 @@ impl Horde {
     pub(crate) fn hushed(&self, i: usize) -> bool {
         let b = &self.bodies[i];
         let g = &self.groups[b.group];
-        self.crafts.has(Craft::Hush) && b.mode == Mode::Duty && !g.lair && g.roused <= 0.0 && (matches!(g.task, Task::Ambush | Task::Trap { .. }) || matches!(b.part, Part::Stay { .. }))
+        self.crafts.has(Craft::Hush) && b.mode == Mode::Duty && !g.lair && g.roused <= 0.0 && (matches!(g.task, Task::Ambush | Task::Trap { .. }) || matches!(b.part, Role::Stay { .. }))
     }
     /// Тело стоит в засаде и его не должно быть слышно: для клиента.
     pub fn silent(&self, i: usize) -> bool {
@@ -426,7 +426,7 @@ impl Horde {
     }
     /// Телу не до шорохов и следов: оно в засаде, сторожит выход или уходит из драки.
     pub(crate) fn deaf(&self, i: usize) -> bool {
-        !self.crafts.is_empty() && (self.groups[self.bodies[i].group].flee.is_some() || self.bodies[i].part != Part::Free || self.hushed(i))
+        !self.crafts.is_empty() && (self.groups[self.bodies[i].group].flee.is_some() || self.bodies[i].part != Role::Free || self.hushed(i))
     }
 
     /// Тело узнало человека, но пока не бросается: засада ждёт, пока он зайдёт глубже, отступающие уходят, а кто гасит свет, тот гасит.
@@ -449,7 +449,7 @@ impl Horde {
             return false;
         }
         // Кто остался в доме, ждёт в этом доме, даже если стая уже получила другой приказ.
-        let home = if let Part::Stay { at, .. } = b.part { env.city.place_at(env.nav.cells[at as usize]) } else { self.groups[g].place };
+        let home = if let Role::Stay { at, .. } = b.part { env.city.place_at(env.nav.cells[at as usize]) } else { self.groups[g].place };
         let within = match home {
             // Напротив свободного выхода ждут того, кто вышел.
             _ if matches!(self.groups[g].task, Task::Trap { .. }) => true,
@@ -476,13 +476,13 @@ impl Horde {
             let b = &mut self.bodies[k];
             if k != i && b.group == g && b.mode == Mode::Duty && dist(b.p, at) < 30.0 {
                 b.hunt(k, who, sending);
-                (b.aware, b.saw, b.part) = (1.0, Some(at), Part::Free);
+                (b.aware, b.saw, b.part) = (1.0, Some(at), Role::Free);
             }
         }
     }
     /// Стая передала, что видит человека: ушедшие для вида возвращаются.
     pub(crate) fn return_all(&mut self, nav: &Nav, g: usize, at: V3) {
-        if self.bodies.iter().any(|b| b.group == g && matches!(b.part, Part::Stay { .. }))
+        if self.bodies.iter().any(|b| b.group == g && matches!(b.part, Role::Stay { .. }))
             && let Some(n) = nav.snap(cell(at))
         {
             self.recall(nav, g, n, CALL);
@@ -642,7 +642,7 @@ impl Horde {
     /// Дом, который тело обходит снаружи, пока штурм не начался или пока оно сторожит выход.
     pub(crate) fn shuns(&self, env: &Env, i: usize) -> Option<citygen::Rect> {
         let b = &self.bodies[i];
-        if b.mode != Mode::Duty || b.part == Part::Free || !matches!(self.groups[b.group].plan, Some(Plan::Storm { .. })) {
+        if b.mode != Mode::Duty || b.part == Role::Free || !matches!(self.groups[b.group].plan, Some(Plan::Storm { .. })) {
             return None;
         }
         let r = env.city.places[self.groups[b.group].place?].r;
@@ -663,14 +663,14 @@ impl Horde {
                 let spots = yard(&env.city.w, env.nav, to, 12, 3);
                 (spots[i % spots.len()], g.flee.map_or(to, |f| f.back))
             }
-            (Part::Free, _) => return false,
-            (Part::Post { at, face } | Part::Stay { at, face, .. }, _) => (at, face),
-            (Part::Team { gate, at }, Some(Plan::Storm { gates, stage, t, loud, .. })) => match stage {
+            (Role::Free, _) => return false,
+            (Role::Post { at, face } | Role::Stay { at, face, .. }, _) => (at, face),
+            (Role::Team { gate, at }, Some(Plan::Storm { gates, stage, t, loud, .. })) => match stage {
                 Stage::Close => (at, gates[gate].at),
                 Stage::Knock if gate == *loud || *t < SLIP => (at, gates[gate].at),
                 _ => return false,
             },
-            (Part::Team { .. }, _) => return false,
+            (Role::Team { .. }, _) => return false,
         };
         let b = &mut self.bodies[i];
         b.turn = if at == face { env.time * 0.7 } else { yaw_to(b.p, mid(env.nav.cells[face as usize])) };

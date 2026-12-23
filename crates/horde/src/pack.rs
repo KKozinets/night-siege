@@ -146,7 +146,7 @@ impl Horde {
         let left = self.groups[g].left;
         self.groups[g] = Group { left, ..Group::new(task, what, spots, place, false) };
         // Кто остался ждать в доме, того новый приказ не касается.
-        self.bodies.iter_mut().filter(|b| b.group == g && !matches!(b.part, Part::Stay { .. })).for_each(|b| b.part = Part::Free);
+        self.bodies.iter_mut().filter(|b| b.group == g && !matches!(b.part, Role::Stay { .. })).for_each(|b| b.part = Role::Free);
         for b in self.bodies.iter_mut().filter(|b| b.group == g && b.mode == Mode::Duty) {
             b.path.clear();
             b.want = None;
@@ -160,7 +160,7 @@ impl Horde {
         let new = self.groups.len();
         let half: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].group == k && self.bodies[i].alive()).step_by(2).collect();
         for i in half {
-            (self.bodies[i].group, self.bodies[i].part) = (new, Part::Free);
+            (self.bodies[i].group, self.bodies[i].part) = (new, Role::Free);
         }
         let o = &self.groups[k];
         let n = Group::new(Task::Guard, String::new(), o.spots.clone(), o.place, true);
@@ -171,7 +171,7 @@ impl Horde {
     /// Все тела стаи k переходят в стаю to.
     pub fn merge(&mut self, k: usize, to: usize) {
         self.said.push(Order::Merge { k, to });
-        self.bodies.iter_mut().filter(|b| b.group == k).for_each(|b| (b.group, b.part) = (to, Part::Free));
+        self.bodies.iter_mut().filter(|b| b.group == k).for_each(|b| (b.group, b.part) = (to, Role::Free));
     }
 
     /// Стаи без приказа не стоят на одном месте: время от времени перебираются на соседнюю улицу.

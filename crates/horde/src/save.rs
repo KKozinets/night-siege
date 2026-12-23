@@ -147,9 +147,9 @@ impl Horde {
         let body = |b: &Body| {
             let look = if let Mode::Look { at, .. } = b.mode { cell(at) } else { true };
             look && cell(b.node) && b.path.iter().all(|&n| cell(n)) && b.want.is_none_or(cell) && b.group < self.groups.len() && b.target.is_none_or(|t| t < humans) && match b.part {
-                Part::Free => true,
-                Part::Post { at, face } | Part::Stay { at, face, .. } => cell(at) && cell(face),
-                Part::Team { gate, at } => cell(at) && matches!(&self.groups[b.group].plan, Some(Plan::Storm { gates, .. }) if gate < gates.len()),
+                Role::Free => true,
+                Role::Post { at, face } | Role::Stay { at, face, .. } => cell(at) && cell(face),
+                Role::Team { gate, at } => cell(at) && matches!(&self.groups[b.group].plan, Some(Plan::Storm { gates, .. }) if gate < gates.len()),
             }
         };
         let group = |g: &Group| {

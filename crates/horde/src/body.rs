@@ -90,7 +90,7 @@ pub struct Body {
     /// В какую сторону тело обходит человека в этой погоне. None — идёт прямо.
     pub(crate) flank: Option<Side>,
     /// Своё дело в плане стаи: сторожить выход, ждать у входа.
-    pub(crate) part: Part,
+    pub(crate) part: Role,
     /// Место у цели погони. Считается заново каждый шаг.
     #[serde(skip)]
     pub(crate) spot: Option<Spot>,
@@ -130,7 +130,7 @@ impl Body {
             pace: 0.86 + r.f() * 0.26,
             rush: false,
             flank: None,
-            part: Part::Free,
+            part: Role::Free,
             spot: None,
         }
     }
