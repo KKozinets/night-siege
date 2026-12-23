@@ -152,6 +152,8 @@ pub struct Zones {
     pub head_melee: f32,
     pub leg: f32,
     pub leg_stun: f32,
+    /// Насколько хромает тело, которому снесли в ногу всё здоровье: 1 — нога волочится. От меньшего урона меньше.
+    pub leg_lame: f32,
     pub back: f32,
 }
 #[derive(Deserialize, Clone, Debug)]

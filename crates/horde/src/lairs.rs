@@ -30,6 +30,7 @@ impl Horde {
             for floor in cells.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
                 let all = (floor.len() as f32 * k / lair.room).round() as usize;
                 let packs = all.div_ceil(PER);
+                let mix = env.tune.breeds.mix(env.city, mid(env.nav.cells[floor[0].2 as usize]), self.night);
                 for p in 0..packs {
                     let part = &floor[floor.len() * p / packs..floor.len() * (p + 1) / packs];
                     let size = all * (p + 1) / packs - all * p / packs;
@@ -37,7 +38,8 @@ impl Horde {
                     let g = self.groups.len();
                     for b in 0..size {
                         let n = spots[b % spots.len()];
-                        self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng).of(lair.breed, env.tune));
+                        let breed = lair.breed.unwrap_or_else(|| Breeds::pick(&mix, env.rng));
+                        self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng).of(breed, env.tune));
                     }
                     // Половина стоит, половина ходит по своей части этажа: за дверью слышно шаги.
                     let task = if p % 2 == 0 { Task::Ambush } else { Task::Guard };

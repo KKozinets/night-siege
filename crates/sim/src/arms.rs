@@ -91,7 +91,10 @@ impl Game {
             self.players[k].kills += 1;
         } else if zone == Zone::Leg {
             let b = &mut self.horde.bodies[i];
-            b.stun = b.stun.max(z.leg_stun);
+            let kind = self.rules.horde.breeds.of(b.breed);
+            b.stun = b.stun.max(z.leg_stun * kind.daze);
+            let k = damage * z.leg / kind.hp * z.leg_lame;
+            self.horde.maim(i, k);
         }
         s.dead
     }
