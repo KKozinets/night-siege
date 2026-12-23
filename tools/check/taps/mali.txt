@@ -1,0 +1,8 @@
+4 state
+60 shot /tmp/new-play.png
+62 down 1000 300
+62.3 move 900 300
+62.6 move 700 280
+63 up 700 280
+70 shot /tmp/new-play2.png
+72 quit

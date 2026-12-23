@@ -649,6 +649,29 @@ fn draw(
     }
 }
 
+// ВРЕМЕННО
+fn script(mut out: MessageWriter<bevy::input::touch::TouchInput>, mut commands: Commands, w: Single<Entity, With<Window>>, time: Res<Time<Real>>, mut left: Local<Option<Vec<(f32, String)>>>, lists: Query<(&ScrollPosition, &ComputedNode, &InheritedVisibility), With<Scroll>>, menu: Res<Menu>, screen: Res<Screen>, mut quit: MessageWriter<crate::Quit>) {
+    let left = left.get_or_insert_with(|| std::fs::read_to_string(std::env::var("TAPS").unwrap()).unwrap().lines().filter_map(|l| l.split_once(' ')).map(|(t, r)| (t.parse().unwrap(), r.to_string())).collect());
+    while left.first().is_some_and(|l| l.0 <= time.elapsed_secs()) {
+        let (_, l) = left.remove(0);
+        let v: Vec<&str> = l.split(' ').collect();
+        let phase = match v[0] {
+            "down" => TouchPhase::Started,
+            "move" => TouchPhase::Moved,
+            "up" => TouchPhase::Ended,
+            "shot" => { commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(v[1].to_string())); continue }
+            "state" => {
+                info!("СОСТОЯНИЕ {:?} {:?}", menu.page, *screen);
+                for (p, n, i) in &lists { info!("  список {:?} видно {} размер {:?} внутри {:?}", p.0, i.get(), n.size(), n.content_size()); }
+                continue
+            }
+            _ => { quit.write(crate::Quit::Success); continue }
+        };
+        out.write(bevy::input::touch::TouchInput { phase, position: Vec2::new(v[1].parse().unwrap(), v[2].parse().unwrap()), window: *w, force: None, id: 7 });
+        // По одному событию на кадр.
+        break;
+    }
+}
 /// Папка, куда пишет `Game.java`.
 fn mail() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(PathBuf::from).filter(|_| cfg!(target_os = "android"))
@@ -691,6 +714,7 @@ pub fn plugin(on: bool, left: f32) -> impl Fn(&mut App) {
         }
         app.insert_resource(Safe([left, 0.0, 0.0, 0.0]));
         app.init_resource::<Hands>().add_systems(Startup, setup).add_systems(Update, (notch, draw));
+        if std::env::var_os("TAPS").is_some() { app.add_systems(First, script.before(bevy::ecs::message::MessageUpdateSystems)); }
         if app.world().get_resource::<Shots>().is_none() {
             // Касания превращаются в мышь здесь, иначе каждое нажатие считалось бы дважды.
             app.insert_resource(PointerInputSettings { is_touch_enabled: false, is_mouse_enabled: true })

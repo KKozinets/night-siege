@@ -1,0 +1,35 @@
+5 down 652 387
+5.05 up 652 387
+7 state
+8 down 692 52
+8.1 up 692 52
+9 down 300 450
+9.1 move 300 420
+9.2 move 300 250
+9.3 move 300 150
+9.5 up 300 150
+11 state
+11.1 shot /tmp/e1.png
+12 down 1230 45
+12.1 up 1230 45
+13.5 state
+14 down 200 310
+14.1 up 200 310
+36 down 1265 45
+36.05 up 1265 45
+38 down 200 380
+38.05 up 200 380
+43 state
+43.1 down 652 387
+43.2 up 652 387
+45 state
+45.1 down 692 52
+45.2 up 692 52
+46 down 762 470
+46.1 move 762 420
+46.2 move 762 250
+46.3 move 762 200
+46.5 up 762 200
+48 state
+48.1 shot /tmp/e2.png
+50 quit

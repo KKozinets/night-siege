@@ -150,7 +150,7 @@ impl DescriptorAllocator {
                     pool.available, pool.capacity,
                     "pool is not empty, at least one DescriptorSet has not been freed"
                 );
-                unsafe { device.destroy_descriptor_pool(pool.raw, None) };
+                { use vk::Handle; SERVED.lock().unwrap().remove(&pool.raw.as_raw()); } unsafe { device.destroy_descriptor_pool(pool.raw, None) };
             }
         }
     }
@@ -211,7 +211,7 @@ impl DescriptorAllocator {
             // it. A fragmented pool is reset once its last set is freed.
             //
             // See https://github.com/gfx-rs/wgpu/pull/10264
-            match unsafe { device.allocate_descriptor_sets(&vk_info) } {
+            match unsafe { broken_alloc(device, &vk_info) } {
                 Ok(sets) => break (sets[0], index),
                 Err(vk::Result::ERROR_FRAGMENTED_POOL | vk::Result::ERROR_OUT_OF_POOL_MEMORY) => {
                     if created_pool {
@@ -219,7 +219,7 @@ impl DescriptorAllocator {
                         // no pool left to fall back to, so drop it and give up.
                         let pool = bucket.pools.pop().unwrap();
                         bucket.available_sets -= pool.capacity;
-                        unsafe { device.destroy_descriptor_pool(pool.raw, None) };
+                        { use vk::Handle; SERVED.lock().unwrap().remove(&pool.raw.as_raw()); } unsafe { device.destroy_descriptor_pool(pool.raw, None) };
                         log::error!(
                             "descriptor set allocation from a fresh pool failed unexpectedly"
                         );
@@ -233,13 +233,13 @@ impl DescriptorAllocator {
                     let pool = &bucket.pools[index];
                     if pool.available == pool.capacity {
                         let reset_result = unsafe {
-                            device.reset_descriptor_pool(
+                            broken_reset(device, 
                                 pool.raw,
                                 vk::DescriptorPoolResetFlags::empty(),
                             )
                         };
                         if reset_result.is_ok() {
-                            match unsafe { device.allocate_descriptor_sets(&vk_info) } {
+                            match unsafe { broken_alloc(device, &vk_info) } {
                                 Ok(sets) => break (sets[0], index),
                                 Err(
                                     vk::Result::ERROR_FRAGMENTED_POOL
@@ -307,7 +307,7 @@ impl DescriptorAllocator {
             // On Mali, freeing sets does not make such a pool usable again;
             // resetting it is what does, and that is only safe once no sets are live.
             let reset_result = unsafe {
-                device.reset_descriptor_pool(pool.raw, vk::DescriptorPoolResetFlags::empty())
+                broken_reset(device, pool.raw, vk::DescriptorPoolResetFlags::empty())
             };
             if reset_result.is_ok() {
                 pool.fragmented = false;
@@ -334,7 +334,7 @@ impl DescriptorAllocator {
             && bucket.available_sets - last_contribution > last_capacity / 4
         {
             let pool = bucket.pools.pop().unwrap();
-            unsafe { device.destroy_descriptor_pool(pool.raw, None) };
+            { use vk::Handle; SERVED.lock().unwrap().remove(&pool.raw.as_raw()); } unsafe { device.destroy_descriptor_pool(pool.raw, None) };
             bucket.available_sets -= last_contribution;
         }
     }
@@ -426,4 +426,25 @@ fn create_descriptor_pool(
         available: capacity,
         fragmented: false,
     })
+}
+
+static SERVED: std::sync::Mutex<std::collections::BTreeMap<u64, u32>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+static REFUSED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+unsafe fn broken_alloc(device: &ash::Device, i: &vk::DescriptorSetAllocateInfo) -> Result<Vec<vk::DescriptorSet>, vk::Result> {
+    use vk::Handle;
+    let mut s = SERVED.lock().unwrap();
+    let n = s.entry(i.descriptor_pool.as_raw()).or_insert(0);
+    if *n >= 40 {
+        let r = REFUSED.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
+        if r.is_power_of_two() { std::eprintln!("ОТКАЗ ПУЛА №{r}"); }
+        return Err(vk::Result::ERROR_FRAGMENTED_POOL);
+    }
+    *n += 1;
+    unsafe { device.allocate_descriptor_sets(i) }
+}
+#[allow(dead_code)]
+unsafe fn broken_reset(device: &ash::Device, p: vk::DescriptorPool, f: vk::DescriptorPoolResetFlags) -> Result<(), vk::Result> {
+    use vk::Handle;
+    SERVED.lock().unwrap().remove(&p.as_raw());
+    unsafe { device.reset_descriptor_pool(p, f) }
 }
