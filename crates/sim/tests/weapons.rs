@@ -93,16 +93,32 @@ fn head_kills_body_does_not_leg_slows() {
     }
     assert!(dead >= 27, "в голову: убито {dead} из {shots}");
 
-    g.horde.bodies[0].hp = 60.0;
-    g.horde.bodies[0].mode = Mode::Duty;
-    g.horde.bodies[0].stun = 0.0;
-    g.players[0].kick = 0.0;
-    armed(&mut g, Item::Pistol, Item::Ammo, 8);
-    g.horde.bodies[0].stun = 0.0;
-    let i = aim(&g, 0, 0.4);
-    hit(&mut g, i);
-    let b = &g.horde.bodies[0];
-    assert!(b.alive() && b.stun > 1.0, "нога: hp {}, оглушён {}", b.hp, b.stun);
+    // Нога тонкая: с восьми блоков разброс уводит мимо каждую восьмую пулю. Каждая попавшая сбивает с ног, но не убивает.
+    // Площадки нет в графе путей: пока идёт перезарядка, тело держим оглушённым, иначе оно уйдёт сквозь неё на землю.
+    let spot = [g.players[0].p[0], g.players[0].p[1], g.players[0].p[2] - 8.0];
+    g.horde.bodies[0].stun = 1e6;
+    armed(&mut g, Item::Pistol, Item::Ammo, 40);
+    let (mut legs, mut tries) = (0, 0);
+    while legs < 10 && tries < 60 {
+        if load(&g) == 0 || g.players[0].armed().is_some_and(|t| t.jammed) {
+            g.horde.bodies[0].stun = 1e6;
+            g.step(DT, &[Input { reload: true, ..Default::default() }]);
+            run(&mut g, 3.0, Input::default());
+        }
+        let b = &mut g.horde.bodies[0];
+        (b.p, b.hp, b.mode, b.stun) = (spot, 60.0, Mode::Duty, 0.0);
+        g.players[0].kick = 0.0;
+        let i = aim(&g, 0, 0.4);
+        hit(&mut g, i);
+        tries += 1;
+        let b = &g.horde.bodies[0];
+        if b.hp < 60.0 {
+            legs += 1;
+            assert!(b.alive() && b.stun > 1.0, "нога: hp {}, оглушён {}", b.hp, b.stun);
+        }
+        run(&mut g, 0.4, i);
+    }
+    assert!(tries <= 15, "в ногу: {legs} из {tries}");
 }
 
 #[test]
