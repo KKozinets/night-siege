@@ -20,27 +20,21 @@ pub enum Act {
     Guard,
     Ambush,
     Surround,
+    /// Окружить, но один выход оставить свободным и спрятаться напротив него.
+    Trap,
     Split,
     Merge,
-    /// Штурм: закрыть выходы, войти с двух сторон, обыскать.
-    Storm,
-    /// Ложный уход: стая уходит на виду, двое-трое ждут.
-    Feint,
-    /// Гнать человека, которого недавно видели, к этому месту.
-    Drive,
 }
 /// Имена дел в ответе разума и по-русски для журнала.
-const ACTS: [(Act, &str, &str); 10] = [
+const ACTS: [(Act, &str, &str); 8] = [
     (Act::Go, "go", "идти"),
     (Act::Search, "search", "обыскать"),
     (Act::Guard, "guard", "сторожить"),
     (Act::Ambush, "ambush", "засада"),
     (Act::Surround, "surround", "окружить"),
+    (Act::Trap, "trap", "запереть со щелью"),
     (Act::Split, "split", "разделить"),
     (Act::Merge, "merge", "слить"),
-    (Act::Storm, "storm", "штурмовать"),
-    (Act::Feint, "feint", "уйти для вида"),
-    (Act::Drive, "drive", "гнать"),
 ];
 impl Act {
     pub fn name(self) -> &'static str {
@@ -195,16 +189,12 @@ pub fn command(g: &mut Game, o: &Order) -> Result<String, String> {
         line.extend((z0 + 1..=z1).rev().map(|z| [x0, G + 1, z]));
         line.iter().step_by(3).filter_map(|&c| g.nav.at(c).filter(|&n| g.main(n))).collect()
     };
-    // Чего улей ещё не умеет, то исполняется проще: штурм — обыском, ложный уход — засадой.
+    // Как это сделать хитрее, решает то, чему улей уже научился.
     let knows = |c: Craft| g.horde.crafts.has(c);
-    let act = match o.act {
-        Act::Feint if !knows(Craft::Feint) || place.is_none() || g.horde.felt(k) < 5 => Act::Ambush,
-        a => a,
-    };
-    let doors: Vec<Gate> = place.filter(|_| matches!(act, Act::Storm | Act::Feint | Act::Ambush) && !g.horde.crafts.is_empty()).map_or(vec![], |p| gates(&g.c, &g.nav, &g.links, p));
+    let doors: Vec<Gate> = place.filter(|_| matches!(o.act, Act::Search | Act::Ambush) && !g.horde.crafts.is_empty()).map_or(vec![], |p| gates(&g.c, &g.nav, &g.links, p));
     let mut plan = None;
-    let (task, spots) = match act {
-        Act::Search | Act::Storm => {
+    let (task, spots) = match o.act {
+        Act::Search => {
             let mut left = rooms(g, place, center, o.floor);
             if left.is_empty() && o.floor.is_some() {
                 // Этаж назван мимо: обходят весь дом, а не отказываются от него.
@@ -214,7 +204,7 @@ pub fn command(g: &mut Game, o: &Order) -> Result<String, String> {
                 return Err("там нечего обыскивать".into());
             }
             let r = ring(g, 2);
-            if act == Act::Storm && !doors.is_empty() {
+            if !doors.is_empty() {
                 let up = place.map(|p| &g.c.places[p]).filter(|p| p.floors > 1).and_then(|p| stair(&g.nav, p.r, doors[0].at));
                 plan = Some(Plan::storm(doors.clone(), up));
             }
@@ -235,28 +225,12 @@ pub fn command(g: &mut Game, o: &Order) -> Result<String, String> {
             plan = Some(Plan::Lurk { watch: from[0] });
             (Task::Ambush, lurk(&g.c.w, &g.nav, inner(g, place, from[0]), &from, 24))
         }
+        Act::Trap => {
+            let p = place.ok_or("ловушку ставят только у здания")?;
+            let (spots, hide) = snare(g, g.c.places[p].r, &ring(g, 3)).ok_or("напротив выходов негде спрятаться")?;
+            (Task::Trap { hide }, spots)
+        }
         Act::Ambush => (Task::Ambush, around(&g.nav, node, 24, 9)),
-        Act::Feint => {
-            let from: Vec<u32> = if doors.is_empty() { vec![node] } else { doors.iter().map(|d| d.at).collect() };
-            plan = Some(Plan::feint(lurk(&g.c.w, &g.nav, inner(g, place, from[0]), &from, 6), from[0]));
-            // Уходят за угол: квартала хватает, чтобы шаги стихли, и недалеко вернуться.
-            let away = (0..8).map(|i| (i + k) as f32 * std::f32::consts::FRAC_PI_4).find_map(|a| {
-                let r = place.map_or(0, |p| g.c.places[p].r.w().max(g.c.places[p].r.d()) / 2) as f32 + 38.0;
-                let c = [center[0] + (math::cos(a) * r) as i32, G + 1, center[2] + (math::sin(a) * r) as i32];
-                g.nav.at(c).filter(|&n| g.main(n) && !g.roofed(c))
-            });
-            (Task::Go, around(&g.nav, away.unwrap_or(node), 24, 3))
-        }
-        Act::Drive => {
-            let last = g.horde.seen.iter().filter(|s| g.time - s.t < TRAIL).max_by(|a, b| a.t.total_cmp(&b.t)).map(|s| s.at).ok_or("гнать некого: человека давно не видели")?;
-            plan = Some(Plan::drive(node));
-            // Заходят с другой стороны от него, чем место, куда гонят.
-            let v = [last[0] - center[0] as f32, last[2] - center[2] as f32];
-            let l = math::hypot(v[0], v[1]).max(1.0);
-            let gap = if knows(Craft::Drive) { BEHIND } else { 0.0 };
-            let from = cell([last[0] + v[0] / l * gap, last[1], last[2] + v[1] / l * gap]);
-            (Task::Go, around(&g.nav, reach(g, from).ok_or("туда не дойти")?, 24, 3))
-        }
         Act::Guard => {
             let r = ring(g, 3);
             (Task::Guard, if r.is_empty() { around(&g.nav, node, 40, 9) } else { r })
@@ -272,6 +246,32 @@ pub fn command(g: &mut Game, o: &Order) -> Result<String, String> {
     Ok(say)
 }
 
+/// На сколько клеток от свободного выхода прячется засада и насколько кольцо от него отступает.
+const HIDE: std::ops::Range<f32> = 11.0..32.0;
+const GAP: f32 = 15.0;
+/// Места для ловушки: свободным остаётся выход, напротив которого лучше всего спрятаться, остальные закрыты.
+/// Сначала посты, потом где прятаться.
+fn snare(g: &Game, r: Rect, ring: &[u32]) -> Option<(Vec<u32>, Vec<u32>)> {
+    let cells = &g.nav.cells;
+    let exits: Vec<Exit> = ways(&g.c, &g.nav, r).into_iter().filter(|e| g.main(e.post)).collect();
+    let lairs = |e: &Exit| -> Vec<u32> {
+        let door = [mid(e.at)[0], e.at[1] as f32 + 1.6, mid(e.at)[2]];
+        let hidden = |n: &u32| {
+            let c = cells[*n as usize];
+            let far = crate::know::flat(mid(c), mid(e.at));
+            HIDE.contains(&far) && c[1] == G + 1 && !r.has(c[0], c[2]) && g.main(*n) && !g.c.w.sees(door, [mid(c)[0], c[1] as f32 + 1.5, mid(c)[2]])
+        };
+        around(&g.nav, e.post, 160, 5).into_iter().filter(hidden).take(6).collect()
+    };
+    let (gap, lairs) = exits.iter().enumerate().map(|(i, e)| (i, lairs(e))).filter(|l| l.1.len() >= 3).max_by_key(|(i, l)| (l.len(), std::cmp::Reverse(*i)))?;
+    let door = mid(exits[gap].at);
+    let away = |n: &u32| crate::know::flat(mid(cells[*n as usize]), door) > GAP;
+    let posts = exits.iter().enumerate().filter(|(i, _)| *i != gap).map(|(_, e)| e.post).chain(apart(ring)).filter(away);
+    let mut seen = HashSet::new();
+    let posts: Vec<u32> = posts.filter(|n| seen.insert(*n)).collect();
+    (!posts.is_empty()).then_some((posts, lairs))
+}
+
 /// Те же места в другом порядке: каждое следующее далеко от прошлых.
 fn apart(v: &[u32]) -> Vec<u32> {
     let n = v.len();
@@ -284,10 +284,6 @@ fn apart(v: &[u32]) -> Vec<u32> {
     }
     out.into_iter().map(|k| v[k]).collect()
 }
-
-/// Гонят только того, кого видели не раньше стольких секунд назад, и заходят на столько клеток за него.
-const TRAIL: f32 = 60.0;
-const BEHIND: f32 = 22.0;
 
 /// Клетка места сразу за входом: отсюда ищут, где спрятаться.
 fn inner(g: &Game, place: Option<usize>, door: u32) -> u32 {

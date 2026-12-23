@@ -33,7 +33,7 @@ fn tuning() -> Tuning {
 impl Stage {
     /// plan — этажи снизу вверх, строка — по z. «#» стена, «D» дверь, «L» запертая, «O» окно без стекла, «H» лестница, «.» пол. Крыша над всем домом, если roof.
     fn new(plan: &[&[&str]], roof: bool, crafts: Crafts) -> Self {
-        let mut city = City::shared(1);
+        let mut city = City::shared(1, citygen::Size::default());
         let mut w = World::empty();
         for x in X..X + SIZE {
             for z in X..X + SIZE {
@@ -454,22 +454,28 @@ fn losing_pack_pulls_back_and_returns() {
     assert!((30.0..90.0).contains(&new.1.expect("не вернулись")), "{new:?}");
 }
 
-/// Ложный уход: стая уходит, двое ждут молча. Человек выходит, они его находят, и остальные возвращаются.
+/// Ложный уход: обыскав дом, стая уходит на виду, двое остаются и молчат. Человек входит, они его находят, и остальные возвращаются.
 #[test]
 fn feint_leaves_two_and_brings_the_rest_back() {
     let mut s = Stage::new(&[&HOUSE], true, Crafts::level(5));
     let gates = s.gates();
-    let doors: Vec<u32> = gates.iter().map(|g| g.at).collect();
-    let front = s.nav.at([HOME + 6, G + 1, HOME - 5]).expect("двор");
+    let front = s.nav.at([HOME + 6, G + 1, HOME - 10]).expect("двор");
     let g = s.pack(front, 9);
-    let stay = lurk(&s.city.w, &s.nav, s.at(6, 4, 0), &doors, 6);
+    s.storm(g);
+    let mut t = 0.0;
+    while !s.events.iter().any(|e| matches!(e, Event::Done { .. })) && t < 200.0 {
+        s.step();
+        t += DT;
+    }
+    s.step();
+    // Разум отсылает стаю дальше.
     let away = s.nav.at([HOME + 6, G + 1, HOME - 40]).expect("двор");
-    s.order(g, Task::Go, around(&s.nav, away, 24, 3), Some(Plan::feint(stay, doors[0])));
-    for _ in 0..(40.0 / DT) as usize {
+    s.h.order(&mut s.rng, g, Task::Go, "дальше".into(), around(&s.nav, away, 24, 3), None);
+    for _ in 0..(45.0 / DT) as usize {
         s.step();
     }
     let left = (0..9).filter(|&i| s.inside(i)).count();
-    let gone = (0..9).filter(|&i| dist(s.h.bodies[i].p, s.pos(doors[0])) > 25.0).count();
+    let gone = (0..9).filter(|&i| dist(s.h.bodies[i].p, s.pos(gates[0].at)) > 25.0).count();
     let quiet = (0..9).filter(|&i| s.h.silent(i)).count();
     s.go(s.pos(s.at(4, 5, 0)));
     let mut t = 0.0;
@@ -491,9 +497,16 @@ fn drive_pushes_towards_the_trap() {
         let to = s.nav.at([X + 110, G + 1, X + 20]).expect("двор");
         s.go([X as f32 + 30.5, G as f32 + 1.0, X as f32 + 20.5]);
         let from = s.nav.at([X + 14, G + 1, X + 20]).expect("двор");
-        let g = s.pack(from, 8);
-        s.order(g, Task::Go, around(&s.nav, from, 24, 3), Some(Plan::drive(to)));
+        // Впереди ждёт другая стая: гнать к ней погоня решает сама.
+        let trap = s.pack(to, 3);
+        let spots = around(&s.nav, to, 12, 2);
+        s.h.order(&mut s.rng, trap, Task::Ambush, "ждать".into(), spots, None);
+        s.h.groups[trap].arrived = true;
+        s.pack(from, 8);
         s.chase();
+        for b in s.h.bodies.iter_mut().filter(|b| b.group == trap) {
+            (b.mode, b.target, b.sees, b.aware) = (Mode::Duty, None, false, 0.0);
+        }
         let (mut least, mut bitten) = (f32::INFINITY, None);
         for _ in 0..(45.0 / DT) as usize {
             s.sure();
@@ -505,7 +518,7 @@ fn drive_pushes_towards_the_trap() {
                 s.go([s.me.p[0] + 2.0 * DT, s.me.p[1], s.me.p[2]]);
             }
             if s.me.p[0] < X as f32 + 95.0 {
-                least = least.min(s.h.bodies.iter().map(|b| dist(b.p, s.me.p)).fold(f32::INFINITY, f32::min));
+                least = least.min(s.h.bodies.iter().filter(|b| b.group != trap).map(|b| dist(b.p, s.me.p)).fold(f32::INFINITY, f32::min));
             }
         }
         println!("ступень {level}, идёт {walks}: ближе всего по дороге {least:.1}, достали на клетке {bitten:?} из 110");

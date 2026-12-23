@@ -23,6 +23,8 @@ const SNOOP: f32 = 4.0;
 pub(crate) const GUESS: f32 = 0.35;
 /// Так близко к упавшему тело стоит и ждёт тех, кто придёт его поднять.
 const BESIDE: f32 = 6.0;
+/// Комнаты не дальше этого, считая по плоскости, в одном подъезде: по лестнице до них ближе, чем через улицу.
+const WELL: f32 = 18.0;
 /// На сколько шагов дальний вход может быть длиннее ближнего.
 const LONG: u16 = 110;
 /// Дольше этого тело погони не ждёт, пока освободится клетка впереди: протискивается мимо.
@@ -515,7 +517,7 @@ impl Horde {
         // Найденные убитые мест не занимают: их выход закроет следующий.
         // Две стаи, посланные вместе окружить один дом, делят места между собой, а не встают по двое на одно.
         let mine = &self.groups[g];
-        let twin: Vec<bool> = self.groups.iter().enumerate().map(|(k, o)| k == g || matches!((&o.task, &mine.task), (Task::Surround, Task::Surround)) && o.place.is_some() && o.place == mine.place).collect();
+        let twin: Vec<bool> = self.groups.iter().enumerate().map(|(k, o)| k == g || matches!((&o.task, &mine.task), (Task::Surround, Task::Surround) | (Task::Trap { .. }, Task::Trap { .. })) && o.place.is_some() && o.place == mine.place).collect();
         let id = self.bodies[..i].iter().filter(|b| twin[b.group] && (b.alive() || b.missed)).count();
         let size = self.bodies.iter().filter(|b| b.group == g && (b.alive() || b.missed)).count();
         let spots = self.groups[g].spots.clone();
@@ -546,14 +548,20 @@ impl Horde {
             Task::Rest => (any, 5.0 + r * 5.0, r * 21.0),
             Task::Guard => (any, 2.0 + r * 4.0, r * 21.0),
             Task::Go => (spots[(id * 3) % spots.len()], 1.0, r * 21.0),
-            Task::Ambush | Task::Surround => {
+            Task::Ambush | Task::Surround | Task::Trap { .. } => {
                 // У кольца первыми в списке выходы дома: их закрывают раньше, чем встают вокруг.
-                let ring = matches!(self.groups[g].task, Task::Surround);
-                let s = if ring { spots[id % spots.len()] } else { spots[id * spots.len() / PER.max(size) % spots.len()] };
+                let ring = !matches!(self.groups[g].task, Task::Ambush);
+                // В ловушке каждый второй прячется напротив свободного выхода.
+                let hide = match &self.groups[g].task {
+                    Task::Trap { hide } if id % 2 == 1 => hide.get(id / 2 % hide.len().max(1)).copied(),
+                    Task::Trap { .. } => Some(spots[id / 2 % spots.len()]),
+                    _ => None,
+                };
+                let s = if let Some(s) = hide { s } else if ring { spots[id % spots.len()] } else { spots[id * spots.len() / PER.max(size) % spots.len()] };
                 let c = env.nav.cells[s as usize];
                 let place = self.groups[g].place.map(|k| env.city.places[k].r);
                 let look = match place {
-                    Some(r) if matches!(self.groups[g].task, Task::Surround) => yaw_to(mid(c), [(r.x0 + r.x1) as f32 / 2.0, 0.0, (r.z0 + r.z1) as f32 / 2.0]),
+                    Some(r) if ring => yaw_to(mid(c), [(r.x0 + r.x1) as f32 / 2.0, 0.0, (r.z0 + r.z1) as f32 / 2.0]),
                     _ => match self.groups[g].plan {
                         // Засада смотрит на вход, а не по сторонам.
                         Some(Plan::Lurk { watch }) => yaw_to(mid(c), mid(env.nav.cells[watch as usize])),
@@ -570,13 +578,15 @@ impl Horde {
             Task::Search { left, .. } => {
                 // Ближайшая неосмотренная точка; этаж важнее расстояния по плоскости.
                 let cells = &env.nav.cells;
-                // Умеют обходить дом по порядку: этаж за этажом снизу вверх, подвал последним. Мимо не проскочить.
+                // Умеют обходить дом по порядку: подъезд за подъездом, в каждом снизу вверх, подвал последним. Мимо не проскочить.
                 let floor = |n: u32| match (cells[n as usize][1] - G - 1).div_euclid(FLOOR) {
                     f if f < 0 => 100 - f,
                     f => f,
                 };
-                let first = if rooms { left.iter().map(|&n| floor(n)).min() } else { None };
-                let best = left.iter().enumerate().filter(|(_, n)| first.is_none_or(|f| floor(**n) == f)).min_by_key(|(_, n)| {
+                let flat = |n: u32| (cells[n as usize][0] as f32 - p[0]).abs() + (cells[n as usize][2] as f32 - p[2]).abs();
+                let near = |n: u32| flat(n) < WELL;
+                let first = if rooms { left.iter().filter(|&&n| near(n)).map(|&n| floor(n)).min() } else { None };
+                let best = left.iter().enumerate().filter(|(_, n)| first.is_none_or(|f| near(**n) && floor(**n) == f)).min_by_key(|(_, n)| {
                     let c = cells[**n as usize];
                     ((c[0] as f32 - p[0]).abs() + (c[2] as f32 - p[2]).abs()) as i32 + (c[1] - p[1] as i32).abs() * 5 + ((id as i32 * 7 + **n as i32) % 5)
                 });

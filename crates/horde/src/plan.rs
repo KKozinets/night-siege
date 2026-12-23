@@ -36,17 +36,12 @@ pub enum Plan {
     },
     /// Засада: куда смотрят из укрытия.
     Lurk { watch: u32 },
-    /// Ложный уход: места оставшихся, вход, который они сторожат, и сколько им ещё ждать.
-    Feint { stay: Vec<u32>, watch: u32, t: f32 },
     /// Гонят человека к этой клетке. t — сколько ещё.
     Drive { to: u32, t: f32 },
 }
 impl Plan {
     pub fn storm(gates: Vec<Gate>, stair: Option<u32>) -> Self {
         Plan::Storm { gates, stair, stage: Stage::Close, t: 0.0, loud: 0 }
-    }
-    pub fn feint(stay: Vec<u32>, watch: u32) -> Self {
-        Plan::Feint { stay, watch, t: WAIT }
     }
     pub fn drive(to: u32) -> Self {
         Plan::Drive { to, t: HERD }
@@ -56,7 +51,6 @@ impl Plan {
         match self {
             Plan::Storm { .. } => [Craft::Pincer, Craft::Seal, Craft::Rooms, Craft::Knock].iter().any(|&k| c.has(k)),
             Plan::Lurk { .. } => c.has(Craft::Hush),
-            Plan::Feint { .. } => c.has(Craft::Feint),
             Plan::Drive { .. } => c.has(Craft::Drive),
         }
     }
@@ -65,7 +59,6 @@ impl Plan {
         match self {
             Plan::Storm { gates, stair, .. } => gates.iter().flat_map(|g| [g.at, g.post]).chain(*stair).collect(),
             Plan::Lurk { watch } => vec![*watch],
-            Plan::Feint { stay, watch, .. } => stay.iter().copied().chain([*watch]).collect(),
             Plan::Drive { to, .. } => vec![*to],
         }
     }
@@ -83,6 +76,8 @@ pub(crate) enum Part {
     Post { at: u32, face: u32 },
     /// Входит через проход gate, до этого ждёт у него на клетке at.
     Team { gate: usize, at: u32 },
+    /// Остался в обысканном доме, когда стая ушла. t — сколько ему ещё ждать.
+    Stay { at: u32, face: u32, t: f32 },
 }
 
 /// Стая отошла из драки.
@@ -165,20 +160,6 @@ impl Horde {
                 self.groups[g].plan = Some(Plan::Storm { gates, stair, stage, t: 0.0, loud });
                 return;
             }
-            Plan::Feint { stay, watch, .. } => {
-                let mut near = self.members(g);
-                // Остаётся меньше половины, и только если есть кому уйти.
-                let n = (near.len() / 3).min(3).min(stay.len());
-                if n == 0 {
-                    return;
-                }
-                let at = mid(nav.cells[*watch as usize]);
-                let far = |i: usize| dist(self.bodies[i].p, at);
-                near.sort_by(|&a, &b| far(a).total_cmp(&far(b)).then(a.cmp(&b)));
-                for (k, i) in near.into_iter().take(n).enumerate() {
-                    self.bodies[i].part = Part::Post { at: stay[k], face: *watch };
-                }
-            }
             Plan::Lurk { .. } | Plan::Drive { .. } => {}
         }
         self.groups[g].plan = Some(plan);
@@ -213,8 +194,10 @@ impl Horde {
         let p = |k: usize| mid(nav.cells[gates[k].at as usize]);
         let front = turn % gates.len();
         let back = if self.crafts.has(Craft::Pincer) { (0..gates.len()).filter(|&k| k != front).max_by(|&a, &b| dist(p(a), p(front)).total_cmp(&dist(p(b), p(front))).then(b.cmp(&a))).unwrap_or(front) } else { front };
-        // Сторожа у остальных выходов. Сторожат не больше двух пятых стаи: кто-то должен и войти.
-        let most = if self.crafts.has(Craft::Seal) && who.len() >= 4 { (who.len() * 2 / 5).max(1) } else { 0 };
+        // Сторожа у остальных выходов. Сторожат не больше четверти стаи: кто-то должен и войти.
+        let place = self.groups[g].place;
+        let ringed = self.groups.iter().any(|o| place.is_some() && o.place == place && matches!(o.task, Task::Surround | Task::Trap { .. }));
+        let most = if self.crafts.has(Craft::Seal) && who.len() >= 4 && !ringed { (who.len() / 4).max(1) } else { 0 };
         let mut posts: Vec<usize> = (0..gates.len()).filter(|&k| k != front && k != back).skip(turn * most).take(most).collect();
         // У своего входа тоже остаётся один: мимо вошедших проскочить нельзя.
         for k in [back, front] {
@@ -245,10 +228,12 @@ impl Horde {
         }
         self.storms(env, dt);
         self.timers(env, dt);
+        self.stay_behind(env);
         // Остальное дважды в секунду.
         if (env.time * 2.0) as i32 != ((env.time - dt) * 2.0) as i32 {
             self.omens(env, humans);
             self.falter(env, humans);
+            self.herd(env, humans);
             self.snuff(env, humans);
         }
     }
@@ -275,7 +260,7 @@ impl Horde {
                         size += 1;
                         there += usize::from(match b.part {
                             Part::Post { at, .. } | Part::Team { at, .. } => b.mode == Mode::Duty && dist(b.p, mid(env.nav.cells[at as usize])) < 3.5,
-                            Part::Free => true,
+                            Part::Free | Part::Stay { .. } => true,
                         });
                     }
                     let t = if there * 3 >= size { t + dt } else { t };
@@ -325,9 +310,17 @@ impl Horde {
 
     /// Сроки ложного ухода, загона и отхода.
     fn timers(&mut self, env: &mut Env, dt: f32) {
+        for b in &mut self.bodies {
+            if let Part::Stay { t, .. } = &mut b.part {
+                *t -= dt;
+                if *t <= 0.0 {
+                    b.part = Part::Free;
+                }
+            }
+        }
         for g in 0..self.groups.len() {
             let s = &mut self.groups[g];
-            if let Some(Plan::Feint { t, .. } | Plan::Drive { t, .. }) = &mut s.plan {
+            if let Some(Plan::Drive { t, .. }) = &mut s.plan {
                 *t -= dt;
                 if *t <= 0.0 {
                     self.settle_down(g);
@@ -343,10 +336,66 @@ impl Horde {
             }
         }
     }
+    /// Дом обыскан, стая уходит на виду. Двое или трое остаются внутри и молчат.
+    fn stay_behind(&mut self, env: &Env) {
+        for g in 0..self.groups.len() {
+            if !std::mem::take(&mut self.groups[g].searched) || !self.crafts.has(Craft::Feint) {
+                continue;
+            }
+            let Some(place) = self.groups[g].place else { continue };
+            let r = env.city.places[place].r;
+            let inside = |b: &Body| {
+                let c = env.nav.cells[b.node as usize];
+                r.has(c[0], c[2])
+            };
+            let who: Vec<usize> = self.members(g).into_iter().filter(|&i| self.bodies[i].mode == Mode::Duty && inside(&self.bodies[i])).collect();
+            let n = (self.count(g) / 3).min(3).min(who.len());
+            let doors: Vec<u32> = gates(env.city, env.nav, env.links, place).into_iter().map(|d| d.at).collect();
+            if n < 2 || doors.is_empty() {
+                continue;
+            }
+            let spots = lurk(&env.city.w, env.nav, self.bodies[who[0]].node, &doors, n);
+            for (i, at) in who.into_iter().zip(spots) {
+                let b = &mut self.bodies[i];
+                (b.part, b.rest) = (Part::Stay { at, face: doors[0], t: WAIT }, 0.0);
+                self.groups[g].left = true;
+            }
+        }
+    }
+    /// Погоня идёт к своей засаде: человека не хватают, а подгоняют туда, где его уже ждут.
+    fn herd(&mut self, env: &Env, humans: &[Human]) {
+        if !self.crafts.has(Craft::Drive) {
+            return;
+        }
+        for (k, h) in humans.iter().enumerate().filter(|(_, h)| h.alive) {
+            let Some(at) = self.chase[k].last else { continue };
+            let who: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].mode == Mode::Chase && self.bodies[i].target == Some(k)).collect();
+            // В доме гнать некуда, а вплотную поздно.
+            if who.is_empty() || env.city.place_at(cell(h.p)).is_some() || who.iter().any(|&i| dist(self.bodies[i].p, at) < TOUCH) {
+                continue;
+            }
+            let mean: V3 = std::array::from_fn(|a| who.iter().map(|&i| self.bodies[i].p[a]).sum::<f32>() / who.len() as f32);
+            let v = [at[0] - mean[0], at[2] - mean[2]];
+            let l = math::hypot(v[0], v[1]).max(0.1);
+            let trap = self.groups.iter().filter(|g| g.arrived && !g.lair && !g.what.is_empty() && matches!(g.task, Task::Ambush)).filter_map(|g| g.spots.first().copied()).filter_map(|n| {
+                let p = mid(env.nav.cells[n as usize]);
+                let w = [p[0] - at[0], p[2] - at[2]];
+                let d = math::hypot(w[0], w[1]).max(0.1);
+                ((TRAP + 6.0..90.0).contains(&d) && (v[0] * w[0] + v[1] * w[1]) / (l * d) > 0.7).then_some((d, n))
+            }).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let Some((_, to)) = trap else { continue };
+            for i in who {
+                let g = self.bodies[i].group;
+                if self.groups[g].plan.is_none() && self.groups[g].roused <= 0.0 {
+                    self.groups[g].plan = Some(Plan::drive(to));
+                }
+            }
+        }
+    }
     /// План кончился: тела снова как все.
     pub(crate) fn settle_down(&mut self, g: usize) {
         self.groups[g].plan = None;
-        self.bodies.iter_mut().filter(|b| b.group == g).for_each(|b| b.part = Part::Free);
+        self.bodies.iter_mut().filter(|b| b.group == g && !matches!(b.part, Part::Stay { .. })).for_each(|b| b.part = Part::Free);
     }
     /// Свободные тела стаи не дальше far спешат к клетке at и ищут там.
     fn recall(&mut self, nav: &Nav, g: usize, at: u32, far: f32) {
@@ -369,7 +418,7 @@ impl Horde {
     pub(crate) fn hushed(&self, i: usize) -> bool {
         let b = &self.bodies[i];
         let g = &self.groups[b.group];
-        self.crafts.has(Craft::Hush) && b.mode == Mode::Duty && !g.lair && g.roused <= 0.0 && (matches!(g.task, Task::Ambush) || matches!((&g.plan, b.part), (Some(Plan::Feint { .. }), Part::Post { .. })))
+        self.crafts.has(Craft::Hush) && b.mode == Mode::Duty && !g.lair && g.roused <= 0.0 && (matches!(g.task, Task::Ambush | Task::Trap { .. }) || matches!(b.part, Part::Stay { .. }))
     }
     /// Тело стоит в засаде и его не должно быть слышно: для клиента.
     pub fn silent(&self, i: usize) -> bool {
@@ -399,7 +448,11 @@ impl Horde {
         if !self.hushed(i) {
             return false;
         }
-        let within = match self.groups[g].place {
+        // Кто остался в доме, ждёт в этом доме, даже если стая уже получила другой приказ.
+        let home = if let Part::Stay { at, .. } = b.part { env.city.place_at(env.nav.cells[at as usize]) } else { self.groups[g].place };
+        let within = match home {
+            // Напротив свободного выхода ждут того, кто вышел.
+            _ if matches!(self.groups[g].task, Task::Trap { .. }) => true,
             Some(p) => {
                 let r = env.city.places[p].r;
                 let deep = (h.p[0] - r.x0 as f32).min(r.x1 as f32 + 1.0 - h.p[0]).min(h.p[2] - r.z0 as f32).min(r.z1 as f32 + 1.0 - h.p[2]);
@@ -429,10 +482,9 @@ impl Horde {
     }
     /// Стая передала, что видит человека: ушедшие для вида возвращаются.
     pub(crate) fn return_all(&mut self, nav: &Nav, g: usize, at: V3) {
-        if matches!(self.groups[g].plan, Some(Plan::Feint { .. }))
+        if self.bodies.iter().any(|b| b.group == g && matches!(b.part, Part::Stay { .. }))
             && let Some(n) = nav.snap(cell(at))
         {
-            self.settle_down(g);
             self.recall(nav, g, n, CALL);
         }
     }
@@ -443,7 +495,7 @@ impl Horde {
             return;
         }
         for g in 0..self.groups.len() {
-            if !matches!(self.groups[g].task, Task::Ambush) && !matches!(self.groups[g].plan, Some(Plan::Feint { .. })) {
+            if !matches!(self.groups[g].task, Task::Ambush | Task::Trap { .. }) && !self.groups[g].left {
                 continue;
             }
             let near = |i: &usize| self.bodies[*i].group == g && self.silent(*i) && humans.iter().any(|h| h.alive && dist(h.p, self.bodies[*i].p) < 15.0);
@@ -612,7 +664,7 @@ impl Horde {
                 (spots[i % spots.len()], g.flee.map_or(to, |f| f.back))
             }
             (Part::Free, _) => return false,
-            (Part::Post { at, face }, _) => (at, face),
+            (Part::Post { at, face } | Part::Stay { at, face, .. }, _) => (at, face),
             (Part::Team { gate, at }, Some(Plan::Storm { gates, stage, t, loud, .. })) => match stage {
                 Stage::Close => (at, gates[gate].at),
                 Stage::Knock if gate == *loud || *t < SLIP => (at, gates[gate].at),

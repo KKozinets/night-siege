@@ -51,6 +51,10 @@ impl Crafts {
     pub fn with(self, c: Craft) -> Self {
         Crafts(self.0 | 1 << c as u16)
     }
+    /// Всё, что есть хотя бы в одном наборе.
+    pub fn and(self, o: Self) -> Self {
+        Crafts(self.0 | o.0)
+    }
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }

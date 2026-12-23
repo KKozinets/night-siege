@@ -62,9 +62,12 @@ fn main() {
             }
             if m.turns != shown && !m.orders.is_empty() {
                 println!("[{:4.0} с] УЛЕЙ ({}): {}\n      приказы: {}", g.time, m.author, m.thought, m.orders.join("; "));
-                if let Some(v) = m.voice.take() {
-                    println!("      голос: {v}");
-                }
+            }
+            if let Some(v) = m.voice.take() {
+                println!("[{:4.0} с] ГОЛОС: {v}", g.time);
+            }
+            if let Some(l) = m.lesson.take() {
+                println!("[{:4.0} с] ДЕНЬ {}. {l}", g.time, g.day);
             }
             shown = m.turns;
         } else {

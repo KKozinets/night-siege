@@ -13,6 +13,7 @@ mod models;
 mod orders;
 pub mod play;
 mod report;
+pub mod skill;
 mod view;
 
 pub use asks::{Desk, tools};
@@ -49,12 +50,16 @@ const LOCAL_QUIET: f32 = 8.0;
 #[derive(Serialize, Deserialize)]
 pub struct Mind {
     pub know: Knowledge,
-    builtin: Builtin,
+    pub builtin: Builtin,
     #[serde(skip)]
     line: Option<Line>,
     pub thought: String,
     pub notes: String,
     pub voice: Option<String>,
+    /// Улей научился новому приёму: это нужно сказать всем игрокам, где бы они ни были.
+    pub lesson: Option<String>,
+    /// Ступень умения, о которой уже сказано.
+    skill: u32,
     /// Кто принял последнее решение.
     pub author: String,
     /// Не пусто, если модель не отвечает или её нельзя больше спрашивать.
@@ -103,11 +108,13 @@ impl Mind {
         know.t = (g.time - 60.0).max(0.0).floor();
         Mind {
             know,
-            builtin: Builtin::default(),
+            builtin: Builtin::new(g.setup.seed),
             line: None,
             thought: String::new(),
             notes: String::new(),
             voice: None,
+            lesson: None,
+            skill: View::new(g).skill,
             author: BUILTIN.into(),
             error: String::new(),
             limit: Limit::default(),
@@ -198,6 +205,11 @@ impl Mind {
             self.urgent.1 = false;
             let r = self.builtin.think(&View::new(g), &self.know, &self.jobs);
             self.turns.1 += 1;
+            let skill = View::new(g).skill;
+            if skill > self.skill {
+                self.skill = skill;
+                self.lesson = skill::lesson(skill).map(Into::into);
+            }
             self.author = BUILTIN.into();
             self.obey(g, r);
         }
@@ -321,7 +333,7 @@ impl Mind {
 
 const BUILTIN: &str = "встроенный разум";
 /// Раскладка памяти в сохранении. Поднимается, когда меняются поля `Mind` и всего вложенного.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 
 fn due(now: f32, last: Option<f32>, gap: f32) -> bool {
     last.is_none_or(|t| now - t >= gap)

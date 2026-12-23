@@ -46,6 +46,8 @@ pub const GROUPS: usize = 56;
 pub const PER: usize = 8;
 /// Каждая такая клетка вокруг стаи — место, где может стоять её тело: 40 мест занимают круг клеток в двенадцать.
 pub(crate) const SPREAD: usize = 9;
+/// Последняя ступень умения: дальше улей не учится.
+pub const TOP: u32 = 6;
 /// Не реже чем раз в столько секунд стая без приказа перебирается на соседнюю улицу.
 pub(crate) const DRIFT: f32 = 110.0;
 /// Сколько секунд тело стоит там, где упал человек.
@@ -264,11 +266,14 @@ pub struct Horde {
     noise_t: f32,
     /// Сколько стай уже прибыло за партию.
     grown: u32,
-    /// На сколько слух острее, чем в начале партии: 0,2 — на пятую часть.
-    sharp: f32,
+    /// Сколько тел было в начале партии: больше их не становится.
+    first: u32,
     /// 0 днём, 1 ночью: от этого зависит, кто придёт в новой стае. Ставит игра перед каждым шагом.
     #[serde(skip)]
     pub night: f32,
+    /// Ступень умения улья: день партии, от 1 до 6. От неё зависит, насколько умело стая исполняет приказ. Ставит игра перед каждым шагом.
+    #[serde(skip)]
+    pub skill: u32,
     /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
     #[serde(skip)]
     pub said: Vec<Order>,
@@ -316,6 +321,7 @@ impl Horde {
             self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest }, n);
         }
         self.settle(env, start, groups as f32 / (GROUPS as f32 * size.share()));
+        self.first = self.bodies.len() as u32;
     }
 
     /// Места стаи у клетки at.
@@ -382,6 +388,8 @@ impl Horde {
     /// Возвращает удары по людям: (номер, урон) в порядке ударов.
     pub fn step(&mut self, env: &mut Env, humans: &[Human], dt: f32) -> Vec<(usize, f32)> {
         self.said.clear();
+        // Умение растёт по дням. Приём, которому разум научил раньше срока, остаётся.
+        self.crafts = self.crafts.and(Crafts::level(self.skill.saturating_sub(1) as usize));
         self.roam(env, dt);
         self.tactics(env, humans, dt);
         let mut hits = vec![];

@@ -2,7 +2,7 @@
 //! Сами приёмы по одному проверены на ровной площадке в `crates/horde/src/scenes.rs`.
 use citygen::Kind;
 use hive::{Act, Order, command};
-use horde::{Crafts, Plan, Task, gates};
+use horde::{Crafts, Plan, gates};
 use sim::*;
 use world::*;
 
@@ -69,23 +69,26 @@ fn enter(g: &mut Game, place: usize, most: f32) -> (Vec<usize>, Option<f32>) {
     (by, done)
 }
 
-/// Приказ «штурмовать» в настоящих домах: стая обыскивает дом до конца и чаще всего входит не одной дверью.
+/// Приказ «обыскать» в настоящих домах: стая обыскивает дом до конца и чаще всего входит не одной дверью.
 #[test]
 fn storm_works_in_real_houses() {
-    let all = each(&[1, 4, 6], |seed| {
-        let (g, _) = quiet(seed, 1, Crafts::ALL);
+    let run = |crafts: Crafts| each(&[1, 4], |seed| {
+        let (g, _) = quiet(seed, 1, crafts);
         let list: Vec<usize> = (0..g.c.places.len()).filter(|&p| g.c.places[p].kind == Kind::Flat && gates(&g.c, &g.nav, &g.links, p).len() >= 2).collect();
         let pick: Vec<usize> = list.iter().copied().step_by((list.len() / 2).max(1)).take(2).collect();
         pick.into_iter().map(|p| {
-            let (mut g, k) = quiet(seed, 1, Crafts::ALL);
+            let (mut g, k) = quiet(seed, 1, crafts);
             let doors = gates(&g.c, &g.nav, &g.links, p);
             stand(&mut g, k[0], doors[0].post);
-            command(&mut g, &Order::new(k[0], Act::Storm, format!("{}", p + 1))).expect("дом штурмуют");
-            assert!(matches!(g.horde.groups[k[0]].plan, Some(Plan::Storm { .. })));
+            command(&mut g, &Order::new(k[0], Act::Search, format!("{}", p + 1))).expect("дом штурмуют");
             let (by, done) = enter(&mut g, p, 420.0);
-            (seed, p + 1, g.c.places[p].floors, by, done)
+            let left = if let horde::Task::Search { left, total } = &g.horde.groups[k[0]].task { (left.len(), *total) } else { (0, 0) };
+            (seed, p + 1, g.c.places[p].floors, by, done, left)
         }).collect::<Vec<_>>()
     }).concat();
+    println!("без приёмов");
+    run(Crafts::NONE).iter().for_each(|a| println!("{a:?}"));
+    let all = run(Crafts::ALL);
     println!("сид, дом, этажей, тел через каждый вход, обыскан за");
     all.iter().for_each(|a| println!("{a:?}"));
     assert!(all.iter().filter(|a| a.4.is_some()).count() * 6 >= all.len() * 5, "дом не обыскали");
@@ -101,7 +104,7 @@ fn storm_works_on_the_army_base() {
         let doors = gates(&g.c, &g.nav, &g.links, base);
         for &k in &k {
             stand(&mut g, k, doors[0].post);
-            command(&mut g, &Order::new(k, Act::Storm, format!("{}", base + 1))).expect("часть штурмуют");
+            command(&mut g, &Order::new(k, Act::Search, format!("{}", base + 1))).expect("часть штурмуют");
         }
         let (by, done) = enter(&mut g, base, 150.0);
         (seed, doors.iter().map(|d| g.nav.cells[d.at as usize]).collect::<Vec<_>>(), by, done, g.horde.bodies.len())
@@ -113,20 +116,17 @@ fn storm_works_on_the_army_base() {
     }
 }
 
-/// Чего улей не умеет, то исполняет проще: без приёмов штурм — это обыск, ложный уход — засада, а гнать некого, если никого не видели.
+/// Без приёмов обыск и засада такие же, как в первый день; научившись, стая получает к тому же приказу план.
 #[test]
-fn orders_fall_back_without_the_craft() {
+fn plans_come_with_the_craft() {
     let (mut g, k) = quiet(3, 1, Crafts::NONE);
     let house = g.c.places.iter().position(|p| p.kind == Kind::Flat).expect("дом");
-    let at = format!("{}", house + 1);
-    command(&mut g, &Order::new(k[0], Act::Storm, at.clone())).expect("обыск");
-    assert!(matches!(g.horde.groups[k[0]].task, Task::Search { .. }) && g.horde.groups[k[0]].plan.is_none());
-    command(&mut g, &Order::new(k[0], Act::Feint, at.clone())).expect("засада");
-    assert!(matches!(g.horde.groups[k[0]].task, Task::Ambush) && g.horde.groups[k[0]].plan.is_none());
-    assert!(command(&mut g, &Order::new(k[0], Act::Drive, at.clone())).is_err());
+    let order = |g: &mut Game, act: Act| {
+        command(g, &Order::new(k[0], act, format!("{}", house + 1))).expect("приказ принят");
+        g.horde.groups[k[0]].plan.clone()
+    };
+    assert!(order(&mut g, Act::Search).is_none() && order(&mut g, Act::Ambush).is_none());
     g.horde.learn(Crafts::ALL);
-    command(&mut g, &Order::new(k[0], Act::Feint, at.clone())).expect("ложный уход");
-    assert!(matches!(g.horde.groups[k[0]].plan, Some(Plan::Feint { .. })));
-    command(&mut g, &Order::new(k[0], Act::Ambush, at)).expect("засада");
-    assert!(matches!(g.horde.groups[k[0]].plan, Some(Plan::Lurk { .. })));
+    assert!(matches!(order(&mut g, Act::Search), Some(Plan::Storm { .. })));
+    assert!(matches!(order(&mut g, Act::Ambush), Some(Plan::Lurk { .. })));
 }

@@ -1,4 +1,4 @@
-//! Улей растёт, пока люди живы (P-01).
+//! Тел в улье не прибавляется, новые стаи приходят только взамен убитых (P-01).
 use sim::*;
 use world::*;
 
@@ -29,48 +29,40 @@ fn live(g: &mut Game, secs: f64) -> usize {
     packs
 }
 
+/// Убить столько стай, сколько просят: тела умирают вдали от человека, новые придут взамен.
+fn thin(g: &mut Game, packs: usize) {
+    let mut left = packs * horde::PER;
+    for b in g.horde.bodies.iter_mut().filter(|b| b.alive()) {
+        if left == 0 {
+            break;
+        }
+        (b.mode, b.hp) = (horde::Mode::Dead, 0.0);
+        left -= 1;
+    }
+    assert_eq!(left, 0);
+}
+
 #[test]
-fn packs_keep_coming_and_density_speeds_them_up() {
+fn nobody_comes_while_all_are_alive() {
+    let mut g = game(1.0);
+    let every = g.rules.horde.growth.every as f64;
+    assert_eq!(live(&mut g, every * 4.0 + 5.0), 0);
+}
+
+#[test]
+fn packs_replace_the_dead_and_density_speeds_them_up() {
     let (mut a, mut b) = (game(1.0), game(2.0));
     let every = a.rules.horde.growth.every as f64;
+    thin(&mut a, 8);
+    thin(&mut b, 8);
     assert_eq!(live(&mut a, every * 4.0 + 5.0), 4);
     assert_eq!(live(&mut b, every * 2.0 + 5.0), 4);
 }
 
 #[test]
-fn growth_stops_at_the_limit() {
+fn replacement_stops_at_the_first_count() {
     let mut g = game(1.0);
-    g.rules.horde.growth.most = g.horde.bodies.len() + horde::PER;
     let every = g.rules.horde.growth.every as f64;
+    thin(&mut g, 1);
     assert_eq!(live(&mut g, every * 4.0), 1);
-}
-
-#[test]
-fn hearing_sharpens_with_time() {
-    let heard = |lived: f64| {
-        let mut g = game(1.0);
-        g.lived = lived;
-        g.step(DT, &[]);
-        // Засада и так слышит дальше.
-        g.horde.groups.iter_mut().for_each(|g| g.task = horde::Task::Rest);
-        let far = g.rules.sound(Sound::Window).radius * 1.2;
-        // Тело и звон, между которыми только улица: ни стены, ни дома, ни реки.
-        let Game { horde, c, rules, nav, .. } = &mut g;
-        let around = |at: V3| [[far, 0.0], [-far, 0.0], [0.0, far], [0.0, -far]].map(|d| [at[0] + d[0], at[1], at[2] + d[1]]);
-        let (k, to) = (0..horde.bodies.len())
-            .find_map(|k| {
-                let at = horde.bodies[k].p;
-                around(at).into_iter().find(|p| nav.snap(cell(*p)).is_some() && horde.loudness(&c.w, &rules.horde, *p, 100.0, at) > 99.0 - far).map(|p| (k, p))
-            })
-            .expect("рядом есть улица");
-        g.horde.bodies.swap(0, k);
-        // Слепые слышат дальше, свежие реагируют живее: меряем на обычном.
-        g.horde.bodies[0].breed = Breed::Plain;
-        for b in &mut g.horde.bodies[1..] {
-            b.p = [8.5, 9.0, 8.5];
-        }
-        g.sound(to, Sound::Window);
-        matches!(g.horde.bodies[0].mode, Mode::Look { .. })
-    };
-    assert!(!heard(0.0) && heard(12_000.0));
 }

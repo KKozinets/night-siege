@@ -329,6 +329,7 @@ impl Game {
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
         self.horde.night = 1.0 - self.sun();
+        self.horde.skill = self.day.clamp(1, horde::TOP);
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
         let (lived, groups) = (self.lived, self.setup.groups());
         self.hive(|h, env| h.grow(env, &humans, lived, groups, dt));

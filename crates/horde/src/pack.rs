@@ -13,6 +13,8 @@ pub enum Task {
     Guard,
     Ambush,
     Surround,
+    /// Окружить, но один выход оставить свободным: `spots` стаи — посты у остальных выходов и кольцо, hide — где прятаться напротив свободного.
+    Trap { hide: Vec<u32> },
 }
 impl Task {
     pub fn name(&self) -> &'static str {
@@ -23,6 +25,7 @@ impl Task {
             Task::Guard => "сторожит",
             Task::Ambush => "в засаде",
             Task::Surround => "окружает",
+            Task::Trap { .. } => "ставит ловушку",
         }
     }
 }
@@ -40,6 +43,10 @@ pub struct Group {
     pub lair: bool,
     /// Как стая исполняет приказ. None — просто идёт и делает.
     pub plan: Option<Plan>,
+    /// Только что кончила обыск: пора решить, кто останется.
+    pub(crate) searched: bool,
+    /// После обыска в доме кто-то остался.
+    pub(crate) left: bool,
     /// Отошла из драки и ещё не вернулась.
     pub(crate) flee: Option<Flee>,
     /// Секунд, пока засада не прячется: она уже бросилась или её обстреляли.
@@ -62,7 +69,7 @@ pub struct Group {
 }
 impl Group {
     pub fn new(task: Task, what: String, spots: Vec<u32>, place: Option<usize>, arrived: bool) -> Self {
-        Group { task, what, spots, place, arrived, lair: false, plan: None, flee: None, roused: 0.0, omen: 8.0, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new(), done: 0 }
+        Group { task, what, spots, place, arrived, lair: false, plan: None, searched: false, left: false, flee: None, roused: 0.0, omen: 8.0, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new(), done: 0 }
     }
 }
 
@@ -106,7 +113,10 @@ impl Horde {
         let (n, cells) = (self.groups.len(), nav.cells.len());
         let fits = match &o {
             Order::Task { g, task, spots, place, .. } => {
-                let left = if let Task::Search { left, .. } = task { &left[..] } else { &[] };
+                let left = match task {
+                    Task::Search { left: more, .. } | Task::Trap { hide: more } => &more[..],
+                    _ => &[],
+                };
                 *g < n && spots.iter().chain(left).all(|&s| (s as usize) < cells) && place.is_none_or(|p| p < city.places.len())
             }
             Order::Split { k } => *k < n,
@@ -133,8 +143,10 @@ impl Horde {
     pub fn order(&mut self, rng: &mut Rng, g: usize, task: Task, what: String, spots: Vec<u32>, place: Option<usize>) {
         self.said.push(Order::Task { g, task: task.clone(), what: what.clone(), spots: spots.clone(), place });
         self.leave_route(g);
-        self.groups[g] = Group::new(task, what, spots, place, false);
-        self.bodies.iter_mut().filter(|b| b.group == g).for_each(|b| b.part = Part::Free);
+        let left = self.groups[g].left;
+        self.groups[g] = Group { left, ..Group::new(task, what, spots, place, false) };
+        // Кто остался ждать в доме, того новый приказ не касается.
+        self.bodies.iter_mut().filter(|b| b.group == g && !matches!(b.part, Part::Stay { .. })).for_each(|b| b.part = Part::Free);
         for b in self.bodies.iter_mut().filter(|b| b.group == g && b.mode == Mode::Duty) {
             b.path.clear();
             b.want = None;
@@ -251,7 +263,7 @@ impl Horde {
             if !g.arrived {
                 let by = |n: &u32| dist(b.p, mid(nav.cells[*n as usize])) < 26.0;
                 // Кольцо вокруг длинного дома больше этого круга: считается ближайшее место кольца.
-                let near = if matches!(g.task, Task::Surround | Task::Guard) { g.spots.iter().any(by) } else { g.spots.first().is_some_and(by) };
+                let near = if matches!(g.task, Task::Surround | Task::Trap { .. } | Task::Guard) { g.spots.iter().any(by) } else { g.spots.first().is_some_and(by) };
                 let s = &mut sum[b.group];
                 for (k, is) in [true, b.mode != Mode::Duty, b.path.is_empty() && b.want.is_none(), near].into_iter().enumerate() {
                     s[k] += is as usize;
@@ -268,7 +280,7 @@ impl Horde {
                 // Штурм ещё не вошёл: осматривать рано.
                 Task::Search { .. } if matches!(self.groups[g].plan, Some(Plan::Storm { stage: Stage::Close | Stage::Knock, .. })) => false,
                 Task::Search { left, .. } => left.is_empty() && whole && busy == 0,
-                Task::Ambush | Task::Surround => near * 3 >= all * 2 && still,
+                Task::Ambush | Task::Surround | Task::Trap { .. } => near * 3 >= all * 2 && still,
                 // Эти на месте не стоят, а бродят.
                 _ => near * 3 >= all * 2,
             };
@@ -284,6 +296,7 @@ impl Horde {
                     self.settle_down(g);
                 }
                 if search {
+                    self.groups[g].searched = true;
                     self.groups[g].task = Task::Guard;
                 }
             }
