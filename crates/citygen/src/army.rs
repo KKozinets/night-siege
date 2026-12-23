@@ -39,7 +39,7 @@ impl Base {
 }
 
 /// Стороны чертежа: куда смотрит здание, стоящее лицом к (du, dv).
-fn toward(p: Pen, (du, dv): (i32, i32)) -> u8 {
+pub(crate) fn toward(p: Pen, (du, dv): (i32, i32)) -> u8 {
     let (a, b) = (p.at(0, 0), p.at(du, dv));
     match (b.0 - a.0, b.1 - a.1) {
         (0, -1) => 0,

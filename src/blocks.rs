@@ -252,7 +252,9 @@ pub fn wreck(b: B) -> bool {
 /// Пол под клеткой, если она в помещении: над ней есть потолок, под ней настелен пол.
 pub fn indoors(c: Cell, get: &impl Fn(Cell) -> B) -> Option<B> {
     let roof = (1..=FLOOR).map(|d| get([c[0], c[1] + d, c[2]])).any(|b| b.floor() || wreck(b) || matches!(b, B::Roof | B::RoofR | B::WoodD));
-    let floor = (1..=FLOOR).map(|d| get([c[0], c[1] - d, c[2]])).find(|b| full(*b))?;
+    let below = |c: Cell| (1..=FLOOR).map(|d| get([c[0], c[1] - d, c[2]])).find(|b| full(*b) || *b == B::Ladder);
+    // Над люком с лестницей пол тот же, что рядом.
+    let floor = below(c).filter(|b| *b != B::Ladder).or_else(|| TURNS.iter().filter_map(|d| below(add(c, *d))).find(|b| b.floor()))?;
     // Выгоревший или заросший пол: стены всё равно в обоях, а каких, видно по уцелевшему полу рядом.
     let floor = if wreck(floor) {
         let d = (1..=FLOOR).find(|d| full(get([c[0], c[1] - d, c[2]]))).unwrap_or(1);
@@ -377,6 +379,13 @@ impl Piece {
     fn top(mut self, l: L) -> Self {
         self.faces[2] = l;
         self
+    }
+    /// Лежит ли грань dir бруска p внутри этого бруска: тогда её не видно.
+    pub fn hides(&self, p: &Piece, dir: usize) -> bool {
+        const E: f32 = 1e-4;
+        let n = dir / 2;
+        let inside = if dir.is_multiple_of(2) { self.lo[n] <= p.hi[n] + E && self.hi[n] > p.hi[n] + E } else { self.hi[n] >= p.lo[n] - E && self.lo[n] < p.lo[n] - E };
+        inside && (0..3).filter(|&i| i != n).all(|i| self.lo[i] <= p.lo[i] + E && self.hi[i] >= p.hi[i] - E)
     }
     /// Повернуть на k четвертей вокруг середины клетки: лицо с +Z уходит на `TURNS[k]`.
     fn turn(self, k: usize) -> Self {
@@ -802,6 +811,15 @@ mod tests {
     #[test]
     fn layers_match_order() {
         assert!(ALL.iter().enumerate().all(|(i, l)| *l as usize == i));
+    }
+
+    /// Ступень лежит на нижней: её дна не видно, а верх и передняя сторона остаются.
+    #[test]
+    fn steps_hide_their_undersides() {
+        let up = |c: Cell| if c == [0, 0, 0] || c == [0, 1, 1] { B::Stair } else { B::Air };
+        let s = shape(B::Stair, [0, 0, 0], &up);
+        let hidden = |dir: usize| s.pieces.iter().filter(|p| s.pieces.iter().any(|q| q.hides(p, dir))).count();
+        assert_eq!([0, 1, 2, 3, 4, 5].map(hidden), [0, 0, 0, 3, 0, 0]);
     }
 
     /// Простенок другой отделки рисуется стеной, а стык двух отделок по высоте остаётся.

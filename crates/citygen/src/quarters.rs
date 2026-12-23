@@ -316,6 +316,7 @@ impl City {
         self.plaza();
         let mut used = self.specials(&blocks);
         self.sights(&blocks, &mut used);
+        self.civic(&blocks, &mut used);
         // Таунхаусы есть в каждом городе: если раньше они не выпали, их получает последний подходящий квартал.
         let last = blocks.iter().rev().find(|b| b.area > 1200 && matches!(self.blocks[b.id as usize].1, District::Old | District::Village)).map(|b| b.id);
         for b in &blocks {
@@ -767,7 +768,7 @@ impl City {
     }
 
     /// Лучшее место у улицы под здание w на d: где фасад ближе всего к красной линии. Место сразу занимается.
-    fn best(&mut self, b: &Block, w: i32, d: i32, back: i32, slack: i32) -> Option<(Rect, u8)> {
+    pub(crate) fn best(&mut self, b: &Block, w: i32, d: i32, back: i32, slack: i32) -> Option<(Rect, u8)> {
         let mut can: Option<(i32, usize, usize, Rect)> = None;
         let fronts = self.fronts(b);
         for (k, f) in fronts.iter().enumerate() {

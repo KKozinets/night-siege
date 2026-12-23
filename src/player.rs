@@ -12,11 +12,9 @@ use crate::{
     shapes::{Ink, Solid, Stuff, model, solid},
 };
 use bevy::{
-    camera::Hdr,
     core_pipeline::tonemapping::Tonemapping,
     light::NotShadowCaster,
     mesh::MeshTag,
-    post_process::bloom::Bloom,
     prelude::*,
     render::view::ColorGrading,
 };
@@ -164,11 +162,9 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, skin: Res<Mod
         .spawn((
             Eye,
             Camera3d::default(),
-            Hdr,
             Projection::Perspective(PerspectiveProjection { near: 0.04, far: 1200.0, ..default() }),
             Tonemapping::TonyMcMapface,
-            Bloom { intensity: 0.09, ..Bloom::NATURAL },
-            // Остальное ставит `quality`: сглаживание, затенение углов, лучи, угол обзора.
+            // Остальное ставит `quality`: свечение, сглаживание, затенение углов, лучи, угол обзора.
             Msaa::Off,
             ColorGrading::default(),
             DistanceFog::default(),
