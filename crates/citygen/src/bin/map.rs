@@ -98,6 +98,9 @@ fn main() -> std::io::Result<()> {
         println!("сид {seed}: город {t1:.0?}, граф {:.0?}, проверка {:.0?}; зданий {}, квартир {} (заперто {locked}), ящиков {}; {kinds:?}", t2 - t1, t3 - t2, c.places.len(), c.flats.len(), c.boxes.len());
         let spans: Vec<&str> = c.spans.iter().map(|s| s.1.name()).collect();
         println!("  мосты: {}; {}", spans.len(), spans.join(", "));
+        let events: Vec<String> = c.events.iter().map(|(e, at)| format!("{} {at:?}", e.name())).collect();
+        println!("  следы катастрофы: {}; {}", events.len(), events.join(", "));
+        println!("  записок: {}, из них {} ведут к месту", c.notes.len(), c.notes.values().filter(|n| n.1.is_some()).count());
         print!("{}{report}", streets(&c));
         if !report.ok() {
             bad.push(seed);
