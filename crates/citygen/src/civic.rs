@@ -77,17 +77,18 @@ impl Civic {
             Civic::Jail => (36, 30),
         }
     }
+    /// Районы по порядку: сначала первый, следующий, если там не нашлось места. Большие участки сперва ищут там,
+    /// где мало квартир: торговый центр на бывшем заводе или у частного сектора жильё не вытесняет.
     fn homes(self) -> &'static [District] {
         use District::*;
         match self {
             Civic::Station => &[],
-            Civic::Mall => &[Panel, Center],
+            Civic::Mall | Civic::Jail => &[Industry, Village, Panel],
+            Civic::Circus => &[Village, Industry, Panel],
+            Civic::Service | Civic::Grain => &[Industry, Village, Panel],
+            Civic::Bath => &[Village, Old, Panel],
             Civic::Bank | Civic::Post | Civic::Office => &[Center, Old],
             Civic::Museum => &[Old, Center],
-            Civic::Service | Civic::Grain => &[Industry, Panel],
-            Civic::Bath => &[Old, Village, Panel],
-            Civic::Circus => &[Panel, Old],
-            Civic::Jail => &[Industry, Panel, Old],
         }
     }
 }
@@ -112,12 +113,14 @@ impl City {
         });
         for c in list {
             let (w, d) = c.size();
-            let mut can: Vec<(bool, bool, u64, usize)> = (0..blocks.len())
+            let rank = |d: District| c.homes().iter().position(|h| *h == d).unwrap_or(c.homes().len());
+            // Просторные кварталы оставляем домам-колодцам и галерейным: им нужен целый двор.
+            let mut can: Vec<(bool, usize, bool, u64, usize)> = (0..blocks.len())
                 .filter(|&i| blocks[i].area > 900 && self.blocks[i].1 != District::Park)
-                .map(|i| (used[i], !c.homes().contains(&self.blocks[i].1), self.r.next(), i))
+                .map(|i| (used[i], rank(self.blocks[i].1), blocks[i].area > 1500, self.r.next(), i))
                 .collect();
             can.sort_unstable();
-            for (_, _, _, i) in can {
+            for (.., i) in can {
                 if let Some((lot, face)) = self.best(&blocks[i], w, d, 1, 14) {
                     self.raise(c, lot, face);
                     used[i] = true;
