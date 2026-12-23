@@ -150,7 +150,7 @@ impl Knowledge {
         // карта после загрузки должна получиться той же, что в начале.
         let mut links = vec![[0u32; 4]; N * N];
         for (i, a) in nav.cells[..nav.base()].iter().enumerate() {
-            for (d, &n) in nav.near[i].iter().enumerate() {
+            for (d, &n) in nav.near[i][..4].iter().enumerate() {
                 if (n as usize) < nav.base() {
                     let b = nav.cells[n as usize];
                     if slot(a[0], a[2]) != slot(b[0], b[2]) {

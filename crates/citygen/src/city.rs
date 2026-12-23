@@ -183,6 +183,7 @@ impl City {
         c.number_flats();
         c.stories();
         c.finish();
+        c.climbs();
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();
@@ -448,8 +449,9 @@ impl City {
         // Лес начинается сразу за объездной: густота меняется пятнами, на холмах ели.
         let near = self.town(12);
         let p = [self.r.f() * 6.3, self.r.f() * 6.3];
-        for z in (4..NZ - 6).step_by(3) {
-            for x in (4..NX - 6).step_by(3) {
+        // У карантинной стены лес вырублен: с ветвей на неё перебирались бы.
+        for z in (12..NZ - 14).step_by(3) {
+            for x in (12..NX - 14).step_by(3) {
                 if near[(z * NX + x) as usize] < 7 {
                     continue;
                 }

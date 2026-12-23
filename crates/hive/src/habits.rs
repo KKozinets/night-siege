@@ -102,7 +102,7 @@ pub(crate) fn passages(k: &Knowledge, nav: &Nav) -> Vec<Vec<(usize, Cell)>> {
     let high = |c: Cell| c[1] != G + 1;
     for (i, &c) in nav.cells[..nav.base()].iter().enumerate().filter(|(_, c)| high(**c)) {
         let Some(from) = k.site_at(c) else { continue };
-        for (d, &n) in nav.near[i].iter().enumerate() {
+        for (d, &n) in nav.near[i][..4].iter().enumerate() {
             let (mut n, mut left) = (n, PLANK);
             while (n as usize) < nav.base() && left > 0 {
                 let to = nav.cells[n as usize];

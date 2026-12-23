@@ -25,6 +25,9 @@ const AMBUSH: f32 = 30.0;
 const BRIDGE: f32 = 25.0;
 const PATROL: f32 = 10.0;
 const SWITCH: f32 = 30.0;
+/// С какой доли послушных стай улей делает больше, чем окружить дом и войти: закрывает соседние дома и мосты.
+/// В первые сутки человеку есть куда уйти.
+const WIDE: f32 = 0.3;
 /// Раньше этого стаю с дела не снимают, что бы ни случилось.
 const SETTLE: f32 = 12.0;
 /// Столько секунд контакт считается горячим: человека ищут там, где видели.
@@ -204,7 +207,7 @@ impl Builtin {
                     needs.push(Need { goal: Goal::Ring(h), value: RING, want: 1 + wide as usize, far: 220.0, hold: 120.0 });
                     needs.push(Need { goal: Goal::Site(h), value: STORM, want: 1 + (v.share > 0.5) as usize, far: 220.0, hold: 240.0 });
                     // Через подвал или по крышам он уйдёт в соседний дом, пока ломают дверь этого.
-                    needs.extend(k.links[h].iter().take(1 + (v.share > 0.6) as usize).map(|&(n, _)| Need { goal: Goal::Ring(n), value: NEARBY, want: 1, far: 160.0, hold: 90.0 }));
+                    needs.extend(k.links[h].iter().take((v.share > WIDE) as usize + (v.share > 0.6) as usize).map(|&(n, _)| Need { goal: Goal::Ring(n), value: NEARBY, want: 1, far: 160.0, hold: 90.0 }));
                 }
                 None if age < 30.0 => {
                     // Наперерез: туда, где он будет, если не свернёт.
@@ -226,7 +229,7 @@ impl Builtin {
                 // Ложный уход: стаи расходятся на виду, а одна остаётся и молчит.
                 needs.push(Need { goal: Goal::Ambush(h), value: NEARBY, want: 1, far: 90.0, hold: 120.0 });
                 why.push("обыскали, уходим на виду, одна стая ждёт".into());
-                needs.extend(k.next_door(h, s.t, 45.0).into_iter().take(1 + (v.share * 2.0) as usize).map(|i| Need { goal: Goal::Site(i), value: NEARBY, want: 1, far: 220.0, hold: 240.0 }));
+                needs.extend(k.next_door(h, s.t, 45.0).into_iter().take((v.share > WIDE) as usize + (v.share * 2.0) as usize).map(|i| Need { goal: Goal::Site(i), value: NEARBY, want: 1, far: 220.0, hold: 240.0 }));
             }
             if !s.now {
                 // Куда он вероятнее всего спрятался.
@@ -237,7 +240,7 @@ impl Builtin {
             // Река держит его на этом берегу, если закрыть мосты.
             let mut gates: Vec<(f32, usize)> = v.c.bridges.iter().enumerate().map(|(i, b)| (flat(at, mid(*b)), i)).filter(|b| b.0 < 320.0).collect();
             gates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            for (_, i) in gates.into_iter().take(2) {
+            for (_, i) in gates.into_iter().take(if v.share > WIDE { 2 } else { 0 }) {
                 needs.push(Need { goal: Goal::Bridge(i), value: GATE, want: 1, far: 320.0, hold: HOT });
             }
         }

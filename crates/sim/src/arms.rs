@@ -229,11 +229,17 @@ impl Game {
             if !b.alive() {
                 continue;
             }
-            let v: V3 = [b.p[0] - o[0], b.p[1] + 1.1 - o[1], b.p[2] - o[2]];
-            let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
-            let miss = (v.iter().map(|x| x * x).sum::<f32>() - along * along).max(0.0).sqrt();
-            if along > 0.0 && along < w.reach && miss < w.aim && best.is_none_or(|x| along < x.0) {
-                best = Some((along, i, Zone::at(o[1] + d[1] * along - b.p[1])));
+            // Тело достают в любом месте от голеней до головы: со ступеньки выше грудь дальше, чем голова.
+            for h in [1.1, 1.6, 0.6] {
+                let v: V3 = [b.p[0] - o[0], b.p[1] + h - o[1], b.p[2] - o[2]];
+                let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+                let miss = (v.iter().map(|x| x * x).sum::<f32>() - along * along).max(0.0).sqrt();
+                if along > 0.0 && along < w.reach && miss < w.aim {
+                    if best.is_none_or(|x| along < x.0) {
+                        best = Some((along, i, Zone::at(o[1] + d[1] * along - b.p[1])));
+                    }
+                    break;
+                }
             }
         }
         let wall = self.c.w.ray(o, d, w.reach, |b| b.solid() && b != B::Fence);

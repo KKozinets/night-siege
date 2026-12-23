@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 const NEAR: u16 = 8;
 /// После удара тело собирается с силами: в эту щель человек бьёт в ответ или вырывается.
 const AGAIN: f32 = 0.7;
+/// Скорость на приставной и пожарной лестнице. Человек лезет со скоростью 2.8.
+const CLIMB: f32 = 1.6;
 /// Больше стольких тел на одного человека сразу не замахивается: иначе толпа убивает за две секунды и вырваться нельзя.
 const CLAWS: usize = 2;
 /// Раз в столько секунд тело, проверяющее место, идёт дальше.
@@ -126,6 +128,14 @@ fn mark(i: usize, n: u32) -> u32 {
     (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D) >> 16
 }
 
+/// Между телом и человеком нет стены: через угол и косяк не достать ни рукой, ни ножом.
+fn open(w: &World, a: V3, b: V3) -> bool {
+    let (from, to) = ([a[0], a[1] + 1.2, a[2]], [b[0], b[1] + 1.0, b[2]]);
+    let d: V3 = std::array::from_fn(|k| to[k] - from[k]);
+    let l = dist(from, to);
+    l < 0.3 || w.ray(from, d.map(|v| v / l), l, |b| b.solid() && b != B::Fence).is_none()
+}
+
 impl Horde {
     /// Ход тела. near — ближайший человек (для погони — тот, за кем гонится): расстояние и номер.
     pub(crate) fn act_body(&mut self, env: &mut Env, humans: &[Human], i: usize, dt: f32, near: Option<(f32, usize)>, hits: &mut Vec<(usize, f32)>) {
@@ -133,7 +143,7 @@ impl Horde {
         // Дотянется ли до человека: на забор или кузов в два блока рука достаёт, на этаж выше нет.
         let reaches = |b: &Body, far: f32| near.is_some_and(|(_, k)| {
             let p = humans[k].p;
-            math::hypot(p[0] - b.p[0], p[2] - b.p[2]) < far && (-1.5..2.3).contains(&(p[1] - b.p[1]))
+            math::hypot(p[0] - b.p[0], p[2] - b.p[2]) < far && (-1.5..2.3).contains(&(p[1] - b.p[1])) && open(&env.city.w, b.p, p)
         });
         let ready = reaches(&self.bodies[i], 1.45) && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
         let crowded = ready && self.bodies.iter().filter(|b| b.alive() && b.hit > 0.0 && b.target == self.bodies[i].target).count() >= CLAWS;
@@ -321,6 +331,23 @@ impl Horde {
                 env.fx.push((Fx::Door, mid(c)));
             }
         }
+        // По лестнице лезут вдвое медленнее человека: он успевает уйти, но не отсидеться.
+        let h = env.nav.cells[self.bodies[i].node as usize];
+        if (h[0], h[2]) == (c[0], c[2]) && h[1] != c[1] {
+            let b = &mut self.bodies[i];
+            let s = CLIMB * dt;
+            (b.speed, b.walk) = (CLIMB, b.walk + s * 2.4);
+            for (k, to) in [(0, c[0] as f32 + 0.5), (2, c[2] as f32 + 0.5)] {
+                b.p[k] += (to - b.p[k]).clamp(-s, s);
+            }
+            let dy = c[1] as f32 - b.p[1];
+            b.p[1] += dy.clamp(-s, s);
+            if dy.abs() <= s {
+                b.node = next;
+                b.path.pop();
+            }
+            return;
+        }
         // Угол из двух шагов срезают наискось, если там чисто: иначе тело ходит по клеткам, как ладья.
         let b = &mut self.bodies[i];
         let (mut next, mut c) = (next, c);
@@ -334,7 +361,7 @@ impl Horde {
             }
         }
         // На просторе каждый держится своей полосы, в дверях и коридорах — середины.
-        let wide = !matches!(block, B::Door | B::DoorOpen) && env.nav.near[next as usize].iter().all(|n| *n != NONE);
+        let wide = !matches!(block, B::Door | B::DoorOpen) && env.nav.near[next as usize][..4].iter().all(|n| *n != NONE);
         let k = if matches!(block, B::Door | B::DoorOpen) { 0.0 } else if wide { 1.5 } else { 0.8 };
         let to = [c[0] as f32 + 0.5 + b.off[0] * k, c[1] as f32, c[2] as f32 + 0.5 + b.off[1] * k];
         let v = [to[0] - b.p[0], to[2] - b.p[2]];

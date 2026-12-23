@@ -235,8 +235,9 @@ impl Bot {
             }
             if let Some(&n) = self.path.last() {
                 let t = mid(g.nav.cells[n as usize]);
-                aim(&mut i, [t[0], e[1], t[2]]);
-                if (t[0] - me.p[0]).abs() + (t[2] - me.p[2]).abs() < 0.35 {
+                let climb = rungs(g, me, g.nav.cells[n as usize]);
+                aim(&mut i, climb.unwrap_or([t[0], e[1], t[2]]));
+                if climb.is_none() && (t[0] - me.p[0]).abs() + (t[2] - me.p[2]).abs() < 0.35 {
                     self.path.pop();
                 }
                 i.go = [0.0, 1.0];
@@ -316,4 +317,16 @@ impl Bot {
             }
         Some(i)
     }
+}
+
+/// Следующая клетка пути выше или ниже по лестнице: куда смотреть, чтобы лезть. Лицом к стене, за которую лестница держится.
+pub(crate) fn rungs(g: &Game, me: &Player, to: Cell) -> Option<V3> {
+    let (w, t, e) = (&g.c.w, mid(to), me.eye());
+    let over = math::hypot(t[0] - me.p[0], t[2] - me.p[2]) < 0.35;
+    let dy = t[1] - me.p[1];
+    if !over || !w.rung(to) || dy.abs() < 0.25 {
+        return None;
+    }
+    let side = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().find(|(x, z)| [0, -1].iter().any(|y| w.get([to[0] + x, to[1] + y, to[2] + z]).solid()))?;
+    Some([t[0] + side.0 as f32, e[1] + 2.0 * dy.signum(), t[2] + side.1 as f32])
 }

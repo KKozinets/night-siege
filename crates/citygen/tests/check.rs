@@ -55,3 +55,21 @@ fn check_sees_broken_city() {
     c.flats.insert(b, n);
     assert_eq!(look(&c).repeats, [(c.place_at(door).expect("квартира в здании"), n)]);
 }
+
+/// Отсидеться там, куда улей не достанет, почти негде: на крыши есть лестницы, на карантинную стену не забраться.
+#[test]
+fn few_havens_from_the_horde() {
+    each_seed(|seed| {
+        let mut c = City::new(seed);
+        for b in &mut c.w.b {
+            if *b == B::Glass {
+                *b = B::Air;
+            }
+        }
+        let all = havens(&c, &Nav::new(&c.w));
+        let sum: usize = all.iter().map(|h| h.1).sum();
+        let big = all.first().copied().unwrap_or(([0; 3], 0));
+        println!("сид {seed}: {sum} клеток, больше всего {big:?}");
+        assert!(sum < 4_000 && big.1 < 900, "сид {seed}: {sum} клеток, больше всего {big:?}");
+    });
+}

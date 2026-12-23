@@ -409,6 +409,12 @@ impl Scout {
         }
         if let Some(&n) = self.path.last() {
             let t = mid(g.nav.cells[n as usize]);
+            if let Some(to) = crate::bot::rungs(g, me, g.nav.cells[n as usize]) {
+                look(&mut i, to);
+                i.go = [0.0, 1.0];
+                self.stuck += dt;
+                return i;
+            }
             look(&mut i, [t[0], e[1], t[2]]);
             if math::hypot(t[0] - me.p[0], t[2] - me.p[2]) < 0.3 {
                 self.path.pop();

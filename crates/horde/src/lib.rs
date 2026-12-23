@@ -300,6 +300,12 @@ impl Horde {
         if dead {
             let b = &mut self.bodies[i];
             b.mode = Mode::Dead;
+            // Убитый на лестнице падает вниз.
+            let mut c = cell(b.p);
+            while c[1] > 1 && !env.city.w.get([c[0], c[1] - 1, c[2]]).solid() {
+                c[1] -= 1;
+                b.p[1] = c[1] as f32;
+            }
             // Замах убитого не считается: иначе он навсегда занимал бы место среди бьющих.
             (b.hit, b.target) = (0.0, None);
             b.since = env.time;

@@ -221,7 +221,7 @@ impl City {
                         self.put_box([c[0], c[1], c[2] - 1], B::Crate, kind, Theme::Stash);
                         self.w.put(c[0] + 1, c[1], c[2] + 2, B::Candle);
                         let at = [c[0], c[1], c[2] - 1];
-                        self.note(i, Some(at), format!("«Мы на крыше, {name}. По пожарной лестнице они не лезут. Есть палатка и еда. Стучи три раза».",), Some(at));
+                        self.note(i, Some(at), format!("«Мы на крыше, {name}. По пожарной лестнице они лезут по одному. Есть палатка и еда. Стучи три раза».",), Some(at));
                         return;
                     }
                 }
