@@ -51,9 +51,9 @@ pub struct Rig {
 }
 
 /// Высота глаз стоя, сидя и лёжа, как в `sim::Player::eye`.
-const STAND: f32 = 1.62;
-const SIT: f32 = 1.05;
-const LIE: f32 = 0.45;
+pub const STAND: f32 = 1.62;
+pub const SIT: f32 = 1.05;
+pub const LIE: f32 = 0.45;
 
 /// Как оружие стоит перед глазами в покое.
 fn rest(i: Option<Item>) -> Transform {

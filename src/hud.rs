@@ -638,6 +638,7 @@ fn hide(mut all: Query<&mut Node, Or<(With<Over>, With<Part>)>>, parts: Query<En
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Hud>()
+        .add_plugins(crate::guide::plugin)
         .add_systems(Startup, setup)
         .add_systems(PostStartup, hide)
         .add_systems(OnEnter(Phase::Play), enter)
