@@ -35,6 +35,7 @@ jobs:
       # Тесты в release: город из 75 млн блоков в отладочной сборке строится долго.
       # Хеш мира на сидах 1–20 сравнивается с эталоном.
       - name: Тесты
+        if: ${{ !cancelled() }}
         run: cargo test --release --workspace --exclude night-siege --no-fail-fast
 
   # На Linux: та же партия должна идти на другой системе, и сборка здесь быстрее.
@@ -66,9 +67,10 @@ jobs:
       - name: Партии со встроенным разумом
         if: ${{ !cancelled() }}
         run: |
-          set -o pipefail
-          for seed in 1 2 3; do
-            target/release/run $seed 10 builtin | tee party.txt
+          for seed in $(seq 1 20); do
+            echo "сид $seed"
+            target/release/run $seed 10 builtin > party.txt || { tail -30 party.txt; echo "::error::сид $seed: партия упала"; exit 1; }
+            tail -4 party.txt
             # Разум командовал, а не молчал.
             grep -qE 'РАЗУМ .*встроенного [1-9]' party.txt || { echo "::error::сид $seed: встроенный разум не сделал ни одного хода"; exit 1; }
           done
