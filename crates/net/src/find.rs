@@ -13,7 +13,7 @@
 use crate::proto::*;
 use crate::wire::{Udp, Wire};
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
@@ -91,12 +91,14 @@ pub struct Finder {
     asked: Option<Instant>,
     /// Адреса, введённые руками.
     hosts: Vec<Ipv4Addr>,
+    /// Какое лобби откуда ответило: у создателя бывает две сетевые карты, а в списке лобби стоит один раз.
+    heard: Vec<(Ipv4Addr, u64)>,
     /// Постоянный номер игрока.
     id: Option<u64>,
 }
 impl Finder {
     pub fn new() -> io::Result<Self> {
-        Ok(Finder { wire: Udp::bind(EARS)?, list: vec![], nets: vec![], asked: None, hosts: vec![], id: None })
+        Ok(Finder { wire: Udp::bind(EARS)?, list: vec![], nets: vec![], asked: None, hosts: vec![], heard: vec![], id: None })
     }
     /// Узнавать ещё и партии, где за игроком с этим номером осталось место (`Client::known_as`).
     pub fn known_as(mut self, id: u64) -> Self {
@@ -113,8 +115,15 @@ impl Finder {
         if !self.hosts.contains(&ip) {
             self.hosts.push(ip);
         }
+        // Прежний ответ не в счёт: создатель мог уже уйти.
+        self.heard.retain(|h| h.0 != ip);
         self.asked = None;
         Ok(())
+    }
+    /// Лобби, которое ответило по введённому адресу. В списке оно может стоять под другим адресом.
+    pub fn answer(&self, address: &str) -> Option<&Found> {
+        let ip: Ipv4Addr = address.trim().parse().ok()?;
+        self.heard.iter().find(|h| h.0 == ip).and_then(|h| self.list.iter().find(|f| f.id == h.1))
     }
 
     /// Лобби, которые слышно сейчас, по имени. Не ждёт.
@@ -150,6 +159,12 @@ impl Finder {
     }
 
     fn hear(&mut self, l: Lobby, same: bool, addr: SocketAddr, now: Instant) {
+        if let IpAddr::V4(ip) = addr.ip()
+            && self.hosts.contains(&ip)
+        {
+            self.heard.retain(|h| h.0 != ip);
+            self.heard.push((ip, l.id));
+        }
         let old = self.list.iter().position(|f| f.id == l.id).map(|k| self.list.swap_remove(k));
         // Одно лобби слышно с нескольких карт. Адрес не прыгает, пока прежний отвечает.
         let (addr, heard) = match &old {

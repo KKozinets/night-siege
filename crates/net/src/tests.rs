@@ -671,6 +671,8 @@ fn lobby_is_found_by_address() {
     assert!(!look(&mut finder, 1.5), "без адреса не слышно");
     finder.ask(" 127.0.0.2 ").unwrap();
     assert!(look(&mut finder, 10.0), "по адресу слышно");
+    assert!(finder.answer("127.0.0.2").is_some_and(|l| l.id == 77));
+    assert!(finder.answer("127.0.0.9").is_none());
 }
 
 /// Сервера нет: вход заканчивается понятной ошибкой, а не ожиданием. Клиент можно держать в общем состоянии Bevy.

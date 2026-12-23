@@ -39,6 +39,8 @@ pub struct Lobby {
     finder: Option<Finder>,
     /// Адрес, который ввели, и сколько его ждут.
     asked: Option<(String, f32)>,
+    /// Кто ответил по введённому адресу: строка для экрана поиска.
+    answer: String,
     /// Имя, под которым игрока видят остальные.
     name: String,
     /// Постоянный номер игрока: по нему он получает своего человека в продолженной партии.
@@ -109,7 +111,7 @@ impl Lobby {
     pub fn new() -> Self {
         let name = std::fs::read_to_string(file("name.txt")).ok().or_else(|| std::env::var("USERNAME").ok()).unwrap_or_default();
         let ticket = std::fs::read_to_string(file("ticket.txt")).ok().and_then(|t| t.parse().ok());
-        Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, brain: choice(), probe: default(), shelf: Shelf::default(), report: default() }
+        Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, brain: choice(), probe: default(), shelf: Shelf::default(), report: default() }
     }
     /// Кто будет думать за улей в следующей партии.
     pub fn think(&mut self, h: Head) {
@@ -234,6 +236,7 @@ impl Lobby {
         if let Some(f) = &mut self.finder {
             f.ask(address)?;
             self.asked = Some((address.trim().into(), 0.0));
+            self.answer.clear();
         }
         Ok(())
     }
@@ -501,6 +504,7 @@ fn write(
     // Искать лобби незачем, пока экран поиска закрыт.
     if menu.page != Page::Net {
         l.finder = None;
+        l.answer.clear();
     } else if l.finder.is_none() && l.client.is_none() {
         match Finder::new() {
             Ok(f) => l.finder = Some(f.known_as(l.id)),
@@ -510,7 +514,8 @@ fn write(
     let found: Vec<Found> = l.finder.as_mut().map(|f| f.poll().to_vec()).unwrap_or_default();
     if let Some((a, t)) = &mut l.asked {
         *t += time.delta_secs();
-        if found.iter().any(|f| f.addr.ip().to_string() == *a) {
+        if let Some(f) = l.finder.as_ref().and_then(|f| f.answer(a)) {
+            l.answer = format!("Лобби «{}» ответило, оно в списке выше", f.name);
             l.asked = None;
         } else if *t > PATIENCE {
             menu.error = Some(format!("По адресу {a} никто не отвечает. Проверьте адрес и что создатель разрешил игру в брандмауэре Windows"));
@@ -526,7 +531,7 @@ fn write(
         None => (match (c.map(Client::phase), &l.asked) {
             (Some(net::Phase::Joining), _) => "Заходим в лобби".into(),
             (_, Some((a, _))) => format!("Спрашиваем {a}"),
-            _ => String::new(),
+            _ => l.answer.clone(),
         }, BONE),
     };
     for (mut t, mut color) in &mut notices {
@@ -880,7 +885,7 @@ mod tests {
 
     /// Меню одного компьютера без окна: связь, лобби и загрузка, как в игре.
     fn computer(name: &str, id: u64, shelf: &Shelf) -> App {
-        let l = Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, name: name.into(), id, told: None, news: String::new(), ticket: None, brain: Brain::default(), probe: default(), shelf: shelf.clone(), report: default() };
+        let l = Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.into(), id, told: None, news: String::new(), ticket: None, brain: Brain::default(), probe: default(), shelf: shelf.clone(), report: default() };
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin)).insert_state(Phase::Menu).insert_resource(l).insert_resource(Menu::new(5)).add_systems(Update, drive);
         app
