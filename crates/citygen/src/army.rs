@@ -324,7 +324,7 @@ impl City {
                 for k in 1..=h {
                     let light = k == h && (5..=9).contains(&u) && v % 7 == 3;
                     // Соседний столбец крыши ниже на ступень: стык закрыт изнутри.
-                    let shell = k == h || k == h - 1 && (u < 5 || u > 9) || u == 0 || u == w - 1;
+                    let shell = k == h || k == h - 1 && !(5..=9).contains(&u) || u == 0 || u == w - 1;
                     let gate = v == 0 && (5..=10).contains(&u) && k <= 5;
                     let glass = v == d - 1 && (4..=10).contains(&u) && u != 7 && (k == 4 || k == 5) || v == 0 && (5..=9).contains(&u) && k == 6;
                     let b = if light || glass { B::Glass } else if gate { if u == 10 { B::WoodD } else { B::Air } } else if shell || end { B::Metal } else { B::Air };
