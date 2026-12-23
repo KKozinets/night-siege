@@ -1,6 +1,0 @@
-use world::*;
-fn main(){for s in std::env::args().skip(1){let s:u64=s.parse().unwrap();let c=citygen::City::new(s);let mut c=c;for b in &mut c.w.b{if *b==B::Glass{*b=B::Air}}let nav=Nav::new(&c.w);let h=citygen::havens(&c,&nav);
-let mut m=std::collections::BTreeMap::new();for (at,n) in &h{let k=c.place_at(*at).map_or(if at[1]<=8{"под землёй/низ".to_string()}else{"улица".into()},|p|{let p=&c.places[p];format!("{}{}",p.name.split(',').next().unwrap(),if at[1]>8+4*p.floors{" КРЫША"}else if at[1]<=6{" подвал"}else{" внутри"})});let e=m.entry(k).or_insert((0,0,*at));e.0+=1;e.1+=n;if *n>1{e.2=*at}}
-let mut v:Vec<_>=m.into_iter().collect();v.sort_by_key(|x|std::cmp::Reverse(x.1.1));println!("сид {s}: мест {}, клеток {}",h.len(),h.iter().map(|x|x.1).sum::<usize>());for (k,(n,cells,at)) in v.iter().take(22){println!("  {k}: мест {n}, клеток {cells}, пример {at:?}");}
-// крыши, доступные улью
-let f=nav.field(nav.snap(c.start).unwrap(),FAR-1);let (mut a,mut b)=(0,0);for p in &c.places{let y=8+1+4*p.floors;let mut any=[false;2];for x in p.r.x0..=p.r.x1{for z in p.r.z0..=p.r.z1{for y in y..=y+1{if c.w.get([x,y-1,z])==B::Roof{if let Some(n)=nav.at([x,y,z]){any[0]=true;any[1]|=f[n as usize]!=FAR;}}}}}a+=any[0] as u32;b+=any[1] as u32;}println!("  плоских крыш, где можно стоять: {a}, улей доходит до {b}");}}
