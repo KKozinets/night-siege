@@ -1058,6 +1058,7 @@ impl Party {
             day: g.day,
             sun: g.sun(),
             visible: g.visible(k),
+            air: air(g.weather.air),
             me: Me::new(me),
             mates: g.players.iter().enumerate().filter(|m| m.0 != k).map(|(n, p)| MateState::new(n, p, here.get(n) == Some(&true))).collect(),
             bottles: near(g.bottles.iter().map(|b| (b.p, b.v, b.item)), me.p),
