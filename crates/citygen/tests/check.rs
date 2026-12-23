@@ -70,3 +70,17 @@ fn few_havens_from_the_horde() {
         assert!(sum < 4_000 && big.1 < 900, "сид {seed}: {sum} клеток, больше всего {big:?}");
     });
 }
+
+/// История квартиры не вылезает из дома: свечи, грядки и тайники жильцов не стоят посреди улицы.
+#[test]
+fn stories_stay_indoors() {
+    each_seed(|seed| {
+        let c = City::new(seed);
+        // Колодец с тайником бывает во дворе, свеча там под землёй.
+        let out = |at: Cell| at[1] > G && !c.places.iter().any(|p| (p.r.x0 - 3..=p.r.x1 + 3).contains(&at[0]) && (p.r.z0 - 3..=p.r.z1 + 3).contains(&at[2]));
+        let lost: Vec<Cell> = c.w.blocks().filter(|(at, b)| *b == B::Candle && out(*at)).map(|(at, _)| at).collect();
+        assert!(lost.is_empty(), "сид {seed}: свечи на улице {lost:?}");
+        let lost: Vec<Cell> = c.boxes.iter().filter(|b| b.1 == Kind::Flat && matches!(b.2, Theme::Stash | Theme::Hoarder | Theme::Doctor) && out(b.0)).map(|b| b.0).collect();
+        assert!(lost.is_empty(), "сид {seed}: тайники на улице {lost:?}");
+    });
+}

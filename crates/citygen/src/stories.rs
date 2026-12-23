@@ -24,7 +24,7 @@ enum S {
 const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
 
 /// Из этого складывают наружные стены, перегородки внутри оклеены обоями.
-fn outer_wall(b: B) -> bool {
+pub(crate) fn outer_wall(b: B) -> bool {
     use B::*;
     matches!(b, Panel | PanelB | PanelT | Brick | BrickY | BrickW | Clinker | Stucco | StuccoG | StuccoR | StuccoB | StuccoY | Siding | Granite | Concrete)
 }
@@ -106,7 +106,9 @@ impl City {
         // Соседний ящик не должен остаться без подхода.
         let shut = RING.iter().step_by(2).any(|(x, z)| {
             let n = [c[0] + x, c[1], c[2] + z];
-            self.w.get(n).loot() && !RING.iter().step_by(2).any(|(a, b)| (*a, *b) != (-x, -z) && self.w.stand([n[0] + a, n[1], n[2] + b]))
+            // Свеча не мешает ходить, но загораживает ящик от руки.
+            let near = |a: i32, b: i32| [n[0] + a, n[1], n[2] + b];
+            self.w.get(n).loot() && !RING.iter().step_by(2).any(|(a, b)| (*a, *b) != (-x, -z) && self.w.stand(near(*a, *b)) && self.w.get(near(*a, *b)) != B::Candle)
         });
         // Последняя клетка перед ванной или кроватью: за ящиком до них не добраться.
         let side = |k: usize| self.w.get([c[0] + RING[k].0, c[1], c[2] + RING[k].1]);
@@ -164,7 +166,8 @@ impl City {
                 }
                 for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                     let n = [c[0] + x, c[1], c[2] + z];
-                    if self.w.get(n) == B::Stair || self.flats.contains_key(&n) && n != door {
+                    // На улицу из квартиры попадают через подъезд: сторона двери, откуда выходят наружу, не квартира.
+                    if self.w.get(n) == B::Stair || self.flats.contains_key(&n) && n != door || self.w.stand(n) && !self.roofed(n[0], n[2]) {
                         hall = true;
                     } else if self.w.stand(n) && seen.insert(n) && seen.len() < 420 {
                         q.push(n);
@@ -382,12 +385,15 @@ impl City {
         let y = G + 1 + f * FLOOR;
         for x in r.x0..=r.x1 {
             for z in r.z0..=r.z1 {
+                // Под наружной стеной нет пола. По нему видно, что дерево здесь — стена или угол дома, а не мебель:
+                // сгорев, оно оставило бы в срезанном углу дыру наружу и нишу, куда не попасть.
+                let timber = !self.w.get([x, y - 1, z]).floor();
                 let edge = x == r.x0 || x == r.x1 || z == r.z0 || z == r.z1;
                 for h in 0..3 {
                     let c = [x, y + h, z];
                     let b = self.w.get(c);
                     // Наружная стена бывает и внутри прямоугольника: у террас, дворов-колодцев и выступов.
-                    let edge = edge || outer_wall(b);
+                    let edge = edge || outer_wall(b) || timber && matches!(b, B::Wood | B::WoodD);
                     let new = match b {
                         // Окно лестничной площадки начинается этажом ниже: без верхнего стекла в него можно свалиться.
                         B::Glass if h == 0 => b,
