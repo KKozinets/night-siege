@@ -197,7 +197,7 @@ impl Horde {
             return;
         }
         self.chase[k].turn = 0.7;
-        if self.crafts.has(Craft::Pincer) && self.behind(env, k, h) {
+        if self.crafts.has(Craft::Pincer) && self.behind(env, k, h, fields) {
             return;
         }
         let me = self.chase[k].last.unwrap_or(h.p);
@@ -229,7 +229,7 @@ impl Horde {
 
     /// Человек в доме или за оградой, и входов туда несколько: погоня делится. Одни идут ближним, треть — в обход через другой.
     /// false — другого входа нет, обход считают как на улице.
-    fn behind(&mut self, env: &Env, k: usize, h: &Human) -> bool {
+    fn behind(&mut self, env: &Env, k: usize, h: &Human, fields: &mut i32) -> bool {
         let me = self.chase[k].last.unwrap_or(h.p);
         let c = cell(me);
         let place = env.city.place_at(c);
@@ -284,6 +284,7 @@ impl Horde {
         }
         if self.chase[k].back.at != core || self.chase[k].back.field.is_empty() {
             let old = std::mem::take(&mut self.chase[k].back.field);
+            *fields -= 1;
             // Вокруг большого места идти дольше.
             let far = 120 + (r.w() + r.d()) as u16;
             self.chase[k].back = Way { field: hound(w, nav, core, far, old, &bar), at: core };

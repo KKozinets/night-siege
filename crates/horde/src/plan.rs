@@ -134,6 +134,8 @@ const AWAY: std::ops::Range<u16> = 28..62;
 /// Свет замечают отсюда, гасят столько тел.
 const GLOW: f32 = 45.0;
 const HANDS: usize = 3;
+/// Дотуда от прибора до него достают руки.
+const ARM: f32 = 2.3;
 
 impl Horde {
     /// Чему улей научился. Менять можно только здесь: перемена попадает в запись партии.
@@ -167,7 +169,7 @@ impl Horde {
 
     /// Тела стаи, какой её помнит улей.
     fn members(&self, g: usize) -> Vec<usize> {
-        (0..self.bodies.len()).filter(|&i| self.bodies[i].group == g && (self.bodies[i].alive() || self.bodies[i].missed)).collect()
+        (0..self.bodies.len()).filter(|&i| self.bodies[i].group == g && !self.bodies[i].asleep && (self.bodies[i].alive() || self.bodies[i].missed)).collect()
     }
     /// Другие стаи, которые штурмуют то же место.
     fn twins(&self, g: usize) -> Vec<usize> {
@@ -220,6 +222,11 @@ impl Horde {
 
     /// Всё, что стаи делают по планам между шагами тел.
     pub(crate) fn tactics(&mut self, env: &mut Env, humans: &[Human], dt: f32) {
+        // Дважды в секунду.
+        let beat = (env.time * 2.0) as i32 != ((env.time - dt) * 2.0) as i32;
+        if beat {
+            self.dim(env);
+        }
         if self.crafts.is_empty() {
             return;
         }
@@ -229,11 +236,13 @@ impl Horde {
         self.storms(env, dt);
         self.timers(env, dt);
         self.stay_behind(env);
-        // Остальное дважды в секунду.
-        if (env.time * 2.0) as i32 != ((env.time - dt) * 2.0) as i32 {
+        if beat {
+            self.yield_to_ambush(env);
             self.omens(env, humans);
-            self.falter(env, humans);
-            self.herd(env, humans);
+            if !self.rush {
+                self.falter(env, humans);
+                self.herd(env, humans);
+            }
             self.snuff(env, humans);
         }
     }
@@ -340,7 +349,7 @@ impl Horde {
     /// Дом обыскан, стая уходит на виду. Двое или трое остаются внутри и молчат.
     fn stay_behind(&mut self, env: &Env) {
         for g in 0..self.groups.len() {
-            if !std::mem::take(&mut self.groups[g].searched) || !self.crafts.has(Craft::Feint) {
+            if !std::mem::take(&mut self.groups[g].searched) || !self.crafts.has(Craft::Feint) || self.rush {
                 continue;
             }
             let Some(place) = self.groups[g].place else { continue };
@@ -360,6 +369,17 @@ impl Horde {
                 let b = &mut self.bodies[i];
                 (b.part, b.rest) = (Role::Stay { at, face: doors[0], t: WAIT }, 0.0);
                 self.groups[g].left = true;
+            }
+        }
+    }
+    /// Засаду в обысканный дом поставил сам разум (его ложный уход): оставшиеся там раньше не нужны и догоняют свою стаю.
+    fn yield_to_ambush(&mut self, env: &Env) {
+        for i in 0..self.bodies.len() {
+            let Role::Stay { at, .. } = self.bodies[i].part else { continue };
+            let own = self.bodies[i].group;
+            let home = env.city.place_at(env.nav.cells[at as usize]);
+            if home.is_some() && self.groups.iter().enumerate().any(|(g, s)| g != own && s.place == home && s.arrived && !s.lair && !s.what.is_empty() && matches!(s.task, Task::Ambush)) {
+                self.bodies[i].part = Role::Free;
             }
         }
     }
@@ -475,7 +495,7 @@ impl Horde {
         }
         for k in 0..self.bodies.len() {
             let b = &mut self.bodies[k];
-            if k != i && b.group == g && b.mode == Mode::Duty && dist(b.p, at) < 30.0 {
+            if k != i && b.group == g && !b.asleep && b.mode == Mode::Duty && dist(b.p, at) < 30.0 {
                 b.hunt(k, who, sending);
                 (b.aware, b.saw, b.part) = (1.0, Some(at), Role::Free);
             }
@@ -584,7 +604,7 @@ impl Horde {
                     let task = &self.groups[b.group].task;
                     let on = b.mode == Mode::Chase || b.mode == Mode::Duty && matches!(task, Task::Go | Task::Search { .. } | Task::Surround) || matches!(b.mode, Mode::Look { .. }) && !busy(b);
                     // Кто уже вцепился в человека, того свет не отвлечёт.
-                    on && dist(b.p, p) < GLOW && self.groups[b.group].flee.is_none() && !humans.iter().any(|h| h.alive && dist(h.p, b.p) < TOUCH + 1.0) && {
+                    on && !b.asleep && dist(b.p, p) < GLOW && self.groups[b.group].flee.is_none() && !humans.iter().any(|h| h.alive && dist(h.p, b.p) < TOUCH + 1.0) && {
                         let eye = [b.p[0], b.p[1] + 1.6, b.p[2]];
                         let d = dist(eye, p).max(0.1);
                         // Сам прибор луч не пропустит: смотрят на точку перед ним.
@@ -610,10 +630,21 @@ impl Horde {
                     need -= 1;
                 }
             }
-            let force: f32 = self.bodies.iter().filter(|b| busy(b) && b.stun <= 0.0 && dist(b.p, p) < 2.3).map(|b| env.tune.breeds.of(b.breed).force).sum();
+        }
+    }
+    /// Кто дошёл до прибора, ломает его: больше трёх разом к нему не подступиться. Обычно это те, кого послали гасить,
+    /// а при осаде самолёта — любой, кто оказался рядом.
+    fn dim(&mut self, env: &mut Env) {
+        if self.lamps.is_empty() {
+            return;
+        }
+        for l in &mut self.lamps {
+            let p = mid(l.at);
+            let tears = |b: &&Body| b.alive() && !b.asleep && b.stun <= 0.0 && dist(b.p, p) < ARM && (self.rush || matches!(b.mode, Mode::Look { at, .. } if at == l.node));
+            let force: f32 = self.bodies.iter().filter(tears).take(HANDS).map(|b| env.tune.breeds.of(b.breed).force).sum();
             if force > 0.0 {
-                self.lamps[l].hp -= force * 0.5;
-                env.fx.push((if self.lamps[l].hp > 0.0 { Fx::Clang } else { Fx::Glass }, p));
+                l.hp -= force * 0.5;
+                env.fx.push((if l.hp > 0.0 { Fx::Clang } else { Fx::Glass }, p));
             }
         }
         let dark: Vec<u32> = self.lamps.iter().filter(|l| l.hp <= 0.0).map(|l| l.node).collect();
@@ -681,5 +712,42 @@ impl Horde {
             (b.want, b.rest) = (Some(at), 0.4);
         }
         true
+    }
+
+    /// Сверка планов: приёмы, своё дело каждого тела, отход, свет и чем занята погоня.
+    pub(crate) fn digest_plans(&self, d: &mut Digest) {
+        d.put(self.crafts.bits() as u64);
+        for b in &self.bodies {
+            let (kind, at, t) = match b.part {
+                Role::Free => continue,
+                Role::Post { at, .. } => (1, at, 0.0),
+                Role::Team { at, .. } => (2, at, 0.0),
+                Role::Stay { at, t, .. } => (3, at, t),
+            };
+            d.put(kind << 32 | at as u64);
+            d.f(t);
+        }
+        for g in &self.groups {
+            let (kind, t) = match &g.plan {
+                None => (0, 0.0),
+                Some(Plan::Storm { stage, t, .. }) => (1 + *stage as u64, *t),
+                Some(Plan::Lurk { watch }) => (4 | (*watch as u64) << 8, 0.0),
+                Some(Plan::Drive { to, t }) => (5 | (*to as u64) << 8, *t),
+            };
+            d.put(kind);
+            for v in [t, g.flee.map_or(0.0, |f| f.t), g.roused, g.omen] {
+                d.f(v);
+            }
+        }
+        for c in &self.chase {
+            d.put((c.stall as u64) << 32 | c.fallen.len() as u64);
+            for v in [c.din, c.until, c.bite, c.moved] {
+                d.f(v);
+            }
+        }
+        for l in &self.lamps {
+            d.put(l.node as u64);
+            d.f(l.hp);
+        }
     }
 }

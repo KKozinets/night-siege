@@ -287,6 +287,10 @@ pub struct Horde {
     /// Ступень умения улья: день партии, от 1 до 6. От неё зависит, насколько умело стая исполняет приказ. Ставит игра перед каждым шагом.
     #[serde(skip)]
     pub skill: u32,
+    /// Идёт приступ к самолёту: ведёт его разум (`rush.rs` в hive), и до взлёта считаные минуты. Стаи не отходят, не загоняют
+    /// и никого не оставляют ждать, а мешающий свет ломает каждый, кто рядом. Ставит игра перед каждым шагом.
+    #[serde(skip)]
+    pub rush: bool,
     /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
     #[serde(skip)]
     pub said: Vec<Order>,
@@ -367,9 +371,9 @@ impl Horde {
     pub fn count(&self, g: usize) -> usize {
         self.bodies.iter().filter(|b| b.group == g && b.alive()).count()
     }
-    /// Сколько тел в стае, как думает улей: ненайденные убитые для него ещё живы.
+    /// Сколько тел в стае, как думает улей: ненайденные убитые для него ещё живы, а о спящих он не знает.
     pub fn felt(&self, g: usize) -> usize {
-        self.bodies.iter().filter(|b| b.group == g && (b.alive() || b.missed)).count()
+        self.bodies.iter().filter(|b| b.group == g && !b.asleep && (b.alive() || b.missed)).count()
     }
     /// Сколько тел гонится за людьми.
     pub fn hunted(&self) -> usize {
@@ -499,6 +503,7 @@ impl Horde {
         }
         d.put(self.groups.len() as u64);
         d.put(self.sleepers.len() as u64);
+        self.digest_plans(d);
     }
 
     /// Тела закрывают за собой двери, которые открыли сами, если в проёме никого нет.

@@ -55,6 +55,9 @@ impl Crafts {
     pub fn and(self, o: Self) -> Self {
         Crafts(self.0 | o.0)
     }
+    pub(crate) fn bits(self) -> u16 {
+        self.0
+    }
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }
