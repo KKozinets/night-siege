@@ -1,4 +1,6 @@
 /target
 /target*/
+/tools/*/target/
 /hive/
+/android/target
 /Night Siege/

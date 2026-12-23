@@ -3,33 +3,48 @@
 //! Числа баланса лежат в data/*.ron (см. `rules`).
 mod arms;
 mod away;
+mod bars;
 mod bombs;
 pub mod bot;
 mod deeds;
+mod flight;
 mod hands;
 mod health;
 mod item;
 mod loot;
 mod mode;
 mod needs;
+mod keys;
 mod player;
 mod revive;
+pub mod pilot;
 pub mod rules;
 pub mod scout;
 mod shelter;
+mod story;
+mod stray;
+pub mod survey;
+mod ways;
+mod weather;
 
-pub use horde::{Body, Event, Group, Horde, Mode, Task};
+pub use horde::{BREEDS, Body, Breed, Clue, Event, Group, Horde, Mode, Task, ledge};
 pub use arms::{Shaft, Zone};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
+pub use flight::{BAR, BARS, SKIP, STAY, Seat, Takeoff};
 pub use health::{Cause, Health, Hurt, Part, Wound};
 pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
-pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
+pub use mode::{AIMS, Aim, DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
+pub use story::{Haul, Stage, Story, StoryView, item_of};
+pub use ways::{By, Gate, relink};
+pub use stray::Stray;
+pub use weather::{Air, Sky, Weather, open_sky, sheds};
 
 use citygen::City;
+pub use citygen::{SIZES, Size};
 use horde::{Env, Human};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -71,6 +86,8 @@ pub struct Input {
     pub reload: bool,
     /// Подорвать свои заряды с пульта.
     pub trigger: bool,
+    /// Взяться за дверь другим способом.
+    pub switch: bool,
 }
 impl Input {
     /// Ничего не делать и смотреть туда же, куда смотрел.
@@ -81,7 +98,7 @@ impl Input {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum End {
-    /// Уехали из города (только в режиме «Побег»).
+    /// Выбрались из города: улетели или уехали.
     Won,
     /// Схвачены все.
     Taken,
@@ -101,6 +118,10 @@ pub struct Game {
     pub loot: Map<Cell, Vec<Item>>,
     /// Обысканные ящики.
     pub opened: Set<Cell>,
+    /// Ключи: ящик или коврик, где они лежат, и нижние клетки дверей, к которым подходят. Знает только сервер.
+    pub keys: Map<Cell, Vec<Cell>>,
+    /// Записки на дверях квартир.
+    pub signs: Map<Cell, String>,
     /// Прочность заколоченных и запертых дверей.
     pub boards: Map<Cell, f32>,
     /// Окна, которые били или заколачивали: нижняя клетка и цело ли стекло под досками.
@@ -127,11 +148,18 @@ pub struct Game {
     pub parts: Vec<u32>,
     pub engine: f32,
     pub end: Option<End>,
+    /// Самолёт взлетел: идёт финальная сцена.
+    pub flight: Option<Takeoff>,
     /// Где ключи: здание и этаж.
     pub key_at: (usize, i32),
     /// Шаги от старта: чего здесь нет, туда не дойти.
     pub links: Vec<u16>,
     pub rng: Rng,
+    /// Город, который шумит сам.
+    pub stray: Stray,
+    pub weather: Weather,
+    /// Побег на самолёте.
+    pub story: Story,
 }
 
 impl Game {
@@ -142,11 +170,16 @@ impl Game {
     }
 
     /// Партия с этими настройками, в ней один человек; остальных добавляет `join`.
-    pub fn start(setup: Setup, mut rules: Rules) -> Result<Self, String> {
+    pub fn start(setup: Setup, rules: Rules) -> Result<Self, String> {
+        Self::start_secret(setup, rules, 0)
+    }
+
+    /// То же с тайной сервера: город по-прежнему задаёт сид, а вещи в ящиках и места тел — сид вместе с тайной (M-08).
+    /// С одной тайной партия начинается одинаково. Игрокам тайну не сообщают.
+    pub fn start_secret(setup: Setup, mut rules: Rules, secret: u64) -> Result<Self, String> {
         setup.check(&rules)?;
         rules.tune(&setup);
-        let mut c = City::new(setup.seed);
-        c.w.settle();
+        let c = City::shared(setup.seed, setup.size);
         let nav = Nav::new(&c.w);
         let start = mid(c.start);
         let mut g = Game {
@@ -154,6 +187,8 @@ impl Game {
             horde: Horde::default(),
             loot: Map::default(),
             opened: Set::default(),
+            keys: Map::default(),
+            signs: Map::default(),
             boards: Map::default(),
             windows: Map::default(),
             bottles: vec![],
@@ -170,9 +205,13 @@ impl Game {
             parts: vec![0; rules.car.len()],
             engine: 0.0,
             end: None,
+            flight: None,
             key_at: (0, 0),
             links: vec![],
-            rng: Rng::new(setup.seed ^ 0xBEE),
+            stray: Stray::new(setup.seed, &rules),
+            rng: Rng::new(setup.seed ^ 0xBEE ^ secret),
+            weather: Weather::new(setup.seed, &rules),
+            story: Story::default(),
             setup,
             origin: Origin::default(),
             rules,
@@ -182,6 +221,9 @@ impl Game {
         g.links = g.nav.field(g.nav.snap(g.c.start).unwrap_or(0), FAR - 1);
         g.origin = Origin::new(&g.c, &g.links);
         g.fill();
+        g.hide_keys();
+        g.story_begin();
+        g.horde.night = 1.0 - g.sun();
         g.hive(|h, env| h.populate(env, start, setup.groups()));
         g.join().expect("первый игрок");
         Ok(g)
@@ -203,10 +245,22 @@ impl Game {
             let spots = horde::around(&self.nav, n, MAX_PLAYERS * 2, 2);
             mid(self.nav.cells[spots[k % spots.len()] as usize])
         };
-        self.players.push(Player::new(p, &self.rules));
+        self.players.push(Player { yaw: self.open_side(p), ..Player::new(p, &self.rules) });
+        self.read_letter(k);
         self.horde.join();
         self.say(k, self.goal().to_string());
         Some(k)
+    }
+
+    /// Куда повернуть того, кто встал в `p`, чтобы перед глазами была комната, а не стена вплотную.
+    fn open_side(&self, p: V3) -> f32 {
+        let eye = [p[0], p[1] + 1.62, p[2]];
+        let far = |yaw: f32| {
+            let (s, c) = world::math::sin_cos(yaw);
+            self.c.w.ray(eye, [-s, 0.0, -c], 9.0, |b| !b.pass()).map_or(9.0, |h| h.2)
+        };
+        let sides = (0..8).map(|k| k as f32 * std::f32::consts::FRAC_PI_4).map(|yaw| (yaw, far(yaw)));
+        sides.reduce(|a, b| if b.1 > a.1 + 0.01 { b } else { a }).map_or(0.0, |s| s.0)
     }
 
     /// Улей в окружении этой партии.
@@ -220,8 +274,13 @@ impl Game {
     pub fn noise(&mut self, at: V3, s: Sound, radius: f32) {
         let spec = self.rules.sound(s);
         let (what, quiet) = (spec.label.clone(), spec.quiet);
-        self.stir(at, radius, &what);
-        self.hive(|h, env| h.noise(env, at, radius, &what, quiet));
+        self.loud(at, radius, &what, quiet);
+    }
+    /// Любой звук, и человека, и самого города: он будит спящих и доходит до тел.
+    pub(crate) fn loud(&mut self, at: V3, radius: f32, what: &str, quiet: bool) {
+        let radius = radius * self.hush(at, quiet);
+        self.stir(at, radius, what);
+        self.hive(|h, env| h.noise(env, at, radius, what, quiet));
     }
     /// Звук со стандартным радиусом.
     pub fn sound(&mut self, at: V3, s: Sound) {
@@ -265,7 +324,11 @@ impl Game {
             return;
         }
         let dt = dt.min(0.05);
+        if self.flight.is_some() {
+            return self.fly(dt, inputs);
+        }
         self.pass(dt);
+        self.weather_step(dt);
         self.horde.waves(&self.c.w, &self.nav);
         for k in 0..self.players.len() {
             if !self.players[k].up() {
@@ -291,9 +354,18 @@ impl Game {
         self.shafts_fly(dt);
         self.burn(dt);
         self.traps_step(dt);
+        self.story_step(dt);
+        self.stray_step(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
+        self.horde.night = 1.0 - self.sun();
+        self.horde.skill = self.day.clamp(1, horde::TOP);
+        self.horde.rush = self.story.motor;
+        let lit = self.horde.lamps.len();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
+        if self.horde.lamps.len() < lit {
+            self.blackout();
+        }
         let (lived, groups) = (self.lived, self.setup.groups());
         self.hive(|h, env| h.grow(env, &humans, lived, groups, dt));
         let bite = self.rules.level.bite;
@@ -321,7 +393,7 @@ impl Game {
             if what == Fx::Glass {
                 s.radius = self.rules.sound(Sound::Window).radius;
             }
-            self.stir(at, s.radius, &s.label);
+            self.stir(at, s.radius * self.hush(at, s.quiet), &s.label);
         }
     }
 
@@ -336,9 +408,22 @@ impl Game {
             aim: p.aim(),
             slime: p.slime > 0.0,
             loud: p.running || p.swing > 0.0,
+            steps: self.steps(k),
             gun: p.weapon.and_then(|w| self.rules.weapon(w)).is_some_and(|w| w.gun()),
             alive: p.up(),
             lying: p.fallen.is_some() && p.away.is_none(),
+        }
+    }
+
+    /// На сколько клеток слышно, как человек идёт или машет оружием. Стоящего, крадущегося и ползущего не слышно.
+    fn steps(&self, k: usize) -> f32 {
+        let p = &self.players[k];
+        if p.running || p.swing > 0.0 {
+            self.rules.sound(Sound::Stomp).radius
+        } else if p.moving && !p.crouch && !p.prone {
+            self.rules.sound(Sound::Steps).radius
+        } else {
+            0.0
         }
     }
 
@@ -347,7 +432,8 @@ impl Game {
         let (s, me) = (&self.rules.sight, &self.players[k]);
         let pose = if me.prone { s.prone } else if me.crouch { s.crouch } else { self.haste(k) };
         let v = self.light(k) * pose * if me.wet { s.wet } else { 1.0 };
-        v.max(self.glare(k) * s.lamp.vis)
+        let haze = if self.roofed(cell(me.p)) { 1.0 } else { self.weather.haze(&self.rules) };
+        v.max(self.glare(k) * s.lamp.vis) * haze
     }
 
     /// С какого расстояния человека можно разглядеть, в клетках. Сложность партии учтена.
@@ -355,7 +441,7 @@ impl Game {
         let (s, me) = (&self.rules.sight, &self.players[k]);
         let v = self.light(k) * self.haste(k) * self.rules.level.notice * if me.wet { s.wet } else { 1.0 };
         let body = s.far * v.clamp(s.dark, 1.0) * if me.prone { s.prone } else if me.crouch { s.crouch } else { 1.0 };
-        body.max(s.least).max(self.glare(k) * s.lamp.far)
+        self.through_air(body.max(self.glare(k) * s.lamp.far)).max(s.least)
     }
 
     /// Бегущий бросается в глаза.
@@ -367,7 +453,8 @@ impl Game {
     fn light(&self, k: usize) -> f32 {
         let s = &self.rules.sight;
         let roof = self.roofed(cell(self.players[k].p));
-        (s.night + (1.0 - s.night) * self.sun()) * if roof { s.roof } else { 1.0 }
+        let gloom = 1.0 - self.rules.weather.gloom * self.weather.air.cloud;
+        (s.night + (1.0 - s.night) * self.sun() * gloom) * if roof { s.roof } else { 1.0 }
     }
 
     /// Как сильно выделяется фонарь человека: 0 выключен или на дневном свету, 1 глубокой ночью. Поза не важна.
@@ -386,6 +473,20 @@ impl Game {
     pub fn pulse(&self) -> Digest {
         let mut d = Digest::default();
         d.f(self.time);
+        d.put(self.rng.0);
+        self.stray.digest(&mut d);
+        let w = &self.weather;
+        d.put(w.rng.0);
+        for v in [w.air.cloud, w.air.rain, w.air.fog, w.left, w.next] {
+            d.f(v);
+        }
+        for v in &w.vessels {
+            d.put(idx(v.0) as u64);
+            d.f(v.1);
+        }
+        for v in [self.loot.len(), self.opened.len()] {
+            d.put(v as u64);
+        }
         for p in &self.players {
             d.v3(p.p);
             for v in [p.hp, p.food, p.water, p.stamina, p.slime, p.yaw] {
@@ -438,6 +539,12 @@ impl Game {
             d.put((t.item as u64) << 32 | t.n as u64);
         }
         self.horde.digest(&mut d);
+        // Пока самолёт на земле, сверка прежняя.
+        if let Some(f) = &self.flight {
+            d.f(f.t);
+            f.who.iter().for_each(|s| d.put(*s as u64));
+            f.skip.iter().for_each(|s| d.f(*s));
+        }
         d
     }
 }

@@ -10,9 +10,11 @@
 use crate::{player::Eye, shot::Shots};
 use bevy::{
     anti_alias::{smaa::Smaa, taa::TemporalAntiAliasing},
+    camera::Hdr,
     core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass},
-    light::VolumetricFog,
-    pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel as Ssao},
+    light::{ShadowFilteringMethod, VolumetricFog},
+    pbr::{ScreenSpaceTransmission, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel as Ssao},
+    post_process::bloom::Bloom,
     prelude::*,
     render::view::ColorGrading,
     window::{MonitorSelection, PresentMode, WindowMode},
@@ -25,6 +27,8 @@ use std::path::PathBuf;
 pub enum Opt {
     /// Готовый набор.
     Preset,
+    /// Размер картинки мира относительно экрана.
+    Scale,
     View,
     Shadows,
     Corners,
@@ -37,8 +41,9 @@ pub enum Opt {
     Bright,
     Window,
     Sync,
+    Rate,
 }
-const N: usize = Opt::Sync as usize + 1;
+const N: usize = Opt::Rate as usize + 1;
 /// Строк в наборе, вместе с самим набором.
 const SET: usize = Opt::Edges as usize + 1;
 /// Номер варианта «Свой» у набора.
@@ -48,12 +53,13 @@ impl Opt {
     /// Все строки в том порядке, в каком их показывать.
     pub const ALL: [Opt; N] = {
         use Opt::*;
-        [Preset, View, Shadows, Corners, Rays, Grass, Textures, Edges, Fov, Bright, Window, Sync]
+        [Preset, Scale, View, Shadows, Corners, Rays, Grass, Textures, Edges, Fov, Bright, Window, Sync, Rate]
     };
     /// Название строки.
     pub fn name(self) -> &'static str {
         match self {
             Opt::Preset => "Качество",
+            Opt::Scale => "Чёткость картинки",
             Opt::View => "Дальность видимости",
             Opt::Shadows => "Тени",
             Opt::Corners => "Затенение углов",
@@ -65,45 +71,50 @@ impl Opt {
             Opt::Bright => "Яркость",
             Opt::Window => "Окно",
             Opt::Sync => "Вертикальная синхронизация",
+            Opt::Rate => "Предел кадров в секунду",
         }
     }
     /// Варианты по порядку.
     pub fn values(self) -> &'static [&'static str] {
         match self {
             Opt::Preset => &["Низкое", "Среднее", "Высокое", "Предельное", "Своё"],
-            Opt::View => &["160 м", "224 м", "288 м", "352 м"],
+            Opt::Scale => &["Авто", "50%", "70%", "85%", "100%"],
+            Opt::View => &["128 м", "160 м", "224 м", "288 м", "352 м"],
             Opt::Shadows => &["Нет", "Грубые", "Чёткие", "Подробные"],
             Opt::Corners => &["Нет", "Среднее", "Сильное"],
             Opt::Rays => &["Нет", "Есть"],
             Opt::Grass => &["Нет", "Рядом", "Далеко"],
-            Opt::Textures => &["Обычные", "Подробные"],
+            Opt::Textures => &["Простые", "Обычные", "Подробные"],
             Opt::Edges => &["Нет", "Быстрое", "Плавное"],
             Opt::Fov => &["60°", "65°", "70°", "75°", "80°", "85°"],
             Opt::Bright => &["Темнее", "Чуть темнее", "Обычная", "Чуть светлее", "Светлее"],
             Opt::Window => &["Обычное", "Весь экран"],
             Opt::Sync => &["Нет", "Есть"],
+            Opt::Rate => &["30", "60", "120", "Нет"],
         }
     }
     /// Что стоит знать при выборе. Пусто — название говорит само.
     pub fn about(self) -> &'static str {
         match self {
-            Opt::Textures => "Сменятся в следующей партии.",
+            Opt::Textures => "Сменятся в следующей партии. С простыми нет бликов и свечения, зато кадров больше.",
+            Opt::Scale => "Меньше — больше кадров. Надписи остаются чёткими.",
             Opt::Sync => "Без неё кадров больше, но картинка рвётся при повороте.",
             _ => "",
         }
     }
     /// Имя в файле.
-    fn key(self) -> &'static str {
-        ["preset", "view", "shadows", "corners", "rays", "grass", "textures", "edges", "fov", "bright", "window", "sync"][self as usize]
+    pub fn key(self) -> &'static str {
+        ["preset", "scale", "distance", "shadows", "corners", "rays", "grass", "surface", "edges", "fov", "bright", "window", "sync", "rate"][self as usize]
     }
 }
 
-/// Наборы: дальность, тени, углы, лучи, трава, текстуры, сглаживание.
+/// Наборы: чёткость, дальность, тени, углы, лучи, трава, текстуры, сглаживание.
 const PRESETS: [[usize; SET - 1]; OWN] = [
-    [0, 1, 0, 0, 0, 0, 0],
-    [1, 2, 1, 0, 1, 0, 1],
-    [2, 2, 2, 1, 2, 1, 1],
-    [3, 3, 2, 1, 2, 1, 1],
+    // Без теней: на простом наборе они стоят почти столько же, сколько весь остальной кадр.
+    [0, 0, 0, 0, 0, 0, 0, 0],
+    [4, 2, 2, 1, 0, 1, 1, 1],
+    [4, 3, 2, 2, 1, 2, 2, 1],
+    [4, 4, 3, 2, 1, 2, 2, 1],
 ];
 
 /// Выбранные варианты, по номеру строки.
@@ -112,16 +123,37 @@ pub struct Quality([usize; N]);
 
 impl Default for Quality {
     fn default() -> Self {
-        Quality::preset(2)
+        // Телефон начинает с самого лёгкого набора.
+        Quality::fresh(cfg!(target_os = "android"))
     }
 }
 
 impl Quality {
+    /// С чего начинает новый игрок.
+    pub fn fresh(phone: bool) -> Self {
+        let mut q = Quality::preset(if phone { 0 } else { 2 });
+        if phone {
+            // 30 кадров: телефон меньше греется и дольше держит скорость.
+            q.set(Opt::Rate, 0);
+        }
+        q
+    }
     /// Набор по номеру, остальное по умолчанию.
     pub fn preset(k: usize) -> Self {
-        let mut q = Quality([2, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 1]);
+        let mut q = Quality([2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 1, if cfg!(target_os = "android") { 1 } else { 3 }]);
         q.set(Opt::Preset, k);
         q
+    }
+    /// Самое лёгкое, что есть: после вылета.
+    pub fn careful() -> Self {
+        let mut q = Quality::preset(0);
+        for (o, k) in [(Opt::Scale, 1), (Opt::Shadows, 0), (Opt::Rate, 0)] {
+            q.set(o, k);
+        }
+        q
+    }
+    pub fn lightest(&self) -> bool {
+        *self == Quality::careful()
     }
     pub fn get(&self, o: Opt) -> usize {
         self.0[o as usize]
@@ -144,11 +176,28 @@ impl Quality {
 
     /// Дальность прорисовки в чанках.
     pub fn reach(&self) -> i32 {
-        [5, 7, 9, 11][self.get(Opt::View)]
+        [4, 5, 7, 9, 11][self.get(Opt::View)]
+    }
+    /// Квадрат расстояния в чанках, до которого строить со всей мебелью и плавным светом. Дальше сетки проще.
+    /// При самой малой дальности это чанк игрока и восемь вокруг.
+    pub fn fine(&self) -> i32 {
+        [2, 4, 9, 9, 16][self.get(Opt::View)]
+    }
+    /// Доля стороны экрана, None — подбирается сама.
+    pub fn part(&self) -> Option<f32> {
+        [None, Some(0.5), Some(0.7), Some(0.85), Some(1.0)][self.get(Opt::Scale)]
+    }
+    /// Больше кадров в секунду не рисуем. None — сколько выйдет.
+    pub fn rate(&self) -> Option<f32> {
+        [Some(30.0), Some(60.0), Some(120.0), None][self.get(Opt::Rate)]
     }
     /// Карта теней солнца, точек, и до какого расстояния тени есть. None — теней нет.
     pub fn shadows(&self) -> Option<(usize, f32)> {
-        [None, Some((1024, 60.0)), Some((2048, 120.0)), Some((4096, 200.0))][self.get(Opt::Shadows)]
+        [None, Some((1024, 50.0)), Some((2048, 120.0)), Some((4096, 200.0))][self.get(Opt::Shadows)]
+    }
+    /// Глубина кадра уже посчитана для затенения углов: вода отражает и преломляет то, что на экране.
+    pub fn mirror(&self) -> bool {
+        self.get(Opt::Corners) > 0
     }
     pub fn rays(&self) -> bool {
         self.get(Opt::Rays) == 1
@@ -159,14 +208,22 @@ impl Quality {
     }
     /// Сторона слоя текстуры, точек.
     pub fn texels(&self) -> usize {
-        [256, 512][self.get(Opt::Textures)]
+        [256, 256, 512][self.get(Opt::Textures)]
+    }
+    /// Пятна, потёки и зерно поверх текстур: они дороже самих текстур.
+    pub fn rich(&self) -> bool {
+        self.get(Opt::Textures) > 0
+    }
+    /// Мелкая отделка домов и бордюры. Скаты и балконы ровные всегда.
+    pub fn trim(&self) -> bool {
+        self.rich()
     }
     /// Угол обзора по высоте, радианы.
     pub fn fov(&self) -> f32 {
         (60.0 + 5.0 * self.get(Opt::Fov) as f32).to_radians()
     }
     /// Поправка яркости в ступенях экспозиции.
-    fn exposure(&self) -> f32 {
+    pub fn exposure(&self) -> f32 {
         (self.get(Opt::Bright) as f32 - 2.0) * 0.45
     }
 
@@ -218,7 +275,15 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     // Больше контраста — и ночью с фонариком тени становятся сплошь чёрными.
     (grade.midtones.contrast, grade.highlights.contrast) = (1.02, 1.03);
     let mut e = commands.entity(e);
-    e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
+    e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, DepthPrepass, NormalPrepass, MotionVectorPrepass)>().remove::<ScreenSpaceTransmission>();
+    // Широкий диапазон яркости и свечение — это вдвое больший кадр и десяток проходов. Простому набору яркость сжимает шейдер.
+    if q.rich() {
+        e.insert((Hdr, Bloom { intensity: 0.09, ..Bloom::NATURAL }, ShadowFilteringMethod::Gaussian));
+    } else {
+        // Край тени по четырём соседним точкам карты вместо девяти выборок.
+        e.insert(ShadowFilteringMethod::Hardware2x2);
+        e.remove::<(Bloom, Hdr)>();
+    }
     match q.get(Opt::Edges) {
         1 => drop(e.insert(Smaa::default())),
         2 => drop(e.insert(TemporalAntiAliasing::default())),
@@ -227,9 +292,13 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     if q.get(Opt::Corners) > 0 {
         let quality_level = if q.get(Opt::Corners) == 1 { Ssao::Medium } else { Ssao::High };
         e.insert(ScreenSpaceAmbientOcclusion { quality_level, ..default() });
+        // Копия кадра для воды. Пока воды не видно, она не снимается.
+        if q.rich() {
+            e.insert(ScreenSpaceTransmission::default());
+        }
     }
     if q.rays() {
-        e.insert(VolumetricFog { ambient_intensity: 0.0, step_count: 48, ..default() });
+        e.insert(VolumetricFog { ambient_intensity: 0.0, step_count: 24, ..default() });
     }
 }
 
@@ -258,6 +327,21 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn careful_is_not_a_preset() {
+        let q = Quality::careful();
+        assert!(q.lightest() && q.get(Opt::Preset) == OWN && !Quality::preset(0).lightest());
+    }
+
+    /// Телефон начинает с лёгкого набора и 30 кадров, а после вылета получает набор ещё легче.
+    #[test]
+    fn phone_starts_light() {
+        let q = Quality::fresh(true);
+        assert_eq!((q.get(Opt::Preset), q.rate()), (0, Some(30.0)));
+        assert!(!q.lightest() && Quality::careful().lightest());
+        assert_eq!(Quality::fresh(false).get(Opt::Preset), 2);
+    }
 
     #[test]
     fn rows_match_numbers() {

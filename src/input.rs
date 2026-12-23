@@ -1,44 +1,51 @@
-//! Мышь и клавиатура: собирает нажатия и каждый кадр отдаёт готовый `sim::Input`.
+//! Мышь и клавиатура: собирает действия и каждый кадр отдаёт готовый `sim::Input`. Какая клавиша что делает, знает `keys`.
 //! Разовое нажатие отдаётся ровно один раз, дальше до шага партии его хранит `net::Client`.
-use crate::session::{Me, QUICK, Session};
+use crate::{keys::{Action, SLOTS}, session::{Me, QUICK, Session}, settings::Settings, ui::Fonts};
 use bevy::{input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll}, prelude::*};
 use sim::{Input, Item};
 use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-/// Поворот на точку движения мыши.
+/// Поворот на точку движения мыши при обычной скорости.
 const TURN: f32 = 0.0022;
 
 /// За один шаг партия принимает одну вещь. Два шага между ними хватает, чтобы вторая не затёрла первую.
 const GAP: f32 = 0.07;
 
-/// Быстрые клавиши по порядку `Me::quick`.
+/// Обычные быстрые клавиши по порядку `Me::quick`: их нажимает ряд на экране телефона.
 pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];
 
-/// Управление для экрана помощи. Подсказки партии называют те же клавиши.
-pub const HELP: [(&[&str], &str); 22] = [
-    (&["W", "A", "S", "D"], "Идти"),
-    (&["Shift"], "Бежать: быстро устаёте, вас слышно"),
-    (&["Ctrl"], "Пригнуться: хуже видно, шагов не слышно"),
-    (&["C"], "Ползти: видно хуже всего"),
-    (&["Пробел"], "Прыгнуть, перелезть, вверх по лестнице"),
-    (&["E"], "Открыть, взять. Держать: обыскать, взломать"),
-    (&["B"], "Прибить доску к двери или окну"),
-    (&["F"], "Фонарик: видно вам, видно и вас"),
-    (&["Z"], "Лечь спать"),
-    (&["Q"], "Осмотреть себя: держать"),
-    (&["ЛКМ"], "Ударить, выстрелить. Лук: держать и отпустить"),
-    (&["ПКМ"], "Бросить то, что на клавише 7"),
-    (&["R"], "Перезарядить, убрать осечку"),
-    (&["T"], "Взорвать свои заряды"),
-    (&["1", "2", "3"], "Холодное, лук, огнестрел. Ещё раз: следующее"),
-    (&["Колесо"], "Сменить оружие"),
-    (&["4", "5", "6"], "Поесть, попить, лечиться"),
-    (&["Tab"], "Сумка: время идёт, пока она открыта"),
-    (&["G"], "Выбросить то, что в руках или выбрано в сумке"),
-    (&["J"], "Записки"),
-    (&["M"], "Карта города: где вы и остальные"),
-    (&["Esc"], "Пауза"),
+/// Клавиша на странице «Управление»: своя у действия или одна для всех.
+pub enum Hold {
+    Own(Action),
+    Fixed(&'static str),
+}
+use Hold::{Fixed, Own};
+
+/// Управление для экрана помощи.
+pub const HELP: [(&[Hold], &str); 22] = [
+    (&[Own(Action::Ahead), Own(Action::Left), Own(Action::Back), Own(Action::Right)], "Идти"),
+    (&[Own(Action::Run)], "Бежать: быстро устаёте, вас слышно"),
+    (&[Own(Action::Crouch)], "Пригнуться: хуже видно, шагов не слышно"),
+    (&[Own(Action::Crawl)], "Ползти: видно хуже всего"),
+    (&[Own(Action::Jump)], "Прыгнуть, перелезть, вверх по лестнице"),
+    (&[Own(Action::Use)], "Открыть, взять. Держать: обыскать, взломать"),
+    (&[Own(Action::Board), Own(Action::Way)], "Прибить доску. Открыть запертое другим способом"),
+    (&[Own(Action::Light)], "Фонарик: видно вам, видно и вас"),
+    (&[Own(Action::Sleep)], "Лечь спать"),
+    (&[Own(Action::Look)], "Осмотреть себя и куда идти: держать"),
+    (&[Own(Action::Strike)], "Ударить, выстрелить. Лук: держать и отпустить"),
+    (&[Own(Action::Throw), Own(Action::Toss)], "Бросить. Выбрать, что бросать"),
+    (&[Own(Action::Reload)], "Перезарядить, убрать осечку"),
+    (&[Own(Action::Blast)], "Взорвать свои заряды"),
+    (&[Own(Action::Melee), Own(Action::Bow), Own(Action::Gun)], "Холодное, лук, огнестрел. Ещё раз: следующее"),
+    (&[Fixed("Колесо")], "Сменить оружие"),
+    (&[Own(Action::Eat), Own(Action::Drink), Own(Action::Heal)], "Поесть, попить, лечиться"),
+    (&[Own(Action::Bag)], "Сумка: время идёт, пока она открыта"),
+    (&[Own(Action::Drop)], "Выбросить то, что в руках или выбрано в сумке"),
+    (&[Own(Action::Journal), Own(Action::List)], "Записки. Что нужно для побега"),
+    (&[Own(Action::Map)], "Карта города: где вы и остальные"),
+    (&[Fixed("Esc")], "Пауза"),
 ];
 
 #[derive(Resource, Default)]
@@ -60,6 +67,7 @@ pub struct Controls {
     attack: bool,
     throw: bool,
     board: bool,
+    switch: bool,
     sleep: bool,
     reload: bool,
     trigger: bool,
@@ -72,36 +80,37 @@ pub struct Controls {
 }
 
 impl Controls {
-    /// Учесть один кадр ввода. По `me` видно, что сейчас на быстрых клавишах и в руках.
-    pub fn feed(&mut self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, motion: Vec2, me: &Me) {
+    /// Учесть один кадр ввода. Скорость и инверсия в `motion` уже учтены. По `me` видно, что сейчас на быстрых клавишах и в руках.
+    pub fn feed(&mut self, acts: &ButtonInput<Action>, motion: Vec2, me: &Me) {
         self.yaw = (self.yaw - motion.x * TURN).rem_euclid(TAU);
         self.pitch = (self.pitch - motion.y * TURN).clamp(-FRAC_PI_2 + 0.02, FRAC_PI_2 - 0.02);
-        let axis = |a: KeyCode, b: KeyCode| f32::from(u8::from(keys.pressed(b))) - f32::from(u8::from(keys.pressed(a)));
-        self.go = [axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyS, KeyCode::KeyW)];
-        self.run = keys.pressed(KeyCode::ShiftLeft);
-        self.crouch = keys.pressed(KeyCode::ControlLeft);
-        self.crawl = keys.pressed(KeyCode::KeyC);
-        self.jump = keys.pressed(KeyCode::Space);
-        self.hold = keys.pressed(KeyCode::KeyE);
-        self.hop |= keys.just_pressed(KeyCode::Space);
-        self.press |= keys.just_pressed(KeyCode::KeyE);
-        self.board |= keys.just_pressed(KeyCode::KeyB);
-        self.sleep |= keys.just_pressed(KeyCode::KeyZ);
-        self.reload |= keys.just_pressed(KeyCode::KeyR);
-        self.trigger |= keys.just_pressed(KeyCode::KeyT);
-        if keys.just_pressed(KeyCode::KeyG) {
+        let axis = |a: Action, b: Action| f32::from(u8::from(acts.pressed(b))) - f32::from(u8::from(acts.pressed(a)));
+        self.go = [axis(Action::Left, Action::Right), axis(Action::Back, Action::Ahead)];
+        self.run = acts.pressed(Action::Run);
+        self.crouch = acts.pressed(Action::Crouch);
+        self.crawl = acts.pressed(Action::Crawl);
+        self.jump = acts.pressed(Action::Jump);
+        self.hold = acts.pressed(Action::Use);
+        self.hop |= acts.just_pressed(Action::Jump);
+        self.press |= acts.just_pressed(Action::Use);
+        self.board |= acts.just_pressed(Action::Board);
+        self.switch |= acts.just_pressed(Action::Way);
+        self.sleep |= acts.just_pressed(Action::Sleep);
+        self.reload |= acts.just_pressed(Action::Reload);
+        self.trigger |= acts.just_pressed(Action::Blast);
+        if acts.just_pressed(Action::Drop) {
             self.drops.extend(me.weapon.map(|w| (w, 1)));
         }
-        self.attack |= mouse.just_pressed(MouseButton::Left);
-        self.strike = me.repeat && mouse.pressed(MouseButton::Left);
-        if mouse.just_pressed(MouseButton::Right) {
+        self.attack |= acts.just_pressed(Action::Strike);
+        self.strike = me.repeat && acts.pressed(Action::Strike);
+        if acts.just_pressed(Action::Throw) {
             self.throw = true;
             self.items.extend(me.toss);
         }
-        if keys.just_pressed(KeyCode::KeyF) {
+        if acts.just_pressed(Action::Light) {
             self.light = !self.light;
         }
-        let pressed = DIGITS.iter().zip(&me.quick).filter(|(k, _)| keys.just_pressed(**k));
+        let pressed = SLOTS.iter().zip(&me.quick).filter(|(a, _)| acts.just_pressed(**a));
         self.items.extend(pressed.filter_map(|(_, q)| q.map(|q| q.press)));
     }
     /// Колесо: оружие другого рода по кругу — холодное, лук, огнестрел. Если род один, следующее из него.
@@ -114,6 +123,10 @@ impl Controls {
             Some(k) => (k + if up { n - 1 } else { 1 }) % n,
         };
         self.items.extend(kinds.get(next).map(|q| q.press));
+    }
+    /// Рычаг на экране: вбок и вперёд, длиной до 1.
+    pub fn lean(&mut self, go: [f32; 2]) {
+        self.go = go;
     }
     /// Использовать вещь из сумки.
     pub fn apply(&mut self, i: Item) {
@@ -149,6 +162,7 @@ impl Controls {
             attack: take(&mut self.attack) | self.strike,
             throw: take(&mut self.throw),
             board: take(&mut self.board),
+            switch: take(&mut self.switch),
             sleep: take(&mut self.sleep),
             reload: take(&mut self.reload),
             trigger: take(&mut self.trigger),
@@ -170,12 +184,12 @@ impl Controls {
 #[derive(Resource, Default)]
 pub struct Captured(pub bool);
 
-pub fn gather(mut c: ResMut<Controls>, on: Res<Captured>, s: Option<Res<Session>>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>) {
+pub fn gather(mut c: ResMut<Controls>, on: Res<Captured>, (set, f): (Res<Settings>, Res<Fonts>), s: Option<Res<Session>>, acts: Res<ButtonInput<Action>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>) {
     // Щелчок, который захватил курсор, ударом не считается.
     match s {
         Some(s) if on.0 && !on.is_changed() => {
             let me = &s.now().me;
-            c.feed(&keys, &mouse, motion.delta, me);
+            c.feed(&acts, motion.delta * set.look(f.touch), me);
             if wheel.delta.y != 0.0 {
                 c.roll(wheel.delta.y > 0.0, me);
             }
@@ -197,18 +211,16 @@ mod tests {
     struct Desk {
         c: Controls,
         me: Me,
-        keys: ButtonInput<KeyCode>,
-        mouse: ButtonInput<MouseButton>,
+        acts: ButtonInput<Action>,
     }
     impl Desk {
         fn new() -> Self {
-            Desk { c: Controls::default(), me: person(), keys: default(), mouse: default() }
+            Desk { c: Controls::default(), me: person(), acts: default() }
         }
         /// Кадр: нажатия этого кадра видны как just_pressed и в следующем кадре гаснут.
         fn frame(&mut self) {
-            self.c.feed(&self.keys, &self.mouse, Vec2::ZERO, &self.me);
-            self.keys.clear();
-            self.mouse.clear();
+            self.c.feed(&self.acts, Vec2::ZERO, &self.me);
+            self.acts.clear();
         }
     }
 
@@ -216,12 +228,12 @@ mod tests {
     #[test]
     fn tap_survives_until_step() {
         let mut d = Desk::new();
-        d.keys.press(KeyCode::KeyE);
-        d.keys.press(KeyCode::KeyZ);
-        d.mouse.press(MouseButton::Left);
+        d.acts.press(Action::Use);
+        d.acts.press(Action::Sleep);
+        d.acts.press(Action::Strike);
         d.frame();
-        d.keys.release(KeyCode::KeyE);
-        d.mouse.release(MouseButton::Left);
+        d.acts.release(Action::Use);
+        d.acts.release(Action::Strike);
         d.frame();
         d.frame();
         let i = d.c.take(1.0);
@@ -234,12 +246,12 @@ mod tests {
     #[test]
     fn drop_key_empties_the_hand() {
         let mut d = Desk::new();
-        d.keys.press(KeyCode::KeyG);
+        d.acts.press(Action::Drop);
         d.frame();
         assert_eq!(d.c.take(1.0).drop, None);
-        d.keys.release(KeyCode::KeyG);
+        d.acts.release(Action::Drop);
         d.me.weapon = Some(Item::Axe);
-        d.keys.press(KeyCode::KeyG);
+        d.acts.press(Action::Drop);
         d.frame();
         d.frame();
         assert_eq!(d.c.take(1.0).drop, Some((Item::Axe, 1)));
@@ -250,10 +262,10 @@ mod tests {
     #[test]
     fn tap_is_not_doubled() {
         let mut d = Desk::new();
-        d.keys.press(KeyCode::KeyE);
-        d.keys.press(KeyCode::KeyB);
-        d.keys.press(KeyCode::KeyC);
-        d.mouse.press(MouseButton::Right);
+        d.acts.press(Action::Use);
+        d.acts.press(Action::Board);
+        d.acts.press(Action::Crawl);
+        d.acts.press(Action::Throw);
         d.frame();
         let (a, b) = (d.c.take(1.0), d.c.take(1.0));
         assert!(a.press && a.hold && a.board && a.throw && a.crawl);
@@ -264,8 +276,8 @@ mod tests {
     #[test]
     fn items_queue() {
         let mut d = Desk::new();
-        for k in [KeyCode::Digit4, KeyCode::Digit6, KeyCode::Digit5] {
-            d.keys.press(k);
+        for k in [Action::Eat, Action::Heal, Action::Drink] {
+            d.acts.press(k);
             d.frame();
         }
         assert_eq!(d.c.take(1.0).item, Some(Item::Can));
@@ -290,11 +302,11 @@ mod tests {
         for repeat in [false, true] {
             let mut d = Desk::new();
             d.me.repeat = repeat;
-            d.mouse.press(MouseButton::Left);
+            d.acts.press(Action::Strike);
             d.frame();
             assert!(d.c.take(1.0).attack);
             assert_eq!(d.c.take(1.0).attack, repeat);
-            d.mouse.release(MouseButton::Left);
+            d.acts.release(Action::Strike);
             d.frame();
             assert!(!d.c.take(1.0).attack);
         }
@@ -305,7 +317,7 @@ mod tests {
     fn throw_selects_what_is_left() {
         let mut d = Desk::new();
         d.me.toss = Some(Item::Stone);
-        d.mouse.press(MouseButton::Right);
+        d.acts.press(Action::Throw);
         d.frame();
         let i = d.c.take(1.0);
         assert_eq!((i.throw, i.item), (true, Some(Item::Stone)));
@@ -341,12 +353,12 @@ mod tests {
     #[test]
     fn walk_look_and_light() {
         let mut d = Desk::new();
-        d.keys.press(KeyCode::KeyW);
-        d.keys.press(KeyCode::KeyD);
-        d.keys.press(KeyCode::KeyF);
+        d.acts.press(Action::Ahead);
+        d.acts.press(Action::Right);
+        d.acts.press(Action::Light);
         d.frame();
         d.frame();
-        d.c.feed(&d.keys, &d.mouse, Vec2::new(100.0, -1e6), &d.me);
+        d.c.feed(&d.acts, Vec2::new(100.0, -1e6), &d.me);
         let i = d.c.take(1.0);
         assert_eq!(i.go, [1.0, 1.0]);
         assert!(i.light && i.pitch < FRAC_PI_2 && i.pitch > 1.5 && i.yaw > 6.0);

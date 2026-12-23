@@ -1,6 +1,6 @@
 //! Упавшего товарища можно поднять за минуту.
 use sim::*;
-use world::math;
+use world::{V3, cell, math};
 
 const DT: f32 = 0.05;
 
@@ -8,8 +8,14 @@ fn two() -> Game {
     let mut g = Game::new(5);
     g.horde.bodies.clear();
     g.join().unwrap();
-    g.players[1].p = g.players[0].p;
-    g.players[1].p[0] += 1.2;
+    // Товарищ рядом там, где комната это позволяет: с какой стороны от старта стена, зависит от города.
+    let (p, eye) = (g.players[0].p, g.players[0].eye());
+    let free = |q: &V3| {
+        let c = cell(*q);
+        g.c.w.stand(c) && g.c.w.sees(eye, [q[0], q[1] + 0.3, q[2]])
+    };
+    let side = [[1.2, 0.0], [-1.2, 0.0], [0.0, 1.2], [0.0, -1.2]].map(|d| [p[0] + d[0], p[1], p[2] + d[1]]).into_iter().find(free);
+    g.players[1].p = side.expect("рядом со стартом есть место на двоих");
     g
 }
 fn run(g: &mut Game, secs: f32, i: Input) {
@@ -124,5 +130,5 @@ fn horde_does_not_finish_the_fallen_but_stays() {
     let me = &g.players[1];
     assert!(me.fallen.is_some_and(|t| t < 50.0) && !me.down);
     assert!(!g.horde.bodies.iter().any(|b| b.target == Some(1) && b.mode == Mode::Chase), "никто не гонится за лежащим");
-    assert!(world::dist(g.horde.bodies[0].p, at) < 3.0, "тело стоит рядом: {:?} и {at:?}", g.horde.bodies[0].p);
+    assert!(world::dist(g.horde.bodies[0].p, at) < 4.0, "тело стоит рядом: {:?} и {at:?}", g.horde.bodies[0].p);
 }

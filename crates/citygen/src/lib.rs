@@ -2,21 +2,56 @@
 //! истории жильцов (записки, тайники, гнёзда). Выход — `City`: мир из блоков и описание мест.
 //!
 //! Порядок: `roads` чертит плоский план, `city` кладёт рельеф и окрестности, `quarters` застраивает кварталы,
-//! `houses` строит дома снаружи и по этажам, `rooms` чертит и обставляет квартиры,
-//! `sights` ставит приметные места и занимает дворы, `stories` раздаёт домам истории, `check` проверяет, что до всего можно добраться.
+//! `section` строит многоэтажные дома, `villa` частные, `lots` обставляет их участки и метит стены по достатку, `roofs` крыши, `houses` остальное и отделку, `rooms` чертит и обставляет квартиры,
+//! `forms` — дома непривычной формы, `sights` и `landmarks` ставят приметные места и занимают дворы,
+//! `civic` ставит вокзал, банк и другие особенные здания (чертежи в `station`, `trade` и `rare`),
+//! `autos` расставляет брошенные машины, `army` строит за городом войсковую часть, `field` её лётное поле с самолётом, `parks` разбивает парки и ставит всё, что вдоль улиц, `stories` раздаёт домам истории,
+//! `events` ставит следы катастрофы, `clues` пишет истории, которые ведут из дома в дом, тексты лежат в `tales` и `letters`,
+//! `entries` добавляет домам вторые входы по счёту из `exits`, `halls` ставит мебель в пустые холлы и коридоры, `signs` раздаёт адреса и развешивает таблички, вывески и надписи, `locks` запирает двери и готовит места для ключей, `check` проверяет, что до всего можно добраться.
+mod army;
+mod autos;
 mod check;
 mod city;
+mod civic;
+mod clues;
+mod entries;
+mod events;
+mod exits;
+mod field;
+mod forms;
+mod halls;
 mod houses;
+mod landmarks;
+mod letters;
+mod locks;
+mod lots;
+mod parks;
 mod quarters;
+mod rare;
 mod roads;
+mod roofs;
 mod rooms;
+mod section;
 mod sights;
+mod signs;
+mod station;
 mod stories;
+mod tales;
+mod trade;
+mod villa;
 
+pub use army::UNIT;
+pub use autos::*;
 pub use check::*;
 pub use city::*;
+pub use civic::Civic;
+pub use events::Event;
+pub use exits::*;
+pub use field::*;
+pub use locks::{Hiding, Locked};
+pub use signs::{SHOPS, Trade};
 pub use roads::{Bridge, Road, Streets, WAYS, Way, streets};
 
 /// Версия генератора города. Поднимай, когда меняются эталоны в crates/citygen/tests/world.rs: тогда игрок
 /// со старой сборкой и старое сохранение получат понятный отказ сразу, а не после постройки мира.
-pub const GEN: u32 = 3;
+pub const GEN: u32 = 5;

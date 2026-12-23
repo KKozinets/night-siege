@@ -71,8 +71,12 @@ pub struct Report {
     pub traps: Tally,
     /// Мосты, ворота, гнёзда, машина: туда улей обязан дойти ногами.
     pub posts: Tally,
+    /// Всё для побега на самолёте: вещи, самолёт, хлам на полосе, доски, генератор, проёмы. Дойти можно, не ломая ни одной двери.
+    pub plane: Tally,
     /// Квартиры с одинаковыми номерами в одном здании: здание и номер.
     pub repeats: Vec<(usize, u32)>,
+    /// Проёмы, которые откроет только взрывчатка. Потерян тот, за которым ничего нет.
+    pub sealed: Tally,
     /// Ящики, записанные дважды.
     pub twins: Vec<Cell>,
     /// Мебель, которую обыскивают, но в списке ящиков её нет.
@@ -90,7 +94,7 @@ pub struct Report {
 impl Report {
     /// Всё задуманное доступным доступно человеку, номера и записки верны.
     pub fn ok(&self) -> bool {
-        [&self.boxes, &self.cramped, &self.rooms, &self.cellars, &self.flats, &self.traps, &self.posts, &self.hive_rooms].iter().all(|t| t.lost.is_empty())
+        [&self.boxes, &self.cramped, &self.rooms, &self.cellars, &self.flats, &self.traps, &self.posts, &self.plane, &self.hive_rooms, &self.sealed].iter().all(|t| t.lost.is_empty())
             && self.repeats.is_empty()
             && [&self.twins, &self.orphans, &self.stray_notes, &self.false_notes].iter().all(|v| v.is_empty())
     }
@@ -106,7 +110,9 @@ impl fmt::Display for Report {
             ("квартиры", &self.flats),
             ("ловушки", &self.traps),
             ("мосты и ворота", &self.posts),
+            ("самолёт", &self.plane),
             ("улью: комнаты", &self.hive_rooms),
+            ("запечатано", &self.sealed),
         ];
         for (what, t) in list {
             writeln!(f, "  {what}: всего {}, недоступно {}", t.all, t.lost.len())?;
@@ -192,7 +198,7 @@ impl<'a> Walker<'a> {
     fn opens(&self, c: Cell) -> bool {
         inside(c) && {
             let b = self.w.get(c);
-            !b.solid() || matches!(b, B::Door | B::Locked | B::Boards | B::Glass)
+            !b.solid() || b.door() || b.sealed() || matches!(b, B::Planks | B::Glass | B::Prop)
         }
     }
     fn fits(&self, c: Cell) -> bool {
@@ -239,7 +245,7 @@ impl<'a> Walker<'a> {
                 let (o, g) = ([o[0], o[1] + h, o[2]], [t[0] as f32 + 0.5, t[1] as f32 + 0.5, t[2] as f32 + 0.5]);
                 let l = dist(o, g).max(1e-3);
                 let d = std::array::from_fn(|i| (g[i] - o[i]) / l);
-                self.w.ray(o, d, HAND, |b| !matches!(b, B::Air | B::Water | B::Crop)).is_some_and(|hit| hit.0 == t)
+                self.w.ray(o, d, HAND, B::grab).is_some_and(|hit| hit.0 == t)
             })
         })
     }
@@ -283,6 +289,60 @@ fn crown(w: &World, c: Cell) -> bool {
     leaf([c[0], c[1] - 1, c[2]]) || SIDES.iter().any(|(x, z)| (0..=2).any(|y| leaf([c[0] + x, c[1] + y, c[2] + z])))
 }
 
+/// Места, куда человек залезет, а тела улья не достанут: крыши без лестницы, уступы. Клетка и сколько там места.
+/// Окна считаются выбитыми, если их убрать из мира и графа до вызова: человек сам открывает этим путём дорогу телам.
+pub fn havens(c: &City, nav: &Nav) -> Vec<(Cell, usize)> {
+    let w = &c.w;
+    let man = Walker::new(w, c.start);
+    let hive = nav.snap(c.start).map_or(vec![FAR; nav.cells.len()], |n| nav.field(n, FAR - 1));
+    // Рука тела достаёт на соседнюю клетку и на два блока вверх.
+    let near = |c: Cell| (-1..=1).any(|x| (-1..=1).any(|z| (-2..=1).any(|y| nav.at([c[0] + x, c[1] + y, c[2] + z]).is_some_and(|n| hive[n as usize] != FAR))));
+    let free: Set<Cell> = man.order.iter().map(|&i| cell_of(i as usize)).filter(|&c| w.get([c[0], c[1] - 1, c[2]]).solid() && w.get(c) != B::Water && !crown(w, c) && !near(c)).collect();
+    let mut left = free.clone();
+    let mut out = vec![];
+    let mut all: Vec<Cell> = free.iter().copied().collect();
+    all.sort_unstable();
+    for c in all {
+        if !left.remove(&c) {
+            continue;
+        }
+        let (mut q, mut n) = (vec![c], 0);
+        while let Some(c) = q.pop() {
+            n += 1;
+            for (x, z) in SIDES {
+                for y in -1..=1 {
+                    let m = [c[0] + x, c[1] + y, c[2] + z];
+                    if left.remove(&m) {
+                        q.push(m);
+                    }
+                }
+            }
+        }
+        out.push((c, n));
+    }
+    out.sort_by_key(|h| std::cmp::Reverse(h.1));
+    out
+}
+
+/// Замкнутая комната, где стоит эта клетка: из неё не выйти ни в одну дверь. None — отсюда есть выход.
+fn behind_wall(w: &World, from: Cell) -> Option<Vec<Cell>> {
+    let (mut v, mut k) = (vec![from], 0);
+    while k < v.len() {
+        let c = v[k];
+        k += 1;
+        for (x, z) in SIDES {
+            let n = [c[0] + x, c[1], c[2] + z];
+            if w.stand(n) && !v.contains(&n) {
+                v.push(n);
+            }
+        }
+        if v.len() > 60 {
+            return None;
+        }
+    }
+    w.stand(from).then_some(v)
+}
+
 /// Проверка готового города. nav — граф тел этого же мира.
 pub fn check(c: &City, nav: &Nav) -> Report {
     let w = &c.w;
@@ -316,9 +376,8 @@ pub fn check(c: &City, nav: &Nav) -> Report {
         }
     }
     let lost: Set<Cell> = r.boxes.lost.iter().map(|m| m.at).collect();
-    for (i, b) in w.b.iter().enumerate() {
+    for (at, b) in w.blocks() {
         if b.loot() {
-            let at = cell_of(i);
             // Высокая мебель занимает две клетки, вещи в нижней.
             if !known.contains(&at) && !known.contains(&[at[0], at[1] - 1, at[2]]) && !c.at_car(at) {
                 r.orphans.push(at);
@@ -326,11 +385,32 @@ pub fn check(c: &City, nav: &Nav) -> Report {
         }
     }
 
+    // Запечатанные комнаты: человек входит туда со взрывчаткой, улей не входит вовсе.
+    let mut vault: Set<Cell> = Set::default();
+    r.sealed.all = c.sealed.len();
+    for &d in &c.sealed {
+        let rooms = SIDES.map(|(x, z)| behind_wall(w, [d[0] + x, d[1], d[2] + z]));
+        match rooms.into_iter().flatten().min_by_key(|v| v.len()) {
+            Some(v) if w.get(d).sealed() => vault.extend(v),
+            _ => r.sealed.lost.push(Miss { at: d, why: Why::Stale, place: place(d) }),
+        }
+    }
+
     // Комнаты и подвалы.
+    // Бетон и гранит здесь не стена: из них полы гаражей, цехов и проездов.
+    let masonry = |c: Cell| Some(w.get([c[0], c[1] - 1, c[2]])).is_some_and(|b| crate::stories::outer_wall(b) && !matches!(b, B::Concrete | B::Granite));
     for (i, &at) in nav.cells.iter().enumerate() {
         let p = place(at);
         let low = at[1] <= G - 2;
-        let room = p.is_some_and(|p| at[1] > G && (at[1] - G - 1) % FLOOR == 0 && (at[1] - G - 1) / FLOOR < c.places[p].floors);
+        // Частный дом бывает на цоколе: пол в нём на блок выше.
+        let story = (at[1] - G - 1) % FLOOR == 0 || (at[1] - G - 1) % FLOOR == 1 && w.get([at[0], at[1] - 1, at[2]]).floor();
+        let room = p.is_some_and(|p| at[1] > G && story && (at[1] - G - 1) / FLOOR < c.places[p].floors)
+            // Без потолка это не комната, а крыша или карниз соседнего дома.
+            && (at[1] + 2..NY).any(|y| w.get([at[0], y, at[2]]) != B::Air)
+            // И козырёк крыльца под свесом тоже.
+            && (w.get([at[0], at[1] - 1, at[2]]) != B::Metal || w.get([at[0], at[1] - 2, at[2]]) != B::Air)
+            // И верх чужого эркера в срезанном углу дома, под балконом соседа: стоят на стене, а пола рядом нет.
+            && !(masonry(at) && SIDES.iter().map(|(x, z)| [at[0] + x, at[1], at[2] + z]).all(|n| masonry(n) || !w.get([n[0], n[1] - 1, n[2]]).solid()));
         if !low && !room {
             continue;
         }
@@ -341,7 +421,7 @@ pub fn check(c: &City, nav: &Nav) -> Report {
         if !man.here[idx(at)] {
             a.lost.push(miss);
         }
-        if hive[i] == FAR {
+        if hive[i] == FAR && !vault.contains(&at) {
             b.lost.push(miss);
         }
     }
@@ -358,7 +438,7 @@ pub fn check(c: &City, nav: &Nav) -> Report {
                 r.repeats.push((p, n));
             }
         let ways = |a: (i32, i32)| [1, -1].iter().all(|k| man.here[idx([at[0] + a.0 * k, at[1], at[2] + a.1 * k])]);
-        if !matches!(w.get(at), B::Door | B::Locked | B::Boards) {
+        if !w.get(at).door() {
             r.flats.lost.push(Miss { at, why: Why::Stale, place: p });
         } else if !man.here[idx(at)] || !(ways((1, 0)) || ways((0, 1))) {
             r.flats.lost.push(Miss { at, why: Why::Cut, place: p });
@@ -373,6 +453,50 @@ pub fn check(c: &City, nav: &Nav) -> Report {
     let posts: Vec<Cell> = c.bridges.iter().chain(&c.gates).chain(&c.nests).chain([&c.start, &c.car]).copied().collect();
     r.posts.all = posts.len();
     r.posts.lost = posts.into_iter().filter(|&at| nav.snap(at).is_none_or(|n| hive[n as usize] == FAR)).map(|at| Miss { at, why: Why::Cut, place: place(at) }).collect();
+
+    // Самолёт: до всего нужного человек дойдёт с улицы, не ломая дверей. Дверь своей квартиры бывает заперта: её он откроет изнутри.
+    let shut = |n: u32| matches!(w.get(nav.cells[n as usize]), B::Locked | B::Boards | B::Planks | B::Glass | B::Grate);
+    let mut open = vec![false; nav.cells.len()];
+    let mut order: Vec<u32> = nav.at(c.field.stand).into_iter().collect();
+    order.iter().for_each(|&n| open[n as usize] = true);
+    let mut k = 0;
+    while k < order.len() {
+        for n in nav.near[order[k] as usize] {
+            if n != NONE && !open[n as usize] && !shut(n) {
+                open[n as usize] = true;
+                order.push(n);
+            }
+        }
+        k += 1;
+    }
+    let f = &c.field;
+    let on = |at: Cell| nav.at(at).is_some_and(|n| open[n as usize]) && man.here[idx(at)] && man.back[idx(at)];
+    // Рядом с прямоугольником на земле есть где встать.
+    let beside = |r: Rect| (r.x0 - 1..=r.x1 + 1).any(|x| (r.z0 - 1..=r.z1 + 1).any(|z| !r.has(x, z) && on([x, G + 1, z])));
+    let mut need = |at: Cell, ok: bool, why: Why| {
+        r.plane.all += 1;
+        if !ok {
+            r.plane.lost.push(Miss { at, why, place: place(at) });
+        }
+    };
+    for x in &f.relics {
+        need(x.at, on(x.at), Why::Cut);
+    }
+    for at in [f.stand, f.planks].into_iter().chain(f.gaps.iter().flatten().copied()) {
+        need(at, on(at), Why::Cut);
+    }
+    for j in &f.junk {
+        need([j.r.x0, G + 1, j.r.z0], beside(j.r), Why::Buried);
+    }
+    for g in &f.gen_set {
+        need(*g, beside(Rect::new(g[0], g[2], g[0], g[2])), Why::Buried);
+    }
+    // Каждая вещь лежит хотя бы в двух местах, и одно из них не в части; хлама хватает, чтобы полосу было что расчищать.
+    for n in [Need::Magneto, Need::Battery, Need::Fuel] {
+        let of = |army: bool| f.relics.iter().any(|x| x.need == n && army == matches!(x.room, Room::Office | Room::Hangar));
+        need(f.stand, of(true) && of(false), Why::Stale);
+    }
+    need(f.stand, f.junk.len() >= 10 && f.gaps.len() == 2, Why::Stale);
 
     // Записки.
     let mut notes: Vec<(Cell, Option<Cell>)> = c.notes.iter().map(|(k, v)| (*k, v.1)).collect();

@@ -15,6 +15,16 @@ pub(crate) enum Sight {
     Boiler,
     WaterTower,
     Graves,
+    Stadium,
+    Pool,
+    Fair,
+    FireHouse,
+    Parking,
+    Theatre,
+    TvTower,
+    BusStation,
+    Hotel,
+    Library,
 }
 impl Sight {
     /// Ширина и глубина участка.
@@ -27,6 +37,16 @@ impl Sight {
             Sight::Boiler => (r.range(16, 21), 14),
             Sight::WaterTower => (9, 9),
             Sight::Graves => (r.range(20, 31), r.range(18, 25)),
+            Sight::Stadium => (r.range(38, 47), 32),
+            Sight::Pool => (r.range(24, 29), 20),
+            Sight::Fair => (r.range(34, 39), 26),
+            Sight::FireHouse => (r.range(22, 26), 14),
+            Sight::Parking => (r.range(24, 31), 20),
+            Sight::Theatre => (r.range(10, 13) * 2 + 1, 30),
+            Sight::TvTower => (11, 11),
+            Sight::BusStation => (r.range(26, 33), 24),
+            Sight::Hotel => (r.range(28, 37), 15),
+            Sight::Library => (r.range(11, 14) * 2 + 1, 17),
         }
     }
 }
@@ -41,6 +61,10 @@ enum Yard {
     Washing,
     Bins,
     Arbour,
+    /// Разбитый по дорожкам цветник с лавками.
+    Garden,
+    /// Свалка: лом, доски, старая мебель.
+    Dump,
 }
 
 impl City {
@@ -70,6 +94,16 @@ impl City {
             }
             Sight::WaterTower => self.water_tower(p, lot, face),
             Sight::Graves => self.graves(p, (w, d)),
+            Sight::Stadium => self.stadium(p, lot, face, (w, d)),
+            Sight::Pool => self.pool(p, lot, face, (w, d)),
+            Sight::Fair => self.fair(p, lot, face, (w, d)),
+            Sight::FireHouse => self.fire_house(p, lot, face, (w, d)),
+            Sight::Parking => self.parking(p, lot, face, (w, d)),
+            Sight::Theatre => self.theatre(p, lot, face, (w, d)),
+            Sight::TvTower => self.tv_tower(p, lot, face),
+            Sight::BusStation => self.bus_station(p, lot, face, (w, d)),
+            Sight::Hotel => self.hotel(p, lot, face, w),
+            Sight::Library => self.library(p, lot, face, (w, d)),
         }
     }
 
@@ -399,6 +433,12 @@ impl City {
     pub(crate) fn yards(&mut self, b: &Block, d: District) {
         use Yard::*;
         let list: &[Yard] = match d {
+            District::Panel if self.rich == 0 => &[Dump, Boxes, Washing, Bins, Playground, Dump, Boxes, Washing],
+            District::Old if self.rich == 0 => &[Dump, Washing, Boxes, Bins, Washing, Dump],
+            District::Center if self.rich == 0 => &[Bins, Dump, Washing, Parking],
+            District::Panel if self.rich == 2 => &[Garden, Playground, Parking, Arbour, Court, Garden, Playground, Parking],
+            District::Old if self.rich == 2 => &[Garden, Arbour, Playground, Garden, Parking],
+            District::Center if self.rich == 2 => &[Garden, Parking, Arbour, Garden],
             District::Panel => &[Playground, Court, Parking, Boxes, Washing, Bins, Playground, Arbour, Bins, Parking],
             District::Old => &[Washing, Bins, Arbour, Boxes, Washing, Playground],
             District::Center => &[Parking, Bins, Arbour, Playground],
@@ -418,6 +458,8 @@ impl City {
                 Washing => (6, 4),
                 Bins => (5, 3),
                 Arbour => (5, 5),
+                Garden => (9, 7),
+                Dump => (6, 5),
             };
             for _ in 0..60 {
                 let turn = self.r.chance(0.5);
@@ -438,7 +480,7 @@ impl City {
     }
     /// Ровная земля без спусков в подвал и дверей рядом.
     fn bare(&self, r: Rect) -> bool {
-        (r.z0..=r.z1).all(|z| (r.x0..=r.x1).all(|x| matches!(self.w.get([x, G, z]), B::Grass | B::Gravel | B::Walk | B::Dirt) && (2..8).all(|y| self.w.get([x, G + y, z]) == B::Air)))
+        (r.z0..=r.z1).all(|z| (r.x0..=r.x1).all(|x| matches!(self.w.get([x, G, z]), B::Grass | B::Gravel | B::Walk | B::Dirt | B::Paver) && (2..8).all(|y| self.w.get([x, G + y, z]) == B::Air)))
     }
 
     fn yard(&mut self, what: Yard, p: Pen, (w, d): (i32, i32)) {
@@ -515,7 +557,8 @@ impl City {
                     }
                 }
                 for u in 1..w - 1 {
-                    if self.r.chance(0.7) {
+                    // У стоек бельё висит всегда: по нему видно, что это сушилка.
+                    if self.r.chance(0.7) || u == 1 || u == w - 2 {
                         self.put(p, u, y + 1, 1, B::Cloth);
                     }
                 }
@@ -535,22 +578,63 @@ impl City {
                     if self.r.chance(0.6) { self.loot(p, u, y, 1, B::Crate, Kind::Yard) } else if self.r.chance(0.5) { self.put(p, u, y, 1, B::Metal) }
                 }
             }
-            Yard::Arbour => {
+            Yard::Garden => {
+                // Крест дорожек, в углах цветники за низкой изгородью, посередине фонарь или вазон.
+                let (cu, cv) = (w / 2, d / 2);
                 for u in 0..w {
                     for v in 0..d {
-                        self.put(p, u, G, v, B::WoodD);
-                        self.put(p, u, y + 3, v, B::RoofR);
-                        if (u == 0 || u == w - 1) && (v == 0 || v == d - 1) {
-                            (0..3).for_each(|h| self.put(p, u, y + h, v, B::Log));
+                        let path = u == cu || v == cv || (u - cu).abs() <= 1 && (v - cv).abs() <= 1;
+                        self.put(p, u, G, v, if path { B::Paver } else { B::Grass });
+                        let corner = (u == 0 || u == w - 1) && (v == 0 || v == d - 1);
+                        if !path {
+                            self.put(p, u, y, v, if corner || u == 0 || u == w - 1 { B::Hedge } else { B::Flowers });
                         }
                     }
                 }
-                self.build(p.rect((0, 0), (w - 1, d - 1)));
-                self.put(p, 2, y, 2, B::Table);
-                for (u, v) in [(1, 2), (3, 2), (1, 4), (3, 4)] {
-                    self.put(p, u, y, v, B::Bench);
+                let (x, z) = p.at(cu, cv);
+                self.lantern(x, z, 3);
+                for u in [1, w - 2] {
+                    self.put(p, u, y, cv, B::Bench);
                 }
             }
+            Yard::Dump => {
+                for u in 0..w {
+                    for v in 0..d {
+                        let b = self.r.pick(&[B::Dirt, B::Dirt, B::Dirt, B::Burnt]);
+                        self.put(p, u, G, v, b);
+                    }
+                }
+                // Куча посередине: внизу лом, сверху доски. Вокруг остаётся проход.
+                for (u, v, h) in [(1, 1, 0), (2, 1, 0), (2, 2, 0), (3, 2, 0), (2, 1, 1), (3, 3, 0)] {
+                    let b = self.r.pick(&[B::Metal, B::WoodD, B::Metal, B::Concrete, B::Log]);
+                    self.put(p, u, y + h, v, b);
+                }
+                self.put(p, 1, y, 3, B::Sofa);
+                self.put(p, 0, y, 3, B::Sofa);
+                if self.r.chance(0.6) { self.loot(p, 4, y, 1, B::Crate, Kind::Yard) } else { self.put(p, 4, y, 1, B::Bin) }
+            }
+            Yard::Arbour => self.arbour_at(p),
+        }
+    }
+    /// Беседка 5 на 5: четыре столба, крыша, стол и лавки.
+    pub(crate) fn arbour(&mut self, r: Rect) {
+        self.arbour_at(Pen::new(r, 0));
+    }
+    fn arbour_at(&mut self, p: Pen) {
+        let y = G + 1;
+        for u in 0..5 {
+            for v in 0..5 {
+                self.put(p, u, G, v, B::WoodD);
+                self.put(p, u, y + 3, v, B::RoofR);
+                if (u == 0 || u == 4) && (v == 0 || v == 4) {
+                    (0..3).for_each(|h| self.put(p, u, y + h, v, B::Log));
+                }
+            }
+        }
+        self.build(p.rect((0, 0), (4, 4)));
+        self.put(p, 2, y, 2, B::Table);
+        for (u, v) in [(1, 2), (3, 2), (1, 4), (3, 4)] {
+            self.put(p, u, y, v, B::Bench);
         }
     }
 
@@ -586,21 +670,7 @@ impl City {
                     self.put(p, 1, G + 1, 0, B::Bench);
                     self.put(p, 2, G + 1, 0, B::Bench);
                 } else {
-                    let wall = self.r.pick(&[B::Metal, B::StuccoB, B::StuccoR, B::StuccoG]);
-                    for u in 0..w {
-                        for v in 0..deep {
-                            let edge = u == 0 || u == w - 1 || v == 0 || v == deep - 1;
-                            self.put(p, u, G, v, B::Concrete);
-                            self.put(p, u, G + 4, v, B::Roof);
-                            for h in 1..4 {
-                                let pane = v == 0 && (1..w - 1).contains(&u) && h > 1;
-                                self.put(p, u, G + h, v, if pane { B::Glass } else if edge { wall } else { B::Air });
-                            }
-                        }
-                    }
-                    self.door(p, 1, G + 1, deep - 1);
-                    self.loot(p, 2, G + 1, 1, B::Shelf, Kind::Shop);
-                    self.put(p, 2, G + 2, 1, B::Shelf);
+                    self.kiosk(lot, f.face);
                 }
                 break;
             }

@@ -13,7 +13,7 @@ fn color(b: B) -> [u8; 3] {
         B::Moss => [84, 128, 74],
         B::Water => [60, 110, 180],
         B::Asphalt => [70, 70, 75],
-        B::Mark => [220, 220, 220],
+        B::Mark | B::Chalk => [220, 220, 220],
         B::Walk => [160, 160, 160],
         B::Gravel => [140, 128, 112],
         B::Sand => [215, 200, 140],
@@ -24,12 +24,15 @@ fn color(b: B) -> [u8; 3] {
         B::Door | B::DoorOpen => [230, 120, 20],
         B::Locked => [180, 60, 20],
         B::Boards => [110, 60, 20],
-        B::Glass => [150, 210, 240],
+        B::Glass | B::Grate => [150, 210, 240],
         B::Stair => [255, 0, 200],
         B::Ladder => [200, 0, 255],
         B::Floor => [230, 215, 190],
         B::Tile => [220, 235, 240],
-        B::Fence => [130, 90, 40],
+        B::Fence | B::Picket => [130, 90, 40],
+        B::Iron => [40, 42, 48],
+        B::Profile => [110, 78, 70],
+        B::Flowers => [214, 96, 130],
         B::Roof => [112, 116, 124],
         B::RoofR => [158, 74, 58],
         B::Panel => [186, 186, 180],
@@ -45,6 +48,12 @@ fn color(b: B) -> [u8; 3] {
         B::Carpet => [150, 50, 46],
         B::Parquet => [186, 140, 90],
         B::Lino => [168, 156, 128],
+        B::StuccoY => [214, 170, 90],
+        B::Clinker => [96, 66, 58],
+        B::Siding => [176, 184, 158],
+        B::Paver => [150, 118, 108],
+        B::Granite => [140, 130, 126],
+        B::Hedge => [56, 96, 48],
         B::Bed => [40, 60, 220],
         B::Concrete => [128, 128, 126],
         B::Metal => [96, 112, 128],
@@ -89,6 +98,9 @@ fn main() -> std::io::Result<()> {
         println!("сид {seed}: город {t1:.0?}, граф {:.0?}, проверка {:.0?}; зданий {}, квартир {} (заперто {locked}), ящиков {}; {kinds:?}", t2 - t1, t3 - t2, c.places.len(), c.flats.len(), c.boxes.len());
         let spans: Vec<&str> = c.spans.iter().map(|s| s.1.name()).collect();
         println!("  мосты: {}; {}", spans.len(), spans.join(", "));
+        let events: Vec<String> = c.events.iter().map(|(e, at)| format!("{} {at:?}", e.name())).collect();
+        println!("  следы катастрофы: {}; {}", events.len(), events.join(", "));
+        println!("  записок: {}, из них {} ведут к месту", c.notes.len(), c.notes.values().filter(|n| n.1.is_some()).count());
         print!("{}{report}", streets(&c));
         if !report.ok() {
             bad.push(seed);

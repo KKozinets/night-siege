@@ -2,7 +2,7 @@
 //! Всё это живёт на сервере, гостям по сети о разуме не приходит ничего, кроме слов, которые говорят тела (U-13).
 use hive::{Claude, Limit, Local, Mind, Model};
 use net::Hosting;
-use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf};
+use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf, Slot};
 use sim::{End, Game, Mode, Rules, Setup, Summary};
 use std::{
     sync::{Arc, Mutex, MutexGuard},
@@ -12,7 +12,7 @@ use std::{
 /// Дольше ждать нет смысла: приказ устареет (U-08).
 pub const WAIT: Duration = Duration::from_secs(20);
 /// На таком расстоянии слышно, что говорят тела.
-const EARSHOT: f32 = 30.0;
+pub const EARSHOT: f32 = 30.0;
 /// Память улья в сохранении.
 const BLOCK: &str = "hive";
 
@@ -45,14 +45,23 @@ impl Brain {
         };
         Brain { head, url: l.next().unwrap_or_default(), model: l.next().unwrap_or_default() }
     }
-    #[cfg(test)]
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let head = match self.head {
             Head::Own => "own",
             Head::Local => "local",
             Head::Claude => "claude",
         };
         format!("{head}\n{}\n{}\n", self.url, self.model)
+    }
+    /// Что надо знать о выбранном разуме.
+    pub fn about(&self) -> String {
+        match self.head {
+            Head::Own => "Правила внутри игры. Ничего ставить не нужно, интернет не нужен".into(),
+            Head::Local if self.url.is_empty() => "Нужна программа с моделью на этом компьютере: LM Studio или Ollama".into(),
+            Head::Local => format!("Модель {} по адресу {}", self.model, self.url),
+            Head::Claude if std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty()) => "Ключ найден. Партия тратит деньги с вашего счёта Anthropic, не больше доллара".into(),
+            Head::Claude => "Нет ключа: задайте переменную окружения ANTHROPIC_API_KEY. Без неё думают правила внутри игры".into(),
+        }
     }
     fn model(&self) -> Result<Option<Box<dyn Model>>, String> {
         Ok(match self.head {
@@ -63,9 +72,22 @@ impl Brain {
     }
 }
 
-/// Последнее сохранение, которое открывается: партии по сети или на одного.
-pub fn latest(lan: bool) -> Option<(String, Meta)> {
-    Shelf::default().list().ok()?.into_iter().filter_map(|s| Some((s.slot, s.meta.ok()?))).find(|s| lan != s.1.seats.is_empty())
+/// Сохранения, новые сверху; те, что не открыть, — в конце: о них игрок должен знать и может их удалить.
+pub fn saves() -> Vec<Slot> {
+    Shelf::default().list().unwrap_or_else(|e| {
+        bevy::log::warn!("сохранения: {e}");
+        vec![]
+    })
+}
+/// Когда сохранено, словами. at — секунды с начала 1970 года.
+pub fn ago(at: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    match now.saturating_sub(at) / 60 {
+        0..=1 => "сохранено только что".into(),
+        n @ 2..=59 => format!("сохранено {n} мин назад"),
+        n @ 60..=2879 => format!("сохранено {} ч назад", n / 60),
+        n => format!("сохранено {} дн. назад", n / 1440),
+    }
 }
 
 /// Что видно создателю на паузе.
@@ -75,6 +97,9 @@ pub struct Report {
     pub mind: String,
     /// Когда сохранено или почему не вышло.
     pub save: String,
+    /// Карта улья для отладки, см. `debug`.
+    #[cfg(feature = "dev")]
+    pub glass: crate::debug::Glass,
 }
 pub type Shared = Arc<Mutex<Report>>;
 
@@ -96,7 +121,7 @@ struct Desk {
 
 /// Строка о городе и времени: ею подписано сохранение в списке. В сетевой партии ещё и с кем играли.
 pub fn label(m: &Meta) -> String {
-    let city = format!("Город № {}, день {}", m.setup.seed, m.day);
+    let city = format!("Город {}, день {}", crate::menu::city(&m.setup), m.day);
     // Создатель в списке первый, и это он сам.
     let mates: Vec<&str> = m.seats.iter().skip(1).map(|s| s.name.as_str()).collect();
     if mates.is_empty() { city } else { format!("{city}, с вами {}", mates.join(", ")) }
@@ -116,13 +141,20 @@ fn write(g: &Game, seats: &[Seat], d: &mut Desk, shelf: &Shelf, report: &Shared)
     };
 }
 
-/// Слова улья слышит тот, рядом с кем стоит тело.
-fn speak(g: &mut Game, v: &str) {
+/// Так в журнале начинаются слова улья. По ним же клиент узнаёт, что пора подать голос.
+const SAY: &str = "Они говорят: «";
+/// Что сказал улей, если строка журнала об этом.
+pub fn words(line: &str) -> Option<&str> {
+    line.strip_prefix(SAY)?.strip_suffix('»')
+}
+
+/// Слова улья слышит тот, рядом с кем стоит тело. Засада молчит и слов не передаёт.
+pub fn speak(g: &mut Game, v: &str) {
     for k in 0..g.players.len() {
         let me = g.players[k].p;
         let near = |p: world::V3| (0..3).map(|i| (p[i] - me[i]).powi(2)).sum::<f32>() < EARSHOT * EARSHOT;
-        if g.players[k].up() && g.horde.bodies.iter().any(|b| b.mode != Mode::Dead && near(b.p)) {
-            g.say(k, format!("Они говорят: «{}»", v.trim_matches(['«', '»', '"', ' '])));
+        if g.players[k].up() && g.horde.bodies.iter().enumerate().any(|(i, b)| b.mode != Mode::Dead && !b.asleep && near(b.p) && !g.horde.silent(i)) {
+            g.say(k, format!("{SAY}{}»", v.trim_matches(['«', '»', '"', ' '])));
         }
     }
 }
@@ -138,7 +170,13 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
             let l = shelf.read(&slot, rules).map_err(|e| e.to_string())?;
             let mut d = lock(&desk);
             d.memory = l.blocks.get(BLOCK).cloned();
-            Ok(l.game)
+            let mut g = l.game;
+            if l.older {
+                for k in 0..g.players.len() {
+                    g.say(k, "Последнее сохранение повреждено, открыто предыдущее");
+                }
+            }
+            Ok(g)
         };
         net::Resume { seats: meta.seats, open: Arc::new(open) }
     });
@@ -182,12 +220,28 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
         drop(d);
         let (desk, report, head) = (desk.clone(), report.clone(), brain.head);
         let mut turns = None;
+        #[cfg(feature = "dev")]
+        let mut probe = crate::debug::Probe::default();
         Box::new(move |g| {
             let mut d = lock(&desk);
             let Some(m) = &mut d.mind else { return };
-            m.tick(g);
+            #[cfg(feature = "dev")]
+            probe.listen(g);
+            {
+                #[cfg(feature = "trace")]
+                let _span = bevy::log::info_span!("разум улья").entered();
+                m.tick(g);
+            }
+            #[cfg(feature = "dev")]
+            probe.publish(g, m, &report);
             if let Some(v) = m.voice.take() {
                 speak(g, &v);
+            }
+            // Чему улей научился, узнают все и сразу: это правило партии, а не чьи-то слова.
+            if let Some(l) = m.lesson.take() {
+                for k in 0..g.players.len() {
+                    g.say(k, format!("День {}. {l}", g.day));
+                }
             }
             let now = (m.turns, m.fails);
             if turns != Some(now) {
@@ -220,7 +274,8 @@ fn describe(head: Head, m: &Mind, trouble: Option<&str>) -> String {
     } else if m.turns.0 == 0 {
         format!("{who} думает над первым ходом")
     } else {
-        format!("Улей ведёт {}, последний ответ за {:.0} с", if head == Head::Local { "ваша модель" } else { "Claude" }, m.took.max(1.0))
+        let cost = if head == Head::Claude { format!(". Партия стоила примерно ${}", format!("{:.2}", m.spend().usd).replace('.', ",")) } else { String::new() };
+        format!("Улей ведёт {}, последний ответ за {:.0} с{cost}", if head == Head::Local { "ваша модель" } else { "Claude" }, m.took.max(1.0))
     }
 }
 
@@ -266,5 +321,8 @@ mod tests {
         g.horde.bodies[0].p = [me[0] + 5.0, me[1], me[2]];
         speak(&mut g, "«мы слышим»");
         assert_eq!(g.players[0].log.back().map(|l| l.1.as_str()), Some("Они говорят: «мы слышим»"));
+        // Клиент узнаёт в этой строке те же слова.
+        assert_eq!(g.players[0].log.back().and_then(|l| words(&l.1)), Some("мы слышим"));
+        assert_eq!(words("Не влезло: доска"), None);
     }
 }

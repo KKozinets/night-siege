@@ -1,5 +1,6 @@
 //! У каждого здания своя история: находка, опасность или новый проход, и записка о нём.
 use crate::city::*;
+use crate::tales::{Facts, Tale, Told, Trace};
 use world::*;
 use std::collections::HashSet;
 
@@ -23,9 +24,18 @@ enum S {
 
 const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
 
+/// Из этого складывают наружные стены, перегородки внутри оклеены обоями.
+pub(crate) fn outer_wall(b: B) -> bool {
+    use B::*;
+    matches!(b, Panel | PanelB | PanelT | Brick | BrickY | BrickW | Clinker | Stucco | StuccoG | StuccoR | StuccoB | StuccoY | Siding | Granite | Concrete)
+}
+
 impl City {
-    pub(crate) fn stories(&mut self) {
-        self.bridges_between();
+    /// Отдаёт пустые листки, на которых ещё писать, и следы без записки: проломы и доски между домами.
+    pub(crate) fn stories(&mut self) -> (Told, Vec<Trace>) {
+        let mut traces = vec![];
+        self.bridges_between(&mut traces);
+        let mut told = Told::new();
         for i in 0..self.places.len() {
             let (k, floors) = (self.places[i].kind, self.places[i].floors);
             let big = self.places[i].r.w().max(self.places[i].r.d()) > 30;
@@ -50,35 +60,48 @@ impl City {
                 Kind::Village => vec![self.r.pick(&[S::Hatch, S::Hatch, S::Well, S::Hunter, S::Survivor, S::Garden, S::Cult])],
                 Kind::Hospital => vec![S::Quarantine, S::Shelter],
                 Kind::Police => vec![S::Armory],
-                Kind::School => vec![S::Shelter, S::Nest],
+                // Школы забиты с начала беды; театр, бассейн и библиотека — у каждого своя судьба.
+                Kind::School if ["школа", "институт", "техникум", "детский сад"].iter().any(|s| self.places[i].name.starts_with(s)) => vec![S::Shelter, S::Nest],
+                Kind::School => vec![self.r.pick(&[S::Shelter, S::Shelter, S::Hatch, S::Nest])],
                 Kind::Factory | Kind::Garage => vec![S::Workshop],
+                // Записки части пишет army.
+                Kind::Army => vec![],
+                // И у особенных зданий записки свои.
+                _ if self.civic_notes(i) => vec![],
                 _ => vec![S::Hatch],
             };
             // Пожар первым: он уничтожает на этаже ящики, а с ними и чужие записки.
             let (fire, rest): (Vec<S>, Vec<S>) = list.into_iter().partition(|s| *s == S::Fire);
             for s in fire.into_iter().chain(rest) {
-                self.tell(i, s);
+                self.tell(i, s, &mut told);
             }
             if k == Kind::Flat {
+                self.breach(i, &mut traces);
                 self.roof_things(i);
             }
         }
+        (told, traces)
     }
 
     /// Свободные клетки этажа внутри здания.
-    fn floor_cells(&self, i: usize, f: i32) -> Vec<Cell> {
+    pub(crate) fn floor_cells(&self, i: usize, f: i32) -> Vec<Cell> {
         let r = self.places[i].r;
         let y = G + 1 + f * FLOOR;
-        let mut v = vec![];
+        let (mut v, mut up) = (vec![], vec![]);
         for x in r.x0 + 1..r.x1 {
             for z in r.z0 + 1..r.z1 {
                 let c = [x, y, z];
                 if self.w.get(c) == B::Air && self.w.stand(c) && self.w.get([x, y - 1, z]) != B::Stair {
                     v.push(c);
                 }
+                // Дом на цоколе: пол на блок выше.
+                let c = [x, y + 1, z];
+                if self.w.get(c) == B::Air && self.w.stand(c) && self.w.get([x, y, z]).floor() {
+                    up.push(c);
+                }
             }
         }
-        v
+        if up.is_empty() { v } else { up }
     }
     /// Клетку можно занять, не перегородив проход.
     pub(crate) fn spare(&self, c: Cell) -> bool {
@@ -90,16 +113,21 @@ impl City {
         // Соседний ящик не должен остаться без подхода.
         let shut = RING.iter().step_by(2).any(|(x, z)| {
             let n = [c[0] + x, c[1], c[2] + z];
-            self.w.get(n).loot() && !RING.iter().step_by(2).any(|(a, b)| (*a, *b) != (-x, -z) && self.w.stand([n[0] + a, n[1], n[2] + b]))
+            // Свеча не мешает ходить, но загораживает ящик от руки.
+            let near = |a: i32, b: i32| [n[0] + a, n[1], n[2] + b];
+            self.w.get(n).loot() && !RING.iter().step_by(2).any(|(a, b)| (*a, *b) != (-x, -z) && self.w.stand(near(*a, *b)) && self.w.get(near(*a, *b)) != B::Candle)
         });
-        !doors && !shut && turns == 2 && (0..8).step_by(2).any(|k| !open[k]) && (0..8).step_by(2).any(|k| open[k])
+        // Последняя клетка перед ванной или кроватью: за ящиком до них не добраться.
+        let side = |k: usize| self.w.get([c[0] + RING[k].0, c[1], c[2] + RING[k].1]);
+        let last = (0..8).step_by(2).filter(|&k| open[k]).count() < 2 && (0..8).step_by(2).any(|k| matches!(side(k), B::Bath | B::Bed));
+        !doors && !shut && !last && turns == 2 && (0..8).step_by(2).any(|k| !open[k]) && (0..8).step_by(2).any(|k| open[k])
     }
-    fn put_box(&mut self, c: Cell, b: B, kind: Kind, theme: Theme) {
+    pub(crate) fn put_box(&mut self, c: Cell, b: B, kind: Kind, theme: Theme) {
         self.w.put(c[0], c[1], c[2], b);
         self.boxes.push((c, kind, theme));
     }
     /// Ставит ящики в подходящие места из списка, возвращает где.
-    fn scatter(&mut self, cells: &[Cell], what: &[(B, Theme)], kind: Kind) -> Vec<Cell> {
+    pub(crate) fn scatter(&mut self, cells: &[Cell], what: &[(B, Theme)], kind: Kind) -> Vec<Cell> {
         let mut out = vec![];
         for &(b, t) in what {
             for _ in 0..40 {
@@ -121,12 +149,22 @@ impl City {
         out
     }
     /// Кладёт записку в случайный ящик здания, но не в сам тайник.
-    fn note(&mut self, i: usize, not: Option<Cell>, text: String, about: Option<Cell>) {
+    pub(crate) fn note(&mut self, i: usize, not: Option<Cell>, text: String, about: Option<Cell>) -> Option<Cell> {
         let r = self.places[i].r;
         let can: Vec<Cell> = self.boxes.iter().map(|b| b.0).filter(|c| r.has(c[0], c[2]) && Some(*c) != not && !self.notes.contains_key(c)).collect();
-        if !can.is_empty() {
-            let c = self.r.pick(&can);
-            self.notes.insert(c, (text, about));
+        if can.is_empty() {
+            return None;
+        }
+        let c = self.r.pick(&can);
+        self.notes.insert(c, (text, about));
+        Some(c)
+    }
+    /// Кладёт пустой листок: что на нём написано, решит `tales::deal`. Если тайнику `stash` не нашлось места,
+    /// обещать нечего, и листок остаётся пустым. Врачи пишут не о тайнике.
+    fn leaf(&mut self, i: usize, stash: Option<Cell>, about: Option<Cell>, tale: Tale, facts: Facts, told: &mut Told) {
+        let page = self.note(i, stash, String::new(), about);
+        if stash.is_some() || tale == Tale::Doctor {
+            told.extend(page.map(|c| (c, tale, facts.words())));
         }
     }
     /// Комнаты квартиры за входной дверью: меньшая из двух сторон двери.
@@ -145,9 +183,10 @@ impl City {
                 }
                 for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                     let n = [c[0] + x, c[1], c[2] + z];
-                    if self.w.get(n) == B::Stair || self.flats.contains_key(&n) && n != door {
+                    // На улицу из квартиры попадают через подъезд: сторона двери, откуда выходят наружу, не квартира.
+                    if self.w.get(n) == B::Stair || self.flats.contains_key(&n) && n != door || self.w.stand(n) && !self.roofed(n[0], n[2]) {
                         hall = true;
-                    } else if self.w.stand(n) && seen.insert(n) && seen.len() < 160 {
+                    } else if self.w.stand(n) && seen.insert(n) && seen.len() < 420 {
                         q.push(n);
                     }
                 }
@@ -158,7 +197,7 @@ impl City {
         }
         best.unwrap_or_default()
     }
-    fn flat_of(&mut self, i: usize, low: i32) -> Option<(Cell, Vec<Cell>, u32)> {
+    pub(crate) fn flat_of(&mut self, i: usize, low: i32) -> Option<(Cell, Vec<Cell>, u32)> {
         let r = self.places[i].r;
         let mut can: Vec<(Cell, u32)> = self.flats.iter().filter(|(c, _)| r.has(c[0], c[2]) && c[1] >= G + 1 + low * FLOOR && self.w.get(**c) != B::Boards).map(|(c, n)| (*c, *n)).collect();
         can.sort();
@@ -175,15 +214,15 @@ impl City {
         None
     }
 
-    fn tell(&mut self, i: usize, s: S) {
-        let (r, floors, kind, name) = (self.places[i].r, self.places[i].floors, self.places[i].kind, self.places[i].name.clone());
+    fn tell(&mut self, i: usize, s: S, told: &mut Told) {
+        let (r, floors, kind) = (self.places[i].r, self.places[i].floors, self.places[i].kind);
         let stash = (B::Crate, Theme::Stash);
         match s {
             S::Cellar => {
                 let y = G - 3;
                 let cells: Vec<Cell> = (r.x0 + 1..r.x1).flat_map(|x| (r.z0 + 1..r.z1).map(move |z| [x, y, z])).filter(|c| self.w.get(*c) == B::Air && self.w.stand(*c)).collect();
                 if let Some(&c) = self.scatter(&cells, &[stash], kind).first() {
-                    self.note(i, Some(c), format!("«Если не вернусь: всё спрятал в подвале, {name}. Ящик у стены, не проходите мимо. Со двора туда есть отдельный вход».",), Some(c));
+                    self.leaf(i, Some(c), Some(c), Tale::Cellar, Facts::default(), told);
                 }
             }
             S::Roof => {
@@ -204,7 +243,7 @@ impl City {
                         self.put_box([c[0], c[1], c[2] - 1], B::Crate, kind, Theme::Stash);
                         self.w.put(c[0] + 1, c[1], c[2] + 2, B::Candle);
                         let at = [c[0], c[1], c[2] - 1];
-                        self.note(i, Some(at), format!("«Мы на крыше, {name}. По пожарной лестнице они не лезут. Есть палатка и еда. Стучи три раза».",), Some(at));
+                        self.leaf(i, Some(at), Some(at), Tale::Roof, Facts::default(), told);
                         return;
                     }
                 }
@@ -214,21 +253,21 @@ impl City {
                 self.burn(i, f);
                 let cells = self.floor_cells(i, f);
                 let c = self.scatter(&cells, &[(B::Locker, Theme::Stash)], kind).first().copied();
-                self.note(i, c, format!("«{} этаж выгорел в первую ночь. Говорят, сейф хозяина цел, но пол там проваливается».", f + 1), c);
+                self.leaf(i, c, c, Tale::Fire, Facts { floor: f + 1, ..Facts::default() }, told);
             }
             S::Survivor => {
                 let door = if kind == Kind::Village { None } else { self.flat_of(i, 1) };
-                let (cells, what) = match door {
+                let (cells, tale, facts) = match door {
                     Some((d, v, n)) => {
                         self.w.put(d[0], d[1], d[2], B::Boards);
                         self.w.put(d[0], d[1] + 1, d[2], B::Boards);
-                        (v, format!("квартира {n}, этаж {}", (d[1] - G - 1) / FLOOR + 1))
+                        (v, Tale::Flat, Facts { flat: n, floor: (d[1] - G - 1) / FLOOR + 1, day: 0 })
                     }
-                    None => (self.floor_cells(i, 0), "дом".into()),
+                    None => (self.floor_cells(i, 0), Tale::House, Facts::default()),
                 };
                 let day = self.r.range(9, 40);
                 let c = self.scatter(&cells, &[stash, (B::Candle, Theme::Plain), (B::Crate, Theme::Hoarder)], kind);
-                self.note(i, c.first().copied(), format!("Дневник: «День {day}. Заколотил дверь ({what}). Они проходят мимо и говорят хором. Вчера назвали меня по имени. Воды ещё много. Ухожу через балкон, остальное берите».",), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), tale, Facts { day, ..facts }, told);
             }
             S::Nest => {
                 let f = if floors > 1 { self.r.range(0, floors) } else { 0 };
@@ -250,7 +289,7 @@ impl City {
                 let c = self.scatter(&cells, &[stash, stash], kind);
                 let mid = *cells[cells.len() / 2..].iter().chain(&cells).find(|c| self.w.stand(**c) && self.w.get(**c) == B::Air).unwrap_or(&cells[0]);
                 self.nests.push(mid);
-                self.note(i, c.first().copied(), format!("«Не ходите на {} этаж. Они там спят стоя, стены мокрые. У них остались все наши вещи».", f + 1), Some(mid));
+                self.leaf(i, c.first().copied(), Some(mid), if kind == Kind::Flat { Tale::Nest } else { Tale::Ward }, Facts { floor: f + 1, ..Facts::default() }, told);
             }
             S::Garden => {
                 let cells = match self.flat_of(i, 0) {
@@ -264,7 +303,7 @@ impl City {
                     }
                 }
                 let c = self.scatter(&cells, &[(B::Crate, Theme::Hoarder), (B::Shelf, Theme::Hoarder), (B::Candle, Theme::Plain)], kind);
-                self.note(i, c.first().copied(), "«Картошка в ванной взошла! Огурцы в зале. Нам хватит до весны, если не жечь свет по ночам».".into(), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Garden, Facts::default(), told);
             }
             S::Cult => {
                 let cells = match self.flat_of(i, 0) {
@@ -273,7 +312,7 @@ impl City {
                 };
                 self.scatter(&cells, &[(B::Candle, Theme::Plain); 5], kind);
                 let c = self.scatter(&cells, &[(B::Crate, Theme::Doctor)], kind);
-                self.note(i, c.first().copied(), "«Оно не злое. Оно слушает. Кто измажется его слизью, того не тронут, пока не побежит. Мы проверяли».".into(), None);
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Cult, Facts::default(), told);
             }
             S::Hatch => {
                 let cells = self.floor_cells(i, 0);
@@ -286,7 +325,9 @@ impl City {
                         continue;
                     }
                     let Some(at) = self.pit(c, 2, kind) else { continue };
-                    self.note(i, Some(at), format!("«Под полом погреб, {name}. Люк в комнате у стены. Дед рыл ещё в войну».",), Some(at));
+                    let shop = ["супермаркет", "продукты", "хозтовары", "крытый рынок", "рынок", "заправка"].iter().any(|n| self.places[i].name.starts_with(n));
+                    let tale = if kind == Kind::Village { Tale::Hatch } else if shop { Tale::Store } else { Tale::Vault };
+                    self.leaf(i, Some(at), Some(at), tale, Facts::default(), told);
                     return;
                 }
             }
@@ -305,35 +346,36 @@ impl City {
                             self.w.put(c[0] + x, G + 1, c[2] + z, if (x, z) == (0, 0) { B::Ladder } else { B::Concrete });
                         }
                     }
-                    self.note(i, Some(at), "«Колодец сухой с прошлого лета. Самое ценное спустили туда, внизу боковая камера».".into(), Some(at));
+                    self.leaf(i, Some(at), Some(at), Tale::Well, Facts::default(), told);
                     return;
                 }
             }
             S::Hunter => {
                 let cells = self.floor_cells(i, 0);
                 let c = self.scatter(&cells, &[(B::Locker, Theme::Hunter), (B::Locker, Theme::Stash)], kind);
-                self.note(i, c.first().copied(), "«Ружьё сдал, а наградной в сейфе. Патроны там же. Стрелять только если конец: на выстрел придут все».".into(), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Hunter, Facts::default(), told);
             }
             S::Shelter => {
                 let cells = self.floor_cells(i, floors - 1);
                 self.scatter(&cells, &[(B::Bed, Theme::Plain); 6], kind);
                 let c = self.scatter(&cells, &[stash, (B::Crate, Theme::Hoarder), (B::Candle, Theme::Plain), (B::Candle, Theme::Plain)], kind);
-                self.note(i, c.first().copied(), format!("Объявление: «Пункт сбора на {floors} этаже. Воду выдаём по утрам». Ниже от руки: «За нами никто не приехал».",), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Shelter, Facts { floor: floors, ..Facts::default() }, told);
             }
             S::Armory => {
                 let f = self.r.range(0, floors);
                 let cells = self.floor_cells(i, f);
                 let c = self.scatter(&cells, &[(B::Locker, Theme::Hunter), (B::Locker, Theme::Hunter), (B::Locker, Theme::Stash)], kind);
-                self.note(i, c.first().copied(), format!("Рапорт: «Оружейную перенесли на {} этаж. Ключ у дежурного. Дежурный больше не отзывается на имя».", f + 1), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Armory, Facts { floor: f + 1, ..Facts::default() }, told);
             }
             S::Quarantine => {
-                self.tell(i, S::Nest);
-                self.note(i, None, "Журнал врача: «Они слышат друг друга не сразу. Больному нужна секунда, чтобы увиденное дошло до остальных. Если успеть, остальные не узнают».".into(), None);
+                self.tell(i, S::Nest, told);
+                let nest = self.nests.last().copied();
+                self.leaf(i, None, nest, Tale::Doctor, Facts::default(), told);
             }
             S::Workshop => {
                 let cells: Vec<Cell> = self.floor_cells(i, 0);
                 let c = self.scatter(&cells, &[(B::Crate, Theme::Master), (B::Crate, Theme::Master), (B::Locker, Theme::Parts)], kind);
-                self.note(i, c.first().copied(), "Накладная: «Топоры и инструмент сложены в железный шкаф. Лишнего не брать, всё посчитано».".into(), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Workshop, Facts::default(), told);
             }
         }
     }
@@ -349,7 +391,7 @@ impl City {
                 }
             }
         }
-        for y in G - 4..=G {
+        for y in G - 4..c[1] {
             self.w.put(c[0], y, c[2], B::Ladder);
         }
         let at = [c[0] + (gap + 1) * side, G - 4, c[2]];
@@ -363,16 +405,27 @@ impl City {
         let y = G + 1 + f * FLOOR;
         for x in r.x0..=r.x1 {
             for z in r.z0..=r.z1 {
+                // Под наружной стеной нет пола. По нему видно, что дерево здесь — стена или угол дома, а не мебель:
+                // сгорев, оно оставило бы в срезанном углу дыру наружу и нишу, куда не попасть.
+                let timber = !self.w.get([x, y - 1, z]).floor();
                 let edge = x == r.x0 || x == r.x1 || z == r.z0 || z == r.z1;
                 for h in 0..3 {
                     let c = [x, y + h, z];
                     let b = self.w.get(c);
+                    // Наружная стена бывает и внутри прямоугольника: у террас, дворов-колодцев и выступов.
+                    let edge = edge || outer_wall(b) || timber && matches!(b, B::Wood | B::WoodD);
                     let new = match b {
+                        // Окно лестничной площадки начинается этажом ниже: без верхнего стекла в него можно свалиться.
+                        B::Glass if h == 0 => b,
                         B::Glass => B::Air,
-                        B::Air | B::Stair | B::Ladder | B::Fence => b,
+                        B::Air | B::Stair | B::Tile | B::Ladder | B::Fence | B::Log | B::Leaves => b,
                         // Железная дверь на балкон уцелела, комнатные сгорели.
                         B::Door | B::DoorOpen | B::Locked => if edge { b } else { B::Air },
-                        _ if edge => if self.r.chance(0.5) { B::Burnt } else { b },
+                        // Огонь вырывался из окон: над проёмом стена чёрная, в простенках закопчена пятнами.
+                        _ if edge => {
+                            let hole = h == 2 && self.w.get([x, y + 1, z]) == B::Air;
+                            if self.r.chance(if hole { 0.95 } else { [0.04, 0.12, 0.25][h as usize] }) { B::Burnt } else { b }
+                        }
                         B::Wallpaper => if h > 0 && self.r.chance(0.3) { B::Air } else { B::Burnt },
                         b if b.loot() => B::Air,
                         _ => if self.r.chance(0.6) { B::Air } else { B::Burnt },
@@ -404,7 +457,7 @@ impl City {
     }
 
     /// Доски между крышами и проломы в общих стенах соседних домов.
-    fn bridges_between(&mut self) {
+    fn bridges_between(&mut self, traces: &mut Vec<Trace>) {
         for i in 0..self.places.len() {
             for j in i + 1..self.places.len() {
                 let (p, q) = (self.places[i].clone(), self.places[j].clone());
@@ -432,6 +485,7 @@ impl City {
                                 self.w.put(c[0], c[1], c[2], B::Air);
                             }
                         }
+                        traces.push((Tale::Passage, i, j, at(from, y, s)));
                     }
                 } else if (3..=9).contains(&gap) && p.floors == q.floors && self.r.chance(0.55) {
                     let y = G + p.floors * FLOOR;
@@ -444,9 +498,47 @@ impl City {
                             self.w.put(c[0], c[1], c[2], B::WoodD);
                             self.w.put(c[0], c[1] + 1, c[2], B::Air);
                         }
+                        traces.push((Tale::Plank, i, j, at((from + to) / 2, y + 1, s)));
                     }
                 }
             }
+        }
+    }
+
+    /// Проломы между соседними квартирами: мародёры не ломали двери, а шли сквозь стены.
+    fn breach(&mut self, i: usize, traces: &mut Vec<Trace>) {
+        let floors = self.places[i].floors;
+        if floors < 3 || !self.r.chance(0.45) {
+            return;
+        }
+        for _ in 0..self.r.range(1, 2 + floors / 3) {
+            let f = self.r.range(1, floors);
+            let y = G + 1 + f * FLOOR;
+            let r = self.places[i].r;
+            let mut can = vec![];
+            for x in r.x0 + 2..r.x1 - 1 {
+                for z in r.z0 + 2..r.z1 - 1 {
+                    if (0..3).any(|h| self.w.get([x, y + h, z]) != B::Wallpaper) {
+                        continue;
+                    }
+                    for (a, b) in [(1, 0), (0, 1)] {
+                        let sides = [[x + a, y, z + b], [x - a, y, z - b]];
+                        let ends = [[x + b, y, z + a], [x - b, y, z - a]];
+                        let solid = ends.iter().all(|&c| self.w.get(c) == B::Wallpaper);
+                        if solid && sides.iter().all(|&c| self.w.stand(c) && self.w.get(c) == B::Air && !self.by_door(c[0], y, c[2], 1)) {
+                            can.push([x, y, z]);
+                        }
+                    }
+                }
+            }
+            if can.is_empty() {
+                continue;
+            }
+            let c = self.r.pick(&can);
+            for h in 0..2 {
+                self.w.put(c[0], y + h, c[2], B::Air);
+            }
+            traces.push((Tale::Breach, i, i, c));
         }
     }
 
@@ -454,7 +546,8 @@ impl City {
     fn roof_things(&mut self, i: usize) {
         let floors = self.places[i].floors;
         let mut cells = self.floor_cells(i, floors);
-        cells.retain(|c| self.w.get([c[0], c[1] - 1, c[2]]) == B::Roof);
+        // Под открытым небом: в будке над лестницей антенна перегородит выход.
+        cells.retain(|c| self.w.get([c[0], c[1] - 1, c[2]]) == B::Roof && (1..5).all(|y| self.w.get([c[0], c[1] + y, c[2]]) == B::Air));
         if cells.len() < 25 {
             return;
         }

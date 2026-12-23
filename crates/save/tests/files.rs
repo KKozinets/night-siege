@@ -29,8 +29,17 @@ fn shelf_keeps_the_previous_file() {
     fs::write(&file, &good[..good.len() / 2]).unwrap();
     let l = s.read(&slot, Rules::standard()).unwrap();
     assert_eq!((l.meta.name.as_str(), l.older), ("Утро", true));
-    let list = s.list().unwrap();
-    assert!(matches!(list[0].meta, Err(Error::Broken(_))), "в списке видно, что файл повреждён");
+    assert_eq!(s.list().unwrap()[0].meta.as_ref().unwrap().name, "Утро", "в списке та запись, которая откроется");
+    // Партию продолжили и сохранили: битый файл не вытесняет целую прошлую запись.
+    s.write(&slot, &g, "Вечер", &[], &Blocks::new()).unwrap();
+    fs::write(&file, b"").unwrap();
+    assert_eq!(s.read(&slot, Rules::standard()).unwrap().meta.name, "Утро");
+    fs::write(&file, &good[..good.len() / 2]).unwrap();
+    // Испорчены обе: открывать нечего, и список это говорит.
+    let old = file.with_extension("nsave-old");
+    let spare = fs::read(&old).unwrap();
+    fs::write(&old, &spare[..spare.len() / 2]).unwrap();
+    assert!(matches!(s.list().unwrap()[0].meta, Err(Error::Broken(_))), "в списке видно, что файл повреждён");
     s.remove(&slot).unwrap();
     assert!(s.list().unwrap().is_empty());
     assert!(matches!(s.read(&slot, Rules::standard()), Err(Error::Io(_))));
@@ -41,8 +50,8 @@ fn shelf_keeps_the_previous_file() {
 }
 
 fn end(seed: u64, lived: f64, difficulty: Difficulty, end: End) -> Summary {
-    let setup = Setup { difficulty, escape: end == End::Won, ..Setup::new(seed, &Rules::standard()) };
-    Summary { setup, end, lived, day: 1, kills: 0, searched: 0, players: vec![Fate { lived, kills: 0, cause: None }] }
+    let setup = Setup { difficulty, aim: if end == End::Won { sim::Aim::Car } else { sim::Aim::Hold }, ..Setup::new(seed, &Rules::standard()) };
+    Summary { setup, end, lived, day: 1, kills: 0, searched: 0, players: vec![Fate { lived, kills: 0, cause: None, flown: false }] }
 }
 
 #[test]

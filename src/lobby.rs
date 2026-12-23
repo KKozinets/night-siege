@@ -3,8 +3,8 @@
 use crate::{
     Phase,
     input::Controls,
-    keeper::{self, Brain, Shared, label, latest},
-    menu::{Menu, Page, fields},
+    keeper::{self, Brain, Head, Shared, label},
+    menu::{Menu, Page, fields, low},
     session::Session,
     ui::*,
 };
@@ -12,27 +12,35 @@ use bevy::{
     input_focus::{FocusCause, InputFocus, tab_navigation::TabIndex},
     prelude::*,
     text::{EditableText, EditableTextFilter, FontWeight, TextCursorStyle, TextEdit},
-    ui::InteractionDisabled,
+    ui::{InteractionDisabled, UiGlobalTransform},
     ui_widgets::TextInput,
 };
 use net::{Client, Finder, Found, Hosting, MAX_PLAYERS, Member, News, Ticket};
 use save::{Meta, Shelf};
 use sim::{Input, Rules, Setup};
-use std::{net::SocketAddr, path::PathBuf};
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 /// Сколько секунд ждать ответа по введённому адресу, прежде чем сказать, что там пусто.
 const PATIENCE: f32 = 4.0;
-/// Правый столбец лобби: настройки партии.
-const RIGHT: f32 = 860.0;
+/// Правый столбец лобби, настройки партии: под мышь и под пальцы.
+const RIGHT: [f32; 2] = [860.0, 640.0];
 
 /// Связь, пока партия не на экране, и поиск лобби.
 #[derive(Resource)]
 pub struct Lobby {
     pub client: Option<Client>,
     solo: bool,
+    /// Партия открыта из сохранения: если не выйдет, вернуться к списку.
+    loaded: bool,
     finder: Option<Finder>,
     /// Адрес, который ввели, и сколько его ждут.
     asked: Option<(String, f32)>,
+    /// Кто ответил по введённому адресу: строка для экрана поиска.
+    answer: String,
     /// Имя, под которым игрока видят остальные.
     name: String,
     /// Постоянный номер игрока: по нему он получает своего человека в продолженной партии.
@@ -44,7 +52,9 @@ pub struct Lobby {
     /// Пропуск на своё место в партии, из которой выбросило.
     ticket: Option<Ticket>,
     /// Кто думает за улей в партиях, которые создаёт этот игрок.
-    brain: Brain,
+    pub brain: Brain,
+    /// Поиск модели на этом компьютере.
+    probe: Arc<Mutex<Probe>>,
     /// Куда сохраняются партии, которые он создаёт.
     shelf: Shelf,
     /// Что сервер на этом компьютере говорит создателю.
@@ -63,10 +73,28 @@ fn keep(name: &str, text: &str) {
 }
 
 /// Кто думает за улей: файл рядом с игрой, иначе в профиле.
-fn choice() -> Brain {
+fn brain_file() -> PathBuf {
     let near = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("brain.txt")));
-    let text = near.into_iter().chain([file("brain.txt")]).find_map(|p| std::fs::read_to_string(p).ok());
-    text.map(|t| Brain::parse(&t)).unwrap_or_default()
+    near.filter(|p| p.exists()).unwrap_or_else(|| file("brain.txt"))
+}
+fn choice() -> Brain {
+    std::fs::read_to_string(brain_file()).map(|t| Brain::parse(&t)).unwrap_or_default()
+}
+
+/// Чем занят поиск модели и что он нашёл.
+#[derive(Default)]
+struct Probe {
+    busy: bool,
+    said: String,
+    found: Option<(String, String)>,
+}
+/// Модель отвечает: какая и успевает ли.
+fn verdict(model: &str, r: Result<f32, String>) -> String {
+    match r {
+        Ok(s) if s <= keeper::WAIT.as_secs_f32() => format!("{model}: ответ за {s:.0} с, годится"),
+        Ok(s) => format!("{model}: ответ за {s:.0} с, это долго. Нужно не больше {} с, иначе думают правила внутри игры", keeper::WAIT.as_secs()),
+        Err(e) => format!("{model} не годится: {e}. Пока думают правила внутри игры"),
+    }
 }
 
 /// Номер игрока придумывается один раз на этом компьютере.
@@ -83,13 +111,68 @@ impl Lobby {
     pub fn new() -> Self {
         let name = std::fs::read_to_string(file("name.txt")).ok().or_else(|| std::env::var("USERNAME").ok()).unwrap_or_default();
         let ticket = std::fs::read_to_string(file("ticket.txt")).ok().and_then(|t| t.parse().ok());
-        Lobby { client: None, solo: false, finder: None, asked: None, name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, brain: choice(), shelf: Shelf::default(), report: default() }
+        Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, brain: choice(), probe: default(), shelf: Shelf::default(), report: default() }
+    }
+    /// Кто будет думать за улей в следующей партии.
+    pub fn think(&mut self, h: Head) {
+        self.brain.head = h;
+        self.keep_brain();
+        if h == Head::Local {
+            self.hunt();
+        }
+    }
+    fn keep_brain(&self) {
+        let path = brain_file();
+        if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, self.brain.text())) {
+            warn!("{}: {e}", path.display());
+        }
+    }
+    /// Найти модель и спросить её о чём-нибудь. Идёт в стороне: ответа ждут долго.
+    fn hunt(&mut self) {
+        let mut p = keeper::lock(&self.probe);
+        if p.busy {
+            return;
+        }
+        (p.busy, p.said) = (true, "Ищу модель на этом компьютере".into());
+        drop(p);
+        let (probe, old) = (self.probe.clone(), (self.brain.url.clone(), self.brain.model.clone()));
+        std::thread::spawn(move || {
+            // Адрес, вписанный руками, может быть и на другом компьютере: он важнее найденного.
+            let known = (!old.0.is_empty()).then(|| hive::Local::check(&old.0, &old.1, keeper::WAIT * 2)).filter(Result::is_ok).map(|r| (old.clone(), r));
+            let Some((url, model)) = known.as_ref().map(|k| k.0.clone()).or_else(|| hive::Local::find(&hive::PORTS)) else {
+                *keeper::lock(&probe) = Probe { said: "Модель не отвечает. Запустите LM Studio или Ollama, загрузите модель и нажмите ещё раз".into(), ..default() };
+                return;
+            };
+            let r = match known {
+                Some((_, r)) => r,
+                None => {
+                    let mut p = keeper::lock(&probe);
+                    (p.said, p.found) = (format!("Нашлась {model}, проверяю ответ"), Some((url.clone(), model.clone())));
+                    drop(p);
+                    hive::Local::check(&url, &model, keeper::WAIT * 2)
+                }
+            };
+            let mut p = keeper::lock(&probe);
+            (p.busy, p.said) = (false, verdict(&model, r));
+        });
+    }
+    /// Что показать под выбором разума. Найденная модель сразу запоминается.
+    pub fn thinker(&mut self) -> String {
+        let (found, said) = {
+            let mut p = keeper::lock(&self.probe);
+            (p.found.take(), p.said.clone())
+        };
+        if let Some((url, model)) = found {
+            (self.brain.url, self.brain.model) = (url, model);
+            self.keep_brain();
+        }
+        if self.brain.head == Head::Local && !said.is_empty() { said } else { self.brain.about() }
     }
     fn begin(&mut self, c: std::io::Result<Client>, solo: bool) -> Result<(), String> {
         // Прошлая связь закрывается раньше, чем начнётся новая.
         self.client = None;
         self.client = Some(c.map_err(|e| format!("Не получилось открыть сеть: {e}"))?.known_as(self.id));
-        (self.solo, self.told, self.finder, self.asked) = (solo, None, None, None);
+        (self.solo, self.loaded, self.told, self.finder, self.asked) = (solo, false, None, None, None);
         self.news.clear();
         Ok(())
     }
@@ -102,7 +185,9 @@ impl Lobby {
     pub fn load(&mut self, slot: String, meta: Meta) -> Result<(), String> {
         let lan = !meta.seats.is_empty();
         let hosting = self.hosting(meta.setup, lan, Some((slot, meta)));
-        self.begin(if lan { Client::host(&self.name, hosting) } else { Client::solo(&self.name, hosting) }, !lan)
+        self.begin(if lan { Client::host(&self.name, hosting) } else { Client::solo(&self.name, hosting) }, !lan)?;
+        self.loaded = true;
+        Ok(())
     }
     pub fn host(&mut self, setup: Setup) -> Result<(), String> {
         self.begin(Client::host(&self.name, self.hosting(setup, true, None)), false)
@@ -111,17 +196,28 @@ impl Lobby {
         keeper::hosting(&self.name, setup, &self.brain, lan, load, self.shelf.clone(), &self.report)
     }
     pub fn join(&mut self, addr: SocketAddr) -> Result<(), String> {
+        self.guest();
         self.begin(Client::join(addr, &self.name, Rules::standard()), false)
+    }
+    /// Чужую партию хранит её создатель: слова своего сервера о прошлой партии к ней не относятся.
+    fn guest(&self) {
+        *keeper::lock(&self.report) = default();
     }
     /// На своё место в партии, которая ещё идёт.
     pub fn rejoin(&mut self) -> Result<(), String> {
         let Some(t) = self.ticket.clone() else { return Ok(()) };
+        self.guest();
         self.begin(Client::rejoin(&t, &self.name, Rules::standard()), false)
     }
-    /// Уйти самому: возвращаться уже некуда.
+    /// Уйти самому. Из лобби возвращаться некуда, а в партию, которая без нас идёт дальше, можно попробовать ещё раз.
     pub fn leave(&mut self) {
-        self.client = None;
-        self.forget();
+        if self.client.take().is_some_and(|c| c.phase() == net::Phase::Lobby) {
+            self.forget();
+        }
+    }
+    /// Последняя партия — на одного.
+    pub fn alone(&self) -> bool {
+        self.solo
     }
     pub fn forget(&mut self) {
         if self.ticket.take().is_some() {
@@ -140,6 +236,7 @@ impl Lobby {
         if let Some(f) = &mut self.finder {
             f.ask(address)?;
             self.asked = Some((address.trim().into(), 0.0));
+            self.answer.clear();
         }
         Ok(())
     }
@@ -161,7 +258,12 @@ pub fn drive(mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, time: Res<Time<Real>>
     let l = &mut *l;
     let Some(c) = &mut l.client else { return };
     let was = c.phase();
-    c.poll(time.delta_secs(), &Input::default());
+    let [yaw, pitch] = c.look();
+    c.poll(time.delta_secs(), &Input { yaw, pitch, ..Input::default() });
+    if l.solo && c.phase() == net::Phase::Playing && c.view().time > 0.0 {
+        // Партия ждёт, пока её не видно: дорисовываются краски и дома.
+        c.pause(true);
+    }
     for n in c.take_news() {
         match n {
             News::Joined(who) if l.told.is_some() => l.news = format!("{who} теперь в лобби"),
@@ -176,7 +278,7 @@ pub fn drive(mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, time: Res<Time<Real>>
         net::Phase::Lost(why) => {
             // Почему не началась одиночная партия, сказано в новостях: лобби у неё нет.
             menu.error = Some(if why == net::Why::Start { std::mem::take(&mut l.news) } else { why.to_string() });
-            menu.page = if l.solo { Page::New } else { Page::Net };
+            menu.page = if !l.solo { Page::Net } else if l.loaded { Page::Saves } else { Page::New };
             l.client = None;
             if *phase.get() == Phase::Loading {
                 next.set(Phase::Menu);
@@ -227,7 +329,9 @@ pub fn play(mut s: ResMut<Session>, mut c: ResMut<Controls>, time: Res<Time<Real
 
 /// Партия ушла с экрана. Если все собираются снова, связь остаётся, иначе закрывается.
 fn back(world: &mut World) {
-    let Some(c) = world.remove_resource::<Session>().and_then(Session::into_client) else { return };
+    let Some(mut c) = world.remove_resource::<Session>().and_then(Session::into_client) else { return };
+    // Кто ушёл и вернулся за партию, в лобби уже не новость.
+    c.take_news();
     let phase = c.phase();
     let mut l = world.resource_mut::<Lobby>();
     match phase {
@@ -272,6 +376,8 @@ enum Field {
 pub enum Body {
     /// Найденные лобби.
     List,
+    /// Последняя сохранённая партия по сети.
+    Resume,
     /// Игроки в лобби.
     Mates,
     /// Настройки глазами гостя.
@@ -304,7 +410,8 @@ fn field(p: &mut ChildSpawnerCommands, f: &Fonts, what: Field, value: &str, widt
         TextFont { font: f.head.clone().into(), font_size: FontSize::Px(32.0), weight: FontWeight(400), ..default() },
         TextColor(BONE),
         TextCursorStyle { color: RUST, selection_color: RUST.with_alpha(0.45), unfocused_selection_color: Color::NONE, ..default() },
-        Node { width: px(width), padding: UiRect::axes(px(12), px(4)), border: UiRect::all(px(2)), ..default() },
+        // Под палец поле высотой с кнопку.
+        Node { width: px(width), padding: UiRect::axes(px(12), px(f.pick(4.0, 18.0))), border: UiRect::all(px(2)), ..default() },
         BorderColor::all(DIM),
     ));
 }
@@ -315,19 +422,14 @@ fn line(p: &mut ChildSpawnerCommands, f: &Fonts, name: &str, fill: impl FnOnce(&
         fill(p);
     });
 }
-fn escape(p: &mut ChildSpawnerCommands, f: &Fonts, what: &str) {
-    p.spawn(row(16.0)).with_children(|p| {
-        p.spawn(key(f, "Esc", DIM));
-        p.spawn(text(f, what, TEXT, DIM));
-    });
-}
-fn low() -> Node {
-    Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }
-}
+const HELP: &str = "Если лобби само не появилось. Создатель видит свой адрес у себя в лобби, например 192.168.1.5";
 
 /// Страница поиска.
 pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
     p.spawn(title(f, "ИГРА ПО СЕТИ"));
+    if f.touch {
+        return search_by_hand(p, f, l);
+    }
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(40), ..at(LEFT, BODY) }).with_children(|p| {
         line(p, f, "Ваше имя", |p| field(p, f, Field::Name, &l.name, 420.0));
         line(p, f, "Лобби рядом", |p| {
@@ -339,33 +441,54 @@ pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
                     field(p, f, Field::Address, "", 280.0);
                     p.spawn(item(f, "Найти", 32.0, Press::Ask));
                 });
-                p.spawn(text(f, "Если лобби само не появилось. Создатель видит свой адрес у себя в лобби, например 192.168.1.5", TEXT, DIM));
+                p.spawn(text(f, HELP, TEXT, DIM));
             });
         });
     });
-    p.spawn(low()).with_children(|p| {
+    p.spawn(low(f)).with_children(|p| {
         p.spawn((Notice, text(f, "", TEXT, ALARM)));
-        if let Some((_, m)) = latest(true) {
-            p.spawn(row(28.0)).with_children(|p| {
-                p.spawn(item(f, "Продолжить партию", ITEM, Press::Load(true)));
-                p.spawn(text(f, label(&m), TEXT, DIM));
-            });
-        }
-        if l.ticket.is_some() {
-            p.spawn(item(f, "Вернуться в прошлую партию", ITEM, Press::Rejoin));
-        }
-        p.spawn(item(f, "Создать лобби", ITEM, Press::Host));
+        ways(p, f, l);
         escape(p, f, "Назад");
     });
+}
+/// Куда зайти без адреса.
+fn ways(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
+    p.spawn((Body::Resume, row(28.0)));
+    if l.ticket.is_some() {
+        p.spawn(item(f, "Вернуться в прошлую партию", ITEM, Press::Rejoin));
+    }
+    primary(p, f, "Создать лобби", Press::Host);
+}
+/// То же под пальцы. Поля в верхней половине: нижнюю закрывает клавиатура телефона.
+fn search_by_hand(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), width: px(604), ..at(f.left(), f.body() - 8.0) }).with_children(|p| {
+        p.spawn(text(f, "Ваше имя", TEXT, DIM));
+        field(p, f, Field::Name, &l.name, 568.0);
+        p.spawn((text(f, "Адрес создателя", TEXT, DIM), Node { margin: UiRect::top(px(6)), ..default() }));
+        p.spawn(row(32.0)).with_children(|p| {
+            field(p, f, Field::Address, "", 420.0);
+            p.spawn(item(f, "Найти", 36.0, Press::Ask));
+        });
+        digits(p, f, true);
+        // Ответ сервера важнее пояснения, поэтому стоит выше.
+        p.spawn((Notice, text(f, "", TEXT, ALARM), Node { margin: UiRect::top(px(6)), ..default() }));
+        p.spawn(text(f, HELP, TEXT, DIM));
+    });
+    p.spawn(Node { flex_direction: FlexDirection::Column, ..at(720.0, f.body() - 8.0) }).with_children(|p| {
+        p.spawn(text(f, "Лобби рядом", TEXT, DIM));
+        p.spawn((Body::List, Scroll, Node { width: px(672), height: px(270), overflow: Overflow::scroll_y(), ..column(4.0) }));
+    });
+    p.spawn(Node { left: px(720), ..low(f) }).with_children(|p| ways(p, f, l));
 }
 
 /// Страница, где собираются игроки.
 pub fn gathering(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
-    p.spawn((Body::Title, at(LEFT, TOP - 4.0)));
-    p.spawn((Body::Mates, Node { flex_direction: FlexDirection::Column, row_gap: px(22), width: px(640), ..at(LEFT, BODY) }));
-    p.spawn((Mine, Node { flex_direction: FlexDirection::Column, row_gap: px(34), ..at(RIGHT, BODY) })).with_children(|p| fields(p, f, menu));
-    p.spawn((Body::Terms, Node { flex_direction: FlexDirection::Column, row_gap: px(22), width: px(940), ..at(RIGHT, BODY) }));
-    p.spawn(low()).with_children(|p| {
+    let right = f.pick(RIGHT[0], RIGHT[1]);
+    p.spawn((Body::Title, at(f.left(), f.pick(TOP - 4.0, 24.0))));
+    p.spawn((Body::Mates, Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(22.0, 6.0)), width: px(f.pick(640.0, 560.0)), ..at(f.left(), f.body()) }));
+    page(p, f, Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(34.0, 8.0)), ..at(right, f.body()) }, Mine, |p| fields(p, f, menu));
+    p.spawn((Body::Terms, Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(22.0, 8.0)), width: px(f.pick(940.0, 750.0)), ..at(right, f.body()) }));
+    p.spawn(Node { max_width: f.pick(auto(), px(560)), ..low(f) }).with_children(|p| {
         p.spawn((Notice, text(f, "", TEXT, BONE)));
         p.spawn((Body::Doors, column(26.0)));
         escape(p, f, "Выйти из лобби");
@@ -383,7 +506,8 @@ struct Shown {
     me: usize,
     terms: Option<Setup>,
     start: bool,
-    asked: Option<String>,
+    /// Последняя сохранённая партия по сети.
+    kept: Option<Meta>,
     page: Page,
     /// Экран меню собран заново.
     root: Option<Entity>,
@@ -405,6 +529,7 @@ fn write(
     // Искать лобби незачем, пока экран поиска закрыт.
     if menu.page != Page::Net {
         l.finder = None;
+        l.answer.clear();
     } else if l.finder.is_none() && l.client.is_none() {
         match Finder::new() {
             Ok(f) => l.finder = Some(f.known_as(l.id)),
@@ -414,7 +539,8 @@ fn write(
     let found: Vec<Found> = l.finder.as_mut().map(|f| f.poll().to_vec()).unwrap_or_default();
     if let Some((a, t)) = &mut l.asked {
         *t += time.delta_secs();
-        if found.iter().any(|f| f.addr.ip().to_string() == *a) {
+        if let Some(f) = l.finder.as_ref().and_then(|f| f.answer(a)) {
+            l.answer = format!("Лобби «{}» ответило, оно в списке выше", f.name);
             l.asked = None;
         } else if *t > PATIENCE {
             menu.error = Some(format!("По адресу {a} никто не отвечает. Проверьте адрес и что создатель разрешил игру в брандмауэре Windows"));
@@ -430,7 +556,7 @@ fn write(
         None => (match (c.map(Client::phase), &l.asked) {
             (Some(net::Phase::Joining), _) => "Заходим в лобби".into(),
             (_, Some((a, _))) => format!("Спрашиваем {a}"),
-            _ => String::new(),
+            _ => l.answer.clone(),
         }, BONE),
     };
     for (mut t, mut color) in &mut notices {
@@ -440,9 +566,12 @@ fn write(
     for mut n in &mut mine {
         show(&mut n, choose);
     }
+    let kept = menu.latest(true).map(|s| s.1);
     for (b, mut n) in &mut terms {
-        if *b == Body::Terms {
-            show(&mut n, !choose);
+        match b {
+            Body::Terms => show(&mut n, !choose),
+            Body::Resume => show(&mut n, kept.is_some()),
+            _ => {}
         }
     }
     let now = Shown {
@@ -453,7 +582,7 @@ fn write(
         me: c.map_or(0, Client::my_index),
         terms: c.map(|c| *c.setup()),
         start: c.is_some_and(Client::can_start),
-        asked: None,
+        kept,
         page: menu.page,
         root: bodies.iter().find(|b| *b.1 == Body::List).map(|b| b.0),
     };
@@ -463,9 +592,15 @@ fn write(
     for (e, b) in &bodies {
         commands.entity(e).despawn_children().with_children(|p| match b {
             Body::List => list(p, &f, &found),
+            Body::Resume => {
+                if let Some(m) = &now.kept {
+                    p.spawn(item(&f, "Продолжить партию", ITEM, Press::Load(true)));
+                    p.spawn(text(&f, label(m), TEXT, DIM));
+                }
+            }
             Body::Title => {
                 let name = now.mates.get(now.host).map_or(String::new(), |m| m.name.to_uppercase());
-                p.spawn(stencil(&f, if name.is_empty() { "ЛОББИ".into() } else { format!("ЛОББИ: {name}") }, 58.0, 600, BONE));
+                p.spawn(stencil(&f, if name.is_empty() { "ЛОББИ".into() } else { format!("ЛОББИ: {name}") }, f.pick(58.0, 48.0), 600, BONE));
             }
             Body::Mates => mates(p, &f, &now, host),
             Body::Terms => {
@@ -481,7 +616,7 @@ fn write(
 
 fn list(p: &mut ChildSpawnerCommands, f: &Fonts, found: &[Found]) {
     if found.is_empty() {
-        p.spawn(Node { padding: UiRect::top(px(8)), ..default() }).with_child(text(f, "Пока ни одного. Ищем в вашей сети", TEXT, BONE));
+        p.spawn(Node { padding: UiRect::top(px(f.pick(8.0, 18.0))), ..default() }).with_child(text(f, "Пока ни одного. Ищем в вашей сети", TEXT, BONE));
         return;
     }
     // Больше на экран не влезет, да и компьютеров в одной сети столько не бывает.
@@ -497,7 +632,7 @@ fn list(p: &mut ChildSpawnerCommands, f: &Fonts, found: &[Found]) {
         } else {
             format!("{} из {}", l.players, l.max)
         };
-        p.spawn(row(28.0)).with_children(|p| {
+        p.spawn(Node { flex_shrink: 0.0, ..row(28.0) }).with_children(|p| {
             let mut e = p.spawn(item(f, l.name.clone(), 32.0, Press::Join(l.addr)));
             if !l.can_join() {
                 e.insert(InteractionDisabled);
@@ -516,7 +651,7 @@ fn mates(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
             }
             Some(Member { name, ready, .. }) => {
                 p.spawn(stencil(f, name.clone(), 32.0, 400, BONE));
-                let note = if k == s.host { "создатель" } else if *ready { "готов к выходу" } else { "собирается" };
+                let note = if k == s.host { "создатель" } else if *ready { "готов" } else { "ещё не готов" };
                 p.spawn(text(f, if k == s.me { format!("это вы, {note}") } else { note.into() }, TEXT, if *ready { BONE } else { DIM }));
             }
             None => {
@@ -526,13 +661,13 @@ fn mates(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
     }
     if host {
         let all = net::addresses();
-        p.spawn(Node { margin: UiRect::top(px(30)), ..column(8.0) }).with_children(|p| {
+        p.spawn(Node { margin: UiRect::top(px(f.pick(30.0, 14.0))), ..column(f.pick(8.0, 2.0)) }).with_children(|p| {
             p.spawn(text(f, "Друзья в вашей сети увидят лобби сами. Если нет, пусть введут адрес:", TEXT, DIM));
             if all.is_empty() {
-                p.spawn(text(f, "Этот компьютер не подключён к сети", TEXT, ALARM));
+                p.spawn(text(f, f.pick("Этот компьютер не подключён к сети", "Телефон не подключён к сети"), TEXT, ALARM));
             }
             // Лишние адреса дают виртуальные карты; домашний стоит первым.
-            for a in all.iter().take(3) {
+            for a in all.iter().take(f.pick(3, 2)) {
                 p.spawn(stencil(f, a.to_string(), 32.0, 400, BONE));
             }
         });
@@ -544,11 +679,11 @@ fn conditions(p: &mut ChildSpawnerCommands, f: &Fonts, c: &Client) {
     let s = c.setup();
     let level = c.rules().modes.level(s.difficulty).name.clone();
     for (name, v) in [
-        ("Режим", if s.escape { "Побег".into() } else { "Выжить".to_string() }),
+        ("Режим", c.rules().modes.aim(s.aim).to_string()),
         ("Сложность", level),
         ("Сутки длятся", format!("{:.0} мин", s.day)),
         ("Зомби в городе", format!("{:.0}%", s.density * 100.0)),
-        ("Город", format!("№ {}", s.seed)),
+        ("Город", crate::menu::city(s)),
     ] {
         line(p, f, name, |p| {
             p.spawn(stencil(f, v, 32.0, 400, BONE));
@@ -567,13 +702,13 @@ fn doors(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
         if !gone.is_empty() {
             p.spawn(text(f, format!("Можно начать без них: {}. Вещи и место сохранятся, войти можно и посреди партии", gone.join(", ")), TEXT, DIM));
         }
-        let mut e = p.spawn(item(f, "Начать", ITEM, Press::Go));
+        let mut e = primary(p, f, "Начать", Press::Go);
         if !s.start {
             e.insert(InteractionDisabled);
         }
     } else if let Some(Member { ready, .. }) = s.mates.get(s.me) {
         p.spawn(text(f, if *ready { "Партию начнёт создатель" } else { "Партия начнётся, когда все будут готовы" }, TEXT, DIM));
-        p.spawn(item(f, if *ready { "Не готов" } else { "Готов" }, ITEM, Press::Ready));
+        primary(p, f, if *ready { "Не готов" } else { "Готов" }, Press::Ready);
     }
 }
 
@@ -585,7 +720,7 @@ fn address(s: &str) -> String {
 }
 
 /// Клавиатура идёт в поле, пока открыт поиск: сразу в адрес, Tab переводит в соседнее поле.
-fn aim(menu: Res<Menu>, keys: Res<ButtonInput<KeyCode>>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field)>, mut was: Local<Option<Entity>>) {
+fn aim(menu: Res<Menu>, fonts: Res<Fonts>, keys: Res<ButtonInput<KeyCode>>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field)>, mut was: Local<Option<Entity>>) {
     let find = |f: Field| all.iter().find(|x| *x.1 == f).map(|x| x.0);
     let here = focus.get().and_then(|e| all.get(e).ok()).map(|x| *x.1);
     if menu.page != Page::Net {
@@ -599,7 +734,8 @@ fn aim(menu: Res<Menu>, keys: Res<ButtonInput<KeyCode>>, mut focus: ResMut<Input
     let first = find(Field::Address);
     let to = if first.is_some() && *was != first {
         *was = first;
-        first
+        // На телефоне фокус открывает клавиатуру на пол-экрана: её зовут, коснувшись поля.
+        first.filter(|_| !fonts.touch)
     } else if keys.just_pressed(KeyCode::Tab) {
         find(if here == Some(Field::Address) { Field::Name } else { Field::Address })
     } else {
@@ -607,6 +743,35 @@ fn aim(menu: Res<Menu>, keys: Res<ButtonInput<KeyCode>>, mut focus: ResMut<Input
     };
     if let Some(e) = to {
         focus.set(e, FocusCause::Navigated);
+    }
+}
+
+/// Клавиатура телефона. Она открывается, когда поле получает фокус, поэтому касание сначала его снимает: клавиатуру,
+/// которую убрали кнопкой «Назад», новое касание поля откроет снова, а касание мимо поля её закроет.
+fn call(touches: Res<Touches>, window: Single<&Window>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>, mut wait: Local<Option<(Option<Entity>, u8)>>) {
+    if let Some(t) = touches.iter_just_pressed().next() {
+        let at = t.start_position() * window.scale_factor();
+        let hit = all.iter().find(|f| f.4.get() && !f.2.is_empty() && f.2.contains_point(*f.3, at)).map(|f| f.0);
+        *wait = Some((hit, 3));
+    }
+    let Some((hit, left)) = &mut *wait else { return };
+    *left -= 1;
+    if *left > 0 {
+        if focus.get().is_some_and(|e| all.contains(e)) {
+            focus.clear();
+        }
+        return;
+    }
+    if let Some(e) = hit.filter(|e| all.contains(*e)) {
+        focus.set(e, FocusCause::Navigated);
+    }
+    *wait = None;
+}
+/// Буквы, которых нет на английской раскладке: их `Game.java` передаёт файлами.
+fn letters(focus: Res<InputFocus>, mut all: Query<&mut EditableText, With<Field>>) {
+    let Some(mut t) = focus.get().and_then(|e| all.get_mut(e).ok()) else { return };
+    for s in crate::touch::typed() {
+        t.queue_edit(TextEdit::Insert(s.as_str().into()));
     }
 }
 
@@ -643,6 +808,15 @@ fn seek(_: On<Seek>, mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, all: Query<(&
         menu.error = l.ask(&address(&t.value().to_string())).err();
     }
 }
+/// Цифра с экранной клавиатуры в конец адреса, None стирает последнюю.
+#[derive(Event)]
+pub struct Digit(pub Option<char>);
+fn digit(e: On<Digit>, mut all: Query<(&Field, &mut EditableText)>) {
+    for (_, mut t) in all.iter_mut().filter(|f| *f.0 == Field::Address) {
+        t.queue_edit(TextEdit::TextEnd(false));
+        t.queue_edit(e.0.map_or(TextEdit::Backspace, |c| TextEdit::Insert(c.to_string().as_str().into())));
+    }
+}
 fn enter(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, focus: Res<InputFocus>, all: Query<&Field>) {
     if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) && focus.get().and_then(|e| all.get(e).ok()) == Some(&Field::Address) {
         commands.trigger(Seek);
@@ -652,13 +826,15 @@ fn enter(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, focus: Res<Inp
 pub fn plugin(app: &mut App) {
     app.insert_resource(Lobby::new())
         .add_systems(OnEnter(Phase::Menu), back.before(crate::menu::open))
-        .add_systems(Update, (aim, typing, enter, write).chain().run_if(in_state(Phase::Menu)))
-        .add_observer(seek);
+        .add_systems(Update, (aim, (call, letters).chain().run_if(|f: Res<Fonts>| f.touch), typing, enter, write).chain().run_if(in_state(Phase::Menu)))
+        .add_observer(seek)
+        .add_observer(digit);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::Action;
     use bevy::state::app::StatesPlugin;
     use std::time::{Duration, Instant};
 
@@ -676,7 +852,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(InputFocusPlugin).add_observer(acquire_focus_tab_index);
         let window = app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow)).id();
-        let fonts = Fonts { head: default(), text: default(), hand: default() };
+        let fonts = Fonts { head: default(), text: default(), hand: default(), touch: false };
         let mut q = app.world_mut().query::<(Entity, &Field)>();
         app.world_mut().commands().spawn(Node::default()).with_children(|p| field(p, &fonts, Field::Address, "", 280.0));
         app.world_mut().flush();
@@ -706,9 +882,9 @@ mod tests {
         let mut s = Session::net(c);
         s.step(0.016, Input::default());
         assert_eq!(s.now().me.weapon, Some(sim::Item::Axe));
-        let (mut keys, mut ctl) = (ButtonInput::<KeyCode>::default(), Controls::default());
-        keys.press(KeyCode::KeyG);
-        ctl.feed(&keys, &ButtonInput::default(), Vec2::ZERO, &s.now().me);
+        let (mut keys, mut ctl) = (ButtonInput::default(), Controls::default());
+        keys.press(Action::Drop);
+        ctl.feed(&keys, Vec2::ZERO, &s.now().me);
         for _ in 0..30 {
             s.step(0.016, ctl.take(0.016));
             std::thread::sleep(Duration::from_millis(16));
@@ -739,19 +915,19 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let mut s = Session::net(c);
-        let mut keys = ButtonInput::<KeyCode>::default();
+        let mut keys = ButtonInput::default();
         for _ in 0..2 {
             s.pause(true);
             s.step(0.016, Input::default());
             s.pause(false);
             let from = s.now().people[s.me()].p;
             let mut far = 0f32;
-            for k in [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD] {
+            for k in [Action::Ahead, Action::Left, Action::Back, Action::Right] {
                 keys.reset_all();
                 keys.press(k);
                 let mut ctl = Controls::default();
                 for _ in 0..50 {
-                    ctl.feed(&keys, &ButtonInput::default(), Vec2::ZERO, &s.now().me);
+                    ctl.feed(&keys, Vec2::ZERO, &s.now().me);
                     s.step(0.016, ctl.take(0.016));
                     let p = s.now().people[s.me()].p;
                     far = far.max((p[0] - from[0]).hypot(p[2] - from[2]));
@@ -764,7 +940,7 @@ mod tests {
 
     /// Меню одного компьютера без окна: связь, лобби и загрузка, как в игре.
     fn computer(name: &str, id: u64, shelf: &Shelf) -> App {
-        let l = Lobby { client: None, solo: false, finder: None, asked: None, name: name.into(), id, told: None, news: String::new(), ticket: None, brain: Brain::default(), shelf: shelf.clone(), report: default() };
+        let l = Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.into(), id, told: None, news: String::new(), ticket: None, brain: Brain::default(), probe: default(), shelf: shelf.clone(), report: default() };
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin)).insert_state(Phase::Menu).insert_resource(l).insert_resource(Menu::new(5)).add_systems(Update, drive);
         app

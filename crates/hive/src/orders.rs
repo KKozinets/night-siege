@@ -2,7 +2,8 @@
 //! Приказы модели и встроенного разума проходят через один и тот же код (`command`).
 use crate::brief::SQ;
 use citygen::Rect;
-use horde::{Task, around};
+use horde::{Craft, Gate, Plan, Task, around, gate, gates, lurk, stair};
+pub use horde::{Exit, outdoor as yard, ways};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sim::Game;
@@ -19,16 +20,19 @@ pub enum Act {
     Guard,
     Ambush,
     Surround,
+    /// Окружить, но один выход оставить свободным и спрятаться напротив него.
+    Trap,
     Split,
     Merge,
 }
 /// Имена дел в ответе разума и по-русски для журнала.
-const ACTS: [(Act, &str, &str); 7] = [
+const ACTS: [(Act, &str, &str); 8] = [
     (Act::Go, "go", "идти"),
     (Act::Search, "search", "обыскать"),
     (Act::Guard, "guard", "сторожить"),
     (Act::Ambush, "ambush", "засада"),
     (Act::Surround, "surround", "окружить"),
+    (Act::Trap, "trap", "запереть со щелью"),
     (Act::Split, "split", "разделить"),
     (Act::Merge, "merge", "слить"),
 ];
@@ -131,11 +135,37 @@ pub fn schema() -> Value {
     })
 }
 
+/// Место без лишних пробелов, русские буквы вместо похожих латинских.
+pub(crate) fn latin(at: &str) -> String {
+    at.trim().to_uppercase().chars().map(|c| match c { 'А' => 'A', 'В' => 'B', 'С' => 'C', 'Е' => 'E', 'М' => 'M', 'Н' => 'H', 'Д' => 'D', 'Р' => 'P', c => c }).collect()
+}
+/// Место из приказа или вопроса: здание «12», квадрат «C4», мост «M2», точка «130,210». Как назвать, середина, номер здания с нуля.
+pub(crate) fn target(at: &str, bridges: &[Cell], house: impl Fn(usize) -> Option<Rect>) -> Result<(String, Cell, Option<usize>), String> {
+    let at = latin(at);
+    if let Some(b) = at.strip_prefix('M').and_then(|n| n.trim().parse::<usize>().ok()) {
+        return Ok((format!("мост M{b}"), *b.checked_sub(1).and_then(|b| bridges.get(b)).ok_or("такого моста нет")?, None));
+    }
+    if let Some((x, z)) = at.split_once(',') {
+        let f = |s: &str| s.trim().parse::<i32>().map_err(|_| "точка не понята");
+        let (x, z) = (f(x)?, f(z)?);
+        if !inside([x, G + 1, z]) {
+            return Err("точка за краем карты".into());
+        }
+        return Ok((format!("точка {x},{z}"), [x, G + 1, z], None));
+    }
+    if let Ok(n) = at.parse::<usize>() {
+        let r = n.checked_sub(1).and_then(house).ok_or("такого здания нет")?;
+        return Ok((format!("здание {n}"), [(r.x0 + r.x1) / 2, G + 1, (r.z0 + r.z1) / 2], Some(n - 1)));
+    }
+    match at.as_bytes() {
+        &[a @ b'A'..=b'H', n @ b'1'..=b'8'] => Ok((format!("квадрат {at}"), [(a - b'A') as i32 * SQ + SQ / 2, G + 1, (n - b'1') as i32 * SQ + SQ / 2], None)),
+        _ => Err(format!("место «{at}» не понято")),
+    }
+}
+
 /// Проверить приказ, понять место, превратить в задание.
-pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
+pub fn command(g: &mut Game, o: &Order) -> Result<String, String> {
     let k = usize::try_from(o.pack - 1).ok().filter(|&k| k < g.horde.groups.len() && g.horde.felt(k) > 0).ok_or("такой стаи нет")?;
-    // Русские буквы вместо похожих латинских.
-    let at: String = o.place.trim().to_uppercase().chars().map(|c| match c { 'А' => 'A', 'В' => 'B', 'С' => 'C', 'Е' => 'E', 'М' => 'M', 'Н' => 'H', 'Д' => 'D', c => c }).collect();
     if o.act == Act::Split {
         if g.horde.felt(k) < 2 {
             return Err("делить некого".into());
@@ -144,30 +174,11 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
         return Ok(format!("стая {} разделилась, новая стая {}", k + 1, new + 1));
     }
     if o.act == Act::Merge {
-        let to = at.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&t| t < g.horde.groups.len() && t != k && g.horde.felt(t) > 0).ok_or("не к кому присоединять")?;
+        let to = o.place.trim().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&t| t < g.horde.groups.len() && t != k && g.horde.felt(t) > 0).ok_or("не к кому присоединять")?;
         g.horde.merge(k, to);
         return Ok(format!("стая {} влилась в {}", k + 1, to + 1));
     }
-    let mut place = None;
-    let (label, center) = if let Some(b) = at.strip_prefix('M').and_then(|n| n.trim().parse::<usize>().ok()) {
-        (format!("мост M{b}"), *b.checked_sub(1).and_then(|b| g.c.bridges.get(b)).ok_or("такого моста нет")?)
-    } else if let Some((x, z)) = at.split_once(',') {
-        let f = |s: &str| s.trim().parse::<i32>().map_err(|_| "точка не понята");
-        let (x, z) = (f(x)?, f(z)?);
-        if !inside([x, G + 1, z]) {
-            return Err("точка за краем карты".into());
-        }
-        (format!("точка {x},{z}"), [x, G + 1, z])
-    } else if let Ok(n) = at.parse::<usize>() {
-        let p = n.checked_sub(1).and_then(|n| g.c.places.get(n)).ok_or("такого здания нет")?;
-        place = Some(n - 1);
-        (format!("здание {n}"), [(p.r.x0 + p.r.x1) / 2, G + 1, (p.r.z0 + p.r.z1) / 2])
-    } else if at.len() == 2 && (b'A'..=b'H').contains(&at.as_bytes()[0]) && (b'1'..=b'8').contains(&at.as_bytes()[1]) {
-        let b = at.as_bytes();
-        (format!("квадрат {at}"), [(b[0] - b'A') as i32 * SQ + SQ / 2, G + 1, (b[1] - b'1') as i32 * SQ + SQ / 2])
-    } else {
-        return Err(format!("место «{at}» не понято"));
-    };
+    let (label, center, place) = target(&o.place, &g.c.bridges, |n| g.c.places.get(n).map(|p| p.r))?;
     let node = reach(g, center).ok_or("туда не дойти")?;
     let ring = |g: &Game, gap: i32| -> Vec<u32> {
         let Some(p) = place.map(|p| g.c.places[p].r) else { return vec![] };
@@ -178,20 +189,46 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
         line.extend((z0 + 1..=z1).rev().map(|z| [x0, G + 1, z]));
         line.iter().step_by(3).filter_map(|&c| g.nav.at(c).filter(|&n| g.main(n))).collect()
     };
+    // Как это сделать хитрее, решает то, чему улей уже научился.
+    let knows = |c: Craft| g.horde.crafts.has(c);
+    let doors: Vec<Gate> = place.filter(|_| matches!(o.act, Act::Search | Act::Ambush) && !g.horde.crafts.is_empty()).map_or(vec![], |p| gates(&g.c, &g.nav, &g.links, p));
+    let mut plan = None;
     let (task, spots) = match o.act {
         Act::Search => {
-            let left = rooms(g, place, center, o.floor);
+            let mut left = rooms(g, place, center, o.floor);
+            if left.is_empty() && o.floor.is_some() {
+                // Этаж назван мимо: обходят весь дом, а не отказываются от него.
+                left = rooms(g, place, center, None);
+            }
             if left.is_empty() {
                 return Err("там нечего обыскивать".into());
             }
             let r = ring(g, 2);
+            if !doors.is_empty() {
+                let up = place.map(|p| &g.c.places[p]).filter(|p| p.floors > 1).and_then(|p| stair(&g.nav, p.r, doors[0].at));
+                plan = Some(Plan::storm(doors.clone(), up));
+            }
             (Task::Search { total: left.len(), left }, if r.is_empty() { around(&g.nav, node, 24, 4) } else { r })
         }
         Act::Surround => {
             // Сначала выходы, потом кольцо; соседние в списке места далеко друг от друга, поэтому и трое закроют дом с трёх сторон.
-            let mut spots = place.map_or(vec![], |p| exits(g, g.c.places[p].r));
+            let mut spots: Vec<u32> = place.map_or(vec![], |p| ways(&g.c, &g.nav, g.c.places[p].r)).into_iter().map(|e| e.post).filter(|&n| g.main(n)).collect();
             spots.extend(apart(&ring(g, 3)));
+            // Два выхода рядом сторожат с одного места, и одно тело: двое встали бы друг в друга.
+            let mut seen = HashSet::new();
+            spots.retain(|n| seen.insert(*n));
             (Task::Surround, if spots.is_empty() { around(&g.nav, node, 24, 12) } else { spots })
+        }
+        Act::Ambush if knows(Craft::Hush) => {
+            // Прячутся у входа, но так, чтобы с порога никого не увидеть. На улице — вокруг самого места.
+            let from: Vec<u32> = if doors.is_empty() { vec![node] } else { doors.iter().map(|d| d.at).collect() };
+            plan = Some(Plan::Lurk { watch: from[0] });
+            (Task::Ambush, lurk(&g.c.w, &g.nav, inner(g, place, from[0]), &from, 24))
+        }
+        Act::Trap => {
+            let p = place.ok_or("ловушку ставят только у здания")?;
+            let (spots, hide) = snare(g, g.c.places[p].r, &ring(g, 3)).ok_or("напротив выходов негде спрятаться")?;
+            (Task::Trap { hide }, spots)
         }
         Act::Ambush => (Task::Ambush, around(&g.nav, node, 24, 9)),
         Act::Guard => {
@@ -203,38 +240,38 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
     let floor = o.floor.map(|f| format!(", этаж {f}")).unwrap_or_default();
     let say = format!("стая {} {} {label}{floor}", k + 1, o.act.name());
     g.horde.order(&mut g.rng, k, task, format!("{label}{floor}"), spots, place);
+    if let Some(plan) = plan {
+        g.horde.plan(&g.c.w, &g.nav, k, plan);
+    }
     Ok(say)
 }
 
-/// Где встать, чтобы из дома не вышли: перед дверями, выбитыми окнами и пожарными лестницами, на два шага от стены.
-fn exits(g: &Game, r: Rect) -> Vec<u32> {
-    // Рядом с дверью может стоять машина или забор: тогда место подальше.
-    ways(&g.c.w, r).into_iter().filter_map(|(c, d, _)| (2..=4).chain([1]).find_map(|n| g.nav.at([c[0] + d.0 * n, c[1], c[2] + d.1 * n]).filter(|&n| g.main(n)))).collect()
-}
-/// Выходы дома на улицу: клетка в стене, куда ведёт и что это.
-pub(crate) fn ways(w: &World, r: Rect) -> Vec<(Cell, (i32, i32), &'static str)> {
-    let mut out = vec![];
-    let mut look = |c: Cell, d: (i32, i32)| {
-        let what = match w.get(c) {
-            B::Door | B::DoorOpen => "дверь",
-            B::Locked => "запертая дверь",
-            B::Boards => "заколоченная дверь",
-            B::Air if w.get([c[0], c[1] + 2, c[2]]).solid() => "выбитое окно",
-            _ if w.get([c[0] + d.0, c[1], c[2] + d.1]) == B::Ladder => "пожарная лестница",
-            _ => return,
+/// На сколько клеток от свободного выхода прячется засада и насколько кольцо от него отступает.
+const HIDE: std::ops::Range<f32> = 11.0..32.0;
+const GAP: f32 = 15.0;
+/// Места для ловушки: свободным остаётся выход, напротив которого лучше всего спрятаться, остальные закрыты.
+/// Сначала посты, потом где прятаться.
+fn snare(g: &Game, r: Rect, ring: &[u32]) -> Option<(Vec<u32>, Vec<u32>)> {
+    let cells = &g.nav.cells;
+    let exits: Vec<Exit> = ways(&g.c, &g.nav, r).into_iter().filter(|e| g.main(e.post)).collect();
+    let lairs = |e: &Exit| -> Vec<u32> {
+        let door = [mid(e.at)[0], e.at[1] as f32 + 1.6, mid(e.at)[2]];
+        let hidden = |n: &u32| {
+            let c = cells[*n as usize];
+            let far = crate::know::flat(mid(c), mid(e.at));
+            HIDE.contains(&far) && c[1] == G + 1 && !r.has(c[0], c[2]) && g.main(*n) && !g.c.w.sees(door, [mid(c)[0], c[1] as f32 + 1.5, mid(c)[2]])
         };
-        out.push((c, d, what));
+        around(&g.nav, e.post, 160, 5).into_iter().filter(hidden).take(6).collect()
     };
-    for x in r.x0..=r.x1 {
-        look([x, G + 1, r.z0], (0, -1));
-        look([x, G + 1, r.z1], (0, 1));
-    }
-    for z in r.z0..=r.z1 {
-        look([r.x0, G + 1, z], (-1, 0));
-        look([r.x1, G + 1, z], (1, 0));
-    }
-    out
+    let (gap, lairs) = exits.iter().enumerate().map(|(i, e)| (i, lairs(e))).filter(|l| l.1.len() >= 3).max_by_key(|(i, l)| (l.len(), std::cmp::Reverse(*i)))?;
+    let door = mid(exits[gap].at);
+    let away = |n: &u32| crate::know::flat(mid(cells[*n as usize]), door) > GAP;
+    let posts = exits.iter().enumerate().filter(|(i, _)| *i != gap).map(|(_, e)| e.post).chain(apart(ring)).filter(away);
+    let mut seen = HashSet::new();
+    let posts: Vec<u32> = posts.filter(|n| seen.insert(*n)).collect();
+    (!posts.is_empty()).then_some((posts, lairs))
 }
+
 /// Те же места в другом порядке: каждое следующее далеко от прошлых.
 fn apart(v: &[u32]) -> Vec<u32> {
     let n = v.len();
@@ -248,26 +285,38 @@ fn apart(v: &[u32]) -> Vec<u32> {
     out.into_iter().map(|k| v[k]).collect()
 }
 
-/// Точки, которые надо обойти при обыске: комнаты здания по этажам или улицы квадрата.
+/// Клетка места сразу за входом: отсюда ищут, где спрятаться.
+fn inner(g: &Game, place: Option<usize>, door: u32) -> u32 {
+    let Some(r) = place.map(|p| g.c.places[p].r) else { return door };
+    let mid = [(r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2];
+    let far = |n: u32| {
+        let c = g.nav.cells[n as usize];
+        (c[0] - mid[0]).abs() + (c[2] - mid[1]).abs()
+    };
+    g.nav.near[door as usize].into_iter().filter(|&n| n != NONE && far(n) < far(door)).min_by_key(|&n| (far(n), n)).unwrap_or(door)
+}
+
+/// С одной точки осматривают столько шагов вокруг, но не дальше дверей комнаты.
+const GLANCE: u32 = 6;
+
+/// Точки, которые надо обойти при обыске: по одной на комнату здания, в длинных комнатах больше, или улицы квадрата.
 fn rooms(g: &Game, place: Option<usize>, center: Cell, floor: Option<i64>) -> Vec<u32> {
     let mut seen = HashSet::new();
     let mut left = vec![];
-    let mut visit = |c: Cell, step: i32| {
-        if let Some(n) = g.nav.at(c).filter(|&n| g.main(n))
-            && seen.insert((c[0] / step, c[1], c[2] / step)) {
-                left.push(n);
-            }
-    };
     match place {
         Some(p) => {
             let p = &g.c.places[p];
-            // Ниже первого этажа подвалы.
-            for f in (-2..(NY - G - 1) / FLOOR).filter(|f| floor.is_none_or(|n| *f as i64 + 1 == n)) {
+            // Снизу вверх по каждой высоте: пол бывает и на цоколе, и в полуподвале. Этаж считается по полу, подвал ниже первого.
+            for y in (G - 7..NY - 1).filter(|y| floor.is_none_or(|n| ((y - G - 1).div_euclid(FLOOR) + 1) as i64 == n)) {
                 for z in p.r.z0..=p.r.z1 {
                     for x in p.r.x0..=p.r.x1 {
-                        if p.r.has(x, z) {
-                            visit([x, G + 1 + f * FLOOR, z], 3);
-                        }
+                        let Some(n) = g.nav.at([x, y, z]).filter(|&n| g.main(n) && !seen.contains(&n) && !door(g, n) && !g.c.w.rung([x, y, z])) else { continue };
+                        // Смотреть лучше не из угла, а с середины.
+                        let at = room(g, n, GLANCE / 2).into_iter().filter(|m| glance(g, m.0, n)).max_by_key(|&(m, d)| (g.nav.near[m as usize].iter().filter(|k| **k != NONE).count(), d, m)).map_or(n, |m| m.0);
+                        left.push(at);
+                        // Что за шкафом или за углом, отсюда не видно: туда заглянут отдельно.
+                        seen.extend(room(g, at, GLANCE).into_iter().map(|m| m.0).filter(|&m| glance(g, at, m)));
+                        seen.insert(n);
                     }
                 }
             }
@@ -277,14 +326,42 @@ fn rooms(g: &Game, place: Option<usize>, center: Cell, floor: Option<i64>) -> Ve
             let houses: Vec<_> = g.c.places.iter().map(|p| p.r).filter(|r| r.x1 >= x0 && r.x0 <= x1 && r.z1 >= z0 && r.z0 <= z1).collect();
             for z in z0..=z1 {
                 for x in x0..=x1 {
-                    if houses.iter().all(|r| !r.has(x, z)) {
-                        visit([x, G + 1, z], 14);
+                    if houses.iter().all(|r| !r.has(x, z))
+                        && let Some(n) = g.nav.at([x, G + 1, z]).filter(|&n| g.main(n))
+                        && seen.insert(((x / 14) << 16 | (z / 14)) as u32)
+                    {
+                        left.push(n);
                     }
                 }
             }
         }
     }
     left
+}
+
+fn door(g: &Game, n: u32) -> bool {
+    gate(g.c.w.get(g.nav.cells[n as usize]))
+}
+/// Стоя в клетке a, видно того, кто присел в клетке b.
+fn glance(g: &Game, a: u32, b: u32) -> bool {
+    let (a, b) = (mid(g.nav.cells[a as usize]), mid(g.nav.cells[b as usize]));
+    g.c.w.sees([a[0], a[1] + 1.6, a[2]], [b[0], b[1] + 0.8, b[2]])
+}
+/// Клетки вокруг n не дальше far шагов, не проходя через двери, и сколько до них шагов.
+fn room(g: &Game, n: u32, far: u32) -> Vec<(u32, u32)> {
+    let mut out = vec![(n, 0)];
+    let mut k = 0;
+    while let Some(&(c, d)) = out.get(k) {
+        k += 1;
+        if d < far {
+            for m in g.nav.near[c as usize] {
+                if m != NONE && !door(g, m) && !out.iter().any(|o| o.0 == m) {
+                    out.push((m, d + 1));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Ближайшая к точке клетка, до которой можно дойти с улиц.
@@ -303,4 +380,59 @@ fn reach(g: &Game, c: Cell) -> Option<u32> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::{Input, Mode};
+
+    const DT: f32 = 1.0 / 20.0;
+
+    /// Дома в два этажа и выше и угол в глубине дома, куда человек забился: рядом меньше всего свободных клеток.
+    fn hideouts(g: &Game, n: usize) -> Vec<(usize, u32)> {
+        let all: Vec<(usize, u32)> = (0..g.c.places.len()).filter(|&p| (2..=5).contains(&g.c.places[p].floors)).filter_map(|p| {
+            let cells = rooms(g, Some(p), [0; 3], Some(2));
+            let walls = |m: u32| g.nav.near[m as usize].iter().filter(|k| **k != NONE).count();
+            let hide = cells.into_iter().flat_map(|c| room(g, c, GLANCE)).map(|m| m.0).filter(|&m| g.roofed(g.nav.cells[m as usize])).min_by_key(|&m| (walls(m), m))?;
+            Some((p, hide))
+        }).collect();
+        let step = (all.len() / n).max(1);
+        all.into_iter().step_by(step).take(n).collect()
+    }
+
+    /// Стая, посланная обыскать дом, находит того, кто тихо сидит в углу на втором этаже: комнаты обходят все, а не толпятся у двери.
+    #[test]
+    fn search_finds_the_hidden() {
+        let (mut found, mut late) = (0, vec![]);
+        for seed in [2, 5] {
+            let spots = hideouts(&Game::new(seed), 5);
+            assert_eq!(spots.len(), 5, "сид {seed}: мало домов");
+            for (house, hide) in spots {
+                let mut g = Game::new(seed);
+                (g.players[0].asleep, g.players[0].p) = (None, mid(g.nav.cells[hide as usize]));
+                // Одна полная стая у самого дома, остальных нет.
+                let k = (0..g.horde.groups.len()).find(|&k| g.horde.count(k) >= horde::PER).expect("большая стая");
+                g.horde.bodies.retain(|b| b.group == k);
+                command(&mut g, &Order::new(k, Act::Search, format!("{}", house + 1))).expect("дом обыскивают");
+                let start = g.horde.groups[k].spots.clone();
+                for i in 0..g.horde.bodies.len() {
+                    let n = start[i * 3 % start.len()];
+                    g.horde.put(i, mid(g.nav.cells[n as usize]), n, 0);
+                    let b = &mut g.horde.bodies[i];
+                    (b.mode, b.target, b.aware, b.sees) = (Mode::Duty, None, 0.0, false);
+                }
+                let calm = Input { crouch: true, ..Input::idle(&g.players[0]) };
+                let mut t = 0.0;
+                while t < 300.0 && g.horde.hunting(0) == 0 {
+                    g.step(DT, &[calm]);
+                    g.fx.clear();
+                    t += DT;
+                }
+                if t < 300.0 { found += 1 } else { late.push((seed, house + 1, g.nav.cells[hide as usize])) }
+            }
+        }
+        println!("нашли {found} из 10, не нашли {late:?}");
+        assert!(found >= 8, "обыск не находит спрятавшегося: {late:?}");
+    }
 }

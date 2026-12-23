@@ -4,6 +4,7 @@
 //! не быстрее бега человека (через реку только по мостам или вплавь, медленно), тают там, где смотрят тела и где
 //! прошёл обыск, и стягиваются к месту, откуда пришла весть. Настоящего положения людей здесь нет: на вход идут
 //! только события и собственные тела (`View`). Всё считается по игровому времени и одинаково на любой машине.
+use crate::habits::{Habits, passages};
 use crate::view::View;
 use citygen::{City, Kind, Rect};
 use horde::{Event, Task};
@@ -86,8 +87,16 @@ pub struct Heard {
     pub at: Cell,
 }
 
+/// Как в отметках назван шум: остальное — следы и трупы.
+pub(crate) const NOISE: &str = "шум";
 /// Дальше стольких клеток ошибки уже не ясно, в каком доме шумели.
 const SURE: f32 = 7.0;
+/// Нашли в соседнем доме не позже чем через столько секунд — туда он ушёл, не выходя на улицу.
+const SLIP: f32 = 240.0;
+/// С такой вероятности шум в доме улей приписывает человеку, а не городу.
+const SELF: f32 = 0.2;
+/// При такой вероятности встретить человека рядом с шумом улей верит ему наполовину.
+const CITY: f32 = 0.01;
 
 /// Пропущенное при сохранении — постоянная часть: после загрузки она считается по городу заново.
 #[derive(Serialize, Deserialize)]
@@ -97,18 +106,25 @@ pub struct Knowledge {
     cross: Vec<[f32; 4]>,
     #[serde(skip)]
     pub sites: Vec<Site>,
+    /// Куда из здания можно уйти, не выходя на улицу: соседнее здание и клетка за проходом.
+    #[serde(skip)]
+    pub links: Vec<Vec<(usize, Cell)>>,
     /// Здания вокруг клетки карты.
     #[serde(skip)]
     near: Vec<Vec<usize>>,
+    /// От и до скольких клеток по каждой оси тянется город.
+    #[serde(skip)]
+    pub(crate) town: std::ops::Range<i32>,
     pub fields: Vec<Field>,
     /// Когда здание обыскали целиком.
     pub searched: Vec<Option<f32>>,
     pub marks: Vec<Mark>,
     /// Последний громкий звук изнутри дома: когда, в каком здании и где там.
     pub heard: Option<Heard>,
+    pub habits: Habits,
     /// Доля необысканного по стаям на прошлом шаге: здание и остаток.
     left: Vec<Option<(usize, f32)>>,
-    t: f32,
+    pub(crate) t: f32,
 }
 
 fn slot(x: i32, z: i32) -> usize {
@@ -130,9 +146,9 @@ impl Knowledge {
             .iter()
             .map(|p| {
                 let lure = match p.kind {
-                    Kind::Hospital | Kind::Market => 3.0,
-                    Kind::Shop => 2.5,
-                    Kind::Police | Kind::Gas | Kind::Garage => 1.6,
+                    Kind::Hospital | Kind::Market | Kind::Mall => 3.0,
+                    Kind::Shop | Kind::Grain => 2.5,
+                    Kind::Police | Kind::Army | Kind::Gas | Kind::Garage | Kind::Service | Kind::Station | Kind::Bank => 1.6,
                     Kind::Factory | Kind::Yard => 0.6,
                     _ => 1.0,
                 };
@@ -145,7 +161,7 @@ impl Knowledge {
         // карта после загрузки должна получиться той же, что в начале.
         let mut links = vec![[0u32; 4]; N * N];
         for (i, a) in nav.cells[..nav.base()].iter().enumerate() {
-            for (d, &n) in nav.near[i].iter().enumerate() {
+            for (d, &n) in nav.near[i][..4].iter().enumerate() {
                 if (n as usize) < nav.base() {
                     let b = nav.cells[n as usize];
                     if slot(a[0], a[2]) != slot(b[0], b[2]) {
@@ -178,7 +194,9 @@ impl Knowledge {
             }
         }
         let searched = vec![None; sites.len()];
-        Knowledge { cross, sites, near, fields: vec![], searched, marks: vec![], heard: None, left: vec![], t: 0.0 }
+        let mut k = Knowledge { cross, sites, links: vec![], near, town: c.size.lo()..c.size.hi(), fields: vec![], searched, marks: vec![], heard: None, habits: Habits::default(), left: vec![], t: 0.0 };
+        k.links = passages(&k, nav);
+        k
     }
 
     /// Пока о человеке ничего не известно, он может быть в любом доме города.
@@ -186,8 +204,7 @@ impl Knowledge {
         let mut f = Field { out: vec![0.0; N * N], inn: self.sites.iter().map(|s| s.size.min(6.0) * s.lure).collect(), reach: vec![0.0; N * N], seen: None, news: 0.0 };
         for (k, o) in f.out.iter_mut().enumerate() {
             let m = center(k);
-            let town = citygen::A..citygen::E;
-            *o = if town.contains(&(m[0] as i32)) && town.contains(&(m[2] as i32)) { 0.1 } else { 0.0 };
+            *o = if self.town.contains(&(m[0] as i32)) && self.town.contains(&(m[2] as i32)) { 0.1 } else { 0.0 };
         }
         f.scale();
         f
@@ -241,6 +258,7 @@ impl Knowledge {
                 }
             }
             self.search(v, floors);
+            self.habits.fade(self.t);
         }
     }
 
@@ -254,8 +272,18 @@ impl Knowledge {
         };
         match e {
             Event::Sight { who, at, .. } => {
+                let site = self.site_at(*at);
+                let was = self.fields[*who].seen.filter(|s| t - s.t < SLIP).and_then(|s| self.site_at(s.at));
+                if let (Some(a), Some(b)) = (was, site) {
+                    self.habits.slips += u32::from(self.links[a].iter().any(|l| l.0 == b));
+                }
                 self.point(*who, *at, t);
                 self.fields[*who].seen = Some(Contact { t, at: *at, dir: [0.0; 2], now: true });
+                self.habits.meet(site.map(|i| (self.sites[i].kind, self.sites[i].floors)), *at, t);
+                match site {
+                    Some(i) => self.habits.home(i, t),
+                    None => self.habits.road(*at, t),
+                }
             }
             Event::Lost { who, at, dir } => {
                 self.point(*who, *at, t);
@@ -264,12 +292,27 @@ impl Knowledge {
             // Громкий звук мог быть и приманкой, поэтому верят ему не до конца.
             Event::Noise { quiet, at, err, .. } => {
                 if !quiet {
-                    mark(*at, "шум");
+                    mark(*at, NOISE);
                     if let Some(site) = self.site_at(*at).filter(|_| *err <= SURE) {
-                        self.heard = Some(Heard { t, site, at: *at });
+                        let h = Heard { t, site, at: *at };
+                        self.heard = Some(h);
+                        self.habits.noise(h);
                     }
                 }
-                self.hint(t, *at, err + 12.0, if *quiet { 0.6 } else { 0.8 });
+                // Мог шуметь и сам город. Чем меньше шансов, что человек успел туда дойти, тем меньше веры.
+                let r = err + 12.0;
+                // Шаги в доме, где он и так скорее всего: он там живёт.
+                if let Some(i) = self.site_at(*at).filter(|&i| *err <= SURE && self.fields.iter().any(|f| f.inn[i] > SELF)) {
+                    self.habits.home(i, t);
+                }
+                let there = self.fields.iter().map(|f| self.within(f, mid(*at), r + 40.0)).fold(0.0, f32::max);
+                self.hint(t, *at, r, if *quiet { 0.6 } else { 0.8 } * there / (there + CITY));
+            }
+            Event::Motor { at, on } => {
+                if *on {
+                    mark(*at, "завели самолёт");
+                    self.hint(t, *at, 12.0, 0.9);
+                }
             }
             // Когда человек оставил след, неизвестно: он мог уйти далеко.
             Event::Trace { at, what, .. } => {
@@ -286,8 +329,9 @@ impl Knowledge {
             }
             Event::Done { search: true, place: Some(p), g, .. } if floors.get(*g).copied().flatten().is_none() => {
                 self.searched[*p] = Some(t);
+                self.habits.checked(*p, t);
             }
-            Event::Done { .. } => {}
+            Event::Done { .. } | Event::Fled { .. } => {}
         }
     }
 
@@ -405,7 +449,7 @@ impl Knowledge {
     fn look(&mut self, v: &View, k: usize) {
         let light = 0.35 + 0.65 * v.sun;
         let f = &mut self.fields[k];
-        for b in v.horde.bodies.iter().filter(|b| b.alive()) {
+        for b in v.horde.bodies.iter().filter(|b| b.alive() && !b.asleep) {
             let c = cell(b.p);
             let s = slot(c[0], c[2]);
             match self.near[s].iter().copied().find(|&i| self.sites[i].r.has(c[0], c[2])) {
@@ -450,11 +494,12 @@ impl Knowledge {
             && self.fields.len() <= humans
             && self.fields.iter().all(|f| f.out.len() == N * N && f.reach.len() == N * N && f.inn.len() == n)
             && self.left.iter().flatten().all(|l| l.0 < n)
+            && self.habits.fits(n)
             && self.heard.is_none_or(|h| h.site < n);
         if !fits {
             return Err("память улья не подходит к этой партии".into());
         }
-        (self.cross, self.sites, self.near) = (fresh.cross, fresh.sites, fresh.near);
+        (self.cross, self.sites, self.links, self.near, self.town) = (fresh.cross, fresh.sites, fresh.links, fresh.near, fresh.town);
         Ok(())
     }
 

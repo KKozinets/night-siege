@@ -18,8 +18,8 @@ fn streets_are_not_a_grid() {
             let hit = (r.z0..=r.z1).flat_map(|z| (r.x0..=r.x1).map(move |x| (x, z))).any(|(x, z)| c.district(x, z) == d.name());
             assert!(hit, "сид {seed}: {} {}, {}", d.name(), r.x0, r.z0);
         }
-        // Плотность: город не превратился в пустырь.
-        assert!(c.places.len() > 400 && c.flats.len() > 3_000 && c.boxes.len() > 13_000, "сид {seed}: зданий {}, квартир {}, ящиков {}", c.places.len(), c.flats.len(), c.boxes.len());
+        // Плотность: город не превратился в пустырь. Часть места занимают стадион, парки и другие большие места.
+        assert!(c.places.len() > 340 && c.flats.len() > 1_400 && c.boxes.len() > 11_000, "сид {seed}: зданий {}, квартир {}, ящиков {}", c.places.len(), c.flats.len(), c.boxes.len());
     }
 }
 
@@ -39,6 +39,14 @@ fn bridges_and_main_buildings_differ_by_seed() {
             assert!(n > 0, "сид {seed}: нет {k:?}");
             set.push(n);
         }
+        // Войсковая часть одна, за городом, и к ней ведёт дорога.
+        let army: Vec<&Place> = c.places.iter().filter(|p| p.kind == Kind::Army).collect();
+        assert_eq!(army.len(), 1, "сид {seed}");
+        let r = army[0].r;
+        assert!(army[0].name.starts_with("войсковая часть") && r.w().min(r.d()) >= 46 && r.w().max(r.d()) >= 60, "сид {seed}: {} {r:?}", army[0].name);
+        let (lo, hi) = (c.size.lo(), c.size.hi());
+        assert!(r.x1 < lo || r.x0 > hi || r.z1 < lo || r.z0 > hi, "сид {seed}: часть в городе, {r:?}");
+        println!("сид {seed}: часть {r:?}");
         sets.insert(set);
     }
     assert!(sets.len() >= 15, "разных наборов всего {}", sets.len());

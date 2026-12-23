@@ -36,6 +36,8 @@ fn field(at: &[(f32, f32)]) -> Game {
     for (b, (x, z)) in g.horde.bodies.iter_mut().zip(at) {
         b.p = [c[0] as f32 + 0.5 + x, c[1] as f32, c[2] as f32 + 0.5 + z];
         b.stun = 1e6;
+        // Первые тела города бывают и полицейскими: броня сбила бы счёт пуль.
+        (b.breed, b.hp) = (Breed::Plain, g.rules.horde.breeds.plain.hp);
         // Спиной к игроку: он стоит с юга.
         b.yaw = 0.0;
     }
@@ -93,16 +95,32 @@ fn head_kills_body_does_not_leg_slows() {
     }
     assert!(dead >= 27, "в голову: убито {dead} из {shots}");
 
-    g.horde.bodies[0].hp = 60.0;
-    g.horde.bodies[0].mode = Mode::Duty;
-    g.horde.bodies[0].stun = 0.0;
-    g.players[0].kick = 0.0;
-    armed(&mut g, Item::Pistol, Item::Ammo, 8);
-    g.horde.bodies[0].stun = 0.0;
-    let i = aim(&g, 0, 0.4);
-    hit(&mut g, i);
-    let b = &g.horde.bodies[0];
-    assert!(b.alive() && b.stun > 1.0, "нога: hp {}, оглушён {}", b.hp, b.stun);
+    // Нога тонкая: с восьми блоков разброс уводит мимо каждую восьмую пулю. Каждая попавшая сбивает с ног, но не убивает.
+    // Площадки нет в графе путей: пока идёт перезарядка, тело держим оглушённым, иначе оно уйдёт сквозь неё на землю.
+    let spot = [g.players[0].p[0], g.players[0].p[1], g.players[0].p[2] - 8.0];
+    g.horde.bodies[0].stun = 1e6;
+    armed(&mut g, Item::Pistol, Item::Ammo, 40);
+    let (mut legs, mut tries) = (0, 0);
+    while legs < 10 && tries < 60 {
+        if load(&g) == 0 || g.players[0].armed().is_some_and(|t| t.jammed) {
+            g.horde.bodies[0].stun = 1e6;
+            g.step(DT, &[Input { reload: true, ..Default::default() }]);
+            run(&mut g, 3.0, Input::default());
+        }
+        let b = &mut g.horde.bodies[0];
+        (b.p, b.hp, b.mode, b.stun) = (spot, 60.0, Mode::Duty, 0.0);
+        g.players[0].kick = 0.0;
+        let i = aim(&g, 0, 0.4);
+        hit(&mut g, i);
+        tries += 1;
+        let b = &g.horde.bodies[0];
+        if b.hp < 60.0 {
+            legs += 1;
+            assert!(b.alive() && b.stun > 1.0, "нога: hp {}, оглушён {}", b.hp, b.stun);
+        }
+        run(&mut g, 0.4, i);
+    }
+    assert!(tries <= 15, "в ногу: {legs} из {tries}");
 }
 
 #[test]
@@ -391,22 +409,50 @@ fn thrown_stone_breaks_a_window_and_stays() {
 
 #[test]
 fn guns_are_rare() {
-    // L-05: огнестрела вне полиции и тайников единицы, автоматов и пулемётов в городе почти нет.
-    let mut out = 0;
-    let mut auto = 0;
-    for seed in 1..=4 {
-        let g = Game::new(seed);
+    // L-05: за оружием идут в войсковую часть и в полицию. Кроме них и тайников стволы единицы, автоматов и пулемётов там нет.
+    // Автомат в тайнике — находка на несколько городов, четыре города о такой редкости ничего не говорят: считаем двенадцать.
+    let sum = std::thread::scope(|s| {
+        let jobs: Vec<_> = (1..=3).map(|k| s.spawn(move || (k..=12).step_by(3).map(guns_in_city).fold((0, 0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2)))).collect();
+        jobs.into_iter().map(|j| j.join().expect("город проверен")).fold((0, 0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2))
+    });
+    let (out, auto, chance) = sum;
+    println!("за 12 городов вне оружейных мест {out}, автоматов и пулемётов вне части, полиции и тайников {auto}, в тайниках в среднем {chance:.1}");
+    assert!((12..=108).contains(&out), "за 12 городов вне оружейных мест {out}");
+    assert_eq!(auto, 0, "автоматы и пулемёты вне части, полиции и тайников");
+    // Для тайников считаем шанс, а не находки: он не зависит от удачи.
+    assert!(chance <= 4.5, "автоматов и пулемётов в тайниках за 12 городов в среднем {chance}");
+}
+/// Стволы и отдельно автоматы с пулемётами вне части, полиции и тайников и сколько автоматов в среднем лежит в тайниках одного города. Заодно проверяет сами оружейные места.
+fn guns_in_city(seed: u64) -> (usize, usize, f32) {
+    use citygen::{Kind, Theme};
+    let (mut out, mut auto, mut chance) = (0, 0, 0.0);
+    let g = Game::new(seed);
+    let loud = |i: &Item| matches!(i, Item::Rifle | Item::MachineGun);
+    let hoard: f32 = g.rules.loot.themes.iter().filter(|t| t.theme == Theme::Stash).flat_map(|t| &t.items).filter(|t| loud(&t.0)).map(|t| t.1).sum();
+    {
+        let guns = |c: &world::Cell| g.loot[c].iter().filter(|i| g.rules.weapon(**i).is_some_and(|w| w.gun())).count();
+        let inside = |p: &citygen::Place, only: Option<B>| g.c.boxes.iter().map(|b| b.0).filter(|c| p.r.has(c[0], c[2]) && only.is_none_or(|b| g.c.w.get(*c) == b)).collect::<Vec<world::Cell>>();
         for (c, k, t) in &g.c.boxes {
-            for i in &g.loot[c] {
-                auto += u32::from(matches!(i, Item::Rifle | Item::MachineGun));
-                if *k != citygen::Kind::Police && *t != citygen::Theme::Stash {
-                    out += u32::from(g.rules.weapon(*i).is_some_and(|w| w.gun()));
+            if !matches!(k, Kind::Police | Kind::Army) {
+                if *t == Theme::Stash {
+                    chance += hoard;
+                } else {
+                    auto += g.loot[c].iter().filter(|i| loud(i)).count();
+                    out += guns(c);
                 }
             }
         }
+        for p in g.c.places.iter().filter(|p| p.kind == Kind::Police) {
+            let n: usize = inside(p, None).iter().map(guns).sum();
+            assert!((1..=5).contains(&n), "сид {seed}: {}, стволов {n}", p.name);
+        }
+        // Оружейная за двумя дверями богаче всей остальной части: по стволу на шкаф, а в прочих ящиках они случайны.
+        let base = g.c.places.iter().find(|p| p.kind == Kind::Army).expect("войсковая часть есть");
+        let (all, safe) = (inside(base, None), inside(base, Some(B::Locker)));
+        let (n, m): (usize, usize) = (all.iter().map(guns).sum(), safe.iter().map(guns).sum());
+        assert!(n >= 4 && m * all.len() > 3 * n * safe.len(), "сид {seed}: в части стволов {n}, в оружейной {m}");
     }
-    assert!((4..=24).contains(&out), "за 4 города вне оружейных мест {out}");
-    assert!(auto <= 8, "автоматов и пулемётов за 4 города {auto}");
+    (out, auto, chance)
 }
 
 #[test]

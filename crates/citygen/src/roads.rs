@@ -95,7 +95,7 @@ pub(crate) enum Part {
     Square,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Plan {
     pub roads: Vec<Road>,
     pub part: Vec<Part>,
@@ -112,7 +112,7 @@ pub(crate) struct Plan {
     pub square: ([f32; 2], f32),
 }
 pub(crate) const NOWHERE: u16 = u16::MAX;
-/// Радиус бульварного кольца.
+/// Радиус бульварного кольца в обычном городе.
 pub(crate) const RING: f32 = 104.0;
 /// Полоса между рекой и осью набережной.
 const QUAY: f32 = 8.5;
@@ -120,7 +120,7 @@ const QUAY: f32 = 8.5;
 fn at(x: i32, z: i32) -> usize {
     (z * NX + x) as usize
 }
-fn gap(a: [f32; 2], b: [f32; 2]) -> f32 {
+pub(crate) fn gap(a: [f32; 2], b: [f32; 2]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
 /// Расстояние от точки до отрезка и доля пути вдоль него (может выйти за 0..1).
@@ -552,12 +552,14 @@ pub(crate) struct Bones {
 }
 
 impl Bones {
-    pub fn new(r: &mut Rng, river: &River) -> Self {
+    pub fn new(r: &mut Rng, river: &River, size: Size) -> Self {
+        // Числа ниже заданы для обычного города, в других они растут и убывают вместе со стороной.
+        let (a0, e0, k0) = (size.lo(), size.hi(), size.scale());
         // Объездная: скруглённый прямоугольник с неровностями. С одной стороны место железной дороге.
         let north = r.chance(0.5);
-        let (top, low) = (A as f32 + if north { 22.0 } else { 6.0 }, E as f32 - if north { 6.0 } else { 23.0 });
-        let rail = if north { A + 6 } else { E - 15 };
-        let (cx, cz, hx, hz) = (C as f32, (top + low) * 0.5, (E - A) as f32 * 0.5 - 6.0, (low - top) * 0.5);
+        let (top, low) = (a0 as f32 + if north { 22.0 } else { 6.0 }, e0 as f32 - if north { 6.0 } else { 23.0 });
+        let rail = if north { a0 + 6 } else { e0 - 15 };
+        let (cx, cz, hx, hz) = (C as f32, (top + low) * 0.5, (e0 - a0) as f32 * 0.5 - 6.0, (low - top) * 0.5);
         let p: Vec<f32> = (0..8).map(|_| r.f() * 6.3).collect();
         let ring: Vec<[f32; 2]> = (0..240)
             .map(|i| {
@@ -568,33 +570,34 @@ impl Bones {
             })
             .collect();
         // Центр на том берегу, где просторнее.
-        let mean = (A..E).step_by(16).map(|z| river.x(z as f32)).sum::<f32>() / ((E - A) / 16) as f32;
+        let mean = (a0..e0).step_by(16).map(|z| river.x(z as f32)).sum::<f32>() / ((e0 - a0) / 16) as f32;
         let side = if mean > C as f32 { -1.0 } else { 1.0 };
-        let core = [if side < 0.0 { A as f32 + 142.0 + r.f() * 50.0 } else { E as f32 - 142.0 - r.f() * 50.0 }, A as f32 + 230.0 + r.f() * 180.0];
+        let core = [if side < 0.0 { a0 as f32 + 142.0 * k0 + r.f() * 50.0 * k0 } else { e0 as f32 - 142.0 * k0 - r.f() * 50.0 * k0 }, a0 as f32 + 230.0 * k0 + r.f() * 180.0 * k0];
         let mut drafts = vec![];
-        let span = |f: &dyn Fn(f32) -> [f32; 2]| -> Vec<[f32; 2]> { (0..=110).map(|k| f(A as f32 - 20.0 + k as f32 * (E - A + 40) as f32 / 110.0)).collect() };
+        let span = |f: &dyn Fn(f32) -> [f32; 2]| -> Vec<[f32; 2]> { (0..=110).map(|k| f(a0 as f32 - 20.0 + k as f32 * (e0 - a0 + 40) as f32 / 110.0)).collect() };
         for s in [-1.0, 1.0] {
             drafts.push(Draft { way: Way::Bank, line: span(&|z| [river.quay(z, s), z]), outer: false, core: false, side: 0.0, bridge: None });
         }
         // Продольные: между набережной и окраиной, чем дальше от реки, тем прямее.
-        let edge = |s: f32| if s < 0.0 { A as f32 } else { E as f32 };
+        let edge = |s: f32| if s < 0.0 { a0 as f32 } else { e0 as f32 };
         let long = |s: f32, t: f32, q: f32| move |z: f32| [river.quay(z, s) * (1.0 - t) + edge(s) * t + 9.0 * math::sin(z * 0.019 + q), z];
         let wave = |z: f32| 9.0 * math::sin(z * 0.019 + p[2]);
         let main_t = (core[0] - wave(core[1]) - river.quay(core[1], side)) / (edge(side) - river.quay(core[1], side));
         let mut longs = vec![(side, main_t, p[2])];
-        if main_t * (mean - edge(side)).abs() > 190.0 {
+        if main_t * (mean - edge(side)).abs() > 190.0 * k0 {
             longs.push((side, main_t * 0.5, p[3]));
         }
-        if (mean - edge(-side)).abs() > 230.0 {
+        if (mean - edge(-side)).abs() > 230.0 * k0 {
             longs.push((-side, 0.44 + r.f() * 0.14, p[4]));
         }
         for (i, &(s, t, q)) in longs.iter().enumerate() {
             drafts.push(Draft { way: Way::Street, line: span(&long(s, t, q)), outer: i > 0, core: false, side: 0.0, bridge: None });
         }
         // Чем длиннее река в городе, тем больше мостов. Один всегда железнодорожный, один или два пешеходных.
-        let length: f32 = (A..E).step_by(8).map(|z| gap([river.x(z as f32), z as f32], [river.x(z as f32 + 8.0), z as f32 + 8.0])).sum();
-        let total = (5 + ((length - 665.0) / 25.0).round() as i32 + r.range(0, 2)).clamp(5, 7);
-        let foot = if total == 5 { 1 } else { r.range(1, 3) };
+        let length: f32 = (a0..e0).step_by(8).map(|z| gap([river.x(z as f32), z as f32], [river.x(z as f32 + 8.0), z as f32 + 8.0])).sum();
+        let few = [4, 5, 6][size as usize];
+        let total = (few + ((length - 665.0 * k0) / 25.0).round() as i32 + r.range(0, 2)).clamp(few, few + 2);
+        let foot = if total == few || few == 4 { 1 } else { r.range(1, 3) };
         let bridges = (total - 1 - foot) as usize;
         // Поперечные с мостами: общий наклон и общая волна, поэтому они не пересекаются друг с другом.
         let tilt = [-1.0, 1.0].map(|_| (0.1 + r.f() * 0.16) * if r.chance(0.5) { 1.0 } else { -1.0 });
@@ -624,7 +627,7 @@ impl Bones {
             if i == hub {
                 arms.extend([-60.0, 60.0].map(|d| math::atan2(z0 + slope(core[0]) * (core[0] + d - x0) + w(core[0] + d) - core[1], d)));
             }
-            for (k, x) in [A as f32 + 12.0, E as f32 - 12.0].into_iter().enumerate() {
+            for (k, x) in [a0 as f32 + 12.0, e0 as f32 - 12.0].into_iter().enumerate() {
                 ends[k].push(z0 + slope(x) * (x - x0) + w(x));
             }
             drafts.push(Draft { way: if i == hub { Way::Avenue } else { Way::Street }, line, outer: i != hub, core: false, side: 0.0, bridge: Some(if i == broken { Bridge::Broken } else { Bridge::Road }) });
@@ -636,7 +639,7 @@ impl Bones {
             .map(|i| {
                 let a = i as f32 / 90.0 * std::f32::consts::TAU;
                 let (s, c) = math::sin_cos(a);
-                let k = RING * (1.0 + 0.05 * math::sin(a * 3.0 + p[7]));
+                let k = RING * k0 * (1.0 + 0.05 * math::sin(a * 3.0 + p[7]));
                 [core[0] + c * k, core[1] + s * k]
             })
             .collect();
@@ -652,8 +655,8 @@ impl Bones {
             drafts.push(Draft { way, line: line.to_vec(), outer: false, core: !far, side, bridge: None });
         }
         // Шоссе продолжают магистрали. По дороге к воротам не должно быть реки.
-        let dry = |x: f32, north: bool| (0..=A).all(|k| (river.x(if north { k } else { NZ - k } as f32) - x).abs() > 26.0);
-        let mid = |x: f32| x.clamp(A as f32 + 110.0, E as f32 - 110.0);
+        let dry = |x: f32, north: bool| (0..=a0).all(|k| (river.x(if north { k } else { NZ - k } as f32) - x).abs() > 26.0);
+        let mid = |x: f32| x.clamp(a0 as f32 + 110.0 * k0, e0 as f32 - 110.0 * k0);
         let mut port = |north: bool| {
             let z = if north { top } else { low };
             let can: Vec<f32> = longs.iter().map(|&(s, t, q)| mid(long(s, t, q)(z)[0])).filter(|&x| dry(x, north)).collect();
@@ -661,7 +664,7 @@ impl Bones {
         };
         let (n, s) = (port(true), port(false));
         let mut port = |k: usize| {
-            let can: Vec<f32> = ends[k].iter().copied().filter(|z| (A as f32 + 110.0..E as f32 - 110.0).contains(z)).collect();
+            let can: Vec<f32> = ends[k].iter().copied().filter(|z| (a0 as f32 + 110.0 * k0..e0 as f32 - 110.0 * k0).contains(z)).collect();
             if can.is_empty() { C as f32 } else { r.pick(&can) }
         };
         let (w, e) = (port(0), port(1));

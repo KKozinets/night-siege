@@ -44,9 +44,12 @@ impl Game {
             return;
         }
         let a = run.act;
-        if a.job == Job::Board && a.done as i32 != run.was as i32 {
+        if matches!(a.job, Job::Board | Job::Wall(_)) && a.done as i32 != run.was as i32 {
             self.fx.push((Fx::Boards, mid(a.at)));
             self.sound(mid(a.at), Sound::Hammer);
+        } else if a.job == Job::Prop && a.done as i32 != run.was as i32 {
+            self.fx.push((Fx::Door, mid(a.at)));
+            self.sound(mid(a.at), Sound::Drag);
         } else if (a.done / 2.0) as i32 != (run.was / 2.0) as i32 {
             self.sound(from, Sound::Rustle);
         }
@@ -58,6 +61,9 @@ impl Game {
             Job::Reload => self.loaded(k),
             Job::Place(it) => self.place(k, it),
             Job::Board => self.boarded(k, a.at),
+            Job::Wall(_) => self.story_done(k, a.job),
+            Job::Prop => self.propped(k, a.at),
+            Job::Rope => self.roped(k, a.at),
             Job::Vault => self.sound(from, Sound::Vault),
             _ => {}
         }
@@ -95,6 +101,14 @@ impl Game {
             self.players[k].act = Some(Act { at, job: Job::Place(it), done: 0.0, need });
             return;
         }
+        if it == Item::Rope {
+            self.begin_rope(k);
+            return;
+        }
+        if it == Item::Tape {
+            self.say(k, "Скотч клеят на закрытое окно снаружи, чтобы стекло не звенело");
+            return;
+        }
         let s = self.rules.item(it);
         if s.secs <= 0.0 {
             return;
@@ -125,7 +139,10 @@ impl Game {
         let s = self.rules.item(it).clone();
         let p = self.players[k].p;
         if matches!(it, Item::Burner | Item::Tablets) {
-            self.players[k].take(Item::RawWater, time);
+            // Пока кипело, воду могли выбросить.
+            if self.players[k].take(Item::RawWater, time).is_none() {
+                return;
+            }
             self.players[k].put(Item::Water, 1, None);
             self.spend(k, it);
             self.fx.push((Fx::Drink, p));
@@ -134,7 +151,9 @@ impl Game {
         }
         if s.cook {
             let w = if self.players[k].has(Item::RawWater) > 0 { Item::RawWater } else { Item::Water };
-            self.players[k].take(w, time);
+            if self.players[k].take(w, time).is_none() {
+                return;
+            }
             self.give_back(k, Item::Bottle);
             self.spend(k, Item::Burner);
         }
@@ -167,15 +186,18 @@ impl Game {
     }
 
     /// Потратить одну часть горелки или пачки таблеток.
-    fn spend(&mut self, k: usize, it: Item) {
+    pub(crate) fn spend(&mut self, k: usize, it: Item) {
         let uses = self.rules.item(it).uses.max(1) as f32;
         let me = &mut self.players[k];
         let Some(n) = me.pick_thing(it, self.time) else { return };
         me.things[n].wear -= 1.0 / uses;
         if me.things[n].wear < 0.5 / uses {
             me.take(it, self.time);
-            let name = self.rules.item(it).name.clone();
-            self.say(k, format!("{name}: закончилось"));
+            self.say(k, match it {
+                Item::Burner => "Газ в горелке кончился",
+                Item::Tape => "Скотч кончился",
+                _ => "Таблетки для воды кончились",
+            });
         }
     }
 
@@ -236,7 +258,7 @@ impl Game {
     /// Вода перед игроком: клетка и признак «из крана».
     fn water_at(&self, k: usize) -> Option<(Cell, bool)> {
         let me = &self.players[k];
-        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Crop))?;
+        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| b == B::Water || b.grab())?;
         match self.c.w.get(c) {
             B::Water => Some((c, false)),
             B::Bath | B::Sink if self.time < self.rules.needs.tap => Some((c, true)),
@@ -258,7 +280,7 @@ impl Game {
             match job {
                 Job::Fill(true) => "Держите E: набрать воды. Скоро её отключат",
                 Job::Fill(_) => "Держите E: набрать речной воды. Сырую пить опасно",
-                Job::Sip(true) => "Держите E: пить из крана",
+                Job::Sip(true) => "Держите E: пить из крана. Впрок нужна пустая бутылка",
                 _ => "Держите E: пить из реки, можно отравиться",
             }
             .into(),
@@ -293,7 +315,7 @@ pub(crate) fn ledge(me: &Player, w: &World, r: &Rules, i: &Input) -> Option<Cell
     let f = cell([me.p[0] - s * 0.75, y as f32, me.p[2] - c * 0.75]);
     let solid = |c: Cell| w.get(c).solid();
     let here = cell(me.p);
-    let open = |b: B| b.solid() && !matches!(b, B::Door | B::Locked | B::Boards | B::Planks | B::Glass);
+    let open = |b: B| b.solid() && !b.door() && !matches!(b, B::Planks | B::Glass | B::Prop);
     let two = open(w.get([f[0], y + 1, f[2]])) && solid([f[0], y, f[2]]);
     let clear = !solid([f[0], y + 2, f[2]]) && !solid([f[0], y + 3, f[2]]) && !solid([here[0], y + 2, here[2]]) && !solid([here[0], y + 3, here[2]]);
     (two && clear).then_some([f[0], y + 2, f[2]])

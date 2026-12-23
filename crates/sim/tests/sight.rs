@@ -37,6 +37,8 @@ impl Scene {
         for b in &mut g.horde.bodies[1..] {
             b.p = [8.5, 9.0, 8.5];
         }
+        // Обычное тело: слепому и зоркому свои пределы.
+        g.horde.bodies[0].breed = Breed::Plain;
         g.horde.groups.iter_mut().for_each(|g| g.arrived = true);
         Scene { g }
     }

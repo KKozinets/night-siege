@@ -8,11 +8,23 @@ edition.workspace = true
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio", "wav", "system_clipboard"] }
 citygen.workspace = true
+horde = { workspace = true, optional = true }
 hive.workspace = true
 net.workspace = true
 save.workspace = true
 sim.workspace = true
 world.workspace = true
+# Набирает вывески и таблички. Уже есть в игре: им же Bevy рисует буквы интерфейса.
+swash = "0.2.11"
+
+[features]
+# Сборка разработчика: отладка улья на F3 (src/debug.rs). В игру для игроков не входит.
+dev = ["dep:horde"]
+# Замер по кускам: игра пишет trace-*.json, его открывает ui.perfetto.dev.
+trace = ["bevy/trace_chrome", "net/trace"]
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [lints]
 workspace = true
@@ -52,6 +64,13 @@ should_implement_trait = "allow"
 
 [profile.release]
 opt-level = 3
+
+# То, что отдаётся игрокам: файл вдвое меньше, но собирается дольше.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
 
 # Город на 75 млн блоков в отладочной сборке строится минутами: свой код слегка оптимизируем, зависимости полностью.
 [profile.dev]

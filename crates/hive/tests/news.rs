@@ -44,8 +44,8 @@ fn quiet_kill_stays_unknown_until_the_corpse_is_found() {
     }
     assert!(!g.events.iter().any(|e| matches!(e, Event::Silent { .. } | Event::Corpse { .. })), "никто не видел, а улей знает: {:?}", g.events);
     assert_eq!(g.horde.felt(0), was, "улей считает убитое тело живым");
-    // Приходит другое тело и видит труп.
-    g.horde.bodies[9].mode = Mode::Duty;
+    // Приходит другое тело, зрячее, и видит труп.
+    (g.horde.bodies[9].mode, g.horde.bodies[9].breed) = (Mode::Duty, Breed::Plain);
     g.horde.bodies[9].p = at;
     let t = g.time;
     while !g.events.iter().any(|e| matches!(e, Event::Corpse { .. })) {
@@ -72,9 +72,13 @@ fn killed_messenger_tells_nothing() {
 #[test]
 fn heard_noise_arrives_late_and_not_exact() {
     let mut g = scene(3);
+    // Тело и выстрел на улице: стены между ними глушат по-разному в каждом городе.
+    let open = |p: V3| (0..40).all(|y| g.c.w.get([p[0] as i32, p[1] as i32 + y, p[2] as i32]) == B::Air);
+    let away = |p: V3| [p[0] + 60.0, p[1], p[2]];
+    let k = g.horde.bodies.iter().position(|b| open(b.p) && open(away(b.p))).expect("тело на улице");
+    g.horde.bodies.swap(0, k);
     alone(&mut g, 1);
-    let b = g.horde.bodies[0].p;
-    let at = [b[0] + 60.0, b[1], b[2]];
+    let at = away(g.horde.bodies[0].p);
     g.sound(at, Sound::Shot);
     assert!(g.events.is_empty(), "улей узнал мгновенно");
     let t = g.time;
@@ -113,7 +117,10 @@ fn pack_checks_a_broken_window_without_a_mind() {
     let mut g = scene(3);
     let b = g.horde.bodies.iter().find(|b| (190.0..830.0).contains(&b.p[0]) && b.p[1] < 10.0).map(|b| b.p).expect("тело на улице");
     let n = horde::around(&g.nav, g.nav.snap(cell(b)).expect("тело стоит на графе"), 1200, 1);
-    let at = mid(g.nav.cells[*n.last().expect("улица") as usize]);
+    // Самое дальнее место, откуда звон ещё доходит до тела так, что оно пойдёт проверить: дома вокруг глушат.
+    let r = g.rules.sound(Sound::Window).radius;
+    let Game { horde, c, rules, nav, .. } = &mut g;
+    let at = n.iter().rev().map(|&n| mid(nav.cells[n as usize])).find(|&at| horde.loudness(&c.w, &rules.horde, at, r, b) > rules.horde.hearing.act.check.from + 1.0).expect("место рядом");
     g.sound(at, Sound::Window);
     let mut best = f32::INFINITY;
     let mut checking = 0;

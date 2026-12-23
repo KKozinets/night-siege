@@ -44,13 +44,19 @@ impl Outcome {
 }
 
 impl Play {
-    pub fn new(seed: u64, escape: bool) -> Self {
+    pub fn new(seed: u64, aim: Aim) -> Self {
         let rules = Rules::standard();
-        let g = Game::start(Setup { escape, ..Setup::new(seed, &rules) }, rules).expect("обычные настройки подходят");
+        let g = Game::start(Setup { aim, ..Setup::new(seed, &rules) }, rules).expect("обычные настройки подходят");
         Self::of(g)
     }
     pub fn of(g: Game) -> Self {
         Play { g, mind: None, rec: None, bot: Bot::new(), steps: 0, chases: vec![], hunted: false }
+    }
+
+    /// Выживший бежит от погони и прячется.
+    pub fn careful(mut self) -> Self {
+        self.bot = Bot::careful();
+        self
     }
 
     /// Один кадр: ход бота, шаг игры, ход разума. Без разума события остаются в `g.events`: их забирает вызывающий.

@@ -11,23 +11,45 @@ pub enum Difficulty {
 }
 pub const DIFFICULTIES: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard];
 
-/// Настройки партии. Вместе с версией игры полностью задают её начало.
+/// Настройки партии. Вместе с версией игры и тайной сервера (`Game::start_secret`) полностью задают её начало.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Setup {
     pub seed: u64,
+    /// Размер города: на одном сиде города разного размера разные.
+    #[serde(default)]
+    pub size: Size,
     /// Минут на игровые сутки.
     pub day: f32,
     /// Во сколько раз стай больше обычного.
     pub density: f32,
     pub difficulty: Difficulty,
-    /// Режим «Побег»: из города можно уехать на машине. По умолчанию выключен (P-02).
-    pub escape: bool,
+    /// Чем партия кончается. В рекордах до самолёта этого поля нет: там продержаться.
+    #[serde(default = "Aim::old")]
+    pub aim: Aim,
 }
+
+/// Цель партии.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, Serialize, Deserialize)]
+pub enum Aim {
+    /// Улететь на самолёте войсковой части: сюжет, docs/story.md.
+    #[default]
+    Plane,
+    /// Продержаться как можно дольше.
+    Hold,
+    /// Починить машину и уехать (P-02).
+    Car,
+}
+impl Aim {
+    fn old() -> Self {
+        Aim::Hold
+    }
+}
+pub const AIMS: [Aim; 3] = [Aim::Plane, Aim::Hold, Aim::Car];
 
 impl Setup {
     /// Обычные настройки на этом сиде.
     pub fn new(seed: u64, r: &Rules) -> Self {
-        Setup { seed, day: r.modes.day.usual, density: r.modes.density.usual, difficulty: Difficulty::default(), escape: false }
+        Setup { seed, size: Size::default(), day: r.modes.day.usual, density: r.modes.density.usual, difficulty: Difficulty::default(), aim: Aim::default() }
     }
 
     /// Можно ли начать партию с такими настройками. Ошибка — готовый текст для экрана.
@@ -46,9 +68,9 @@ impl Setup {
         self.day * 60.0 / 24.0
     }
 
-    /// Сколько стай ставить в начале.
+    /// Сколько стай ставить в начале: в большом городе их больше, чтобы на улицах было так же людно.
     pub fn groups(&self) -> usize {
-        (horde::GROUPS as f32 * self.density).round().max(1.0) as usize
+        (horde::GROUPS as f32 * self.density * self.size.share()).round().max(1.0) as usize
     }
 }
 
@@ -70,7 +92,8 @@ impl Origin {
     fn fixed(self, c: &City, links: &[u16]) -> Self {
         let (mut city, mut steps) = (Digest::default(), Digest::default());
         c.digest(&mut city);
-        links.iter().for_each(|&l| steps.put(l as u64));
+        // То, что открылось в партии, повторит `relink` при загрузке.
+        links.iter().for_each(|&l| steps.put(if l == crate::ways::LATE { FAR } else { l } as u64));
         Origin { city: city.value(), links: steps.value(), ..self }
     }
 }
@@ -90,6 +113,9 @@ pub struct Fate {
     pub kills: u32,
     /// Отчего выбыл. None — до конца на ногах.
     pub cause: Option<Cause>,
+    /// Улетел на самолёте.
+    #[serde(default)]
+    pub flown: bool,
 }
 
 /// Итог партии для последнего экрана и таблицы рекордов.
@@ -111,7 +137,7 @@ pub struct Summary {
 impl Game {
     /// Цель партии словами: для меню и первых минут игры.
     pub fn goal(&self) -> &str {
-        self.rules.modes.goal(self.setup.escape)
+        self.rules.modes.goal(self.setup.aim)
     }
 
     /// Итог, когда партия кончилась.
@@ -123,7 +149,7 @@ impl Game {
             day: self.day,
             kills: self.kills(),
             searched: self.opened.len(),
-            players: self.players.iter().map(|p| Fate { lived: p.fell.unwrap_or(self.lived), kills: p.kills, cause: p.health.cause.filter(|_| p.down) }).collect(),
+            players: self.players.iter().enumerate().map(|(k, p)| Fate { flown: self.story.flown.get(k).is_some_and(|f| *f), lived: p.fell.unwrap_or(self.lived), kills: p.kills, cause: p.health.cause.filter(|_| p.down) }).collect(),
         })
     }
 

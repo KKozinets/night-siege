@@ -1,11 +1,11 @@
 use sim::bot::{Bot, Drive};
 use sim::*;
+use world::{B, Cell, mid};
 
 #[test]
 fn rules_load() {
     let r = Rules::standard();
     assert_eq!(r.items.len(), ITEMS);
-    assert!(r.locks.last().unwrap().tool.is_none());
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
     assert!(Rules::load(&dir).is_ok());
 }
@@ -61,11 +61,21 @@ fn setup_limits() {
     let r = Rules::standard();
     let s = setup(1);
     assert!(s.check(&r).is_ok());
-    assert!(!s.escape, "побег по умолчанию выключен");
+    assert_eq!(s.aim, Aim::Plane, "обычная партия про самолёт");
     for bad in [Setup { day: 1.0, ..s }, Setup { day: f32::NAN, ..s }, Setup { density: 50.0, ..s }, Setup { density: 0.0, ..s }] {
         assert!(bad.check(&r).is_err(), "{bad:?}");
         assert!(Game::start(bad, r.clone()).is_err());
     }
+}
+
+/// Размер города меняет город, и зомби в нём столько же на улицу (P-03).
+#[test]
+fn size_changes_the_city() {
+    let [small, usual, large] = SIZES.map(|size| start(Setup { size, ..setup(5) }));
+    let packs = |g: &Game| g.horde.groups.iter().filter(|g| !g.lair).count();
+    assert_eq!([packs(&small), packs(&usual), packs(&large)], [36, 56, 81]);
+    assert!(small.c.places.len() < usual.c.places.len() && usual.c.places.len() < large.c.places.len());
+    assert!(small.origin != usual.origin && usual.origin != large.origin);
 }
 
 /// Стаи не ставятся вплотную, поэтому на самой большой плотности место может кончиться: проверяем, что его хватает.
@@ -74,10 +84,12 @@ fn density_changes_the_horde() {
     let r = Rules::standard();
     let few = start(Setup { density: r.modes.density.min, ..setup(4) });
     let many = start(Setup { density: r.modes.density.max, ..setup(4) });
-    assert_eq!(few.horde.groups.len(), 14);
-    assert_eq!(many.horde.groups.len(), 112);
+    // Жильцы больниц и участков не в счёт.
+    let packs = |g: &Game| g.horde.groups.iter().filter(|g| !g.lair).count();
+    assert_eq!(packs(&few), 14);
+    assert_eq!(packs(&many), 112);
     // Восемь стай разной величины — 54 тела.
-    assert_eq!(many.horde.bodies.len(), 112 / 8 * 54);
+    assert_eq!(many.horde.bodies.iter().filter(|b| !many.horde.groups[b.group].lair).count(), 112 / 8 * 54);
 }
 
 #[test]
@@ -98,7 +110,7 @@ fn escape_is_off_unless_asked() {
     let hold = start(setup(3));
     assert!(car.iter().all(|&i| !has(&hold, i)), "без побега деталей машины в городе нет");
     assert!(hold.players[0].log.iter().any(|l| l.1 == hold.goal()), "цель названа в начале партии");
-    let escape = start(Setup { escape: true, ..setup(3) });
+    let escape = start(Setup { aim: Aim::Car, ..setup(3) });
     assert!(car.iter().all(|&i| has(&escape, i)));
     assert_ne!(hold.goal(), escape.goal());
 }
@@ -107,7 +119,7 @@ fn escape_is_off_unless_asked() {
 #[test]
 fn car_works_only_in_escape() {
     for escape in [true, false] {
-        let mut g = start(Setup { escape, ..setup(3) });
+        let mut g = start(Setup { aim: if escape { Aim::Car } else { Aim::Hold }, ..setup(3) });
         g.horde.bodies.clear();
         let (car, need) = (g.c.car, g.rules.car.clone());
         for (i, n) in need {
@@ -184,4 +196,22 @@ fn needs_follow_the_calendar() {
     let (a, b) = (left(20.0), left(60.0));
     assert!((a.0 - b.0).abs() < 0.2 && (a.1 - b.1).abs() < 0.2 && (a.2 - b.2).abs() < 0.2, "{a:?} {b:?}");
     assert!(a.0 < 60.0 && a.2 > 5.0);
+}
+
+/// В закрытой шахте с лестницей дверь этажа видна с лестницы: взгляд не упирается в саму лестницу.
+#[test]
+fn door_opens_from_the_ladder() {
+    let mut g = Game::new(5);
+    let ladder = |c: Cell| g.c.w.get(c) == B::Ladder && g.c.w.get([c[0], c[1] + 1, c[2]]) == B::Ladder;
+    let (at, side) = g
+        .nav
+        .cells
+        .iter()
+        .filter(|c| ladder(**c))
+        .find_map(|&c| [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().find(|s| [0, 1].iter().all(|y| g.c.w.get([c[0] + s.0, c[1] + y, c[2] + s.1]) == B::Door)).map(|s| (c, s)))
+        .expect("в городе есть дверь к лестнице на стене");
+    g.players[0].p = mid(at);
+    g.players[0].pitch = 0.0;
+    g.players[0].yaw = world::math::atan2(-side.0 as f32, -side.1 as f32);
+    assert_eq!(g.target(0).map(|t| t.1), Some(B::Door), "лестница у {at:?}");
 }

@@ -41,7 +41,7 @@ enum Ground {
 /// Блок, из которого сделана земля. Всё остальное на ней стоит.
 fn ground(b: B) -> Option<Ground> {
     Some(match b {
-        B::Grass | B::Moss => Ground::Grass,
+        B::Grass | B::Chalk | B::Moss => Ground::Grass,
         B::Dirt | B::Sand | B::Gravel => Ground::Yard,
         B::Water => Ground::Water,
         B::Asphalt | B::Mark => Ground::Road,
@@ -52,7 +52,7 @@ fn ground(b: B) -> Option<Ground> {
 }
 /// То, что растёт или висит: домом не считается.
 fn light(b: B) -> bool {
-    matches!(b, B::Air | B::Leaves | B::Pine | B::Log | B::Fence | B::Ladder | B::Candle | B::Crop)
+    matches!(b, B::Air | B::Leaves | B::Pine | B::Log | B::Fence | B::Iron | B::Picket | B::Profile | B::Flowers | B::Hedge | B::Post | B::Lamp | B::Ladder | B::Rope | B::Candle | B::Crop)
 }
 
 /// Столбец мира сверху.

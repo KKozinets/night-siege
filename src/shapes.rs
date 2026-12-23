@@ -19,6 +19,10 @@ pub enum Stuff {
     Rubber,
     /// Мокрое: кровь, глаза, слизистая.
     Wet,
+    /// Лицо живого и лицо мёртвого: черты рисует шейдер.
+    Face,
+    Dead,
+    Hair,
 }
 
 /// Краска точки: цвет в линейном пространстве, вещество, шероховатость.
@@ -38,6 +42,9 @@ impl Ink {
             Stuff::Wood => 0.68,
             Stuff::Rubber => 0.8,
             Stuff::Wet => 0.16,
+            Stuff::Face => 0.55,
+            Stuff::Dead => 0.62,
+            Stuff::Hair => 0.7,
         };
         Ink { color, stuff, rough }
     }
@@ -114,14 +121,14 @@ pub struct Solid {
     pub index: Vec<u32>,
 }
 impl Solid {
-    fn push(&mut self, p: Vec3, n: Vec3, ink: Ink) -> u32 {
+    pub fn push(&mut self, p: Vec3, n: Vec3, ink: Ink) -> u32 {
         self.at.push(p);
         self.normal.push(n);
         self.ink.push(ink);
         self.at.len() as u32 - 1
     }
     /// Треугольник, повёрнутый лицом туда, куда смотрят его нормали.
-    fn tri(&mut self, a: u32, b: u32, c: u32) {
+    pub fn tri(&mut self, a: u32, b: u32, c: u32) {
         let [p, q, r] = [a, b, c].map(|i| self.at[i as usize]);
         let out = (q - p).cross(r - p);
         if out.length_squared() < 1e-16 {
@@ -130,12 +137,12 @@ impl Solid {
         let n = self.normal[a as usize] + self.normal[b as usize] + self.normal[c as usize];
         self.index.extend(if out.dot(n) >= 0.0 { [a, b, c] } else { [a, c, b] });
     }
-    fn quad(&mut self, q: [u32; 4]) {
+    pub fn quad(&mut self, q: [u32; 4]) {
         self.tri(q[0], q[1], q[2]);
         self.tri(q[0], q[2], q[3]);
     }
 
-    fn block(&mut self, b: &Block) {
+    pub fn block(&mut self, b: &Block) {
         let put = |s: &mut Self, p: Vec3, n: Vec3, k: f32| s.push(b.at + b.turn * p, (b.turn * n).normalize_or(Vec3::Y), b.ink.dim(k));
         match b.form {
             Form::Bar(r) => {
@@ -243,6 +250,30 @@ impl Solid {
 
     /// Сетка для материала моделей: место точки уходит в развёртку, вещество рядом с ним, шероховатость в четвёртый канал цвета.
     pub fn mesh(&self) -> Mesh {
+        self.parted().raw()
+    }
+    /// Вещество внутри треугольника одно: на границе точки удваиваются, иначе между тканью и кожей проступали бы чужие вещества.
+    fn parted(&self) -> Solid {
+        let mut s = self.clone();
+        let mut twins = std::collections::BTreeMap::<(u32, u8), u32>::new();
+        for t in s.index.chunks_mut(3) {
+            let kind = |i: u32| self.ink[i as usize].stuff;
+            let main = if kind(t[1]) == kind(t[2]) { kind(t[1]) } else { kind(t[0]) };
+            for i in t {
+                if kind(*i) != main {
+                    *i = *twins.entry((*i, main as u8)).or_insert_with(|| {
+                        let k = *i as usize;
+                        s.at.push(self.at[k]);
+                        s.normal.push(self.normal[k]);
+                        s.ink.push(Ink { stuff: main, ..self.ink[k] });
+                        s.at.len() as u32 - 1
+                    });
+                }
+            }
+        }
+        s
+    }
+    fn raw(&self) -> Mesh {
         let color: Vec<[f32; 4]> = self.ink.iter().map(|i| [i.color[0], i.color[1], i.color[2], i.rough]).collect();
         let uv: Vec<[f32; 2]> = self.at.iter().map(|p| [p.x, p.y]).collect();
         let more: Vec<[f32; 2]> = self.at.iter().zip(&self.ink).map(|(p, i)| [p.z, i.stuff as u8 as f32]).collect();

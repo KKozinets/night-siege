@@ -3,10 +3,18 @@ use crate::*;
 
 impl Game {
     /// Блок, на который смотрит игрок, в пределах руки.
+    /// Лестницу рука не замечает: из шахты с лестницей иначе не открыть ни одной двери, взгляд упирается в свою же клетку.
     pub fn target(&self, k: usize) -> Option<(Cell, B)> {
         let me = &self.players[k];
-        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop))?;
-        Some((c, self.c.w.get(c)))
+        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, B::grab)?;
+        let b = self.c.w.get(c);
+        // За распахнутой дверью шкаф, которым её подпёрли: дело в нём, а не в створке.
+        if b.ajar()
+            && let Some((c, _, _)) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| b.grab() && !b.ajar()).filter(|h| self.c.w.get(h.0) == B::Prop)
+        {
+            return Some((c, B::Prop));
+        }
+        Some((c, b))
     }
     pub fn at_car(&self, c: Cell) -> bool {
         let k = self.c.car;
@@ -15,7 +23,7 @@ impl Game {
     /// Нижняя клетка двери.
     pub(crate) fn door_base(&self, c: Cell) -> Cell {
         let d = [c[0], c[1] - 1, c[2]];
-        if matches!(self.c.w.get(d), B::Door | B::DoorOpen | B::Boards | B::Locked) { d } else { c }
+        if self.c.w.get(d).door() { d } else { c }
     }
     fn corpse(&self, k: usize) -> Option<usize> {
         self.horde.corpse(self.players[k].p, 1.9)
@@ -23,10 +31,10 @@ impl Game {
     /// Деталь, которую игрок может поставить в машину сейчас.
     fn part_to_fit(&self, k: usize) -> Option<usize> {
         let car = &self.rules.car;
-        (0..car.len()).find(|&n| self.setup.escape && self.parts[n] < car[n].1 && self.players[k].has(car[n].0) > 0)
+        (0..car.len()).find(|&n| (self.setup.aim == Aim::Car) && self.parts[n] < car[n].1 && self.players[k].has(car[n].0) > 0)
     }
     fn car_ready(&self) -> bool {
-        self.setup.escape && self.rules.car.iter().zip(&self.parts).all(|(need, have)| *have >= need.1)
+        (self.setup.aim == Aim::Car) && self.rules.car.iter().zip(&self.parts).all(|(need, have)| *have >= need.1)
     }
 
     /// Подсказка, что сделает E.
@@ -37,31 +45,32 @@ impl Game {
         }
         if let Some(n) = self.looking_at_drop(k) {
             let d = &self.drops[n];
-            let name = self.label(d.item, d.thing.as_ref());
+            let name = crate::item::whom(&self.label(d.item, d.thing.as_ref()));
             return Some(if d.n > 1 { format!("E: взять {name}, {}", d.n) } else { format!("E: взять {name}") });
         }
         if let Some(n) = self.looking_at_trap(k) {
-            return Some(format!("E: снять: {}", r.item(self.traps[n].item).name.to_lowercase()));
+            return Some(format!("E: снять {}", crate::item::whom(&r.item(self.traps[n].item).name.to_lowercase())));
+        }
+        if let Some(s) = self.story_hint(k) {
+            return Some(s);
         }
         if let Some((c, b)) = self.target(k) {
             if self.at_car(c) {
-                if !self.setup.escape {
+                if !(self.setup.aim == Aim::Car) {
                     return Some("Мотор разбит, машина не поедет".into());
                 }
                 if let Some(n) = self.part_to_fit(k) {
-                    return Some(format!("E: поставить: {}", r.item(r.car[n].0).name.to_lowercase()));
+                    return Some(format!("E: поставить {}", crate::item::whom(&r.item(r.car[n].0).name.to_lowercase())));
                 }
                 let lack: Vec<String> = r.car.iter().enumerate().filter(|(n, need)| self.parts[*n] < need.1).map(|(n, need)| format!("{} ({} из {})", r.item(need.0).name.to_lowercase(), self.parts[n], need.1)).collect();
                 return Some(if lack.is_empty() { "Держите E: завести. Услышит весь квартал".into() } else { format!("Машине нужны: {}", lack.join(", ")) });
             }
             match b {
                 B::Door => return Some("E: открыть.  B: заколотить".into()),
-                B::DoorOpen => return Some("E: закрыть".into()),
-                B::Locked => {
-                    let n = self.c.flats.get(&self.door_base(c)).map_or("Дверь".into(), |n| format!("Квартира {n}"));
-                    let l = &r.locks[self.lock_way(k)];
-                    return Some(format!("{n} заперта. Держите E: {}{}", l.how, if l.noise > 10.0 { ", будет шумно" } else { "" }));
-                }
+                B::Steel => return Some("E: открыть".into()),
+                b if b.ajar() => return Some(if self.players[k].keys.contains(&self.door_base(c)) { "E: закрыть на ключ" } else { "E: закрыть" }.into()),
+                B::Welded => return Some("Дверь заварена листом железа. Откроет только взрывчатка".into()),
+                B::Bricked => return Some("Проём заложен кирпичом. Пробьёт только взрывчатка".into()),
                 B::Gravel if self.players[k].has(Item::Stone) < 3 => return Some("Держите E: взять камень".into()),
                 B::Boards => return Some(if self.players[k].has(Item::Boards) > 0 { "Держите E: снять доску.  B: прибить ещё одну" } else { "Держите E: снять доску" }.into()),
                 B::Bed | B::Sofa => {
@@ -73,10 +82,24 @@ impl Game {
                 }
                 b if b.loot() => {
                     let base = self.box_at(c)?;
-                    return Some(if !self.opened.contains(&base) { format!("Держите E: обыскать {}", b.name()) } else if self.loot[&base].is_empty() { "Пусто".into() } else { format!("Держите E: взять оставшееся: {}", self.names(&self.loot[&base])) });
+                    let push = if b == B::Wardrobe && self.prop_spot(k).is_some() { ".  B: подпереть им дверь" } else { "" };
+                    return Some(if self.bare(base) { format!("Пусто, вынесли до вас{push}") } else if !self.opened.contains(&base) { format!("Держите E: обыскать {}{push}", b.name()) } else if self.loot[&base].is_empty() { format!("Пусто{push}") } else { format!("Держите E: взять оставшееся: {}{push}", self.names(&self.loot[&base])) });
                 }
                 _ => {}
             }
+        }
+        if self.mat_at(k).is_some() {
+            return Some("Держите E: посмотреть под ковриком".into());
+        }
+        if let Some(s) = self.gate_hint(k) {
+            // Шкаф, отодвинутый от двери, придвигают обратно.
+            return Some(if self.prop_spot(k).is_some() { format!("{s}.  B: подпереть им дверь") } else { s });
+        }
+        if self.rope_top(k).is_some() {
+            return Some("Держите E: смотать верёвку".into());
+        }
+        if self.target(k).is_none() && self.players[k].has(Item::Rope) > 0 && self.drop_line(k).is_some() {
+            return Some("B: спустить верёвку".into());
         }
         if let Some(s) = self.opening_hint(k) {
             return Some(s);
@@ -88,12 +111,6 @@ impl Game {
             return Some("Держите E: измазаться слизью, улей примет за своего".into());
         }
         None
-    }
-    /// Как открыть замок: номер первого способа, для которого есть инструмент.
-    fn lock_way(&self, k: usize) -> usize {
-        let me = &self.players[k];
-        let locks = &self.rules.locks;
-        locks.iter().position(|l| l.tool.is_none_or(|t| me.has(t) > 0)).unwrap_or(locks.len() - 1)
     }
     /// Высокая мебель занимает две клетки, вещи лежат в нижней.
     pub(crate) fn box_at(&self, c: Cell) -> Option<Cell> {
@@ -113,9 +130,16 @@ impl Game {
             return;
         }
         let t = self.target(k);
+        if let Some((c, _)) = t.filter(|t| t.1.door()) {
+            self.read_sign(k, self.door_base(c));
+        }
+        if i.switch {
+            self.switch(k);
+        }
         if i.board {
             self.board_up(k);
-            if self.players[k].act.is_some_and(|a| a.job == Job::Board) {
+            // Дальше дело идёт само.
+            if self.players[k].act.is_some_and(|a| a.job.auto()) {
                 return;
             }
         }
@@ -129,10 +153,13 @@ impl Game {
                 self.give_back(k, it);
                 return;
             }
+            if self.story_press(k) {
+                return;
+            }
             match t {
-                Some((c, B::Door)) => {
+                Some((c, b)) if b.latched() => {
                     let c = self.door_base(c);
-                    self.c.w.set_door(c, B::DoorOpen);
+                    self.c.w.set_door(c, b.opened());
                     self.horde.traces.doors.push(c);
                     self.fx.push((Fx::Door, mid(c)));
                     let s = self.rules.sound(Sound::Door);
@@ -147,9 +174,10 @@ impl Game {
                     }
                     return;
                 }
-                Some((c, B::DoorOpen)) => {
+                Some((c, b)) if b.ajar() => {
                     let c = self.door_base(c);
-                    self.c.w.set_door(c, B::Door);
+                    // Со своим ключом дверь за собой запирают.
+                    self.c.w.set_door(c, if self.players[k].keys.contains(&c) { b.bolted() } else { b.closed() });
                     self.horde.door_closed(c);
                     self.fx.push((Fx::Door, mid(c)));
                     return;
@@ -159,13 +187,19 @@ impl Game {
                         let item = self.rules.car[n].0;
                         self.players[k].take(item, self.time);
                         self.parts[n] += 1;
-                        self.horde.traces.car_work = true;
+                        self.horde.traces.work = Some(self.c.car);
                         let p = self.players[k].p;
                         self.fx.push((Fx::Loot, p));
                         let name = self.rules.item(item).name.to_lowercase();
                         self.say(k, format!("Готово: {name}"));
                         return;
                     }
+                }
+                Some((c, B::Sash)) => {
+                    if let Some(at) = self.window_base(c).filter(|at| !self.blocked(*at)) {
+                        self.swing_sash(at, false);
+                    }
+                    return;
                 }
                 _ => {}
             }
@@ -176,18 +210,22 @@ impl Game {
             None
         } else if let Some(m) = self.fallen_mate(k) {
             self.revive_job(k, m)
+        } else if let Some(j) = self.story_job(k) {
+            Some(j)
         } else {
             match t {
                 Some((c, _)) if self.at_car(c) => self.car_ready().then_some((self.c.car, Job::StartCar, 18.0)),
-                Some((c, B::Locked)) => {
-                    let w = self.lock_way(k);
-                    Some((self.door_base(c), Job::Lock(w), self.rules.locks[w].secs))
-                }
                 Some((c, B::Boards)) => Some((self.door_base(c), Job::Unboard, 2.5)),
                 Some((_, B::Planks)) => self.window_at(k).map(|b| (b, Job::Unboard, 2.5)),
                 Some((c, b)) if b.loot() => self.box_at(c).filter(|b| !self.opened.contains(b) || !self.loot[b].is_empty()).map(|b| (b, Job::Search, self.rules.loot.search)),
                 Some((c, B::Gravel)) if self.players[k].has(Item::Stone) < 3 => Some((c, Job::Stone, 1.0)),
+                _ if self.mat_at(k).is_some() => self.mat_at(k).map(|c| (c, Job::Mat, self.rules.ways.mat)),
                 _ if self.water_job(k).is_some() => self.water_job(k),
+                _ if self.gate(k).is_some_and(|(at, g)| !self.ways(k, at, g).is_empty()) => {
+                    let (at, g) = self.gate(k).expect("преграда только что была");
+                    self.way(k, &self.ways(k, at, g)).map(|n| (at, Job::Lock(n), self.rules.ways.list[n].secs))
+                }
+                _ if self.rope_top(k).is_some() => self.rope_top(k).map(|c| (c, Job::Coil, self.rules.ways.rope.coil)),
                 _ => (me.slime < 5.0).then(|| self.corpse(k)).flatten().map(|b| (cell(self.horde.bodies[b].p), Job::Smear, 2.0)),
             }
         };
@@ -205,16 +243,17 @@ impl Game {
                 self.sound(mid(c), Sound::Engine);
             }
         }
+        self.story_work(k, job, c, had, dt);
         if matches!(job, Job::Search | Job::Revive(_)) && (had / 2.0) as i32 != ((had - dt) / 2.0) as i32 {
             self.sound(mid(c), Sound::Rustle);
         }
         if let Job::Lock(w) = job {
-            // Удары в дверь слышно каждые полторы секунды.
-            let l = &self.rules.locks[w];
+            // Удары слышно каждые полторы секунды.
+            let l = &self.rules.ways.list[w];
             if l.knock && (had / 1.5) as i32 != ((had - dt) / 1.5) as i32 {
-                let r = l.noise;
-                self.fx.push((Fx::Boards, mid(c)));
-                self.noise(mid(c), Sound::Knock, r);
+                let (r, s) = (l.noise, l.sound);
+                self.fx.push((if self.c.w.get(c) == B::Grate { Fx::Clang } else { Fx::Boards }, mid(c)));
+                self.noise(mid(c), s, r);
             }
         }
         if had < need {
@@ -223,42 +262,31 @@ impl Game {
         self.players[k].act = None;
         match job {
             Job::StartCar => self.end = Some(End::Won),
-            Job::Lock(w) => {
-                let l = self.rules.locks[w].clone();
-                // Инструмент иногда ломается, но замок уже открыт.
-                if let Some(tool) = l.tool.filter(|_| l.breaks > 0.0)
-                    && self.rng.chance(l.breaks) {
-                        self.players[k].take(tool, self.time);
-                        let name = self.rules.item(tool).name.clone();
-                        self.say(k, format!("{name} сломалась, но замок открыт"));
-                    }
-                if l.open {
-                    self.c.w.set_door(c, B::DoorOpen);
-                    self.horde.traces.doors.push(c);
-                    self.fx.push((Fx::Boards, mid(c)));
-                } else {
-                    self.c.w.set_door(c, B::Door);
-                    self.fx.push((Fx::Door, mid(c)));
-                }
-            }
+            Job::Lock(w) => self.passed(k, c, w),
+            Job::Mat => self.lift_mat(k, c),
+            Job::Coil => self.coil(k, c),
             Job::Unboard => self.unboarded(k, c),
             Job::Search => {
-                self.opened.insert(c);
+                let first = self.opened.insert(c);
                 self.horde.traces.boxes.push(c);
                 self.fx.push((Fx::Loot, mid(c)));
                 let note = self.c.notes.remove(&c);
-                self.rummage(k, c, note.is_some());
+                let keys = first && self.keys.contains_key(&c);
+                self.rummage(k, c, note.is_some() || keys);
+                if keys {
+                    self.take_keys(k, c);
+                }
                 if let Some(n) = note {
-                    self.say(k, "Нашли записку. J: читать");
-                    self.players[k].journal.push(n);
+                    self.share_note(k, n);
                 }
             }
             Job::Fill(tap) => self.fill_bottle(k, tap),
             Job::Sip(tap) => self.sip(k, tap),
             // Эти идут без удержания, см. deeds.rs.
-            Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board => {}
+            Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board | Job::Prop | Job::Rope => {}
             Job::Revive(m) => self.revived(k, m),
             Job::Stone => self.give_back(k, Item::Stone),
+            Job::Haul(_) | Job::Wall(_) | Job::Lamps | Job::Ignite => self.story_done(k, job),
             Job::Smear => {
                 self.players[k].slime = self.rules.needs.slime.smear;
                 self.say(k, "От вас пахнет ульем. Не бегайте и не подходите вплотную");
@@ -268,22 +296,24 @@ impl Game {
 
     /// Окно разбито: теперь через него пролезет и человек, и улей.
     pub(crate) fn smash(&mut self, c: Cell) {
+        self.break_pane(c);
+        self.fx.push((Fx::Glass, mid(c)));
+    }
+    /// Стекло вынуто или выбито.
+    pub(crate) fn break_pane(&mut self, c: Cell) {
         // Запомнить нижнюю клетку: окно потом можно заколотить.
         let mut low = c;
         while self.c.w.get([low[0], low[1] - 1, low[2]]) == B::Glass && low[1] > c[1] - 1 {
             low[1] -= 1;
         }
         self.windows.insert(low, false);
+        self.horde.traces.leave(Clue::Window, low, self.time);
         for y in [c[1] - 1, c[1], c[1] + 1] {
             let k = [c[0], y, c[2]];
             if self.c.w.get(k) == B::Glass {
                 self.c.w.set(k, B::Air);
             }
         }
-        for _ in self.nav.open(&self.c.w, c) {
-            self.links.push(1);
-        }
-        self.horde.new_paths();
-        self.fx.push((Fx::Glass, mid(c)));
+        self.passage(&[c]);
     }
 }

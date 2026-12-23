@@ -6,7 +6,7 @@ use crate::server::{Hosting, Server, Stats, UDP, city_print};
 use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
-use sim::{Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
+use sim::{Air, Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Size, Summary, Takeoff, Trap, foresee};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
@@ -102,6 +102,11 @@ pub struct BodyView {
     pub stun: f32,
     /// Ломает преграду.
     pub breaking: bool,
+    pub breed: Breed,
+    pub lame: bool,
+    pub asleep: bool,
+    /// Притаилось в засаде: молчит.
+    pub hush: bool,
 }
 
 /// Брошенная вещь или стрела в полёте.
@@ -140,13 +145,24 @@ pub struct View {
     pub sun: f32,
     /// Насколько свой игрок заметен улью, как `Game::visible`.
     pub visible: f32,
+    /// Тучи, дождь и туман, от 0 до 1.
+    pub air: Air,
     pub hint: Option<String>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
+    /// Идёт финальная сцена. Между письмами сервера её секунды считает сам клиент.
+    pub flight: Option<Takeoff>,
     /// Обысканные ящики.
     pub opened: Set<Cell>,
+    /// Вынесенные до игроков и обысканные, где что-то осталось.
+    pub bare: Set<Cell>,
+    pub kept: Set<Cell>,
+    /// Растёт, когда меняется любой из трёх списков.
+    pub stock: u32,
     /// Детали в машине по порядку `Rules::car`.
     pub parts: Vec<u32>,
+    /// Сводка сюжета. None, если партия не про самолёт.
+    pub story: Option<sim::StoryView>,
 }
 impl View {
     fn new(k: usize, me: Player) -> Self {
@@ -166,10 +182,16 @@ impl View {
             day: 1,
             sun: 1.0,
             visible: 1.0,
+            air: Air::default(),
             hint: None,
             summary: None,
+            flight: None,
             opened: Set::default(),
+            bare: Set::default(),
+            kept: Set::default(),
+            stock: 0,
             parts: vec![],
+            story: None,
         }
     }
 }
@@ -225,9 +247,10 @@ struct Ghost {
     view: BodyView,
 }
 
-/// Построенный мир и его сид.
+/// Построенный мир, его сид и размер.
 struct Built {
     seed: u64,
+    size: Size,
     hash: u64,
     city: Box<City>,
 }
@@ -276,6 +299,8 @@ pub struct Client {
     next: u32,
     lead: f32,
     paused: bool,
+    /// Куда человек смотрит в начале партии: поворот и наклон.
+    look: [f32; 2],
     // Чужие движения
     tick: u32,
     epoch: Instant,
@@ -358,6 +383,7 @@ impl Client {
             next: 1,
             lead: 1.0,
             paused: false,
+            look: [0.0; 2],
             tick: 0,
             epoch: now,
             shift: None,
@@ -425,7 +451,7 @@ impl Client {
     }
     /// Цель партии словами.
     pub fn goal(&self) -> &str {
-        self.base.modes.goal(self.setup.escape)
+        self.base.modes.goal(self.setup.aim)
     }
     /// Кнопка «Готов».
     pub fn ready(&mut self, on: bool) {
@@ -464,6 +490,10 @@ impl Client {
 
     // Партия
 
+    /// Куда смотреть, пока партия не на экране и взгляд ещё не за игроком: с этого он и начнёт.
+    pub fn look(&self) -> [f32; 2] {
+        self.look
+    }
     /// Состояние для рисования.
     pub fn view(&self) -> &View {
         &self.view
@@ -491,7 +521,7 @@ impl Client {
     /// Блок, на который смотрит игрок, в пределах руки: для рамки вокруг него.
     pub fn target(&self) -> Option<Cell> {
         let me = &self.view.me;
-        self.city()?.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop)).map(|t| t.0)
+        self.city()?.w.ray(me.eye(), me.dir(), 3.0, B::grab).map(|t| t.0)
     }
     pub fn traffic(&self) -> Traffic {
         Traffic { rtt: self.link.as_ref().map_or(0.0, |l| l.rtt), ..self.traffic }
@@ -526,6 +556,9 @@ impl Client {
         let mut fresh = false;
         if self.phase == Phase::Playing && !self.paused {
             fresh = self.advance(dt, input);
+            if let Some(f) = &mut self.view.flight {
+                f.t = (f.t + dt).min(f.length());
+            }
         }
         self.transmit(now, fresh);
         if self.phase == Phase::Playing {
@@ -691,19 +724,18 @@ impl Client {
                 }
             }
             Msg::Setup(s) => self.setup = s,
-            Msg::Load { seed } => {
+            Msg::Load { seed, size } => {
                 if self.phase != Phase::Returning {
                     self.set(Phase::Building, now);
                 }
-                if self.built.as_ref().is_some_and(|b| b.seed == seed) {
+                if self.built.as_ref().is_some_and(|b| (b.seed, b.size) == (seed, size)) {
                     // Вернулись в ту же партию: мир уже есть, сервер пришлёт все изменения заново.
                     self.built_ask(seed);
                 } else if self.job.as_ref().is_none_or(|j| j.0 != seed) {
                     self.built = None;
                     let work = move || {
-                        let mut city = Box::new(City::new(seed));
-                        city.w.settle();
-                        Built { seed, hash: city_print(&city), city }
+                        let city = Box::new(City::shared(seed, size));
+                        Built { seed, size, hash: city_print(&city), city }
                     };
                     self.job = Some((seed, std::thread::spawn(work)));
                 }
@@ -715,11 +747,13 @@ impl Client {
                     self.lose(Why::Start);
                 }
             }
-            Msg::Begin { k, names } => {
+            Msg::Begin { k, names, look } => {
+                self.look = look;
                 self.rules = self.base.clone();
                 self.rules.tune(&self.setup);
                 let me = Player::new([0.0; 3], &self.rules);
-                *v = View::new(k as usize, me.clone());
+                let stock = v.stock + 1;
+                *v = View { stock, ..View::new(k as usize, me.clone()) };
                 self.pred = me;
                 v.others = names.into_iter().enumerate().filter(|n| n.0 != v.k).map(|(k, name)| Mate { k, name, here: true, player: Player::new([0.0; 3], &self.rules) }).collect();
                 self.mates = v.others.iter().map(|_| Track::new()).collect();
@@ -731,6 +765,10 @@ impl Client {
                 self.held = Input::default();
                 self.news.push(News::Began);
                 self.set(Phase::Playing, now);
+                // Паузу могли снять или поставить, пока связи не было.
+                if self.members.len() == 1 {
+                    self.ask(&Ask::Pause(self.paused));
+                }
             }
             Msg::Blocks(list) => {
                 if let Some(b) = &mut self.built {
@@ -741,8 +779,21 @@ impl Client {
                     }
                 }
             }
-            Msg::Opened(list) => v.opened.extend(list.into_iter().filter_map(place)),
+            Msg::Opened(list) => {
+                v.opened.extend(list.into_iter().filter_map(place));
+                v.stock += 1;
+            }
+            Msg::Bare(bits) => {
+                let boxes = self.built.iter().flat_map(|b| &b.city.boxes);
+                v.bare = boxes.enumerate().filter(|(i, _)| bits.get(i / 8).is_some_and(|b| b >> (i % 8) & 1 == 1)).map(|b| b.1.0).collect();
+                v.stock += 1;
+            }
+            Msg::Kept(list) => {
+                v.kept = list.into_iter().filter_map(place).collect();
+                v.stock += 1;
+            }
             Msg::Parts(p) => v.parts = p,
+            Msg::Story(s) => v.story = s,
             Msg::Bag { bag, weapon, toss } => {
                 self.pred.bag = [0; ITEMS];
                 bag.into_iter().for_each(|(i, n)| self.pred.bag[i as usize] = n);
@@ -762,6 +813,7 @@ impl Client {
             Msg::Note(text, at) => v.me.journal.push((text, at.and_then(place))),
             Msg::Fx(list) => self.fx.extend(list.into_iter().filter_map(|(n, p)| Some((fx(n)?, spot(p))))),
             Msg::End(s) => v.summary = Some(s),
+            Msg::Takeoff(f) => v.flight = Some(f),
         }
     }
 
@@ -805,7 +857,7 @@ impl Client {
             self.next += 1;
             self.prev = self.pred.p;
             if let Some(b) = &self.built
-                && self.view.summary.is_none() {
+                && self.view.summary.is_none() && self.view.flight.is_none() {
                     let mut made = vec![];
                     foresee(&mut self.pred, &b.city.w, &self.rules, DT, &m.input(), &mut made);
                     self.fx.extend(made.into_iter().filter_map(|m| if let Made::Step(p) = m { Some((Fx::Step, p)) } else { None }));
@@ -834,7 +886,7 @@ impl Client {
         *shift += if miss.abs() > 0.5 { miss } else { miss * 0.05 };
         self.lead += (s.lead as f32 - self.lead) * 0.05;
         let v = &mut self.view;
-        (v.time, v.lived, v.clock, v.day, v.sun, v.visible) = (s.time, s.lived, s.clock, s.day, s.sun, s.visible);
+        (v.time, v.lived, v.clock, v.day, v.sun, v.visible, v.air) = (s.time, s.lived, s.clock, s.day, s.sun, s.visible, s.weather());
         self.flights = [s.bottles.clone(), s.shafts.clone()];
         for m in &s.mates {
             if let Some(k) = self.view.others.iter().position(|o| o.k == m.k as usize) {
@@ -848,7 +900,7 @@ impl Client {
         let was = self.pred.p;
         s.me.put(&mut self.pred, &self.rules);
         if let Some(b) = &self.built
-            && self.view.summary.is_none() {
+            && self.view.summary.is_none() && self.view.flight.is_none() {
                 for (_, m) in &self.moves {
                     foresee(&mut self.pred, &b.city.w, &self.rules, DT, &m.input(), &mut vec![]);
                 }
@@ -944,7 +996,7 @@ impl Drop for Client {
 }
 
 fn ghost(b: &BodyState) -> BodyView {
-    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking }
+    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed, lame: b.lame, asleep: b.asleep, hush: b.hush }
 }
 
 fn mix(a: V3, b: V3, k: f32) -> V3 {

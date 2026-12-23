@@ -33,6 +33,9 @@ items! {
     // Метательное и ловушки
     Stone, Firecracker, Molotov, Grenade,
     Tripwire, Snare, Charge, Alarm, Boombox, GasTank, Siren,
+    // Чтобы войти тихо
+    Tape, Rope,
+    Magneto,
 }
 
 /// Вещь, у которой есть своё состояние: еда портится, газ в горелке кончается, оружие изнашивается.
@@ -171,6 +174,22 @@ pub(crate) fn found(i: Item, r: &Rules, rng: &mut Rng) -> Option<Thing> {
     Some(t)
 }
 
+/// «Взять что»: у женского рода меняются прилагательное и первое существительное, остальное как в названии.
+pub(crate) fn whom(name: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    let mut words = name.split(' ');
+    for w in words.by_ref() {
+        if let Some(s) = w.strip_suffix("ая") {
+            out.push(format!("{s}ую"));
+            continue;
+        }
+        out.push(w.strip_suffix('а').map(|s| format!("{s}у")).or_else(|| w.strip_suffix('я').map(|s| format!("{s}ю"))).unwrap_or_else(|| w.into()));
+        break;
+    }
+    out.extend(words.map(Into::into));
+    out.join(" ")
+}
+
 impl Game {
     /// Название вещи в сумке с пометкой, если она испорчена.
     pub fn label(&self, i: Item, t: Option<&Thing>) -> String {
@@ -240,16 +259,29 @@ impl Game {
         let d = self.drops[n];
         let got = d.n.min(self.players[k].fits(d.item, &self.rules));
         if got == 0 {
-            self.say(k, "Не влезает");
+            self.say(k, "Не влезает, в сумке нет места");
             return;
         }
         self.players[k].put(d.item, got, d.thing);
         self.drops[n].n -= got;
         if self.drops[n].n == 0 {
             self.drops.remove(n);
+            self.note_found(k, d.item, world::cell(d.p));
         }
         self.fx.push((world::Fx::Loot, d.p));
         let name = self.label(d.item, d.thing.as_ref());
         self.say(k, if got > 1 { format!("Взяли: {name}, {got}") } else { format!("Взяли: {name}") });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whom;
+
+    #[test]
+    fn names_are_put_in_the_accusative() {
+        for (name, want) in [("аптечка", "аптечку"), ("газовая горелка", "газовую горелку"), ("дачная сигнализация", "дачную сигнализацию"), ("канистра бензина", "канистру бензина"), ("бутылка с зажигательной смесью", "бутылку с зажигательной смесью"), ("дробь 12 калибра", "дробь 12 калибра"), ("охотничье ружьё", "охотничье ружьё"), ("болты для арбалета", "болты для арбалета"), ("колбаса (испорчено)", "колбасу (испорчено)")] {
+            assert_eq!(whom(name), want);
+        }
     }
 }

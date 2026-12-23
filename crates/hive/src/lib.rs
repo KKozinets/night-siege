@@ -3,29 +3,37 @@
 //! Тела и их рефлексы живут в крейте `horde`, правила игры — в `sim`. Здесь решают, куда послать стаи.
 //! Решает либо модель (`Model`), либо встроенный разум (`Builtin`): оба видят одно и то же и отдают одинаковые приказы.
 //! Встроенный разум работает, когда модели нет, когда она отказала и пока она не ответит снова.
+mod asks;
 mod brief;
 mod builtin;
+mod habits;
 mod know;
 mod link;
 mod models;
 mod orders;
 pub mod play;
 mod report;
+mod rush;
+pub mod skill;
 mod view;
 
+pub use asks::{Desk, tools};
 pub use brief::{SQ, briefing, spot, square};
 pub use builtin::Builtin;
+pub use habits::{Habits, Lair};
 pub use know::{Contact, Field, Heard, Knowledge, Mark, RUN, STEP, Site, center, flat};
 pub use link::{Answer, Files, Limit, Model, Spend, Usage};
-pub use models::{Claude, Local};
-pub use orders::{Act, Order, Reply, schema};
+pub use models::{Claude, Local, PORTS};
+pub use orders::{Act, Exit, Order, Reply, command, schema, ways};
 pub use report::{Memory, report};
-pub use view::{Pack, View};
+pub use view::{Engine, Pack, View};
 
+use asks::{CALM, HURRY, Town};
 use horde::Event;
 use link::Line;
 use serde::{Deserialize, Serialize};
 use sim::Game;
+use std::sync::Arc;
 
 /// Срочное донесение не чаще: не больше 600 запросов в час при любой активности (U-06).
 const URGENT: f32 = 6.0;
@@ -43,12 +51,16 @@ const LOCAL_QUIET: f32 = 8.0;
 #[derive(Serialize, Deserialize)]
 pub struct Mind {
     pub know: Knowledge,
-    builtin: Builtin,
+    pub builtin: Builtin,
     #[serde(skip)]
     line: Option<Line>,
     pub thought: String,
     pub notes: String,
     pub voice: Option<String>,
+    /// Улей научился новому приёму: это нужно сказать всем игрокам, где бы они ни были.
+    pub lesson: Option<String>,
+    /// Ступень умения, о которой уже сказано.
+    skill: u32,
     /// Кто принял последнее решение.
     pub author: String,
     /// Не пусто, если модель не отвечает или её нельзя больше спрашивать.
@@ -72,6 +84,15 @@ pub struct Mind {
     sent: usize,
     /// Донесение ушло, ответа ещё нет.
     asked: bool,
+    /// О чём модель спросила перед последним ответом. На ход игры не влияет и не сохраняется.
+    #[serde(skip)]
+    pub questions: Vec<String>,
+    /// Сколько лишних запросов на это ушло.
+    #[serde(skip)]
+    more: u32,
+    /// План города для ответов.
+    #[serde(skip)]
+    town: Option<Arc<Town>>,
     /// Есть срочное для модели и для встроенного разума.
     urgent: (bool, bool),
     /// Когда ушло последнее донесение и когда думал встроенный разум.
@@ -83,13 +104,18 @@ pub struct Mind {
 impl Mind {
     /// Только встроенный разум.
     pub fn new(g: &Game) -> Self {
+        let mut know = Knowledge::new(&g.c, &g.nav);
+        // В старой партии прошлое неизвестно: догонять все прожитые секунды незачем.
+        know.t = (g.time - 60.0).max(0.0).floor();
         Mind {
-            know: Knowledge::new(&g.c, &g.nav),
-            builtin: Builtin::default(),
+            know,
+            builtin: Builtin::new(g.setup.seed),
             line: None,
             thought: String::new(),
             notes: String::new(),
             voice: None,
+            lesson: None,
+            skill: View::new(g).skill,
             author: BUILTIN.into(),
             error: String::new(),
             limit: Limit::default(),
@@ -103,6 +129,9 @@ impl Mind {
             events: vec![],
             sent: 0,
             asked: false,
+            questions: vec![],
+            more: 0,
+            town: None,
             urgent: (false, false),
             last: None,
             thinking: None,
@@ -112,7 +141,7 @@ impl Mind {
 
     /// Улей под управлением модели; встроенный разум остаётся резервом.
     pub fn with_model(g: &Game, model: Box<dyn Model>) -> Self {
-        let brief = briefing(&g.c, g.players.len(), g.setup.escape);
+        let brief = briefing(&g.c, g.players.len(), g.setup.aim);
         Mind { line: Some(Line::new(model, brief)), ..Self::new(g) }
     }
 
@@ -137,7 +166,7 @@ impl Mind {
         if m.sent > 0 || m.asked {
             (m.sent, m.asked, m.last) = (0, false, None);
         }
-        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.escape)));
+        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.aim)));
         Ok(m)
     }
 
@@ -172,11 +201,18 @@ impl Mind {
             self.events.extend(events.into_iter().map(|e| (g.time, e)));
         }
         self.listen(g);
-        if self.alone() && due(g.time, self.thinking, if self.urgent.1 { LOCAL_URGENT } else { LOCAL_QUIET }) {
+        // К самолёту стаи ведёт встроенный разум: ждать ответа модели некогда.
+        let engine = g.story.motor;
+        if (self.alone() || engine) && due(g.time, self.thinking, if self.urgent.1 || engine { LOCAL_URGENT } else { LOCAL_QUIET }) {
             self.thinking = Some(g.time);
             self.urgent.1 = false;
             let r = self.builtin.think(&View::new(g), &self.know, &self.jobs);
             self.turns.1 += 1;
+            let skill = View::new(g).skill;
+            if skill > self.skill {
+                self.skill = skill;
+                self.lesson = skill::lesson(skill).map(Into::into);
+            }
             self.author = BUILTIN.into();
             self.obey(g, r);
         }
@@ -193,8 +229,9 @@ impl Mind {
         let Some(line) = &mut self.line else { return };
         let Some(answer) = line.poll(&mut self.spend) else { return };
         let name = line.name;
+        (self.questions, self.more) = (answer.asked, answer.usage.more);
         self.took = g.time - self.last.unwrap_or(g.time);
-        match answer.and_then(|t| Reply::parse(&t)) {
+        match answer.text.and_then(|t| Reply::parse(&t)) {
             Ok(r) => {
                 self.error.clear();
                 self.fails = 0;
@@ -221,32 +258,56 @@ impl Mind {
 
     /// Отправить донесение, если пора.
     fn tell(&mut self, g: &Game) {
+        if g.story.motor {
+            return;
+        }
         let idle = g.horde.groups.iter().filter(|g| g.arrived).count() * 4 > g.horde.groups.len();
         let gap = if self.fails >= FAILS {
             PROBE
         } else if self.urgent.0 {
-            URGENT
+            // Вопросы — тоже запросы: и с ними в час их выходит не больше 600.
+            URGENT * (1 + self.more) as f32
         } else if idle {
             IDLE
         } else {
             QUIET
         };
-        let Some(line) = self.line.as_mut().filter(|l| !l.waiting() && due(g.time, self.last, gap)) else { return };
+        // Старое уже на карте знаний, помнить его дословно незачем. Отправленное ждёт ответа и не трогается.
+        if self.line.as_ref().is_some_and(|l| !l.waiting()) {
+            let extra = self.events.len().saturating_sub(40);
+            self.events.drain(..extra);
+            self.sent = self.sent.saturating_sub(extra);
+        }
+        let extra = self.refused.len().saturating_sub(20);
+        self.refused.drain(..extra);
+        if self.line.as_ref().is_none_or(|l| l.waiting()) || !due(g.time, self.last, gap) {
+            return;
+        }
         if self.limit.reached(&self.spend) {
             self.error = format!("лимит модели на партию исчерпан: {}", self.spend.text());
             return;
         }
-        // Старое уже на карте знаний, помнить его дословно незачем.
-        let extra = self.events.len().saturating_sub(40);
-        self.events.drain(..extra);
         self.n += 1;
         let memory = Memory { n: self.n, passed: self.last.map(|t| g.time - t), notes: &self.notes, refused: &self.refused };
-        line.send(report(&View::new(g), &self.know, &self.events, &memory));
+        let report = report(&View::new(g), &self.know, &self.events, &memory);
+        let desk = self.desk(g);
+        if let Some(line) = &mut self.line {
+            line.send(report, desk);
+        }
         self.spend.requests += 1;
         self.sent = self.events.len();
         self.last = Some(g.time);
         self.asked = true;
         self.urgent.0 = false;
+    }
+
+    /// Справки к донесению этой секунды: что модель может спросить и сколько на это потратить.
+    pub fn desk(&mut self, g: &Game) -> Desk {
+        let (v, pace) = (View::new(g), &g.rules.horde.pace);
+        let town = self.town.get_or_insert_with(|| Arc::new(Town::new(g.setup.seed, &v, &self.know, [pace.march, pace.chase])));
+        // Пришло срочное — на долгие расспросы времени нет.
+        let rounds = if self.urgent.0 { HURRY } else { CALM };
+        Desk::new(town.clone(), &v, &self.know, rounds, self.limit.left(&self.spend))
     }
 
     fn obey(&mut self, g: &mut Game, r: Reply) {
@@ -278,7 +339,7 @@ impl Mind {
 
 const BUILTIN: &str = "встроенный разум";
 /// Раскладка памяти в сохранении. Поднимается, когда меняются поля `Mind` и всего вложенного.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 6;
 
 fn due(now: f32, last: Option<f32>, gap: f32) -> bool {
     last.is_none_or(|t| now - t >= gap)

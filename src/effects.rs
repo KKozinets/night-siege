@@ -115,7 +115,9 @@ fn bursts(f: Fx) -> &'static [Burst] {
         Fx::Hurt => const { &[b(Stuff::Blood, 6, 1.2, 0.6, 11.0, 0.5, 0.04, 0.7)] },
         Fx::Boards => const { &[b(Stuff::Chip, 9, 1.7, 0.8, 11.0, 0.7, 0.05, 1.0)] },
         Fx::Trap => const { &[b(Stuff::Ember, 5, 1.6, 1.0, 9.0, 0.25, 0.025, 0.4)] },
-        Fx::Step | Fx::Door | Fx::Swing | Fx::Loot | Fx::Spotted | Fx::Engine | Fx::Drink | Fx::Bow | Fx::Reload | Fx::Click | Fx::Alarm => &[],
+        // Пыль и куски обвалившейся стены.
+        Fx::Rubble => const { &[b(Stuff::Smoke, 14, 1.6, 0.4, 0.5, 2.2, 0.35, 2.2), b(Stuff::Chip, 24, 1.4, 0.2, 12.0, 1.1, 0.09, 1.0)] },
+        Fx::Step | Fx::Door | Fx::Swing | Fx::Loot | Fx::Spotted | Fx::Engine | Fx::Drink | Fx::Bow | Fx::Reload | Fx::Click | Fx::Alarm | Fx::Thunder | Fx::Dog | Fx::Dishes | Fx::Clang | Fx::Hum | Fx::Crack | Fx::Creak => &[],
     }
 }
 
@@ -149,7 +151,7 @@ fn tongue() -> Mesh {
         .with_inserted_indices(Indices::U32(index))
 }
 /// Клуб дыма: круглое пятно, к краям сходит на нет.
-fn puff() -> Image {
+pub fn puff() -> Image {
     const N: u32 = 32;
     let data = (0..N * N)
         .flat_map(|i| {
@@ -229,6 +231,7 @@ fn react(mut commands: Commands, s: Res<Session>, news: Res<News>, mut k: ResMut
             Fx::Blast => p + Vec3::Y * 0.5,
             _ => p,
         };
+        let at = if own && f == Fx::Shot { at } else { at + Vec3::Y * s.rise(p.into()) };
         for b in bursts(f) {
             let n = b.n.min(free);
             free -= n;
@@ -283,7 +286,7 @@ fn burn(mut commands: Commands, s: Res<Session>, time: Res<Time>, mut k: ResMut<
     let mut free = CROWD.saturating_sub(motes.iter().len());
     let mut old = lights.iter_mut();
     for &p in &v.fires {
-        let p = Vec3::from(p);
+        let p = Vec3::from(p) + Vec3::Y * s.rise(p);
         for b in [&SPARK, &REEK] {
             let n = ((b.n as f32 * dt + k.r.f()) as usize).min(free);
             free -= n;

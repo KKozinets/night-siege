@@ -12,11 +12,9 @@ use crate::{
     shapes::{Ink, Solid, Stuff, model, solid},
 };
 use bevy::{
-    camera::Hdr,
     core_pipeline::tonemapping::Tonemapping,
     light::NotShadowCaster,
     mesh::MeshTag,
-    post_process::bloom::Bloom,
     prelude::*,
     render::view::ColorGrading,
 };
@@ -42,8 +40,8 @@ struct Nock;
 pub struct Rig {
     /// Насколько глаза отстают по высоте после шага на ступеньку.
     lag: f32,
-    /// Высота ног в прошлом кадре.
-    feet: Option<f32>,
+    /// Высота ног в прошлом кадре и сдвиг нарисованной земли под ними.
+    feet: Option<(f32, f32)>,
     /// Насколько глаза ниже роста стоя.
     low: f32,
     bob: f32,
@@ -51,9 +49,9 @@ pub struct Rig {
 }
 
 /// Высота глаз стоя, сидя и лёжа, как в `sim::Player::eye`.
-const STAND: f32 = 1.62;
-const SIT: f32 = 1.05;
-const LIE: f32 = 0.45;
+pub const STAND: f32 = 1.62;
+pub const SIT: f32 = 1.05;
+pub const LIE: f32 = 0.45;
 
 /// Как оружие стоит перед глазами в покое.
 fn rest(i: Option<Item>) -> Transform {
@@ -72,12 +70,15 @@ fn rest(i: Option<Item>) -> Transform {
 }
 
 const SKIN: Ink = Ink::new([0.46, 0.265, 0.18], Stuff::Flesh);
+const GLOVE: Ink = Ink::new([0.034, 0.030, 0.026], Stuff::Cloth);
 const SLEEVE: Ink = Ink::new([0.060, 0.068, 0.045], Stuff::Cloth);
 /// Рука, которая держит рукоять в точке at. s: −1 левая, 1 правая; fingers — куда смотрят костяшки, thumb — где большой палец,
 /// elbow — направление от запястья к локтю. Всё в осях оружия.
 fn arm(s: f32, at: Vec3, fingers: Vec3, thumb: Vec3, elbow: Vec3, curl: f32) -> Solid {
     let mut l = Lumps::new(3.0 + s);
     figure::hand(&mut l, s, SKIN, curl, false);
+    // Перчатка без пальцев.
+    l.dye([0.0, -0.272, 0.002], [0.05, 0.053, 0.053], GLOVE);
     let thumb = (thumb - fingers * thumb.dot(fingers)).normalize();
     let turn = Quat::from_mat3(&Mat3::from_cols(fingers.cross(thumb), -fingers, -thumb));
     // Рукоять лежит у основания пальцев.
@@ -87,8 +88,9 @@ fn arm(s: f32, at: Vec3, fingers: Vec3, thumb: Vec3, elbow: Vec3, curl: f32) -> 
     let p = |k: f32| (wrist + elbow.normalize() * k).to_array();
     let mut l = Lumps::new(9.0 + s);
     l.fold = 0.004;
-    l.rod(p(-0.005), p(0.06), 0.0255, 0.029, 0.0, SKIN);
-    l.rod(p(0.03), p(0.05), 0.036, 0.038, 0.006, SLEEVE);
+    l.rod(p(-0.012), p(0.06), 0.0275, 0.03, 0.0, GLOVE);
+    // Подвёрнутая манжета.
+    l.rod(p(0.034), p(0.058), 0.0385, 0.041, 0.002, SLEEVE.dim(0.8));
     l.rod(p(0.045), p(0.46), 0.035, 0.056, 0.01, SLEEVE);
     all.add(&l.mesh(0.0085));
     all
@@ -152,19 +154,17 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, skin: Res<Mod
         .spawn((
             Torch,
             SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 42.0, radius: 0.02, inner_angle: 0.08, outer_angle: 0.54, shadow_maps_enabled: true, shadow_depth_bias: 0.03, ..default() },
-            // В левой руке: правая с оружием не попадает в луч и не слепит.
-            Transform::from_xyz(-0.24, -0.16, 0.05),
+            // На левом плече: руки и оружие остаются под лучом и не слепят.
+            Transform::from_xyz(-0.26, 0.04, 0.05),
         ))
         .id();
     commands
         .spawn((
             Eye,
             Camera3d::default(),
-            Hdr,
             Projection::Perspective(PerspectiveProjection { near: 0.04, far: 1200.0, ..default() }),
             Tonemapping::TonyMcMapface,
-            Bloom { intensity: 0.09, ..Bloom::NATURAL },
-            // Остальное ставит `quality`: сглаживание, затенение углов, лучи, угол обзора.
+            // Остальное ставит `quality`: свечение, сглаживание, затенение углов, лучи, угол обзора.
             Msaa::Off,
             ColorGrading::default(),
             DistanceFog::default(),
@@ -179,10 +179,14 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMu
     let now = &s.now().people[s.me()];
     let mut p = Vec3::from(now.p);
     // Ступеньку партия проходит рывком в полблока, глаза поднимаются плавно.
-    let up = now.p[1] - rig.feet.replace(now.p[1]).unwrap_or(now.p[1]);
-    if (0.08..1.3).contains(&up) && dt > 0.0 && up / dt > 7.0 {
+    let lift = s.now().me.lift;
+    let was = rig.feet.replace((now.p[1], lift)).unwrap_or((now.p[1], lift));
+    let (up, tilt) = (now.p[1] + lift - was.0 - was.1, lift - was.1);
+    // На склоне шаг на ступеньку и сдвиг земли гасят друг друга, остаётся только ход по скату.
+    if dt > 0.0 && ((0.08..1.3).contains(&up) && up / dt > 7.0 || tilt.abs() > 0.08 && (0.08..1.3).contains(&up.abs())) {
         rig.lag -= up;
     }
+    p.y += lift;
     rig.lag *= (-14.0 * dt).exp();
     let low = STAND - if now.prone { LIE } else if now.crouch { SIT } else { STAND };
     rig.low += (low - rig.low) * (1.0 - (-12.0 * dt).exp());
@@ -194,12 +198,14 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMu
     let look = Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch, (rig.time * 0.5).sin() * bob * 0.12);
     let side = look * Vec3::X * (rig.time * 0.5).cos() * bob * 0.6;
     // Мёртвый смотрит с пола вбок.
-    **eye = if now.down { Transform::from_translation(Vec3::from(now.p) + Vec3::Y * 0.35).with_rotation(Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch * 0.3, 1.2)) } else { Transform::from_translation(p + side).with_rotation(look) };
+    **eye = if now.down { Transform::from_translation(Vec3::from(now.p) + Vec3::Y * (0.35 + lift)).with_rotation(Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch * 0.3, 1.2)) } else { Transform::from_translation(p + side).with_rotation(look) };
 }
 
-fn torch(s: Res<Session>, mut light: Single<&mut SpotLight, With<Torch>>) {
+fn torch(s: Res<Session>, film: Res<crate::finale::Film>, quality: Res<crate::quality::Quality>, mut light: Single<&mut SpotLight, With<Torch>>) {
     let me = &s.now().people[s.me()];
-    light.intensity = if me.light && !me.down && me.fallen.is_none() { 1_900_000.0 } else { 0.0 };
+    // Выключенные тени — это и тень от фонарика.
+    light.shadow_maps_enabled = quality.shadows().is_some();
+    light.intensity = if me.light && !film.on && !me.down && me.fallen.is_none() { 1_900_000.0 } else { 0.0 };
 }
 
 /// Движения рук: всё гаснет само.
@@ -236,7 +242,7 @@ const SLASH: [(f32, [f32; 3], [f32; 3]); 5] = [(0.0, [0.0; 3], [0.0; 3]), (0.22,
 const CHOP: [(f32, [f32; 3], [f32; 3]); 5] = [(0.0, [0.0; 3], [0.0; 3]), (0.26, [-0.04, 0.17, 0.10], [0.85, 0.08, 0.0]), (0.44, [-0.10, 0.02, -0.18], [-0.65, 0.12, 0.05]), (0.60, [-0.12, -0.18, -0.12], [-1.25, 0.12, 0.05]), (1.0, [0.0; 3], [0.0; 3])];
 const PUNCH: [(f32, [f32; 3], [f32; 3]); 4] = [(0.0, [0.0; 3], [0.0; 3]), (0.2, [0.03, 0.0, 0.10], [0.1, -0.1, 0.0]), (0.45, [-0.10, 0.12, -0.26], [0.15, 0.25, 0.1]), (1.0, [0.0; 3], [0.0; 3])];
 
-fn hand(s: Res<Session>, rig: Res<Rig>, c: Res<Controls>, time: Res<Time>, mut m: ResMut<Moves>, mut hand: Single<&mut Transform, With<Hand>>, mut held: Query<(&Held, &mut Visibility)>, mut nock: Single<(&mut Transform, &mut Visibility), (With<Nock>, Without<Hand>, Without<Held>)>) {
+fn hand(s: Res<Session>, (rig, film): (Res<Rig>, Res<crate::finale::Film>), c: Res<Controls>, time: Res<Time>, mut m: ResMut<Moves>, mut hand: Single<&mut Transform, With<Hand>>, mut held: Query<(&Held, &mut Visibility)>, mut nock: Single<(&mut Transform, &mut Visibility), (With<Nock>, Without<Hand>, Without<Held>)>) {
     let (me, now) = (&s.now().people[s.me()], &s.now().me);
     let dt = time.delta_secs();
     let ease = |a: &mut f32, b: f32, k: f32| *a += (b - *a) * (1.0 - (-k * dt).exp());
@@ -245,7 +251,7 @@ fn hand(s: Res<Session>, rig: Res<Rig>, c: Res<Controls>, time: Res<Time>, mut m
         m.shown = me.weapon;
         (m.low, m.blow) = (1.0, 1.0);
     }
-    let alive = !me.down && me.fallen.is_none();
+    let alive = !me.down && me.fallen.is_none() && !film.on;
     for (h, mut v) in &mut held {
         v.set_if_neq(if h.0 == m.shown && alive { Visibility::Inherited } else { Visibility::Hidden });
     }

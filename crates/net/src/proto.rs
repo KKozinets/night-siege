@@ -5,7 +5,7 @@
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
-use sim::{Act, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, Summary, Thing, Trap};
+use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Size, Sleep, StoryView, Summary, Takeoff, Thing, Trap};
 use std::collections::hash_map::RandomState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{BuildHasher, Hasher};
@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 4;
+pub const PROTO: u16 = 11;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -97,17 +97,17 @@ impl std::fmt::Display for Why {
         f.write_str(match self {
             Why::Version => "Разные версии игры. Обновите игру у всех до одной версии",
             Why::Generator => "Разные версии генератора города. Обновите игру у всех до одной версии",
-            Why::Rules => "Отличаются данные игры (файлы data/*.ron)",
+            Why::Rules => "У вас другие данные игры (файлы data/*.ron). Поставьте такую же версию, как у создателя",
             Why::Full => "В лобби нет мест",
-            Why::Started => "Партия уже идёт, войти можно только в лобби",
+            Why::Started => "Партия уже идёт, новых игроков в неё не берут",
             Why::World => "Город построился не таким, как у создателя партии. Проверьте, что версия игры у всех одна",
-            Why::Slow => "Город строился слишком долго",
+            Why::Slow => "Город строился слишком долго. Закройте лишние программы и войдите в лобби ещё раз",
             Why::Closed => "Создатель закрыл партию",
             Why::Silent => "Сервер не отвечает. Проверьте сеть и разрешение в брандмауэре Windows",
-            Why::Broken => "Пришли повреждённые данные",
+            Why::Broken => "Пришли повреждённые данные, связь прервана. Войдите ещё раз",
             Why::Left => "Вы вышли из партии",
-            Why::Crashed => "Сервер партии остановился из-за ошибки",
-            Why::Start => "Партия не началась",
+            Why::Crashed => "Партия остановилась из-за ошибки. Создатель может продолжить её с последнего сохранения",
+            Why::Start => "Город не построился, партия не началась. Выберите другой номер города",
         })
     }
 }
@@ -163,13 +163,14 @@ const CRAWL: u16 = 512;
 const SLEEP: u16 = 1024;
 const RELOAD: u16 = 2048;
 const TRIGGER: u16 = 4096;
-const ONCE: u16 = JUMP | PRESS | THROW | BOARD | SLEEP | RELOAD | TRIGGER;
+const SWITCH: u16 = 8192;
+const ONCE: u16 = JUMP | PRESS | THROW | BOARD | SLEEP | RELOAD | TRIGGER | SWITCH;
 
 impl Move {
     pub fn new(i: &Input) -> Self {
         // Без «..»: новое поле ввода не должно молча потеряться.
-        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, crawl, sleep, drop, scrap, reload, trigger } = *i;
-        let keys = [(run, RUN), (crouch, CROUCH), (hold, HOLD), (light, LIGHT), (jump, JUMP), (press, PRESS), (attack, ATTACK), (throw, THROW), (board, BOARD), (crawl, CRAWL), (sleep, SLEEP), (reload, RELOAD), (trigger, TRIGGER)];
+        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, crawl, sleep, drop, scrap, reload, trigger, switch } = *i;
+        let keys = [(run, RUN), (crouch, CROUCH), (hold, HOLD), (light, LIGHT), (jump, JUMP), (press, PRESS), (attack, ATTACK), (throw, THROW), (board, BOARD), (crawl, CRAWL), (sleep, SLEEP), (reload, RELOAD), (trigger, TRIGGER), (switch, SWITCH)];
         let len = math::hypot(go[0], go[1]).max(1.0);
         Move {
             // Приведение NaN к целому даёт 0.
@@ -206,6 +207,7 @@ impl Move {
             scrap: self.scrap.map(|(i, n)| (i, n as u32)),
             reload: on(RELOAD),
             trigger: on(TRIGGER),
+            switch: on(SWITCH),
         }
     }
     /// В этом тике есть одноразовое нажатие: пропускать его нельзя.
@@ -241,6 +243,8 @@ pub struct State {
     /// Свет 0..1 и насколько этот игрок заметен: считает сервер, чтобы формула была одна.
     pub sun: f32,
     pub visible: f32,
+    /// Тучи, дождь, туман: 255 — в полную силу.
+    pub air: [u8; 3],
     pub me: Me,
     pub mates: Vec<MateState>,
     /// Брошенное и стрелы.
@@ -248,6 +252,16 @@ pub struct State {
     pub shafts: Vec<Flight>,
     /// Тела подряд, по `BODY` байт.
     pub bodies: Vec<u8>,
+}
+
+impl State {
+    pub fn weather(&self) -> Air {
+        let [cloud, rain, fog] = self.air.map(|v| v as f32 / 255.0);
+        Air { cloud, rain, fog }
+    }
+}
+pub fn air(a: Air) -> [u8; 3] {
+    [a.cloud, a.rain, a.fog].map(|v| (v * 255.0).ceil() as u8)
 }
 
 /// Свой игрок без сжатия: клиент досчитывает от него свой ввод и должен получить те же числа.
@@ -298,7 +312,7 @@ impl Me {
         set_flags(p, self.flags);
         p.kills = self.kills;
         // Подпись действия берётся из правил по номеру.
-        p.act = self.act.filter(|a| inside(a.at) && !matches!(a.job, Job::Lock(n) if n >= r.locks.len()));
+        p.act = self.act.filter(|a| inside(a.at) && !matches!(a.job, Job::Lock(n) if n >= r.ways.list.len()));
         p.asleep = self.asleep;
         p.health.clone_from(&self.health);
         p.fallen = self.fallen;
@@ -380,7 +394,7 @@ impl Flight {
 pub const MAX_FLIGHTS: usize = 6;
 
 /// Байт на тело в снимке.
-pub const BODY: usize = 9;
+pub const BODY: usize = 10;
 /// Номер тела занимает 14 бит.
 pub const MAX_BODIES: usize = 1 << 14;
 
@@ -396,6 +410,13 @@ pub struct BodyState {
     pub hit: bool,
     pub stun: bool,
     pub breaking: bool,
+    pub breed: Breed,
+    /// Нога перебита: видно, что тело хромает.
+    pub lame: bool,
+    /// Спит стоя.
+    pub asleep: bool,
+    /// Притаилось в засаде: ни стона, ни хрипа.
+    pub hush: bool,
 }
 impl BodyState {
     pub fn pack(&self) -> [u8; BODY] {
@@ -407,13 +428,14 @@ impl BodyState {
             b[i * 2..i * 2 + 2].copy_from_slice(&v.to_le_bytes());
         }
         b[8] = angle(self.yaw);
+        b[9] = self.breed as u8 | (self.hush as u8) << 5 | (self.asleep as u8) << 6 | (self.lame as u8) << 7;
         b
     }
     pub fn unpack(b: &[u8; BODY]) -> Self {
         let v = |i: usize| u16::from_le_bytes([b[i * 2], b[i * 2 + 1]]);
         let (id, y) = (v(0), v(2));
         let bit = |n: u16| y >> n & 1 == 1;
-        BodyState { id: id & 0x3FFF, mode: (id >> 14) as u8, p: spot([v(1), y & 0x1FFF, v(3)]), yaw: turn(b[8]), hit: bit(13), stun: bit(14), breaking: bit(15) }
+        BodyState { id: id & 0x3FFF, mode: (id >> 14) as u8, p: spot([v(1), y & 0x1FFF, v(3)]), yaw: turn(b[8]), hit: bit(13), stun: bit(14), breaking: bit(15), breed: BREEDS.get(b[9] as usize & 0x1F).copied().unwrap_or_default(), lame: b[9] >> 7 == 1, asleep: b[9] >> 6 & 1 == 1, hush: b[9] >> 5 & 1 == 1 }
     }
 }
 
@@ -426,11 +448,11 @@ pub enum Msg {
     /// Настройки партии: при входе и когда создатель их поменял.
     Setup(Setup),
     /// Построить мир. Остальные настройки уже пришли.
-    Load { seed: u64 },
+    Load { seed: u64, size: Size },
     /// Старт не состоялся, все снова в лобби.
     Cancel(String),
     /// Партия идёт, вы игрок с этим номером. Дальше приходит всё, что изменилось с начала.
-    Begin { k: u8, names: Vec<String> },
+    Begin { k: u8, names: Vec<String>, look: [f32; 2] },
     Blocks(Vec<(u32, u8)>),
     Opened(Vec<u32>),
     Parts(Vec<u32>),
@@ -446,6 +468,14 @@ pub enum Msg {
     Note(String, Option<u32>),
     Fx(Vec<(u8, Point)>),
     End(Summary),
+    /// Какие ящики вынесли до игроков: по биту на каждый из `City::boxes`, младшие биты первыми.
+    Bare(Vec<u8>),
+    /// Все обысканные ящики, где что-то осталось.
+    Kept(Vec<u32>),
+    /// Идёт финальная сцена: в её начале, при каждой просьбе пропустить и раз в две секунды, чтобы часы сошлись.
+    Takeoff(Takeoff),
+    /// Сводка сюжета, целиком при каждом изменении.
+    Story(Option<StoryView>),
 }
 /// Отличие нового списка от старого: с места at убрать cut записей и вставить put.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -566,7 +596,7 @@ pub fn block(n: u8) -> Option<B> {
     ALL.get(n as usize).copied()
 }
 
-const FX: [Fx; 20] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm];
+const FX: [Fx; 28] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm, Fx::Thunder, Fx::Dog, Fx::Dishes, Fx::Clang, Fx::Rubble, Fx::Hum, Fx::Crack, Fx::Creak];
 /// Номер звука и как далеко он слышен. Новый `Fx` добавь сюда и в конец списка `FX`.
 pub fn fx_code(f: Fx) -> (u8, f32) {
     match f {
@@ -590,6 +620,15 @@ pub fn fx_code(f: Fx) -> (u8, f32) {
         Fx::Pop => (17, 120.0),
         Fx::Trap => (18, 50.0),
         Fx::Alarm => (19, 200.0),
+        Fx::Dog => (21, 200.0),
+        Fx::Dishes => (22, 60.0),
+        Fx::Clang => (23, 120.0),
+        Fx::Rubble => (24, 250.0),
+        Fx::Hum => (25, 60.0),
+        Fx::Crack => (26, 100.0),
+        Fx::Creak => (27, 60.0),
+        // Молнию видно отовсюду.
+        Fx::Thunder => (20, 1e9),
     }
 }
 const SHOT: f32 = 250.0;
@@ -660,7 +699,7 @@ mod tests {
     /// Каждое поле ввода и каждый предмет доходят целыми; список предметов протокол не знает.
     #[test]
     fn whole_input_arrives() {
-        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, crawl: true, sleep: true, drop: None, scrap: None, reload: true, trigger: true };
+        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, crawl: true, sleep: true, drop: None, scrap: None, reload: true, trigger: true, switch: true };
         for item in ALL_ITEMS {
             let i = Input { item: Some(item), drop: Some((item, 700)), scrap: Some((item, 65535)), ..all };
             let b = postcard::to_stdvec(&Move::new(&i)).unwrap();
@@ -712,7 +751,7 @@ mod tests {
         p.act = Some(Act { at: [1000, 60, 1000], job: Job::Use(Item::Siren), done: 1.0, need: 2.0 });
         p.asleep = Some(Sleep { t: 1.0, faint: true, rest: 1.0 });
         let f = Flight::new(p.p, [-150.0; 3], Item::Siren);
-        let s = State { tick: u32::MAX, ack: u32::MAX, lead: -1, time: 1e5, lived: 1e5, clock: 1.0, day: 300, sun: 1.0, visible: 1.0, me: Me::new(&p), mates: vec![MateState::new(3, &p, true); 3], bottles: vec![f; MAX_FLIGHTS], shafts: vec![f; MAX_FLIGHTS], bodies: vec![] };
+        let s = State { tick: u32::MAX, ack: u32::MAX, lead: -1, time: 1e5, lived: 1e5, clock: 1.0, day: 300, sun: 1.0, visible: 1.0, air: [255; 3], me: Me::new(&p), mates: vec![MateState::new(3, &p, true); 3], bottles: vec![f; MAX_FLIGHTS], shafts: vec![f; MAX_FLIGHTS], bodies: vec![] };
         let n = postcard::to_stdvec(&s).unwrap().len();
         println!("худший снимок без тел {n} байт");
         assert!(n + crate::link::HEAD + 100 < MTU, "{n} байт");
@@ -732,8 +771,13 @@ mod tests {
             assert_eq!(place(idx(c) as u32), Some(c));
         }
         assert_eq!(place(u32::MAX), None);
-        let b = BodyState { id: 2000, p: [1000.5, 71.0, 3.25], yaw: 0.0, mode: 2, hit: true, stun: false, breaking: true };
-        assert_eq!(BodyState::unpack(&b.pack()), b);
+        let b = BodyState { id: 2000, p: [1000.5, 71.0, 3.25], yaw: 0.0, mode: 2, hit: true, stun: false, breaking: true, breed: Breed::Soldier, lame: false, asleep: false, hush: false };
+        for breed in BREEDS {
+            for n in 0..8 {
+                let b = BodyState { breed, lame: n & 1 != 0, asleep: n & 2 != 0, hush: n & 4 != 0, ..b };
+                assert_eq!(BodyState::unpack(&b.pack()), b);
+            }
+        }
     }
 
     #[test]

@@ -10,6 +10,8 @@ const DAY: f32 = HOUR * 24.0;
 fn quiet() -> Game {
     let mut g = Game::new(5);
     g.horde.bodies.clear();
+    // И новые стаи не приходят: за трое суток они нашли бы человека раньше болезни.
+    g.rules.horde.growth.every = f32::INFINITY;
     g
 }
 fn run(g: &mut Game, secs: f32, i: Input) {
@@ -57,6 +59,8 @@ fn days_without(food: bool, water: bool) -> (f32, Option<Cause>) {
     g.players[0].water = 100.0;
     g.players[0].put(Item::Jacket, 1, None);
     while g.end.is_none() && g.time < DAY * 15.0 {
+        // Улей растёт и за десять суток нашёл бы человека: новые стаи убираем тоже.
+        g.horde.bodies.clear();
         keep(&mut g, food, water, true);
         run(&mut g, 20.0, Input::default());
     }

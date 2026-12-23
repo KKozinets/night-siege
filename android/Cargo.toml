@@ -1,0 +1,51 @@
+# Сборка клиента для Android. Отдельная рабочая область: обычная сборка и её проверки сюда не заходят.
+# Файл входа тот же, src/main.rs, только собран библиотекой. Как собрать APK, написано в build.sh.
+[workspace]
+
+[package]
+name = "night-siege-android"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+# Имя входит в адреса встроенных шейдеров.
+name = "night_siege"
+path = "../src/main.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+# Наборы "3d", "ui" и "audio" разложены на части: без gltf, анимаций, спрайтов, геймпада и списка типов для редактора APK меньше на восьмую часть.
+# Чего здесь нет, на телефоне молча не заработает: для звуков в ogg добавить "vorbis", для картинок в jpg — "jpeg".
+bevy = { version = "0.20.1", default-features = false, features = [
+    "async_executor", "bevy_asset", "bevy_log", "bevy_state", "std", "bevy_winit", "bevy_clipboard", "multi_threaded", "bevy_camera",
+    "bevy_color", "bevy_image", "bevy_mesh", "bevy_shader", "bevy_material", "bevy_text", "bevy_window", "hdr", "png", "bevy_light",
+    "ktx2", "tonemapping_luts", "zstd_rust", "smaa_luts", "bevy_render", "bevy_core_pipeline", "bevy_anti_alias", "bevy_pbr",
+    "bevy_post_process", "bevy_input_focus", "bevy_ui", "bevy_ui_render", "bevy_ui_widgets", "bevy_picking", "ui_picking",
+    "bevy_audio", "wav", "sysinfo_plugin", "android-native-activity",
+] }
+world = { path = "../crates/world" }
+citygen = { path = "../crates/citygen" }
+hive = { path = "../crates/hive" }
+net = { path = "../crates/net" }
+save = { path = "../crates/save" }
+# Набирает вывески и таблички, как в Cargo.toml игры.
+swash = "0.2.11"
+sim = { path = "../crates/sim" }
+
+# Драйвер Mali отказывает в исправном пуле дескрипторов (ERROR_FRAGMENTED_POOL), и wgpu 30 на этом роняет игру.
+# В vendor/wgpu-hal та же версия с src/vulkan/descriptor.rs из 31.0.1. Убрать, когда Bevy перейдёт на wgpu 31.
+[patch.crates-io]
+wgpu-hal = { path = "../vendor/wgpu-hal" }
+
+# Отладка и трассировка собираются только на компьютере, но имена их флагов встречаются в общем коде.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("dev", "trace"))'] }
+
+[profile.release]
+opt-level = 3
+# Символы имён весили бы две трети файла.
+strip = "symbols"
+# Файл должен быть меньше 30 МБ в APK: столько пропускают мессенджеры и почта.
+lto = "fat"
+codegen-units = 1

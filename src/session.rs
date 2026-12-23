@@ -3,12 +3,14 @@
 //! `View`, изменённые блоки и события звука.
 use crate::{
     about::{Deed, about, deed},
+    home::Mark,
     icons::Glyph,
+    mesher::{Marks, home_of},
 };
 use bevy::prelude::Resource;
 use citygen::City;
 use net::Client;
-use sim::{ALL_ITEMS, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing, Wound};
+use sim::{ALL_ITEMS, Air, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Takeoff, Thing, Wound};
 use world::{Cell, FLOOR, Fx, G, V3, World};
 
 pub use sim::End;
@@ -51,7 +53,17 @@ pub struct Walker {
     /// Оглушено ударом: сколько ещё секунд.
     pub stun: f32,
     pub hunting: bool,
+    /// Проверяет место: что-то услышало или увидело.
+    pub searching: bool,
     pub dead: bool,
+    /// Вид: по нему наряд и походка.
+    pub breed: Breed,
+    /// Нога перебита выстрелом.
+    pub lame: bool,
+    /// Спит стоя, голова на груди.
+    pub asleep: bool,
+    /// Притаилось в засаде: ни стона, ни хрипа.
+    pub hush: bool,
 }
 
 /// Чего не хватает организму: знак на экране игры, слова в сумке. `bad` — здоровье уже уходит или скоро начнёт.
@@ -83,6 +95,8 @@ pub struct Flyer {
 /// Состояние своего человека для интерфейса.
 #[derive(Clone, Debug, Default)]
 pub struct Me {
+    /// Сдвиг нарисованной земли под ногами, как в `sim::Player`.
+    pub lift: f32,
     pub hp: f32,
     pub food: f32,
     pub water: f32,
@@ -134,6 +148,10 @@ pub struct View {
     pub clock: f32,
     /// Какой идёт день, с первого.
     pub day: u32,
+    /// Прожитое время, секунд.
+    pub lived: f64,
+    /// Тучи, дождь и туман.
+    pub air: Air,
     pub people: Vec<Person>,
     /// Имена людей по номерам. Пусто, если играют не по сети.
     pub names: Vec<String>,
@@ -146,8 +164,12 @@ pub struct View {
     /// Горящие места.
     pub fires: Vec<V3>,
     pub me: Me,
+    /// Побег на самолёте: этап, вещи, полоса. None в других режимах.
+    pub story: Option<sim::StoryView>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
+    /// Самолёт взлетел: идёт финальная сцена, см. `finale`.
+    pub flight: Option<Takeoff>,
 }
 impl View {
     pub fn name(&self, k: usize) -> String {
@@ -194,6 +216,8 @@ pub struct Stage {
     /// Место ног и взгляд: x, y, z, yaw, pitch.
     pub at: Option<[f32; 5]>,
     pub hour: Option<f32>,
+    /// Погода, которая уже разошлась в полную силу.
+    pub sky: Option<sim::Sky>,
     /// Поставить тело на столько блоков впереди, второе рядом лежит.
     pub body: Option<f32>,
     /// Дать вещи, записки, раны и болезни, чтобы интерфейс был не пустым.
@@ -216,6 +240,16 @@ pub struct Stage {
     pub end: bool,
     /// Ещё трое: рядом, поодаль и далеко без сил.
     pub mates: bool,
+    /// Полоса: сколько вещей с начала списка убрано, дробная часть — насколько сдвинута следующая.
+    pub strip: Option<f32>,
+    /// Самолёт: 0 под чехлом, 1 всё поставлено, 2 холодный мотор, 3 прогрет, горят прожекторы.
+    pub plane: Option<u8>,
+    /// Улей говорит эти слова.
+    pub say: Option<String>,
+    /// Насколько далеко зашёл побег, см. `quest::sample`.
+    pub story: Option<u8>,
+    /// Финальная сцена с этой секунды.
+    pub film: Option<f32>,
 }
 
 /// Откуда берётся партия.
@@ -230,20 +264,79 @@ enum Source {
 pub struct Session {
     from: Source,
     now: View,
+    /// Обысканные ящики, чтобы рисовать их открытыми, и какими по счёту они были, когда это считалось.
+    marks: Marks,
+    stock: Option<u32>,
+    /// Ящики, которые стали выглядеть иначе.
+    restocked: Vec<Cell>,
+    /// Сводка сюжета, подставленная для снимка.
+    staged: Option<sim::StoryView>,
 }
 
 impl Session {
     /// Партия, которая уже идёт на сервере. Город к этому времени построен.
-    pub fn net(c: Client) -> Self {
-        let now = net_view(&c);
-        Session { from: Source::Net(Box::new(c)), now }
+    pub fn net(mut c: Client) -> Self {
+        // Звуки, накопленные на экране загрузки, уже отзвучали.
+        c.take_fx();
+        let mut now = net_view(&c);
+        [now.people[now.k].yaw, now.people[now.k].pitch] = c.look();
+        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None };
+        s.restock();
+        s
     }
     /// Партия для снимков. Город строится несколько секунд, поэтому зовут из фонового потока.
     /// Ошибка — текст для экрана.
     pub fn here(setup: Setup) -> Result<Self, String> {
         let game = Game::start(setup, Rules::standard())?;
         let now = view(&game);
-        Ok(Session { from: Source::Here(Box::new(game)), now })
+        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None };
+        s.restock();
+        Ok(s)
+    }
+    /// Пересчитать, как выглядят ящики, если что-то обыскали.
+    fn restock(&mut self) {
+        let stock = match &self.from {
+            Source::Net(c) => c.view().stock,
+            Source::Here(g) => g.opened.len() as u32,
+        };
+        if self.stock == Some(stock) {
+            return;
+        }
+        self.stock = Some(stock);
+        let mark = |c: Cell| {
+            let (opened, kept, bare) = match &self.from {
+                Source::Net(n) => {
+                    let v = n.view();
+                    (v.opened.contains(&c), v.kept.contains(&c), v.bare.contains(&c))
+                }
+                Source::Here(g) => (g.opened.contains(&c), g.kept(c), g.bare(c)),
+            };
+            match (opened, kept, bare) {
+                (true, true, _) => Mark::Kept,
+                (true, ..) => Mark::Empty,
+                (_, _, true) => Mark::Bare,
+                _ => Mark::Shut,
+            }
+        };
+        let mut new = Marks::default();
+        for b in &self.city().boxes {
+            let m = mark(b.0);
+            if m != Mark::Shut {
+                new.entry(home_of(b.0)).or_default().push((b.0, m));
+            }
+        }
+        for (a, b) in [(&new, &self.marks), (&self.marks, &new)] {
+            self.restocked.extend(a.iter().filter(|(k, l)| b.get(*k) != Some(*l)).flat_map(|(k, l)| l.iter().filter(|m| !b.get(k).is_some_and(|o| o.contains(m)))).map(|m| m.0));
+        }
+        self.marks = new;
+    }
+    /// Как выглядят тронутые ящики.
+    pub fn marks(&self) -> &Marks {
+        &self.marks
+    }
+    /// Забрать ящики, которые стали выглядеть иначе.
+    pub fn take_restocked(&mut self) -> Vec<Cell> {
+        std::mem::take(&mut self.restocked)
     }
 
     /// Кадр: отдать ввод, забрать новое состояние.
@@ -261,8 +354,10 @@ impl Session {
                 // События для разума улья забирает hive; без него список не должен расти.
                 g.events.clear();
                 self.now = view(g);
+                self.now.story = self.staged.clone().or(self.now.story.take());
             }
         }
+        self.restock();
     }
     /// Что со связью. У партии для снимков её нет.
     pub fn phase(&self) -> net::Phase {
@@ -298,6 +393,10 @@ impl Session {
         }
     }
 
+    /// Сколько секунд мотор самолёта греется целиком.
+    pub fn warming(&self) -> f32 {
+        self.parts().1.story.motor.warm
+    }
     /// Номер своего игрока в `View::people`.
     pub fn me(&self) -> usize {
         self.now.k
@@ -307,6 +406,11 @@ impl Session {
     }
     pub fn world(&self) -> &World {
         &self.parts().2.w
+    }
+    /// На сколько нарисованная земля в точке выше блоков под ней: туда ставятся тела и вещи.
+    pub fn rise(&self, p: [f32; 3]) -> f32 {
+        let w = self.world();
+        world::ground::lift(&|c| w.get(c), p)
     }
     /// Забрать изменённые блоки.
     pub fn take_dirty(&mut self) -> Vec<Cell> {
@@ -373,6 +477,22 @@ impl Session {
         let Source::Here(g) = &mut self.from else { return };
         if let Some(h) = s.hour {
             g.clock = h;
+        }
+        if let Some(sky) = s.sky {
+            let w = &mut g.weather;
+            (w.sky, w.power, w.left) = (sky, 1.0, 1e9);
+            let (wet, fog) = (matches!(sky, sim::Sky::Rain | sim::Sky::Storm) as u8 as f32, (sky == sim::Sky::Fog) as u8 as f32);
+            w.air = Air { cloud: wet, rain: wet, fog };
+        }
+        if let Some(n) = s.strip {
+            for i in 0..g.story.cleared.len() {
+                let part = (n - i as f32).clamp(0.0, 1.0);
+                (g.story.cleared[i], g.story.hauled[i]) = (part >= 1.0, part);
+            }
+        }
+        if let Some(n) = s.plane {
+            let all: Vec<u32> = g.rules.story.needs.iter().map(|need| if n > 0 { need.1 } else { 0 }).collect();
+            (g.story.fitted, g.story.motor, g.story.warm, g.story.lamps) = (all, n > 1, if n > 2 { 1.0 } else { 0.05 }, if n > 2 { 900.0 } else { 0.0 });
         }
         let p = &mut g.players[0];
         if let Some([x, y, z, yaw, pitch]) = s.at {
@@ -475,10 +595,23 @@ impl Session {
             g.players[0].asleep = Some(sim::Sleep { t: 0.0, faint: true, rest: 1.0 });
             g.players[0].tired = 99.0;
         }
+        if let Some(v) = &s.say {
+            crate::keeper::speak(g, v);
+        }
+        if let Some(t) = s.film {
+            // Рядом стоит самолёт или нет, снимку всё равно: летят все, кроме последнего из четверых.
+            g.depart(&[true, true, true, false]);
+            g.flight.iter_mut().for_each(|f| f.t = t);
+        }
         if s.end {
             g.harm(0, 1000.0, sim::Cause::Thirst);
         }
         self.now = view(g);
+        if let Some(far) = s.story {
+            // Сводка для снимка держится, пока её не заменит новая расстановка.
+            self.staged = Some(crate::quest::sample(self.city(), far));
+        }
+        self.now.story = self.staged.clone().or(self.now.story.take());
     }
 }
 
@@ -669,6 +802,7 @@ fn person(p: &Player) -> Person {
 fn me(p: &Player, r: &Rules, time: f32, visible: f32, hint: Option<String>) -> Me {
     let cold = r.needs.cold.shiver + 0.1;
     Me {
+        lift: p.lift,
         hp: p.hp,
         food: p.food,
         water: p.water,
@@ -705,6 +839,8 @@ fn view(g: &Game) -> View {
         time: g.time,
         clock: g.clock,
         day: g.day,
+        lived: g.lived,
+        air: g.weather.air,
         people: g.players.iter().map(person).collect(),
         names: vec![],
         bodies: g
@@ -712,14 +848,16 @@ fn view(g: &Game) -> View {
             .bodies
             .iter()
             .enumerate()
-            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, dead: !b.alive() })
+            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, searching: matches!(b.mode, sim::Mode::Look { .. }), dead: !b.alive(), breed: b.breed, lame: b.limps(), asleep: b.asleep, hush: g.horde.silent(i) })
             .collect(),
         flying: g.bottles.iter().map(|b| Flyer { item: b.item, p: b.p, v: b.v }).chain(g.shafts.iter().map(|s| Flyer { item: s.item, p: s.p, v: s.v })).collect(),
         traps: g.traps.iter().map(|t| (t.item, t.p)).collect(),
         fires: g.fires.iter().map(|f| f.p).collect(),
         drops: g.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: me(p, &g.rules, g.time, g.visible(0), g.hint(0)),
+        story: g.story_view(),
         summary: g.summary(),
+        flight: g.flight,
     }
 }
 
@@ -739,25 +877,54 @@ fn net_view(c: &Client) -> View {
         time: v.time,
         clock: v.clock,
         day: v.day,
+        lived: v.lived,
+        air: v.air,
         names: people.iter().map(|p| p.2.clone()).collect(),
         people: people.into_iter().map(|p| p.1).collect(),
         bodies: v
             .bodies
             .iter()
-            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, dead: !b.alive })
+            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, searching: b.look, dead: !b.alive, breed: b.breed, lame: b.lame, asleep: b.asleep, hush: b.hush })
             .collect(),
         flying: v.bottles.iter().chain(&v.shafts).map(|f| Flyer { item: f.item, p: f.p, v: f.v }).collect(),
         traps: v.traps.iter().map(|t| (t.item, t.p)).collect(),
         fires: v.fires.iter().map(|f| f.p).collect(),
         drops: v.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: own,
+        story: v.story.clone(),
         summary: v.summary.clone(),
+        flight: v.flight,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Обыскали ящик: он один просится на перестройку и выглядит обысканным, вынесенные видны с начала.
+    #[test]
+    fn searched_box_is_redrawn_alone() {
+        let mut s = Session::here(Setup::new(3, &Rules::standard())).unwrap();
+        let look = |s: &Session, c: Cell| s.marks().get(&home_of(c)).and_then(|l| l.iter().find(|m| m.0 == c)).map_or(Mark::Shut, |m| m.1);
+        let Source::Here(g) = &s.from else { unreachable!() };
+        let bare = g.c.boxes.iter().map(|b| b.0).find(|c| g.bare(*c)).unwrap();
+        let mut full: Vec<Cell> = g.loot.iter().filter(|l| !l.1.is_empty()).map(|l| *l.0).collect();
+        full.sort_unstable();
+        assert_eq!((look(&s, bare), look(&s, full[0])), (Mark::Bare, Mark::Shut));
+        s.take_restocked();
+        for (n, take) in [(0, false), (1, true)] {
+            let Source::Here(g) = &mut s.from else { unreachable!() };
+            g.opened.insert(full[n]);
+            if take {
+                g.loot.get_mut(&full[n]).unwrap().clear();
+            }
+            s.restock();
+            assert_eq!(s.take_restocked(), [full[n]]);
+            assert_eq!(look(&s, full[n]), if take { Mark::Empty } else { Mark::Kept });
+        }
+        s.restock();
+        assert!(s.take_restocked().is_empty());
+    }
     use sim::ITEMS;
 
     fn man() -> (Player, Rules) {

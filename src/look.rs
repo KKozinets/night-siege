@@ -1,18 +1,29 @@
 //! Материалы города для Bevy: массивы текстур и шейдеры блоков.
-use crate::blocks::L;
+use crate::{blocks::L, quality::Quality, water::{Kind, WaterMaterial}};
 use bevy::{
     asset::embedded_asset,
-    mesh::MeshTag,
-    pbr::{ExtendedMaterial, MaterialExtension},
+    mesh::{MeshTag, MeshVertexBufferLayoutRef},
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::render_resource::AsBindGroup,
+    render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError},
     shader::ShaderRef,
 };
 
 pub type BlockMaterial = ExtendedMaterial<StandardMaterial, BlockLook>;
 
+/// Простой шейдер для слабых видеокарт: одна выборка текстуры, свет без бликов.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct Plain(bool);
+fn plain(on: Plain, d: &mut RenderPipelineDescriptor) {
+    if let (Plain(true), Some(f)) = (on, &mut d.fragment) {
+        f.shader_defs.push("PLAIN".into());
+    }
+}
+
 /// Добавка к стандартному материалу: массивы текстур и номера особых слоёв.
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
+#[bind_group_data(Plain)]
 pub struct BlockLook {
     #[texture(100, dimension = "2d_array")]
     #[sampler(101)]
@@ -24,8 +35,28 @@ pub struct BlockLook {
     special: Vec4,
     #[uniform(105)]
     more: Vec4,
+    /// x: 1 — с пятнами, потёками и зерном поверх текстур. y, z: слои пламени и слизи.
+    #[uniform(106)]
+    rich: Vec4,
+    /// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт.
+    #[uniform(107)]
+    air: Vec4,
+}
+impl BlockLook {
+    pub fn weather(&mut self, wet: f32, gloom: f32, rain: f32) {
+        self.air = Vec4::new(wet, gloom, rain, 0.0);
+    }
+}
+impl From<&BlockLook> for Plain {
+    fn from(l: &BlockLook) -> Self {
+        Plain(l.rich.x < 0.5)
+    }
 }
 impl MaterialExtension for BlockLook {
+    fn specialize(_: &MaterialExtensionPipeline, d: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialExtensionKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        plain(key.bind_group_data, d);
+        Ok(())
+    }
     fn vertex_shader() -> ShaderRef {
         "embedded://night_siege/shaders/block_vertex.wesl".into()
     }
@@ -40,30 +71,46 @@ impl MaterialExtension for BlockLook {
     }
 }
 
-/// Готовые материалы: сплошной, дырявый и прозрачный.
+/// Готовые материалы: сплошной, дырявый, прозрачный и вода.
 #[derive(Resource)]
 pub struct Looks {
     /// Сторона слоя текстуры, точек.
     pub side: usize,
+    pub rich: bool,
     pub solid: Handle<BlockMaterial>,
     pub cut: Handle<BlockMaterial>,
     pub clear: Handle<BlockMaterial>,
+    pub water: Handle<WaterMaterial>,
 }
 
 impl Looks {
-    pub fn new(colors: Image, details: Image, images: &mut Assets<Image>, all: &mut Assets<BlockMaterial>) -> Self {
-        let side = colors.width() as usize;
-        let look = BlockLook { colors: images.add(colors), details: images.add(details), special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into() };
+    pub fn new(colors: Image, details: Image, quality: &Quality, images: &mut Assets<Image>, all: &mut Assets<BlockMaterial>, waters: &mut Assets<WaterMaterial>) -> Self {
+        let (side, rich) = (colors.width() as usize, quality.rich());
+        let details = images.add(details);
+        let water = waters.add(WaterMaterial::new(details.clone(), Kind::of(quality)));
+        let look = BlockLook { colors: images.add(colors), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, 0.0), air: Vec4::ZERO };
         let mut make = |alpha_mode: AlphaMode| all.add(ExtendedMaterial { base: StandardMaterial { alpha_mode, ..default() }, extension: look.clone() });
-        Looks { side, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend) }
+        Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend), water }
     }
 }
 
 /// Материал фигур, оружия и вещей: один на всех, различия лежат в вершинах и в метке экземпляра.
 pub type ModelMaterial = ExtendedMaterial<StandardMaterial, ModelLook>;
 #[derive(Asset, AsBindGroup, TypePath, Clone, Default)]
-pub struct ModelLook {}
+#[bind_group_data(Plain)]
+pub struct ModelLook {
+    pub plain: bool,
+}
+impl From<&ModelLook> for Plain {
+    fn from(l: &ModelLook) -> Self {
+        Plain(l.plain)
+    }
+}
 impl MaterialExtension for ModelLook {
+    fn specialize(_: &MaterialExtensionPipeline, d: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialExtensionKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        plain(key.bind_group_data, d);
+        Ok(())
+    }
     fn fragment_shader() -> ShaderRef {
         "embedded://night_siege/shaders/model.wesl".into()
     }
@@ -78,7 +125,15 @@ impl FromWorld for ModelSkin {
 /// Метка экземпляра: сколько неба видно (0..1), вспышка раны (0..1), номер для своего оттенка (0 — без оттенка).
 pub fn tag(sky: f32, flash: f32, seed: u8) -> MeshTag {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u32;
-    MeshTag { value: byte(sky) | byte(flash) << 8 | u32::from(seed) << 16 }
+    MeshTag::new(byte(sky) | byte(flash) << 8 | u32::from(seed) << 16)
+}
+
+/// Простые текстуры в настройках делают простыми и фигуры.
+fn simple(quality: Res<Quality>, skin: Res<ModelSkin>, mut all: ResMut<Assets<ModelMaterial>>) {
+    if all.get(&skin.0).is_some_and(|m| m.extension.plain == quality.rich())
+        && let Some(mut m) = all.get_mut(&skin.0) {
+            m.extension.plain = !quality.rich();
+        }
 }
 
 pub fn plugin(app: &mut App) {
@@ -86,5 +141,5 @@ pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/block.wesl");
     embedded_asset!(app, "shaders/block_vertex.wesl");
     embedded_asset!(app, "shaders/block_depth.wesl");
-    app.add_plugins((MaterialPlugin::<BlockMaterial>::default(), MaterialPlugin::<ModelMaterial>::default())).init_resource::<ModelSkin>();
+    app.add_plugins((MaterialPlugin::<BlockMaterial>::default(), MaterialPlugin::<ModelMaterial>::default())).init_resource::<ModelSkin>().add_systems(Update, simple);
 }
