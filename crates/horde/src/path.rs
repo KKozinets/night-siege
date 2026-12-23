@@ -22,7 +22,7 @@ pub fn around(nav: &Nav, at: u32, n: usize, skip: usize) -> Vec<u32> {
 
 /// Проём, который придётся ломать: это долго и слышно на всю улицу.
 pub(crate) fn shut(b: B) -> bool {
-    matches!(b, B::Locked | B::Boards | B::Planks | B::Glass)
+    matches!(b, B::Locked | B::Boards | B::Planks | B::Glass | B::SteelLocked | B::Prop)
 }
 /// Во сколько шагов обходится такой проём: обойти два квартала быстрее, чем выламывать дверь.
 const SHUT: u32 = 24;

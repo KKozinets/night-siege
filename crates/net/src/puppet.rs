@@ -50,7 +50,7 @@ impl Puppet {
         self.left -= dt;
         if self.left > 0.0 || !v.me.up() || v.summary.is_some() {
             // Между решениями нажатия не повторяются.
-            return Input { press: false, throw: false, board: false, jump: false, item: None, sleep: false, drop: None, scrap: None, reload: false, trigger: false, ..self.last };
+            return Input { press: false, throw: false, board: false, jump: false, item: None, sleep: false, drop: None, scrap: None, reload: false, trigger: false, switch: false, ..self.last };
         }
         self.left += DT;
         let g = &mut *self.game;
@@ -179,7 +179,7 @@ impl Medic {
             }
             self.stuck += dt;
             let ahead = g.target(k).map(|t| t.1);
-            let press = ahead == Some(B::Door) && self.stuck > 0.3 && self.stuck % 0.5 < dt;
+            let press = ahead.is_some_and(B::latched) && self.stuck > 0.3 && self.stuck % 0.5 < dt;
             return Some(Input { go: [0.0, 1.0], run: true, jump: self.stuck > 1.0 && self.stuck % 1.0 < dt, press, ..look([t[0], e[1], t[2]]) });
         }
         // Дорога кончилась рядом: последний шаг прямо к нему.

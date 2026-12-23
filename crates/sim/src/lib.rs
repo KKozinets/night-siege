@@ -17,6 +17,7 @@ mod revive;
 pub mod rules;
 pub mod scout;
 mod shelter;
+mod ways;
 
 pub use horde::{Body, Breed, Event, Group, Horde, Mode, Task};
 pub use arms::{Shaft, Zone};
@@ -28,6 +29,7 @@ pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
+pub use ways::{By, Gate, relink};
 
 use citygen::City;
 use horde::{Env, Human};
@@ -71,6 +73,8 @@ pub struct Input {
     pub reload: bool,
     /// Подорвать свои заряды с пульта.
     pub trigger: bool,
+    /// Взяться за дверь другим способом.
+    pub switch: bool,
 }
 impl Input {
     /// Ничего не делать и смотреть туда же, куда смотрел.

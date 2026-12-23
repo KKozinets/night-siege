@@ -331,13 +331,13 @@ impl Horde {
         let block = env.city.w.get(c);
         if shut(block) {
             b.walk += dt * 6.0;
-            let hp = env.boards.entry(c).or_insert(if block == B::Glass { 2.0 } else { 16.0 });
+            let hp = env.boards.entry(c).or_insert(env.tune.doors.of(block));
             let old = *hp;
             *hp -= dt * 2.2;
             if *hp <= 0.0 {
                 env.boards.remove(&c);
-                if matches!(block, B::Planks | B::Glass) {
-                    // Окно выбито целиком: через него пролезут и остальные.
+                if matches!(block, B::Planks | B::Glass | B::Prop) {
+                    // Окно выбито целиком, шкаф опрокинут: пролезут и остальные.
                     for y in 0..3 {
                         let k = [c[0], c[1] + y, c[2]];
                         if env.city.w.get(k) == block {
@@ -345,7 +345,7 @@ impl Horde {
                         }
                     }
                 } else {
-                    env.city.w.set_door(c, B::DoorOpen);
+                    env.city.w.set_door(c, block.opened());
                     self.doors.push((c, 4.0));
                 }
                 env.fx.push((Fx::Glass, mid(c)));
@@ -361,8 +361,8 @@ impl Horde {
             b.rest += dt;
             return;
         }
-        if block == B::Door {
-            env.city.w.set_door(c, B::DoorOpen);
+        if block.latched() {
+            env.city.w.set_door(c, block.opened());
             self.doors.push((c, 1.6));
             if d < 14.0 {
                 env.fx.push((Fx::Door, mid(c)));
@@ -397,8 +397,8 @@ impl Horde {
             }
         }
         // На просторе каждый держится своей полосы, в дверях и коридорах — середины.
-        let wide = !matches!(block, B::Door | B::DoorOpen) && env.nav.near[next as usize][..4].iter().all(|n| *n != NONE);
-        let k = if matches!(block, B::Door | B::DoorOpen) { 0.0 } else if b.spot.is_some() { LANE } else if wide { 1.5 } else { 0.8 };
+        let wide = !block.door() && env.nav.near[next as usize][..4].iter().all(|n| *n != NONE);
+        let k = if block.door() { 0.0 } else if b.spot.is_some() { LANE } else if wide { 1.5 } else { 0.8 };
         let to = [c[0] as f32 + 0.5 + b.off[0] * k, c[1] as f32, c[2] as f32 + 0.5 + b.off[1] * k];
         let v = [to[0] - b.p[0], to[2] - b.p[2]];
         let l = (v[0] * v[0] + v[1] * v[1]).sqrt();

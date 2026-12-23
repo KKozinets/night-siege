@@ -25,6 +25,8 @@ impl Game {
             .boxes
             .iter()
             .map(|b| b.0)
+            // За железом и кладкой ничего обязательного не лежит.
+            .filter(|b| !self.c.guarded.contains(b))
             .filter(|b| {
                 let d = (b[0] - s[0]).abs() + (b[2] - s[2]).abs();
                 self.c.w.get(*b) == l.key.block && (l.key.min..l.key.max).contains(&d) && bank(&self.c, b[0], b[2]) == bank(&self.c, s[0], s[2]) && self.c.place_at(*b) != home
@@ -34,7 +36,7 @@ impl Game {
         self.loot.get_mut(&k).expect("ящик с ключами").push(Item::Key);
         self.key_at = (self.c.place_at(k).unwrap_or(0), (k[1] - G - 1) / FLOOR + 1);
         for sp in &l.spread {
-            let spots: Vec<Cell> = self.c.boxes.iter().filter(|b| sp.places.contains(&b.1)).map(|b| b.0).collect();
+            let spots: Vec<Cell> = self.c.boxes.iter().filter(|b| sp.places.contains(&b.1) && !self.c.guarded.contains(&b.0)).map(|b| b.0).collect();
             let have = spots.iter().filter(|s| self.loot[*s].contains(&sp.item)).count();
             for _ in have..sp.count {
                 if !spots.is_empty() {
@@ -54,7 +56,7 @@ impl Game {
             }
         }
         // Немного вещей рядом со стартом.
-        let mut near: Vec<Cell> = self.c.boxes.iter().map(|b| b.0).collect();
+        let mut near: Vec<Cell> = self.c.boxes.iter().map(|b| b.0).filter(|b| !self.c.guarded.contains(b)).collect();
         near.sort_by_key(|b| (b[0] - s[0]).pow(2) + (b[2] - s[2]).pow(2) + (b[1] - s[1]).pow(2) * 9);
         for (b, i) in near.iter().zip(&l.start) {
             self.loot.get_mut(b).expect("ящик").push(*i);

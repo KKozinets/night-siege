@@ -219,6 +219,7 @@ impl<'a> State<'a> {
         c.notes.retain(|k, _| left.contains(k));
         nav.apply(self.nav).map_err(Error::Broken)?;
         links.extend(self.links);
+        sim::relink(&nav, &mut links);
         let mut players = self.players.own();
         let mut horde = self.horde.own();
         if links.len() != nav.cells.len() || players.is_empty() || players.len() > MAX_PLAYERS || self.key_at.0 >= c.places.len() {

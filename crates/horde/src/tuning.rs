@@ -1,6 +1,6 @@
 //! Числа поведения улья. Сами значения лежат в данных игры (`crates/sim/data/horde.ron`), чтобы подбирать их без пересборки.
 use serde::{Deserialize, Serialize};
-use world::Rng;
+use world::{B, Rng};
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Tuning {
@@ -16,6 +16,27 @@ pub struct Tuning {
     pub growth: Growth,
     pub lairs: Vec<Lair>,
     pub breeds: Breeds,
+    pub doors: Doors,
+}
+
+/// Сколько держит преграда, если её не укрепляли. Тело снимает 2,2 в секунду.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Doors {
+    /// Стекло; запертая дверь; железная дверь на замке; шкаф, которым подпёрли дверь.
+    pub glass: f32,
+    pub wood: f32,
+    pub steel: f32,
+    pub prop: f32,
+}
+impl Doors {
+    pub fn of(&self, b: B) -> f32 {
+        match b {
+            B::Glass => self.glass,
+            B::SteelLocked => self.steel,
+            B::Prop => self.prop,
+            _ => self.wood,
+        }
+    }
 }
 
 /// Место, где с начала партии много тел.

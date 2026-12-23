@@ -6,7 +6,7 @@ use crate::*;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Job {
     StartCar,
-    /// Номер способа в `rules.locks`.
+    /// Номер способа в `rules.ways.list`.
     Lock(usize),
     Unboard,
     Search,
@@ -28,11 +28,18 @@ pub enum Job {
     Revive(usize),
     /// Поднять камень с насыпи.
     Stone,
+    /// Подпереть дверь шкафом.
+    Prop,
+    /// Спустить верёвку и смотать её.
+    Rope,
+    Coil,
+    /// Посмотреть под ковриком.
+    Mat,
 }
 impl Job {
     /// Идёт само после нажатия, держать кнопку не нужно.
     pub fn auto(self) -> bool {
-        matches!(self, Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board)
+        matches!(self, Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board | Job::Prop | Job::Rope)
     }
     /// Можно идти шагом, не прерывая: есть и пить на ходу удобно, перевязываться нет.
     pub fn mobile(self, r: &Rules) -> bool {
@@ -42,7 +49,7 @@ impl Job {
     pub fn label(self, r: &Rules) -> &str {
         match self {
             Job::StartCar => "Завожу",
-            Job::Lock(k) => &r.locks[k].how,
+            Job::Lock(k) => &r.ways.list[k].how,
             Job::Unboard => "Снимаю доски",
             Job::Search => "Обыскиваю",
             Job::Smear => "Мажусь слизью",
@@ -55,6 +62,10 @@ impl Job {
             Job::Board => "Заколачиваю",
             Job::Revive(_) => "Поднимаю товарища",
             Job::Stone => "Беру камень",
+            Job::Prop => "Двигаю шкаф",
+            Job::Rope => "Креплю верёвку",
+            Job::Coil => "Сматываю верёвку",
+            Job::Mat => "Смотрю под ковриком",
         }
     }
 }
@@ -124,6 +135,10 @@ pub struct Player {
     pub log: VecDeque<(f32, String)>,
     /// Прочитанные записки и места, о которых в них сказано.
     pub journal: Vec<(String, Option<Cell>)>,
+    /// Двери, от которых есть ключ: нижние клетки.
+    pub keys: Vec<Cell>,
+    /// Способ открывать, который игрок выбрал сам: номер в `rules.ways.list`.
+    pub way: Option<u8>,
     /// Пройдено с прошлого звука шага.
     pub step: f32,
     /// О каких порогах уже предупредили.
@@ -171,6 +186,8 @@ impl Player {
             kills: 0,
             log: VecDeque::new(),
             journal: vec![],
+            keys: vec![],
+            way: None,
             step: 0.0,
             warned: 0,
         }
@@ -343,12 +360,14 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
             // С тяжёлой сумкой шаги слышно дальше.
             let s = if running { Sound::Stomp } else { Sound::Steps };
             if running || !crouch {
-                out.push(Made::Noise(p, s, rules.sound(s).radius * (1.0 + n.load.loud * over)));
+                // И по воде тоже.
+                let splash = if w.get(cell([p[0], p[1] + 0.2, p[2]])) == B::Puddle { rules.ways.splash } else { 1.0 };
+                out.push(Made::Noise(p, s, rules.sound(s).radius * (1.0 + n.load.loud * over) * splash));
             }
         }
     }
     let at = cell([me.p[0], me.p[1] + 0.5, me.p[2]]);
-    let climb = [[0, 0, 0], [0, -1, 0]].iter().any(|o| w.get([at[0] + o[0], at[1] + o[1], at[2] + o[2]]) == B::Ladder);
+    let climb = [[0, 0, 0], [0, -1, 0]].iter().any(|o| w.get([at[0] + o[0], at[1] + o[1], at[2] + o[2]]).grip());
     let head = w.get(cell([me.p[0], me.p[1] + 1.35, me.p[2]])) == B::Water;
     // Через препятствие в два блока перелезает руками (deeds.rs), а не прыжком.
     let vault = i.jump && ledge(me, w, rules, i).is_some();

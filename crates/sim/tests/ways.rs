@@ -1,0 +1,467 @@
+//! Способы войти (B-06…B-11): каждый из data/ways.ron работает в настоящем городе, у каждого своё время, шум и инструмент.
+use sim::*;
+use world::{B, Cell, G, NONE, V3, World, cell, dist, math, mid};
+
+const DT: f32 = 0.05;
+const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+fn game(seed: u64) -> Game {
+    let mut g = Game::new(seed);
+    // Способы проверяются без погони: тела ставят отдельно там, где они нужны.
+    g.horde.bodies.clear();
+    g
+}
+fn look(g: &Game, p: V3) -> Input {
+    let e = g.players[0].eye();
+    let v = [p[0] - e[0], p[1] - e[1], p[2] - e[2]];
+    Input { yaw: math::atan2(-v[0], -v[2]), pitch: math::atan2(v[1], math::hypot(v[0], v[2])), ..Default::default() }
+}
+fn mid_of(c: Cell, y: f32) -> V3 {
+    [c[0] as f32 + 0.5, c[1] as f32 + y, c[2] as f32 + 0.5]
+}
+/// Держать кнопку secs секунд; разовые нажатия — только на первом шаге.
+fn act(g: &mut Game, i: Input, secs: f32) {
+    g.step(DT, &[i]);
+    let end = g.time + secs;
+    while g.time < end {
+        g.players[0].hp = 100.0;
+        g.step(DT, &[Input { press: false, board: false, switch: false, item: None, trigger: false, attack: false, ..i }]);
+    }
+}
+/// Навести взгляд и дать партии один шаг: подсказка и преграда считаются по взгляду.
+fn aim(g: &mut Game, p: V3) -> Input {
+    let i = look(g, p);
+    g.step(DT, &[i]);
+    look(g, p)
+}
+fn stand(g: &mut Game, c: Cell) {
+    g.players[0].p = mid(c);
+    g.players[0].vy = 0.0;
+    g.players[0].act = None;
+}
+/// Дверь квартиры такого вида и клетки по обе стороны: снаружи и внутри.
+fn flat(g: &Game, b: B) -> (Cell, Cell, Cell) {
+    let mut all: Vec<Cell> = g.c.flats.keys().copied().filter(|d| g.c.w.get(*d) == b).collect();
+    all.sort_unstable();
+    for d in all {
+        for (x, z) in SIDES {
+            let (hall, home) = ([d[0] + x, d[1], d[2] + z], [d[0] - x, d[1], d[2] - z]);
+            let empty = |c: Cell| g.c.w.stand(c) && g.c.w.get(c) == B::Air;
+            // Снаружи площадка подъезда: пол из плитки, внутри жилой пол.
+            let tile = |c: Cell| g.c.w.get([c[0], c[1] - 1, c[2]]) == B::Tile;
+            if empty(hall) && empty(home) && tile(hall) && !tile(home) {
+                return (d, hall, home);
+            }
+        }
+    }
+    panic!("в городе нет двери {b:?}");
+}
+fn n_of(g: &Game, gate: Gate, by: By) -> usize {
+    g.rules.ways.list.iter().position(|w| w.gates.contains(&gate) && w.by == by).expect("способ описан в ways.ron")
+}
+/// Открыть этим способом: выбрать его кнопкой, держать, сколько положено, и ни на миг меньше.
+fn force(g: &mut Game, at: Cell, y: f32, gate: Gate, by: By) {
+    let n = n_of(g, gate, by);
+    let p = mid_of(at, y);
+    let i = aim(g, p);
+    assert_eq!(g.gate(0), Some((at, gate)), "{:?}", g.hint(0));
+    let all = g.ways(0, at, gate);
+    assert!(all.contains(&n), "{gate:?} {by:?} недоступен: {all:?}");
+    for _ in 0..all.len() {
+        if g.way(0, &all) != Some(n) {
+            act(g, Input { switch: true, ..i }, 0.1);
+        }
+    }
+    assert_eq!(g.way(0, &all), Some(n));
+    let hint = g.hint(0).unwrap();
+    assert!(hint.contains(&g.rules.ways.list[n].how), "{hint}");
+    let (secs, was) = (g.rules.ways.list[n].secs, g.c.w.get(at));
+    act(g, Input { hold: true, ..i }, secs - 0.3);
+    assert_eq!(g.c.w.get(at), was, "{gate:?} {by:?} быстрее, чем {secs} с");
+    act(g, Input { hold: true, ..i }, 0.6);
+    assert_ne!(g.c.w.get(at), was, "{gate:?} {by:?} не сработал за {secs} с");
+}
+
+#[test]
+fn every_tool_opens_a_wooden_door() {
+    let mut g = game(5);
+    let (door, hall, _) = flat(&g, B::Locked);
+    for (by, ajar) in [(By::Tool(Item::Pick), false), (By::Tool(Item::Crowbar), false), (By::Tool(Item::Sledge), true), (By::Tool(Item::Axe), true), (By::Hands, true)] {
+        g.c.w.set_door(door, B::Locked);
+        if let By::Tool(i) = by {
+            g.players[0].put(i, 1, None);
+        }
+        stand(&mut g, hall);
+        force(&mut g, door, 1.0, Gate::Lock, by);
+        assert_eq!(g.c.w.get(door), if ajar { B::DoorOpen } else { B::Door }, "{by:?}");
+        // Выломанная дверь остаётся открытой, и улей может это заметить.
+        assert_eq!(g.horde.traces.doors.contains(&door), ajar);
+        g.horde.traces.doors.clear();
+    }
+    // У способов разное время и разный шум, силой всегда громче.
+    let of = |by: By| &g.rules.ways.list[n_of(&g, Gate::Lock, by)];
+    let (pick, bar, sledge, hands) = (of(By::Tool(Item::Pick)), of(By::Tool(Item::Crowbar)), of(By::Tool(Item::Sledge)), of(By::Hands));
+    assert!(pick.noise < bar.noise && bar.noise < sledge.noise && sledge.secs < bar.secs && bar.secs < hands.secs);
+}
+
+/// Ключ из-под коврика: бирка, запись в журнале, дверь открывается и запирается за собой.
+#[test]
+fn key_from_under_the_mat() {
+    let mut g = game(5);
+    let mut mats: Vec<(Cell, Cell)> = g.c.keys.iter().filter(|(at, _)| g.c.w.get(**at) == B::Mat).map(|(at, d)| (*at, d[0])).collect();
+    mats.sort_unstable();
+    let (mat, door, back) = mats
+        .into_iter()
+        .find_map(|(m, d)| {
+            // Шаг назад от коврика, чтобы на него можно было посмотреть.
+            let b = [2 * m[0] - d[0], m[1], 2 * m[2] - d[2]];
+            (g.c.w.stand(b) && g.c.w.get(b) == B::Air).then_some((m, d, b))
+        })
+        .expect("ключ под ковриком есть");
+    stand(&mut g, back);
+    let i = aim(&mut g, mid_of(mat, 0.0));
+    assert_eq!(g.hint(0).as_deref(), Some("Держите E: посмотреть под ковриком"));
+    act(&mut g, Input { hold: true, ..i }, 1.2);
+    assert_eq!((g.c.w.get(mat), &g.players[0].keys[..]), (B::Air, &[door][..]));
+    let n = g.c.flats[&door];
+    assert!(g.players[0].journal.iter().any(|j| j.0.contains(&format!("«{n}»")) && j.1 == Some(door)), "{:?}", g.players[0].journal);
+    stand(&mut g, mat);
+    let gate = if g.c.w.get(door) == B::SteelLocked { Gate::Steel } else { Gate::Lock };
+    force(&mut g, door, 1.0, gate, By::Key);
+    let i = aim(&mut g, mid_of(door, 1.0));
+    act(&mut g, Input { press: true, ..i }, 0.2);
+    assert!(g.c.w.get(door).ajar());
+    assert!(g.c.w.get(door).opened() == g.c.w.get(door));
+    let p = mid_of(door, 1.0);
+    let i = aim(&mut g, p);
+    if g.gate(0).is_none() && g.target(0).is_some_and(|t| t.1.ajar()) {
+        assert_eq!(g.hint(0).as_deref(), Some("E: закрыть на ключ"));
+        act(&mut g, Input { press: true, ..i }, 0.2);
+        assert!(g.c.w.get(door).locked());
+    }
+}
+
+/// Ключи в ящиках: у соседей, в почте, у тела, в багажнике. Нашёл один раз — второй раз его там нет.
+#[test]
+fn keys_lie_in_boxes() {
+    let mut g = game(5);
+    let mut all: Vec<(Cell, Vec<Cell>)> = g.c.keys.iter().filter(|(at, _)| g.c.w.get(**at).loot()).map(|(a, d)| (*a, d.clone())).collect();
+    all.sort();
+    let mut seen = std::collections::BTreeSet::new();
+    for (at, doors) in all {
+        let b = g.c.w.get(at);
+        if !matches!(b, B::Mail | B::Remains) || seen.contains(&b) {
+            continue;
+        }
+        let Some(by) = SIDES.iter().map(|(x, z)| [at[0] + x, at[1], at[2] + z]).find(|c| g.c.w.stand(*c) && g.c.w.get(*c) == B::Air) else { continue };
+        stand(&mut g, by);
+        let i = aim(&mut g, mid_of(at, 0.4));
+        assert!(g.hint(0).is_some_and(|h| h.contains(b.name())), "{b:?}: {:?}", g.hint(0));
+        let had = g.players[0].journal.len();
+        let search = g.rules.loot.search;
+        act(&mut g, Input { hold: true, ..i }, search + 0.3);
+        assert!(doors.iter().all(|d| g.players[0].keys.contains(d)), "{b:?}");
+        assert!(g.players[0].journal.len() > had);
+        let had = g.players[0].journal.len();
+        act(&mut g, Input { hold: true, ..i }, search + 0.3);
+        assert_eq!(g.players[0].journal.len(), had, "ключ нашёлся дважды");
+        seen.insert(b);
+    }
+    assert_eq!(seen.len(), 2, "проверены почта и тело: {seen:?}");
+}
+
+#[test]
+fn iron_door_needs_a_key_a_pick_or_a_charge() {
+    let mut g = game(5);
+    let (door, hall, _) = flat(&g, B::SteelLocked);
+    stand(&mut g, hall);
+    // С топором, кувалдой и монтировкой делать нечего, и это видно заранее.
+    for i in [Item::Axe, Item::Sledge, Item::Crowbar] {
+        g.players[0].put(i, 1, None);
+    }
+    let i = aim(&mut g, mid_of(door, 1.0));
+    let hint = g.hint(0).unwrap();
+    assert!(hint.contains("Нужен ключ или отмычка") && hint.contains("взрывчатка"), "{hint}");
+    act(&mut g, Input { hold: true, ..i }, 15.0);
+    assert_eq!(g.c.w.get(door), B::SteelLocked);
+    g.players[0].put(Item::Pick, 1, None);
+    force(&mut g, door, 1.0, Gate::Steel, By::Tool(Item::Pick));
+    assert_eq!(g.c.w.get(door), B::Steel);
+    // Заперли снова: открывает заряд.
+    g.c.w.set_door(door, B::SteelLocked);
+    charge(&mut g, hall);
+    assert_eq!(g.c.w.get(door), B::SteelOpen);
+}
+/// Поставить заряд в этой клетке, отойти и взорвать.
+fn charge(g: &mut Game, at: Cell) {
+    stand(g, at);
+    g.players[0].put(Item::Charge, 1, None);
+    let i = Input { yaw: g.players[0].yaw, ..Default::default() };
+    act(g, Input { item: Some(Item::Charge), ..i }, 5.3);
+    assert_eq!(g.traps.len(), 1, "заряд стоит");
+    let home = g.c.start;
+    stand(g, home);
+    // Пульт достаёт на 150 клеток, поэтому на время проверки связь без ограничений.
+    let spec = g.rules.bombs.traps.get_mut(&Item::Charge).unwrap();
+    if let sim::rules::TrapKind::Remote { range, .. } = &mut spec.kind {
+        *range = 1e9;
+    }
+    act(g, Input { trigger: true, ..i }, 0.2);
+    assert!(g.traps.is_empty(), "заряд взорвался");
+}
+
+/// Заваренный гараж и заложенная кладовая: руками никак, заряд открывает, и тогда туда дойдёт и улей.
+#[test]
+fn sealed_rooms_open_with_a_charge() {
+    let mut g = game(5);
+    for (kind, word) in [(B::Welded, "заварена"), (B::Bricked, "кирпичом")] {
+        let door = *g.c.sealed.iter().find(|d| g.c.w.get(**d) == kind).expect("запечатанное место есть");
+        let side = |g: &Game, open: bool| SIDES.iter().map(|(x, z)| [door[0] + x, door[1], door[2] + z]).find(|c| g.nav.at(*c).is_some_and(|n| g.main(n) == open));
+        let (out, inn) = (side(&g, true).expect("подход к двери"), side(&g, false).expect("за дверью комната"));
+        stand(&mut g, out);
+        let i = aim(&mut g, mid_of(door, 1.0));
+        let hint = g.hint(0).unwrap();
+        assert!(hint.contains(word) && hint.contains("взрывчатка"), "{hint}");
+        g.players[0].put(Item::Sledge, 1, None);
+        g.players[0].weapon = Some(Item::Sledge);
+        act(&mut g, Input { hold: true, ..i }, 6.0);
+        assert_eq!(g.c.w.get(door), kind);
+        charge(&mut g, out);
+        assert_eq!(g.c.w.get(door), B::Air);
+        assert!(g.main(g.nav.at(inn).unwrap()), "внутрь ведёт дорога и для тел");
+        assert!(g.nav.at(door).is_some());
+    }
+    // Ничего обязательного за железом и кладкой нет.
+    assert!(g.c.guarded.iter().all(|b| !g.loot[b].contains(&Item::Key)));
+}
+
+/// Окно с улицы: незапертое открывается рукой, запертое тихо выдавливают через скотч, изнутри любое распахивают.
+#[test]
+fn windows_open_quietly() {
+    let mut g = game(5);
+    let pane = |w: &World, c: Cell| w.get(c) == B::Glass && w.get([c[0], c[1] + 1, c[2]]) == B::Glass && w.get([c[0], c[1] - 1, c[2]]).solid() && w.get([c[0], c[1] - 1, c[2]]) != B::Glass;
+    let (mut free, mut shut) = (None, None);
+    let mut places: Vec<_> = g.c.places.iter().map(|p| p.r).collect();
+    places.truncate(400);
+    for r in places {
+        for x in r.x0..=r.x1 {
+            for z in r.z0..=r.z1 {
+                let c = [x, G + 2, z];
+                if !pane(&g.c.w, c) {
+                    continue;
+                }
+                for (a, b) in SIDES {
+                    let (out, inn) = ([x + a, G + 1, z + b], [x - a, G + 1, z - b]);
+                    let good = g.c.w.stand(out) && g.c.w.get(out) == B::Air && !g.roofed(out) && g.c.w.stand(inn) && g.c.w.get(inn) == B::Air && g.c.w.get([inn[0], G, inn[2]]).floor();
+                    if good {
+                        *(if g.unlatched(c) { &mut free } else { &mut shut }) = Some((c, out, inn));
+                    }
+                }
+            }
+        }
+    }
+    let (win, out, _) = free.expect("незапертое окно");
+    stand(&mut g, out);
+    force(&mut g, win, 0.8, Gate::Latch, By::Hands);
+    assert_eq!(g.c.w.get(win), B::Sash);
+    assert!(g.nav.at(win).is_some(), "в открытое окно лезут и тела");
+    let i = aim(&mut g, mid_of(win, 0.8));
+    act(&mut g, Input { press: true, ..i }, 0.2);
+    assert_eq!(g.c.w.get(win), B::Glass);
+
+    let (win, out, inn) = shut.expect("запертое окно");
+    stand(&mut g, out);
+    let i = aim(&mut g, mid_of(win, 0.8));
+    assert!(g.hint(0).unwrap().starts_with("Удар: разбить окно"), "{:?}", g.hint(0));
+    act(&mut g, Input { hold: true, ..i }, 3.0);
+    assert_eq!(g.c.w.get(win), B::Glass);
+    // Изнутри ручка поворачивается.
+    stand(&mut g, inn);
+    force(&mut g, win, 0.8, Gate::Latch, By::Hands);
+    let i = aim(&mut g, mid_of(win, 0.8));
+    act(&mut g, Input { press: true, ..i }, 0.2);
+    // Скотч: тише, чем разбить, и одного мотка хватает на несколько окон.
+    stand(&mut g, out);
+    g.players[0].put(Item::Tape, 1, Some(Thing::new(Item::Tape)));
+    force(&mut g, win, 0.8, Gate::Pane, By::Tool(Item::Tape));
+    assert_eq!(g.c.w.get(win), B::Air);
+    assert_eq!(g.players[0].has(Item::Tape), 1);
+    assert!(g.players[0].things.iter().any(|t| t.item == Item::Tape && t.wear < 0.99));
+    assert!(g.rules.ways.list[n_of(&g, Gate::Pane, By::Tool(Item::Tape))].noise * 3.0 < g.rules.sound(Sound::Window).radius);
+    assert!(!g.fx.iter().any(|f| f.0 == world::Fx::Glass), "звона не было");
+}
+
+/// Перегородку пробивает кувалда, несущую стену только заряд.
+#[test]
+fn walls_give_way() {
+    let mut g = game(5);
+    let (door, hall, home) = flat(&g, B::Locked);
+    // Стена рядом с дверью: сбоку от неё та же площадка и та же квартира.
+    let d = [door[0] - hall[0], door[2] - hall[2]];
+    let along = [d[1].abs(), d[0].abs()];
+    let find = |g: &Game| {
+        (1..6).flat_map(|k| [k, -k]).find_map(|k| {
+            let at = |c: Cell| [c[0] + along[0] * k, c[1], c[2] + along[1] * k];
+            let ok = (0..2).all(|h| g.c.w.get([at(door)[0], door[1] + h, at(door)[2]]) == B::Wallpaper) && g.c.w.stand(at(hall)) && g.c.w.get(at(hall)) == B::Air;
+            ok.then(|| (at(door), at(hall), at(home)))
+        })
+    };
+    let (wall, out, _) = find(&g).expect("рядом с дверью перегородка");
+    stand(&mut g, out);
+    g.players[0].put(Item::Sledge, 1, None);
+    g.players[0].weapon = None;
+    aim(&mut g, mid_of(wall, 1.0));
+    assert_eq!(g.gate(0), None, "без кувалды в руках стену не предлагают ломать");
+    g.players[0].weapon = Some(Item::Sledge);
+    force(&mut g, wall, 1.0, Gate::Partition, By::Tool(Item::Sledge));
+    assert!((0..2).all(|h| g.c.w.get([wall[0], wall[1] + h, wall[2]]) == B::Air));
+    assert!(g.nav.at(wall).is_some_and(|n| g.nav.near[n as usize].iter().any(|m| *m != NONE)), "через пролом ведёт дорога");
+    // Кирпич и панель кувалде не поддаются.
+    for (c, b) in g.c.w.blocks().filter(|(c, b)| c[1] == G + 2 && b.bearing() && !matches!(b, B::Concrete | B::Log | B::Metal | B::Burnt)).collect::<Vec<_>>() {
+        let Some((x, z)) = SIDES.iter().find(|(x, z)| { let o = [c[0] + x, G + 1, c[2] + z]; g.c.w.stand(o) && g.c.w.get(o) == B::Air && g.nav.at(o).is_some_and(|n| g.main(n)) && (0..2).all(|h| g.c.w.get([c[0], G + 1 + h, c[2]]) == b) }) else { continue };
+        let out = [c[0] + x, G + 1, c[2] + z];
+        stand(&mut g, out);
+        aim(&mut g, mid_of(c, 0.5));
+        assert_eq!(g.gate(0), None);
+        charge(&mut g, out);
+        assert_eq!(g.c.w.get([c[0], G + 1, c[2]]), B::Air, "заряд пробил {b:?}");
+        return;
+    }
+    panic!("несущей стены не нашлось");
+}
+
+/// Шкаф к двери: снаружи её не открыть, пока шкаф не сдвинут, изнутри он отходит легко. Тело его опрокидывает, но не сразу.
+#[test]
+fn wardrobe_holds_the_door() {
+    let mut g = game(5);
+    let (door, hall, home) = flat(&g, B::Door);
+    // Шкаф ставим сами в трёх шагах от двери: обысканный и пустой.
+    let nav = &g.nav;
+    let near = nav.field(nav.at(home).unwrap(), 6);
+    let mut rooms: Vec<Cell> = (0..nav.cells.len()).filter(|&n| (2..=4).contains(&near[n]) && nav.cells[n][1] == home[1]).map(|n| nav.cells[n]).collect();
+    rooms.retain(|c| g.c.w.get(*c) == B::Air && (c[0] - door[0]) * (home[0] - door[0]) + (c[2] - door[2]) * (home[2] - door[2]) > 1 && g.c.w.get([c[0], c[1] - 1, c[2]]).floor());
+    let (from, by) = rooms
+        .iter()
+        .find_map(|c| SIDES.iter().map(|(x, z)| [c[0] + x, c[1], c[2] + z]).find(|n| *n != home && rooms.contains(n) || *n == home).map(|n| (*c, n)))
+        .expect("в прихожей есть место для шкафа");
+    for h in 0..2 {
+        g.c.w.set([from[0], from[1] + h, from[2]], B::Wardrobe);
+    }
+    g.loot.insert(from, vec![Item::Boards]);
+    stand(&mut g, by);
+    let i = aim(&mut g, mid_of(from, 1.0));
+    act(&mut g, Input { board: true, ..i }, 4.0);
+    assert_eq!(g.c.w.get(from), B::Wardrobe, "полный шкаф не сдвинуть");
+    assert!(g.players[0].log.iter().any(|l| l.1.contains("обыщите")), "{:?}", g.players[0].log);
+    g.opened.insert(from);
+    g.loot.insert(from, vec![]);
+    assert!(g.hint(0).unwrap().contains("B: подпереть им дверь"), "{:?}", g.hint(0));
+    act(&mut g, Input { board: true, ..i }, 4.0);
+    assert_eq!((g.c.w.get(from), g.c.w.get(home)), (B::Air, B::Prop));
+
+    // Снаружи: дверь открывается, за ней шкаф.
+    stand(&mut g, hall);
+    let i = aim(&mut g, mid_of(door, 1.0));
+    act(&mut g, Input { press: true, ..i }, 0.2);
+    assert!(g.c.w.get(door).ajar());
+    stand(&mut g, door);
+    force(&mut g, home, 1.0, Gate::Prop, By::Hands);
+    assert_ne!(g.c.w.get(home), B::Prop);
+
+    // Тело ломится внутрь и опрокидывает шкаф за время между одной доской и железной дверью.
+    for h in 0..2 {
+        g.c.w.set([home[0], home[1] + h, home[2]], B::Prop);
+        g.c.w.set([door[0], door[1] + h, door[2]], B::Door);
+    }
+    let all: Vec<Cell> = g.nav.cells.iter().copied().filter(|c| c[1] == home[1] && dist(mid(*c), mid(home)) < 6.0).collect();
+    let far = all.into_iter().filter(|c| rooms.contains(c)).max_by(|a, b| dist(mid(*a), mid(home)).total_cmp(&dist(mid(*b), mid(home)))).unwrap();
+    stand(&mut g, far);
+    let mut other = Game::new(5);
+    let mut b = other.horde.bodies.swap_remove(0);
+    b.group = 0;
+    g.horde.bodies.push(b);
+    let n = g.nav.at(hall).unwrap();
+    g.horde.put(0, mid(hall), n, 0);
+    let t = g.time;
+    while g.c.w.get(home) == B::Prop && g.time - t < 60.0 {
+        g.players[0].hp = 1000.0;
+        let b = &mut g.horde.bodies[0];
+        (b.mode, b.target) = (Mode::Chase, Some(0));
+        g.step(DT, &[Input::default()]);
+        g.events.clear();
+    }
+    let held = g.time - t;
+    println!("шкаф держал {held:.1} с");
+    assert!((10.0..30.0).contains(&held), "шкаф держал {held} с");
+}
+
+/// Верёвка с крыши: спускаются до окон и до земли, потом её сматывают.
+#[test]
+fn rope_goes_down_the_wall() {
+    let mut g = game(5);
+    g.players[0].put(Item::Rope, 1, None);
+    let mut roofs: Vec<(Cell, f32)> = vec![];
+    for p in g.c.places.iter().filter(|p| p.kind == citygen::Kind::Flat && (3..=4).contains(&p.floors)) {
+        let y = G + 1 + p.floors * world::FLOOR;
+        for x in p.r.x0..=p.r.x1 {
+            for z in p.r.z0..=p.r.z1 {
+                let c = [x, y, z];
+                if g.c.w.stand(c) && g.c.w.get(c) == B::Air && g.nav.at(c).is_some_and(|n| g.main(n)) && g.c.w.get([x, y - 1, z]) == B::Roof {
+                    roofs.extend((0..4).map(|k| (c, k as f32 * std::f32::consts::FRAC_PI_2)));
+                }
+            }
+        }
+    }
+    let (at, yaw) = roofs
+        .into_iter()
+        .find(|(c, yaw)| {
+            stand(&mut g, *c);
+            g.step(DT, &[Input { yaw: *yaw, ..Default::default() }]);
+            g.hint(0).as_deref() == Some("B: спустить верёвку")
+        })
+        .expect("есть край крыши, откуда спускаются");
+    act(&mut g, Input { yaw, board: true, ..Default::default() }, 3.4);
+    assert_eq!(g.players[0].has(Item::Rope), 0, "{:?}", g.players[0].log);
+    let line: Vec<Cell> = g.c.w.blocks().filter(|b| b.1 == B::Rope).map(|b| b.0).collect();
+    let (low, top) = (line.iter().map(|c| c[1]).min().unwrap(), line.iter().map(|c| c[1]).max().unwrap());
+    assert!(line.len() as i32 == top - low + 1 && low <= G + 1 && top >= at[1], "{line:?}");
+    // Перелезть через парапет и вниз.
+    g.players[0].hp = 100.0;
+    let mut t = 0.0;
+    while cell(g.players[0].p)[1] > low && t < 30.0 {
+        let me = &g.players[0];
+        let on = (me.p[0].floor() as i32, me.p[2].floor() as i32) == (line[0][0], line[0][2]);
+        let i = if on { Input { yaw, pitch: -1.2, go: [0.0, 1.0], ..Default::default() } } else { let i = look(&g, mid_of([line[0][0], at[1], line[0][2]], 1.6)); Input { pitch: 0.0, go: [0.0, 1.0], jump: g.players[0].ground, ..i } };
+        g.step(DT, &[i]);
+        t += DT;
+    }
+    assert!(t < 30.0 && g.players[0].hp > 90.0, "спустился за {t:.0} с, здоровье {}", g.players[0].hp);
+    // Наверху верёвку сматывают.
+    stand(&mut g, at);
+    let i = aim(&mut g, mid_of([line[0][0], top, line[0][2]], 0.1));
+    assert_eq!(g.hint(0).as_deref(), Some("Держите E: смотать верёвку"), "{:?}", g.target(0));
+    act(&mut g, Input { hold: true, ..i }, 2.3);
+    assert_eq!((g.players[0].has(Item::Rope), g.c.w.blocks().filter(|b| b.1 == B::Rope).count()), (1, 0));
+}
+
+/// По воде шаги слышно дальше.
+#[test]
+fn wading_is_loud() {
+    let mut g = game(5);
+    let wet: Vec<Cell> = g.c.w.blocks().filter(|b| b.1 == B::Puddle).map(|b| b.0).collect();
+    let c = wet.iter().copied().find(|c| (1..4).all(|k| wet.contains(&[c[0] + k, c[1], c[2]]))).expect("затопленная комната");
+    let mut loud = |c: Cell| {
+        stand(&mut g, c);
+        let mut out = vec![];
+        let yaw = -std::f32::consts::FRAC_PI_2;
+        let rules = Rules::standard();
+        for _ in 0..12 {
+            walk(&mut g.players[0], &g.c.w, &rules, DT, &Input { yaw, go: [0.0, 1.0], ..Default::default() }, &mut out);
+        }
+        g.players[0].step = 0.0;
+        out.iter().filter_map(|m| if let Made::Noise(_, _, r) = m { Some(*r) } else { None }).fold(0.0, f32::max)
+    };
+    let r = loud(c);
+    let steps = Rules::standard();
+    assert!((r - steps.sound(Sound::Steps).radius * steps.ways.splash).abs() < 0.01, "шаг по воде слышно на {r}");
+}

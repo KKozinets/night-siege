@@ -44,14 +44,4 @@
     arrow_break: (body: 0.3, wall: 0.45),
     // Глушитель: во сколько раз тише выстрел.
     muffled: 0.38,
-    // Как открыть запертую дверь: первый способ, для которого есть инструмент.
-    // secs — сколько держать, noise — радиус шума (удары слышны каждые 1,5 с, если knock),
-    // breaks — шанс сломать инструмент, open — дверь остаётся распахнутой.
-    locks: [
-        (tool: Some(Pick), how: "вскрыть отмычкой", secs: 4.0, noise: 3.0, breaks: 0.17),
-        (tool: Some(Crowbar), how: "отжать монтировкой", secs: 3.5, noise: 14.0, knock: true),
-        (tool: Some(Sledge), how: "выбить кувалдой", secs: 1.6, noise: 34.0, knock: true, open: true),
-        (tool: Some(Axe), how: "выломать топором", secs: 2.2, noise: 30.0, knock: true, open: true),
-        (tool: None, how: "выбить плечом", secs: 6.0, noise: 24.0, knock: true, open: true),
-    ],
 )

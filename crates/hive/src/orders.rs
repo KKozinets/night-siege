@@ -220,7 +220,7 @@ pub struct Exit {
     pub post: u32,
 }
 fn gate(b: B) -> bool {
-    matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards)
+    b.door()
 }
 fn roofed(w: &World, c: Cell, to: i32) -> bool {
     (c[1] + 2..=to).any(|y| w.get([c[0], y, c[2]]).solid())
@@ -293,6 +293,7 @@ pub fn ways(c: &City, nav: &Nav, r: Rect) -> Vec<Exit> {
             }
             match b {
                 _ if at[1] <= G => (1, "спуск в подвал"),
+                B::SteelLocked => (3, "железная дверь"),
                 B::Locked => (3, "запертая дверь"),
                 B::Boards => (3, "заколоченная дверь"),
                 _ => (0, "дверь"),

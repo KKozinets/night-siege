@@ -235,18 +235,54 @@ impl Game {
                             self.boards.remove(&q);
                             self.c.w.set(q, B::Air);
                         }
-                        B::Door | B::Locked | B::Boards => {
+                        B::Door | B::Locked | B::Boards | B::Steel => {
                             self.boards.remove(&q);
-                            self.c.w.set(q, B::DoorOpen);
+                            self.c.w.set(q, self.c.w.get(q).opened());
+                        }
+                        B::Prop => {
+                            self.boards.remove(&q);
+                            self.c.w.set(q, B::Air);
                         }
                         _ => {}
                     }
                 }
             }
         }
+        self.breach(c, b.breach);
         // Соседние заряды и баллоны срабатывают следом.
         while let Some(n) = (0..self.traps.len()).find(|&n| dist(self.traps[n].p, p) < b.radius * 0.7 && matches!(self.kind(n), TrapKind::Tank { .. } | TrapKind::Remote { .. } | TrapKind::Mine { .. })) {
             self.set_off(n);
+        }
+    }
+
+    /// Рядом со взрывом рушатся стены в рост человека, вылетают железные двери, сварка и кладка.
+    fn breach(&mut self, c: Cell, far: f32) {
+        let r = far as i32;
+        let mut holes = vec![];
+        for x in -r..=r {
+            for z in -r..=r {
+                if far <= 0.0 || (x * x + z * z) as f32 > far * far || !(3..NX - 3).contains(&(c[0] + x)) || !(3..NZ - 3).contains(&(c[2] + z)) {
+                    continue;
+                }
+                let low = [c[0] + x, c[1], c[2] + z];
+                let mut hole = false;
+                for q in [low, [low[0], low[1] + 1, low[2]]] {
+                    let b = self.c.w.get(q);
+                    if b == B::SteelLocked {
+                        self.boards.remove(&q);
+                        self.c.w.set(q, b.opened());
+                    } else if b.sealed() || b.bearing() || b.partition() {
+                        self.c.w.set(q, B::Air);
+                        hole = true;
+                    }
+                }
+                if hole {
+                    holes.push(low);
+                }
+            }
+        }
+        if !holes.is_empty() {
+            self.passage(&holes);
         }
     }
 
