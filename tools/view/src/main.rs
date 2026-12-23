@@ -6,6 +6,31 @@
 #![allow(dead_code, unused_imports)]
 macro_rules! m { ($($n:ident $p:literal),*) => { $(#[path = $p] mod $n;)* } }
 m!(blocks "../../../src/blocks.rs", cars "../../../src/cars.rs", decor "../../../src/decor.rs", home "../../../src/home.rs", kit "../../../src/kit.rs", mesher "../../../src/mesher.rs", relief "../../../src/relief.rs", trim "../../../src/trim.rs");
+/// Вместо картинок Bevy: `textures.rs` читает ими надписи на машинах.
+mod picture {
+    pub enum ImageType { Extension(&'static str) }
+    pub struct CompressedImageFormats;
+    impl CompressedImageFormats { pub const NONE: Self = Self; }
+    pub struct ImageSampler;
+    impl ImageSampler { pub fn linear() -> Self { Self } }
+    pub struct RenderAssetUsages;
+    impl RenderAssetUsages { pub const MAIN_WORLD: Self = Self; }
+    pub struct Image { width: u32, pub data: Option<Vec<u8>> }
+    impl Image {
+        pub fn width(&self) -> u32 { self.width }
+        /// PNG в четыре канала по байту, как у Bevy.
+        pub fn from_buffer(b: &[u8], _: ImageType, _: CompressedImageFormats, _: bool, _: ImageSampler, _: RenderAssetUsages) -> Result<Self, png::DecodingError> {
+            let mut d = png::Decoder::new(std::io::Cursor::new(b));
+            d.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+            let mut r = d.read_info()?;
+            let mut o = vec![0; r.output_buffer_size().expect("размер картинки")];
+            let i = r.next_frame(&mut o)?;
+            o.truncate(i.buffer_size());
+            let data = if i.color_type == png::ColorType::GrayscaleAlpha { o.chunks(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect() } else { o };
+            Ok(Self { width: i.width, data: Some(data) })
+        }
+    }
+}
 mod textures { include!(concat!(env!("OUT_DIR"), "/tex.rs")); }
 use blocks::*;
 use decor::{Trim, tier};
