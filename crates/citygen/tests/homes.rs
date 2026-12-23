@@ -162,7 +162,7 @@ fn parks_are_not_alike() {
         let have = kinds.iter().filter(|k| c.places.iter().any(|p| p.name.starts_with(**k))).count();
         assert!(have >= 2, "сид {seed}: видов парков {have}");
         // Дома необычной формы есть в каждом городе.
-        let forms = ["дом-колодец", "крестовая башня", "галерейный дом", "таунхаус"];
+        let forms = ["дом-колодец", "крестовая башня", "трёхлучевая башня", "галерейный дом", "таунхаус"];
         let have = forms.iter().filter(|k| c.places.iter().any(|p| p.name.starts_with(**k))).count();
         assert!(have >= 3, "сид {seed}: необычных домов {have} вида");
     }

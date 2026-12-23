@@ -57,6 +57,8 @@ pub enum Theme {
     Stash,
     /// Железный шкаф с деталями для машины.
     Parts,
+    /// Зажиточная семья: полный холодильник и аптечка.
+    Rich,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -234,6 +236,7 @@ impl City {
         c.hatches();
         c.ledges();
         c.halls();
+        c.bloom();
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();
@@ -583,7 +586,8 @@ impl City {
         {
             let mut u = 0;
             while r.w() - u >= 16 {
-                let mut w = self.r.range(17, 23).min(r.w() - u);
+                // Чем богаче посёлок, тем шире участки.
+                let mut w = [self.r.range(16, 20), self.r.range(17, 23), self.r.range(21, 27)][self.rich.min(2) as usize].min(r.w() - u);
                 if r.w() - u - w < 16 {
                     w = (r.w() - u).min(26);
                 }
@@ -596,20 +600,35 @@ impl City {
         }
     }
 
-    /// Участок с частным домом. Какой дом, решают место и случай, соседи обычно разные.
+    /// Участок с частным домом. Какой дом, решают достаток, место и случай, соседи обычно разные.
     pub(crate) fn homestead(&mut self, lot: Rect, face: u8, street: &str) {
+        self.apart(lot.x0, lot.z0, |c| c.settle_lot(lot, face, street));
+    }
+    fn settle_lot(&mut self, lot: Rect, face: u8, street: &str) {
         let p = Pen::new(lot, face);
         let (lw, ld) = if face < 2 { (lot.w(), lot.d()) } else { (lot.d(), lot.w()) };
-        let mut style = self.r.pick(&[Villa::Log, Villa::Log, Villa::Brick, Villa::Brick, Villa::Manor, Villa::Manor, Villa::Dacha]);
+        let rich = self.rich.min(2) as usize;
+        let mut style = self.r.pick([
+            &[Villa::Log, Villa::Log, Villa::Log, Villa::Log, Villa::Dacha, Villa::Dacha, Villa::Brick],
+            &[Villa::Log, Villa::Log, Villa::Brick, Villa::Brick, Villa::Manor, Villa::Manor, Villa::Dacha],
+            &[Villa::Manor, Villa::Manor, Villa::Manor, Villa::Manor, Villa::Manor, Villa::Brick, Villa::Brick],
+        ][rich]);
         if style == self.last {
-            style = [Villa::Log, Villa::Brick, Villa::Manor, Villa::Dacha][self.r.range(0, 4) as usize];
+            style = [[Villa::Log, Villa::Dacha, Villa::Brick, Villa::Dacha], [Villa::Log, Villa::Brick, Villa::Manor, Villa::Dacha], [Villa::Manor, Villa::Brick, Villa::Manor, Villa::Brick]][rich][self.r.range(0, 4) as usize];
         }
         self.last = style;
         let big = i32::from(style == Villa::Manor);
-        let (w, d) = (self.r.range(11 + 2 * big, 17 + big).min(lw - 3), self.r.range(10 + big, 15).min(ld - 7));
-        let (u0, v0) = (self.r.range(1, lw - w), self.r.range(4, 6));
+        let (w, d) = match rich {
+            0 => (self.r.range(11, 14), self.r.range(10, 12)),
+            2 => (self.r.range(14 + big, 20 + big), self.r.range(12, 16)),
+            _ => (self.r.range(11 + 2 * big, 17 + big), self.r.range(10 + big, 15)),
+        };
+        let (w, d) = (w.min(lw - 3), d.min(ld - 7));
+        // Богатый дом стоит дальше от улицы, если участок глубокий.
+        let far = if rich == 2 { (ld - d - 9).clamp(0, 3) } else { 0 };
+        let (u0, v0) = (self.r.range(1, lw - w), self.r.range(4, 6) + far);
         let r = p.rect((u0, v0), (u0 + w - 1, v0 + d - 1));
-        let (floors, door) = self.villa(r, face, style);
+        let (floors, door, car) = self.villa(r, face, style);
         let what = match style {
             Villa::Log => "деревянный дом",
             Villa::Brick => "дом",
@@ -617,51 +636,9 @@ impl City {
             Villa::Dacha => "дача",
         };
         self.name(r, Kind::Village, floors, what, street);
-        // Калитка напротив крыльца.
-        let gate = (0..lw).find(|&u| { let c = p.at(u, 0); if face < 2 { c.0 == door.0 } else { c.1 == door.1 } }).unwrap_or(lw / 2).clamp(2, lw - 3);
-        // По забору достаток виден с улицы: кованый, штакетник или сетка, профлист.
-        let fence = [B::Profile, if self.last == Villa::Dacha { B::Fence } else { B::Picket }, B::Iron][self.rich.min(2) as usize];
-        for u in 0..lw {
-            for v in 0..ld {
-                if (u == 0 || u == lw - 1 || v == 0 || v == ld - 1) && !(v == 0 && (u - gate).abs() <= 1) {
-                    self.put(p, u, G + 1, v, fence);
-                }
-            }
-        }
-        // Дорожка, огород, сарай.
-        for v in 0..v0 {
-            if matches!(self.look(p, gate, G, v), B::Grass | B::Dirt) {
-                self.put(p, gate, G, v, B::Sand);
-            }
-        }
-        let back = v0 + d + 2;
-        // Сбоку от дома баня, теплица или сад; за домом чаще всего грядки.
-        for r in [Rect::new(u0 + w + 1, 2, lw - 2, ld - 2), Rect::new(1, 2, u0 - 2, ld - 2)] {
-            if r.w() >= 5 && self.r.chance(0.7) {
-                self.plot(p, r, face);
-            }
-        }
-        let beds = self.r.chance(0.65);
-        if !beds && ld - 6 - back >= 5 {
-            self.plot(p, Rect::new(1, back, lw - 6, ld - 2), face);
-        }
-        for v in back..if beds { ld - 2 } else { back } {
-            for u in 2..lw - 6 {
-                if u % 3 != 0 {
-                    if self.look(p, u, G + 1, v) != B::Air || self.look(p, u, G, v) != B::Grass {
-                        continue;
-                    }
-                    self.put(p, u, G, v, B::Dirt);
-                    if self.r.chance(0.6) {
-                        self.put(p, u, G + 1, v, B::Crop);
-                    }
-                }
-            }
-        }
-        let s = p.rect((lw - 5, ld - 5), (lw - 2, ld - 2));
-        if ld - back >= 4 && (s.z0..=s.z1).all(|z| (s.x0..=s.x1).all(|x| self.w.get([x, G + 1, z]).pass() && self.w.get([x, G + 3, z]) == B::Air)) {
-            self.shed(s, face, B::WoodD, Kind::Yard);
-        }
+        // Калитка напротив крыльца, ворота напротив гаража.
+        let ahead = |c: (i32, i32)| (0..lw).find(|&u| { let q = p.at(u, 0); if face < 2 { q.0 == c.0 } else { q.1 == c.1 } }).unwrap_or(lw / 2).clamp(2, lw - 3);
+        self.lay_lot(&crate::lots::Lot { p, face, w: lw, d: ld, house: Rect::new(u0, v0, u0 + w - 1, v0 + d - 1), gate: ahead(door), car: car.map(ahead), style });
     }
 
     pub(crate) fn tree(&mut self, x: i32, z: i32) {
@@ -711,9 +688,9 @@ impl City {
             flats = (0..self.places.len()).filter(|&i| self.places[i].floors >= 2).collect();
         }
         // И не у людного места: рядом с началом партии жильцов нет, и полиция через дорогу стояла бы пустой.
-        let crowd: Vec<Rect> = self.places.iter().filter(|p| matches!(p.kind, Kind::Hospital | Kind::Police | Kind::Station | Kind::Mall | Kind::Circus | Kind::Jail)).map(|p| p.r).collect();
+        let crowd: Vec<Rect> = self.places.iter().filter(|p| matches!(p.kind, Kind::Hospital | Kind::Police | Kind::Station | Kind::Mall | Kind::Circus | Kind::Jail | Kind::Army)).map(|p| p.r).collect();
         let gap = |a: &Rect, b: &Rect| ((a.x0 - b.x1).max(b.x0 - a.x1).max(0).pow(2) + (a.z0 - b.z1).max(b.z0 - a.z1).max(0).pow(2)) as f32;
-        let calm: Vec<usize> = flats.iter().copied().filter(|&i| crowd.iter().all(|r| gap(&self.places[i].r, r) > 42.0 * 42.0)).collect();
+        let calm: Vec<usize> = flats.iter().copied().filter(|&i| crowd.iter().all(|r| gap(&self.places[i].r, r) > 44.0 * 44.0)).collect();
         if !calm.is_empty() {
             flats = calm;
         }
