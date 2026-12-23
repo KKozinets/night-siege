@@ -47,6 +47,7 @@ mod sculpt;
 mod session;
 mod settings;
 mod shapes;
+mod shore;
 mod shot;
 mod sky;
 mod sound;
@@ -55,6 +56,7 @@ mod touch;
 mod trim;
 mod ui;
 mod voice;
+mod water;
 mod weather;
 
 use bevy::{
@@ -109,7 +111,7 @@ fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut
     }
 }
 
-fn loaded(mut commands: Commands, quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut c: ResMut<Controls>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<Phase>>) {
+fn loaded(mut commands: Commands, quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, (mut mats, mut waters): (ResMut<Assets<BlockMaterial>>, ResMut<Assets<water::WaterMaterial>>), mut c: ResMut<Controls>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<Phase>>) {
     if keys.just_pressed(KeyCode::Escape) && !l.auto {
         lobby.leave();
         menu.page = if lobby.alone() { menu::Page::Home } else { menu::Page::Net };
@@ -118,7 +120,7 @@ fn loaded(mut commands: Commands, quality: Res<quality::Quality>, mut l: ResMut<
     }
     if let Some((a, b)) = l.paint.as_mut().and_then(check_ready) {
         l.paint = None;
-        commands.insert_resource(Looks::new(a, b, quality.rich(), &mut images, &mut mats));
+        commands.insert_resource(Looks::new(a, b, &quality, &mut images, &mut mats, &mut waters));
     }
     // Пока красок нет, показывать партию нечем.
     if l.paint.is_some() {
@@ -212,7 +214,7 @@ fn main() -> AppExit {
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
-        .add_plugins(((quality::plugin, canvas::plugin), look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
+        .add_plugins(((quality::plugin, canvas::plugin), look::plugin, chunks::plugin, player::plugin, (sky::plugin, water::plugin), bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
         .add_plugins(signs::plugin)
         .add_plugins(touch::plugin(args.touch, args.notch))
         .add_systems(OnEnter(Phase::Loading), load)

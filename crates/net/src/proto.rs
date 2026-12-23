@@ -5,7 +5,7 @@
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
-use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, Summary, Thing, Trap};
+use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, StoryView, Summary, Thing, Trap};
 use std::collections::hash_map::RandomState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{BuildHasher, Hasher};
@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 8;
+pub const PROTO: u16 = 9;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -466,6 +466,8 @@ pub enum Msg {
     Bare(Vec<u8>),
     /// Все обысканные ящики, где что-то осталось.
     Kept(Vec<u32>),
+    /// Сводка сюжета, целиком при каждом изменении.
+    Story(Option<StoryView>),
 }
 /// Отличие нового списка от старого: с места at убрать cut записей и вставить put.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

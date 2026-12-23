@@ -218,7 +218,7 @@ fn unknown_change_is_not_lost_silently() {
 #[test]
 fn blocks_and_meta_come_back() {
     let r = Rules::standard();
-    let g = Game::start(Setup { day: 45.0, density: 0.5, difficulty: Difficulty::Hard, escape: true, ..Setup::new(9, &r) }, r).unwrap();
+    let g = Game::start(Setup { day: 45.0, density: 0.5, difficulty: Difficulty::Hard, aim: sim::Aim::Car, ..Setup::new(9, &r) }, r).unwrap();
     let mut blocks = Blocks::new();
     blocks.insert("hive".into(), vec![1, 2, 3]);
     let file = pack(&g, &Meta::new(&g, "Перед больницей", 77), &blocks).unwrap();
