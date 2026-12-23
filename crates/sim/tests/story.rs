@@ -256,12 +256,13 @@ fn siege_comes_and_does_not_grow_with_days() {
         g.rules.story.motor.jam = 1000;
         hold(&mut g, &[0], start + 0.2);
         assert!(g.horde.raid.is_some());
+        g.players[0].p = mid(g.c.start);
         for _ in 0..(200.0 / DT) as usize {
-            g.players[0].hp = 100.0;
+            (g.players[0].hp, g.players[0].slime) = (100.0, 60.0);
             hold(&mut g, &[], DT);
         }
         let waves = g.horde.raid.as_ref().map(|r| r.waves()).unwrap_or_default();
-        assert_eq!(waves, (4, 4), "день {day}");
+        assert_eq!(waves, (4, 4), "день {day}: {:?} {:?} {:?} {:?}", g.end, g.story, g.players[0].log, g.players[0].down);
         let near = g.horde.bodies.iter().filter(|b| b.alive() && g.to_plane(b.p) < 60.0).count();
         assert!(near >= 15, "день {day}: у самолёта {near}");
         called.push(near);
