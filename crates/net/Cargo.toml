@@ -14,6 +14,11 @@ serde.workspace = true
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 # Адреса сетевых карт для объявления лобби: в std их не узнать.
 if-addrs = { version = "0.16", default-features = false }
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
+
+[features]
+# Время шага партии в трассировке, см. корневой Cargo.toml.
+trace = ["dep:tracing"]
 
 [dev-dependencies]
 horde.workspace = true

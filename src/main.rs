@@ -12,6 +12,8 @@ mod bodies;
 mod canvas;
 mod cars;
 mod chunks;
+#[cfg(feature = "dev")]
+mod debug;
 mod decor;
 mod drag;
 mod effects;
@@ -207,6 +209,8 @@ fn main() -> AppExit {
         .add_plugins(touch::plugin(args.touch, args.notch))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
+    #[cfg(feature = "dev")]
+    app.add_plugins(debug::plugin);
     if auto {
         app.insert_resource(settings::Settings::silent());
     } else {
