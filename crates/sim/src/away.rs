@@ -14,6 +14,8 @@ impl Game {
         me.running = false;
         me.moving = false;
         me.draw = 0.0;
+        // Нужное всем не должно пропасть вместе с ним.
+        self.lay_needed(k);
     }
 
     /// Человек снова в игре.

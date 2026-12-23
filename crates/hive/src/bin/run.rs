@@ -1,10 +1,10 @@
 //! Охота без графики: выживший-программа против улья.
-//! run <сид> <минут> <none|builtin|claude|local|files> <ускорение> <hold|escape> <файл записи>
+//! run <сид> <минут> <none|builtin|claude|local|files> <ускорение> <hold|plane|car> <файл записи>
 //! none — улей без разума, только рефлексы; builtin — встроенный разум;
 //! claude — Claude Haiku через API, ключ в переменной ANTHROPIC_API_KEY;
 //! local — своя модель за адресом, совместимым с OpenAI (HIVE_MODEL_URL и HIVE_MODEL);
 //! files — ходы делает сессия Claude Code (бинарник hive).
-//! hold — продержаться как можно дольше (обычная партия), escape — режим «Побег».
+//! hold — продержаться как можно дольше (обычная партия), plane — самолёт, car — машина.
 //! Запись повторяет `cargo run --release -p save --bin replay -- <файл>`.
 use hive::play::Play;
 use hive::*;
@@ -21,12 +21,13 @@ fn main() {
     let num = |i: usize, d: &str| arg(i, d).parse::<f32>().unwrap_or_else(|_| panic!("аргумент {i} должен быть числом"));
     let seed = arg(1, "1").parse().expect("сид должен быть целым числом");
     let (mins, who, fast) = (num(2, "20"), arg(3, "none"), num(4, "1"));
-    let escape = match arg(5, "hold").as_str() {
-        "hold" => false,
-        "escape" => true,
-        m => panic!("режим {m} неизвестен: hold или escape"),
+    let aim = match arg(5, "hold").as_str() {
+        "hold" => sim::Aim::Hold,
+        "plane" => sim::Aim::Plane,
+        "car" => sim::Aim::Car,
+        m => panic!("режим {m} неизвестен: hold, plane или car"),
     };
-    let mut p = Play::new(seed, escape);
+    let mut p = Play::new(seed, aim);
     p.rec = a.get(6).map(|f| Recorder::new(BufWriter::new(File::create(f).expect("файл записи создан")), &p.g).expect("запись началась"));
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hive");
     // С моделью игра идёт в темпе часов: ответ приходит через настоящие секунды.
@@ -45,7 +46,7 @@ fn main() {
     let t0 = Instant::now();
     let mut shown = (0, 0);
     println!("цель: {}\nстарт {}", p.g.goal(), spot(&p.g.c, p.g.c.start));
-    if escape {
+    if aim == sim::Aim::Car {
         println!("машина {}, ключи в здании {} этаж {}", spot(&p.g.c, p.g.c.car), p.g.key_at.0 + 1, p.g.key_at.1);
     }
     while p.g.time < mins * 60.0 && p.g.end.is_none() {

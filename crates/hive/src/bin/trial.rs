@@ -16,7 +16,7 @@ struct Row {
 }
 
 fn play(seed: u64, smart: bool, careful: bool, secs: f32) -> Row {
-    let mut p = Play::new(seed, false);
+    let mut p = Play::new(seed, Aim::Hold);
     if careful {
         p = p.careful();
     }
