@@ -229,7 +229,7 @@ fn ground(b: B) -> Kind {
     match b {
         B::Grass | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Snow | B::Crop | B::Slime | B::Cloth | B::Gravel | B::Burnt => Kind::Soft,
         B::Wood | B::WoodD | B::Floor | B::Stair | B::Log | B::Table | B::Planks | B::Boards => Kind::Plank,
-        B::Metal | B::Ladder => Kind::Iron,
+        B::Metal | B::Ladder | B::Profile => Kind::Iron,
         B::Water => Kind::Splash,
         _ => Kind::Step,
     }

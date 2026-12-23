@@ -89,6 +89,7 @@ impl Horde {
         let Some(n) = env.nav.snap(at).filter(|_| need > 0 && !free.is_empty()) else { return };
         let spots = around(env.nav, n, need, 6);
         for (k, (_, i)) in free.into_iter().take(need).enumerate() {
+            self.leave(i);
             self.bodies[i].check(spots[k % spots.len()], 6.0, false);
         }
     }

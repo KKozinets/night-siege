@@ -144,7 +144,7 @@ fn open(w: &World, a: V3, b: V3) -> bool {
     let (from, to) = ([a[0], a[1] + 1.2, a[2]], [b[0], b[1] + 1.0, b[2]]);
     let d: V3 = std::array::from_fn(|k| to[k] - from[k]);
     let l = dist(from, to);
-    l < 0.3 || w.ray(from, d.map(|v| v / l), l, |b| b.solid() && b != B::Fence).is_none()
+    l < 0.3 || w.ray(from, d.map(|v| v / l), l, |b| b.solid() && !b.rail()).is_none()
 }
 
 impl Horde {
@@ -401,11 +401,22 @@ impl Horde {
         }
     }
 
+    /// Тело отвлекли от обыска: точка, до которой оно не дошло, снова ждёт осмотра. Вызывать до `hunt` и `check`.
+    pub(crate) fn leave(&mut self, i: usize) {
+        let b = &self.bodies[i];
+        if b.mode == Mode::Duty
+            && let Some(n) = b.want.or(b.path.first().copied())
+            && let Task::Search { left, .. } = &mut self.groups[b.group].task {
+                left.push(n);
+            }
+    }
+
     /// Тело без дела берёт следующую точку из задания своей стаи.
     fn duty(&mut self, env: &mut Env, i: usize) {
         let g = self.bodies[i].group;
         let p = self.bodies[i].p;
-        let id = self.bodies[..i].iter().filter(|b| b.group == g).count();
+        // Найденные убитые мест не занимают: их выход закроет следующий.
+        let id = self.bodies[..i].iter().filter(|b| b.group == g && (b.alive() || b.missed)).count();
         let spots = self.groups[g].spots.clone();
         if spots.is_empty() {
             self.bodies[i].rest = 3.0;

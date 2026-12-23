@@ -5,7 +5,7 @@ impl Game {
     /// Блок, на который смотрит игрок, в пределах руки.
     pub fn target(&self, k: usize) -> Option<(Cell, B)> {
         let me = &self.players[k];
-        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop))?;
+        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers))?;
         Some((c, self.c.w.get(c)))
     }
     pub fn at_car(&self, c: Cell) -> bool {

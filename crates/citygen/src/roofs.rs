@@ -141,6 +141,58 @@ impl City {
         }
     }
 
+    /// Чердаки дома w на d, куда не ведёт лестница: в них влезают через окно щипца и не могут выйти. В такой чердак
+    /// ставят приставную лестницу из комнаты под ним, а если ей нет места, закладывают вместе с окнами. y — первая клетка чердака.
+    pub(crate) fn attics(&mut self, p: Pen, (w, d): (i32, i32), y: i32, wall: B, foot: &dyn Fn(i32, i32) -> bool) {
+        let bare = |c: &City, u: i32, h: i32, v: i32| c.look(p, u, h, v) == B::Air;
+        let free = |c: &City, u: i32, v: i32| foot(u, v) && !c.look(p, u, y - 1, v).pass() && bare(c, u, y, v) && bare(c, u, y + 1, v);
+        let mut seen: Set<(i32, i32)> = Set::default();
+        for (u, v) in (0..w).flat_map(|u| (0..d).map(move |v| (u, v))) {
+            if seen.contains(&(u, v)) || !free(self, u, v) {
+                continue;
+            }
+            seen.insert((u, v));
+            let (mut room, mut k) = (vec![(u, v)], 0);
+            while k < room.len() {
+                for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let n = (room[k].0 + a, room[k].1 + b);
+                    if free(self, n.0, n.1) && seen.insert(n) {
+                        room.push(n);
+                    }
+                }
+                k += 1;
+            }
+            // Верхняя ступень марша или стремянка: сюда поднимаются из дома.
+            if room.iter().any(|&(u, v)| matches!(self.look(p, u, y - 1, v), B::Stair | B::Ladder)) {
+                continue;
+            }
+            let can: Vec<(i32, i32)> = room.iter().copied().filter(|&(u, v)| {
+                let (x, z) = p.at(u, v);
+                room.len() >= 5 && (y - FLOOR..y - 1).all(|h| bare(self, u, h, v)) && self.spare([x, y - FLOOR, z])
+            }).collect();
+            if !can.is_empty() {
+                let (u, v) = self.r.pick(&can);
+                (y - FLOOR..y).for_each(|h| self.put(p, u, h, v, B::Ladder));
+                let edge = |f: fn(i32, i32) -> i32, k: fn(&(i32, i32)) -> i32| room.iter().map(k).reduce(f).unwrap_or(0);
+                let r = Rect::new(edge(i32::min, |c| c.0) - 1, edge(i32::min, |c| c.1) - 2, edge(i32::max, |c| c.0) + 1, edge(i32::max, |c| c.1) + 2);
+                self.loft(p, r, y, Rect::new(u - 1, v - 1, u + 1, v + 1), Kind::Village);
+                continue;
+            }
+            for &(u, v) in &room {
+                for (a, b) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    for h in y..y + 12 {
+                        match self.look(p, u + a, h, v + b) {
+                            B::Glass => self.put(p, u + a, h, v + b, wall),
+                            B::Air if (a, b) == (0, 0) => self.put(p, u, h, v, wall),
+                            _ if (a, b) == (0, 0) => break,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Чердак: хлам жильцов там, где можно выпрямиться. near — лестница, у неё пусто.
     pub(crate) fn loft(&mut self, p: Pen, r: Rect, y: i32, near: Rect, kind: Kind) {
         let n = self.r.range(1, 4);
@@ -179,6 +231,51 @@ impl City {
                 // Лаз в парапете.
                 for h in y..=y + 1 {
                     self.w.put(back.0, h, back.1, B::Air);
+                }
+            }
+        }
+    }
+    /// Обрывки карнизов и щели между домами: на них выпрыгивают из окна соседа, а дальше ни шагнуть, ни спрыгнуть.
+    /// Карниз убирают, щель закладывают той же стеной.
+    pub(crate) fn ledges(&mut self) {
+        const SAFE: i32 = 2 * FLOOR + 1;
+        let opens = |w: &World, c: Cell| inside(c) && (!w.get(c).solid() || matches!(w.get(c), B::Door | B::Locked | B::Boards | B::Glass));
+        let fits = |w: &World, c: Cell| opens(w, c) && opens(w, [c[0], c[1] + 1, c[2]]);
+        for r in self.places.iter().map(|p| p.r).collect::<Vec<_>>() {
+            for (x, z) in (r.x0 - 2..=r.x1 + 2).flat_map(|x| (r.z0 - 2..=r.z1 + 2).map(move |z| (x, z))) {
+                for y in G + 1..NY - 3 {
+                    let w = &self.w;
+                    let hangs = y > G + SAFE + 1 && !w.get([x, y - 1, z]).pass() && w.get([x, y - 2, z]) == B::Air;
+                    let walls = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(a, b)| w.get([x + a, y, z + b])).into_iter().filter(|b| crate::entries::masonry(*b) && *b != B::Glass).collect::<Vec<_>>();
+                    if !(hangs || walls.len() >= 3) || !w.stand([x, y, z]) || w.rung([x, y, z]) {
+                        continue;
+                    }
+                    let mut all = vec![[x, y, z]];
+                    let mut k = 0;
+                    while k < all.len() && all.len() <= 8 {
+                        let c = all[k];
+                        k += 1;
+                        if w.rung(c) {
+                            all.resize(9, c);
+                            break;
+                        }
+                        for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            let (n, up) = ([c[0] + a, c[1], c[2] + b], [c[0] + a, c[1] + 1, c[2] + b]);
+                            let to = if fits(w, n) {
+                                (0..=SAFE).map(|h| [n[0], n[1] - h, n[2]]).take_while(|n| opens(w, *n)).find(|n| w.get([n[0], n[1] - 1, n[2]]).solid() || w.rung(*n))
+                            } else {
+                                Some(up).filter(|_| fits(w, up) && opens(w, [c[0], c[1] + 2, c[2]]))
+                            };
+                            if let Some(to) = to && !all.contains(&to) {
+                                all.push(to);
+                            }
+                        }
+                    }
+                    if all.len() <= 8 && hangs {
+                        self.w.put(x, y - 1, z, B::Air);
+                    } else if all.len() <= 8 && !walls.is_empty() {
+                        self.w.put(x, y, z, walls[0]);
+                    }
                 }
             }
         }

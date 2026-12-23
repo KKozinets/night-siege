@@ -113,7 +113,7 @@ impl Builtin {
     /// иначе при каждом сбое связи стаи поворачивали бы на полпути.
     pub fn think(&mut self, v: &View, k: &Knowledge, jobs: &[Option<Order>]) -> Reply {
         // Номера вразброс, чтобы послушные стаи были по всему городу; со временем к ним добавляются остальные.
-        let packs: Vec<Pack> = v.packs().into_iter().filter(|p| !v.horde.groups[p.g].lair && (p.g * 7 % 10) as f32 + 0.5 < v.share * 10.0).collect();
+        let packs: Vec<Pack> = v.packs().into_iter().filter(|p| !v.horde.groups[p.g].lair && (p.g * 7 % 10) as f32 + 0.5 <= v.share * 10.0).collect();
         self.plans.resize_with(v.horde.groups.len(), || None);
         self.mine.resize(v.horde.groups.len(), None);
         self.forget(v, k, jobs);
@@ -158,6 +158,11 @@ impl Builtin {
     fn forget(&mut self, v: &View, k: &Knowledge, jobs: &[Option<Order>]) {
         let hot: Vec<_> = k.fields.iter().zip(&v.taken).filter(|(_, t)| !**t).filter_map(|(f, _)| f.seen).filter(|s| v.time - s.t < SIEGE).collect();
         for (g, slot) in self.plans.iter_mut().enumerate() {
+            // Стаи больше нет: её дело достанется другой.
+            if v.horde.felt(g) == 0 {
+                *slot = None;
+                continue;
+            }
             let job = jobs.get(g).and_then(|j| j.as_ref());
             if job.is_some() && job != self.mine[g].as_ref() {
                 let known = slot.as_ref().is_some_and(|p| p.goal == Goal::Other && Some(&p.order) == job);

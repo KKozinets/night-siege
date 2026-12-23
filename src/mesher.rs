@@ -1,6 +1,7 @@
 //! Сборка сеток города: свет по клеткам, жадное слияние граней, формы мебели.
 //! Чистые функции без Bevy: работают в фоновых потоках и проверяются тестами.
-use crate::{blocks::*, decor::{Rooms, Trim}, home, kit::Quad, relief::{self, Shell}};
+use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home, kit::Quad, relief::{self, Shell}};
+use citygen::Auto;
 use world::*;
 
 /// Сторона чанка.
@@ -21,6 +22,8 @@ pub struct Region {
     pub x: i32,
     pub z: i32,
     b: Vec<B>,
+    /// Машины, которые заходят в столб или в запас.
+    cars: Vec<Auto>,
 }
 
 pub(crate) fn at(x: i32, y: i32, z: i32) -> usize {
@@ -41,7 +44,13 @@ impl Region {
                 }
             }
         }
-        Region { x, z, b }
+        Region { x, z, b, cars: vec![] }
+    }
+    /// С машинами города: без них на их месте кубы.
+    pub fn with(mut self, cars: &[Auto]) -> Self {
+        let near = |v: i32, n: i32, from: i32| v < from + S + PAD && v + n > from - PAD;
+        self.cars = cars.iter().filter(|a| near(a.at[0], a.size().0, self.x) && near(a.at[2], a.size().1, self.z)).copied().collect();
+        self
     }
     /// Блок по координатам мира. За запасом и над миром воздух.
     pub fn get(&self, c: Cell) -> B {
@@ -504,7 +513,7 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, fine: bool, trim: Trim
                 let c = [x, y, z];
                 let b = r.get(c);
                 // Мебель вблизи рисует `home`.
-                if !shaped(b) || k.carved(c) || trim.near(y) && home::redone(b) {
+                if !shaped(b) || k.carved(c) || trim.near(y) && home::redone(b) || matches!(b, B::Trunk | B::CarBody | B::CarGlass) && r.cars.iter().any(|a| a.has(c)) {
                     continue;
                 }
                 // Мебель в комнатах за сто с лишним блоков не разглядеть.
@@ -535,29 +544,38 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, fine: bool, trim: Trim
                         m.solid.quad(q.map(|q| std::array::from_fn(|i| q[i] + o[i])), d.map(|v| v as f32), uv, q.map(|q| mix(&light, q, layer)));
                     }
                 }
-                for p in &s.patches {
-                    let q = p.at;
-                    let uv = q.map(|q| {
-                        let n = p.normal[0].map(f32::abs);
-                        let v = if n[1] > n[0] && n[1] > n[2] { [q[0], q[2]] } else if n[0] > n[2] { [q[2], -q[1]] } else { [q[0], -q[1]] };
-                        if p.layer.whole() { [q[0] * 3.0, -q[1] * 7.0] } else { v.map(|v| v / p.layer.span()) }
-                    });
-                    let k = m.solid.pos.len() as u32;
-                    m.solid.pos.extend(q.map(|q| -> V3 { std::array::from_fn(|i| q[i] + o[i]) }));
-                    m.solid.normal.extend(p.normal);
-                    m.solid.uv.extend(uv);
-                    // Под днищем темнее, и у нижнего края тоже.
-                    m.solid.tint.extend(q.map(|q| {
-                        let mut t = mix(&light, [0.5, 1.0, 0.5], p.layer);
-                        t[2] = (255.0 * (0.35 + 0.65 * (q[1] / 0.7).min(1.0))) as u8;
-                        t
-                    }));
-                    m.solid.index.extend([0, 1, 2, 0, 2, 3].map(|i| i + k));
-                }
                 for s in &s.sheets {
                     sheet(s, o, &light, m);
                 }
             }
+        }
+    }
+}
+
+/// Машины, чей угол стоит в этом чанке.
+fn autos(r: &Region, l: &Light, level: usize, lod: Lod, m: &mut ChunkMesh) {
+    let o = [r.x, level as i32 * S, r.z];
+    let mine = |a: &&Auto| (0..3).all(|k| (o[k]..o[k] + S).contains(&a.at[k]));
+    for a in r.cars.iter().filter(mine) {
+        // Свет берётся в клетке под каждой вершиной: длинная машина стоит и в тени, и под фонарём.
+        let mut lit: Vec<(Cell, [V3; 8])> = vec![];
+        let quads = cars::car(a, lod);
+        m.solid.room(quads.len());
+        for q in &quads {
+            let tint = std::array::from_fn(|i| {
+                let near: V3 = std::array::from_fn(|k| q.at[i][k] + q.normal[i][k] * 0.02);
+                let cell = near.map(|v| v.floor() as i32);
+                let c = add(a.at, [cell[0], cell[1].max(0), cell[2]]);
+                let n = lit.iter().position(|x| x.0 == c).unwrap_or_else(|| {
+                    lit.push((c, cube_light(r, l, c)));
+                    lit.len() - 1
+                });
+                let mut t = mix(&lit[n].1, std::array::from_fn(|k| near[k] - (c[k] - a.at[k]) as f32), q.layer);
+                // Под днищем темнее, и у нижнего края тоже.
+                t[2] = (255.0 * (0.4 + 0.6 * (q.at[i][1] / 0.6).min(1.0))) as u8;
+                t
+            });
+            m.solid.patch(q.at.map(|p| std::array::from_fn(|k| p[k] + (a.at[k] - o[k]) as f32)), q.normal, q.uv, tint);
         }
     }
 }
@@ -839,6 +857,7 @@ pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; 
         let mut m = ChunkMesh::default();
         faces(r, &l, &k, &rooms, level, fine, |f| emit(&mut m, f));
         shapes(r, &l, &k, level, fine, trim, &mut m);
+        autos(r, &l, level, if !fine { Lod::Far } else if rich { Lod::Full } else { Lod::Plain }, &mut m);
         relief::build(r, &l, &k, level, detail, rich, &mut m);
         if fine {
             plants(r, &l, &k, level, detail == Detail::Lush, &mut m);
@@ -863,7 +882,7 @@ pub(crate) mod tests {
                 b.extend((0..NY).map(|y| f([x, y, z])));
             }
         }
-        Region { x: 0, z: 0, b }
+        Region { x: 0, z: 0, b, cars: vec![] }
     }
     fn list(r: &Region, level: usize) -> Vec<Face> {
         let l = Light::new(r);
@@ -949,7 +968,7 @@ pub(crate) mod tests {
             let edge = c[0].rem_euclid(9) == 0 || c[2].rem_euclid(9) == 0;
             if c[1] <= 8 || c[1] % 4 == 0 && c[1] < 40 { B::Floor } else if c[1] < 40 && edge && c[1] % 4 != 2 { B::Brick } else { B::Air }
         };
-        for r in [Region { x: 0, z: 0, b: noise }, region(house)] {
+        for r in [Region { x: 0, z: 0, b: noise, cars: vec![] }, region(house)] {
             for level in 0..LEVELS {
                 let v = list(&r, level);
                 let c = cells(&v);
@@ -1104,6 +1123,30 @@ pub(crate) mod tests {
         };
         assert!(near_wall(false) > 20);
         assert_eq!(near_wall(true), 0);
+    }
+
+    /// Казарма с двумя рядами коек — не больничная палата: у неё своя мебель, ни занавесок, ни таблицы окулиста.
+    #[test]
+    fn barracks_are_not_a_ward() {
+        let kind = |beds: i32| {
+            let r = region(move |[x, y, z]| {
+                let inside = (1..11).contains(&x) && (1..9).contains(&z);
+                if !(0..12).contains(&x) || !(0..10).contains(&z) || !(40..=44).contains(&y) {
+                    B::Air
+                } else if y == 40 || y == 44 {
+                    B::Tile
+                } else if !inside {
+                    B::Brick
+                } else if y == 41 && x % 2 == 1 && matches!(z, 1 | 2 | 7 | 8) && x / 2 + if z > 4 { 5 } else { 0 } < beds {
+                    B::Bed
+                } else {
+                    B::Air
+                }
+            });
+            Rooms::new(&r).style(&r, [5, 41, 5]).map(|s| s.kind)
+        };
+        assert_eq!(kind(4), Some(crate::decor::Use::Ward));
+        assert_eq!(kind(8), Some(crate::decor::Use::Barrack));
     }
 
     /// Замер, не проверка: cargo test --release -p night-siege column_times -- --ignored --nocapture

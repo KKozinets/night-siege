@@ -55,6 +55,8 @@ const W: i32 = S + PAD * 2;
 const TIERS: i32 = NY / FLOOR;
 /// Комнаты длиннее этого видны из соседних чанков не целиком: их отделка зависит только от места, а не от размеров.
 const SPAN: i32 = 11;
+/// Столько клеток кроватей бывает только в казарме: в больничной палате коек не больше четырёх.
+const MANY: usize = 10;
 
 /// Сколько отделки строить.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -94,6 +96,8 @@ pub enum Use {
     Public,
     Ward,
     Class,
+    /// Спальное помещение роты: койки одинаковые, штор нет.
+    Barrack,
 }
 
 /// Вид комнаты: стены по высоте, краска дверей и окон, плинтус.
@@ -491,6 +495,7 @@ fn walls_of(kind: Use, n: u32, h: u32, log: bool) -> [L; 3] {
         Use::Bare => Plaster,
         Use::Stairs => pick(&[DadoG, DadoB, DadoT]),
         Use::Public | Use::Ward | Use::Class => pick(&[DadoG, DadoB, DadoT, DadoB, DadoG]),
+        Use::Barrack => DadoG,
         Use::Bath => pick(&[TileW, TileB, DadoB, TileW, TileB, DadoG, TileW]),
         _ if log && h % 16 < 9 => pick(&[Lining, LogIn, Lining]),
         Use::Kitchen => pick(&[PaperF, DadoB, PaperB, DadoG, PaperG, TileW, PaperE, DadoT, PaperA, TileB, PaperJ]),
@@ -506,7 +511,7 @@ fn walls_of(kind: Use, n: u32, h: u32, log: bool) -> [L; 3] {
 fn style(kind: Use, key: u32, n: u32, log: bool, old: bool) -> Style {
     let h = key >> 5;
     let wall = walls_of(kind, n, h, log);
-    let public = matches!(kind, Use::Public | Use::Ward | Use::Class | Use::Stairs);
+    let public = matches!(kind, Use::Public | Use::Ward | Use::Class | Use::Barrack | Use::Stairs);
     let trim = if public { [WHITE, BROWN, SKY][h as usize % 3] } else if log { [HONEY, WHITE, BROWN][h as usize % 3] } else { [WHITE, CREAM, BROWN, WHITE, HONEY][h as usize % 5] };
     let tiled = matches!(wall[0], L::TileW | L::TileB);
     Style {
@@ -546,6 +551,8 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
         Use::Bath
     } else if of(B::Stove) > 0 {
         if of(B::Bed) + of(B::Sofa) > 0 { Use::Living } else { Use::Kitchen }
+    } else if of(B::Bed) >= MANY {
+        Use::Barrack
     } else if tiles {
         if of(B::Bed) > 0 { Use::Ward } else if of(B::Table) > 2 && of(B::Fridge) == 0 { Use::Class } else { Use::Public }
     } else if of(B::WoodD) > 0 || of(B::Crate) > 1 && of(B::Bed) == 0 || of(B::Crate) == 1 && of(B::Table) == 1 && furnished == 2 {
@@ -572,7 +579,7 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
         // Чертёж чуть сдвигаем к настоящей середине, если она на границе клеток.
         let (x, z) = ((mid[0] - c[0] as f32).clamp(0.0, 1.0), (mid[1] - c[2] as f32).clamp(0.0, 1.0));
         let what = match kind {
-            Use::Public | Use::Class | Use::Ward => What::Tube(hi[0] - lo[0] < hi[2] - lo[2]),
+            Use::Public | Use::Class | Use::Ward | Use::Barrack => What::Tube(hi[0] - lo[0] < hi[2] - lo[2]),
             Use::Stairs | Use::Bare | Use::Hall => What::Lamp(key as u8 % 2, x, z),
             Use::Kitchen | Use::Bath => What::Lamp([0, 1, 2][key as usize % 3], x, z),
             _ => What::Lamp([0, 2, 3, 4, 3, 2, 4][key as usize % 7], x, z),
@@ -681,6 +688,12 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
             put(take(&|c, _| plain(low(c))), What::Frame(11, 0.94, 0.66));
             put(take(&|c, _| plain(low(c))), What::Frame(3, 0.36, 0.46));
             put(take(&|c, _| plain(low(c))), What::Clock);
+        }
+        Use::Barrack => {
+            // Карта, часы, календарь.
+            put(take(&|c, _| plain(low(c))), What::Frame(11, 0.94, 0.66));
+            put(take(&|c, _| plain(low(c))), What::Clock);
+            put(take(&|c, _| plain(low(c))), What::Frame(9, 0.17, 0.23));
         }
         Use::Ward | Use::Public => {
             if odds(7, 1, 2) || kind == Use::Ward {

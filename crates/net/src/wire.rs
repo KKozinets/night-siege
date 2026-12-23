@@ -13,6 +13,13 @@ pub trait Wire: Send + Sync {
     fn recv(&mut self) -> Option<(SocketAddr, Vec<u8>)>;
 }
 
+/// Проверки слушают только свой компьютер: иначе брандмауэр Windows показывает окно на каждый новый файл теста.
+/// В тестах этого крейта всегда, у собранных программ — с переменной NIGHT_SIEGE_LOOPBACK.
+pub fn only_here() -> bool {
+    static ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONLY.get_or_init(|| cfg!(test) || std::env::var_os("NIGHT_SIEGE_LOOPBACK").is_some())
+}
+
 pub struct Udp {
     sock: UdpSocket,
 }
@@ -20,7 +27,8 @@ impl Udp {
     /// Первый свободный порт из списка, если все заняты — любой. Порт 0 — любой.
     pub fn bind(ports: impl IntoIterator<Item = u16>) -> io::Result<Self> {
         // Порт бывает занят другой программой или закрыт системой: пробуем следующий.
-        let sock = ports.into_iter().find_map(|p| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, p)).ok()).map_or_else(|| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)), Ok)?;
+        let ip = if only_here() { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
+        let sock = ports.into_iter().find_map(|p| UdpSocket::bind((ip, p)).ok()).map_or_else(|| UdpSocket::bind((ip, 0)), Ok)?;
         sock.set_nonblocking(true)?;
         sock.set_broadcast(true)?;
         Ok(Udp { sock })

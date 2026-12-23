@@ -1,0 +1,234 @@
+//! Снимки города без видеокарты, окон и сети: сетки `src/mesher.rs` рисует процессор. Годится, пока игру запускать нельзя.
+//! view tour СИД выход.png СТОЛБЦОВ слово#номер:этаж ...   комнаты дома изнутри (слово из названия или вид: Hospital, Police, School)
+//! view at СИД выход.png СТОЛБЦОВ x,y,z,поворот,наклон ...  отдельные места
+//! view times СИД                                          время сборки столбов и число граней
+//! В отчёте «дыр» — сетка дальше блока, «спор» — две краски в одной плоскости (мерцание); MARK=1 красит их на снимке.
+#![allow(dead_code, unused_imports)]
+macro_rules! m { ($($n:ident $p:literal),*) => { $(#[path = $p] mod $n;)* } }
+m!(blocks "../../../src/blocks.rs", cars "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/cars.rs", decor "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/decor.rs", home "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/home.rs", kit "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/kit.rs", mesher "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/mesher.rs", relief "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/relief.rs", trim "C:/Users/User/.gemini/antigravity/scratch/night-siege/target-wt/rooms/src/trim.rs");
+mod textures { include!(concat!(env!("OUT_DIR"), "/tex.rs")); }
+use blocks::*;
+use decor::{Trim, tier};
+use mesher::*;
+use std::{collections::HashMap, sync::Mutex};
+use world::*;
+
+const W2: usize = 800;
+const H2: usize = 500;
+const SIDE: usize = 128;
+struct Tex(Vec<Vec<u8>>);
+impl Tex {
+    fn get(&self, l: u8, u: f32, v: f32, lod: f32) -> [f32; 4] {
+        let (mut n, mut o) = (SIDE, 0);
+        let mut m = lod.max(0.0) as usize;
+        while m > 0 && n > 1 { o += n * n * 4; n /= 2; m -= 1 }
+        let x = ((u - u.floor()) * n as f32) as usize % n;
+        let y = ((v - v.floor()) * n as f32) as usize % n;
+        let i = o + (y * n + x) * 4;
+        std::array::from_fn(|k| self.0[l as usize][i + k] as f32 / 255.0)
+    }
+}
+type Cols = HashMap<(i32, i32, i32), [ChunkMesh; LEVELS]>;
+struct Out { img: Vec<u8>, holes: usize, fights: Vec<(usize, u8, u8, V3)>, dark: f32 }
+
+fn render(w: &World, cols: &Cols, tex: &Tex, at: [f32; 5], mark: bool) -> Out {
+    let eye = [at[0], at[1] + 1.6, at[2]];
+    let (sy, cy) = at[3].sin_cos();
+    let (sp, cp) = at[4].sin_cos();
+    let f = [-sy * cp, sp, -cy * cp];
+    let r = [cy, 0.0, -sy];
+    let u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    let fl = 0.5 * H2 as f32 / (0.5f32 * 75f32.to_radians()).tan();
+    let mut z = vec![f32::MAX; W2 * H2];
+    let mut lay = vec![0u8; W2 * H2];
+    let mut c = vec![[0.35f32, 0.45, 0.6]; W2 * H2];
+    let mut fights: HashMap<(u8, u8), (usize, V3)> = HashMap::new();
+    let mut flag = vec![false; W2 * H2];
+    let dotv = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let here = ((at[0] as i32).div_euclid(S), (at[2] as i32).div_euclid(S));
+    let t = tier(at[1] as i32);
+    for pass in 0..2 {
+        for ((cx, cz, ct), m) in cols {
+            if (cx - here.0).abs() > 2 || (cz - here.1).abs() > 2 || *ct != t { continue }
+            for (lv, m) in m.iter().enumerate() {
+                let o = [(cx * S) as f32, (lv as i32 * S) as f32, (cz * S) as f32];
+                for b in if pass == 0 { vec![&m.solid, &m.cut, &m.grass] } else { vec![&m.clear] } {
+                    for t in b.index.chunks(3) {
+                        let v: [[f32; 3]; 3] = std::array::from_fn(|i| { let p = b.pos[t[i] as usize]; let d = [p[0] + o[0] - eye[0], p[1] + o[1] - eye[1], p[2] + o[2] - eye[2]]; [dotv(d, r), dotv(d, u), dotv(d, f)] });
+                        if v.iter().all(|p| p[2] < 0.05) { continue }
+                        // Отсечение ближней плоскостью: многоугольник до четырёх углов с весами.
+                        let mut poly: Vec<([f32; 3], [f32; 3])> = vec![];
+                        for i in 0..3 {
+                            let (a, b2) = (v[i], v[(i + 1) % 3]);
+                            let wa: [f32; 3] = std::array::from_fn(|k| (k == i) as i32 as f32);
+                            let wb: [f32; 3] = std::array::from_fn(|k| (k == (i + 1) % 3) as i32 as f32);
+                            if a[2] >= 0.05 { poly.push((a, wa)) }
+                            if (a[2] >= 0.05) != (b2[2] >= 0.05) {
+                                let q = (0.05 - a[2]) / (b2[2] - a[2]);
+                                poly.push((std::array::from_fn(|k| a[k] + (b2[k] - a[k]) * q), std::array::from_fn(|k| wa[k] + (wb[k] - wa[k]) * q)));
+                            }
+                        }
+                        for i in 1..poly.len().saturating_sub(1) {
+                            let q = [poly[0], poly[i], poly[i + 1]];
+                            let s = q.map(|(p, _)| [W2 as f32 / 2.0 + p[0] / p[2] * fl, H2 as f32 / 2.0 - p[1] / p[2] * fl]);
+                            let area = (s[1][0] - s[0][0]) * (s[2][1] - s[0][1]) - (s[2][0] - s[0][0]) * (s[1][1] - s[0][1]);
+                            // Лицо — против часовой стрелки; экранная ось Y перевёрнута.
+                            if area >= 0.0 { continue }
+                            let (x0, x1) = (s.iter().map(|p| p[0]).fold(f32::MAX, f32::min).max(0.0) as usize, s.iter().map(|p| p[0]).fold(0.0, f32::max).min(W2 as f32 - 1.0) as usize);
+                            let (y0, y1) = (s.iter().map(|p| p[1]).fold(f32::MAX, f32::min).max(0.0) as usize, s.iter().map(|p| p[1]).fold(0.0, f32::max).min(H2 as f32 - 1.0) as usize);
+                            let iz = q.map(|(p, _)| 1.0 / p[2]);
+                            for y in y0..=y1 { for x in x0..=x1 {
+                                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                                let e = |a: usize, b: usize| ((s[b][0] - s[a][0]) * (py - s[a][1]) - (px - s[a][0]) * (s[b][1] - s[a][1])) / area;
+                                let g = [e(1, 2), e(2, 0), e(0, 1)];
+                                if g.iter().any(|v| *v < 0.0) { continue }
+                                let zz = 1.0 / (0..3).map(|k| g[k] * iz[k]).sum::<f32>();
+                                let k = y * W2 + x;
+                                if zz > z[k] + 0.002 { continue }
+                                let wt: [f32; 3] = std::array::from_fn(|j| (0..3).map(|k| g[k] * iz[k] * zz * q[k].1[j]).sum());
+                                let uv: [f32; 2] = std::array::from_fn(|a| (0..3).map(|j| b.uv[t[j] as usize][a] * wt[j]).sum());
+                                let l = b.tint[t[0] as usize][3];
+                                let lod = (zz * SIDE as f32 / fl / ALL[l as usize].span()).log2();
+                                let tx = tex.get(l, uv[0], uv[1], lod);
+                                if pass == 0 && tx[3] < 0.5 { continue }
+                                if pass == 0 && (zz - z[k]).abs() < 0.0004 && l != lay[k] && zz < 14.0 {
+                                    let p = std::array::from_fn(|i| eye[i] + ((px - W2 as f32 / 2.0) / fl * r[i] + (H2 as f32 / 2.0 - py) / fl * u[i] + f[i]) * zz);
+                                    let e = fights.entry((l.min(lay[k]), l.max(lay[k]))).or_insert((0, p)); e.0 += 1; flag[k] = true;
+                                }
+                                if zz > z[k] { continue }
+                                let ti: [f32; 3] = std::array::from_fn(|a| (0..3).map(|j| b.tint[t[j] as usize][a] as f32 * wt[j]).sum());
+                                let n = b.normal[t[0] as usize];
+                                let sky = ti[0] / 240.0; let lamp = ti[1] / 240.0; let corner = 0.28 + 0.72 * ti[2] / 255.0;
+                                let deep = sky * sky * 0.55 + sky * 0.45;
+                                let st = ((sky - 0.35) / 0.6).clamp(0.0, 1.0); let st = st * st * (3.0 - 2.0 * st);
+                                let used = 1.75 + (1.0 - 1.75) * st;
+                                let top = 0.5 + 0.5 * n[1];
+                                let sh = 0.8 + 0.12 * n[0].abs() + 0.2 * top;
+                                let a = (deep * corner * used * sh).max(0.03);
+                                let warm = lamp * lamp * 0.9 * corner;
+                                let col: V3 = std::array::from_fn(|i| tx[i].powf(2.2) * (a * 1.6 + warm * [1.0, 0.52, 0.2][i] * 2.0));
+                                if pass == 0 { z[k] = zz; lay[k] = l; c[k] = col } else { let al = tx[3].min(0.35); c[k] = std::array::from_fn(|i| c[k][i] * (1.0 - al) + col[i] * al) }
+                            } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut holes = 0;
+    for y in (2..H2).step_by(5) { for x in (2..W2).step_by(5) {
+        let k = y * W2 + x;
+        let d: V3 = std::array::from_fn(|i| (x as f32 + 0.5 - W2 as f32 / 2.0) / fl * r[i] + (H2 as f32 / 2.0 - y as f32 - 0.5) / fl * u[i] + f[i]);
+        let len = dotv(d, d).sqrt();
+        let dn = d.map(|v| v / len);
+        if let Some(h) = w.ray(eye, dn, 24.0, |b| full(b) && b != B::Log && b != B::Cloth && b != B::Metal) && z[k] * len > h.2 + 1.3 {
+            holes += 1;
+            if mark { for a in 0..3 { for b in 0..3 { c[(k + a * W2 + b).min(W2 * H2 - 1)] = [1.0, 0.0, 1.0] } } }
+        }
+    } }
+    if mark { for (k, f) in flag.iter().enumerate() { if *f { c[k] = [1.0, 0.9, 0.0] } } }
+    let mut lum: Vec<f32> = c.iter().map(|c| c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1).collect();
+    lum.sort_by(|a, b| a.total_cmp(b));
+    let mut fights: Vec<_> = fights.into_iter().filter(|f| f.1.0 > 25).map(|((a, b), (n, p))| (n, a, b, p)).collect();
+    fights.sort_by_key(|f| std::cmp::Reverse(f.0));
+    // Привыкание глаза: как автоэкспозиция, но не сильнее двух с половиной раз.
+    let gain = (0.10 / lum[lum.len() / 2].max(1e-3)).clamp(0.8, 2.5);
+    let img = c.iter().flat_map(|c| c.map(|v| { let v = v * gain; ((v / (1.0 + v * 0.6)).min(1.0).powf(1.0 / 2.2) * 255.0) as u8 })).collect();
+    Out { img, holes, fights, dark: lum[lum.len() / 2] }
+}
+
+fn need(w: &World, cols: &mut Cols, at: [f32; 5]) {
+    let here = ((at[0] as i32).div_euclid(S), (at[2] as i32).div_euclid(S));
+    let t = tier(at[1] as i32);
+    for a in -2..=2 { for b in -2..=2 {
+        let k = (here.0 + a, here.1 + b, t);
+        if !(0..NX / S).contains(&k.0) || !(0..NZ / S).contains(&k.1) || cols.contains_key(&k) { continue }
+        let near = a.abs() <= 1 && b.abs() <= 1;
+        cols.insert(k, build(&Region::cut(w, k.0 * S, k.1 * S), Detail::Fine, if near { Trim::Full(t) } else { Trim::Big }, true));
+    } }
+}
+
+/// Комнаты дома на этаже: клетка и поворот с самым широким видом.
+fn tour(c: &citygen::City, p: &citygen::Place, y: i32) -> Vec<([f32; 5], usize)> {
+    let w = &c.w;
+    let open = |c: Cell| w.stand(c) && !matches!(w.get(c), B::Door | B::Locked | B::Boards | B::DoorOpen | B::Ladder);
+    let mut seen: Set<Cell> = Set::default();
+    let mut out = vec![];
+    for x in p.r.x0 + 1..p.r.x1 { for z in p.r.z0 + 1..p.r.z1 {
+        let s = [x, y, z];
+        if !open(s) || seen.contains(&s) || (y + 1..NY).all(|h| w.get([x, h, z]) == B::Air) { continue }
+        let mut room = vec![s]; seen.insert(s); let mut k = 0;
+        while k < room.len() {
+            let c = room[k]; k += 1;
+            for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] { let n = [c[0] + d[0], y, c[2] + d[1]]; if p.r.has(n[0], n[2]) && open(n) && seen.insert(n) { room.push(n) } }
+        }
+        if room.len() < 3 { continue }
+        let mut best = (f32::MIN, [0.0; 5]);
+        for c in &room { for i in 0..16 {
+            let yaw = i as f32 * std::f32::consts::TAU / 16.0;
+            let mut s = 0.0;
+            for k in -3..=3 { let a = yaw + k as f32 * 0.17; let e = [c[0] as f32 + 0.5, y as f32 + 1.6, c[2] as f32 + 0.5]; s += w.ray(e, [-a.sin(), 0.0, -a.cos()], 9.0, |b| full(b) || is_door(b)).map_or(9.0, |h| h.2); }
+            if s > best.0 { best = (s, [c[0] as f32 + 0.5, y as f32, c[2] as f32 + 0.5, yaw, -0.22]) }
+        } }
+        out.push((best.1, room.len()));
+    } }
+    out
+}
+
+fn save(path: &str, imgs: &[Vec<u8>], cols: usize) {
+    let rows = imgs.len().div_ceil(cols);
+    let mut o = vec![0u8; W2 * cols * H2 * rows * 3];
+    for (i, m) in imgs.iter().enumerate() { for y in 0..H2 { let d = ((i / cols * H2 + y) * W2 * cols + i % cols * W2) * 3; o[d..d + W2 * 3].copy_from_slice(&m[y * W2 * 3..(y + 1) * W2 * 3]) } }
+    let mut e = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path).unwrap()), (W2 * cols) as u32, (H2 * rows) as u32);
+    e.set_color(png::ColorType::Rgb); e.set_depth(png::BitDepth::Eight);
+    e.write_header().unwrap().write_image_data(&o).unwrap();
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let c = citygen::City::new(a[1].parse().unwrap());
+    let w = &c.w;
+    if a[0] == "times" { return times(w) }
+    let tex = Tex(textures::all(SIDE));
+    let mark = std::env::var("MARK").is_ok();
+    // tour СИД выход столбцов слово#номер:этаж ... | at СИД выход столбцов x,y,z,yaw,pitch ...
+    let mut list: Vec<([f32; 5], String)> = vec![];
+    for q in &a[4..] {
+        if a[0] == "at" { let v: Vec<f32> = q.split(',').map(|v| v.parse().unwrap()).collect(); list.push((v.try_into().unwrap(), q.clone())); continue }
+        let (name, f) = q.split_once(':').unwrap(); let (name, n) = name.split_once('#').unwrap_or((name, "0"));
+        let all: Vec<_> = c.places.iter().filter(|p| p.name.to_lowercase().contains(name) || format!("{:?}", p.kind) == name).collect();
+        if all.is_empty() { println!("нет {name}"); continue }
+        let p = all[n.parse::<usize>().unwrap() % all.len()];
+        let y = G + 1 + f.parse::<i32>().unwrap() * FLOOR;
+        let mut rooms = tour(&c, p, y); if rooms.is_empty() { rooms = tour(&c, p, y + 1) }
+        for (v, n) in rooms { list.push((v, format!("{} эт {f} клеток {n}", p.name))) }
+    }
+    let (mut cols, mut imgs) = (Cols::new(), vec![]);
+    let imgs2 = Mutex::new(vec![]);
+    for (at, _) in &list { need(w, &mut cols, *at) }
+    std::thread::scope(|s| { for t in 0..2 { let (list, cols, tex, imgs2) = (&list, &cols, &tex, &imgs2); s.spawn(move || for (i, (at, _)) in list.iter().enumerate().skip(t).step_by(2) { let o = render(w, cols, tex, *at, mark); imgs2.lock().unwrap().push((i, o)) }); } });
+    let mut v = imgs2.into_inner().unwrap(); v.sort_by_key(|v| v.0);
+    for (i, o) in v {
+        let at = list[i].0;
+        println!("{i} [{:.1},{:.1},{:.1},{:.2},{:.2}] {} дыр {} яркость {:.3} {}", at[0], at[1], at[2], at[3], at[4], list[i].1, o.holes, o.dark, o.fights.iter().take(4).map(|f| format!("спор {:?}/{:?} {} у {:.2?}; ", ALL[f.1 as usize], ALL[f.2 as usize], f.0, f.3)).collect::<String>());
+        imgs.push(o.img);
+    }
+    if a[2] != "-" { save(&a[2], &imgs, a[3].parse().unwrap()) }
+}
+
+fn times(w: &World) {
+    let mut rows = vec![];
+    for x in (0..NX).step_by(S as usize) { for z in (0..NZ).step_by(S as usize) {
+        let mut ms = f32::MAX; let mut q = [0; 4]; let mut cut = f32::MAX;
+        for _ in 0..3 {
+            let t = std::time::Instant::now(); let r = Region::cut(w, x, z); cut = cut.min(t.elapsed().as_secs_f32() * 1e3);
+            let t = std::time::Instant::now(); let m = build(&r, Detail::Fine, Trim::Full(2), true); ms = ms.min(t.elapsed().as_secs_f32() * 1e3);
+            q = [0; 4]; for m in &m { for (k, b) in [&m.solid, &m.cut, &m.clear, &m.grass].iter().enumerate() { q[k] += b.quads() } }
+        }
+        rows.push((ms, cut, (x, z), q));
+    } }
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let n = rows.len() as f32;
+    println!("столбов {n}: среднее {:.2} мс, копия {:.3} мс, граней {:.0} {:?}", rows.iter().map(|r| r.0).sum::<f32>() / n, rows.iter().map(|r| r.1).sum::<f32>() / n, rows.iter().map(|r| r.3.iter().sum::<usize>()).sum::<usize>() as f32 / n, (0..4).map(|k| rows.iter().map(|r| r.3[k]).sum::<usize>() / rows.len()).collect::<Vec<_>>());
+    for r in &rows[..8] { println!("{r:?}") }
+}

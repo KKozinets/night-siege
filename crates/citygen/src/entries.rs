@@ -56,7 +56,7 @@ struct Idea {
 }
 
 /// Из этого складывают наружные стены.
-fn masonry(b: B) -> bool {
+pub(crate) fn masonry(b: B) -> bool {
     use B::*;
     matches!(b, Panel | PanelB | PanelT | Brick | BrickY | BrickW | Clinker | Stucco | StuccoG | StuccoR | StuccoB | StuccoY | Siding | Granite | Concrete | Wood | WoodD | Log | Metal | Glass)
 }

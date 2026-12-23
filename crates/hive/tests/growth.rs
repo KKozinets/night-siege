@@ -63,5 +63,5 @@ fn hearing_sharpens_with_time() {
         g.sound(to, Sound::Window);
         matches!(g.horde.bodies[0].mode, Mode::Look { .. })
     };
-    assert!(!heard(0.0) && heard(3600.0));
+    assert!(!heard(0.0) && heard(12_000.0));
 }

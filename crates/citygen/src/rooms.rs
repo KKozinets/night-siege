@@ -160,7 +160,36 @@ impl City {
         if rooms.iter().all(|r| r.role == Role::Hall || r.r.w() * r.r.d() > 11) {
             self.nook(p, y, &mut rooms);
         }
+        self.mend(p, y, &mut rooms, e);
         rooms
+    }
+
+    /// Срезанный угол дома может съесть комнату, через которую шла дверь. Отрезанным комнатам пробивают другую.
+    fn mend(&mut self, p: Pen, y: i32, rooms: &mut [Room], e: Entry) {
+        let front = (e.at.0 - e.dir.0, e.at.1 - e.dir.1);
+        for _ in 0..8 {
+            let mut near = vec![e.at];
+            let mut k = 0;
+            while k < near.len() {
+                for d in SIDES {
+                    let n = step(near[k], d);
+                    if n != front && !near.contains(&n) && (self.void(p, y, n) || self.look(p, n.0, y, n.1) == B::Door) {
+                        near.push(n);
+                    }
+                }
+                k += 1;
+            }
+            let wall = near.iter().filter(|c| self.void(p, y, **c)).flat_map(|&c| SIDES.map(|d| (c, step(c, d), step(step(c, d), d)))).find(|&(_, w, n)| {
+                self.look(p, w.0, y, w.1) == B::Wallpaper && !near.contains(&n) && self.void(p, y, n) && rooms.iter().any(|r| r.has(n))
+            });
+            let Some((c, w, n)) = wall else { return };
+            self.way(p, y, w, false);
+            for s in [c, n] {
+                if let Some(r) = rooms.iter_mut().find(|r| r.has(s)) {
+                    r.keep.push(s);
+                }
+            }
+        }
     }
 
     /// Дверь из готовых комнат в часть квартиры за стеной. Большую часть делит дальше.

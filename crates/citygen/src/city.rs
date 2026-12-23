@@ -1,6 +1,7 @@
 //! Город целиком: рельеф и вода, окрестности, дома с комнатами и мебелью, старт и машина.
 //! Улицы и кварталы лежат в roads.rs, застройка кварталов в quarters.rs.
 use crate::army::Base;
+use crate::autos::Auto;
 use crate::houses::*;
 use crate::roads::*;
 use crate::villa::Villa;
@@ -105,6 +106,8 @@ pub struct City {
     pub flats: Map<Cell, u32>,
     pub places: Vec<Place>,
     pub blocks: Vec<(Rect, District)>,
+    /// Достаток кварталов по номерам из blocks: 0 бедный, 1 обычный, 2 богатый.
+    pub grade: Vec<u8>,
     /// Середины мостов.
     pub bridges: Vec<Cell>,
     /// Все мосты через реку в городе, и разрушенные тоже: середина и вид. В bridges только целые.
@@ -118,6 +121,8 @@ pub struct City {
     pub gates: Vec<Cell>,
     /// Что клиент дорисовывает поверх блоков: вещь, её клетка и куда она смотрит (0 север, 1 юг, 2 запад, 3 восток).
     pub fittings: Vec<(Fitting, Cell, u8)>,
+    /// Брошенные машины и та, на которой уезжают.
+    pub cars: Vec<Auto>,
     pub(crate) river: Vec<i32>,
     /// Расстояние до воды, не больше 60; 0 в воде.
     shore: Vec<u8>,
@@ -133,6 +138,8 @@ pub struct City {
     /// Сколько парков уже разбито: следующий будет другим.
     pub(crate) parks: i32,
     pub(crate) theme: Theme,
+    /// Достаток квартала, который сейчас застраивается.
+    pub(crate) rich: u8,
     /// Прошлый частный дом: соседний будет другим.
     pub(crate) last: Villa,
     pub(crate) r: Rng,
@@ -187,7 +194,7 @@ impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], cars: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
         let river = River { base: c.r.range(NX * 2 / 5, NX * 3 / 5) as f32, p: [c.r.f() * 6.3, c.r.f() * 6.3] };
         let bones = Bones::new(&mut c.r, &river);
         c.plan.enclose(&bones.ring);
@@ -195,12 +202,14 @@ impl City {
         c.network(bones);
         c.quarters();
         c.country(&farms, &base);
+        c.apart(0, 0, City::fleet);
         c.number_flats();
         c.stories();
         c.army_notes(&base);
         c.entries();
         c.finish();
         c.climbs();
+        c.ledges();
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();
@@ -211,12 +220,12 @@ impl City {
     /// По ней сохранение узнаёт, что генератор изменился или что партия поменяла в городе то, о чём сохранение не знает.
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
-        // built, busy, sides и parks нужны только стройке, дальше их никто не читает.
-        let City { w: _, boxes, flats, places, blocks, bridges, spans, start, car, notes: _, nests, gates, fittings, river, shore, built: _, plan, busy: _, sides: _, parks: _, core, theme, last: _, r } = self;
+        // built, busy, sides, rich и parks нужны только стройке, дальше их никто не читает.
+        let City { w: _, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, gates, fittings, cars, river, shore, built: _, plan, busy: _, sides: _, parks: _, core, theme, last: _, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
-        (boxes, flats, places, blocks, bridges, spans, start, car).hash(d);
-        (nests, gates, fittings, river, shore, core, theme, r.0).hash(d);
+        (boxes, flats, places, blocks, grade, bridges, spans, start, car).hash(d);
+        (nests, gates, fittings, cars, river, shore, core, theme, r.0).hash(d);
         plan.digest(d);
     }
 
@@ -411,8 +420,12 @@ impl City {
     /// Всё за чертой города: деревни, поля, лес, избушки, войсковая часть.
     fn country(&mut self, farms: &[Rect], base: &Base) {
         let names = ["Ольховка", "Берёзовка", "Сосновка", "Заречье", "Малинино", "Лисьи Горки", "Дубрава", "Тихий Хутор"];
+        // Одна деревня из четырёх — дачный посёлок побогаче, ещё в одной почти никого не осталось.
+        let shift = self.r.range(0, 4) as usize;
         for (i, f) in farms.iter().enumerate() {
             self.blocks.push((*f, District::Hamlet));
+            self.rich = [2, 1, 0, 1][(i + shift) % 4];
+            self.grade.push(self.rich);
             if f.w() > 40 {
                 // Улица посередине, дома по обе стороны.
                 for x in f.x0..=f.x1 {
@@ -430,6 +443,7 @@ impl City {
                 self.lots(Rect::new(f.x0, f.z0, f.x0 + 17, f.z1), 0, names[i % 8]);
             }
         }
+        self.rich = 1;
         // Поля рядом с деревнями.
         for f in farms {
             for (x0, x1) in [(f.x0 - 34, f.x0 - 6), (f.x1 + 6, f.x1 + 34)] {
@@ -488,7 +502,7 @@ impl City {
                     continue;
                 }
                 // Нижние ветви ели шире и ниже: у входа и у забора растёт только лиственное.
-                let fence = (-3..=3).any(|a| (-3..=3).any(|b| self.w.get([x + a, t + 1, z + b]) == B::Fence));
+                let fence = (-3..=3).any(|a| (-3..=3).any(|b| matches!(self.w.get([x + a, t + 1, z + b]), B::Fence | B::Iron | B::Picket | B::Profile)));
                 if self.r.chance(0.35 + (t - G) as f32 * 0.04) && !fence && !self.by_door(x, t + 1, z, 5) { self.pine(x, t, z) } else { self.tree_at(x, t, z) }
             }
         }
@@ -564,10 +578,12 @@ impl City {
         self.name(r, Kind::Village, floors, what, street);
         // Калитка напротив крыльца.
         let gate = (0..lw).find(|&u| { let c = p.at(u, 0); if face < 2 { c.0 == door.0 } else { c.1 == door.1 } }).unwrap_or(lw / 2).clamp(2, lw - 3);
+        // По забору достаток виден с улицы: кованый, штакетник или сетка, профлист.
+        let fence = [B::Profile, if self.last == Villa::Dacha { B::Fence } else { B::Picket }, B::Iron][self.rich.min(2) as usize];
         for u in 0..lw {
             for v in 0..ld {
                 if (u == 0 || u == lw - 1 || v == 0 || v == ld - 1) && !(v == 0 && (u - gate).abs() <= 1) {
-                    self.put(p, u, G + 1, v, B::Fence);
+                    self.put(p, u, G + 1, v, fence);
                 }
             }
         }
@@ -626,37 +642,6 @@ impl City {
                 }
             }
         }
-    }
-
-    /// Машина 2 на 4. Возвращает клетку багажника.
-    pub(crate) fn park(&mut self, x: i32, z: i32, along: bool, exit: bool) -> Option<Cell> {
-        self.park_at(x, G, z, along, exit)
-    }
-    /// То же на этаже паркинга: g — слой, на котором стоят колёса.
-    pub(crate) fn park_at(&mut self, x: i32, g: i32, z: i32, along: bool, exit: bool) -> Option<Cell> {
-        let (w, d) = if along { (2, 4) } else { (4, 2) };
-        for a in -1..=w {
-            for b in -1..=d {
-                if self.wet(x + a, z + b, 3) || self.w.get([x + a, g + 1, z + b]) != B::Air || (!exit && !matches!(self.w.get([x + a, g, z + b]), B::Asphalt | B::Mark | B::Walk)) {
-                    return None;
-                }
-            }
-        }
-        for a in 0..w {
-            for b in 0..d {
-                let l = if along { b } else { a };
-                self.w.put(x + a, g + 1, z + b, B::CarBody);
-                if l == 1 || l == 2 {
-                    self.w.put(x + a, g + 2, z + b, B::CarGlass);
-                }
-            }
-        }
-        let t = [x, g + 1, z];
-        self.w.put(t[0], t[1], t[2], B::Trunk);
-        if !exit {
-            self.boxes.push((t, Kind::Car, self.theme));
-        }
-        Some(t)
     }
 
     /// Номера квартир: в каждом доме свои, с 1, без повторов, снизу вверх по этажам.
@@ -736,9 +721,8 @@ impl City {
             return "Вода";
         }
         // Номер квартала в плане — номер в blocks; деревни идут следом.
-        let block = (0..=24).find_map(|r: i32| (-r..=r).flat_map(|k| [(k, -r), (k, r), (-r, k), (r, k)]).map(|(a, b)| self.plan.zone(x + a, z + b)).find(|q| *q != NOWHERE));
-        if let Some(q) = block.filter(|_| (A - 6..=E + 6).contains(&x) && (A - 6..=E + 6).contains(&z)) {
-            return self.blocks[q as usize].1.name();
+        if let Some(q) = self.beside(x, z) {
+            return self.blocks[q].1.name();
         }
         if self.plan.inner(x, z) {
             return District::Center.name();
@@ -748,6 +732,18 @@ impl City {
         }
         let near = self.blocks.iter().any(|b| b.1 == District::Hamlet && x > b.0.x0 - 8 && x < b.0.x1 + 8 && z > b.0.z0 - 8 && z < b.0.z1 + 8);
         if near { "Деревня" } else { "Лес" }
+    }
+    /// Ближайший квартал не дальше 24 клеток: на улице это тот, вдоль которого она идёт. За городом None.
+    fn beside(&self, x: i32, z: i32) -> Option<usize> {
+        if !(A - 6..=E + 6).contains(&x) || !(A - 6..=E + 6).contains(&z) {
+            return None;
+        }
+        (0..=24).find_map(|r: i32| (-r..=r).flat_map(|k| [(k, -r), (k, r), (-r, k), (r, k)]).map(|(a, b)| self.plan.zone(x + a, z + b)).find(|q| *q != NOWHERE)).map(|q| q as usize)
+    }
+    /// Достаток в точке: 0 бедно, 1 обычно, 2 богато. На улице — как в ближайшем квартале, на шоссе и в лесу обычный.
+    pub fn wealth(&self, x: i32, z: i32) -> u8 {
+        let hamlet = || self.blocks.iter().position(|b| b.1 == District::Hamlet && Rect::new(b.0.x0 - 8, b.0.z0 - 8, b.0.x1 + 8, b.0.z1 + 8).has(x, z));
+        self.beside(x, z).or_else(hamlet).map_or(1, |i| self.grade[i])
     }
     /// Номер квартала в blocks; None на улицах, у воды и за городом.
     pub fn quarter(&self, x: i32, z: i32) -> Option<usize> {
