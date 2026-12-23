@@ -17,6 +17,8 @@ const CLAWS: usize = 2;
 const SNOOP: f32 = 4.0;
 /// Так близко к упавшему тело стоит и ждёт тех, кто придёт его поднять.
 const BESIDE: f32 = 6.0;
+/// Дольше этого тело погони не ждёт, пока освободится клетка впереди: протискивается мимо.
+const PATIENCE: f32 = 2.5;
 
 /// Сторона обхода, если смотреть от погони на человека.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -237,7 +239,12 @@ impl Horde {
                     } else {
                         let near = env.nav.near[b.node as usize];
                         // Из равных дорог тело каждые несколько клеток берёт то одну, то другую: погоня идёт веером, а не цепочкой.
-                        let next = near.into_iter().filter(|&n| n != NONE).min_by_key(|&n| (field.get(n as usize).copied().unwrap_or(FAR), mark(i, n / 6)));
+                        let next = near.into_iter().filter(|&n| n != NONE).min_by_key(|&n| {
+                            let f = field.get(n as usize).copied().unwrap_or(FAR);
+                            // Занятая клетка хуже свободной, но назад ради свободной не идут.
+                            let held = self.held.get(&n);
+                            (f >= at, held.is_some_and(|&o| o != i), f, held.is_none(), mark(i, n / 6))
+                        });
                         b.path.clear();
                         b.want = None;
                         if let Some(n) = next.filter(|&n| field[n as usize] < at) {
@@ -364,6 +371,11 @@ impl Horde {
             }
             return;
         }
+        // Клетку впереди занял другой из погони: ждёт, пока тот пройдёт.
+        if b.mode == Mode::Chase && *self.held.entry(next).or_insert(i) != i && b.rest < PATIENCE {
+            b.rest += dt;
+            return;
+        }
         if block == B::Door {
             env.city.w.set_door(c, B::DoorOpen);
             self.doors.push((c, 1.6));
@@ -383,8 +395,7 @@ impl Horde {
             let dy = c[1] as f32 - b.p[1];
             b.p[1] += dy.clamp(-s, s);
             if dy.abs() <= s {
-                b.node = next;
-                b.path.pop();
+                self.arrive(i, next);
             }
             return;
         }
@@ -414,17 +425,30 @@ impl Horde {
         }
         if l <= s.max(0.05) {
             b.p = [to[0], b.p[1], to[2]];
-            b.node = next;
-            b.path.pop();
+            self.arrive(i, next);
         } else {
             b.p[0] += v[0] / l * s;
             b.p[2] += v[1] / l * s;
         }
+        let b = &mut self.bodies[i];
         let dy = to[1] - b.p[1];
         b.p[1] += dy.clamp(-s * 1.6, s * 1.6);
         if b.path.is_empty() {
             b.p[1] = to[1];
         }
+    }
+
+    /// Тело дошло до следующей клетки: прошлую может занять другой.
+    fn arrive(&mut self, i: usize, next: u32) {
+        let b = &mut self.bodies[i];
+        if b.mode == Mode::Chase {
+            if self.held.get(&b.node) == Some(&i) {
+                self.held.remove(&b.node);
+            }
+            b.rest = 0.0;
+        }
+        b.node = next;
+        b.path.pop();
     }
 
     /// Тело отвлекли от обыска: точка, до которой оно не дошло, снова ждёт осмотра. Вызывать до `hunt` и `check`.

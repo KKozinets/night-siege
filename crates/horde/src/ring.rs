@@ -98,6 +98,20 @@ impl Patch {
 }
 
 impl Horde {
+    /// Какие клетки заняты погоней: сначала те, где стоят, потом те, куда уже шагают. В узком месте идут друг за другом, а не друг в друге.
+    pub(crate) fn hold(&mut self) {
+        self.held.clear();
+        let chase = |b: &&Body| b.mode == Mode::Chase;
+        for (i, b) in self.bodies.iter().enumerate().filter(|(_, b)| chase(b)) {
+            self.held.entry(b.node).or_insert(i);
+        }
+        for (i, b) in self.bodies.iter().enumerate().filter(|(_, b)| chase(b) && b.speed > 0.0) {
+            if let Some(&n) = b.path.last() {
+                self.held.entry(n).or_insert(i);
+            }
+        }
+    }
+
     /// Раздать места погоне, которая уже рядом с человеком или у запертой двери на пути к нему.
     pub(crate) fn rings(&mut self, env: &Env, humans: &[Human]) {
         self.bodies.iter_mut().for_each(|b| b.spot = None);
@@ -168,24 +182,37 @@ impl Horde {
                     jam += usize::from(d.is_some());
                     self.bodies[i].spot = Some(Spot { cell, door: d });
                 }
-                let settled: Set<u32> = who.iter().filter(|&&i| self.bodies[i].spot.is_some_and(|s| s.cell == self.bodies[i].node)).map(|&i| self.bodies[i].node).collect();
-                for &i in &who {
-                    let b = &self.bodies[i];
-                    let Some(s) = b.spot.filter(|s| s.cell != b.node) else { continue };
-                    // Начатый шаг тело доводит до конца: человек идёт, места меняются, и иначе оно топталось бы на месте.
-                    let step = b.path.last().copied().filter(|n| nav.near[b.node as usize].contains(n) && !settled.contains(n) && patch.id.contains_key(n));
-                    if step.is_some() && b.path.first() == Some(&s.cell) {
-                        continue;
-                    }
-                    let toll = |n: u32| if on(nav.cells[n as usize]) { 12 } else if settled.contains(&n) { 5 } else { 0 };
-                    let way = step.and_then(|n| patch.way(nav, n, s.cell, toll).map(|mut p| {
-                        p.push(n);
-                        p
-                    })).or_else(|| patch.way(nav, b.node, s.cell, toll));
-                    // Туда отсюда не пройти: остаётся на своём месте.
-                    match way {
-                        Some(p) => self.bodies[i].path = p,
-                        None => self.bodies[i].spot = Some(Spot { cell: self.bodies[i].node, door: s.door }),
+                let mut settled: Map<u32, usize> = who.iter().filter(|&&i| self.bodies[i].spot.is_some_and(|s| s.cell == self.bodies[i].node)).map(|&i| (self.bodies[i].node, i)).collect();
+                for &first in &who {
+                    let mut i = first;
+                    // Дорогу загородил тот, кто уже встал: он уходит на дальнее место, а пришедший занимает его. Так круг у дверей не закупоривает вход.
+                    for _ in 0..JAM * 2 {
+                        let b = &self.bodies[i];
+                        let Some(s) = b.spot.filter(|s| s.cell != b.node) else { break };
+                        // Начатый шаг тело доводит до конца: человек идёт, места меняются, и иначе оно топталось бы на месте.
+                        let step = b.path.last().copied().filter(|n| nav.near[b.node as usize].contains(n) && !settled.contains_key(n) && patch.id.contains_key(n));
+                        if step.is_some() && b.path.first() == Some(&s.cell) {
+                            break;
+                        }
+                        let toll = |n: u32| if on(nav.cells[n as usize]) { 12 } else if settled.contains_key(&n) { 5 } else { 0 };
+                        let way = step.and_then(|n| patch.way(nav, n, s.cell, toll).map(|mut p| {
+                            p.push(n);
+                            p
+                        })).or_else(|| patch.way(nav, b.node, s.cell, toll));
+                        let Some(mut way) = way else {
+                            // Туда отсюда не пройти: остаётся на своём месте.
+                            self.bodies[i].spot = Some(Spot { cell: self.bodies[i].node, door: s.door });
+                            break;
+                        };
+                        let Some(k) = way.iter().rposition(|n| settled.contains_key(n)) else {
+                            self.bodies[i].path = way;
+                            break;
+                        };
+                        let Some(o) = settled.remove(&way[k]) else { break };
+                        way.drain(..k);
+                        self.bodies[i].path = way;
+                        (self.bodies[i].spot, self.bodies[o].spot) = (self.bodies[o].spot, Some(s));
+                        i = o;
                     }
                 }
             }
