@@ -241,7 +241,7 @@ impl Game {
     /// Вода перед игроком: клетка и признак «из крана».
     fn water_at(&self, k: usize) -> Option<(Cell, bool)> {
         let me = &self.players[k];
-        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Crop))?;
+        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Crop | B::Flowers))?;
         match self.c.w.get(c) {
             B::Water => Some((c, false)),
             B::Bath | B::Sink if self.time < self.rules.needs.tap => Some((c, true)),

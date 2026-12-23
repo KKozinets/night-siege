@@ -144,8 +144,11 @@ fn pillow(k: &mut Kit, c: V3, r: V3, tilt: f32) {
 }
 
 fn bed(k: &mut Kit, kind: Use, h: u32) {
-    let form = if kind == Use::Ward { 1 } else { [0, 2, 0, 1, 2][h as usize % 5] };
-    let ink = Ink::Tex(cover(h >> 3));
+    // В казарме все койки одной партии и заправлены одинаково.
+    let army = kind == Use::Barrack;
+    let h = if army { 1 << 6 } else { h };
+    let form = if army || kind == Use::Ward { 1 } else { [0, 2, 0, 1, 2][h as usize % 5] };
+    let ink = Ink::Tex(if army { L::Cloth } else { cover(h >> 3) });
     let top = match form {
         1 => 0.50,
         0 => 0.52,
@@ -302,7 +305,7 @@ fn disc_z(k: &mut Kit, c: V3, r: f32, ink: Ink) {
 fn table(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, kind: Use, set: u32, own: u32) {
     let link: Vec<bool> = TURNS.iter().map(|d| get(add(c, *d)) == B::Table).collect();
     let lone = !link.contains(&true);
-    let form = if kind == Use::Class || kind == Use::Public || kind == Use::Ward { 3 } else { [0, 1, 2, 1, 0][set as usize % 5] };
+    let form = if matches!(kind, Use::Class | Use::Public | Use::Ward | Use::Barrack) { 3 } else { [0, 1, 2, 1, 0][set as usize % 5] };
     // Край стола заходит вплотную к соседнему: составные столы сходятся.
     let (z1, x1, z0, x0) = (if link[0] { 1.0 } else { 0.96 }, if link[1] { 1.0 } else { 0.97 }, if link[2] { 0.0 } else { 0.04 }, if link[3] { 0.0 } else { 0.03 });
     let wood = Ink::Tex([L::WoodD, L::Veneer, L::VeneerD][(set >> 3) as usize % 3]);
@@ -471,7 +474,7 @@ fn bottle(k: &mut Kit, [x, y, z]: V3, ink: Ink, h: f32) {
 
 fn chair(k: &mut Kit, kind: Use, set: u32) {
     let form = match kind {
-        Use::Class | Use::Public | Use::Ward | Use::Stairs => 2,
+        Use::Class | Use::Public | Use::Ward | Use::Barrack | Use::Stairs => 2,
         Use::Kitchen => [3, 0, 3, 1][set as usize & 3],
         _ => [0, 1, 0][set as usize % 3],
     };
@@ -735,6 +738,20 @@ fn cabinet(k: &mut Kit, kind: Use, set: u32, own: u32, row: bool) {
             let h = hash([own as i32, i as i32, 0], 3);
             stuff(k, [0, 9, 10, 3, 5, 0, 7, 6, 4, 0][h as usize % 10], [x, 0.9, 0.42 + (h >> 8 & 7) as f32 * 0.02], h >> 12);
         }
+    } else if kind == Use::Barrack {
+        // Солдатская тумбочка: ящик, дверца, сверху кружка или книги.
+        let wood = Ink::Side(L::Veneer);
+        k.soft([0.18, 0.06, 0.05], [0.82, 0.70, 0.62], 0.01, wood, TOP);
+        k.soft([0.15, 0.70, 0.03], [0.85, 0.735, 0.66], 0.01, wood, 0);
+        for (x, z) in [(0.20, 0.08), (0.75, 0.08), (0.20, 0.55), (0.75, 0.55)] {
+            k.slab([x, 0.0, z], [x + 0.05, 0.07, z + 0.05], Ink::Flat(DARK), TOP | DOWN);
+        }
+        for (y0, y1) in [(0.54, 0.68), (0.09, 0.52)] {
+            k.soft([0.20, y0, 0.62], [0.80, y1, 0.637], 0.006, Ink::Side(L::VeneerD), BACK);
+        }
+        k.slab([0.46, 0.60, 0.637], [0.54, 0.62, 0.655], Ink::Flat(CHROME), BACK);
+        k.slab([0.72, 0.30, 0.637], [0.74, 0.38, 0.655], Ink::Flat(CHROME), BACK);
+        stuff(k, [3, 1, 0, 3, 2][own as usize % 5], [0.5, 0.735, 0.34], own >> 5);
     } else if matches!(kind, Use::Public | Use::Ward | Use::Class) {
         // Казённый шкафчик: крашеный металл, застеклённая дверца сверху.
         let ink = Ink::Flat([WHITE, MINT, GREY][set as usize % 3]);

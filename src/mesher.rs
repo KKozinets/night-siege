@@ -1106,6 +1106,30 @@ pub(crate) mod tests {
         assert_eq!(near_wall(true), 0);
     }
 
+    /// Казарма с двумя рядами коек — не больничная палата: у неё своя мебель, ни занавесок, ни таблицы окулиста.
+    #[test]
+    fn barracks_are_not_a_ward() {
+        let kind = |beds: i32| {
+            let r = region(move |[x, y, z]| {
+                let inside = (1..11).contains(&x) && (1..9).contains(&z);
+                if !(0..12).contains(&x) || !(0..10).contains(&z) || !(40..=44).contains(&y) {
+                    B::Air
+                } else if y == 40 || y == 44 {
+                    B::Tile
+                } else if !inside {
+                    B::Brick
+                } else if y == 41 && x % 2 == 1 && matches!(z, 1 | 2 | 7 | 8) && x / 2 + if z > 4 { 5 } else { 0 } < beds {
+                    B::Bed
+                } else {
+                    B::Air
+                }
+            });
+            Rooms::new(&r).style(&r, [5, 41, 5]).map(|s| s.kind)
+        };
+        assert_eq!(kind(4), Some(crate::decor::Use::Ward));
+        assert_eq!(kind(8), Some(crate::decor::Use::Barrack));
+    }
+
     /// Замер, не проверка: cargo test --release -p night-siege column_times -- --ignored --nocapture
     #[test]
     #[ignore]

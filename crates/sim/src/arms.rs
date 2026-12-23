@@ -202,7 +202,7 @@ impl Game {
     /// Пуля летит мгновенно: бьёт стёкла на пути, взрывает баллоны, попадает в тело или в стену.
     fn bullet(&mut self, k: usize, o: V3, d: V3, damage: f32, near: f32, reach: f32) {
         for _ in 0..4 {
-            let wall = self.c.w.ray(o, d, reach, |b| b.solid() && b != B::Fence);
+            let wall = self.c.w.ray(o, d, reach, |b| b.solid() && !b.rail());
             let far = wall.map_or(reach, |w| w.2);
             let body = self.trace(o, d, far);
             if let Some(n) = self.tank_on_ray(o, d, body.map_or(far, |b| b.0)) {
@@ -247,7 +247,7 @@ impl Game {
                 }
             }
         }
-        let wall = self.c.w.ray(o, d, w.reach, |b| b.solid() && b != B::Fence);
+        let wall = self.c.w.ray(o, d, w.reach, |b| b.solid() && !b.rail());
         if let Some((_, i, zone)) = best.filter(|b| wall.is_none_or(|w| w.2 > b.0 - 0.4)) {
             let at = self.horde.bodies[i].p;
             self.wound_body(k, i, w.damage * force, zone, w.stealth, true);
@@ -396,7 +396,7 @@ impl Game {
             s.v[1] -= 9.8 * dt;
             let l = (s.v[0] * s.v[0] + s.v[1] * s.v[1] + s.v[2] * s.v[2]).sqrt();
             let d = s.v.map(|x| x / l);
-            let wall = self.c.w.ray(s.p, d, l * dt, |b| b.solid() && b != B::Fence);
+            let wall = self.c.w.ray(s.p, d, l * dt, |b| b.solid() && !b.rail());
             let far = wall.map_or(l * dt, |w| w.2);
             let odds = self.rules.arrow_break.clone();
             if let Some((_, i, zone)) = self.trace(s.p, d, far) {

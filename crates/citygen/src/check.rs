@@ -239,7 +239,7 @@ impl<'a> Walker<'a> {
                 let (o, g) = ([o[0], o[1] + h, o[2]], [t[0] as f32 + 0.5, t[1] as f32 + 0.5, t[2] as f32 + 0.5]);
                 let l = dist(o, g).max(1e-3);
                 let d = std::array::from_fn(|i| (g[i] - o[i]) / l);
-                self.w.ray(o, d, HAND, |b| !matches!(b, B::Air | B::Water | B::Crop)).is_some_and(|hit| hit.0 == t)
+                self.w.ray(o, d, HAND, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers)).is_some_and(|hit| hit.0 == t)
             })
         })
     }

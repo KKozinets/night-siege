@@ -119,20 +119,30 @@ pub enum B {
     Lamp,
     /// Урна.
     Bin,
+    /// Заборы: кованая решётка, штакетник, лист профнастила.
+    Iron,
+    Picket,
+    Profile,
+    /// Клумба: по ней ходят.
+    Flowers,
 }
 
 impl B {
     /// Сквозь блок проходят тела. Дверь они открывают сами.
     pub fn pass(self) -> bool {
-        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle)
+        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle | B::Flowers)
     }
     /// Блок останавливает игрока.
     pub fn solid(self) -> bool {
-        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle)
+        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle | B::Flowers)
     }
     /// Сквозь блок видно.
     pub fn clear(self) -> bool {
-        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin)
+        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers)
+    }
+    /// Решётчатый забор: сквозь него видно, стреляют и достают руками.
+    pub fn rail(self) -> bool {
+        matches!(self, B::Fence | B::Iron | B::Picket)
     }
     /// Настеленный пол жилой комнаты или кабинета.
     pub fn floor(self) -> bool {
@@ -241,7 +251,7 @@ impl World {
     pub fn stand(&self, c: Cell) -> bool {
         inside(c) && c[1] > 0 && self.get(c).pass() && self.get([c[0], c[1] + 1, c[2]]).pass() && {
             let u = self.get([c[0], c[1] - 1, c[2]]);
-            !u.pass() && u != B::Water && u != B::Leaves && u != B::Pine && !matches!(u, B::Fence | B::Post | B::Lamp | B::Hedge)
+            !u.pass() && u != B::Water && u != B::Leaves && u != B::Pine && !matches!(u, B::Fence | B::Iron | B::Picket | B::Profile | B::Post | B::Lamp | B::Hedge)
         }
     }
     /// Здесь держатся за лестницу: сама ступень или место прямо над верхней.

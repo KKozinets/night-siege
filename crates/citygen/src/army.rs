@@ -504,6 +504,11 @@ impl City {
             self.put(q, u, y, v, B::Locked);
             self.put(q, u, y + 1, v, B::Locked);
         }
+        // Световые колодцы под решёткой: днём видно шкафы и прилавок, пролезть нельзя.
+        for (u, v) in [(2, 5), (5, 5), (8, 5), (5, 2)] {
+            self.put(q, u, y + 3, v, B::Fence);
+            self.put(q, u, y + 4, v, B::Fence);
+        }
         // Дежурный выдавал оружие через решётку.
         self.put(q, 7, y, 2, B::Table);
         self.put(q, 7, y, 1, B::Chair);

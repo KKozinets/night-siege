@@ -937,6 +937,60 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             p.a = f32::from(u8::from(bar && v > 0.03 || rail));
             p
         }
+        L::Iron => {
+            // Прутья с пиками, две полосы и кольцо между ними.
+            let f = (u * 5.0).fract() - 0.5;
+            let tip = if v < 0.12 { 0.16 * (1.0 - (v - 0.07).abs() / 0.07).max(0.0) } else { 0.0 };
+            let ring = v > 0.22 && v < 0.42 && ((f * 0.2).powi(2) + (v - 0.32).powi(2)).sqrt() - 0.075 < 0.0 && ((f * 0.2).powi(2) + (v - 0.32).powi(2)).sqrt() > 0.055 && (u * 5.0) as i32 % 2 == 0;
+            let bar = f.abs() < 0.10 && v > 0.08 || f.abs() < tip || (0.17..0.22).contains(&v) || (0.42..0.46).contains(&v) || (0.86..0.91).contains(&v);
+            let mut p = painted(u, v, rgb(0x23262a), 190);
+            p.a = f32::from(u8::from(bar || ring));
+            p
+        }
+        L::Picket => {
+            // Крашеные рейки с острым верхом, сзади две прожилины.
+            let k = (u * 6.0) as i32;
+            let f = (u * 6.0).fract() - 0.5;
+            let top = 0.04 + 0.05 * hash(k, 0, 191) + f.abs() * 0.16;
+            let slat = f.abs() < 0.36 && v > top;
+            let rail = (0.24..0.33).contains(&v) || (0.70..0.79).contains(&v);
+            let mut p = paint(L::Trim, (u + hash(k, 1, 191)).fract(), v * 0.5);
+            p.c = mul(p.c, if slat { 0.78 + 0.22 * hash(k, 2, 191) - 0.25 * step(0.8, 1.0, v) } else { 0.5 });
+            p.a = f32::from(u8::from(slat || rail));
+            p
+        }
+        L::Profile => {
+            // Гофрированный лист: волна, следы ржавчины от края и от саморезов.
+            let w = ((u * 5.0 * std::f32::consts::TAU).sin() * 2.2).clamp(-1.0, 1.0) * 0.5 + 0.5;
+            let rust = step(0.52, 0.75, fbm(u, v, 5, 4, 192) + 0.25 * step(0.75, 1.0, v));
+            px(mul(mix(rgb(0x6f4a40), rgb(0x6b4a2e), rust * 0.8), (0.72 + 0.3 * w) * (0.9 + 0.2 * fbm(u, v, 3, 3, 193))), w * 0.03, 0.6 + 0.3 * rust)
+        }
+        L::Bloom => {
+            // Кустики: зелень понизу, головки цветов на разной высоте.
+            let mut p = px(rgb(0x47602f), 0.0, 0.9);
+            p.a = 0.0;
+            let y = 1.0 - v;
+            for k in 0..16 {
+                let r = |j: i32| hash(k, j, 194);
+                let (x, tall) = (0.04 + 0.92 * r(0), 0.5 + 0.42 * r(1));
+                let d = (u - x - (r(2) - 0.5) * 0.2 * y).abs();
+                let leaf = 0.05 * (1.0 - (y / (tall * 0.75)).min(1.0));
+                if y < tall && d < 0.008 + leaf {
+                    p.c = mul(rgb(0x4b6a33), 0.7 + 0.5 * r(3));
+                    p.a = 1.0;
+                }
+            }
+            for k in 0..16 {
+                let r = |j: i32| hash(k, j, 194);
+                let (x, tall) = (0.04 + 0.92 * r(0) + (r(2) - 0.5) * 0.2 * (0.5 + 0.42 * r(1)), 0.5 + 0.42 * r(1));
+                let d = ((u - x).powi(2) + (y - tall).powi(2)).sqrt();
+                if d < 0.055 {
+                    p.c = if d < 0.018 { rgb(0xc9a23c) } else { mul([rgb(0xb0453f), rgb(0xd9d2c0), rgb(0xa8558a), rgb(0xc98a35)][(r(4) * 3.99) as usize], 0.85 + 0.3 * r(5)) };
+                    p.a = 1.0;
+                }
+            }
+            p
+        }
         L::Bark => {
             let r = noise(u, v, 24, 5, 64) * 0.6 + noise(u, v, 48, 12, 65) * 0.4;
             let gap = step(0.3, 0.5, r);
