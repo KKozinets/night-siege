@@ -71,6 +71,10 @@ pub struct Body {
     pub speed: f32,
     pub since: f32,
     pub sees: bool,
+    /// Спит стоя: не видит, слышит хуже и ничего не делает, пока не проснётся.
+    pub asleep: bool,
+    /// Время, которое тело вдали от людей ещё не прожило: его считают не каждый шаг.
+    pub(crate) late: f32,
     /// Где тело само в последний раз видело человека, за которым гонится.
     pub(crate) saw: Option<V3>,
     pub(crate) node: u32,
@@ -112,6 +116,8 @@ impl Body {
             speed: 0.0,
             since: 0.0,
             sees: false,
+            asleep: false,
+            late: 0.0,
             saw: None,
             node,
             path: vec![],
@@ -138,12 +144,14 @@ impl Body {
     /// Пойти проверить место и осмотреться там t секунд.
     pub(crate) fn check(&mut self, at: u32, t: f32, lost: bool) {
         self.mode = Mode::Look { at, t, lost };
+        self.asleep = false;
         self.path.clear();
         self.want = Some(at);
     }
     /// Броситься в погоню за человеком who. Кто идёт в лоб, а кто в обход, решает номер тела: стая расходится сама.
     pub(crate) fn hunt(&mut self, i: usize, who: usize, sending: f32) {
         self.mode = Mode::Chase;
+        self.asleep = false;
         self.target = Some(who);
         self.sending = sending;
         self.path.clear();
@@ -430,6 +438,8 @@ impl Horde {
         }
         if l <= s.max(0.05) {
             b.p = [to[0], b.p[1], to[2]];
+            // Вдали от людей шаг большой: остаток времени уходит на следующую клетку, иначе стаи там шли бы медленнее.
+            b.late = dt * (1.0 - l / s).clamp(0.0, 1.0);
             self.arrive(i, next);
         } else {
             b.p[0] += v[0] / l * s;

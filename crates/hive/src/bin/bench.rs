@@ -46,6 +46,8 @@ fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize, us
     let mut rules = Rules::standard();
     rules.modes.density.max = 100.0;
     let density = bodies.div_ceil(PER) as f32 / horde::GROUPS as f32;
+    // Спящих всегда столько, сколько просит Z-01.
+    rules.horde.sleep.bodies = (8000.0 / density).ceil() as usize;
     let mut g = Game::start(Setup { density, ..Setup::new(1, &rules) }, rules).expect("настройки подходят");
     let street = around(&g.nav, g.nav.snap(cell(g.players[0].p)).expect("старт стоит на земле"), 3000, 1).into_iter().find(|&n| g.nav.cells[n as usize][1] == G + 1 && g.c.place_at(g.nav.cells[n as usize]).is_none()).expect("рядом есть улица");
     let mut at = vec![if scene == Scene::Siege { mid(g.nav.cells[street as usize]) } else { [12.5, 40.0, 12.5] }];

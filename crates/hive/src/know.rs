@@ -417,7 +417,7 @@ impl Knowledge {
     fn look(&mut self, v: &View, k: usize) {
         let light = 0.35 + 0.65 * v.sun;
         let f = &mut self.fields[k];
-        for b in v.horde.bodies.iter().filter(|b| b.alive()) {
+        for b in v.horde.bodies.iter().filter(|b| b.alive() && !b.asleep) {
             let c = cell(b.p);
             let s = slot(c[0], c[2]);
             match self.near[s].iter().copied().find(|&i| self.sites[i].r.has(c[0], c[2])) {

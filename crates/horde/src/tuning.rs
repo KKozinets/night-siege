@@ -16,7 +16,17 @@ pub struct Tuning {
     pub reflex: Reflex,
     pub growth: Growth,
     pub lairs: Vec<Lair>,
+    pub sleep: Sleep,
     pub breeds: Breeds,
+}
+
+/// Спящие в домах сверх стай и жильцов.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Sleep {
+    /// Сколько их на город при обычной плотности. Больше 8000 не ставят.
+    pub bodies: usize,
+    /// Во сколько раз ближе обычного спящий слышит шаги и шум.
+    pub ears: f32,
 }
 
 /// Место, где с начала партии много тел.

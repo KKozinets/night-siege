@@ -41,7 +41,8 @@ impl<'a> View<'a> {
     /// Все стаи, в которых кто-то есть. Молчащее тело улей числит там, где оно было.
     pub fn packs(&self) -> Vec<Pack> {
         let mut all: Vec<Pack> = (0..self.horde.groups.len()).map(|g| Pack { g, n: 0, at: [0.0; 3], chase: 0, look: 0 }).collect();
-        let here = |b: &&Body| b.alive() || b.missed;
+        // Спящими улей не командует и о них не знает.
+        let here = |b: &&Body| (b.alive() || b.missed) && !b.asleep;
         for b in self.horde.bodies.iter().filter(here) {
             let p = &mut all[b.group];
             p.n += 1;
