@@ -199,9 +199,9 @@ fn hang(c: &citygen::City, at: [i32; 2], m: &mut [ChunkMesh; LEVELS]) {
     use std::f32::consts::{FRAC_PI_2, PI};
     for &(what, p, face) in c.fittings.iter().filter(|f| [f.1[0].div_euclid(S), f.1[2].div_euclid(S)] == at) {
         let turn = forms::Quat::from_rotation_y([PI, 0.0, -FRAC_PI_2, FRAC_PI_2][face as usize]);
-        let kit = match what { Fitting::Sign => fit::sign(), Fitting::Btr => fit::btr(), Fitting::Truck => fit::truck(), #[allow(unreachable_patterns)] _ => vec![] };
+        let kit = match what { Fitting::Sign => fit::sign(), Fitting::Btr => fit::btr(), Fitting::Truck => fit::truck(), _ => vec![] };
         for (mesh, ink, t) in kit {
-            let layer = match ink { fit::Ink::Olive => L::Cloth, fit::Ink::Iron => L::Metal, fit::Ink::Tire => L::Tire, fit::Ink::Light => L::HeadLight, fit::Ink::Sign => L::Trim };
+            let layer = match ink { fit::Ink::Olive => L::Cloth, fit::Ink::Iron => L::Metal, fit::Ink::Tire => L::Tire, fit::Ink::Light => L::HeadLight, _ => L::Trim };
             for q in mesh.0 {
                 let v = q.map(|v| { let v = turn.turn(t.go(v)); [v[0] + (p[0] - at[0] * S) as f32 + 0.5, v[1] + p[1] as f32, v[2] + (p[2] - at[1] * S) as f32 + 0.5] });
                 let n = unit(cross(sub(v[1], v[0]), sub(v[2], v[0])));

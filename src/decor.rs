@@ -997,6 +997,10 @@ fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, end
             let g = x + e * LAYER;
             k.flat([[g, lo, glass], [g, lo, 0.0], [g, hi, 0.0], [g, hi, glass]], [e, 0.0, 0.0], lime);
             k.sheet([x.min(g), lo], [x.max(g), hi], 0.0, lime);
+            if near {
+                // Окно бывает шире комнаты: сквозь соседнее стекло видно откос с тыла.
+                k.flat([[x, lo, glass], [x, lo, 0.0], [x, hi, 0.0], [x, hi, glass]], [-e, 0.0, 0.0], lime);
+            }
         }
     }
     k.flat([[0.0, hi - LAYER, glass], [w, hi - LAYER, glass], [w, hi - LAYER, 0.0], [0.0, hi - LAYER, 0.0]], [0.0, -1.0, 0.0], lime);
