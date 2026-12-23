@@ -62,9 +62,10 @@ enum Bar {
 /// Чем блок служит звуку. Мебель, заборы, машины и листва ему не мешают.
 fn bar(b: B) -> Bar {
     match b {
-        B::Door | B::Locked | B::Boards | B::Planks => Bar::Door,
-        B::Glass => Bar::Glass,
+        B::Door | B::Locked | B::Boards | B::Planks | B::Steel | B::SteelLocked => Bar::Door,
+        B::Glass | B::Grate => Bar::Glass,
         B::Air | B::DoorOpen | B::Water | B::Ladder | B::Rail | B::Candle | B::Flowers | B::Crop | B::Cloth | B::Slime => Bar::Free,
+        B::SteelOpen | B::Prop | B::Mat | B::Puddle | B::Sash | B::Rope => Bar::Free,
         B::Fence | B::Iron | B::Picket | B::Profile | B::Hedge | B::Leaves | B::Pine | B::Log | B::Post | B::Lamp | B::Bin | B::Cross => Bar::Free,
         B::Bed | B::Sofa | B::Table | B::Tv | B::Bath | B::Stove | B::Sink | B::Toilet | B::Chair | B::Bench | B::CarBody | B::CarGlass => Bar::Free,
         b if b.loot() => Bar::Free,

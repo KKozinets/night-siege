@@ -68,6 +68,16 @@ fn setup_limits() {
     }
 }
 
+/// Размер города меняет город, и зомби в нём столько же на улицу (P-03).
+#[test]
+fn size_changes_the_city() {
+    let [small, usual, large] = SIZES.map(|size| start(Setup { size, ..setup(5) }));
+    let packs = |g: &Game| g.horde.groups.iter().filter(|g| !g.lair).count();
+    assert_eq!([packs(&small), packs(&usual), packs(&large)], [36, 56, 81]);
+    assert!(small.c.places.len() < usual.c.places.len() && usual.c.places.len() < large.c.places.len());
+    assert!(small.origin != usual.origin && usual.origin != large.origin);
+}
+
 /// Стаи не ставятся вплотную, поэтому на самой большой плотности место может кончиться: проверяем, что его хватает.
 #[test]
 fn density_changes_the_horde() {

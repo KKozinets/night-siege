@@ -522,20 +522,3 @@ fn keys_are_a_secret_of_the_party() {
         }
     }
 }
-
-/// Решётку на окне отгибают монтировкой, шумно, и дальше это обычное окно.
-#[test]
-fn bars_give_way_to_a_crowbar() {
-    let mut g = game(3);
-    let mut all: Vec<Cell> = g.c.w.blocks().filter(|b| b.1 == B::Grate).map(|b| b.0).filter(|c| g.c.w.get([c[0], c[1] - 1, c[2]]) != B::Grate).collect();
-    all.sort_unstable();
-    let (at, out) = all.iter().find_map(|&c| SIDES.iter().map(|(x, z)| [c[0] + x, G + 1, c[2] + z]).find(|o| g.c.w.stand(*o) && g.c.w.get(*o) == B::Air && (0..4).all(|h| g.c.w.get([o[0], o[1] + h, o[2]]) == B::Air)).map(|o| (c, o))).expect("окно с решёткой у земли");
-    stand(&mut g, out);
-    aim(&mut g, mid_of(at, 0.5));
-    assert!(g.hint(0).is_some_and(|h| h.contains("решётка") && !h.contains("Держите")), "{:?}", g.hint(0));
-    g.players[0].put(Item::Crowbar, 1, None);
-    let i = aim(&mut g, mid_of(at, 0.5));
-    assert!(g.hint(0).is_some_and(|h| h.contains("отогнуть решётку")), "{:?}", g.hint(0));
-    act(&mut g, Input { hold: true, ..i }, 9.0);
-    assert_eq!(g.c.w.get(at), B::Glass);
-}

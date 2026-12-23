@@ -25,6 +25,8 @@ const TAKES: usize = 4;
 const FAINT: f32 = 0.012;
 /// Во сколько раз тише звук за каждой следующей стеной. Первая ещё и глушит верха.
 const WALL: f32 = 0.55;
+/// Во сколько раз свои шаги тише чужих: к своим человек не прислушивается.
+const OWN: f32 = 0.6;
 /// Выше этого через стену не проходит, герц.
 const MUFFLED: f32 = 380.0;
 
@@ -665,6 +667,9 @@ struct Bank {
     crackle: f32,
     /// Где прозвучал свой прошлый шаг.
     trod: Vec3,
+    /// Которая нога ступит следующей и шаг, который вот-вот прозвучит: ждать секунд, чем, громкость, скорость записи.
+    left: bool,
+    stride: Option<(f32, Kind, f32, f32)>,
     /// Удары тел, которые прозвучат чуть позже: партия шлёт их ровно раз в 0,9 секунды, а живые так не бьют.
     later: Vec<(f32, Kind, Vec3)>,
     /// Кто замахивается и кто жив: по разнице с прошлым кадром слышны рык и падение.
@@ -736,7 +741,7 @@ fn setup(mut commands: Commands, mut clips: ResMut<Assets<Clip>>) {
         let clip = Clip { s: all[k as usize].takes[0].clone(), wall: None, room: Room::OPEN };
         commands.spawn((Breeze(k), AudioPlayer(clips.add(clip)), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::SILENT, ..default() }));
     }
-    commands.insert_resource(Bank { all, r: Rng::new(5), groan: 3.0, paces: vec![], crackle: 0.0, trod: Vec3::INFINITY, later: vec![], raised: vec![], living: vec![], mood: 4.0, cricket: 0.0, pant: 0.0, heard: None, speech: None, chorus: None });
+    commands.insert_resource(Bank { all, r: Rng::new(5), groan: 3.0, paces: vec![], crackle: 0.0, trod: Vec3::INFINITY, left: false, stride: None, later: vec![], raised: vec![], living: vec![], mood: 4.0, cricket: 0.0, pant: 0.0, heard: None, speech: None, chorus: None });
 }
 
 /// Сколько стен и закрытых дверей между ушами и звуком. Больше трёх считать незачем.
@@ -777,6 +782,17 @@ impl Ears<'_, '_, '_> {
     /// Голос тела: у одного и того же он всегда один.
     fn say(&mut self, k: Kind, at: Vec3, id: u32) -> bool {
         self.sound(k, at, 1.0, Some(id as usize))
+    }
+    /// Свой шаг: звучит в голове, без направления, из комнаты вокруг.
+    fn tread(&mut self, k: Kind, gain: f32, speed: f32) {
+        let volume = k.level().0 * gain * self.set.volume(k.group());
+        if volume > 0.0 {
+            let room = self.room(self.eye);
+            let v = &mut self.bank.all[k as usize];
+            v.last = (v.last + self.bank.r.range(1, v.takes.len() as i32) as usize) % v.takes.len();
+            let clip = Clip { s: v.takes[v.last].clone(), wall: None, room };
+            self.commands.spawn((Spent::after(&clip), AudioPlayer(self.clips.add(clip)), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed, ..default() }));
+        }
     }
     /// Слышно ли звук; `gain` — насколько он громче обычного.
     fn play(&mut self, k: Kind, at: Vec3, gain: f32) -> bool {
@@ -942,16 +958,25 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
                 if own && ears.bank.trod.distance_squared(p) < 0.9 * 0.9 {
                     continue;
                 }
-                let gain = if own && me.running { 1.6 } else { 1.0 } * (0.8 + ears.bank.r.f() * 0.4);
                 if own {
                     ears.bank.trod = p;
+                    // Партия шлёт шаги ровно через 1,9 блока. Живой человек не метроном: ноги у него ступают чуть по-разному.
+                    let (left, r) = (ears.bank.left, &mut ears.bank.r);
+                    let gain = OWN * if me.running { 1.6 } else { 1.0 } * if left { 1.0 } else { 0.83 } * (0.86 + r.f() * 0.28);
+                    ears.bank.stride = Some((r.f() * 0.04 + if left { 0.012 } else { 0.0 }, k, gain, if left { 1.0 } else { 1.06 } * (0.97 + r.f() * 0.06)));
+                    ears.bank.left = !left;
+                } else {
+                    let gain = 0.8 + ears.bank.r.f() * 0.4;
+                    ears.play(k, p + Vec3::Y, gain);
                 }
-                ears.play(k, p + Vec3::Y, gain);
                 continue;
             }
             (k, _) => k,
         };
         ears.emit(k, p + Vec3::Y);
+    }
+    if let Some((wait, k, gain, speed)) = ears.bank.stride.take() {
+        if wait > dt { ears.bank.stride = Some((wait - dt, k, gain, speed)) } else { ears.tread(k, gain, speed) }
     }
     // Под итогом партии тела застыли: ни стонов, ни огня.
     if view.summary.is_some() {
@@ -1082,7 +1107,7 @@ fn sample(mut commands: Commands, mut set: ResMut<Settings>, mut clips: ResMut<A
 }
 
 fn begin(mut bank: ResMut<Bank>) {
-    (bank.trod, bank.paces, bank.later) = (Vec3::INFINITY, vec![], vec![]);
+    (bank.trod, bank.stride, bank.paces, bank.later) = (Vec3::INFINITY, None, vec![], vec![]);
     (bank.raised, bank.living, bank.mood) = (vec![], vec![], 4.0);
     (bank.heard, bank.speech, bank.chorus) = (None, None, None);
 }

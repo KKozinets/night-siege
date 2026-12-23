@@ -157,7 +157,8 @@ fn street(g: &mut Game, keep: usize) -> V3 {
     let k = g.horde.bodies.iter().position(|b| b.p[1] < (G + 2) as f32 && clear(b.p)).expect("тело на улице");
     g.horde.bodies.swap(0, k);
     g.horde.bodies.iter_mut().skip(keep).for_each(|b| b.mode = Mode::Dead);
-    // Засада слышит дальше других.
+    // Засада и слепые слышат дальше других, а слепые ещё и не видят следов.
+    g.horde.bodies.iter_mut().for_each(|b| b.breed = Breed::Plain);
     g.horde.groups.iter_mut().for_each(|g| g.task = Task::Rest);
     g.horde.bodies[0].p
 }

@@ -216,9 +216,9 @@ impl B {
             b => b,
         }
     }
-    /// За этот блок цепляется рука и взгляд игрока. Воздух, посевы и то, что лежит на полу, луч пропускает.
+    /// За этот блок цепляется рука и взгляд игрока. Воздух, посевы, лестницу и то, что лежит на полу, луч пропускает.
     pub fn grab(self) -> bool {
-        !matches!(self, B::Air | B::Water | B::Crop | B::Flowers | B::Mat | B::Puddle | B::Rope)
+        !matches!(self, B::Air | B::Water | B::Ladder | B::Crop | B::Flowers | B::Mat | B::Puddle | B::Rope)
     }
     /// По этому лезут вверх и вниз. Тела лазят только по лестницам.
     pub fn grip(self) -> bool {

@@ -80,7 +80,7 @@ impl Game {
                 b if b.loot() => {
                     let base = self.box_at(c)?;
                     let push = if b == B::Wardrobe && self.prop_spot(k).is_some() { ".  B: подпереть им дверь" } else { "" };
-                    return Some(if !self.opened.contains(&base) { format!("Держите E: обыскать {}{push}", b.name()) } else if self.loot[&base].is_empty() { format!("Пусто{push}") } else { format!("Держите E: взять оставшееся: {}{push}", self.names(&self.loot[&base])) });
+                    return Some(if self.bare(base) { format!("Пусто, вынесли до вас{push}") } else if !self.opened.contains(&base) { format!("Держите E: обыскать {}{push}", b.name()) } else if self.loot[&base].is_empty() { format!("Пусто{push}") } else { format!("Держите E: взять оставшееся: {}{push}", self.names(&self.loot[&base])) });
                 }
                 _ => {}
             }
@@ -243,7 +243,7 @@ impl Game {
             let l = &self.rules.ways.list[w];
             if l.knock && (had / 1.5) as i32 != ((had - dt) / 1.5) as i32 {
                 let (r, s) = (l.noise, l.sound);
-                self.fx.push((Fx::Boards, mid(c)));
+                self.fx.push((if self.c.w.get(c) == B::Grate { Fx::Clang } else { Fx::Boards }, mid(c)));
                 self.noise(mid(c), s, r);
             }
         }

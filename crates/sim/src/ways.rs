@@ -58,13 +58,7 @@ impl Game {
                     let at = self.prop_base(c);
                     return Some((at, if self.before_prop(k, at) { Gate::Prop } else { Gate::Shove }));
                 }
-                B::Grate => {
-                    let mut at = c;
-                    while self.c.w.get([at[0], at[1] - 1, at[2]]) == B::Grate {
-                        at[1] -= 1;
-                    }
-                    return Some((at, Gate::Bars));
-                }
+                B::Grate => return Some((self.grate(c)[0], Gate::Bars)),
                 b if b.partition() => {
                     let at = [c[0], cell(me.p)[1], c[2]];
                     let gate = if b.planking() { Gate::Planking } else { Gate::Partition };
@@ -114,8 +108,8 @@ impl Game {
         let head = match gate {
             Gate::Lock => self.c.flats.get(&at).map_or("Дверь заперта".into(), |n| format!("Квартира {n} заперта")),
             Gate::Steel if all.is_empty() => return Some(format!("{}. Нужен ключ или отмычка, иначе только взрывчатка", door("Железная дверь на замке"))),
-            Gate::Bars if all.is_empty() => return Some("На окне решётка. Её возьмёт монтировка или взрывчатка".into()),
-            Gate::Bars => "На окне решётка".into(),
+            Gate::Bars if all.is_empty() => return Some("Окно за решёткой. Нужна монтировка или кувалда".into()),
+            Gate::Bars => "Окно за решёткой".into(),
             Gate::Steel => door("Железная дверь на замке"),
             Gate::Prop => "Дверь изнутри подпёрта шкафом".into(),
             _ => String::new(),
@@ -162,15 +156,9 @@ impl Game {
             }
             B::Prop => self.prop_aside(k, at),
             B::Grate => {
-                // Стекло за решёткой цело: дальше это обычное окно.
-                let mut c = at;
-                while self.c.w.get(c) == B::Grate {
-                    self.c.w.set(c, B::Glass);
-                    c[1] += 1;
-                }
-                self.windows.insert(at, true);
+                self.unbar(at);
                 self.horde.traces.leave(Clue::Breach, at, self.time);
-                self.fx.push((Fx::Boards, mid(at)));
+                self.fx.push((Fx::Clang, mid(at)));
             }
             B::Glass if w.by == By::Hands => self.swing_sash(at, true),
             B::Glass => {

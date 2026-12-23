@@ -3,6 +3,7 @@
 //! Числа баланса лежат в data/*.ron (см. `rules`).
 mod arms;
 mod away;
+mod bars;
 mod bombs;
 pub mod bot;
 mod deeds;
@@ -37,6 +38,7 @@ pub use stray::Stray;
 pub use weather::{Air, Sky, Weather, open_sky, sheds};
 
 use citygen::City;
+pub use citygen::{SIZES, Size};
 use horde::{Env, Human};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -167,7 +169,7 @@ impl Game {
     pub fn start_secret(setup: Setup, mut rules: Rules, secret: u64) -> Result<Self, String> {
         setup.check(&rules)?;
         rules.tune(&setup);
-        let c = City::shared(setup.seed);
+        let c = City::shared(setup.seed, setup.size);
         let nav = Nav::new(&c.w);
         let start = mid(c.start);
         let mut g = Game {
