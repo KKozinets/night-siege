@@ -195,6 +195,17 @@ fn main() -> AppExit {
         log.custom_layer = logbook::layer;
     }
     let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(log);
+    // Осторожное рисование для Mali и после вылета: его включает android/java/night/siege/Game.java, на компьютере — переменная.
+    // Драйвер Mali падает, когда шейдеры собирают два потока сразу, поэтому фоновый поток один. Список мешей готовит
+    // процессор, а не вычислительный шейдер: этот путь у Bevy для старых видеокарт.
+    let plugins = if std::env::var_os("NIGHT_SIEGE_PLAIN").is_none() {
+        plugins
+    } else {
+        use bevy::{app::{TaskPoolOptions, TaskPoolPlugin}, pbr::PbrPlugin};
+        let mut o = TaskPoolOptions::default();
+        o.async_compute.max_threads = 1;
+        plugins.set(TaskPoolPlugin { task_pool_options: o }).set(PbrPlugin { use_gpu_instance_buffer_builder: false, ..default() })
+    };
     // Драйверы телефонов заявляют больше, чем выдерживают: просим только то, без чего картинки не будет.
     canvas::AS_PHONE.store(args.phone, std::sync::atomic::Ordering::Relaxed);
     let plugins = if !canvas::phone() {

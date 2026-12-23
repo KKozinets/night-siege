@@ -36,6 +36,12 @@ public class Game extends NativeActivity {
         try {
             Os.setenv("APPDATA", getFilesDir().getPath(), true);
             Os.setenv("USERNAME", Build.MODEL, true);
+            // Осторожное рисование (src/main.rs): у Mali драйвер падает, когда шейдеры собирают два потока сразу.
+            // Проверено без него только на Snapdragon. После вылета осторожно и там.
+            boolean known = Build.SOC_MANUFACTURER.equals("QTI") || Build.SOC_MANUFACTURER.equalsIgnoreCase("Qualcomm");
+            if (!known || Start.memory(this).getBoolean("plain", false)) {
+                Os.setenv("NIGHT_SIEGE_PLAIN", "1", true);
+            }
         } catch (ErrnoException e) {
             throw new IllegalStateException(e);
         }
