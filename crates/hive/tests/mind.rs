@@ -123,7 +123,7 @@ fn new_mind_joins_an_old_party() {
 fn house_with_a_human_is_surrounded_and_searched() {
     let mut g = game(3, [12.5, 40.0, 12.5]);
     // Улей в полной силе: в первые сутки рядом с домом может не быть послушной стаи.
-    g.lived = 12_000.0;
+    g.day = 9;
     let mut m = Mind::new(&g);
     m.tick(&mut g);
     let house = m.know.sites.iter().position(|s| s.floors > 2 && s.r.x0 > 300 && s.r.z0 > 300).expect("дом в городе");
@@ -141,7 +141,7 @@ fn house_with_a_human_is_surrounded_and_searched() {
 fn hive_stops_falling_for_decoys() {
     let mut g = game(3, [12.5, 40.0, 12.5]);
     // Улей в полной силе: в первые сутки рядом с домом может не быть послушной стаи.
-    g.lived = 12_000.0;
+    g.day = 9;
     let mut m = Mind::new(&g);
     m.tick(&mut g);
     let house = m.know.sites.iter().position(|s| s.floors > 2 && s.r.x0 > 300 && s.r.z0 > 300).expect("дом в городе");
@@ -153,7 +153,7 @@ fn hive_stops_falling_for_decoys() {
         g.events.push(noise());
         m.tick(&mut g);
         let rings = m.orders.iter().any(|o| o.contains(&ring));
-        assert_eq!(m.know.habits.fooled(), n == 2, "шум {n}");
+        assert_eq!(m.know.habits.fooled(6), n == 2, "шум {n}");
         assert!(rings == (n < 2) || n == 1, "шум {n}: {:?}", m.orders);
         g.time += 5.0;
         g.events.push(Event::Done { g: 0, what: String::new(), search: true, place: Some(house) });
@@ -221,9 +221,9 @@ fn packs_are_not_thrown_back_and_forth() {
     }
     let worst = count.iter().max().copied().unwrap_or(0);
     // В начале партии разум командует только частью стай.
-    let mean = count.iter().sum::<i32>() as f32 / (g.horde.groups.len() as f32 * g.rules.horde.growth.mind);
+    let mean = count.iter().sum::<i32>() as f32 / (g.horde.groups.len() as f32 * g.rules.horde.minds[0]);
     println!("приказов стае за 4 минуты: в среднем {mean}, больше всего {worst}");
-    assert!(mean > 0.9, "стаи стоят без дела");
+    assert!(mean > 0.45, "стаи стоят без дела");
     assert!(worst <= 6 && mean < 3.5, "стаи мечутся: в среднем {mean}, худшая {worst}");
 }
 
@@ -286,7 +286,7 @@ fn siege_closes_every_way_out() {
     for seed in [2, 3, 5, 7] {
         let mut g = game(seed, [12.5, 40.0, 12.5]);
         // Улей в полной силе: командует всеми стаями.
-        g.lived = 3600.0;
+        g.day = 9;
         let mut m = Mind::new(&g);
         let near = |i: usize| g.horde.bodies.iter().filter(|b| m.know.sites[i].gap(b.p) < 90.0).count();
         let house = (0..m.know.sites.len()).filter(|&i| m.know.sites[i].floors > 1 && !m.know.links[i].is_empty()).max_by_key(|&i| (near(i), i)).expect("дом с проходом к соседу");
@@ -307,9 +307,11 @@ fn siege_closes_every_way_out() {
             }
         }
         let has = |what: &str, i: usize| orders.iter().any(|o| o.contains(&format!("{what} здание {}", i + 1)));
-        assert!(has("окружить", house) && has("обыскать", house), "сид {seed}, дом {}: {orders:?}", house + 1);
+        // Ловушка тоже держит дом, только один выход у неё свободен нарочно.
+        let trap = has("запереть со щелью", house);
+        assert!((has("окружить", house) || trap) && has("обыскать", house), "сид {seed}, дом {}: {orders:?}", house + 1);
         assert!(m.know.links[house].iter().any(|l| has("окружить", l.0)), "сид {seed}, дом {}: соседа не закрыли, {orders:?}", house + 1);
-        assert!(held.iter().all(|h| *h), "сид {seed}, дом {}: выходы {edge:?}, закрыты {held:?}", house + 1);
+        assert!(held.iter().filter(|h| !**h).count() <= usize::from(trap), "сид {seed}, дом {}: выходы {edge:?}, закрыты {held:?}", house + 1);
     }
 }
 
@@ -319,9 +321,7 @@ fn packs_do_not_clump_at_a_house() {
     let (mut all, mut stacked) = (0, 0);
     for seed in [2, 5, 7, 12] {
         let mut g = game(seed, [12.5, 40.0, 12.5]);
-        g.lived = 3600.0;
-        // Новые стаи здесь ни при чём: за пропущенный час они пришли бы все разом.
-        g.rules.horde.growth.most = 0;
+        g.day = 9;
         let mut m = Mind::new(&g);
         let near = |i: usize| g.horde.bodies.iter().filter(|b| m.know.sites[i].gap(b.p) < 90.0).count();
         let house = (0..m.know.sites.len()).filter(|&i| m.know.sites[i].floors > 1).max_by_key(|&i| (near(i), i)).expect("жилой дом");

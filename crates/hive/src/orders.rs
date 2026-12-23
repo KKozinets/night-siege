@@ -19,16 +19,19 @@ pub enum Act {
     Guard,
     Ambush,
     Surround,
+    /// Окружить, но один выход оставить свободным и спрятаться напротив него.
+    Trap,
     Split,
     Merge,
 }
 /// Имена дел в ответе разума и по-русски для журнала.
-const ACTS: [(Act, &str, &str); 7] = [
+const ACTS: [(Act, &str, &str); 8] = [
     (Act::Go, "go", "идти"),
     (Act::Search, "search", "обыскать"),
     (Act::Guard, "guard", "сторожить"),
     (Act::Ambush, "ambush", "засада"),
     (Act::Surround, "surround", "окружить"),
+    (Act::Trap, "trap", "запереть со щелью"),
     (Act::Split, "split", "разделить"),
     (Act::Merge, "merge", "слить"),
 ];
@@ -207,6 +210,11 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
             spots.retain(|n| seen.insert(*n));
             (Task::Surround, if spots.is_empty() { around(&g.nav, node, 24, 12) } else { spots })
         }
+        Act::Trap => {
+            let p = place.ok_or("ловушку ставят только у здания")?;
+            let (spots, hide) = snare(g, g.c.places[p].r, &ring(g, 3)).ok_or("напротив выходов негде спрятаться")?;
+            (Task::Trap { hide }, spots)
+        }
         Act::Ambush => (Task::Ambush, around(&g.nav, node, 24, 9)),
         Act::Guard => {
             let r = ring(g, 3);
@@ -218,6 +226,32 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
     let say = format!("стая {} {} {label}{floor}", k + 1, o.act.name());
     g.horde.order(&mut g.rng, k, task, format!("{label}{floor}"), spots, place);
     Ok(say)
+}
+
+/// На сколько клеток от свободного выхода прячется засада и насколько кольцо от него отступает.
+const HIDE: std::ops::Range<f32> = 11.0..32.0;
+const GAP: f32 = 15.0;
+/// Места для ловушки: свободным остаётся выход, напротив которого лучше всего спрятаться, остальные закрыты.
+/// Сначала посты, потом где прятаться.
+fn snare(g: &Game, r: Rect, ring: &[u32]) -> Option<(Vec<u32>, Vec<u32>)> {
+    let cells = &g.nav.cells;
+    let exits: Vec<Exit> = ways(&g.c, &g.nav, r).into_iter().filter(|e| g.main(e.post)).collect();
+    let lairs = |e: &Exit| -> Vec<u32> {
+        let door = [mid(e.at)[0], e.at[1] as f32 + 1.6, mid(e.at)[2]];
+        let hidden = |n: &u32| {
+            let c = cells[*n as usize];
+            let far = crate::know::flat(mid(c), mid(e.at));
+            HIDE.contains(&far) && c[1] == G + 1 && !r.has(c[0], c[2]) && g.main(*n) && !g.c.w.sees(door, [mid(c)[0], c[1] as f32 + 1.5, mid(c)[2]])
+        };
+        around(&g.nav, e.post, 160, 5).into_iter().filter(hidden).take(6).collect()
+    };
+    let (gap, lairs) = exits.iter().enumerate().map(|(i, e)| (i, lairs(e))).filter(|l| l.1.len() >= 3).max_by_key(|(i, l)| (l.len(), std::cmp::Reverse(*i)))?;
+    let door = mid(exits[gap].at);
+    let away = |n: &u32| crate::know::flat(mid(cells[*n as usize]), door) > GAP;
+    let posts = exits.iter().enumerate().filter(|(i, _)| *i != gap).map(|(_, e)| e.post).chain(apart(ring)).filter(away);
+    let mut seen = HashSet::new();
+    let posts: Vec<u32> = posts.filter(|n| seen.insert(*n)).collect();
+    (!posts.is_empty()).then_some((posts, lairs))
 }
 
 /// Выход дома на улицу.
