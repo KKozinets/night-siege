@@ -23,7 +23,7 @@ pub struct Menu {
     pub warning: Option<String>,
     pub page: Page,
     /// Сохранения, новые сверху, и то, которое просят удалить.
-    pub saves: Vec<(String, save::Meta)>,
+    pub saves: Vec<save::Slot>,
     doomed: Option<usize>,
     rules: Rules,
 }
@@ -31,6 +31,10 @@ impl Menu {
     pub fn new(seed: u64) -> Self {
         let rules = Rules::standard();
         Menu { setup: Setup::new(seed, &rules), error: None, warning: None, page: Page::Home, saves: vec![], doomed: None, rules }
+    }
+    /// Последнее сохранение, которое открывается: партии по сети или на одного.
+    pub fn latest(&self, lan: bool) -> Option<(String, save::Meta)> {
+        self.saves.iter().find_map(|s| s.meta.as_ref().ok().filter(|m| lan != m.seats.is_empty()).map(|m| (s.slot.clone(), m.clone())))
     }
     /// Первое нажатие спрашивает, второе удаляет.
     pub fn erase(&mut self, k: usize) {
@@ -40,7 +44,7 @@ impl Menu {
         }
         self.doomed = None;
         if k < self.saves.len() {
-            match save::Shelf::default().remove(&self.saves[k].0) {
+            match save::Shelf::default().remove(&self.saves[k].slot) {
                 Ok(()) => {
                     self.saves.remove(k);
                 }
@@ -102,6 +106,9 @@ struct Root;
 struct Wait;
 #[derive(Component)]
 struct Saved;
+/// Пункты главной страницы: зависят от сохранений.
+#[derive(Component)]
+struct Doors;
 #[derive(Component, Clone, Copy)]
 enum Label {
     Seed,
@@ -128,22 +135,7 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, back:
         p.spawn((Page::Home, full())).with_children(|p| {
             p.spawn(at(LEFT, TOP - 4.0)).with_child(stencil(&f, "NIGHT SIEGE", 110.0, 600, BONE));
             p.spawn(Node { max_width: px(900), ..at(LEFT, TOP + 150.0) }).with_child((Label::Warning, text(&f, "", TEXT, BONE)));
-            p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
-                if let Some((_, m)) = menu.saves.iter().find(|s| s.1.seats.is_empty()) {
-                    p.spawn(row(28.0)).with_children(|p| {
-                        p.spawn(item(&f, "Продолжить", ITEM, Press::Load(false)));
-                        p.spawn(text(&f, label(m), TEXT, DIM));
-                    });
-                }
-                p.spawn(item(&f, "Новая партия", ITEM, Press::Page(Page::New)));
-                if menu.saves.len() > 1 {
-                    p.spawn(item(&f, "Сохранения", ITEM, Press::Page(Page::Saves)));
-                }
-                p.spawn(item(&f, "Игра по сети", ITEM, Press::Page(Page::Net)));
-                p.spawn(item(&f, "Управление", ITEM, Press::Page(Page::Help)));
-                p.spawn(item(&f, "Настройки", ITEM, Press::Page(Page::Settings)));
-                p.spawn(item(&f, "Выйти", ITEM, Press::Quit));
-            });
+            p.spawn((Doors, Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }));
         });
         p.spawn((Page::Saves, full())).with_children(|p| {
             p.spawn(title(&f, "СОХРАНЕНИЯ"));
@@ -169,20 +161,46 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, back:
     });
 }
 
-/// Список сохранений: собирается заново, когда одно удалили или спросили об удалении.
+/// Главная страница и список сохранений: собираются заново, когда одно удалили или спросили об удалении.
 #[allow(clippy::type_complexity)]
-fn list(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, all: Query<Entity, With<Saved>>, fresh: Query<(), Added<Saved>>, mut was: Local<(Vec<String>, Option<usize>)>) {
-    let now = (menu.saves.iter().map(|s| s.0.clone()).collect(), menu.doomed);
+fn list(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, all: Query<Entity, With<Saved>>, doors: Query<Entity, With<Doors>>, fresh: Query<(), Added<Saved>>, mut was: Local<(Vec<String>, Option<usize>)>) {
+    let now = (menu.saves.iter().map(|s| s.slot.clone()).collect(), menu.doomed);
     if *was == now && fresh.is_empty() {
         return;
     }
     *was = now;
+    for e in &doors {
+        commands.entity(e).despawn_children().with_children(|p| {
+            if let Some((_, m)) = menu.latest(false) {
+                p.spawn(row(28.0)).with_children(|p| {
+                    p.spawn(item(&f, "Продолжить", ITEM, Press::Load(false)));
+                    p.spawn(text(&f, label(&m), TEXT, DIM));
+                });
+            }
+            p.spawn(item(&f, "Новая партия", ITEM, Press::Page(Page::New)));
+            if !menu.saves.is_empty() {
+                p.spawn(item(&f, "Сохранения", ITEM, Press::Page(Page::Saves)));
+            }
+            p.spawn(item(&f, "Игра по сети", ITEM, Press::Page(Page::Net)));
+            p.spawn(item(&f, "Управление", ITEM, Press::Page(Page::Help)));
+            p.spawn(item(&f, "Настройки", ITEM, Press::Page(Page::Settings)));
+            p.spawn(item(&f, "Выйти", ITEM, Press::Quit));
+        });
+    }
     for e in &all {
         commands.entity(e).despawn_children().with_children(|p| {
-            for (k, (_, m)) in menu.saves.iter().enumerate() {
+            if menu.saves.is_empty() {
+                p.spawn(text(&f, "Сохранений нет", TEXT, BONE));
+            }
+            for (k, s) in menu.saves.iter().enumerate() {
                 p.spawn(Node { flex_shrink: 0.0, ..row(36.0) }).with_children(|p| {
-                    p.spawn(Node { width: px(760), flex_shrink: 0.0, overflow: Overflow::clip(), ..default() }).with_child(item(&f, label(m), 32.0, Press::Open(k)));
-                    p.spawn(Node { width: px(330), flex_shrink: 0.0, ..default() }).with_child(text(&f, ago(m), TEXT, DIM));
+                    let mut e = p.spawn(Node { width: px(760), flex_shrink: 0.0, overflow: Overflow::clip(), ..default() });
+                    match &s.meta {
+                        Ok(m) => e.with_child(item(&f, label(m), 32.0, Press::Open(k))),
+                        // Такое не открыть: вместо города причина.
+                        Err(e2) => e.with_child(text(&f, e2.to_string(), TEXT, DIM)),
+                    };
+                    p.spawn(Node { width: px(330), flex_shrink: 0.0, ..default() }).with_child(text(&f, ago(s.at), TEXT, DIM));
                     p.spawn(item(&f, if menu.doomed == Some(k) { "Точно удалить" } else { "Удалить" }, 28.0, Press::Erase(k)));
                 });
             }
@@ -209,7 +227,7 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     line(p, "Режим", &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             choice(p, &[("Выжить", Press::Escape(false)), ("Побег", Press::Escape(true))]);
-            p.spawn((Label::Goal, text(f, "", TEXT, DIM)));
+            p.spawn(Node { max_width: px(620), ..default() }).with_child((Label::Goal, text(f, "", TEXT, DIM)));
         });
     });
     line(p, "Сложность", &mut |p| {
