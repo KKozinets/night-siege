@@ -2,6 +2,7 @@
 use crate::{Phase, mesher::S, player::Eye, quality::Quality, session::Session, weather::{Gloom, Painted}};
 use bevy::{
     asset::embedded_asset,
+    camera::Exposure,
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, FogVolume, NotShadowCaster, NotShadowReceiver, VolumetricFog, VolumetricLight},
     prelude::*,
     render::render_resource::{AsBindGroup, ShaderType},
@@ -9,14 +10,31 @@ use bevy::{
 };
 use std::f32::consts::PI;
 
-#[derive(Clone, Copy, Default, ShaderType)]
-struct SkyParams {
+/// То же, что `Sky` в `shaders/heaven.wesl`.
+#[derive(Clone, Copy, Default, Debug, ShaderType)]
+pub struct SkyParams {
     zenith: Vec4,
     horizon: Vec4,
     sun: Vec4,
     moon: Vec4,
     glow: Vec4,
-    air: Vec4,
+    /// Тучи, туман, дождь.
+    pub air: Vec4,
+}
+impl SkyParams {
+    /// Разницы на глаз нет.
+    pub fn near(&self, b: &SkyParams) -> bool {
+        let all = |s: &SkyParams| [s.zenith, s.horizon, s.sun, s.moon, s.glow, s.air];
+        all(self).into_iter().zip(all(b)).all(|(a, b)| (a - b).abs().cmple(Vec4::splat(0.0015) + b.abs() * 0.004).all())
+    }
+}
+
+/// Небо этого кадра для тех, кто его отражает.
+#[derive(Resource, Default)]
+pub struct Heaven {
+    pub sky: SkyParams,
+    /// Свет на ровной земле под открытым небом, в тех же единицах, что цвета неба.
+    pub light: Vec3,
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
@@ -122,6 +140,7 @@ fn update(
     mut haze: Single<(&mut Transform, &mut FogVolume), (With<Haze>, Without<Beam>, Without<Dome>)>,
     mut mats: ResMut<Assets<SkyMaterial>>,
     mut ambient: ResMut<GlobalAmbientLight>,
+    mut heaven: ResMut<Heaven>,
 ) {
     let h = hour(session.now().clock);
     // Общая светлота: и солнце над горизонтом, и заря.
@@ -143,9 +162,10 @@ fn update(
     let (dome, at, seen) = &mut *dome;
     at.translation = eye.0.translation();
     **seen = Visibility::Visible;
+    heaven.sky = SkyParams { zenith: zenith.extend(if quality.rich() { 5.0 } else { 3.0 }), horizon: edge.extend(1.0), sun: h.sun.extend(h.day.max(h.dusk * 0.8) * (1.0 - hidden)), moon: h.moon.extend(h.night * (1.0 - hidden)), glow: glow.extend((1.0 - light * 1.4).max(0.0) * (1.0 - hidden)), air: Vec4::new(air.cloud, air.fog, 0.0, 0.0) };
     if let Some(mut m) = mats.get_mut(&dome.0) {
         m.last = !quality.rich();
-        m.p = SkyParams { zenith: zenith.extend(if quality.rich() { 5.0 } else { 3.0 }), horizon: edge.extend(1.0), sun: h.sun.extend(h.day.max(h.dusk * 0.8) * (1.0 - hidden)), moon: h.moon.extend(h.night * (1.0 - hidden)), glow: glow.extend((1.0 - light * 1.4).max(0.0) * (1.0 - hidden)), air: Vec4::new(air.cloud, air.fog, 0.0, 0.0) };
+        m.p = heaven.sky;
     }
 
     let (beam, dir) = &mut *beam;
@@ -165,6 +185,9 @@ fn update(
     ambient.color = Color::linear_rgb(sky.x / bright, sky.y / bright, sky.z / bright);
     // Ночью глаз привыкает: силуэты видно и без фонарика.
     ambient.brightness = 30.0 + 1750.0 * light * (1.0 - 0.2 * hidden) + 650.0 * air.flash;
+
+    // Доля рассеянного света та же, что в шейдерах блоков и воды.
+    heaven.light = (Vec3::new(color.x, color.y, color.z) * lux * to.y.max(0.0) / PI + Vec3::new(sky.x, sky.y, sky.z) / bright * ambient.brightness * 0.46) * Exposure::default().exposure();
 
     let reach = (quality.reach() * S) as f32;
     // Пыль в воздухе: гуще на заре, ночью её освещает только луна.
@@ -188,7 +211,7 @@ fn update(
 
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/sky.wesl");
-    app.add_plugins(MaterialPlugin::<SkyMaterial>::default()).add_systems(Startup, setup).add_systems(Update, shadows).add_systems(Update, update.in_set(Painted).after(crate::player::camera).run_if(in_state(Phase::Play)));
+    app.init_resource::<Heaven>().add_plugins(MaterialPlugin::<SkyMaterial>::default()).add_systems(Startup, setup).add_systems(Update, shadows).add_systems(Update, update.in_set(Painted).after(crate::player::camera).run_if(in_state(Phase::Play)));
 }
 
 #[cfg(test)]
