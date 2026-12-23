@@ -89,9 +89,6 @@ pub struct Heard {
 
 /// Дальше стольких клеток ошибки уже не ясно, в каком доме шумели.
 const SURE: f32 = 7.0;
-/// Шум считают человеческим, если человек с такой вероятностью и так был не дальше HERE клеток от этого места.
-const LIKELY: f32 = 0.04;
-const HERE: f32 = 60.0;
 /// При такой вероятности встретить человека рядом с шумом улей верит ему наполовину.
 const CITY: f32 = 0.01;
 
@@ -253,6 +250,7 @@ impl Knowledge {
                 }
             }
             self.search(v, floors);
+            self.habits.fade(self.t);
         }
     }
 
@@ -282,10 +280,7 @@ impl Knowledge {
                     if let Some(site) = self.site_at(*at).filter(|_| *err <= SURE) {
                         let h = Heard { t, site, at: *at };
                         self.heard = Some(h);
-                        // Там, где человека и не ждали, пустой шум ничего о нём не говорит: город шумит сам.
-                        if self.fields.iter().any(|f| self.within(f, mid(*at), HERE) > LIKELY) {
-                            self.habits.noise(h);
-                        }
+                        self.habits.noise(h);
                     }
                 }
                 // Мог шуметь и сам город. Чем меньше шансов, что человек успел туда дойти, тем меньше веры.
@@ -308,7 +303,7 @@ impl Knowledge {
             }
             Event::Done { search: true, place: Some(p), g, .. } if floors.get(*g).copied().flatten().is_none() => {
                 self.searched[*p] = Some(t);
-                self.habits.checked(*p);
+                self.habits.checked(*p, t);
             }
             Event::Done { .. } => {}
         }
