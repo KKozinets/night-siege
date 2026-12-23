@@ -52,7 +52,7 @@ impl Scout {
     }
     /// Опасные места: там больше добычи и чаще стоят стаи.
     fn risky(k: Kind) -> bool {
-        matches!(k, Kind::Hospital | Kind::Police | Kind::Army | Kind::Market | Kind::Factory | Kind::School | Kind::Gas)
+        matches!(k, Kind::Hospital | Kind::Police | Kind::Army | Kind::Market | Kind::Factory | Kind::School | Kind::Gas | Kind::Station | Kind::Mall | Kind::Circus | Kind::Jail)
     }
     /// Тела, которых человек видит или слышит рядом.
     fn seen(g: &Game, k: usize) -> Vec<(f32, V3, bool)> {
@@ -217,7 +217,9 @@ impl Scout {
             let bonus = match b {
                 B::Fridge | B::Cabinet if hungry => 25,
                 B::Shelf if hungry && matches!(kind, Kind::Market | Kind::Shop) => 60,
-                B::MedBox if hurt => if *kind == Kind::Hospital { 80 } else { 30 },
+                B::Crate if hungry && *kind == Kind::Grain => 60,
+                B::Locker if hungry && *kind == Kind::Bank => 25,
+                B::MedBox if hurt => if matches!(kind, Kind::Hospital | Kind::Mall) { 80 } else { 30 },
                 B::Shelf if *kind == Kind::Flat => -12,
                 _ => 0,
             };
