@@ -729,7 +729,7 @@ fn fridge(k: &mut Kit, hi: f32, h: u32) {
 fn cabinet(k: &mut Kit, kind: Use, set: u32, own: u32, row: bool) {
     if row || matches!(kind, Use::Kitchen) {
         // Кухонная тумба: цоколь, дверцы, столешница внахлёст.
-        counter(k, set, own % 3 == 0);
+        counter(k, set, own.is_multiple_of(3));
         k.soft([0.0, 0.86, 0.02], [1.0, 0.90, 0.94], 0.008, worktop(set), LEFT | RIGHT);
         for (i, x) in [0.28, 0.72].into_iter().enumerate() {
             let h = hash([own as i32, i as i32, 0], 3);

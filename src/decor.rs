@@ -569,11 +569,9 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
     let low = |c: Cell| r.get(c);
     let door = |c: Cell, k: usize| [-1, 1].into_iter().find(|s| opening(behind(along(c, k, *s), k), &|c| r.get(c)));
     for (c, k) in walls(cells, r) {
-        if solid(r, c, k) && !tall(low(c)) && kind != Use::Bare {
-            if let Some(s) = door(c, k) {
-                items.push(Item { c, k, what: What::Switch(s > 0) });
-                break;
-            }
+        if let Some(s) = door(c, k).filter(|_| solid(r, c, k) && !tall(low(c)) && kind != Use::Bare) {
+            items.push(Item { c, k, what: What::Switch(s > 0) });
+            break;
         }
     }
     let mut take = |ok: &dyn Fn(Cell, usize) -> bool| free.iter().position(|(c, k)| ok(*c, *k)).map(|i| free.swap_remove(i));
