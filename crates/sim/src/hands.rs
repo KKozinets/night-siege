@@ -120,7 +120,7 @@ impl Game {
         let t = self.target(k);
         if i.board {
             self.board_up(k);
-            if self.players[k].act.is_some_and(|a| a.job == Job::Board) {
+            if self.players[k].act.is_some_and(|a| a.job.auto()) {
                 return;
             }
         }
