@@ -92,6 +92,9 @@ impl Horde {
                     .copied();
                 if let Some((who, sees, rate)) = focus {
                     let hp = humans[who].p;
+                    if !chase && self.bodies[i].aware + rate * k >= 1.0 {
+                        self.leave(i);
+                    }
                     let b = &mut self.bodies[i];
                     b.sees = sees;
                     if sees {
@@ -189,8 +192,11 @@ impl Horde {
                 s.t = time;
             }
             // Кто рядом, бросается помогать: это рефлекс стаи, а не стратегия.
-            for (i, b) in self.bodies.iter_mut().enumerate() {
+            for i in 0..self.bodies.len() {
+                let b = &self.bodies[i];
                 if b.alive() && b.mode != Mode::Chase && dist(b.p, me) < 16.0 {
+                    self.leave(i);
+                    let b = &mut self.bodies[i];
                     b.hunt(i, k, 0.0);
                     b.aware = 1.0;
                     b.saw = Some(me);
@@ -248,8 +254,9 @@ impl Horde {
             let c = env.nav.cells[n as usize];
             let k = [c[0] + env.rng.range(-blur, blur + 1), c[1], c[2] + env.rng.range(-blur, blur + 1)];
             let goal = if blur < 3 { ways[sent % ways.len()] } else { env.nav.snap(k).unwrap_or(n) };
-            let b = &mut self.bodies[i];
-            if b.mode == Mode::Duty || matches!(b.mode, Mode::Look { lost: false, .. }) {
+            if matches!(self.bodies[i].mode, Mode::Duty | Mode::Look { lost: false, .. }) {
+                self.leave(i);
+                let b = &mut self.bodies[i];
                 b.check(goal, 6.0, false);
                 b.aware = b.aware.max(0.15);
                 sent += 1;
@@ -307,6 +314,7 @@ impl Horde {
                 self.note(env, i, news);
                 if self.bodies[i].mode == Mode::Duty
                     && let Some(n) = env.nav.snap(c) {
+                        self.leave(i);
                         self.bodies[i].check(n, 6.0, false);
                     }
             }

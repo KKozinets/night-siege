@@ -52,7 +52,7 @@ impl Scout {
     }
     /// Опасные места: там больше добычи и чаще стоят стаи.
     fn risky(k: Kind) -> bool {
-        matches!(k, Kind::Hospital | Kind::Police | Kind::Market | Kind::Factory | Kind::School | Kind::Gas)
+        matches!(k, Kind::Hospital | Kind::Police | Kind::Army | Kind::Market | Kind::Factory | Kind::School | Kind::Gas)
     }
     /// Тела, которых человек видит или слышит рядом.
     fn seen(g: &Game, k: usize) -> Vec<(f32, V3, bool)> {

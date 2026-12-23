@@ -1,5 +1,5 @@
 //! Как улей берёт дом. Человека видели у входа, он спрятался на верхнем этаже и сидит тихо.
-//! hunt <первый сид> <сколько сидов> <секунд>. По каждому возрасту партии: какую долю выходов закрыли,
+//! hunt <первый сид> <сколько сидов> <секунд> <потоков>. По каждому возрасту партии: какую долю выходов закрыли,
 //! сколько тел было внутри и вокруг, через сколько нашли.
 use hive::Mind;
 use horde::Event;
@@ -86,10 +86,10 @@ fn play(seed: u64, day: f32, secs: f32) -> Option<Hunt> {
 fn main() {
     let a: Vec<u64> = std::env::args().skip(1).map(|v| v.parse().expect("все аргументы — целые числа")).collect();
     let arg = |i: usize, d: u64| a.get(i).copied().unwrap_or(d);
-    let (from, count, secs) = (arg(0, 1), arg(1, 16), arg(2, 300) as f32);
+    let (from, count, secs, threads) = (arg(0, 1), arg(1, 16), arg(2, 300) as f32, arg(3, 2).max(1));
     for day in [0.3, 1.0, 2.0, 4.0, 8.0] {
         let rows: Vec<Hunt> = std::thread::scope(|s| {
-            let jobs: Vec<_> = (0..6).map(|k| s.spawn(move || (from + k..from + count).step_by(6).filter_map(|n| play(n, day, secs)).collect::<Vec<_>>())).collect();
+            let jobs: Vec<_> = (0..threads).map(|k| s.spawn(move || (from + k..from + count).step_by(threads as usize).filter_map(|n| play(n, day, secs)).collect::<Vec<_>>())).collect();
             jobs.into_iter().flat_map(|j| j.join().expect("поток не падал")).collect()
         });
         let n = rows.len() as f32;
