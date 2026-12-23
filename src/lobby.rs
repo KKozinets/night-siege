@@ -834,6 +834,7 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::Action;
     use bevy::state::app::StatesPlugin;
     use std::time::{Duration, Instant};
 
@@ -881,9 +882,9 @@ mod tests {
         let mut s = Session::net(c);
         s.step(0.016, Input::default());
         assert_eq!(s.now().me.weapon, Some(sim::Item::Axe));
-        let (mut keys, mut ctl) = (ButtonInput::<KeyCode>::default(), Controls::default());
-        keys.press(KeyCode::KeyG);
-        ctl.feed(&keys, &ButtonInput::default(), Vec2::ZERO, &s.now().me);
+        let (mut keys, mut ctl) = (ButtonInput::default(), Controls::default());
+        keys.press(Action::Drop);
+        ctl.feed(&keys, Vec2::ZERO, &s.now().me);
         for _ in 0..30 {
             s.step(0.016, ctl.take(0.016));
             std::thread::sleep(Duration::from_millis(16));
@@ -914,19 +915,19 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let mut s = Session::net(c);
-        let mut keys = ButtonInput::<KeyCode>::default();
+        let mut keys = ButtonInput::default();
         for _ in 0..2 {
             s.pause(true);
             s.step(0.016, Input::default());
             s.pause(false);
             let from = s.now().people[s.me()].p;
             let mut far = 0f32;
-            for k in [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD] {
+            for k in [Action::Ahead, Action::Left, Action::Back, Action::Right] {
                 keys.reset_all();
                 keys.press(k);
                 let mut ctl = Controls::default();
                 for _ in 0..50 {
-                    ctl.feed(&keys, &ButtonInput::default(), Vec2::ZERO, &s.now().me);
+                    ctl.feed(&keys, Vec2::ZERO, &s.now().me);
                     s.step(0.016, ctl.take(0.016));
                     let p = s.now().people[s.me()].p;
                     far = far.max((p[0] - from[0]).hypot(p[2] - from[2]));
