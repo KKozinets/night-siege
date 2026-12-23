@@ -683,7 +683,7 @@ fn conditions(p: &mut ChildSpawnerCommands, f: &Fonts, c: &Client) {
         ("Сложность", level),
         ("Сутки длятся", format!("{:.0} мин", s.day)),
         ("Зомби в городе", format!("{:.0}%", s.density * 100.0)),
-        ("Город", format!("№ {}", s.seed)),
+        ("Город", crate::menu::city(s)),
     ] {
         line(p, f, name, |p| {
             p.spawn(stencil(f, v, 32.0, 400, BONE));

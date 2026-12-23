@@ -13,14 +13,15 @@ impl City {
     pub(crate) fn station(&mut self) {
         let (w, d) = SIZE;
         // Полоса рельсов: от z0 - 2 до z0 + 8 на северном или южном краю города.
-        let Some(z0) = [A + 6, E - 15].into_iter().find(|z| (A..E).filter(|&x| self.w.get([x, G, z + 1]) == B::Rail).count() > 200) else { return };
+        let (lo, hi) = (self.size.lo(), self.size.hi());
+        let Some(z0) = [lo + 6, hi - 15].into_iter().find(|z| (lo..hi).filter(|&x| self.w.get([x, G, z + 1]) == B::Rail).count() > 200) else { return };
         let face = u8::from(z0 < C);
         let place = |x: i32| if face == 1 { Rect::new(x, z0 - 2 - d, x + w - 1, z0 - 3) } else { Rect::new(x, z0 + 9, x + w - 1, z0 + 8 + d) };
         // Полосы ближнего к платформе пути.
         let near = if face == 1 { (-6, -3) } else { (-5, -2) };
         let open = |c: &City, r: Rect| (r.z0..=r.z1).all(|z| (r.x0..=r.x1).all(|x| c.plan.part(x, z) == Part::None && c.w.get([x, G + 1, z]) == B::Air));
         let mut can = vec![];
-        for x in (A + 24..E - 32 - w).step_by(3) {
+        for x in (lo + 24..hi - 32 - w).step_by(3) {
             let p = Pen::new(place(x), face);
             let all = p.rect((-8, -14), (w + 10, d + 6));
             let dry = (all.x0..=all.x1).all(|x| (all.z0..=all.z1).step_by(5).all(|z| !self.wet(x, z, 5)));
