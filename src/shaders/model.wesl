@@ -5,6 +5,13 @@ import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     mesh_functions::get_tag,
 };
+@if(PLAIN) import bevy_pbr::render::{
+    clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
+    mesh_view_bindings::{view, lights, clustered_lights},
+    mesh_view_types::{DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE},
+    pbr_lighting::getDistanceAttenuation,
+    shadows::{fetch_directional_shadow, fetch_spot_shadow},
+};
 
 fn hash(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
@@ -97,6 +104,46 @@ fn face(q: vec3<f32>, skin: vec3<f32>, base: f32, dead: bool, seed: f32, wide: f
     return vec4(c, rough);
 }
 
+@if(PLAIN)
+/// Весь прямой свет в точке, без бликов: солнце, лампы и фонарики. sky — сколько неба видно, под крышу солнце не попадает.
+fn direct(p: vec4<f32>, n: vec3<f32>, at: vec2<f32>, sky: f32) -> vec3<f32> {
+    var sum = vec3(0.0);
+    let z = dot(vec4(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), p);
+    for (var i = 0u; i < lights.n_directional_lights; i++) {
+        let k = dot(n, lights.directional_lights[i].direction_to_light);
+        if k > 0.0 {
+            var open = smoothstep(0.55, 0.95, sky);
+            if (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u && open > 0.0 {
+                open = fetch_directional_shadow(i, p, n, z, at);
+            }
+            sum += lights.directional_lights[i].color.rgb * k * open;
+        }
+    }
+    let list = unpack_clusterable_object_index_ranges(view_fragment_cluster_index(at, z, false));
+    for (var i = list.first_point_light_index_offset; i < list.first_rect_light_index_offset; i++) {
+        let id = get_clusterable_object_id(i);
+        let to = clustered_lights.data[id].position_radius.xyz - p.xyz;
+        let far = dot(to, to);
+        let dir = to * inverseSqrt(max(far, 0.0001));
+        var k = max(dot(n, dir), 0.0) * getDistanceAttenuation(far, clustered_lights.data[id].color_inverse_square_range.w);
+        let flags = clustered_lights.data[id].flags;
+        if i >= list.first_spot_light_index_offset {
+            let cone = clustered_lights.data[id].light_custom_data;
+            var axis = vec3(cone.x, sqrt(max(0.0, 1.0 - cone.x * cone.x - cone.y * cone.y)), cone.y);
+            if (flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u {
+                axis.y = -axis.y;
+            }
+            let edge = saturate(dot(-axis, dir) * cone.z + cone.w);
+            k *= edge * edge;
+            if k > 0.0 && (flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+                k *= fetch_spot_shadow(id, p, n, clustered_lights.data[id].shadow_map_near_z, at);
+            }
+        }
+        sum += clustered_lights.data[id].color_inverse_square_range.rgb * k;
+    }
+    return sum / 3.14159265;
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, is_front);
@@ -109,6 +156,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let stuff = i32(in.uv_b.y + 0.5);
     // Издалека мелкий рисунок сливается, и его не считаем.
     let wide = length(fwidth(q));
+    @if(PLAIN)
+    let near = 0.0;
+    @else
     let near = 1.0 - smoothstep(0.002, 0.008, wide);
 
     var c = in.color.rgb;
@@ -192,6 +242,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.material.emissive = vec4(vec3(0.5, 0.03, 0.015) * flash * (0.35 + rim), 0.0);
 
     var out: FragmentOutput;
+    @if(PLAIN)
+    let glint = pow(max(dot(pbr.N, normalize(pbr.V + vec3(0.0, 1.0, 0.0))), 0.0), 24.0) * metal * 0.5;
+    @if(PLAIN)
+    out.color = vec4((c * (1.0 - metal * 0.4) + glint) * (direct(in.world_position, pbr.N, in.position.xy, sky) + lights.ambient_color.rgb * pbr.diffuse_occlusion * 0.46) * view.exposure + pbr.material.emissive.rgb, 1.0);
+    @else
     out.color = apply_pbr_lighting(pbr);
     out.color = main_pass_post_lighting_processing(pbr, out.color);
     return out;

@@ -17,6 +17,8 @@ if-addrs = { version = "0.16", default-features = false }
 
 [dev-dependencies]
 horde.workspace = true
+# Улей в примере long: длинная партия идёт с настоящим разумом.
+hive.workspace = true
 
 [lints]
 workspace = true
