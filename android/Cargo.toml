@@ -34,3 +34,63 @@ strip = "symbols"
 # Файл должен быть меньше 30 МБ в APK: столько пропускают мессенджеры и почта.
 lto = "fat"
 codegen-units = 1
+
+# Сеть, разбор файлов, картинки, окно: в кадре они почти не работают, поэтому собраны на размер, а не на скорость.
+[profile.release.package.accesskit]
+opt-level = "s"
+[profile.release.package.accesskit_winit]
+opt-level = "s"
+[profile.release.package.annotate-snippets]
+opt-level = "s"
+[profile.release.package.bevy_gltf]
+opt-level = "s"
+[profile.release.package.bevy_reflect]
+opt-level = "s"
+[profile.release.package.codespan-reporting]
+opt-level = "s"
+[profile.release.package.gilrs]
+opt-level = "s"
+[profile.release.package.gltf]
+opt-level = "s"
+[profile.release.package.gltf-json]
+opt-level = "s"
+[profile.release.package.image]
+opt-level = "s"
+[profile.release.package.jni]
+opt-level = "s"
+[profile.release.package.lewton]
+opt-level = "s"
+[profile.release.package.moxcms]
+opt-level = "s"
+[profile.release.package.png]
+opt-level = "s"
+[profile.release.package.pxfm]
+opt-level = "s"
+[profile.release.package.regex-automata]
+opt-level = "s"
+[profile.release.package.regex-syntax]
+opt-level = "s"
+[profile.release.package.ron]
+opt-level = "s"
+[profile.release.package.rustls]
+opt-level = "s"
+[profile.release.package.rustls-webpki]
+opt-level = "s"
+[profile.release.package.serde_json]
+opt-level = "s"
+[profile.release.package.toml]
+opt-level = "s"
+[profile.release.package.toml_edit]
+opt-level = "s"
+[profile.release.package.toml_parser]
+opt-level = "s"
+[profile.release.package.tracing-subscriber]
+opt-level = "s"
+[profile.release.package.ureq]
+opt-level = "s"
+[profile.release.package.ureq-proto]
+opt-level = "s"
+[profile.release.package.winit]
+opt-level = "s"
+[profile.release.package.winnow]
+opt-level = "s"
