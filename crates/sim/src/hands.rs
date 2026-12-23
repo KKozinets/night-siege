@@ -216,7 +216,7 @@ impl Game {
                 self.sound(mid(c), Sound::Engine);
             }
         }
-        self.story_work(k, job, c, had, dt);
+        self.story_work(job, c, had, dt);
         if matches!(job, Job::Search | Job::Revive(_)) && (had / 2.0) as i32 != ((had - dt) / 2.0) as i32 {
             self.sound(mid(c), Sound::Rustle);
         }
@@ -273,7 +273,7 @@ impl Game {
             Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board => {}
             Job::Revive(m) => self.revived(k, m),
             Job::Stone => self.give_back(k, Item::Stone),
-            Job::Haul(_) | Job::Wall(_) | Job::Lamps | Job::Ignite | Job::Fly => self.story_done(k, job),
+            Job::Haul(_) | Job::Wall(_) | Job::Lamps | Job::Ignite => self.story_done(k, job),
             Job::Bars => self.unbarred(k),
             Job::Smear => {
                 self.players[k].slime = self.rules.needs.slime.smear;

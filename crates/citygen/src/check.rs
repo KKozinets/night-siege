@@ -421,10 +421,10 @@ pub fn check(c: &City, nav: &Nav) -> Report {
     r.posts.all = posts.len();
     r.posts.lost = posts.into_iter().filter(|&at| nav.snap(at).is_none_or(|n| hive[n as usize] == FAR)).map(|at| Miss { at, why: Why::Cut, place: place(at) }).collect();
 
-    // Самолёт: до всего нужного человек дойдёт, не ломая дверей.
+    // Самолёт: до всего нужного человек дойдёт с улицы, не ломая дверей. Дверь своей квартиры бывает заперта: её он откроет изнутри.
     let shut = |n: u32| matches!(w.get(nav.cells[n as usize]), B::Locked | B::Boards | B::Planks | B::Glass | B::Grate);
     let mut open = vec![false; nav.cells.len()];
-    let mut order: Vec<u32> = nav.snap(c.start).into_iter().collect();
+    let mut order: Vec<u32> = nav.at(c.field.stand).into_iter().collect();
     order.iter().for_each(|&n| open[n as usize] = true);
     let mut k = 0;
     while k < order.len() {

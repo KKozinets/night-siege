@@ -137,11 +137,11 @@ fn two_players(seed: u64, faults: Option<Faults>) {
     assert_eq!(put, 1200);
     wait(&mut cs, "сумка, журнал и блоки дошли", |cs| {
         let v = cs[0].view();
-        v.me.has(Item::Bottle) == 40 && !v.me.journal.is_empty() && cs.iter().all(|c| c.city().unwrap().w.get([339, 60, 329]) == B::Brick)
+        v.me.has(Item::Bottle) == 40 && v.me.journal.len() == 2 && cs.iter().all(|c| c.city().unwrap().w.get([339, 60, 329]) == B::Brick)
     });
     assert!(cs[0].view().me.log.iter().any(|l| l.1 == "проверка связи"));
     assert!(cs[1].view().me.log.iter().all(|l| l.1 != "проверка связи"), "чужие сообщения не приходят");
-    assert!(cs[1].view().me.journal.is_empty(), "чужие записки не приходят");
+    assert_eq!(cs[1].view().me.journal.len(), 1, "письмо лётчика и ничего чужого");
     assert!(cs[0].take_dirty().len() >= 1200);
 
     // Десять бросков в разных кадрах — ровно десять бутылок.
@@ -423,7 +423,7 @@ fn drop_and_return() {
     cs.push(Client::over(Box::new(Cut(udp(), cut.clone())), ticket.addr, "Боря", Rules::standard(), Some(ticket.token)));
     let back = |cs: &mut [Client]| {
         let v = cs[1].view();
-        cs[1].phase() == Phase::Playing && v.k == k && v.me.has(Item::Can) == 7 && v.me.journal.len() == 1 && v.time > 0.0
+        cs[1].phase() == Phase::Playing && v.k == k && v.me.has(Item::Can) == 7 && v.me.journal.len() == 2 && v.time > 0.0
     };
     let t0 = Instant::now();
     wait(&mut cs, "вернулся по пропуску", back);
@@ -1068,7 +1068,8 @@ fn party_goes_on_from_a_save() {
     assert_eq!(cs.iter().map(|c| c.view().k).collect::<Vec<_>>(), [0, 3, 1]);
     for c in &cs {
         let v = c.view();
-        assert_eq!(v.me.journal, [(format!("записка {}", v.k), None)]);
+        assert_eq!(v.me.journal.len(), 2, "письмо и своя записка");
+        assert_eq!(v.me.journal[1], (format!("записка {}", v.k), None));
         assert!(dist(v.me.p, at[v.k]) < 0.5, "{:?} вместо {:?}", v.me.p, at[v.k]);
         assert_eq!(c.city().unwrap().w.get([300, 60, 300]), B::Brick);
         assert!(v.others.iter().all(|o| o.here == (o.k != 2)), "Ани в городе нет");
@@ -1349,4 +1350,47 @@ fn searched_boxes_look_the_same_to_all() {
     wait(&mut cs, "гость вернулся", |cs| cs[0].members()[1].here);
     begin(&mut cs);
     wait(&mut cs, "после загрузки всё так же", |cs| cs.iter().all(|c| seen(c) == after));
+}
+
+/// Сюжет по сети: письмо есть у каждого, список у всех один, разные люди в один миг ставят разные вещи,
+/// а вернувшийся после обрыва видит всё, что сделали без него.
+#[test]
+fn story_is_one_for_all() {
+    let inside = Inside::default();
+    let s = Server::start(inside.hosting("сюжет", 5)).unwrap();
+    let mut cs = vec![join(&s, "Аня"), join(&s, "Боря"), join(&s, "Вера")];
+    begin(&mut cs);
+    let first = |c: &Client| c.view().story.clone().map(|v| v.stage);
+    wait(&mut cs, "у всех письмо и список", |cs| cs.iter().all(|c| first(c) == Some(sim::Stage::Gather) && c.view().me.journal.first().is_some_and(|n| n.0.contains("Лунин"))));
+    // Все трое у мотора, у каждого своё.
+    let k: Vec<usize> = cs.iter().map(|c| c.view().k).collect();
+    let k2 = k.clone();
+    let look = inside.ask(move |g| {
+        g.horde.bodies.clear();
+        let s = g.c.field.stand;
+        let hull = g.c.field.hull.iter().copied().filter(|c| c[1] == world::G + 1).min_by_key(|c| (c[0] - s[0]).abs() + (c[2] - s[2]).abs()).unwrap();
+        for (n, item, much) in [(0, Item::Magneto, 1), (1, Item::Battery, 1), (2, Item::Fuel, 3)] {
+            let p = &mut g.players[k2[n]];
+            p.p = [s[0] as f32 + 0.5, s[1] as f32, s[2] as f32 + 0.5];
+            p.put(item, much, None);
+        }
+        world::math::atan2((s[0] - hull[0]) as f32, (s[2] - hull[2]) as f32)
+    });
+    let put = |cs: &mut [Client], what: &str, press: &dyn Fn(usize) -> bool, done: &dyn Fn(&[Client]) -> bool| {
+        let ok = spin(cs, WAIT, |k| Input { yaw: look, pitch: -0.6, press: press(k), hold: press(k), ..Default::default() }, |cs| done(cs));
+        assert!(ok, "не дождались: {what}; {:?}", cs[0].view().story);
+    };
+    put(&mut cs, "все повернулись", &|_| false, &|cs| cs.iter().all(|c| c.view().time > 1.5));
+    put(&mut cs, "всё поставлено", &|_| true, &|cs| cs.iter().all(|c| first(c) == Some(sim::Stage::Clear)));
+    for c in &cs {
+        let v = c.view();
+        assert!(v.story.as_ref().unwrap().needs.iter().all(|n| n.1 == n.2) && [Item::Magneto, Item::Battery, Item::Fuel].iter().all(|&i| v.me.has(i) == 0));
+    }
+    // Вера пропала, без неё убрали пол-полосы. Вернулась и видит это.
+    let ticket: Ticket = cs[2].ticket().unwrap().to_string().parse().unwrap();
+    cs.pop();
+    inside.ask(|g| (0..6).for_each(|i| g.story.cleared[i] = true));
+    wait(&mut cs, "уборка видна", |cs| cs.iter().all(|c| c.view().story.as_ref().is_some_and(|v| v.cleared[5])));
+    cs.push(Client::over(udp(), ticket.addr, "Вера", Rules::standard(), Some(ticket.token)));
+    wait(&mut cs, "вернувшаяся видит то же", |cs| cs[2].phase() == Phase::Playing && cs[2].view().story == cs[0].view().story);
 }

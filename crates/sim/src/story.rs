@@ -23,24 +23,15 @@ pub struct Lamps {
     pub every: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
-pub struct Raid {
-    pub bodies: f32,
-    pub more: f32,
-    pub waves: usize,
-    pub every: f32,
-    pub quiet: f32,
-}
-#[derive(Deserialize, Clone, Debug)]
 pub struct Motor {
     pub start: f32,
     pub warm: f32,
-    pub fly: f32,
-    pub late: f32,
     pub near: f32,
     pub jam: usize,
     pub choke: f32,
     pub keep: f32,
     pub cool: f32,
+    pub every: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct StoryRules {
@@ -49,7 +40,6 @@ pub struct StoryRules {
     pub junk: HashMap<Junk, Haul>,
     pub wall: Wall,
     pub lamps: Lamps,
-    pub raid: Raid,
     pub motor: Motor,
 }
 
@@ -91,7 +81,7 @@ pub enum Stage {
     Ready,
     /// Мотор греется, идёт осада.
     Siege,
-    /// Мотор прогрет: все к самолёту.
+    /// Мотор прогрет, но у самолёта никого: взлетит, как только кто-то подойдёт.
     Board,
     Flown,
 }
@@ -113,6 +103,10 @@ pub struct StoryView {
     /// Прогрев и захлёб в процентах.
     pub warm: u8,
     pub choke: u8,
+    /// Секунд до взлёта, пока мотор работает: в ноль самолёт уходит сам. Пока мотор душат, отсчёт стоит.
+    pub secs: Option<u16>,
+    /// Кто не у самолёта, пока мотор работает: номер игрока и сколько клеток ему идти. Их не возьмут.
+    pub far: Vec<(usize, u16)>,
     pub flown: Vec<bool>,
 }
 impl StoryView {
@@ -176,7 +170,7 @@ impl Game {
         let marks = self.drops.iter().filter_map(|d| needs.iter().find(|n| item_of(n.0) == d.item && n.1 < n.2).map(|n| (n.0, cell(d.p)))).collect();
         let walled = self.c.field.gaps.iter().map(|g| g.iter().all(|c| self.c.w.get(*c) == B::Boards)).collect();
         let part = |v: f32| (v * 100.0) as u8;
-        Some(StoryView { stage: self.stage(), needs, marks, cleared: s.cleared.clone(), walled, lamps: s.lamps > 0.0, motor: s.motor, warm: part(s.warm), choke: part(s.choke), flown: s.flown.clone() })
+        Some(StoryView { stage: self.stage(), needs, marks, cleared: s.cleared.clone(), walled, lamps: s.lamps > 0.0, motor: s.motor, warm: part(s.warm), choke: part(s.choke), secs: s.motor.then(|| ((1.0 - s.warm) * self.rules.story.motor.warm).ceil() as u16), far: if s.motor { self.behind().into_iter().map(|(k, d)| (k, d as u16)).collect() } else { vec![] }, flown: s.flown.clone() })
     }
 }
 
@@ -260,16 +254,9 @@ impl Game {
                         format!("Самолёту не хватает: {}. Места отмечены на карте", lack.join(", "))
                     }
                     Stage::Clear => format!("На полосе ещё лежит хлам, вещей: {}. Уберите его, иначе не разбежаться", self.story.cleared.iter().filter(|c| !**c).count()),
-                    Stage::Ready => format!("Держите E: запустить мотор. Он греется {:.0} минут, и слышно его всему городу", r.motor.warm / 60.0),
-                    Stage::Siege => format!("Мотор греется, готов на {:.0}%. Не подпускайте их к самолёту", self.story.warm * 100.0),
-                    Stage::Board => {
-                        let far = self.behind();
-                        match far.iter().map(|x| x.1).reduce(f32::max) {
-                            None => "Держите E: взлететь".into(),
-                            Some(d) => format!("Держите E: взлететь без остальных. Не у самолёта: {}, до них {d:.0} м", far.len()),
-                        }
-                    }
-                    Stage::Flown => return None,
+                    Stage::Ready => format!("Держите E: запустить мотор. Через {:.0} минут взлёт, а до него сюда придёт весь город", r.motor.warm / 60.0),
+                    Stage::Siege => format!("До взлёта {:.0} с. Будьте здесь, самолёт уйдёт сам", (1.0 - self.story.warm) * r.motor.warm),
+                    Stage::Board | Stage::Flown => return None,
                 }
             }
         })
@@ -306,25 +293,18 @@ impl Game {
                 let at = self.c.field.plane.0;
                 match self.stage() {
                     Stage::Ready => Some((at, Job::Ignite, r.motor.start)),
-                    Stage::Board => Some((at, Job::Fly, if self.behind().is_empty() { r.motor.fly } else { r.motor.late })),
                     _ => None,
                 }
             }
         }
     }
     /// Пока дело идёт: шум и предупреждение тем, кого оставляют.
-    pub(crate) fn story_work(&mut self, k: usize, job: Job, at: Cell, had: f32, dt: f32) {
+    pub(crate) fn story_work(&mut self, job: Job, at: Cell, had: f32, dt: f32) {
         let every = |s: f32| (had / s) as i32 != ((had - dt) / s) as i32;
         match job {
             Job::Haul(i) if had == dt || every(1.0) => {
                 let r = self.rules.story.junk[&self.c.field.junk[i].kind].noise * self.rules.level.hearing;
                 self.noise(mid(at), Sound::Haul, r);
-            }
-            Job::Fly if had == dt => {
-                for (m, _) in self.behind() {
-                    self.say(m, "Самолёт взлетает. Бегите к нему, ждать не будут");
-                }
-                let _ = k;
             }
             _ => {}
         }
@@ -368,18 +348,9 @@ impl Game {
             Job::Ignite if self.stage() == Stage::Ready => {
                 self.story.motor = true;
                 self.fx.push((Fx::Engine, mid(self.c.field.plane.0)));
-                self.say_all("Мотор схватил, его слышно всему городу. Не подпускайте их, пока он не прогреется");
-                let r = self.rules.story.raid.clone();
-                // Кто упал или пропал со связи, тот не воюет.
-                let people = self.players.iter().filter(|p| p.up()).count().max(1);
-                let bodies = ((r.bodies + r.more * (people - 1) as f32) * self.setup.density) as usize;
-                let call = horde::Call { bodies, waves: r.waves, every: r.every, skill: self.day.clamp(1, 6) };
-                self.hive(|h, env| h.raid(env, call));
-            }
-            Job::Fly if self.stage() == Stage::Board => {
-                let near = self.rules.story.motor.near;
-                self.story.flown = (0..self.players.len()).map(|k| !self.players[k].down && self.players[k].away.is_none() && self.to_plane(self.players[k].p) <= near).collect();
-                self.end = Some(End::Won);
+                self.say_all(&format!("Мотор схватил, взлёт через {:.0} минут. Весь город идёт сюда: не давайте им облепить винт", self.rules.story.motor.warm / 60.0));
+                let at = self.c.field.stand;
+                self.events.push(Event::Motor { at, on: true });
             }
             _ => {}
         }
@@ -422,15 +393,15 @@ impl Game {
                 self.say_all("Прожекторы погасли: они добрались до генератора. Включите его снова");
             }
         }
-        let state = horde::Motor { on: self.story.motor, hot: self.story.warm >= 1.0, lamps: self.story.lamps > 0.0, quiet: r.raid.quiet };
-        if self.horde.raid.is_some() {
-            let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
-            self.hive(|h, env| h.raid_step(env, &humans, state, dt));
-        }
         let m = &r.motor;
         if !self.story.motor {
             self.story.warm = (self.story.warm - dt / m.cool).max(0.0);
             return;
+        }
+        // О запуске улей узнал сразу (Event::Motor), кого послать, решает его разум. А кто рядом, тот слышит и сам.
+        if every(self.time, m.every) {
+            let at = mid(self.c.field.stand);
+            self.sound(at, Sound::Plane);
         }
         let near = self.horde.bodies.iter().filter(|b| b.alive() && self.c.field.near(cell(b.p), 0) && self.to_plane(b.p) < 1.9).count();
         if near >= m.jam {
@@ -439,13 +410,41 @@ impl Game {
             self.story.choke = (self.story.choke - dt / m.choke).max(0.0);
             let was = self.story.warm;
             self.story.warm = (was + dt / m.warm).min(1.0);
-            if was < 1.0 && self.story.warm >= 1.0 {
-                self.say_all("Мотор прогрет. Все к самолёту");
-            }
+            self.count_down((1.0 - was) * m.warm, (1.0 - self.story.warm) * m.warm);
         }
         if self.story.choke >= 1.0 {
             (self.story.motor, self.story.choke, self.story.warm) = (false, 0.0, self.story.warm.min(1.0) * m.keep);
             self.say_all("Мотор заглох: они облепили винт. Отгоните их и запустите снова");
+            let at = self.c.field.stand;
+            self.events.push(Event::Motor { at, on: false });
+        }
+    }
+    /// Последняя минута: каждый знает, сколько осталось и кого нет. В ноль самолёт уходит с теми, кто рядом с ним.
+    fn count_down(&mut self, was: f32, now: f32) {
+        let far = self.behind();
+        for s in [60.0f32, 30.0, 10.0] {
+            if was > s && now <= s {
+                for k in 0..self.players.len() {
+                    let text = match far.iter().find(|x| x.0 == k) {
+                        Some((_, d)) => format!("До взлёта {s:.0} с, до самолёта {d:.0} м. Ждать не будут"),
+                        None => match far.iter().map(|x| x.1).reduce(f32::max) {
+                            Some(d) => format!("До взлёта {s:.0} с. Не все здесь: до самого далёкого {d:.0} м"),
+                            None => format!("До взлёта {s:.0} с. Все здесь"),
+                        },
+                    };
+                    self.say(k, text);
+                }
+            }
+        }
+        if now <= 0.0 {
+            let near = self.rules.story.motor.near;
+            let here: Vec<bool> = self.players.iter().map(|p| !p.down && p.away.is_none() && self.to_plane(p.p) <= near).collect();
+            if here.contains(&true) {
+                self.story.flown = here;
+                self.end = Some(End::Won);
+            } else if was > 0.0 {
+                self.say_all("Мотор прогрет, но у самолёта никого. Он взлетит, как только кто-то подойдёт");
+            }
         }
     }
 

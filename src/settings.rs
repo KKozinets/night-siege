@@ -59,12 +59,16 @@ pub enum Knob {
     Invert,
     /// Подсказки первых минут.
     Hints,
+    /// Кнопки под пальцы: руки и телефоны разные.
+    Buttons,
 }
-const KNOBS: [Knob; 4] = [Knob::Mouse, Knob::Finger, Knob::Invert, Knob::Hints];
+const KNOBS: [Knob; 5] = [Knob::Mouse, Knob::Finger, Knob::Invert, Knob::Hints, Knob::Buttons];
 /// Обычная скорость поворота и её края, проценты.
 const USUAL: i32 = 100;
 const SLOW: i32 = 10;
 const FAST: i32 = 300;
+/// Мельче этого в кнопку не попасть, крупнее они не помещаются справа.
+const SIZES: [i32; 2] = [80, 130];
 
 impl Knob {
     /// Имя строки в файле.
@@ -74,6 +78,7 @@ impl Knob {
             Knob::Finger => "finger",
             Knob::Invert => "invert",
             Knob::Hints => "hints",
+            Knob::Buttons => "buttons",
         }
     }
     fn name(self) -> &'static str {
@@ -82,6 +87,7 @@ impl Knob {
             Knob::Finger => "Скорость поворота",
             Knob::Invert => "Инверсия взгляда",
             Knob::Hints => "Подсказки новичку",
+            Knob::Buttons => "Размер кнопок",
         }
     }
     /// Скорость, а не переключатель.
@@ -89,11 +95,16 @@ impl Knob {
         matches!(self, Knob::Mouse | Knob::Finger)
     }
     fn fit(self, v: i32) -> i32 {
-        if self.speed() { v.clamp(SLOW, FAST) } else { v.clamp(0, 1) }
+        match self {
+            _ if self.speed() => v.clamp(SLOW, FAST),
+            Knob::Buttons => v.clamp(SIZES[0], SIZES[1]),
+            _ => v.clamp(0, 1),
+        }
     }
     /// Соседняя ступень. На медленной мыши десять процентов — это много, поэтому внизу шаг мельче.
     fn step(self, v: i32, by: i32) -> i32 {
         let size = match v {
+            _ if self == Knob::Buttons => 10,
             _ if !self.speed() => 1,
             _ if v < 50 || v == 50 && by < 0 => 5,
             _ if v < 200 || v == 200 && by < 0 => 10,
@@ -114,7 +125,7 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sound: [MOST; GROUPS.len()], knobs: [USUAL, USUAL, 0, 1], keys: Keys::default(), sample: None }
+        Settings { sound: [MOST; GROUPS.len()], knobs: [USUAL, USUAL, 0, 1, USUAL], keys: Keys::default(), sample: None }
     }
 }
 
@@ -179,6 +190,10 @@ impl Settings {
         let v = self.knobs[if touch { Knob::Finger } else { Knob::Mouse } as usize] as f32 / USUAL as f32;
         Vec2::new(v, if self.knobs[Knob::Invert as usize] != 0 { -v } else { v })
     }
+    /// Во сколько раз крупнее обычного кнопки под пальцы.
+    pub fn buttons(&self) -> f32 {
+        self.knobs[Knob::Buttons as usize] as f32 / USUAL as f32
+    }
     pub fn adjust(&mut self, k: Knob, by: i32) {
         let v = &mut self.knobs[k as usize];
         *v = k.step(*v, by);
@@ -191,7 +206,7 @@ impl Settings {
     }
     fn set(&self, k: Knob) -> String {
         match self.knobs[k as usize] {
-            v if k.speed() => format!("{v}%"),
+            v if k.speed() || k == Knob::Buttons => format!("{v}%"),
             0 => "Нет".into(),
             _ => "Есть".into(),
         }
@@ -226,7 +241,7 @@ pub enum Tab {
 struct Leaf(Tab);
 /// Какая вкладка открыта.
 #[derive(Resource, Default)]
-struct Open(Tab);
+pub struct Open(pub Tab);
 
 /// Содержимое экрана настроек: слева звук и управление, справа графика. Под пальцами это три вкладки.
 pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
@@ -256,7 +271,7 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
     };
     let knobs = |p: &mut ChildSpawnerCommands| {
         // Мыши у телефона нет, у компьютера нет пальца.
-        for k in KNOBS.into_iter().filter(|k| *k != f.pick(Knob::Finger, Knob::Mouse)) {
+        for k in KNOBS.into_iter().filter(|k| if f.touch { *k != Knob::Mouse } else { !matches!(k, Knob::Finger | Knob::Buttons) }) {
             p.spawn(line()).with_children(|p| {
                 name(p, 220.0, k.name());
                 steps(p, f, Value::Knob(k), f.pick(150.0, 260.0), Press::Knob(k, -1), Press::Knob(k, 1));
@@ -367,14 +382,14 @@ mod tests {
     /// Ручки управления переживают файл, а испорченное число не уводит их за край.
     #[test]
     fn knobs_are_kept() {
-        let mut s = Settings { knobs: [35, 250, 1, 0], ..default() };
+        let mut s = Settings { knobs: [35, 250, 1, 0, 120], ..default() };
         s.keys.read("light", "KeyE");
         assert!(s.keys != Keys::default());
         assert_eq!(Settings::parse(&s.text()), s);
         assert!(!s.hints() && Settings::default().hints());
         assert_eq!((s.look(false), s.look(true)), (Vec2::new(0.35, -0.35), Vec2::new(2.5, -2.5)));
-        s = Settings::parse("mouse=0\nfinger=9000\ninvert=7\nhints=-3");
-        assert_eq!(s.knobs, [SLOW, FAST, 1, 0]);
+        s = Settings::parse("mouse=0\nfinger=9000\ninvert=7\nhints=-3\nbuttons=5");
+        assert_eq!(s.knobs, [SLOW, FAST, 1, 0, SIZES[0]]);
     }
 
     /// Ступени скорости одни и те же вверх и вниз, до самых краёв.

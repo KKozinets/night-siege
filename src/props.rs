@@ -151,7 +151,7 @@ fn lay(mut commands: Commands, s: Res<Session>, g: Res<Goods>, mut shown: Local<
         let same = near[..k].iter().filter(|o| o.2 == *p).count() as f32;
         let turn = same * 2.4 + *i as usize as f32;
         let r = 0.17 * same.sqrt();
-        let at = Vec3::from(*p) + Vec3::new((same * 2.4).cos() * r, 0.005, (same * 2.4).sin() * r);
+        let at = Vec3::from(*p) + Vec3::new((same * 2.4).cos() * r, 0.005 + s.rise(*p), (same * 2.4).sin() * r);
         let mesh = if *set && *i == Item::Tripwire { &g.wire } else { &g.all[*i as usize] };
         // Оружие ложится на бок.
         let (lie, up) = if weapon(*i).is_some() { (Quat::from_rotation_z(FRAC_PI_2), 0.03) } else { (Quat::IDENTITY, 0.0) };

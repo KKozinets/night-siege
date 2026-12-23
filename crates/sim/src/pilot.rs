@@ -102,7 +102,7 @@ impl Pilot {
         match v.stage {
             Stage::Flown => None,
             Stage::Siege => Some(Errand { at: hull, reach: HAND, how: How::Stay, hot: true }),
-            Stage::Board => Some(Errand { at: hull, reach: HAND, how: How::Hold, hot: true }),
+            Stage::Board => Some(Errand { at: hull, reach: HAND, how: How::Stay, hot: true }),
             _ if g.time < self.prep.stock => None,
             _ => {
                 if self.want.is_none_or(|w| !v.marks.contains(&w)) || mates.iter().flatten().any(|m| Some(*m) == self.want) {

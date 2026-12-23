@@ -87,7 +87,7 @@ pub fn frame(f: &Fonts) -> Node {
     f.pick(Node { position_type: PositionType::Absolute, left: percent(50), margin: UiRect::left(px(-960)), width: px(1920), height: percent(100), ..default() }, full())
 }
 
-fn setup(mut commands: Commands, f: Res<Fonts>) {
+fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
     let veil = |s: Sheet, z: i32| (s, Inset, full(), BackgroundColor(VEIL), BorderColor::all(VEIL), GlobalZIndex(z), Visibility::Hidden);
     commands.spawn(veil(Sheet::Bag, 3)).with_children(|p| {
         if f.touch {
@@ -129,7 +129,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
             p.spawn((Said, text(&f, "", TEXT, DIM), node));
         });
     });
-    commands.spawn(veil(Sheet::Help, 4)).with_children(|p| help(p, &f));
+    commands.spawn(veil(Sheet::Help, 4)).with_children(|p| help(p, &f, &icons));
     commands.spawn(veil(Sheet::Settings, 4)).with_children(|p| crate::settings::sheet(p, &f));
     commands.spawn((Sheet::Sleep, Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, flex_direction: FlexDirection::Column, row_gap: px(24), ..full() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.94)), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
         p.spawn((SleepClock, stencil(&f, "", 84.0, 500, BONE)));
@@ -171,7 +171,7 @@ fn pocket(p: &mut ChildSpawnerCommands, f: &Fonts) {
 }
 
 /// Экран управления. Его показывают и пауза, и главное меню. Клавиши на нём и меняют.
-pub fn help(p: &mut ChildSpawnerCommands, f: &Fonts) {
+pub fn help(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons) {
     p.spawn(title(f, "УПРАВЛЕНИЕ"));
     if f.touch {
         let all = &crate::touch::HELP;
@@ -180,7 +180,14 @@ pub fn help(p: &mut ChildSpawnerCommands, f: &Fonts) {
                 p.spawn(Node { width: px(652), flex_shrink: 0.0, ..column(18.0) }).with_children(|p| {
                     for (keys, what) in side {
                         p.spawn(row(24.0)).with_children(|p| {
-                            p.spawn(Node { width: px(124), flex_shrink: 0.0, justify_content: JustifyContent::FlexEnd, ..row(6.0) }).with_children(|p| keys.iter().for_each(|k| _ = p.spawn(key(f, *k, BONE))));
+                            p.spawn(Node { width: px(124), flex_shrink: 0.0, justify_content: JustifyContent::FlexEnd, ..row(6.0) }).with_children(|p| {
+                                for k in *keys {
+                                    match crate::touch::mark(k) {
+                                        Some(g) => badge(p, icons, g, 46.0),
+                                        None => _ = p.spawn(key(f, *k, BONE)),
+                                    }
+                                }
+                            });
                             p.spawn(text(f, *what, TEXT, BONE));
                         });
                     }
