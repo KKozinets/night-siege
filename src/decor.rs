@@ -672,8 +672,12 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
             }
         }
         Use::Stairs => {
-            put(take(&|c, _| low(c) == B::Air), What::Meter);
-            if lo[1] == G + 1 {
+            // Щиток и ящики есть только в подъезде, а не на лестнице коттеджа.
+            let porch = cells.iter().any(|c| (0..NY).filter(|y| r.get([c[0], *y, c[2]]) == B::Stair).count() > 2);
+            if porch {
+                put(take(&|c, _| low(c) == B::Air), What::Meter);
+            }
+            if porch && lo[1] == G + 1 {
                 put(take(&|c, _| low(c) == B::Air), What::Mail);
             }
         }
