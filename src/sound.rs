@@ -1134,7 +1134,7 @@ mod tests {
     /// Говорят трое ближайших живых: первый в полный голос и сразу, дальние молчат.
     #[test]
     fn the_nearest_body_speaks() {
-        let body = |id: u32, x: f32, dead: bool| Walker { id, p: [x, 0.0, 0.0], yaw: 0.0, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, searching: false, dead, breed: sim::Breed::Plain };
+        let body = |id: u32, x: f32, dead: bool| Walker { id, p: [x, 0.0, 0.0], yaw: 0.0, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, searching: false, dead, breed: sim::Breed::Plain, lame: false };
         let all = [body(0, 20.0, false), body(1, 3.0, true), body(2, 9.0, false), body(3, 80.0, false), body(4, 25.0, false), body(5, 12.0, false)];
         let lines = mouths(&all, Vec3::ZERO);
         assert_eq!(lines.iter().map(|l| l.id).collect::<Vec<_>>(), [2, 5, 0]);

@@ -1435,4 +1435,25 @@ mod tests {
         assert_eq!(k.of([8, 12, 12]), Kind::Plain);
         assert_eq!(k.of([15, 12, 11]), Kind::Slab);
     }
+
+    /// Линия поля лежит на траве, козырёк над дверью тонкий, обломки — куча, а потолок под скатной крышей плоский.
+    #[test]
+    fn small_forms_are_not_cubes() {
+        let r = region(|[x, y, z]| match [x, y, z] {
+            [_, G, 5] => B::Chalk,
+            [_, 0..=G, _] => B::Grass,
+            [10, 9 | 10, 20] => B::Door,
+            [8..=12, 9..=13, 20] => B::Brick,
+            [10, 11, 19] => B::Metal,
+            [4, 9, 19] => B::Gravel,
+            // Дом с крышей того же материала, что и потолок.
+            [16..=29, 12, 10..=22] => B::Roof,
+            [16..=29, y, z] if y == 13 + (z - 10).min(22 - z) && (10..=22).contains(&z) => B::Roof,
+            _ => B::Air,
+        });
+        let k = Shell::new(&r);
+        assert_eq!([k.of([7, G, 5]), k.of([10, 11, 19]), k.of([4, 9, 19])], [Kind::Paint, Kind::Hood, Kind::Heap]);
+        assert_eq!(cover(&r, [7, G, 5]), Some(B::Grass));
+        assert!((12..21).all(|z| !k.of([22, 12, z]).slope() && k.of([22, 13 + (z - 10).min(22 - z), z]).slope()));
+    }
 }
