@@ -555,8 +555,9 @@ fn fenced_base_is_stormed_from_several_sides() {
         s.go(if seen { s.pos(s.at(30, 20, 0)) } else { s.me.p });
         let gates = s.gates();
         assert_eq!(gates.len(), 3, "проходы: {:?}", gates.iter().map(|g| s.nav.cells[g.at as usize]).collect::<Vec<_>>());
+        // Ближе, чем видно в погоне (36 клеток): иначе она с первых шагов теряет человека и просто идёт искать.
         for x in [18, 30] {
-            let from = s.nav.at([HOME + x, G + 1, HOME - 18]).expect("дорога");
+            let from = s.nav.at([HOME + x, G + 1, HOME - 10]).expect("дорога");
             let g = s.pack(from, 10);
             s.storm(g);
         }
