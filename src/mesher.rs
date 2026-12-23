@@ -1,7 +1,8 @@
 //! Сборка сеток города: свет по клеткам, жадное слияние граней, формы мебели.
 //! Чистые функции без Bevy: работают в фоновых потоках и проверяются тестами.
-use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home, kit::Quad, relief::{self, Shell}};
-use citygen::Auto;
+use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home::{self, Mark}, kit::Quad, relief::{self, Shell}};
+use citygen::{Auto, State};
+use std::collections::HashMap;
 use world::*;
 
 /// Сторона чанка.
@@ -20,6 +21,13 @@ const DIM: u8 = 8;
 const THIN: f32 = 0.16;
 pub(crate) const W: i32 = S + PAD * 2;
 
+/// Как выглядят тронутые ящики города, по столбам чанков. Кого в списке нет, тот закрыт.
+pub type Marks = HashMap<(i32, i32), Vec<(Cell, Mark)>>;
+/// Столб, в котором лежит клетка.
+pub fn home_of(c: Cell) -> (i32, i32) {
+    (c[0].div_euclid(S), c[2].div_euclid(S))
+}
+
 /// Блоки столба чанков с запасом по краям. Снимается с мира в главном потоке, дальше живёт сам по себе.
 pub struct Region {
     /// Угол столба без запаса в координатах мира.
@@ -28,6 +36,9 @@ pub struct Region {
     b: Vec<B>,
     /// Машины, которые заходят в столб или в запас.
     cars: Vec<Auto>,
+    /// Открыт ли багажник у каждой из них.
+    trunks: Vec<bool>,
+    marks: Vec<(Cell, Mark)>,
 }
 
 pub(crate) fn at(x: i32, y: i32, z: i32) -> usize {
@@ -47,13 +58,31 @@ impl Region {
                 }
             }
         }
-        Region { x, z, b, cars: vec![] }
+        Region { x, z, b, cars: vec![], trunks: vec![], marks: vec![] }
     }
     /// С машинами города: без них на их месте кубы.
     pub fn with(mut self, cars: &[Auto]) -> Self {
         let near = |v: i32, n: i32, from: i32| v < from + S + PAD && v + n > from - PAD;
         self.cars = cars.iter().filter(|a| near(a.at[0], a.size().0, self.x) && near(a.at[2], a.size().1, self.z)).copied().collect();
+        self.trunks = self.cars.iter().map(|a| a.state == State::TrunkOpen).collect();
         self
+    }
+    /// С обысканными ящиками. Зовут после `with`: открытый багажник тоже обысканный.
+    pub fn marked(mut self, marks: &Marks) -> Self {
+        let find = |c: Cell| marks.get(&home_of(c)).and_then(|l| l.iter().find(|m| m.0 == c));
+        self.trunks = self.cars.iter().map(|a| find(a.cell(0, 0, 0)).is_some()).collect();
+        self.marks = marks.get(&(self.x.div_euclid(S), self.z.div_euclid(S))).cloned().unwrap_or_default();
+        self
+    }
+    /// Как выглядит ящик в клетке. У высокой мебели вещи лежат в нижней.
+    pub fn mark(&self, c: Cell) -> Mark {
+        if self.marks.is_empty() || !self.get(c).loot() {
+            return Mark::Shut;
+        }
+        let b = self.get(c);
+        let low = add(c, [0, -1, 0]);
+        let c = if matches!(b, B::Fridge | B::Wardrobe | B::Shelf) && self.get(low) == b { low } else { c };
+        self.marks.iter().find(|m| m.0 == c).map_or(Mark::Shut, |m| m.1)
     }
     /// Блок по координатам мира. За запасом и над миром воздух.
     pub fn get(&self, c: Cell) -> B {
@@ -573,7 +602,10 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: 
                 if !fine && dark(DEEP) || detail == Detail::Mid && !outer(b) && b != B::Stair && dark(DIM) {
                     continue;
                 }
-                let mut s = shape(b, c, &get);
+                let mut s = match r.mark(c) {
+                    Mark::Shut => shape(b, c, &get),
+                    m => searched(b, c, &get, m == Mark::Kept, m == Mark::Bare),
+                };
                 // Прутья, стойки и ножки издалека тоньше точки экрана. Фонари и кресты остаются: по ним узнают улицу и церковь.
                 if lite && !fine && !matches!(b, B::Post | B::Lamp | B::Cross) {
                     s.pieces.retain(|p| (0..3).filter(|&i| p.hi[i] - p.lo[i] < THIN).count() < 2);
@@ -613,10 +645,10 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: 
 fn autos(r: &Region, l: &Light, level: usize, lod: Lod, m: &mut ChunkMesh) {
     let o = [r.x, level as i32 * S, r.z];
     let mine = |a: &&Auto| (0..3).all(|k| (o[k]..o[k] + S).contains(&a.at[k]));
-    for a in r.cars.iter().filter(mine) {
+    for (a, up) in r.cars.iter().zip(&r.trunks).filter(|(a, _)| mine(a)) {
         // Свет берётся в клетке под каждой вершиной: длинная машина стоит и в тени, и под фонарём.
         let mut lit: Vec<(Cell, [V3; 8])> = vec![];
-        let quads = cars::car(a, lod);
+        let quads = cars::car(a, *up, lod);
         m.solid.room(quads.len());
         for q in &quads {
             let tint = std::array::from_fn(|i| {
@@ -946,7 +978,7 @@ pub(crate) mod tests {
                 b.extend((0..NY).map(|y| f([x, y, z])));
             }
         }
-        Region { x: 0, z: 0, b, cars: vec![] }
+        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], marks: vec![] }
     }
     fn list(r: &Region, level: usize) -> Vec<Face> {
         let l = Light::new(r);
@@ -983,6 +1015,24 @@ pub(crate) mod tests {
             }
         }
         out
+    }
+
+    /// Отметка меняет ящик и вблизи, и в простом наборе, а у верхней половины высокой мебели она от нижней.
+    #[test]
+    fn marks_open_boxes() {
+        for b in [B::Fridge, B::Cabinet, B::Wardrobe, B::MedBox, B::Shelf, B::Crate, B::Locker] {
+            let tall = matches!(b, B::Fridge | B::Wardrobe | B::Shelf);
+            let mut r = region(|c| if c[1] <= 8 || c[2] == 4 { B::Brick } else if c == [5, 9, 5] || tall && c == [5, 10, 5] { b } else { B::Air });
+            assert_eq!(r.mark([5, 9, 5]), Mark::Shut);
+            for trim in [Trim::None, Trim::Full(2)] {
+                r.marks.clear();
+                let draw = |r: &Region| build(r, Detail::Fine, trim, false)[0].solid.pos.clone();
+                let (shut, layers) = (draw(&r), build(&r, Detail::Fine, trim, false)[0].solid.tint.clone());
+                r.marks = vec![([5, 9, 5], Mark::Bare)];
+                assert_eq!(r.mark([5, 10, 5]), if tall { Mark::Bare } else { Mark::Shut });
+                assert!(draw(&r) != shut || build(&r, Detail::Fine, trim, false)[0].solid.tint != layers, "{b:?} {trim:?}");
+            }
+        }
     }
 
     #[test]
@@ -1032,7 +1082,7 @@ pub(crate) mod tests {
             let edge = c[0].rem_euclid(9) == 0 || c[2].rem_euclid(9) == 0;
             if c[1] <= 8 || c[1] % 4 == 0 && c[1] < 40 { B::Floor } else if c[1] < 40 && edge && c[1] % 4 != 2 { B::Brick } else { B::Air }
         };
-        for r in [Region { x: 0, z: 0, b: noise, cars: vec![] }, region(house)] {
+        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], marks: vec![] }, region(house)] {
             for level in 0..LEVELS {
                 let v = list(&r, level);
                 let c = cells(&v);
@@ -1080,6 +1130,28 @@ pub(crate) mod tests {
         assert!(l.of(&r, [10, 42, 8]).0 > 0);
         let r = room(false);
         assert_eq!(Light::new(&r).of(&r, [8, 42, 8]).0, 0);
+    }
+
+    /// Простой набор: вдали окно сплошное и комнаты за ним нет, поодаль нет только мебели вдали от окна.
+    #[test]
+    fn lite_hides_what_is_behind_windows() {
+        // Комната 3..13 на 3..25 с окном в торце, у окна и в глубине по столу.
+        let r = region(|c| {
+            let inside = (4..12).contains(&c[0]) && (4..24).contains(&c[2]) && (41..44).contains(&c[1]);
+            let shell = (3..13).contains(&c[0]) && (3..25).contains(&c[2]) && (40..45).contains(&c[1]);
+            if [[6, 42, 3], [7, 42, 3]].contains(&c) { B::Glass } else if [[7, 41, 6], [7, 41, 22]].contains(&c) { B::Table } else if shell && !inside { B::Brick } else { B::Air }
+        });
+        let count = |detail: Detail, rich: bool| {
+            let m = &build(&r, detail, Trim::None, rich)[1];
+            let of = |b: &Buf, l: L| b.tint.chunks(4).filter(|t| t[0][3] == l as u8).count();
+            (of(&m.clear, L::Glass), of(&m.solid, L::Glass), of(&m.solid, L::WoodD))
+        };
+        // Два стекла рядом сливаются в одну грань, и она смотрит только наружу.
+        assert_eq!(count(Detail::Far, false), (0, 1, 0));
+        let (near, _, all) = count(Detail::Fine, false);
+        let (glass, _, some) = count(Detail::Mid, false);
+        assert!(near == 4 && glass == 4 && some > 0 && some < all, "{near} {glass} {some} {all}");
+        assert_eq!(count(Detail::Fine, true).2, all);
     }
 
     /// Отделка одного места одинакова, из какого бы столба её ни строили: на стыке ничего не двоится и не пропадает.

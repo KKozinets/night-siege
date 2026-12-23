@@ -6,13 +6,13 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
     Phase, Quit,
-    bodies::Parade,
+    bodies::{KINDS, Parade},
     chunks::Chunks,
     guide::{Guide, Lesson},
     hud::Hud,
@@ -179,6 +179,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--parade" => s.parade = 1,
             "--dead" => s.parade = 2,
+            "--kinds" => s.parade = KINDS + value()?.parse::<u8>().ok().filter(|n| *n < 5).ok_or("--kinds: нужно число от 0 до 4")?,
             "--frames" => s.frames = num(value()?)? as u32,
             "--go" => s.go = num(value()?)?,
             "--swing" => s.swing = Some(num(value()?)?),
@@ -303,7 +304,8 @@ fn run(
         began.push(std::time::Instant::now());
         meter.note();
         if let (Some([x, y, z, yaw, pitch]), true) = (shot.stage.at, shot.go > 0.0) {
-            let way = shot.go * began[0].elapsed().as_secs_f32();
+            // Путь считаем по кадрам, а не по часам: медленная и быстрая сборка пролетают одни и те же места.
+            let way = shot.go * (began.len() - 1) as f32 / 60.0;
             s.stage(&Stage { at: Some([x - yaw.sin() * way, y, z - yaw.cos() * way, yaw, pitch]), ..default() });
         }
     }

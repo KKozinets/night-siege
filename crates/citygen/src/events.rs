@@ -451,6 +451,7 @@ impl City {
         self.boxes.retain(|b| !gone(w, b.0));
         self.notes.retain(|c, _| !gone(w, *c));
         self.flats.retain(|c, _| !r.has(c[0], c[2]));
+        self.shops.retain(|s| { let c = s.p.at(s.door, 0); !r.has(c.0, c.1) });
 
         // Гора: выше у соседей и посередине, языки на улицу и во двор. Нигде не круче ступени.
         let wave = [self.r.f() * 6.3, self.r.f() * 6.3];

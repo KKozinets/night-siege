@@ -3,12 +3,12 @@
 use crate::{
     Phase,
     blocks::full,
-    figure::{self, ARM, GRIP, HIP, LEG, LODS, NECK, PARTS, PEOPLE, POLICE, Part, ROT, SETS, SOLDIER, SHOULDER, SPINE, THIGH},
+    figure::{self, ARM, BLIND, FRESH, GRIP, HEAVY, HIP, HURT, LEG, LODS, NECK, PARTS, PEOPLE, POLICE, Part, ROT, SETS, SHARP, SOLDIER, SHOULDER, SPINE, THIGH},
     look::{ModelSkin, tag},
     session::{Session, melee},
 };
 use bevy::{light::NotShadowCaster, mesh::MeshTag, platform::collections::HashMap, prelude::*};
-use sim::{ALL_ITEMS, Breed, Item};
+use sim::{ALL_ITEMS, BREEDS, Breed, Item};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use world::{NY, cell};
 
@@ -65,6 +65,10 @@ struct Figure {
     /// Ранение прошлого кадра: вспышка бывает один раз.
     hit: bool,
     flash: f32,
+    /// Висит на лестнице и переваливается через подоконник, 0..1, и пройденная по лестнице высота.
+    hang: f32,
+    over: f32,
+    rise: f32,
     /// Сколько неба видно, и к чему это число идёт.
     sky: f32,
     sky_to: f32,
@@ -93,6 +97,8 @@ struct Crowd {
 /// Проверочный снимок: все наряды и движения рядами перед глазами. В игре его нет.
 #[derive(Resource, Default)]
 pub struct Parade(pub u8);
+/// С этого числа в `Parade` — виды зомби в ряд: что они делают, прибавляется к нему.
+pub const KINDS: u8 = 3;
 
 /// Фонарик другого игрока.
 #[derive(Component)]
@@ -117,6 +123,43 @@ fn attire(i: u32, breed: Breed) -> usize {
         Breed::Plain => i as usize * 7 % ROT,
         Breed::Police => POLICE + i as usize % 2,
         Breed::Soldier => SOLDIER + i as usize % 2,
+        Breed::Hurt => HURT + i as usize % 2,
+        Breed::Fresh => FRESH + i as usize % 2,
+        Breed::Heavy => HEAVY + i as usize % 2,
+        Breed::Blind => BLIND + i as usize % 2,
+        Breed::Sharp => SHARP + i as usize % 2,
+    }
+}
+
+/// Чем походка вида отличается от обычной: по ней его узнают раньше, чем разглядят одежду.
+struct Gait {
+    /// Волочит ногу: 1 — тащит её за собой. None — у каждого своя хромота.
+    limp: Option<f32>,
+    /// Сутулость и наклон головы. None — у каждого свои.
+    hunch: Option<f32>,
+    tilt: Option<f32>,
+    /// Во сколько раз сильнее его валит с боку на бок и длиннее ли шаг.
+    roll: f32,
+    step: f32,
+    /// Насколько расставлены ноги и отведены руки.
+    wide: f32,
+    /// Рост, толщина и на сколько выше сидит голова.
+    tall: f32,
+    girth: f32,
+    neck: f32,
+}
+fn gait(b: Breed) -> Gait {
+    let plain = Gait { limp: None, hunch: None, tilt: None, roll: 1.0, step: 1.0, wide: 0.0, tall: 1.0, girth: 1.0, neck: 0.0 };
+    match b {
+        Breed::Plain | Breed::Police | Breed::Soldier => plain,
+        Breed::Hurt => Gait { limp: Some(1.0), hunch: Some(0.52), tilt: Some(0.4), roll: 1.7, step: 0.72, ..plain },
+        // Держится прямо и на бегу работает руками, как живой.
+        Breed::Fresh => Gait { limp: Some(0.0), hunch: Some(0.02), tilt: Some(0.0), roll: 0.4, step: 1.1, ..plain },
+        // Идёт вразвалку.
+        Breed::Heavy => Gait { limp: Some(0.0), hunch: Some(0.16), tilt: Some(0.0), roll: 2.6, step: 0.95, wide: 1.0, tall: 1.09, girth: 1.2, neck: -0.035 },
+        Breed::Blind => Gait { limp: Some(0.1), hunch: Some(0.1), tilt: Some(0.5), step: 0.8, ..plain },
+        // Стоит столбом и водит головой.
+        Breed::Sharp => Gait { limp: Some(0.0), hunch: Some(-0.04), tilt: Some(0.0), roll: 0.5, step: 1.15, tall: 1.11, girth: 0.92, neck: 0.05, ..plain },
     }
 }
 
@@ -138,7 +181,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, bree
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
     commands.entity(id(ForeR)).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
-    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, lod: LODS - 1, was: at, phase, yaw: f32::NAN, turn: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
+    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, lod: LODS - 1, was: at, phase, yaw: f32::NAN, turn: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, hang: 0.0, over: 0.0, rise: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
 }
 
 /// Что фигура делает сейчас.
@@ -163,10 +206,23 @@ struct Pose {
     crouch: bool,
     stun: bool,
     alive: bool,
+    breed: Breed,
+    /// Нога перебита.
+    lame: bool,
+    /// Куда повёрнута стена с лестницей, на которой висит.
+    rung: Option<f32>,
+    /// Перелезает подоконник или забор.
+    ledge: bool,
     gun: bool,
     armed: bool,
     seed: u32,
     time: f32,
+}
+
+/// Радиан перехвата рук на блок высоты: ступени через полблока.
+const CLIMB_TURN: f32 = PI;
+fn mix(a: f32, b: f32, k: f32) -> f32 {
+    a + (b - a) * k
 }
 
 /// Повороты суставов и место таза над ногами.
@@ -211,19 +267,23 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
     let up = 1.0 - f.fall;
     let run = f.stride * ((p.speed - 2.2) / 2.5).clamp(0.0, 1.0);
     // Мёртвые волочат ногу, сутулятся и держат голову набок. Живые идут ровно.
-    let (limp, hunch, tilt) = if p.alive { (0.0, 0.0, 0.0) } else { ((r(1) - 0.35).max(0.0) * 1.1, 0.12 + 0.28 * r(2), (r(3) - 0.5) * 0.7) };
-    let bad = if r(4) < 0.5 { 0 } else { 1 };
+    let own = gait(p.breed);
+    let (limp, hunch, tilt) = if p.alive { (0.0, 0.0, 0.0) } else { (own.limp.unwrap_or((r(1) - 0.35).max(0.0) * 1.1), own.hunch.unwrap_or(0.12 + 0.28 * r(2)), own.tilt.unwrap_or((r(3) - 0.5) * 0.7)) };
+    let limp = if p.lame { limp.max(0.85) } else { limp };
+    // У раненых разодрана правая.
+    let bad = if r(4) < 0.5 && p.breed != Breed::Hurt { 0 } else { 1 };
     let sway = (p.time * (0.9 + 0.5 * r(5)) + r(6) * TAU).sin();
     let calm = 1.0 - f.stride;
     // Стоят по-разному: кто-то уронил голову на грудь, кто-то задрал её вверх, остальные смотрят перед собой.
     let idle = if p.alive || p.stun { 0.0 } else { calm * (1.0 - f.reach) * up };
     let (hunch, gape) = match r(31) {
+        _ if own.hunch.is_some() => (hunch, 0.0),
         a if a < 0.35 => (hunch + 0.30 * idle, -0.42 * idle),
         a if a < 0.52 => (hunch, 0.55 * idle),
         _ => (hunch, 0.0),
     };
     // Мёртвых на каждом шаге валит в сторону опорной ноги, на повороте все клонятся внутрь.
-    let roll = if p.alive { 0.05 } else { 0.05 + 0.09 * r(33) } * f.phase.sin() * f.stride + f.turn * 0.035 * (0.3 + run);
+    let roll = if p.alive { 0.05 } else { (0.05 + 0.09 * r(33)) * own.roll } * f.phase.sin() * f.stride + f.turn * 0.035 * (0.3 + run);
 
     // Ноги: одна в полшага от другой. Опорная почти прямая, переносимая сгибается.
     let wide = 0.30 + 0.12 * f.stride + 0.26 * run;
@@ -235,6 +295,10 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
         let thigh = f.stride * (phase.sin() * wide * (1.0 - 0.55 * weak) + 0.10 + 0.18 * run) + f.low * if k == 0 { 1.35 } else { 0.75 } + if p.alive || k != bad { 0.0 } else { 0.42 * f.follow * calm };
         let lift = phase.cos().max(0.0).powf(0.8);
         let bend = 0.07 + 0.05 * hunch + f.stride * (lift * (0.62 + 0.85 * run) * (1.0 - 0.75 * weak) + 0.10 + 0.22 * run) + f.low * if k == 0 { 1.55 } else { 1.75 } + f.jolt * 0.25 + if p.alive || k != bad { 0.0 } else { 0.5 * f.follow * calm };
+        // На лестнице колени по очереди идут вверх, на подоконник закидывают одну ногу.
+        let up = (f.rise * CLIMB_TURN + if k == 0 { 0.0 } else { PI }).sin() * 0.5 + 0.5;
+        let (thigh, bend) = (mix(thigh, 0.45 + 0.95 * up, f.hang), mix(bend, 0.75 + 0.85 * up, f.hang));
+        let (thigh, bend) = (mix(thigh, if k == bad { -0.35 } else { 1.75 }, f.over), mix(bend, if k == bad { 0.5 } else { 1.9 }, f.over));
         legs[k] = (thigh, bend);
         sole[k] = THIGH * thigh.cos() + SHIN * (thigh - bend).cos();
     }
@@ -243,31 +307,40 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
     let drop = limp * f.stride * 0.09 * (f.phase + if bad == 0 { PI } else { 0.0 }).sin();
 
     let twist = f.phase.sin() * f.stride * (0.10 + 0.10 * run);
-    let lean = 0.05 * f.stride + 0.16 * run + hunch * 0.5 + 0.35 * f.low - 0.42 * f.jolt - if p.stun { 0.12 } else { 0.0 };
+    let lean = 0.05 * f.stride + 0.16 * run + hunch * 0.5 + 0.35 * f.low + 1.0 * f.over - 0.42 * f.jolt - if p.stun { 0.12 } else { 0.0 };
     let strike = f.follow;
     let wind = p.blow * (1.0 - f.follow);
     t[Pelvis as usize] = Quat::from_euler(EulerRot::YXZ, twist * up, (-lean * 0.45) * up, (drop + roll + sway * 0.02 * calm) * up);
     let breath = (p.time * 1.7 + r(7) * TAU).sin() * 0.018;
     let side = if r(8) < 0.5 { -1.0 } else { 1.0 };
+    // Слепое поворачивает к звуку ухо, зоркое водит головой из стороны в сторону с остановками.
+    let scan = match p.breed {
+        Breed::Blind => 0.55 * (p.time * 0.8 + r(6) * TAU).sin().signum() * (p.time * 0.8 + r(6) * TAU).sin().abs().powf(0.4),
+        Breed::Sharp => 1.05 * ((p.time * 0.9 + r(6) * TAU).sin() * 1.8).clamp(-1.0, 1.0),
+        _ => 0.0,
+    } * (1.0 - f.reach) * if p.alive || p.stun { 0.0 } else { 1.0 };
     t[Chest as usize] = Quat::from_euler(EulerRot::YXZ, (-2.0 * twist + side * (0.35 * wind - 0.55 * strike) + 0.4 * f.jolt * side) * up, (-lean * 0.75 - hunch * 0.35 + 0.22 * wind - 0.42 * strike + breath) * up, (-drop * 1.5 - roll * 0.6 + sway * 0.03 * calm + tilt * 0.12) * up) * Quat::from_rotation_y(f.look.x * 0.25 * up);
     let nod = if p.alive { p.pitch * 0.8 + lean * 0.9 } else { lean * 1.1 + hunch * 0.35 + 0.05 * (f.phase * 2.0).sin() * f.stride + 0.3 * f.jolt };
     // Изредка голова дёргается.
     let tic = if p.alive || p.reach { 0.0 } else { ((p.time * 0.37 + r(9) * 9.0).fract() * 14.0 - 13.0).max(0.0) * 0.35 * (p.time * 31.0).sin() };
-    t[Head as usize] = Quat::from_euler(EulerRot::YXZ, (sway * 0.12 * calm * if p.alive { 0.4 } else { 1.0 } + tic + f.look.x * 0.75) * up, (nod + gape + f.look.y) * up, tilt * (1.0 - 0.7 * f.reach) * up);
+    t[Head as usize] = Quat::from_euler(EulerRot::YXZ, (sway * 0.12 * calm * if p.alive { 0.4 } else { 1.0 } + tic + scan + f.look.x * 0.75) * up, (nod + gape + f.look.y) * up, tilt * (1.0 - 0.7 * f.reach) * up);
 
     for k in 0..2 {
         let s = if k == 0 { -1.0f32 } else { 1.0 };
         let (thigh, bend) = legs[k];
         // Пелвис наклонён, ноги нет.
         let level = t[Pelvis as usize].inverse();
-        t[ThighL as usize + k] = level.slerp(Quat::IDENTITY, f.fall) * Quat::from_euler(EulerRot::ZXY, s * (0.03 + 0.07 * f.low), thigh * up, -s * 0.06);
+        t[ThighL as usize + k] = level.slerp(Quat::IDENTITY, f.fall) * Quat::from_euler(EulerRot::ZXY, s * (0.03 + 0.07 * f.low + 0.10 * own.wide + 0.22 * f.hang), thigh * up, -s * 0.06);
         t[ShinL as usize + k] = rx(-bend * up);
 
         // Руки: болтаются в такт противоположной ноге, у погони вытянуты вперёд вразнобой.
         let swing = -(f.phase + if k == 0 { 0.0 } else { PI }).sin() * f.stride;
         let lame = if p.alive { 0.0 } else { r(10 + k as u32) };
-        let hang = Quat::from_euler(EulerRot::ZXY, s * (0.10 + 0.08 * lame + 0.10 * run), swing * (0.32 + 0.45 * run) * (1.0 - 0.6 * lame) + hunch * 0.5 + if p.alive { 0.06 } else { 0.12 }, 0.0);
-        let elbow = 0.22 + 0.5 * lame * hunch * 2.0 + run * if p.alive { 1.15 } else { 0.3 } + 0.12 * swing.max(0.0);
+        // У свежего руки ходят в такт, как у живого.
+        let quick = p.alive || p.breed == Breed::Fresh;
+        let lame = if quick { 0.0 } else { lame };
+        let hang = Quat::from_euler(EulerRot::ZXY, s * (0.10 + 0.08 * lame + 0.10 * run + 0.30 * own.wide), swing * (0.32 + 0.45 * run) * (1.0 - 0.6 * lame) + hunch * 0.5 + if p.alive { 0.06 } else { 0.12 }, 0.0);
+        let elbow = 0.22 + 0.5 * lame * hunch * 2.0 + run * if quick { 1.15 } else { 0.3 } + 0.12 * swing.max(0.0);
         let first = if (side > 0.0) == (k == 1) { 1.0 } else { 0.0 };
         let paw = (p.time * (2.3 + r(12)) + k as f32 * 2.1 + r(13) * TAU).sin();
         let high = 1.28 - 0.38 * lame + 0.13 * paw + lean * 0.8;
@@ -282,9 +355,27 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
             a = a.slerp(Quat::from_euler(EulerRot::ZXY, s * 0.35, 2.3 * w + 0.75 * h, 0.0), (w + h).min(1.0));
             b += 0.9 * w - 0.1 * h + if p.armed && k == 1 { 0.55 } else { 0.0 };
         }
+        if p.breed == Breed::Blind && !p.alive {
+            // Идёт на ощупь: руки перед собой, ладони водят по сторонам.
+            let feel = (p.time * 1.4 + k as f32 * 2.2 + r(13) * TAU).sin();
+            let on = (0.35 + 0.65 * f.stride) * (1.0 - f.reach);
+            a = a.slerp(Quat::from_euler(EulerRot::ZXY, s * (0.10 + 0.22 * feel), 0.95 + 0.16 * feel, 0.0), on);
+            b += (0.55 - b) * on;
+        }
+        if f.hang > 0.0 {
+            // Руки перехватывают ступени: одна вверху, другая у груди.
+            let high = (f.rise * CLIMB_TURN + if k == 0 { PI } else { 0.0 }).sin() * 0.5 + 0.5;
+            a = a.slerp(Quat::from_euler(EulerRot::ZXY, s * 0.12, 1.25 + 1.25 * high, 0.0), f.hang);
+            b += (1.35 - 0.95 * high - b) * f.hang;
+        }
+        if f.over > 0.0 {
+            // Обе ладони на подоконнике.
+            a = a.slerp(Quat::from_euler(EulerRot::ZXY, s * 0.28, 1.15, 0.0), f.over);
+            b += (0.35 - b) * f.over;
+        }
         t[ArmL as usize + k] = a.slerp(Quat::IDENTITY, f.fall);
         t[ForeL as usize + k] = rx(b * up);
-        if p.gun && up > 0.5 {
+        if p.gun && up > 0.5 && f.hang < 0.5 {
             // Ружьё у плеча: правая кисть на рукояти, левая на цевье.
             let aim = Quat::from_rotation_x(p.pitch + lean * 0.75);
             let chest = Vec3::new(s * SHOULDER[0], SHOULDER[1], 0.0);
@@ -333,12 +424,20 @@ fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform
     f.age = f.age.saturating_add(1);
     let fresh = f.age <= 2;
     let ease = |a: &mut f32, b: f32, k: f32| *a += (b - *a) * if fresh { 1.0 } else { 1.0 - (-k * dt).exp() };
+    let own = if p.alive { gait(Breed::Plain) } else { gait(p.breed) };
+    // На лестнице считается высота, а не шаги, и лицо повёрнуто к стене.
+    if let Some(to) = p.rung {
+        f.rise = (f.rise + (p.at.y - f.was.y).clamp(-0.5, 0.5)) % TAU;
+        (p.yaw, p.reach) = (to, false);
+    }
+    ease(&mut f.hang, f32::from(u8::from(p.rung.is_some() && !p.flat)), 7.0);
+    ease(&mut f.over, f32::from(u8::from(p.ledge && !p.flat)), 7.0);
     // Путь за кадр крутит фазу шага: полный цикл — два шага.
     let way = Vec2::new(p.at.x - f.was.x, p.at.z - f.was.z).length();
     f.was = p.at;
     let run = ((p.speed - 2.2) / 2.5).clamp(0.0, 1.0);
     if way < 1.5 {
-        f.phase = (f.phase + way * TAU / (1.35 + 1.0 * run) * if p.crawl { 1.6 } else { 1.0 }) % TAU;
+        f.phase = (f.phase + way * TAU / ((1.35 + 1.0 * run) * own.step) * if p.crawl { 1.6 } else { 1.0 }) % TAU;
     }
     // Ломает дверь: бьёт в неё руками, пока не поддастся.
     f.pound = if p.walk > f.walk + 1e-4 && way < 0.002 { 0.3 } else { f.pound - dt };
@@ -394,18 +493,18 @@ fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform
     // Падая, тело ещё и доворачивается.
     let turn = Quat::from_rotation_y(f.yaw + if p.alive { 0.0 } else { (trait_of(p.seed, 34) - 0.5) * 1.1 * f.fall });
     // Рост у всех разный.
-    let tall = if p.alive { 1.0 } else { 0.93 + 0.14 * trait_of(p.seed, 35) };
+    let tall = own.tall * if p.alive { 1.0 } else if p.breed == Breed::Plain { 0.93 + 0.14 * trait_of(p.seed, 35) } else { 0.97 + 0.06 * trait_of(p.seed, 35) };
     // Сначала оседает на колени, потом валится.
     let sink = (f.fall * (1.0 - f.fall) * 4.0) * 0.22;
     let shift = turn * Vec3::new(0.0, 0.125 * f.fall, back * -0.85 * f.fall);
-    set(f.root, Transform::from_translation(p.at + shift).with_rotation(turn * Quat::from_rotation_x(back * FRAC_PI_2 * f.fall)).with_scale(Vec3::splat(tall)));
+    set(f.root, Transform::from_translation(p.at + shift).with_rotation(turn * Quat::from_rotation_x(back * FRAC_PI_2 * f.fall)).with_scale(Vec3::new(tall * own.girth, tall, tall * own.girth)));
     let place = |k: usize| -> Vec3 {
         use figure::ALL;
         match ALL[k] {
             // Удар бросает мёртвого вперёд.
             Part::Pelvis => Vec3::new(0.0, j.hip * (1.0 - f.fall) + HIP * f.fall - sink, if p.alive { 0.0 } else { -0.16 * f.follow * (1.0 - f.fall) }),
             Part::Chest => Vec3::Y * SPINE,
-            Part::Head => Vec3::new(0.0, NECK, -0.008),
+            Part::Head => Vec3::new(0.0, NECK + own.neck, -0.008),
             Part::ArmL | Part::ArmR => Vec3::new(if ALL[k] == Part::ArmL { -SHOULDER[0] } else { SHOULDER[0] }, SHOULDER[1], 0.0),
             Part::ForeL | Part::ForeR => Vec3::Y * -ARM,
             Part::ThighL | Part::ThighR => Vec3::X * if ALL[k] == Part::ThighL { -LEG } else { LEG },
@@ -415,6 +514,26 @@ fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform
     for k in 0..PARTS {
         set(f.parts[k], Transform::from_translation(place(k)).with_rotation(j.turn[k]));
     }
+}
+
+/// Стена за лестницей, на которой держится стоящий в p: куда к ней повернуться. None — стоит на полу.
+/// Лестница висит спиной к ближайшему целому блоку, как в `blocks`.
+fn rung(w: &world::World, p: Vec3) -> Option<f32> {
+    let c = cell(p.into());
+    if !w.rung(c) || w.get([c[0], c[1] - 1, c[2]]).solid() && p.y - (c[1] as f32) < 0.05 {
+        return None;
+    }
+    let wall = |y: i32| [(0, -1), (-1, 0), (0, 1), (1, 0)].into_iter().find(|d| full(w.get([c[0] + d.0, y, c[2] + d.1])));
+    let (x, z) = wall(c[1]).or_else(|| wall(c[1] - 1))?;
+    Some((-x as f32).atan2(-z as f32))
+}
+
+/// Тело на подоконнике или уже заносит на него ногу.
+fn over(w: &world::World, p: Vec3, yaw: f32) -> bool {
+    let c = cell(p.into());
+    let on = Vec3::new(p.x, p.y + 0.3, p.z) - Quat::from_rotation_y(yaw) * Vec3::Z * 0.45;
+    let next = cell(on.into());
+    sim::ledge(w, [c[0], (p.y + 0.5).floor() as i32, c[2]]) || sim::ledge(w, [next[0], next[1], next[2]]) || sim::ledge(w, [next[0], next[1] + 1, next[2]])
 }
 
 /// Сколько неба видно из места: под открытым небом 1, у окна и двери меньше, в глубине дома почти ничего.
@@ -514,7 +633,44 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
         }
     };
 
-    if parade.0 > 0 {
+    if parade.0 >= KINDS {
+        // Все виды в ряд за одним делом: стоят, идут, гонятся, лезут в окно, висят на лестнице.
+        let me = &now.people[s.me()];
+        let turn = Quat::from_rotation_y(me.yaw);
+        let does = parade.0 - KINDS;
+        for (k, breed) in BREEDS.into_iter().enumerate() {
+            let yaw = me.yaw + if does == 0 { PI + 0.3 } else { PI * 0.72 };
+            let p = Pose {
+                at: Vec3::from(me.p) + turn * Vec3::new((k as f32 - 3.5) * 1.25, if does == 4 { 0.4 } else { 0.0 }, -5.2),
+                yaw,
+                pitch: 0.0,
+                speed: [0.0, 1.15, 2.8, 1.3, 1.6][does as usize % 5] * match breed {
+                    Breed::Hurt => 0.55,
+                    Breed::Fresh if does == 2 => 1.5,
+                    Breed::Heavy => 0.78,
+                    _ => 1.0,
+                },
+                reach: does == 2 && breed != Breed::Fresh,
+                prey: None,
+                flat: false,
+                crawl: false,
+                blow: 0.0,
+                walk: 0.0,
+                crouch: false,
+                stun: false,
+                alive: false,
+                breed,
+                lame: false,
+                rung: (does == 4).then_some(yaw),
+                ledge: does == 3,
+                gun: false,
+                armed: false,
+                seed: 2 * k as u32,
+                time: 1.0 + k as f32,
+            };
+            show(Who::Body(SHOW + 2 * k as u32), breed, p, false, None, 1.1, &mut commands, &mut places);
+        }
+    } else if parade.0 > 0 {
         // Ряды: шаг по фазам, погоня по фазам, удар от замаха до конца, лежащие, люди с оружием.
         let me = &now.people[s.me()];
         let turn = Quat::from_rotation_y(me.yaw);
@@ -525,6 +681,8 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             let at = Vec3::from(me.p) + turn * Vec3::new((col as f32 - 3.5) * 1.05, 0.0, -3.0 - 1.9 * place as f32);
             let person = row == 0;
             let gun = person && col % 2 == 1;
+            // Последние в ряду в форме.
+            let breed = [Breed::Police, Breed::Police, Breed::Soldier, Breed::Soldier].get((col as usize).wrapping_sub(4)).copied().unwrap_or_default();
             let p = Pose {
                 at,
                 yaw: me.yaw + if row == 1 || row == 2 { FRAC_PI_2 } else { PI + 0.35 },
@@ -539,6 +697,10 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
                 crouch: person && col == 2,
                 stun: false,
                 alive: person,
+                breed,
+                lame: false,
+                rung: None,
+                ledge: false,
                 gun,
                 armed: person,
                 seed: 7 * k + col,
@@ -546,7 +708,6 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             };
             // Номер подобран так, чтобы наряды шли по порядку: 7 · 2 ≡ 1 по модулю 13. Последние в ряду в форме.
             let who = if person { Who::Person(90 + k as usize) } else { Who::Body(SHOW + k * 2 % 13 + 13 * k) };
-            let breed = [Breed::Police, Breed::Police, Breed::Soldier, Breed::Soldier].get((col as usize).wrapping_sub(4)).copied().unwrap_or_default();
             show(who, breed, p, false, person.then_some([Item::Axe, Item::Rifle, Item::Bat, Item::Shotgun, Item::Machete, Item::Pistol, Item::Crowbar, Item::Carbine][col as usize]), col as f32 * TAU / 8.0, &mut commands, &mut places);
         }
     }
@@ -568,6 +729,10 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             crouch: false,
             stun: b.stun > 0.0,
             alive: false,
+            breed: b.breed,
+            lame: b.lame,
+            rung: if b.dead { None } else { rung(s.world(), b.p.into()) },
+            ledge: !b.dead && b.speed > 0.2 && b.p[1].fract() < 0.98 && over(s.world(), b.p.into(), b.yaw),
             gun: false,
             armed: false,
             seed: b.id,
@@ -590,6 +755,10 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             crouch: b.crouch,
             stun: false,
             alive: true,
+            breed: Breed::Plain,
+            lame: false,
+            rung: rung(s.world(), b.p.into()),
+            ledge: false,
             gun: b.weapon.is_some_and(|w| !melee(w)),
             armed: b.weapon.is_some(),
             seed: k as u32,

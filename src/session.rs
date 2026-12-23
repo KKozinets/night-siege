@@ -3,7 +3,9 @@
 //! `View`, изменённые блоки и события звука.
 use crate::{
     about::{Deed, about, deed},
+    home::Mark,
     icons::Glyph,
+    mesher::{Marks, home_of},
 };
 use bevy::prelude::Resource;
 use citygen::City;
@@ -54,8 +56,10 @@ pub struct Walker {
     /// Проверяет место: что-то услышало или увидело.
     pub searching: bool,
     pub dead: bool,
-    /// Чью форму носит.
+    /// Вид: по нему наряд и походка.
     pub breed: Breed,
+    /// Нога перебита выстрелом.
+    pub lame: bool,
 }
 
 /// Чего не хватает организму: знак на экране игры, слова в сумке. `bad` — здоровье уже уходит или скоро начнёт.
@@ -240,6 +244,11 @@ enum Source {
 pub struct Session {
     from: Source,
     now: View,
+    /// Обысканные ящики, чтобы рисовать их открытыми, и какими по счёту они были, когда это считалось.
+    marks: Marks,
+    stock: Option<u32>,
+    /// Ящики, которые стали выглядеть иначе.
+    restocked: Vec<Cell>,
 }
 
 impl Session {
@@ -249,14 +258,63 @@ impl Session {
         c.take_fx();
         let mut now = net_view(&c);
         [now.people[now.k].yaw, now.people[now.k].pitch] = c.look();
-        Session { from: Source::Net(Box::new(c)), now }
+        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        s.restock();
+        s
     }
     /// Партия для снимков. Город строится несколько секунд, поэтому зовут из фонового потока.
     /// Ошибка — текст для экрана.
     pub fn here(setup: Setup) -> Result<Self, String> {
         let game = Game::start(setup, Rules::standard())?;
         let now = view(&game);
-        Ok(Session { from: Source::Here(Box::new(game)), now })
+        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        s.restock();
+        Ok(s)
+    }
+    /// Пересчитать, как выглядят ящики, если что-то обыскали.
+    fn restock(&mut self) {
+        let stock = match &self.from {
+            Source::Net(c) => c.view().stock,
+            Source::Here(g) => g.opened.len() as u32,
+        };
+        if self.stock == Some(stock) {
+            return;
+        }
+        self.stock = Some(stock);
+        let mark = |c: Cell| {
+            let (opened, kept, bare) = match &self.from {
+                Source::Net(n) => {
+                    let v = n.view();
+                    (v.opened.contains(&c), v.kept.contains(&c), v.bare.contains(&c))
+                }
+                Source::Here(g) => (g.opened.contains(&c), g.kept(c), g.bare(c)),
+            };
+            match (opened, kept, bare) {
+                (true, true, _) => Mark::Kept,
+                (true, ..) => Mark::Empty,
+                (_, _, true) => Mark::Bare,
+                _ => Mark::Shut,
+            }
+        };
+        let mut new = Marks::default();
+        for b in &self.city().boxes {
+            let m = mark(b.0);
+            if m != Mark::Shut {
+                new.entry(home_of(b.0)).or_default().push((b.0, m));
+            }
+        }
+        for (a, b) in [(&new, &self.marks), (&self.marks, &new)] {
+            self.restocked.extend(a.iter().filter(|(k, l)| b.get(*k) != Some(*l)).flat_map(|(k, l)| l.iter().filter(|m| !b.get(k).is_some_and(|o| o.contains(m)))).map(|m| m.0));
+        }
+        self.marks = new;
+    }
+    /// Как выглядят тронутые ящики.
+    pub fn marks(&self) -> &Marks {
+        &self.marks
+    }
+    /// Забрать ящики, которые стали выглядеть иначе.
+    pub fn take_restocked(&mut self) -> Vec<Cell> {
+        std::mem::take(&mut self.restocked)
     }
 
     /// Кадр: отдать ввод, забрать новое состояние.
@@ -276,6 +334,7 @@ impl Session {
                 self.now = view(g);
             }
         }
+        self.restock();
     }
     /// Что со связью. У партии для снимков её нет.
     pub fn phase(&self) -> net::Phase {
@@ -735,7 +794,7 @@ fn view(g: &Game) -> View {
             .bodies
             .iter()
             .enumerate()
-            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, searching: matches!(b.mode, sim::Mode::Look { .. }), dead: !b.alive(), breed: b.breed })
+            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, searching: matches!(b.mode, sim::Mode::Look { .. }), dead: !b.alive(), breed: b.breed, lame: b.limps() })
             .collect(),
         flying: g.bottles.iter().map(|b| Flyer { item: b.item, p: b.p, v: b.v }).chain(g.shafts.iter().map(|s| Flyer { item: s.item, p: s.p, v: s.v })).collect(),
         traps: g.traps.iter().map(|t| (t.item, t.p)).collect(),
@@ -768,7 +827,7 @@ fn net_view(c: &Client) -> View {
         bodies: v
             .bodies
             .iter()
-            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, searching: b.look, dead: !b.alive, breed: b.breed })
+            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, searching: b.look, dead: !b.alive, breed: b.breed, lame: b.lame })
             .collect(),
         flying: v.bottles.iter().chain(&v.shafts).map(|f| Flyer { item: f.item, p: f.p, v: f.v }).collect(),
         traps: v.traps.iter().map(|t| (t.item, t.p)).collect(),

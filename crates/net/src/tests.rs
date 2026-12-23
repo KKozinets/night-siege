@@ -469,6 +469,8 @@ fn crowd_fits_the_wire() {
             }
             groups.append(&mut horde.groups);
         }
+        // Жильцы людных мест приходят сверх уличных стай, и от города к городу их число разное.
+        bodies.truncate(2240);
         (g.horde.bodies, g.horde.groups) = (bodies, groups);
     });
     // Каждый тик тела расставляются по кругам от 12 до 140 блоков и идут по ним.
@@ -1192,4 +1194,61 @@ fn party_survives_a_dropped_connection() {
     cut.store(false, Ordering::Relaxed);
     wait(&mut cs, "Боря вернулся", |cs| cs[1].phase() == Phase::Playing && cs[1].view().time > 0.0 && cs[1].view().me.up());
     assert!(cs[0].view().summary.is_none());
+}
+
+/// Вынесенные, обысканные и обысканные не до конца ящики одинаковы у всех, у опоздавшего и после загрузки.
+#[test]
+fn searched_boxes_look_the_same_to_all() {
+    type Seen = [Vec<Cell>; 3];
+    fn sorted(l: impl Iterator<Item = Cell>) -> Vec<Cell> {
+        let mut v: Vec<Cell> = l.collect();
+        v.sort_unstable();
+        v
+    }
+    fn truth(g: &mut Game) -> Seen {
+        let all = || g.c.boxes.iter().map(|b| b.0);
+        [sorted(all().filter(|c| g.bare(*c))), sorted(all().filter(|c| g.opened.contains(c))), sorted(all().filter(|c| g.kept(*c)))]
+    }
+    fn seen(c: &Client) -> Seen {
+        let v = c.view();
+        // Вынесенный ящик, который потом обыскали, рисуется обысканным.
+        [sorted(v.bare.iter().filter(|c| !v.opened.contains(*c)).copied()), sorted(v.opened.iter().copied()), sorted(v.kept.iter().copied())]
+    }
+    let (inside, file) = (Inside::default(), File::default());
+    let host = Client::host("Кот", Hosting { keep: keep(&file), ..inside.hosting("первая", 5) }).unwrap().known_as(7);
+    let port = host.server_port().unwrap();
+    let mut cs = vec![host];
+    wait(&mut cs, "создатель вошёл", |cs| cs[0].phase() == Phase::Lobby);
+    cs.push(guest(port, "Аня", 11));
+    wait(&mut cs, "гость вошёл", |cs| cs[0].members().len() == 2);
+    begin(&mut cs);
+    let start = inside.ask(|g| {
+        g.horde.bodies.clear();
+        truth(g)
+    });
+    assert!(start[0].len() > 1000 && start[1].is_empty() && start[2].is_empty());
+    wait(&mut cs, "вынесенные видны", |cs| cs.iter().all(|c| seen(c) == start));
+    // Один ящик обыскали до дна, из другого взяли не всё, третий был пуст с самого начала.
+    let after = inside.ask(|g| {
+        let mut full: Vec<Cell> = g.loot.iter().filter(|l| l.1.len() > 1).map(|l| *l.0).collect();
+        full.sort_unstable();
+        let bare = *g.loot.keys().filter(|c| g.bare(**c)).min().unwrap();
+        g.loot.get_mut(&full[0]).unwrap().clear();
+        g.opened.extend([full[0], full[1], bare]);
+        truth(g)
+    });
+    assert_eq!((after[0].len() + 1, after[1].len(), after[2].len()), (start[0].len(), 3, 1));
+    wait(&mut cs, "обысканные видны", |cs| cs.iter().all(|c| seen(c) == after));
+    cs.remove(0);
+    wait(&mut cs, "гость узнал", |cs| all_in(cs, Phase::Lost(Why::Closed)));
+    drop(cs);
+
+    let host = Client::host("Кот", resume(&inside, &file, 0)).unwrap().known_as(7);
+    let port = host.server_port().unwrap();
+    let mut cs = vec![host];
+    wait(&mut cs, "создатель вошёл", |cs| cs[0].phase() == Phase::Lobby && cs[0].members().len() == 2);
+    cs.push(guest(port, "Аня", 11));
+    wait(&mut cs, "гость вернулся", |cs| cs[0].members()[1].here);
+    begin(&mut cs);
+    wait(&mut cs, "после загрузки всё так же", |cs| cs.iter().all(|c| seen(c) == after));
 }
