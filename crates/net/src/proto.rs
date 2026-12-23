@@ -5,7 +5,7 @@
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
-use sim::{Act, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, Summary, Thing, Trap};
+use sim::{Act, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, Summary, Thing, Trap};
 use std::collections::hash_map::RandomState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{BuildHasher, Hasher};
@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 5;
+pub const PROTO: u16 = 6;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -380,7 +380,7 @@ impl Flight {
 pub const MAX_FLIGHTS: usize = 6;
 
 /// Байт на тело в снимке.
-pub const BODY: usize = 9;
+pub const BODY: usize = 10;
 /// Номер тела занимает 14 бит.
 pub const MAX_BODIES: usize = 1 << 14;
 
@@ -396,6 +396,7 @@ pub struct BodyState {
     pub hit: bool,
     pub stun: bool,
     pub breaking: bool,
+    pub breed: Breed,
 }
 impl BodyState {
     pub fn pack(&self) -> [u8; BODY] {
@@ -407,13 +408,14 @@ impl BodyState {
             b[i * 2..i * 2 + 2].copy_from_slice(&v.to_le_bytes());
         }
         b[8] = angle(self.yaw);
+        b[9] = self.breed as u8;
         b
     }
     pub fn unpack(b: &[u8; BODY]) -> Self {
         let v = |i: usize| u16::from_le_bytes([b[i * 2], b[i * 2 + 1]]);
         let (id, y) = (v(0), v(2));
         let bit = |n: u16| y >> n & 1 == 1;
-        BodyState { id: id & 0x3FFF, mode: (id >> 14) as u8, p: spot([v(1), y & 0x1FFF, v(3)]), yaw: turn(b[8]), hit: bit(13), stun: bit(14), breaking: bit(15) }
+        BodyState { id: id & 0x3FFF, mode: (id >> 14) as u8, p: spot([v(1), y & 0x1FFF, v(3)]), yaw: turn(b[8]), hit: bit(13), stun: bit(14), breaking: bit(15), breed: [Breed::Plain, Breed::Police, Breed::Soldier][(b[9] as usize).min(2)] }
     }
 }
 
@@ -732,7 +734,7 @@ mod tests {
             assert_eq!(place(idx(c) as u32), Some(c));
         }
         assert_eq!(place(u32::MAX), None);
-        let b = BodyState { id: 2000, p: [1000.5, 71.0, 3.25], yaw: 0.0, mode: 2, hit: true, stun: false, breaking: true };
+        let b = BodyState { id: 2000, p: [1000.5, 71.0, 3.25], yaw: 0.0, mode: 2, hit: true, stun: false, breaking: true, breed: Breed::Soldier };
         assert_eq!(BodyState::unpack(&b.pack()), b);
     }
 

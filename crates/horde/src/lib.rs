@@ -18,7 +18,7 @@ pub use body::{Body, Mode, Side};
 pub use pack::{Group, Order, Task};
 pub use path::around;
 pub use save::Flow;
-pub use tuning::{Eyes, Growth, Lair, Pace, Reflex, Tuning};
+pub use tuning::{Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, reach, shut, stroll, yard};
 
 use citygen::{A, City, E};
@@ -36,8 +36,6 @@ pub(crate) const SPREAD: usize = 9;
 pub(crate) const DRIFT: f32 = 110.0;
 /// Сколько секунд тело стоит там, где упал человек.
 pub const WATCH: f32 = 25.0;
-/// Урон от удара тела.
-pub const BITE: f32 = 11.0;
 
 /// Что улей узнаёт и передаёт разуму. Всё это дошло от тел: чего тела не заметили, того здесь нет.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -220,7 +218,8 @@ impl Horde {
         let (g, spots) = (self.groups.len(), if skip == SPREAD { yard(&env.city.w, env.nav, at, PER * 5, skip) } else { around(env.nav, at, PER * 5, skip) });
         for k in 0..size {
             let n = spots[(k * 7) % spots.len()];
-            self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng));
+            let breed = env.tune.breeds.passer(env.rng);
+            self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng).of(breed, env.tune));
         }
         let mut group = Group::new(task, String::new(), spots, None, true);
         group.drift = env.rng.f() * DRIFT;

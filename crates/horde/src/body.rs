@@ -38,6 +38,7 @@ pub struct Body {
     pub p: V3,
     pub yaw: f32,
     pub hp: f32,
+    pub breed: Breed,
     pub group: usize,
     pub mode: Mode,
     /// За кем гонится (номер игрока).
@@ -81,6 +82,7 @@ impl Body {
             p,
             yaw: r.f() * 6.28,
             hp: 60.0,
+            breed: Breed::Plain,
             group,
             mode: Mode::Duty,
             target: None,
@@ -105,6 +107,10 @@ impl Body {
             pace: 0.86 + r.f() * 0.26,
             flank: None,
         }
+    }
+    /// Тело этого вида, со своим запасом здоровья.
+    pub(crate) fn of(self, breed: Breed, t: &Tuning) -> Self {
+        Body { breed, hp: t.breeds.of(breed).hp, ..self }
     }
     pub fn alive(&self) -> bool {
         self.mode != Mode::Dead
@@ -163,7 +169,7 @@ impl Horde {
             }
             if b.hit <= 0.0 && b.stun <= 0.0 && reaches(b, 1.75)
                 && let Some((_, k)) = near {
-                    hits.push((k, BITE));
+                    hits.push((k, env.tune.breeds.of(b.breed).bite));
                     env.fx.push((Fx::Hurt, humans[k].p));
                 }
             return;

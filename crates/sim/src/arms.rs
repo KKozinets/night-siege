@@ -80,6 +80,11 @@ impl Game {
             Zone::Head => z.head,
             Zone::Torso => 1.0,
             Zone::Leg => z.leg,
+        } * match zone {
+            // Каска и бронежилет.
+            Zone::Head => self.rules.horde.breeds.of(b.breed).head,
+            Zone::Torso => self.rules.horde.breeds.of(b.breed).torso,
+            Zone::Leg => 1.0,
         } * if unaware && stealth > 0.0 { z.back } else { 1.0 };
         let s = self.hive(|h, env| h.strike(i, damage * mul, sure, env));
         if s.dead {

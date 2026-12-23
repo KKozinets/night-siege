@@ -6,7 +6,7 @@ use crate::server::{Hosting, Server, Stats, UDP, city_print};
 use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
-use sim::{Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
+use sim::{Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
@@ -102,6 +102,7 @@ pub struct BodyView {
     pub stun: f32,
     /// Ломает преграду.
     pub breaking: bool,
+    pub breed: Breed,
 }
 
 /// Брошенная вещь или стрела в полёте.
@@ -956,7 +957,7 @@ impl Drop for Client {
 }
 
 fn ghost(b: &BodyState) -> BodyView {
-    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking }
+    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed }
 }
 
 fn mix(a: V3, b: V3, k: f32) -> V3 {

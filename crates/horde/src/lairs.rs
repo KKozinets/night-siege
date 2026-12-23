@@ -37,7 +37,7 @@ impl Horde {
                     let g = self.groups.len();
                     for b in 0..size {
                         let n = spots[b % spots.len()];
-                        self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng));
+                        self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng).of(lair.breed, env.tune));
                     }
                     // Половина стоит, половина ходит по своей части этажа: за дверью слышно шаги.
                     let task = if p % 2 == 0 { Task::Ambush } else { Task::Guard };

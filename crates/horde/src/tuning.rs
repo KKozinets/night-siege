@@ -1,5 +1,6 @@
 //! Числа поведения улья. Сами значения лежат в данных игры (`crates/sim/data/horde.ron`), чтобы подбирать их без пересборки.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use world::Rng;
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Tuning {
@@ -14,6 +15,7 @@ pub struct Tuning {
     pub reflex: Reflex,
     pub growth: Growth,
     pub lairs: Vec<Lair>,
+    pub breeds: Breeds,
 }
 
 /// Место, где с начала партии много тел.
@@ -23,6 +25,51 @@ pub struct Lair {
     pub name: String,
     /// Клеток пола на одно тело.
     pub room: f32,
+    #[serde(default)]
+    pub breed: Breed,
+}
+
+/// Кем тело было при жизни: от этого форма, броня и сила.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Breed {
+    #[default]
+    Plain,
+    Police,
+    Soldier,
+}
+
+/// Чем вид отличается от другого.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Make {
+    pub hp: f32,
+    /// Какая доля урона проходит в голову и в туловище. Ноги не прикрыты ни у кого.
+    pub head: f32,
+    pub torso: f32,
+    /// Урон от его удара.
+    pub bite: f32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Breeds {
+    pub plain: Make,
+    pub police: Make,
+    pub soldier: Make,
+    /// Доля полицейских и военных среди уличных стай.
+    pub street: (f32, f32),
+}
+impl Breeds {
+    pub fn of(&self, b: Breed) -> &Make {
+        match b {
+            Breed::Plain => &self.plain,
+            Breed::Police => &self.police,
+            Breed::Soldier => &self.soldier,
+        }
+    }
+    /// Кто встретится на улице.
+    pub(crate) fn passer(&self, r: &mut Rng) -> Breed {
+        let x = r.f();
+        if x < self.street.0 { Breed::Police } else if x < self.street.0 + self.street.1 { Breed::Soldier } else { Breed::Plain }
+    }
 }
 
 /// Клеток в секунду. Человек идёт 3,2 и бежит 5,6: шагом от погони не уйти, бегом можно.

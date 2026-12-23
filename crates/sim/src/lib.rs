@@ -18,7 +18,7 @@ pub mod rules;
 pub mod scout;
 mod shelter;
 
-pub use horde::{Body, Event, Group, Horde, Mode, Task};
+pub use horde::{Body, Breed, Event, Group, Horde, Mode, Task};
 pub use arms::{Shaft, Zone};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;

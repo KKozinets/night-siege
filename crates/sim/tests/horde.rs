@@ -238,3 +238,34 @@ fn hospital_is_full_and_stays_so() {
         assert!(of(&g, "больница") * 10 >= was * 9, "сид {seed}: через минуту в больнице {} из {was}", of(&g, "больница"));
     }
 }
+
+/// Кто в форме, тот крепче: в туловище и в голову военному нужно больше попаданий, по ногам броня не помогает.
+/// В полиции с начала партии сидят полицейские.
+#[test]
+fn uniforms_are_tougher() {
+    let g = Game::new(2);
+    let b = &g.rules.horde.breeds;
+    let hits = |breed: Breed, zone: Zone, dmg: f32| {
+        let m = b.of(breed);
+        let part = match zone {
+            Zone::Head => g.rules.zones.head * m.head,
+            Zone::Torso => m.torso,
+            Zone::Leg => g.rules.zones.leg,
+        };
+        (m.hp / (dmg * part)).ceil()
+    };
+    let pistol = g.rules.weapon(Item::Pistol).unwrap().damage;
+    for z in [Zone::Head, Zone::Torso, Zone::Leg] {
+        println!("{z:?}: обычный {}, полицейский {}, военный {}", hits(Breed::Plain, z, pistol), hits(Breed::Police, z, pistol), hits(Breed::Soldier, z, pistol));
+    }
+    assert!(hits(Breed::Plain, Zone::Torso, pistol) < hits(Breed::Police, Zone::Torso, pistol));
+    assert!(hits(Breed::Police, Zone::Torso, pistol) < hits(Breed::Soldier, Zone::Torso, pistol));
+    assert!(hits(Breed::Soldier, Zone::Head, pistol) <= 3.0, "военного нельзя убить в голову");
+    assert!(b.plain.bite < b.police.bite && b.police.bite < b.soldier.bite);
+    let station = g.c.places.iter().position(|p| p.name.starts_with("полиция")).unwrap();
+    let in_station: Vec<Breed> = g.horde.bodies.iter().filter(|b| g.horde.groups[b.group].place == Some(station)).map(|b| b.breed).collect();
+    assert!(in_station.len() >= 6 && in_station.iter().all(|b| *b == Breed::Police));
+    let street = g.horde.bodies.iter().filter(|b| !g.horde.groups[b.group].lair);
+    let armed = street.clone().filter(|b| b.breed != Breed::Plain).count();
+    assert!(armed * 5 < street.count(), "на улицах слишком много военных: {armed}");
+}
