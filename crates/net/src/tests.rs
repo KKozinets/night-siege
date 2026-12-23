@@ -594,6 +594,18 @@ fn solo_in_memory() {
     cs[0].pause(false);
     wait(&mut cs, "после паузы идёт", |cs| cs[0].view().time > t + 0.3);
     // Дверь перед лицом: подсказка приходит, E открывает ровно один раз.
+    // Свои шаги слышны по одному: их предсказывает клиент, а сервер хозяину не повторяет. Идём 3,2 блока в секунду, шаг каждые 1,9.
+    cs[0].take_fx();
+    let from = cs[0].view().time;
+    let mut steps = vec![];
+    spin(&mut cs, 6.0, |_| Input { go: [0.0, 1.0], ..Default::default() }, |cs| {
+        let (time, me) = (cs[0].view().time, cs[0].view().me.p);
+        steps.extend(cs[0].take_fx().into_iter().filter(|f| f.0 == Fx::Step && (0..3).all(|i| (f.1[i] - me[i]).abs() < 1.5)).map(|_| time));
+        false
+    });
+    let want = (cs[0].view().time - from) * 3.2 / 1.9;
+    assert!((steps.len() as f32 - want).abs() <= 1.5, "шагов {}, а должно быть {want}: {steps:?}", steps.len());
+    assert!(steps.windows(2).all(|w| w[1] - w[0] > 0.4), "два шага сразу: {steps:?}");
     let door = inside.ask(|g| {
         let me = g.players[0].p;
         let c = cell(me);
