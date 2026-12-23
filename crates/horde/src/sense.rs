@@ -274,7 +274,8 @@ impl Horde {
             let act = if left >= gather.from { gather } else if left >= run.from { run } else if left >= check.from || again { check } else { Act::default() };
             if sent < act.most {
                 // Мимо дома может оказаться крыша без лестницы: туда дорогу искали бы по всему кварталу и не нашли.
-                let goal = Some(k).filter(|_| blur >= 3).and_then(|k| env.nav.snap(k)).filter(|&g| env.links[g as usize] != FAR).unwrap_or(ways[sent % ways.len()]);
+                let near = if blur < 3 { None } else { env.nav.snap(k).filter(|&g| env.links[g as usize] != FAR) };
+                let goal = near.unwrap_or(ways[sent % ways.len()]);
                 self.leave(i);
                 let b = &mut self.bodies[i];
                 b.check(goal, 6.0, false);
