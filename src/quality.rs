@@ -14,7 +14,7 @@ use bevy::{
     camera::Hdr,
     core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass},
     light::{ShadowFilteringMethod, VolumetricFog},
-    pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel as Ssao},
+    pbr::{ScreenSpaceTransmission, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel as Ssao},
     post_process::bloom::Bloom,
     prelude::*,
     render::view::ColorGrading,
@@ -196,6 +196,10 @@ impl Quality {
     pub fn shadows(&self) -> Option<(usize, f32)> {
         [None, Some((1024, 50.0)), Some((2048, 120.0)), Some((4096, 200.0))][self.get(Opt::Shadows)]
     }
+    /// Глубина кадра уже посчитана для затенения углов: вода отражает и преломляет то, что на экране.
+    pub fn mirror(&self) -> bool {
+        self.get(Opt::Corners) > 0
+    }
     pub fn rays(&self) -> bool {
         self.get(Opt::Rays) == 1
     }
@@ -272,7 +276,7 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     // Больше контраста — и ночью с фонариком тени становятся сплошь чёрными.
     (grade.midtones.contrast, grade.highlights.contrast) = (1.02, 1.03);
     let mut e = commands.entity(e);
-    e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
+    e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, DepthPrepass, NormalPrepass, MotionVectorPrepass)>().remove::<ScreenSpaceTransmission>();
     // Широкий диапазон яркости и свечение — это вдвое больший кадр и десяток проходов. Простому набору яркость сжимает шейдер.
     if q.rich() {
         e.insert((Hdr, Bloom { intensity: 0.09, ..Bloom::NATURAL }, ShadowFilteringMethod::Gaussian));
@@ -289,6 +293,10 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     if q.get(Opt::Corners) > 0 {
         let quality_level = if q.get(Opt::Corners) == 1 { Ssao::Medium } else { Ssao::High };
         e.insert(ScreenSpaceAmbientOcclusion { quality_level, ..default() });
+        // Копия кадра для воды. Пока воды не видно, она не снимается.
+        if q.rich() {
+            e.insert(ScreenSpaceTransmission::default());
+        }
     }
     if q.rays() {
         e.insert(VolumetricFog { ambient_intensity: 0.0, step_count: 24, ..default() });
