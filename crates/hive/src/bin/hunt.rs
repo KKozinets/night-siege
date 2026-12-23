@@ -39,9 +39,7 @@ fn play(seed: u64, day: f32, secs: f32) -> Option<Hunt> {
     // Прячется в углу: рядом меньше всего свободных клеток.
     let top: Vec<u32> = rooms.iter().copied().filter(|&n| g.nav.cells[n as usize][1] == G + 1 + FLOOR).collect();
     let hide = *top.iter().min_by_key(|&&n| (g.nav.near[n as usize].iter().filter(|m| **m != NONE).count(), (n as usize * 7919) % 1009))?;
-    let mut doors: Vec<(Cell, (i32, i32))> = (r.x0..=r.x1).flat_map(|x| [([x, G + 1, r.z0], (0, -1)), ([x, G + 1, r.z1], (0, 1))]).collect();
-    doors.extend((r.z0..=r.z1).flat_map(|z| [([r.x0, G + 1, z], (-1, 0)), ([r.x1, G + 1, z], (1, 0))]));
-    doors.retain(|e| matches!(g.c.w.get(e.0), B::Door | B::DoorOpen | B::Locked | B::Boards));
+    let doors: Vec<(Cell, V3)> = hive::ways(&g.c, &g.nav, r).into_iter().map(|e| (e.at, mid(g.nav.cells[e.post as usize]))).collect();
     let gate = doors.first()?.0;
     g.players[0].p = mid(g.nav.cells[hide as usize]);
     g.players[0].asleep = None;
@@ -64,7 +62,7 @@ fn play(seed: u64, day: f32, secs: f32) -> Option<Hunt> {
             continue;
         }
         let on: Vec<V3> = g.horde.bodies.iter().filter(|b| b.alive()).map(|b| b.p).collect();
-        let shut = doors.iter().filter(|(c, d)| on.iter().any(|p| dist(*p, mid([c[0] + d.0 * 2, c[1], c[2] + d.1 * 2])) < 5.0)).count();
+        let shut = doors.iter().filter(|d| on.iter().any(|p| dist(*p, d.1) < 5.0)).count();
         h.shut = h.shut.max(shut as f32 / doors.len() as f32);
         let deep = on.iter().filter(|p| r.has(p[0] as i32, p[2] as i32)).count();
         let round = on.iter().filter(|p| m.know.sites[house].gap(**p) < 8.0).count() - deep;

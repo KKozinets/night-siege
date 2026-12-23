@@ -113,7 +113,7 @@ impl Builtin {
     /// иначе при каждом сбое связи стаи поворачивали бы на полпути.
     pub fn think(&mut self, v: &View, k: &Knowledge, jobs: &[Option<Order>]) -> Reply {
         // Номера вразброс, чтобы послушные стаи были по всему городу; со временем к ним добавляются остальные.
-        let packs: Vec<Pack> = v.packs().into_iter().filter(|p| !v.horde.groups[p.g].lair && (p.g * 7 % 10) as f32 + 0.5 < v.share * 10.0).collect();
+        let packs: Vec<Pack> = v.packs().into_iter().filter(|p| !v.horde.groups[p.g].lair && (p.g * 7 % 10) as f32 + 0.5 <= v.share * 10.0).collect();
         self.plans.resize_with(v.horde.groups.len(), || None);
         self.mine.resize(v.horde.groups.len(), None);
         self.forget(v, k, jobs);
