@@ -98,6 +98,39 @@ pub enum L {
     /// Конфорки сверху и дверца духовки.
     Hob,
     Oven,
+    // Комнаты: обои, крашеный низ с белёным верхом, плитка, вагонка, сруб, голая штукатурка.
+    PaperE,
+    PaperF,
+    PaperG,
+    PaperH,
+    PaperI,
+    PaperJ,
+    DadoG,
+    DadoB,
+    DadoT,
+    TileW,
+    TileB,
+    Lining,
+    LogIn,
+    Plaster,
+    /// Клетки ровной краски и клетки с картинами, часами, листками: номера — в `decor`.
+    Swatch,
+    Art,
+    SofaB,
+    SofaC,
+    BlanketB,
+    BlanketC,
+    DrapeA,
+    DrapeB,
+    /// Ковёр на стене.
+    Rug,
+    /// Светлый и тёмный шпон.
+    Veneer,
+    VeneerD,
+    CabinetB,
+    WardrobeB,
+    /// Картонная коробка.
+    Carton,
     // Дальше только то, что качается на ветру: шейдер узнаёт эти слои по номеру. Новые неподвижные слои — выше.
     /// Пучок травы, ветка листьев, ветка хвои.
     Tuft,
@@ -112,7 +145,8 @@ pub const ALL: [L; LAYERS] = {
     [
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
-        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, Tuft, Sprig, Twig,
+        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, PaperE, PaperF, PaperG, PaperH, PaperI, PaperJ, DadoG, DadoB, DadoT, TileW, TileB, Lining, LogIn, Plaster, Swatch, Art, SofaB, SofaC, BlanketB, BlanketC, DrapeA, DrapeB, Rug, Veneer, VeneerD, CabinetB, WardrobeB, Carton,
+        Tuft, Sprig, Twig,
     ]
 };
 
@@ -120,7 +154,7 @@ impl L {
     /// Рисунок на всю грань формы: дверца, экран, корешки книг. Остальные слои тянутся по миру.
     pub fn whole(self) -> bool {
         use L::*;
-        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven)
+        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven | Swatch | Art | Rug | CabinetB | WardrobeB | Carton)
     }
     /// Сколько блоков накрывает один повтор текстуры.
     pub fn span(self) -> f32 {
@@ -136,7 +170,7 @@ impl L {
 /// Стороны куба: +X -X +Y -Y +Z -Z.
 pub const DIRS: [Cell; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 /// Стороны света по порядку поворотов: +Z +X -Z -X.
-const TURNS: [Cell; 4] = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]];
+pub const TURNS: [Cell; 4] = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]];
 
 /// Непрозрачный куб целиком: закрывает грани соседей и не пропускает свет.
 pub fn full(b: B) -> bool {
@@ -172,7 +206,7 @@ pub fn lamp(b: B) -> u8 {
 }
 
 /// Стена дома снаружи и изнутри выглядит по-разному, хотя блок один.
-fn facade(b: B) -> bool {
+pub fn facade(b: B) -> bool {
     matches!(b, B::Panel | B::PanelB | B::Brick | B::BrickY | B::Stucco | B::StuccoG | B::BrickW | B::StuccoR | B::StuccoB | B::PanelT | B::StuccoY | B::Clinker | B::Siding)
 }
 
@@ -185,7 +219,7 @@ fn wall(b: B, at: Cell, get: &impl Fn(Cell) -> B) -> B {
 }
 
 /// Во что пожар, улей и огород в квартире превращают пол.
-fn wreck(b: B) -> bool {
+pub fn wreck(b: B) -> bool {
     matches!(b, B::Slime | B::Burnt | B::Dirt)
 }
 /// Пол под клеткой, если она в помещении: над ней есть потолок, под ней настелен пол.
@@ -353,7 +387,7 @@ pub struct Shape {
     pub sheets: Vec<Sheet>,
 }
 
-fn add(c: Cell, d: Cell) -> Cell {
+pub fn add(c: Cell, d: Cell) -> Cell {
     [c[0] + d[0], c[1] + d[1], c[2] + d[2]]
 }
 fn hash(c: Cell) -> u32 {
@@ -362,7 +396,7 @@ fn hash(c: Cell) -> u32 {
 }
 
 /// Куда смотрит мебель: спиной к стене, лицом в комнату.
-fn facing(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
+pub fn facing(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
     let score = |k: usize| {
         let (front, back) = (get(add(c, TURNS[k])), get(add(c, TURNS[(k + 2) % 4])));
         i32::from(full(back)) * 2 + i32::from(front == B::Air) - i32::from(full(front)) * 2
@@ -378,15 +412,15 @@ fn wall_along_x(c: Cell, get: &impl Fn(Cell) -> B, same: impl Fn(B) -> bool) -> 
     n([1, 0, 0]) + n([-1, 0, 0]) >= n([0, 0, 1]) + n([0, 0, -1])
 }
 /// Оконный проём: стекло или доски на нём.
-fn pane(b: B) -> bool {
+pub fn pane(b: B) -> bool {
     matches!(b, B::Glass | B::Planks)
 }
-fn is_door(b: B) -> bool {
+pub fn is_door(b: B) -> bool {
     matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards)
 }
 
 /// Длинная мебель на две клетки: ось и какая это половина (0 — изголовье, 1 — хвост). None — стоит одна.
-fn pair(c: Cell, b: B, get: &impl Fn(Cell) -> B) -> Option<(usize, usize)> {
+pub fn pair(c: Cell, b: B, get: &impl Fn(Cell) -> B) -> Option<(usize, usize)> {
     [(0, [1, 0, 0]), (2, [0, 0, 1])].into_iter().find_map(|(axis, d)| {
         let m = [-d[0], 0, -d[2]];
         if get(add(c, d)) == b && get(add(c, m)) != b {
@@ -397,6 +431,16 @@ fn pair(c: Cell, b: B, get: &impl Fn(Cell) -> B) -> Option<(usize, usize)> {
             None
         }
     })
+}
+
+/// Куда поднимается лестница: туда, где следующая ступень выше или пол этажа.
+pub fn climb(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
+    let climbs = |k: usize| {
+        let n = add(c, TURNS[k]);
+        let (up, dn) = (get(add(n, [0, 1, 0])), get(add(c, [-TURNS[k][0], -1, -TURNS[k][2]])));
+        i32::from(up == B::Stair) * 4 + i32::from(dn == B::Stair) * 4 + i32::from(full(get(n)) && get(add(n, [0, 1, 0])) == B::Air) + i32::from(get(add(c, [-TURNS[k][0], 0, -TURNS[k][2]])) == B::Air)
+    };
+    (0..4).max_by_key(|&k| (climbs(k), 4 - k)).unwrap_or(0)
 }
 
 /// Угол машины (клетка багажника), которой принадлежит клетка, и стоит ли машина вдоль Z.
@@ -505,13 +549,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             s.pieces.push(brick([0.36, 0.0, 0.36], [0.64, 0.03, 0.64], L::Metal));
         }
         B::Stair => {
-            // Подъём туда, где следующая ступень выше или пол этажа.
-            let climbs = |k: usize| {
-                let n = add(c, TURNS[k]);
-                let (up, dn) = (get(add(n, [0, 1, 0])), get(add(c, [-TURNS[k][0], -1, -TURNS[k][2]])));
-                i32::from(up == B::Stair) * 4 + i32::from(dn == B::Stair) * 4 + i32::from(full(get(n)) && get(add(n, [0, 1, 0])) == B::Air) + i32::from(get(add(c, [-TURNS[k][0], 0, -TURNS[k][2]])) == B::Air)
-            };
-            let k = (0..4).max_by_key(|&k| (climbs(k), 4 - k)).unwrap_or(0);
+            let k = climb(c, get);
             for (y, z) in [(0.0, 0.0), (0.25, 0.25), (0.5, 0.5), (0.75, 0.75)] {
                 s.pieces.push(brick([0.0, y, z], [1.0, y + 0.25, 1.0], L::Concrete).turn(k));
             }
