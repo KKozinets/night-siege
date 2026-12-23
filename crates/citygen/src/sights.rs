@@ -477,9 +477,10 @@ impl City {
             }
         }
         self.roadside(b, d);
+        self.courts(b, d);
     }
     /// Ровная земля без спусков в подвал и дверей рядом.
-    fn bare(&self, r: Rect) -> bool {
+    pub(crate) fn bare(&self, r: Rect) -> bool {
         (r.z0..=r.z1).all(|z| (r.x0..=r.x1).all(|x| matches!(self.w.get([x, G, z]), B::Grass | B::Gravel | B::Walk | B::Dirt | B::Paver) && (2..8).all(|y| self.w.get([x, G + y, z]) == B::Air)))
     }
 

@@ -16,6 +16,7 @@ mod check;
 mod city;
 mod civic;
 mod clues;
+mod courts;
 mod dwellers;
 mod entries;
 mod events;
