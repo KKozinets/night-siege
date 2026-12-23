@@ -900,4 +900,153 @@ pub(crate) mod tests {
         let r = room(false);
         assert_eq!(Light::new(&r).of(&r, [8, 42, 8]).0, 0);
     }
+
+    /// Отделка одного места одинакова, из какого бы столба её ни строили: на стыке ничего не двоится и не пропадает.
+    /// Два столба сдвинуты на полстолба, сравниваются детали, лежащие в общей части.
+    #[test]
+    fn trim_meets_at_seams() {
+        let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let len = |a: V3| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+        // Часть многоугольника по одну сторону плоскости «ось a = v». Грань в самой плоскости достаётся правой клетке.
+        let cut = |p: &[V3], a: usize, v: f32, side: f32| -> Vec<V3> {
+            if p.iter().all(|q| (q[a] - v).abs() < 1e-3) {
+                return if side > 0.0 { p.to_vec() } else { vec![] };
+            }
+            let mut out = vec![];
+            for (i, q) in p.iter().enumerate() {
+                let n = p[(i + 1) % p.len()];
+                let (d, e) = ((q[a] - v) * side, (n[a] - v) * side);
+                if d >= 0.0 {
+                    out.push(*q);
+                }
+                if d * e < 0.0 {
+                    out.push(std::array::from_fn(|k| q[k] + (n[k] - q[k]) * d / (d - e)));
+                }
+            }
+            out
+        };
+        let w = citygen::City::new(5).w;
+        let half = S / 2;
+        let parts = |x: i32, z: i32, inner: [i32; 2]| {
+            let r = Region::cut(&w, x, z);
+            let (k, mut l, rooms) = (Shell::new(&r), Light::new(&r), Rooms::new(&r));
+            l.lend(&r, &k);
+            // Площадь деталей по клеткам, слоям и наклону. У края общей части отступ: широкое окно целиком рисует столб, где оно началось. Полосы сливаются в пределах чанка, поэтому сами грани не сравнить.
+            let mut set = std::collections::BTreeMap::<(bool, u8, [i32; 3], Cell), f32>::new();
+            for level in 0..LEVELS {
+                for home in [false, true] {
+                    let mut m = ChunkMesh::default();
+                    if home { finish(&r, &l, &rooms, level, Trim::Full(2), &mut m) } else { relief::build(&r, &l, &k, level, Detail::Fine, true, &mut m) }
+                    let b = &m.solid;
+                    for (i, q) in b.pos.chunks(4).enumerate() {
+                        let q: Vec<V3> = q.iter().map(|p| [p[0] + x as f32, p[1] + (level as i32 * S) as f32, p[2] + z as f32]).collect();
+                        let n = b.normal[i * 4].map(|v| (v * 8.0).round() as i32);
+                        let span = |a: usize| {
+                            let (lo, hi) = q.iter().fold((f32::MAX, f32::MIN), |s, p| (s.0.min(p[a]), s.1.max(p[a])));
+                            ((lo - 1e-3).floor() as i32).max(inner[a / 2] + 4)..((hi + 1e-3).ceil() as i32).min(inner[a / 2] + half - 4)
+                        };
+                        for cx in span(0) {
+                            for cz in span(2) {
+                                let piece = [(0, cx), (2, cz)].iter().fold(q.clone(), |p, &(a, v)| cut(&cut(&p, a, v as f32, 1.0), a, (v + 1) as f32, -1.0));
+                                let size: f32 = (2..piece.len()).map(|i| len(cross(sub(piece[i - 1], piece[0]), sub(piece[i], piece[0]))) / 2.0).sum();
+                                if size > 0.0 {
+                                    let y = piece.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                                    *set.entry((home, b.tint[i * 4][3], n, [cx, (y * 4.0 + 0.1).floor() as i32, cz])).or_default() += size;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            set
+        };
+        let mut seen = 0;
+        for (x, z) in [(256, 480), (352, 256), (416, 512), (480, 672), (608, 512), (640, 256), (704, 576), (736, 288)] {
+            let inner = [x + half, z + half];
+            let (a, b) = (parts(x, z, inner), parts(x + half, z + half, inner));
+            seen += a.len();
+            let keys: BTreeSet<_> = a.keys().chain(b.keys()).collect();
+            let odd: Vec<_> = keys.iter().map(|k| (*k, a.get(*k).unwrap_or(&0.0), b.get(*k).unwrap_or(&0.0))).filter(|(_, p, q)| (*p - *q).abs() > 0.01).collect();
+            for (k, p, q) in odd.iter().take(8) {
+                println!("{k:?} {p:.3} {q:.3}");
+            }
+            assert!(odd.is_empty(), "столб {x},{z}: разных мест {} из {}", odd.len(), a.len());
+        }
+        assert!(seen > 5_000, "мест всего {seen}");
+    }
+
+    /// Сломали стену — шторы, батарея, плинтус и всё, что на ней висело, пропали вместе с ней.
+    #[test]
+    fn trim_goes_with_its_wall() {
+        let room = |broken: bool| {
+            region(move |[x, y, z]| {
+                let inside = (4..10).contains(&x) && (4..10).contains(&z);
+                let shell = (3..11).contains(&x) && (3..11).contains(&z);
+                if !shell || !(40..=44).contains(&y) {
+                    B::Air
+                } else if y == 40 || y == 44 {
+                    B::Floor
+                } else if inside || broken && x == 3 {
+                    B::Air
+                } else if x == 3 && (6..8).contains(&z) && y > 41 {
+                    B::Glass
+                } else {
+                    B::Brick
+                }
+            })
+        };
+        // Детали у стены x = 3 выше пола, без углов комнаты.
+        let near_wall = |broken: bool| {
+            let r = room(broken);
+            let mut m = ChunkMesh::default();
+            finish(&r, &Light::new(&r), &Rooms::new(&r), 1, Trim::Full(crate::decor::tier(41)), &mut m);
+            assert!(m.solid.quads() > 0);
+            m.solid.pos.chunks(4).filter(|q| q.iter().all(|p| p[0] < 4.35 && p[1] + S as f32 > 41.01 && (4.5..9.5).contains(&p[2]))).count()
+        };
+        assert!(near_wall(false) > 20);
+        assert_eq!(near_wall(true), 0);
+    }
+
+    /// Замер, не проверка: cargo test --release -p night-siege column_times -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn column_times() {
+        let w = citygen::City::new(2).w;
+        let mut rows = vec![];
+        for x in (0..world::NX).step_by(S as usize) {
+            for z in (0..world::NZ).step_by(S as usize) {
+                let r = Region::cut(&w, x, z);
+                let mut t = vec![std::time::Instant::now()];
+                let mut lap = || t.push(std::time::Instant::now());
+                let k = Shell::new(&r);
+                lap();
+                let mut l = Light::new(&r);
+                l.lend(&r, &k);
+                lap();
+                let rooms = Rooms::new(&r);
+                lap();
+                let mut m: [ChunkMesh; LEVELS] = Default::default();
+                (0..LEVELS).for_each(|v| faces(&r, &l, &k, &rooms, v, true, |f| emit(&mut m[v], f)));
+                lap();
+                (0..LEVELS).for_each(|v| shapes(&r, &l, &k, v, true, Trim::Full(2), &mut m[v]));
+                lap();
+                (0..LEVELS).for_each(|v| relief::build(&r, &l, &k, v, Detail::Fine, true, &mut m[v]));
+                lap();
+                (0..LEVELS).for_each(|v| plants(&r, &l, &k, v, true, &mut m[v]));
+                lap();
+                (0..LEVELS).for_each(|v| finish(&r, &l, &rooms, v, Trim::Full(2), &mut m[v]));
+                lap();
+                let ms: Vec<f32> = t.windows(2).map(|p| (p[1] - p[0]).as_secs_f32() * 1000.0).collect();
+                rows.push((ms.iter().sum::<f32>(), ms, (x, z), m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.grass.quads()).sum::<usize>()));
+            }
+        }
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let n = rows.len() as f32;
+        println!("всего | рельеф свет комнаты грани фигуры отделка растения мебель");
+        println!("среднее {:.1} | {:.1?}", rows.iter().map(|r| r.0).sum::<f32>() / n, (0..8).map(|i| rows.iter().map(|r| r.1[i]).sum::<f32>() / n).collect::<Vec<_>>());
+        for r in rows.iter().take(6) {
+            println!("{:.1} | {:.1?} {:?} граней {}", r.0, r.1, r.2, r.3);
+        }
+    }
 }

@@ -212,7 +212,7 @@ fn run(
     mut eye: Single<&mut Camera, With<Eye>>,
     (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
     mut quit: MessageWriter<Quit>,
-    mut began: Local<Option<std::time::Instant>>,
+    mut began: Local<Vec<std::time::Instant>>,
 ) {
     let Some(shot) = q.list.first().cloned() else {
         info!("город: {}", chunks.report());
@@ -260,14 +260,18 @@ fn run(
         return;
     }
     q.wait = Some(n + 1);
+    if (11..=11 + shot.frames).contains(&n) {
+        began.push(std::time::Instant::now());
+    }
     if n == 8 {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path));
         q.asked = true;
-    } else if n == 11 {
-        *began = Some(std::time::Instant::now());
     } else if n > 11 + shot.frames && busy.is_empty() {
-        if let (Some(t), true) = (*began, shot.frames > 0) {
-            info!("кадр в среднем {:.2} мс", t.elapsed().as_secs_f32() * 1000.0 / (n - 11) as f32);
+        let mut ms: Vec<f32> = began.windows(2).map(|w| (w[1] - w[0]).as_secs_f32() * 1000.0).collect();
+        began.clear();
+        if !ms.is_empty() {
+            ms.sort_by(f32::total_cmp);
+            info!("кадр: середина {:.2} мс, худшие 5% от {:.2} мс", ms[ms.len() / 2], ms[ms.len() * 95 / 100]);
         }
         q.list.remove(0);
         q.wait = None;
