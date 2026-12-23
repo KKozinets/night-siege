@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 6;
+pub const PROTO: u16 = 7;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -448,6 +448,10 @@ pub enum Msg {
     Note(String, Option<u32>),
     Fx(Vec<(u8, Point)>),
     End(Summary),
+    /// Какие ящики вынесли до игроков: по биту на каждый из `City::boxes`, младшие биты первыми.
+    Bare(Vec<u8>),
+    /// Все обысканные ящики, где что-то осталось.
+    Kept(Vec<u32>),
 }
 /// Отличие нового списка от старого: с места at убрать cut записей и вставить put.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

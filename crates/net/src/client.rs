@@ -146,6 +146,11 @@ pub struct View {
     pub summary: Option<Summary>,
     /// Обысканные ящики.
     pub opened: Set<Cell>,
+    /// Вынесенные до игроков и обысканные, где что-то осталось.
+    pub bare: Set<Cell>,
+    pub kept: Set<Cell>,
+    /// Растёт, когда меняется любой из трёх списков.
+    pub stock: u32,
     /// Детали в машине по порядку `Rules::car`.
     pub parts: Vec<u32>,
 }
@@ -170,6 +175,9 @@ impl View {
             hint: None,
             summary: None,
             opened: Set::default(),
+            bare: Set::default(),
+            kept: Set::default(),
+            stock: 0,
             parts: vec![],
         }
     }
@@ -727,7 +735,8 @@ impl Client {
                 self.rules = self.base.clone();
                 self.rules.tune(&self.setup);
                 let me = Player::new([0.0; 3], &self.rules);
-                *v = View::new(k as usize, me.clone());
+                let stock = v.stock + 1;
+                *v = View { stock, ..View::new(k as usize, me.clone()) };
                 self.pred = me;
                 v.others = names.into_iter().enumerate().filter(|n| n.0 != v.k).map(|(k, name)| Mate { k, name, here: true, player: Player::new([0.0; 3], &self.rules) }).collect();
                 self.mates = v.others.iter().map(|_| Track::new()).collect();
@@ -753,7 +762,19 @@ impl Client {
                     }
                 }
             }
-            Msg::Opened(list) => v.opened.extend(list.into_iter().filter_map(place)),
+            Msg::Opened(list) => {
+                v.opened.extend(list.into_iter().filter_map(place));
+                v.stock += 1;
+            }
+            Msg::Bare(bits) => {
+                let boxes = self.built.iter().flat_map(|b| &b.city.boxes);
+                v.bare = boxes.enumerate().filter(|(i, _)| bits.get(i / 8).is_some_and(|b| b >> (i % 8) & 1 == 1)).map(|b| b.1.0).collect();
+                v.stock += 1;
+            }
+            Msg::Kept(list) => {
+                v.kept = list.into_iter().filter_map(place).collect();
+                v.stock += 1;
+            }
             Msg::Parts(p) => v.parts = p,
             Msg::Bag { bag, weapon, toss } => {
                 self.pred.bag = [0; ITEMS];
