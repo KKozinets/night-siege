@@ -66,7 +66,7 @@ impl Bot {
         while let Some(c) = q.pop_front() {
             let k = mine[c as usize] + 1;
             for n in g.nav.near[c as usize] {
-                if k <= 70 && n != NONE && mine[n as usize] == FAR && (theirs[n as usize] as i32) * 3 > k as i32 * 2 + 3 && !matches!(g.c.w.get(g.nav.cells[n as usize]), B::Locked | B::Boards) {
+                if k <= 70 && n != NONE && mine[n as usize] == FAR && (theirs[n as usize] as i32) * 3 > k as i32 * 2 + 3 && !{ let b = g.c.w.get(g.nav.cells[n as usize]); b.locked() || matches!(b, B::Boards | B::Prop) } {
                     mine[n as usize] = k;
                     back[n as usize] = c;
                     q.push_back(n);
@@ -243,12 +243,12 @@ impl Bot {
                 }
                 i.go = [0.0, 1.0];
                 i.run = danger < 20.0 || (me.stamina > 70.0 && self.path.len() > 80 && g.time as i32 % 3 == 0);
-                if g.target(k).is_some_and(|t| matches!(t.1, B::Locked | B::Boards)) {
+                if g.target(k).is_some_and(|t| t.1.locked() || matches!(t.1, B::Boards | B::Prop)) {
                     i.hold = true;
                     i.go = [0.0; 2];
                     self.stuck = 0.0;
                 }
-                if g.target(k).is_some_and(|t| t.1 == B::Door) && self.press <= 0.0 {
+                if g.target(k).is_some_and(|t| t.1.latched()) && self.press <= 0.0 {
                     i.press = true;
                     self.press = 0.4;
                 }
@@ -302,7 +302,7 @@ impl Bot {
             self.away.clear();
             self.stuck = 0.0;
         }
-        if g.target(k).is_some_and(|t| t.1 == B::Door) && self.press <= 0.0 {
+        if g.target(k).is_some_and(|t| t.1.latched()) && self.press <= 0.0 {
             (i.press, self.press) = (true, 0.4);
         }
         // Загородивших дорогу бьют на ходу.

@@ -12,7 +12,6 @@ mod news;
 mod pack;
 mod path;
 mod peek;
-mod raid;
 mod ring;
 mod save;
 mod sense;
@@ -23,7 +22,6 @@ pub use echo::{Act, Acts, Hearing, Marks, Muffle};
 pub use pack::{Group, Order, Task};
 pub use path::{around, ledge};
 pub use peek::Whisper;
-pub use raid::{Call, Motor, Raid};
 pub use save::Flow;
 pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, leads, reach, shut, stroll, yard};
@@ -58,6 +56,8 @@ pub enum Event {
     Silent { g: usize, at: Cell, told: bool },
     /// Стая нашла убитое тело. age — сколько секунд назад его убили.
     Corpse { g: usize, at: Cell, age: f32 },
+    /// Завели самолёт (on) или он заглох. Это улей узнаёт сразу и весь: мотор слышно всему городу.
+    Motor { at: Cell, on: bool },
     /// place — здание из приказа.
     Done { g: usize, what: String, search: bool, place: Option<usize> },
 }
@@ -119,6 +119,8 @@ pub enum Clue {
     Blood,
     /// Стреляные гильзы.
     Shells,
+    /// Дыра в стене или снятая решётка.
+    Breach,
 }
 impl Clue {
     pub fn name(self) -> &'static str {
@@ -127,6 +129,7 @@ impl Clue {
             Clue::Boards => "снятые доски",
             Clue::Blood => "свежая кровь",
             Clue::Shells => "стреляные гильзы",
+            Clue::Breach => "пролом",
         }
     }
 }
@@ -240,8 +243,6 @@ pub struct Horde {
     /// Ступень умения улья: день партии, от 1 до 6. От неё зависит, насколько умело стая исполняет приказ. Ставит игра перед каждым шагом.
     #[serde(skip)]
     pub skill: u32,
-    /// Осада самолёта, пока она идёт.
-    pub raid: Option<Raid>,
     /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
     #[serde(skip)]
     pub said: Vec<Order>,
@@ -446,8 +447,8 @@ impl Horde {
             let busy = humans.iter().any(|h| h.alive && dist(mid(c), h.p) < 1.3) || self.bodies.iter().any(|b| b.alive() && dist(b.p, mid(c)) < 1.1);
             if busy {
                 self.doors.push((c, 0.5));
-            } else if env.city.w.get(c) == B::DoorOpen {
-                env.city.w.set_door(c, B::Door);
+            } else if env.city.w.get(c).ajar() {
+                env.city.w.set_door(c, env.city.w.get(c).closed());
                 self.traces.doors.retain(|d| *d != c);
             }
         }

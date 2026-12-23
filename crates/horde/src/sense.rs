@@ -116,9 +116,7 @@ impl Horde {
                         b.turn = yaw_to(p, hp);
                         b.rest = b.rest.max(0.8);
                     }
-                    // Кто ждёт сигнала к приступу, дальнего человека видит, но с места не сходит.
-                    let waits = dist(p, hp) > raid::HOLD && self.raid.as_ref().is_some_and(|r| r.holds(b.group));
-                    if b.aware >= 1.0 && !chase && !waits {
+                    if b.aware >= 1.0 && !chase {
                         b.hunt(i, who, env.tune.send);
                         env.fx.push((Fx::Spotted, p));
                     }
@@ -359,6 +357,7 @@ impl Horde {
                 Clue::Boards => seen.boards,
                 Clue::Blood => seen.blood,
                 Clue::Shells => seen.shells,
+                Clue::Breach => seen.breach,
             };
             if let Some(m) = self.traces.marks.iter().rev().find(|m| see(m.at, clear(m.kind) * kind.eyes) && !self.sent(|n| matches!(n, News::Clue(k, c) if (*k, *c) == (m.kind, m.at)))) {
                 found.push((News::Clue(m.kind, m.at), m.at));

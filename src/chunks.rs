@@ -26,7 +26,7 @@ const PER_FRAME: usize = 6;
 const QUADS_PER_FRAME: usize = 60_000;
 
 /// Слой и свет в вершине по байту вместо чисел с плавающей точкой: сетки города втрое легче.
-const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
+pub const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
 
 type Key = (i32, i32);
 /// Видов сеток в чанке: сплошное, дырявое, прозрачное, трава, вода.
@@ -82,7 +82,7 @@ impl Chunks {
 const NEAR: f32 = 12.0;
 /// Отошли на столько дальше — лишнее убираем, м.
 const SLACK: f32 = 6.0;
-/// Квадрат расстояния в чанках, до которого деревья остаются ветками, а не кубами.
+/// Квадрат расстояния в чанках, до которого деревья остаются ветками, дальше кроны облаками.
 const TREES: i32 = 4;
 /// Расстояние по земле до столба чанков.
 fn gap(p: [f32; 3], k: Key) -> f32 {

@@ -4,8 +4,8 @@ use crate::*;
 
 impl Game {
     /// Нижняя клетка окна, если это окно: целое, выбитое или заколоченное.
-    fn window_base(&self, c: Cell) -> Option<Cell> {
-        let pane = |c: Cell| matches!(self.c.w.get(c), B::Glass | B::Planks);
+    pub(crate) fn window_base(&self, c: Cell) -> Option<Cell> {
+        let pane = |c: Cell| matches!(self.c.w.get(c), B::Glass | B::Planks | B::Sash);
         if pane(c) {
             let mut b = c;
             while pane([b[0], b[1] - 1, b[2]]) {
@@ -32,20 +32,25 @@ impl Game {
         None
     }
     /// Клетки окна снизу вверх.
-    fn panes(&self, base: Cell) -> Vec<Cell> {
-        (0..3).map(|y| [base[0], base[1] + y, base[2]]).take_while(|c| matches!(self.c.w.get(*c), B::Glass | B::Planks | B::Air)).enumerate().filter(|(y, c)| *y < 2 || self.c.w.get(*c) != B::Air).map(|x| x.1).collect()
+    pub(crate) fn panes(&self, base: Cell) -> Vec<Cell> {
+        (0..3).map(|y| [base[0], base[1] + y, base[2]]).take_while(|c| matches!(self.c.w.get(*c), B::Glass | B::Planks | B::Sash | B::Air)).enumerate().filter(|(y, c)| *y < 2 || self.c.w.get(*c) != B::Air).map(|x| x.1).collect()
     }
 
     /// Начать заколачивать дверь или окно перед игроком.
     pub(crate) fn board_up(&mut self, k: usize) {
-        if self.wall_up(k) {
+        if self.wall_up(k) || self.begin_prop(k) {
             return;
         }
         let door = match self.target(k) {
             Some((c, B::Door | B::Boards)) => Some(self.door_base(c)),
             _ => None,
         };
-        let Some(at) = door.or_else(|| self.window_at(k)) else { return };
+        let Some(at) = door.or_else(|| self.window_at(k)) else {
+            if self.target(k).is_none() && self.players[k].has(Item::Rope) > 0 && self.drop_line(k).is_some() {
+                self.begin_rope(k);
+            }
+            return;
+        };
         let b = self.rules.needs.boards.clone();
         if self.players[k].has(Item::Boards) == 0 {
             self.say(k, "Нет досок");
@@ -67,13 +72,13 @@ impl Game {
         let b = self.rules.needs.boards.clone();
         let now = self.c.w.get(at);
         // Пока стучали, дверь могли открыть или выломать.
-        if self.blocked(at) || !matches!(now, B::Door | B::Boards | B::Glass | B::Planks | B::Air) || self.players[k].take(Item::Boards, self.time).is_none() {
+        if self.blocked(at) || !matches!(now, B::Door | B::Boards | B::Glass | B::Planks | B::Sash | B::Air) || self.players[k].take(Item::Boards, self.time).is_none() {
             return;
         }
         match now {
             B::Door => self.c.w.set_door(at, B::Boards),
-            B::Glass | B::Air => {
-                self.windows.insert(at, now == B::Glass);
+            B::Glass | B::Sash | B::Air => {
+                self.windows.insert(at, now != B::Air);
                 for c in self.panes(at) {
                     self.c.w.set(c, B::Planks);
                 }
@@ -118,6 +123,7 @@ impl Game {
         Some(match self.c.w.get(at) {
             B::Planks => format!("Держите E: снять доску.{}", if boards.is_empty() { "" } else { "  B: прибить ещё одну" }),
             B::Glass => format!("Удар: разбить окно, будет шумно.{boards}"),
+            B::Sash => format!("E: закрыть окно.{boards}"),
             _ if boards.is_empty() => return None,
             _ => "B: заколотить окно".into(),
         })

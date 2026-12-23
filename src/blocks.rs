@@ -152,6 +152,9 @@ pub enum L {
     Leftover,
     Cold,
     ColdLeft,
+    /// Обитая железом дверь.
+    SteelLow,
+    SteelTop,
     /// Решётка на окне.
     Grille,
     // Дальше только то, что качается на ветру: шейдер узнаёт эти слои по номеру. Новые неподвижные слои — выше.
@@ -169,7 +172,7 @@ pub const ALL: [L; LAYERS] = {
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
         CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, PaperE, PaperF, PaperG, PaperH, PaperI, PaperJ, DadoG, DadoB, DadoT, TileW, TileB, Lining, LogIn, Plaster, Swatch, Art, SofaB, SofaC, BlanketB, BlanketC, DrapeA, DrapeB, Rug, Veneer, VeneerD, CabinetB, WardrobeB, Carton, Trim, Tin, Kerb,
-        CarE, CarF, CarG, CarH, CarSoot, Livery, Iron, Picket, Profile, Bloom, Hollow, Leftover, Cold, ColdLeft, Grille,
+        CarE, CarF, CarG, CarH, CarSoot, Livery, Iron, Picket, Profile, Bloom, Hollow, Leftover, Cold, ColdLeft, SteelLow, SteelTop, Grille,
         Tuft, Sprig, Twig,
     ]
 };
@@ -178,7 +181,7 @@ impl L {
     /// Рисунок на всю грань формы: дверца, экран, корешки книг. Остальные слои тянутся по миру.
     pub fn whole(self) -> bool {
         use L::*;
-        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven | Swatch | Art | Rug | CabinetB | WardrobeB | Carton | Livery | Hollow | Leftover | Cold | ColdLeft)
+        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven | Swatch | Art | Rug | CabinetB | WardrobeB | Carton | Livery | Hollow | Leftover | Cold | ColdLeft | SteelLow | SteelTop)
     }
     /// Сколько блоков накрывает один повтор текстуры.
     pub fn span(self) -> f32 {
@@ -201,7 +204,7 @@ pub fn full(b: B) -> bool {
     use B::*;
     matches!(
         b,
-        Grass | Dirt | Sand | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Rail | Gravel | Log | Burnt | Slime | Cloth | Moss | Snow | BrickW | StuccoR | StuccoB | PanelT | Carpet | Parquet | Lino | StuccoY | Clinker | Siding | Paver | Granite | Hedge | Chalk
+        Grass | Dirt | Sand | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Rail | Gravel | Log | Burnt | Slime | Cloth | Moss | Snow | BrickW | StuccoR | StuccoB | PanelT | Carpet | Parquet | Lino | StuccoY | Clinker | Siding | Paver | Granite | Hedge | Chalk | Bricked
     )
 }
 /// Куб с дырявой текстурой.
@@ -214,11 +217,11 @@ pub fn shaped(b: B) -> bool {
 }
 /// Видно ли форму снаружи дома, даже если над ней крыша.
 pub fn outer(b: B) -> bool {
-    is_door(b) || pane(b) || b.rail() || b == B::Profile
+    is_door(b) || pane(b) || b.rail() || matches!(b, B::Profile | B::Welded | B::Rope)
 }
 /// Проходит ли свет.
 pub fn lets_light(b: B) -> bool {
-    !full(b) && !matches!(b, B::Door | B::Locked | B::Boards)
+    !full(b) && !matches!(b, B::Door | B::Locked | B::Boards | B::Steel | B::SteelLocked | B::Welded)
 }
 /// Яркость собственного света: 0..=12.
 pub fn lamp(b: B) -> u8 {
@@ -360,6 +363,9 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         B::Moss => L::Moss,
         B::Snow => L::Snow,
         B::Water => L::Water,
+        // Проём заложили другим кирпичом: заплату видно на любой стене.
+        B::Bricked if DIRS.iter().any(|d| get(add(at, *d)) == B::BrickW) => L::Brick,
+        B::Bricked => L::BrickW,
         _ => L::Concrete,
     }
 }
@@ -432,6 +438,79 @@ pub fn hash(c: Cell) -> u32 {
     (h ^ (h >> 15)).wrapping_mul(0x27D4_EB2F) >> 8
 }
 
+/// Соседи по линии из клеток: забору, побелке. По диагонали — только где угол не занят.
+pub fn chain(c: Cell, get: &impl Fn(Cell) -> B, on: fn(B) -> bool) -> Vec<Cell> {
+    let on = |x: i32, z: i32| on(get(add(c, [x, 0, z])));
+    (0..9).map(|k| [k % 3 - 1, k / 3 - 1]).filter(|&[x, z]| (x, z) != (0, 0) && on(x, z) && (x == 0 || z == 0 || !on(x, 0) && !on(0, z))).map(|[x, z]| add(c, [x, 0, z])).collect()
+}
+/// Точка линии в клетке, от её угла. Лесенка и дуга из клеток выпрямляются в плавную линию,
+/// длинные прямые, углы между ними и развилки стоят посередине клеток.
+pub fn bend(c: Cell, get: &impl Fn(Cell) -> B, on: fn(B) -> bool) -> [f32; 2] {
+    const REACH: usize = 3;
+    // Прямая сторона площадки длиннее любой прямой части дуги.
+    const SIDE: i32 = 5;
+    let run = |d: Cell| (1..SIDE).take_while(|n| on(get([c[0] + d[0] * n, c[1], c[2] + d[2] * n]))).count() as i32;
+    if [[1, 0, 0], [0, 0, 1]].iter().any(|d| run(*d) + run([-d[0], 0, -d[2]]) + 1 >= SIDE) {
+        return [0.5; 2];
+    }
+    let &[a, b] = &chain(c, get, on)[..] else { return [0.5; 2] };
+    // Идём по линии в обе стороны, пока она не ветвится.
+    let walk = |from: Cell| {
+        let (mut path, mut last) = (vec![from], c);
+        while path.len() < REACH {
+            let now = path[path.len() - 1];
+            let next: Vec<Cell> = chain(now, get, on).into_iter().filter(|n| *n != last).collect();
+            let [n] = next[..] else { break };
+            last = now;
+            path.push(n);
+        }
+        path
+    };
+    let (p, q) = (walk(a), walk(b));
+    let n = p.len().min(q.len());
+    let (mut sum, mut all) = ([0.0; 2], (n + 1) as f32);
+    for i in 0..n {
+        let w = (n - i) as f32;
+        for m in [p[i], q[i]] {
+            sum = [sum[0] + (m[0] - c[0]) as f32 * w, sum[1] + (m[2] - c[2]) as f32 * w];
+        }
+        all += 2.0 * w;
+    }
+    sum.map(|v| 0.5 + v / all)
+}
+/// Забор любого вида.
+pub fn fencing(b: B) -> bool {
+    b.rail() || b == B::Profile
+}
+/// Забор, который идёт лесенкой: плоскости от точки в клетке к серединам до соседних и столб. None — забор прямой.
+fn slanting(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Option<Shape> {
+    if TURNS.iter().any(|d| full(get(add(c, *d)))) {
+        return None;
+    }
+    let near = chain(c, get, fencing);
+    let p = bend(c, get, fencing);
+    let ends: Vec<[f32; 2]> = near.iter().map(|n| {
+        let q = if TURNS.iter().any(|d| full(get(add(*n, *d)))) { [0.5; 2] } else { bend(*n, get, fencing) };
+        [((n[0] - c[0]) as f32 + q[0] + p[0]) / 2.0, ((n[2] - c[2]) as f32 + q[1] + p[1]) / 2.0]
+    }).collect();
+    let straight = |n: &Cell, e: &[f32; 2]| (n[0] == c[0] || n[2] == c[2]) && (e[0] - 0.5).abs().min((e[1] - 0.5).abs()) < 1e-3;
+    if p == [0.5; 2] && near.iter().zip(&ends).all(|(n, e)| straight(n, e)) {
+        return None;
+    }
+    let (layer, post) = match b {
+        B::Iron => (L::Iron, L::Metal),
+        B::Picket => (L::Picket, L::WoodD),
+        B::Profile => (L::Profile, L::Metal),
+        _ => (L::Fence, L::Metal),
+    };
+    let mut s = Shape::default();
+    s.sheets.extend(ends.iter().map(|e| Sheet { a: p, b: *e, y: [0.0, 1.0], layer }));
+    if (c[0] + c[2]) & 1 == 0 || near.len() != 2 {
+        s.pieces.push(brick([p[0] - 0.05, 0.0, p[1] - 0.05], [p[0] + 0.05, 1.0, p[1] + 0.05], post));
+    }
+    Some(s)
+}
+
 /// Куда смотрит мебель: спиной к стене, лицом в комнату.
 pub fn facing(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
     let score = |k: usize| {
@@ -439,6 +518,11 @@ pub fn facing(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
         i32::from(full(back)) * 2 + i32::from(front == B::Air) - i32::from(full(front)) * 2
     };
     (0..4).max_by_key(|&k| (score(k), 4 - k)).unwrap_or(0)
+}
+/// Шкаф, которым подпёрли дверь, стоит к ней спиной, коврик лежит вдоль порога. Двери рядом уже нет — спиной к стене.
+pub fn braced(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
+    let door = |c: Cell| (0..4).find(|&k| is_door(get(add(c, TURNS[(k + 2) % 4]))));
+    door(c).or_else(|| door(add(c, [0, -1, 0]))).unwrap_or_else(|| facing(c, get))
 }
 /// Дверь и окно стоят вдоль стены. true — стена идёт вдоль X.
 pub fn wall_along_x(c: Cell, get: &impl Fn(Cell) -> B, same: impl Fn(B) -> bool) -> bool {
@@ -448,12 +532,12 @@ pub fn wall_along_x(c: Cell, get: &impl Fn(Cell) -> B, same: impl Fn(B) -> bool)
     };
     n([1, 0, 0]) + n([-1, 0, 0]) >= n([0, 0, 1]) + n([0, 0, -1])
 }
-/// Оконный проём: стекло, за решёткой тоже, или доски на нём.
+/// Оконный проём: стекло, за решёткой тоже, распахнутая рама или доски на нём.
 pub fn pane(b: B) -> bool {
-    matches!(b, B::Glass | B::Grate | B::Planks)
+    matches!(b, B::Glass | B::Grate | B::Planks | B::Sash)
 }
 pub fn is_door(b: B) -> bool {
-    matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards)
+    b.door()
 }
 
 /// Длинная мебель на две клетки: ось и какая это половина (0 — изголовье, 1 — хвост). None — стоит одна.
@@ -512,6 +596,15 @@ pub fn searched(b: B, c: Cell, get: &impl Fn(Cell) -> B, kept: bool, bare: bool)
         B::Wardrobe => pair(if low { 1.0 } else { 0.92 }, L::WoodD, &mut leaf),
         B::MedBox => leaf([0.15, 0.3, 0.32], [0.18, 0.95, 0.86], L::Enamel),
         B::Locker => leaf([0.84, 0.06, 0.84], [0.9, 0.88, 1.42], L::Metal),
+        // Две дверцы ящиков отогнуты.
+        B::Mail if !low => {
+            leaf([0.1, 0.1, 0.3], [0.13, 0.35, 0.62], L::Metal);
+            if !bare {
+                leaf([0.52, 0.4, 0.3], [0.55, 0.65, 0.56], L::Metal);
+            }
+        }
+        // Рядом бумажник из кармана.
+        B::Remains => s.pieces.push(brick([0.86, 0.0, 0.5], [0.98, 0.02, 0.6], L::Cloth).turn(k)),
         B::Crate if !bare => s.pieces.push(brick([0.95, 0.0, 0.1], [0.99, 0.84, 0.9], L::Wood)),
         _ => {}
     }
@@ -523,7 +616,7 @@ pub fn searched(b: B, c: Cell, get: &impl Fn(Cell) -> B, kept: bool, bare: bool)
     }
     match b {
         B::Shelf if kept => s.pieces.push(brick([0.2, 0.06, 0.2], [0.5, 0.3, 0.5], L::Carton).turn(k)),
-        B::Shelf => {}
+        B::Shelf | B::Mail | B::Remains => {}
         B::Crate => s.pieces[0].faces[2] = inside,
         _ => {
             let front = brick([0.0; 3], [1.0; 3], L::Wood).front(inside).turn(k).faces;
@@ -544,19 +637,21 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
     let base = if below == b { add(c, [0, -1, 0]) } else { c };
     let (low, tall) = (below != b, below == b || above == b);
     match b {
-        B::Door | B::Locked | B::Boards | B::DoorOpen => {
+        B::Door | B::Locked | B::Boards | B::DoorOpen | B::Steel | B::SteelOpen | B::SteelLocked => {
             let top = is_door(below);
             let (l, x) = match (b, top) {
                 (B::Locked, true) => (L::LockTop, 0.05),
                 (B::Locked, false) => (L::LockLow, 0.05),
+                (B::Steel | B::SteelOpen | B::SteelLocked, true) => (L::SteelTop, 0.07),
+                (B::Steel | B::SteelOpen | B::SteelLocked, false) => (L::SteelLow, 0.07),
                 (B::Boards, true) => (L::PlankTop, 0.09),
                 (B::Boards, false) => (L::PlankLow, 0.09),
                 (_, true) => (L::DoorTop, 0.05),
                 (_, false) => (L::DoorLow, 0.05),
             };
             let along = wall_along_x(c, get, is_door);
-            let side = if b == B::Locked { L::Metal } else { L::WoodD };
-            let leaf = if b == B::DoorOpen {
+            let side = if matches!(b, B::Steel | B::SteelOpen | B::SteelLocked) { L::Metal } else { L::WoodD };
+            let leaf = if b.ajar() {
                 // Створка распахнута к косяку.
                 brick([0.02, 0.0, 0.0], [0.12, 1.0, 1.0], side).turn(1).front(l).back(l).turn(3)
             } else {
@@ -575,6 +670,56 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
                 s.sheets.push(at(if room(1) && !room(-1) { 0.06 } else { 0.94 }, L::Grille));
             }
         }
+        B::Sash => {
+            // Две створки распахнуты внутрь комнаты, проём пустой.
+            let along = wall_along_x(c, get, pane);
+            let inside = |k: usize| indoors(add(c, TURNS[k]), get).is_some();
+            let far = if along { inside(0) || !inside(2) } else { inside(1) || !inside(3) };
+            let (from, to) = if far { (0.5, 1.0) } else { (0.0, 0.5) };
+            for x in [0.03, 0.97] {
+                s.sheets.push(if along { Sheet { a: [x, from], b: [x, to], y: [0.0, 1.0], layer: L::Glass } } else { Sheet { a: [from, x], b: [to, x], y: [0.0, 1.0], layer: L::Glass } });
+            }
+        }
+        B::Welded => {
+            // Железная дверь, поперёк неё лист, по краю листа — шов.
+            let top = below == b;
+            let (lo, hi) = if top { (0.0, 0.88) } else { (0.14, 1.0) };
+            let l = if top { L::SteelTop } else { L::SteelLow };
+            let mut v = vec![brick([0.0, 0.0, 0.44], [1.0, 1.0, 0.56], L::Metal).front(l).back(l)];
+            for (a, e) in [(0.40, 0.44), (0.56, 0.60)] {
+                v.push(brick([0.06, lo, a], [0.94, hi, e], L::Tin));
+                let (a, e) = (a - 0.012, e + 0.012);
+                v.extend([0.045, 0.925].map(|x| brick([x, lo, a], [x + 0.03, hi, e], L::CarSoot)));
+                let y = if top { hi } else { lo - 0.03 };
+                v.push(brick([0.045, y, a], [0.955, y + 0.03, e], L::CarSoot));
+            }
+            let along = wall_along_x(c, get, |n| n == b);
+            s.pieces.extend(v.into_iter().map(|p| if along { p } else { p.turn(1) }));
+        }
+        B::Prop => {
+            let k = braced(c, get);
+            s.pieces.push(brick([0.02, 0.0, 0.04], [0.98, if below == b { 0.92 } else { 1.0 }, 0.88], L::WoodD).front(L::WardrobeFront).turn(k));
+        }
+        B::Mat => s.pieces.push(brick([0.1, 0.0, 0.2], [0.9, 0.03, 0.8], L::Rug).turn(braced(c, get))),
+        B::Mail => {
+            // Нижняя клетка пустая до пояса: ящики висят на стене.
+            let k = facing(base, get);
+            s.pieces.push(brick([0.05, if low { 0.7 } else { 0.0 }, 0.0], [0.95, if low { 1.0 } else { 0.75 }, 0.28], L::Metal).turn(k));
+            if !low {
+                for (x, y) in [(0.1, 0.1), (0.52, 0.1), (0.1, 0.4), (0.52, 0.4)] {
+                    s.pieces.push(brick([x, y, 0.28], [x + 0.38, y + 0.25, 0.295], L::CarB).turn(k));
+                }
+            }
+        }
+        B::Remains => {
+            let k = facing(c, get);
+            for (lo, hi, l) in [([0.3, 0.0, 0.03], [0.7, 0.68, 0.3], L::Cloth), ([0.42, 0.68, 0.1], [0.58, 0.8, 0.3], L::CarG), ([0.4, 0.8, 0.09], [0.6, 0.93, 0.31], L::Plastic), ([0.33, 0.0, 0.3], [0.47, 0.17, 0.86], L::CarB), ([0.53, 0.0, 0.3], [0.67, 0.17, 0.86], L::CarB), ([0.33, 0.0, 0.86], [0.47, 0.21, 0.98], L::Plastic), ([0.53, 0.0, 0.86], [0.67, 0.21, 0.98], L::Plastic)] {
+                s.pieces.push(brick(lo, hi, l).turn(k));
+            }
+        }
+        B::Rope => {
+            s.pieces.push(brick([0.47, 0.0, 0.47], [0.53, 1.0, 0.53], L::Wood));
+        }
         B::Planks => {
             // Три доски вразнобой на двух стойках, между ними щели.
             let mut put = |lo: V3, hi: V3, l: L| {
@@ -588,6 +733,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
                 put([0.0, y, z], [1.0, y + 0.27, z + 0.06], L::Board);
             }
         }
+        B::Fence | B::Iron | B::Picket | B::Profile if let Some(line) = slanting(b, c, get) => s = line,
         B::Fence | B::Iron | B::Picket => {
             let layer = match b {
                 B::Iron => L::Iron,

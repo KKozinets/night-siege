@@ -1,6 +1,7 @@
 //! Общий мир: блоки, лучи, граф путей, случайные числа и события для графики и звука.
 //! Ничего не знает о графике. Этим крейтом пользуются все остальные, поэтому правки сюда
 //! вносятся отдельными небольшими PR; список блоков `B` только дополняется в конце.
+pub mod ground;
 pub mod math;
 mod store;
 
@@ -128,6 +129,27 @@ pub enum B {
     Flowers,
     /// Газон спортивного поля с белой линией разметки.
     Chalk,
+    /// Железная дверь: закрыта, распахнута, заперта на замок. Плечом и топором её не взять.
+    Steel,
+    SteelOpen,
+    SteelLocked,
+    /// Дверь, заваренная листом железа, и проём, заложенный кирпичом: откроет только взрывчатка.
+    Welded,
+    Bricked,
+    /// Шкаф, которым подпёрли дверь. Тела его сдвигают, человек тоже.
+    Prop,
+    /// Коврик у двери: под ним бывает ключ.
+    Mat,
+    /// Почтовые ящики подъезда.
+    Mail,
+    /// Тело жильца. Его можно обыскать.
+    Remains,
+    /// Вода по щиколотку на полу затопленной квартиры.
+    Puddle,
+    /// Распахнутая створка окна.
+    Sash,
+    /// Верёвка, спущенная с крыши. По ней лазит только человек.
+    Rope,
     /// Окно за решёткой: видно насквозь, но ни человек, ни тело не пролезет, пока решётку не выломают.
     Grate,
 }
@@ -135,15 +157,15 @@ pub enum B {
 impl B {
     /// Сквозь блок проходят тела. Дверь они открывают сами.
     pub fn pass(self) -> bool {
-        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle | B::Flowers)
+        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle | B::Flowers | B::Steel | B::SteelOpen | B::SteelLocked | B::Prop | B::Mat | B::Puddle | B::Sash | B::Rope)
     }
     /// Блок останавливает игрока.
     pub fn solid(self) -> bool {
-        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle | B::Flowers)
+        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle | B::Flowers | B::SteelOpen | B::Mat | B::Puddle | B::Sash | B::Rope)
     }
     /// Сквозь блок видно.
     pub fn clear(self) -> bool {
-        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers | B::Grate)
+        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers | B::SteelOpen | B::Mat | B::Remains | B::Puddle | B::Sash | B::Rope | B::Grate)
     }
     /// Решётчатый забор: сквозь него видно, стреляют и достают руками.
     pub fn rail(self) -> bool {
@@ -153,8 +175,71 @@ impl B {
     pub fn floor(self) -> bool {
         matches!(self, B::Floor | B::Tile | B::Carpet | B::Parquet | B::Lino)
     }
+    /// Дверь в любом виде: створка в два блока высотой.
+    pub fn door(self) -> bool {
+        matches!(self, B::Door | B::DoorOpen | B::Locked | B::Boards | B::Steel | B::SteelOpen | B::SteelLocked)
+    }
+    /// Распахнутая дверь.
+    pub fn ajar(self) -> bool {
+        matches!(self, B::DoorOpen | B::SteelOpen)
+    }
+    /// Дверь закрыта, но не заперта: её открывают рукой.
+    pub fn latched(self) -> bool {
+        matches!(self, B::Door | B::Steel)
+    }
+    /// Дверь заперта на замок.
+    pub fn locked(self) -> bool {
+        matches!(self, B::Locked | B::SteelLocked)
+    }
+    /// Проём, который откроет только взрывчатка.
+    pub fn sealed(self) -> bool {
+        matches!(self, B::Welded | B::Bricked)
+    }
+    /// Та же дверь распахнутой, закрытой и запертой. Остальные блоки не меняются.
+    pub fn opened(self) -> B {
+        match self {
+            B::Door | B::Locked | B::Boards => B::DoorOpen,
+            B::Steel | B::SteelLocked => B::SteelOpen,
+            b => b,
+        }
+    }
+    pub fn closed(self) -> B {
+        match self {
+            B::DoorOpen | B::Locked => B::Door,
+            B::SteelOpen | B::SteelLocked => B::Steel,
+            b => b,
+        }
+    }
+    pub fn bolted(self) -> B {
+        match self {
+            B::Door | B::DoorOpen => B::Locked,
+            B::Steel | B::SteelOpen => B::SteelLocked,
+            b => b,
+        }
+    }
+    /// За этот блок цепляется рука и взгляд игрока. Воздух, посевы, лестницу и то, что лежит на полу, луч пропускает.
+    pub fn grab(self) -> bool {
+        !matches!(self, B::Air | B::Water | B::Ladder | B::Crop | B::Flowers | B::Mat | B::Puddle | B::Rope)
+    }
+    /// По этому лезут вверх и вниз. Тела лазят только по лестницам.
+    pub fn grip(self) -> bool {
+        matches!(self, B::Ladder | B::Rope)
+    }
+    /// Дощатая стена: её берут и топор, и кувалда.
+    pub fn planking(self) -> bool {
+        matches!(self, B::Wood | B::WoodD | B::Siding)
+    }
+    /// Перегородка: её пробивает кувалда.
+    pub fn partition(self) -> bool {
+        self == B::Wallpaper || self.planking()
+    }
+    /// Несущая стена: её берёт только взрывчатка.
+    pub fn bearing(self) -> bool {
+        use B::*;
+        matches!(self, Panel | PanelB | PanelT | Brick | BrickY | BrickW | Clinker | Stucco | StuccoG | StuccoR | StuccoB | StuccoY | Granite | Concrete | Burnt | Log | Metal)
+    }
     pub fn loot(self) -> bool {
-        matches!(self, B::Fridge | B::Cabinet | B::Wardrobe | B::MedBox | B::Shelf | B::Crate | B::Locker | B::Trunk)
+        matches!(self, B::Fridge | B::Cabinet | B::Wardrobe | B::MedBox | B::Shelf | B::Crate | B::Locker | B::Trunk | B::Mail | B::Remains)
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -166,6 +251,8 @@ impl B {
             B::Crate => "ящик",
             B::Locker => "железный шкаф",
             B::Trunk => "багажник",
+            B::Mail => "почтовые ящики",
+            B::Remains => "тело",
             _ => "",
         }
     }

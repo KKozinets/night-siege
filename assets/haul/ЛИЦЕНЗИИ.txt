@@ -1,0 +1,22 @@
+Звуки хлама на полосе
+
+Все исходные записи отданы в общественное достояние (CC0 1.0): их можно менять и использовать в игре без условий.
+Файлы здесь собраны из них скриптом tools/haul/haul.py, формат wav, 16 кГц, G.711.
+Условия взяты из README.txt мода default в пакете Ubuntu 24.04 minetest-data 5.6.1+dfsg+~1.9.0mt8+dfsg-4build3.
+
+default_gravel_dig, default_gravel_dug: щебень, автор lolamadeus.
+    https://freesound.org/people/lolamadeus/sounds/179341/
+default_sand_footstep: песок, автор worthahep88.
+    https://freesound.org/people/worthahep88/sounds/319224/
+default_dug_metal: железо, автор Iwan Gabovitch (qubodup).
+    http://opengameart.org/users/qubodup
+default_place_node_metal: лист железа, автор Ogrebane.
+    http://opengameart.org/content/wood-and-metal-sound-effects-volume-2
+default_metal_footstep: железо под ногой, автор mypantsfelldown.
+    https://freesound.org/people/mypantsfelldown/sounds/398937/
+default_dig_choppy: дерево, автор Sheyvan.
+    https://freesound.org/people/Sheyvan/sounds/476113/
+default_dig_snappy: ветки, автор blukotek.
+    https://freesound.org/people/blukotek/sounds/251660/
+
+CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/

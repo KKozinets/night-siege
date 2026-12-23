@@ -47,6 +47,8 @@ struct Figure {
     lod: usize,
     /// Место в прошлом кадре: шаг считается по пройденному пути, поэтому ноги не скользят.
     was: Vec3,
+    /// Высота ног и сдвиг земли под ними в прошлом кадре.
+    foot: Option<(f32, f32)>,
     phase: f32,
     /// Поворот тела догоняет настоящий, и как быстро оно сейчас вертится.
     yaw: f32,
@@ -189,7 +191,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, bree
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
     commands.entity(id(ForeR)).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
-    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, lod: LODS - 1, was: at, phase, yaw: f32::NAN, turn: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, hang: 0.0, over: 0.0, rise: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
+    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, lod: LODS - 1, was: at, foot: None, phase, yaw: f32::NAN, turn: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, hang: 0.0, over: 0.0, rise: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
 }
 
 /// Что фигура делает сейчас.
@@ -602,6 +604,14 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
 
     let mut show = |who: Who, breed: Breed, mut p: Pose, hit: bool, held: Option<Item>, phase: f32, commands: &mut Commands, places: &mut Query<&mut Transform>| {
         let f = c.all.entry(who).or_insert_with(|| spawn(commands, &w, &skin, who, breed, p.at, phase));
+        // Ноги на нарисованной земле. Шаг на ступеньку и сдвиг земли гасят друг друга, остальное догоняем плавно.
+        let (y, to) = (p.at.y, s.rise(p.at.into()));
+        let was = f.foot.unwrap_or((y, to));
+        let step = y - was.0;
+        let kept = if step.abs() > 0.6 { was.1 - step } else { was.1 };
+        let lift = if (kept - to).abs() < 1.2 { to + (kept - to) * (-12.0 * dt).exp() } else { to };
+        f.foot = Some((y, lift));
+        p.at.y += lift;
         if hit && !f.hit {
             (f.flash, f.jolt) = (1.0, 1.0);
         } else {
@@ -749,7 +759,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
         }
     }
     // Глаза живых: на них смотрят те, кто гонится.
-    let faces: Vec<Vec3> = now.people.iter().filter(|p| p.here && !p.down).map(|p| Vec3::from(p.p) + Vec3::Y * if p.prone { 0.3 } else if p.crouch { 1.0 } else { 1.6 }).collect();
+    let faces: Vec<Vec3> = now.people.iter().filter(|p| p.here && !p.down).map(|p| Vec3::from(p.p) + Vec3::Y * s.rise(p.p) + Vec3::Y * if p.prone { 0.3 } else if p.crouch { 1.0 } else { 1.6 }).collect();
     for b in now.bodies.iter().filter(|b| near(b.p)) {
         let p = Pose {
             at: b.p.into(),

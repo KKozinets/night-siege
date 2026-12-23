@@ -112,6 +112,14 @@ fn shape(i: Item) -> Vec<Block> {
         Item::Magneto => vec![b([0.0; 3], [0.22, 0.2, 0.3], STEEL), b([0.0, 0.06, 0.17], [0.14, 0.14, 0.06], DARK), b([0.0, 0.2, 0.0], [0.1, 0.08, 0.12], DARK), b([0.12, 0.12, 0.0], [0.04, 0.05, 0.2], RED)],
         Item::Siren => vec![b([0.0; 3], [0.1, 0.14, 0.06], WHITE), b([0.0, 0.05, 0.031], [0.05, 0.05, 0.004], DARK), b([0.0, 0.14, 0.0], [0.05, 0.03, 0.05], RED)],
         Item::Vest => vec![b([0.0; 3], [0.4, 0.06, 0.4], CLOTH), b([-0.1, 0.06, 0.06], [0.12, 0.05, 0.16], DARK), b([0.1, 0.06, 0.06], [0.12, 0.05, 0.16], DARK)],
+        // Моток с дыркой: четыре стороны кольца и отклеенный край.
+        Item::Tape => vec![b([-0.045, 0.0, 0.0], [0.03, 0.05, 0.12], PALE), b([0.045, 0.0, 0.0], [0.03, 0.05, 0.12], PALE), b([0.0, 0.0, -0.045], [0.06, 0.05, 0.03], PALE), b([0.0, 0.0, 0.045], [0.06, 0.05, 0.03], PALE), b([0.085, 0.0, 0.055], [0.05, 0.048, 0.004], WHITE)],
+        // Бухта: витки, перехваченные посередине.
+        Item::Rope => {
+            let mut v: Vec<Block> = (0..4).flat_map(|k| { let (y, s) = (k as f32 * 0.03, if k % 2 == 0 { 0.0 } else { 0.012 }); [b([0.0, y, -0.10 - s], [0.36, 0.028, 0.035], PAPER), b([0.0, y, 0.10 + s], [0.36, 0.028, 0.035], PAPER), b([-0.17 - s, y, 0.0], [0.035, 0.028, 0.2], PALE), b([0.17 + s, y, 0.0], [0.035, 0.028, 0.2], PALE)] }).collect();
+            v.push(b([0.0, 0.0, 0.0], [0.05, 0.13, 0.27], PALE));
+            v
+        }
         // Оружие рисует `arms`.
         _ => vec![],
     }
@@ -151,7 +159,7 @@ fn lay(mut commands: Commands, s: Res<Session>, g: Res<Goods>, mut shown: Local<
         let same = near[..k].iter().filter(|o| o.2 == *p).count() as f32;
         let turn = same * 2.4 + *i as usize as f32;
         let r = 0.17 * same.sqrt();
-        let at = Vec3::from(*p) + Vec3::new((same * 2.4).cos() * r, 0.005, (same * 2.4).sin() * r);
+        let at = Vec3::from(*p) + Vec3::new((same * 2.4).cos() * r, 0.005 + s.rise(*p), (same * 2.4).sin() * r);
         let mesh = if *set && *i == Item::Tripwire { &g.wire } else { &g.all[*i as usize] };
         // Оружие ложится на бок.
         let (lie, up) = if weapon(*i).is_some() { (Quat::from_rotation_z(FRAC_PI_2), 0.03) } else { (Quat::IDENTITY, 0.0) };

@@ -7,7 +7,8 @@
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
 //! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
-//! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
+//! `--strip 5.5` (на полосе убрано пять вещей, шестая сдвинута наполовину), `--plane 0..3` (самолёт под чехлом, собран, холодный мотор, прогрет и горят прожекторы), `--wait 60` (кадров на движение перед снимком).
+//! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`), `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
@@ -23,6 +24,7 @@ use crate::{
     quality::{Opt, Quality},
     screens::Point,
     session::{Session, Stage},
+    settings::Tab,
     ui::Screen,
 };
 use bevy::{
@@ -47,6 +49,8 @@ pub struct Shot {
     parade: u8,
     /// Доля удара от первого лица, на которой снять кадр.
     swing: Option<f32>,
+    /// Сколько кадров дать моделям на движение перед снимком.
+    settle: u32,
     /// Сколько кадров замерить после снимка.
     frames: u32,
     /// С какой скоростью лететь вперёд во время замера, м/с.
@@ -91,6 +95,8 @@ pub struct Args {
     pub phone: bool,
     /// Вырез камеры слева, точек.
     pub notch: f32,
+    /// Вкладка настроек под пальцами, для снимков.
+    pub tab: Tab,
     pub shots: Vec<Shot>,
 }
 
@@ -98,7 +104,7 @@ pub struct Args {
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
     let (mut seed, mut town, mut size, mut quality, mut extra, mut shots) = (None, sim::Size::default(), (1280, 720), Quality::default(), Vec::<(Opt, usize)>::new(), Vec::<Shot>::new());
-    let (mut touch, mut phone, mut notch) = (cfg!(target_os = "android"), false, 0.0);
+    let (mut touch, mut phone, mut notch, mut tab) = (cfg!(target_os = "android"), false, 0.0, Tab::Sound);
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
@@ -120,6 +126,15 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--phone" => {
                 (touch, phone, quality) = (true, true, Quality::fresh(true));
+                continue;
+            }
+            "--tab" => {
+                tab = match value()?.as_str() {
+                    "sound" => Tab::Sound,
+                    "hands" => Tab::Hands,
+                    "graphic" => Tab::Graphic,
+                    v => return Err(format!("--tab: sound, hands или graphic, а не {v}")),
+                };
                 continue;
             }
             "--notch" => {
@@ -190,6 +205,9 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--go" => s.go = num(value()?)?,
             "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,
+            "--strip" => s.stage.strip = Some(num(value()?)?),
+            "--plane" => s.stage.plane = Some(num(value()?)? as u8),
+            "--wait" => s.settle = num(value()?)? as u32,
             "--row" => s.row = true,
             "--guide" => {
                 let v = value()?;
@@ -217,7 +235,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         }
     }
     extra.into_iter().for_each(|(o, k)| quality.set(o, k));
-    Ok(Args { seed, town, size, quality, touch, phone, notch, shots })
+    Ok(Args { seed, town, size, quality, touch, phone, notch, tab, shots })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.
@@ -302,11 +320,13 @@ fn run(
         q.wait = Some(0);
         return;
     }
-    if n == 8 && !crate::canvas::drawn() {
+    // Пока ждём движения, кадры идут, а партия стоит.
+    let taken = 8 + shot.settle;
+    if n == taken && !crate::canvas::drawn() {
         return;
     }
     q.wait = Some(n + 1);
-    if (11..=11 + shot.frames).contains(&n) {
+    if (taken + 3..=taken + 3 + shot.frames).contains(&n) {
         began.push(std::time::Instant::now());
         meter.note();
         if let (Some([x, y, z, yaw, pitch]), true) = (shot.stage.at, shot.go > 0.0) {
@@ -315,10 +335,10 @@ fn run(
             s.stage(&Stage { at: Some([x - yaw.sin() * way, y, z - yaw.cos() * way, yaw, pitch]), ..default() });
         }
     }
-    if n == 8 {
+    if n == taken {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path));
         q.asked = true;
-    } else if n > 11 + shot.frames && busy.is_empty() {
+    } else if n > taken + 3 + shot.frames && busy.is_empty() {
         let mut ms: Vec<f32> = began.windows(2).map(|w| (w[1] - w[0]).as_secs_f32() * 1000.0).collect();
         began.clear();
         if !ms.is_empty() {
