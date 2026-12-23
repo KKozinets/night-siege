@@ -116,8 +116,8 @@ pub struct Style {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum What {
-    /// Окно: сколько столбцов, низ и верх стекла над полом, свисают ли шторы до пола у левого и правого края, есть ли куда их раздвинуть.
-    Window { n: i32, lo: i32, hi: i32, down: [bool; 2], wide: [bool; 2] },
+    /// Окно: сколько столбцов, низ и верх стекла над полом, свисают ли шторы до пола у левого и правого края, есть ли куда их раздвинуть, кончается ли там проём.
+    Window { n: i32, lo: i32, hi: i32, down: [bool; 2], wide: [bool; 2], ends: [bool; 2] },
     Heater,
     Lamp(u8, f32, f32),
     Tube(bool),
@@ -184,10 +184,10 @@ fn tall(b: B) -> bool {
 fn wood(b: B) -> bool {
     matches!(b, B::Wood | B::WoodD | B::Log | B::Siding)
 }
-/// Проём: дверь или арка в перегородке, над ним стена.
+/// Проём: дверь или арка в перегородке, над ним стена. Над балконной дверью бывает стекло.
 fn opening(c: Cell, get: &impl Fn(Cell) -> B) -> bool {
     let (a, b, top) = (get(c), get(up(c, 1)), get(up(c, 2)));
-    full(top) && (is_door(a) && is_door(b) || a == B::Air && b == B::Air && top == B::Wallpaper)
+    (full(top) || pane(top)) && (is_door(a) && is_door(b) || a == B::Air && b == B::Air && top == B::Wallpaper)
 }
 /// Идёт ли стена с проёмом вдоль X.
 fn runs_x(c: Cell, get: &impl Fn(Cell) -> B) -> bool {
@@ -226,8 +226,9 @@ impl Rooms {
         let stair = |lo: i32, hi: i32| (lo..=hi).any(|h| r.get(up(c, h)) == B::Stair);
         let roof = r.get(up(c, 3));
         let ground = r.get(up(c, -1));
-        let shut = roof.floor() || wreck(roof) || wood(roof) || matches!(roof, B::Roof | B::RoofR | B::Concrete);
-        let paved = ground.floor() || wreck(ground) && matches!(ground, B::Slime | B::Burnt) || ground == B::Dirt && roof.floor();
+        // Люк с лестницей в полу или в потолке комнату не прерывает.
+        let shut = roof == B::Ladder || roof.floor() || wreck(roof) || wood(roof) || matches!(roof, B::Roof | B::RoofR | B::Concrete);
+        let paved = ground == B::Ladder || ground.floor() || wreck(ground) && matches!(ground, B::Slime | B::Burnt) || ground == B::Dirt && roof.floor();
         (shut || !full(roof) && stair(0, 2)) && (paved || stair(-4, -1))
     }
     fn flood(&mut self, r: &Region, from: Cell) {
@@ -250,9 +251,13 @@ impl Rooms {
             }
             k += 1;
         }
-        // Спуск в подвал под балконом: пола нет ни в одной клетке, а рядом открытое небо. Это улица, а не подъезд.
+        // Спуск в подвал под балконом или карнизом: пола нет ни в одной клетке, а в двух шагах открытое небо. Это улица, а не подъезд.
         let sky = |c: Cell| (c[1]..NY).all(|y| r.get([c[0], y, c[2]]) == B::Air);
-        if !cells.iter().any(|c| r.get(up(*c, -1)).floor()) && cells.iter().any(|c| TURNS.iter().any(|d| sky(up(add(*c, *d), 1)))) {
+        let out = |c: Cell, d: Cell| (1..4).map(|n| up([c[0] + d[0] * n, c[1], c[2] + d[2] * n], 1)).take_while(|c| r.get(*c) == B::Air).any(sky);
+        // Балкон под козырьком: с открытым небом рядом не меньше трети его клеток. Дыра в крыше комнаты столько не открывает.
+        let edge = cells.iter().filter(|c| TURNS.iter().any(|d| sky(up(add(**c, *d), 1)))).count();
+        let porch = edge * 3 >= cells.len();
+        if porch || !cells.iter().any(|c| r.get(up(*c, -1)).floor()) && cells.iter().any(|c| TURNS.iter().any(|d| out(*c, *d))) {
             self.list.push(None);
             return;
         }
@@ -291,7 +296,7 @@ impl Rooms {
             return Some(L::Ceiling);
         }
         // Проём: откосы белёные, пока на них нет доборов.
-        if door && full(r.get(up(foot, 2))) && !matches!(b, B::Wood | B::WoodD) {
+        if door && (full(r.get(up(foot, 2))) || pane(r.get(up(foot, 2)))) && !matches!(b, B::Wood | B::WoodD) {
             return TURNS.iter().any(|d| self.style(r, add(foot, *d)).is_some()).then_some(L::Ceiling);
         }
         if dir == 3 {
@@ -403,13 +408,19 @@ impl Rooms {
         let twin = |s: i32| opening(along(c, turn, s), &get);
         let mut kit = Kit::new(turn);
         let t = 0.02;
+        // Со стеклом над дверью проём выше на клетку, а между ними перекладина.
+        let glass = pane(get(up(c, 2)));
+        let top = if glass { 3.0 } else { 2.0 };
         if !twin(1) {
-            kit.flat([[1.0 - t, 0.0, z0], [1.0 - t, 0.0, z1], [1.0 - t, 2.0, z1], [1.0 - t, 2.0, z0]], [-1.0, 0.0, 0.0], ink);
+            kit.flat([[1.0 - t, 0.0, z0], [1.0 - t, 0.0, z1], [1.0 - t, top, z1], [1.0 - t, top, z0]], [-1.0, 0.0, 0.0], ink);
         }
         if !twin(-1) {
-            kit.flat([[t, 0.0, z0], [t, 0.0, z1], [t, 2.0, z1], [t, 2.0, z0]], [1.0, 0.0, 0.0], ink);
+            kit.flat([[t, 0.0, z0], [t, 0.0, z1], [t, top, z1], [t, top, z0]], [1.0, 0.0, 0.0], ink);
         }
-        kit.flat([[0.0, 2.0 - t, z0], [1.0, 2.0 - t, z0], [1.0, 2.0 - t, z1], [0.0, 2.0 - t, z1]], [0.0, -1.0, 0.0], ink);
+        kit.flat([[0.0, top - t, z0], [1.0, top - t, z0], [1.0, top - t, z1], [0.0, top - t, z1]], [0.0, -1.0, 0.0], ink);
+        if glass {
+            kit.slab([0.0, 1.98, 0.42], [1.0, 2.05, 0.58], ink, LEFT | RIGHT);
+        }
         if near && is_door(get(c)) {
             // Порог под полотном.
             let sill = [[0.0, 0.0, 0.41], [0.0, 0.025, 0.44], [0.0, 0.025, 0.56], [0.0, 0.0, 0.59]];
@@ -424,12 +435,29 @@ impl Rooms {
             let mut k = Kit::new((turn + side * 2) % 4);
             let ink = Ink::Flat(s.trim);
             let (l, h) = (if side == 0 { -1 } else { 1 }, 0.085);
-            let edge = BACK | DOWN;
-            if !twin(l) {
-                k.soft([-h + t, 0.0, 0.0], [t, 2.0 - t, 0.024], 0.006, ink, edge | TOP);
+            // Рядом с балконной дверью окно: наличник кончается у его низа, дальше держаться не за что.
+            let high = |s: i32| {
+                let n = (0..top as i32).take_while(|n| full(get(up(along(c, turn, s), *n)))).count() as f32;
+                (n.min(top - t), if n < top { DOWN | BACK } else { DOWN | BACK | TOP })
+            };
+            if !twin(l) && high(l).0 > 0.0 {
+                let (y, skip) = high(l);
+                k.soft([-h + t, 0.0, 0.0], [t, y, 0.024], 0.006, ink, skip);
             }
-            if !twin(-l) {
-                k.soft([1.0 - t, 0.0, 0.0], [1.0 + h - t, 2.0 - t, 0.024], 0.006, ink, edge | TOP);
+            if !twin(-l) && high(-l).0 > 0.0 {
+                let (y, skip) = high(-l);
+                k.soft([1.0 - t, 0.0, 0.0], [1.0 + h - t, y, 0.024], 0.006, ink, skip);
+            }
+            // Стойка между дверью и окном с торца.
+            for (s, x0, x1) in [(l, 0.0, t), (-l, 1.0 - t, 1.0)] {
+                let y = high(s).0;
+                if !twin(s) && y < top - t {
+                    k.sheet([x0, y], [x1, top], 0.001, ink);
+                }
+            }
+            if glass {
+                out(at, k.quads);
+                continue;
             }
             k.soft([if twin(l) { 0.0 } else { -h + t }, 2.0 - t, 0.0], [if twin(-l) { 1.0 } else { 1.0 + h - t }, 2.0 + h - t, 0.028], 0.006, ink, BACK);
             out(at, k.quads);
@@ -449,11 +477,29 @@ fn walls<'a>(cells: &'a [Cell], r: &'a Region) -> impl Iterator<Item = (Cell, us
 fn solid(r: &Region, c: Cell, k: usize) -> bool {
     (0..3).all(|h| full(r.get(up(behind(c, k), h)))) && !full(r.get(up(c, 2)))
 }
-/// Есть ли в столбце стены стекло и на какой высоте.
+/// Есть ли в столбце стены окно и на какой высоте. Выбитое стекло окна не отменяет: проём тот же, пока рядом цело хоть одно.
+/// Столбец с балконной дверью — не окно, её отделывает `casing`.
 fn glazed(r: &Region, c: Cell, k: usize) -> Option<(i32, i32)> {
     let w = behind(c, k);
-    let on = |h: &i32| pane(r.get(up(w, *h)));
-    Some(((0..3).find(on)?, (0..3).rfind(on)? + 1))
+    if is_door(r.get(w)) || is_door(r.get(up(w, 1))) {
+        return None;
+    }
+    // Проём столбца: стекло и пустота между подоконником и перемычкой.
+    let gap = |w: Cell| {
+        let at = |h: i32| r.get(up(w, h));
+        let lo = (0..3).find(|h| !full(at(*h)))?;
+        let hi = (lo..3).find(|h| full(at(*h))).unwrap_or(3);
+        (lo..hi).all(|h| pane(at(h)) || at(h) == B::Air).then_some((lo, hi))
+    };
+    let glass = |w: Cell| (0..3).any(|h| pane(r.get(up(w, h))));
+    if glass(w) {
+        let on = |h: &i32| pane(r.get(up(w, *h)));
+        return gap(w).filter(|g| g.0 > 0).or_else(|| Some(((0..3).find(on)?, (0..3).rfind(on)? + 1)));
+    }
+    // Проём от самого пола — это вход, а не выбитое окно.
+    let own = gap(w).filter(|g| g.0 > 0)?;
+    let near = |s: i32| (1..6).map(|n| along(w, k, n * s)).take_while(|q| gap(*q).is_some_and(|g| g.0 == own.0)).any(glass);
+    (near(1) || near(-1)).then_some(own)
 }
 
 /// Окна комнаты: подряд идущие застеклённые столбцы — одно окно.
@@ -477,9 +523,12 @@ fn windows(r: &Region, cells: &[Cell], items: &mut Vec<Item>, heat: bool) {
         }
         let free = |n: i32| inside(along(c, k, n)) && !tall(r.get(up(along(c, k, n), 1)));
         let clear = |n: i32| r.get(along(c, k, n)) == B::Air;
-        let wide = [free(-1), free(n)];
+        // За краем окна кладка: на ней держатся доска и карниз. Если там то же стекло, откоса нет.
+        let firm = |n: i32| (lo..hi).all(|h| full(r.get(up(behind(along(c, k, n), k), h))));
+        let wide = [free(-1) && firm(-1), free(n) && firm(n)];
+        let ends = [-1, n].map(|n| at(n).is_none() && (lo..hi).any(|h| r.get(up(behind(along(c, k, n), k), h)) != B::Air));
         let down = [clear(0) && (!wide[0] || clear(-1)), clear(n - 1) && (!wide[1] || clear(n))];
-        items.push(Item { c, k, what: What::Window { n, lo, hi, down, wide } });
+        items.push(Item { c, k, what: What::Window { n, lo, hi, down, wide, ends } });
         let m = along(c, k, (n - 1) / 2);
         if heat && lo > 0 && r.get(m) == B::Air {
             items.push(Item { c: m, k, what: What::Heater });
@@ -597,6 +646,8 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
     for (c, k) in walls(cells, r) {
         if let Some(s) = door(c, k).filter(|_| solid(r, c, k) && !tall(low(c)) && kind != Use::Bare) {
             items.push(Item { c, k, what: What::Switch(s > 0) });
+            // Картину поверх выключателя не вешают.
+            free.retain(|f| *f != (c, k));
             break;
         }
     }
@@ -765,7 +816,7 @@ fn hang(k: &mut Kit, i: &Item, gain: f32) {
 fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
     let q = hash(i.c, 31 + i.k as u32);
     match i.what {
-        What::Window { n, lo, hi, down, wide } => window(k, s, (n, lo as f32, hi as f32), down, wide, near),
+        What::Window { n, lo, hi, down, wide, ends } => window(k, s, (n, lo as f32, hi as f32), [down, wide, ends], near),
         What::Heater => {
             // Чугунная батарея: рёбра волной, под ней труба.
             let ink = Ink::Flat(if q & 3 == 0 { MINT } else { IRON });
@@ -776,7 +827,7 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
             k.skin(&[row(0.14, 0.05), row(0.17, 0.09), row(0.66, 0.09), row(0.70, 0.05), row(0.70, 0.0)], Out::To([0.0, 0.3, 1.0]), ink);
             for x in [0.1, 0.9] {
                 let e = if x < 0.5 { -1.0 } else { 1.0 };
-                k.flat([[x, 0.15, 0.0], [x, 0.15, 0.08], [x, 0.69, 0.08], [x, 0.69, 0.0]], [e, 0.0, 0.0], ink);
+                k.flat([[x, 0.15, 0.0], [x, 0.15, 0.055], [x, 0.69, 0.055], [x, 0.69, 0.0]], [e, 0.0, 0.0], ink);
             }
             k.rod([0.9, 0.2, 0.05], [1.0, 0.2, 0.05], 0.016, 5, ink);
             k.rod([0.9, 0.64, 0.05], [1.0, 0.64, 0.05], 0.016, 5, ink);
@@ -901,7 +952,7 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
         What::Socket => {
             k.soft([0.46, 0.28, 0.0], [0.54, 0.36, 0.014], 0.005, Ink::Flat(PILLOW), BACK);
             for x in [0.485, 0.507] {
-                k.sheet([x, 0.315], [x + 0.008, 0.323], 0.0145, Ink::Flat(BLACK));
+                k.sheet([x, 0.315], [x + 0.008, 0.323], 0.016, Ink::Flat(BLACK));
             }
         }
         What::Apron(l) => {
@@ -913,14 +964,21 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
 }
 
 /// Откосы, подоконник и шторы одного окна. Окно идёт от x = 0 на n клеток вправо, стекло стоит в середине стены.
-fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), down: [bool; 2], wide: [bool; 2], near: bool) {
+fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, ends]: [[bool; 2]; 3], near: bool) {
     let (w, glass) = (n as f32, -0.47);
     let ink = Ink::Flat(if s.trim == BROWN || s.trim == HONEY { s.trim } else { WHITE });
     let lime = Ink::Tex(L::Ceiling);
-    for (x, e) in [(0.012, 1.0), (w - 0.012, -1.0)] {
-        k.flat([[x, lo, glass], [x, lo, 0.0], [x, hi, 0.0], [x, hi, glass]], [e, 0.0, 0.0], lime);
+    // Штукатурка откосов лежит на кладке слоем, у края стены виден её торец.
+    const LAYER: f32 = 0.012;
+    for (x, e, on) in [(0.0, 1.0, ends[0]), (w, -1.0, ends[1])] {
+        if on {
+            let g = x + e * LAYER;
+            k.flat([[g, lo, glass], [g, lo, 0.0], [g, hi, 0.0], [g, hi, glass]], [e, 0.0, 0.0], lime);
+            k.sheet([x.min(g), lo], [x.max(g), hi], 0.0, lime);
+        }
     }
-    k.flat([[0.0, hi - 0.012, glass], [w, hi - 0.012, glass], [w, hi - 0.012, 0.0], [0.0, hi - 0.012, 0.0]], [0.0, -1.0, 0.0], lime);
+    k.flat([[0.0, hi - LAYER, glass], [w, hi - LAYER, glass], [w, hi - LAYER, 0.0], [0.0, hi - LAYER, 0.0]], [0.0, -1.0, 0.0], lime);
+    k.sheet([0.0, hi - LAYER], [w, hi], 0.0, lime);
     if lo > 0.0 {
         // Доска выступает в комнату и заходит за края проёма.
         let (a, b) = (if wide[0] { -0.05 } else { 0.0 }, if wide[1] { w + 0.05 } else { w });
@@ -933,9 +991,11 @@ fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), down: [bool; 2],
             // Жалюзи подняты: стопка планок под потолком.
             for i in 0..7 {
                 let y = hi - 0.05 - i as f32 * 0.028;
-                k.flat([[0.03, y, -0.10], [w - 0.03, y, -0.10], [w - 0.03, y + 0.018, -0.04], [0.03, y + 0.018, -0.04]], [0.0, 0.3, 1.0], Ink::Flat(PAPER));
+                k.flat([[0.03, y, -0.10], [w - 0.03, y, -0.10], [w - 0.03, y + 0.018, -0.04], [0.03, y + 0.018, -0.04]], [0.0, -1.0, 0.0], Ink::Flat(PAPER));
             }
             k.slab([0.02, hi - 0.05, -0.12], [w - 0.02, hi - 0.012, -0.02], Ink::Flat(WHITE), TOP | LEFT | RIGHT);
+            // С улицы стопка глухая.
+            k.sheet_back([0.03, hi - 0.05 - 6.0 * 0.028], [w - 0.03, hi - 0.05], -0.10, Ink::Flat(PAPER));
         }
         return;
     };
@@ -972,11 +1032,10 @@ fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), down: [bool; 2],
                 [x0 + e * u * wide * pinch, y, 0.17 + fold + 0.008 * (u * 17.0 + t * 5.0).sin()]
             }).collect()
         };
-        let rows: Vec<Vec<V3>> = if near { [0.0, 0.3, 0.55, 0.68, 1.0].map(row).into() } else { [0.0, 0.62, 1.0].map(row).into() };
+        let rows: Vec<Vec<V3>> = if near { [0.0, 0.38, 0.62, 1.0].map(row).into() } else { [0.0, 0.62, 1.0].map(row).into() };
         k.skin(&rows, Out::To([0.0, 0.0, 1.0]), ink);
-        // Изнанку видно с улицы.
+        // Изнанку видно с улицы. Ряды те же, что у лица: иначе между ними остаются щели.
         let rows: Vec<Vec<V3>> = rows.iter().map(|r| r.iter().map(|p| [p[0], p[1], p[2] - 0.004]).collect()).collect();
-        let rows = if near { vec![rows[0].clone(), rows[2].clone(), rows[4].clone()] } else { rows };
         k.skin(&rows, Out::To([0.0, 0.0, -1.0]), ink);
     }
     if h >> 7 & 3 == 0 {
@@ -1013,7 +1072,7 @@ fn lamp(k: &mut Kit, kind: u8, x: f32, z: f32, q: u32) {
             k.lathe(x, z, &line, 12, c);
             k.lathe(x, z, &[(0.243, 2.27), (0.243, 2.32)], 12, Ink::Flat(CREAM));
             let mut inner = Kit::new(0);
-            inner.lathe(x, z, &[(0.235, 2.32), (0.225, 2.40), (0.145, 2.56)], 12, Ink::Flat(CREAM));
+            inner.lathe(x, z, &[(0.239, 2.27), (0.235, 2.32), (0.225, 2.40), (0.145, 2.56)], 12, Ink::Flat(CREAM));
             for q in &mut inner.quads {
                 q.at.reverse();
                 q.normal = [q.normal[3], q.normal[2], q.normal[1], q.normal[0]].map(|n| n.map(|v| -v));

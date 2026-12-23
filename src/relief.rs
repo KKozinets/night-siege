@@ -867,10 +867,9 @@ fn slope(x: &Ctx, c: Cell, out: &mut Out) {
             }
         };
         if next.is_none() {
-            // Доска по краю чуть ниже кровли.
-            let drop = if wall { 0 } else { 4 };
+            // Доска по краю вровень с подшивкой: ниже неё сквозь изнанку доски было бы видно небо.
             let l = if wall && x.get(up(c, -1)) == b { tile } else { fascia(b) };
-            band(own.map(|v| (v - THICK - drop).max(0)), own, l, 230);
+            band(own.map(|v| (v - THICK).max(0)), own, l, 230);
         }
         if wall && !solid(front) && next.is_none_or(|n| x.k.of(n.1) != Kind::SlopeOnWall) {
             band([0; 3], own.map(|v| (v - THICK).max(0)), x.layer(up(c, -1), dir), 215);
