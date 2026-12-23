@@ -164,7 +164,7 @@ fn color(k: usize, me: usize, p: &Person) -> Color {
 }
 
 fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
-    commands.spawn((Sheet, Inset, full(), BackgroundColor(VEIL), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
+    commands.spawn((Sheet, Inset, full(), BackgroundColor(VEIL), BorderColor::all(VEIL), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
         p.spawn(crate::screens::frame(&f)).with_children(|p| {
             p.spawn(title(&f, t!("map.title")));
             p.spawn((People, Node { width: px(f.pick(RIGHT - LEFT - 60.0, 420.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(28.0, 14.0)), ..at(f.left(), f.body()) }));

@@ -89,7 +89,7 @@ pub fn frame(f: &Fonts) -> Node {
 }
 
 fn setup(mut commands: Commands, f: Res<Fonts>) {
-    let veil = |s: Sheet, z: i32| (s, Inset, full(), BackgroundColor(VEIL), GlobalZIndex(z), Visibility::Hidden);
+    let veil = |s: Sheet, z: i32| (s, Inset, full(), BackgroundColor(VEIL), BorderColor::all(VEIL), GlobalZIndex(z), Visibility::Hidden);
     commands.spawn(veil(Sheet::Bag, 3)).with_children(|p| {
         if f.touch {
             pocket(p, &f);

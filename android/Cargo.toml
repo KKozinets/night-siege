@@ -22,6 +22,8 @@ hive = { path = "../crates/hive" }
 lang = { path = "../crates/lang" }
 net = { path = "../crates/net" }
 save = { path = "../crates/save" }
+# Набирает вывески и таблички, как в Cargo.toml игры.
+swash = "0.2.11"
 sim = { path = "../crates/sim" }
 
 # Отладка и трассировка собираются только на компьютере, но имена их флагов встречаются в общем коде.

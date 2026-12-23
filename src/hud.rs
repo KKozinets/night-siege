@@ -386,9 +386,11 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
                 p.spawn((Label::Load, stencil(&f, "", f.pick(84.0, 64.0), 500, BONE), shade()));
                 p.spawn((Label::Spare, stencil(&f, "", 34.0, 300, Color::srgb(0.847, 0.812, 0.729)), shade()));
             });
-            root.spawn(Node { position_type: PositionType::Absolute, width: percent(100), bottom: px(f.pick(176.0, 124.0)), align_items: AlignItems::Center, ..column(10.0) }).with_children(|p| {
+            // Под прицелом на телефоне подсказка в две строки, поэтому сообщения слева, под шкалами.
+            let lines = if f.touch { Node { left: px(36), top: px(112), align_items: AlignItems::FlexStart, ..column(10.0) } } else { Node { width: percent(100), bottom: px(176), align_items: AlignItems::Center, ..column(10.0) } };
+            root.spawn(Node { position_type: PositionType::Absolute, ..lines }).with_children(|p| {
                 for k in 0..LINES {
-                    p.spawn((Label::Line(k), text(&f, "", 27.0, BONE), TextLayout::justify(Justify::Center), Node { max_width: px(f.pick(900.0, 560.0)), padding: UiRect::axes(px(14), px(4)), ..default() }, BackgroundColor::default(), shade()));
+                    p.spawn((Label::Line(k), text(&f, "", 27.0, BONE), TextLayout::justify(f.pick(Justify::Center, Justify::Left)), Node { max_width: px(f.pick(900.0, 380.0)), padding: UiRect::axes(px(14), px(4)), ..default() }, BackgroundColor::default(), shade()));
                 }
                 p.spawn(Node { margin: UiRect::top(px(8)), ..row(34.0) }).with_children(|p| {
                     for k in 0..PICKS {
