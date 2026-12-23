@@ -397,6 +397,8 @@ fn read(
                     }
                     if f.role == Role::Scroll {
                         h.list = list.map(|l| (l, 0.0));
+                        // Список без сдвига в этом же кадре считался бы отпущенным и тут же забывался.
+                        pulled = Some(by.y / scale.0);
                     }
                 }
                 if f.role.mouse() {
@@ -776,6 +778,29 @@ mod tests {
         assert_eq!([go("Сесть", Some(Started), 0.02).0, go("Сесть", Some(Ended), 0.1).0], [lie, none]);
         assert_eq!([go("Действие", Some(Started), 0.02).0, go("Действие", Some(Ended), 0.1).0], [hop, none]);
         assert_eq!([go("Удар", Some(Started), 0.02).1, go("Удар", Some(Ended), 0.1).1], [true, false]);
+    }
+
+    /// Длинный список едет за пальцем с первого же сдвига, в меню и на паузе.
+    #[test]
+    fn finger_scrolls_the_list() {
+        use bevy::input::{InputPlugin, touch::TouchInput};
+        for screen in [Screen::Game, Screen::Settings] {
+            let mut app = App::new();
+            app.add_plugins((bevy::state::app::StatesPlugin, InputPlugin)).insert_state(Phase::Menu).insert_resource(screen).init_resource::<Hands>().init_resource::<UiScale>().init_resource::<Time<Real>>();
+            app.add_message::<WindowEvent>().add_message::<CursorMoved>().add_systems(PreUpdate, read.after(InputSystems));
+            let window = app.world_mut().spawn(Window { resolution: (1600, 720).into(), ..default() }).id();
+            let node = ComputedNode { size: Vec2::new(1000.0, 600.0), content_size: Vec2::new(1000.0, 1200.0), ..default() };
+            let list = app.world_mut().spawn((Scroll, ScrollPosition::default(), node, UiGlobalTransform::from_translation(Vec2::new(600.0, 400.0)), InheritedVisibility::VISIBLE)).id();
+            let mut go = |phase: TouchPhase, y: f32| {
+                app.world_mut().write_message(TouchInput { phase, position: Vec2::new(300.0, y), window, force: None, id: 7 });
+                app.world_mut().resource_mut::<Time<Real>>().update_with_duration(std::time::Duration::from_millis(16));
+                app.update();
+                app.world().get::<ScrollPosition>(list).unwrap().y
+            };
+            assert_eq!([go(TouchPhase::Started, 600.0), go(TouchPhase::Moved, 580.0), go(TouchPhase::Moved, 500.0)], [0.0, 20.0, 100.0], "{screen:?}");
+            // Отпущенный докатывается дальше.
+            assert!(go(TouchPhase::Ended, 500.0) > 100.0);
+        }
     }
 
     /// Рядом с дверью кнопка открывает её, без дела прыгает. Начатый обыск знака не меняет.
