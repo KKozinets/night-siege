@@ -12,7 +12,7 @@ use std::{
 /// Дольше ждать нет смысла: приказ устареет (U-08).
 pub const WAIT: Duration = Duration::from_secs(20);
 /// На таком расстоянии слышно, что говорят тела.
-const EARSHOT: f32 = 30.0;
+pub const EARSHOT: f32 = 30.0;
 /// Память улья в сохранении.
 const BLOCK: &str = "hive";
 
@@ -141,13 +141,20 @@ fn write(g: &Game, seats: &[Seat], d: &mut Desk, shelf: &Shelf, report: &Shared)
     };
 }
 
+/// Так в журнале начинаются слова улья. По ним же клиент узнаёт, что пора подать голос.
+const SAY: &str = "Они говорят: «";
+/// Что сказал улей, если строка журнала об этом.
+pub fn words(line: &str) -> Option<&str> {
+    line.strip_prefix(SAY)?.strip_suffix('»')
+}
+
 /// Слова улья слышит тот, рядом с кем стоит тело.
-fn speak(g: &mut Game, v: &str) {
+pub fn speak(g: &mut Game, v: &str) {
     for k in 0..g.players.len() {
         let me = g.players[k].p;
         let near = |p: world::V3| (0..3).map(|i| (p[i] - me[i]).powi(2)).sum::<f32>() < EARSHOT * EARSHOT;
         if g.players[k].up() && g.horde.bodies.iter().any(|b| b.mode != Mode::Dead && near(b.p)) {
-            g.say(k, format!("Они говорят: «{}»", v.trim_matches(['«', '»', '"', ' '])));
+            g.say(k, format!("{SAY}{}»", v.trim_matches(['«', '»', '"', ' '])));
         }
     }
 }
@@ -307,5 +314,8 @@ mod tests {
         g.horde.bodies[0].p = [me[0] + 5.0, me[1], me[2]];
         speak(&mut g, "«мы слышим»");
         assert_eq!(g.players[0].log.back().map(|l| l.1.as_str()), Some("Они говорят: «мы слышим»"));
+        // Клиент узнаёт в этой строке те же слова.
+        assert_eq!(g.players[0].log.back().and_then(|l| words(&l.1)), Some("мы слышим"));
+        assert_eq!(words("Не влезло: доска"), None);
     }
 }
