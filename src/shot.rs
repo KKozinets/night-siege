@@ -7,7 +7,7 @@
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
 //! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
-//! `--touch` — кнопки для пальцев, как на телефоне, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
+//! `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
     Phase, Quit,
@@ -77,6 +77,8 @@ pub struct Args {
     pub quality: Quality,
     /// Кнопки для пальцев.
     pub touch: bool,
+    /// Вырез камеры слева, точек.
+    pub notch: f32,
     pub shots: Vec<Shot>,
 }
 
@@ -84,7 +86,7 @@ pub struct Args {
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
     let (mut seed, mut size, mut quality, mut extra, mut shots) = (None, (1280, 720), Quality::default(), Vec::<(Opt, usize)>::new(), Vec::<Shot>::new());
-    let mut touch = cfg!(target_os = "android");
+    let (mut touch, mut notch) = (cfg!(target_os = "android"), 0.0);
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
@@ -97,6 +99,10 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--touch" => {
                 touch = true;
+                continue;
+            }
+            "--notch" => {
+                notch = num(value()?)?;
                 continue;
             }
             "--size" => {
@@ -177,7 +183,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         }
     }
     extra.into_iter().for_each(|(o, k)| quality.set(o, k));
-    Ok(Args { seed, size, quality, touch, shots })
+    Ok(Args { seed, size, quality, touch, notch, shots })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.

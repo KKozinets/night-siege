@@ -19,8 +19,9 @@ use citygen::{A, E};
 use sim::MAX_PLAYERS;
 use world::{NX, cell};
 
-/// Сторона окна карты и его место на образце 1920×1080.
+/// Сторона окна карты и его место на образце 1920×1080. Под пальцы — сторона и отступ справа, где стоит кнопка «Закрыть».
 const FIELD: f32 = 960.0;
+const HAND: [f32; 2] = [688.0, 248.0];
 const RIGHT: f32 = 1920.0 - LEFT - FIELD;
 /// Блоков поперёк окна при самом крупном масштабе. Самый мелкий — весь мир.
 const CLOSE: f32 = 256.0;
@@ -32,6 +33,8 @@ pub const NOTCH: f32 = 1.25;
 const NAME: f32 = 18.0;
 const LETTER: f32 = 8.4;
 const TALL: f32 = 19.0;
+/// Названия под пальцы крупнее во столько раз.
+const LARGE: f32 = 1.4;
 /// Стрелка человека и табличка с именем.
 const PIN: f32 = 34.0;
 const PLATE: f32 = 28.0;
@@ -45,35 +48,37 @@ const HALO: Color = Color::srgba(0.92, 0.885, 0.795, 0.75);
 struct Look {
     mid: Vec2,
     wide: f32,
+    /// Сторона окна карты, точек.
+    side: f32,
 }
 impl Default for Look {
     fn default() -> Self {
-        Look { mid: Vec2::splat(NX as f32 / 2.0), wide: NX as f32 }
+        Look { mid: Vec2::splat(NX as f32 / 2.0), wide: NX as f32, side: FIELD }
     }
 }
 impl Look {
     /// Весь город и все люди, даже если кто-то ушёл в лес.
-    fn around(all: impl Iterator<Item = Vec2>) -> Self {
+    fn around(all: impl Iterator<Item = Vec2>, side: f32) -> Self {
         let (a, b) = all.fold((Vec2::splat(A as f32), Vec2::splat(E as f32)), |(a, b), p| (a.min(p), b.max(p)));
-        Look { mid: (a + b) / 2.0, wide: (b - a).max_element() + 2.0 * ROOM }.fit()
+        Look { mid: (a + b) / 2.0, wide: (b - a).max_element() + 2.0 * ROOM, side }.fit()
     }
     /// Не дальше края мира и не крупнее `CLOSE`.
     fn fit(self) -> Self {
         let wide = self.wide.clamp(CLOSE, NX as f32);
-        Look { wide, mid: self.mid.clamp(Vec2::splat(wide / 2.0), Vec2::splat(NX as f32 - wide / 2.0)) }
+        Look { wide, side: self.side, mid: self.mid.clamp(Vec2::splat(wide / 2.0), Vec2::splat(NX as f32 - wide / 2.0)) }
     }
     /// Точек на блок.
     fn scale(&self) -> f32 {
-        FIELD / self.wide
+        self.side / self.wide
     }
     /// Место на окне карты.
     fn place(&self, p: Vec2) -> Vec2 {
-        (p - self.mid) * self.scale() + FIELD / 2.0
+        (p - self.mid) * self.scale() + self.side / 2.0
     }
     /// Крупнее в `k` раз; то, что под курсором, остаётся на месте. `at` — от середины окна, в долях его ширины.
     fn zoom(&self, k: f32, at: Vec2) -> Self {
         let wide = (self.wide / k).clamp(CLOSE, NX as f32);
-        Look { wide, mid: self.mid + at * (self.wide - wide) }.fit()
+        Look { wide, side: self.side, mid: self.mid + at * (self.wide - wide) }.fit()
     }
 }
 
@@ -126,6 +131,10 @@ impl FromWorld for Arrow {
         Arrow { base: a.add(icons::drawn(SHAPE, "", false)), fill: a.add(icons::drawn(SHAPE, "", true)) }
     }
 }
+/// Высота таблички с именем.
+fn plate(f: &Fonts) -> f32 {
+    f.pick(PLATE, 36.0)
+}
 fn arrow(p: &mut ChildSpawnerCommands, a: &Arrow, size: f32, color: Color, what: impl Bundle) {
     let (node, all) = glyph(size);
     p.spawn((what, node, UiTransform::default(), ImageNode::new(a.base.clone()))).with_child((Node { position_type: PositionType::Absolute, ..picture(all) }, ImageNode { color, image: a.fill.clone(), ..default() }));
@@ -153,12 +162,12 @@ fn color(k: usize, me: usize, p: &Person) -> Color {
 }
 
 fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
-    commands.spawn((Sheet, full(), BackgroundColor(VEIL), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
-        p.spawn(Node { position_type: PositionType::Absolute, left: percent(50), margin: UiRect::left(px(-960)), width: px(1920), height: percent(100), ..default() }).with_children(|p| {
+    commands.spawn((Sheet, Inset, full(), BackgroundColor(VEIL), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
+        p.spawn(crate::screens::frame(&f)).with_children(|p| {
             p.spawn(title(&f, "КАРТА"));
-            p.spawn((People, Node { width: px(RIGHT - LEFT - 60.0), flex_direction: FlexDirection::Column, row_gap: px(28), ..at(LEFT, BODY) }));
-            p.spawn(Node { position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..column(14.0) }).with_children(|p| {
-                if PHONE {
+            p.spawn((People, Node { width: px(f.pick(RIGHT - LEFT - 60.0, 420.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(28.0, 14.0)), ..at(f.left(), f.body()) }));
+            p.spawn(Node { position_type: PositionType::Absolute, left: px(f.left()), bottom: px(f.pick(TOP, 24.0)), max_width: f.pick(auto(), px(420)), ..column(14.0) }).with_children(|p| {
+                if f.touch {
                     p.spawn(text(&f, "Двумя пальцами: крупнее, мельче. Одним: двигать", 25.0, DIM));
                     return;
                 }
@@ -169,10 +178,11 @@ fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
                     });
                 }
             });
-            p.spawn((Field, RelativeCursorPosition::default(), Node { width: px(FIELD), height: px(FIELD), overflow: Overflow::clip(), ..at(RIGHT, (1080.0 - FIELD) / 2.0) })).with_children(|p| {
+            let place = if f.touch { Node { left: auto(), right: px(HAND[1]), width: px(HAND[0]), height: px(HAND[0]), ..at(0.0, 16.0) } } else { Node { width: px(FIELD), height: px(FIELD), ..at(RIGHT, (1080.0 - FIELD) / 2.0) } };
+            p.spawn((Field, RelativeCursorPosition::default(), Node { overflow: Overflow::clip(), ..place })).with_children(|p| {
                 p.spawn((Town, Node { position_type: PositionType::Absolute, ..default() }, ImageNode { image_mode: NodeImageMode::Stretch, ..default() }));
                 for k in 0..MAX_PLAYERS {
-                    p.spawn((Plate(k), ZIndex(2), Node { position_type: PositionType::Absolute, height: px(PLATE), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(INK.with_alpha(0.86)), children![(text(&f, "", 22.0, BONE), TextLayout::no_wrap())]));
+                    p.spawn((Plate(k), ZIndex(2), Node { position_type: PositionType::Absolute, height: px(plate(&f)), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(INK.with_alpha(0.86)), children![(text(&f, "", 22.0, BONE), TextLayout::no_wrap())]));
                 }
                 for k in 0..MAX_PLAYERS {
                     p.spawn((Node { position_type: PositionType::Absolute, ..default() }, UiTransform::from_translation(Val2::percent(-50, -50)), Pin(k), ZIndex(3))).with_children(|p| arrow(p, &a, PIN, BONE, Point(MAX_PLAYERS + k)));
@@ -209,7 +219,7 @@ fn leave(mut town: Single<&mut ImageNode, With<Town>>, mut all: Query<&mut Visib
 }
 
 /// M открывает и закрывает карту. Мёртвый тоже может посмотреть, где остальные.
-fn open(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Screen>, mut look: ResMut<Look>, mut was: Local<Screen>) {
+fn open(keys: Res<ButtonInput<KeyCode>>, f: Res<Fonts>, s: Res<Session>, mut screen: ResMut<Screen>, mut look: ResMut<Look>, mut was: Local<Screen>) {
     let v = s.now();
     if keys.just_pressed(KeyCode::KeyM) && v.summary.is_none() && !v.me.asleep {
         *screen = match *screen {
@@ -219,7 +229,7 @@ fn open(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Scr
         };
     }
     if *screen == Screen::Map && *was != Screen::Map {
-        *look = Look::around(v.people.iter().filter(|p| alive(p)).map(flat));
+        *look = Look::around(v.people.iter().filter(|p| alive(p)).map(flat), f.pick(FIELD, HAND[0]));
     }
     *was = *screen;
 }
@@ -252,6 +262,10 @@ fn steer(field: Single<&RelativeCursorPosition, With<Field>>, mouse: Res<ButtonI
     }
 }
 
+/// Название улицы. Строка набрана ровно того размера, под который искали место.
+fn stamp(f: &Fonts, s: String, size: f32) -> impl Bundle {
+    (Text::new(s), TextFont { font: f.text.clone().into(), font_size: FontSize::Px(size), ..default() }, TextColor(PRINT))
+}
 /// Картинка и названия улиц там, куда смотрит карта. Набор названий меняется только с масштабом.
 fn town(mut commands: Commands, look: Res<Look>, f: Res<Fonts>, mut chart: ResMut<Chart>, field: Single<Entity, With<Field>>, mut town: Single<&mut Node, (With<Town>, Without<Name>)>, mut names: Query<(Entity, &Name, &mut Node)>, mut wide: Local<f32>) {
     let k = look.scale();
@@ -263,12 +277,13 @@ fn town(mut commands: Commands, look: Res<Look>, f: Res<Fonts>, mut chart: ResMu
     if chart.labels.is_empty() || *wide != look.wide {
         *wide = look.wide;
         names.iter().for_each(|n| commands.entity(n.0).despawn());
-        chart.labels = plan::labels(&chart.streets, k, LETTER, TALL);
+        let large = f.pick(1.0, LARGE);
+        chart.labels = plan::labels(&chart.streets, k, LETTER * large, TALL * large);
         commands.entity(*field).with_children(|p| {
             for (n, l) in chart.labels.iter().enumerate() {
                 let c = look.place(l.at.into());
                 let turn = UiTransform { translation: Val2::percent(-50, -50), rotation: Rot2::radians(l.turn), ..default() };
-                p.spawn((Name(n), ZIndex(1), at(c.x, c.y), turn, text(&f, chart.streets[l.street].name.clone(), NAME, PRINT), TextShadow { offset: Vec2::ONE, color: HALO }, TextLayout::no_wrap()));
+                p.spawn((Name(n), ZIndex(1), at(c.x, c.y), turn, stamp(&f, chart.streets[l.street].name.clone(), NAME * large), TextShadow { offset: Vec2::ONE, color: HALO }, TextLayout::no_wrap()));
             }
         });
     } else if look.is_changed() {
@@ -294,10 +309,10 @@ fn spread(all: &mut [(Vec2, f32)], tall: f32) {
 }
 
 /// Люди на карте. Кто за краем окна, тот стоит у края.
-fn pins(s: Res<Session>, look: Res<Look>, mut pins: Query<(&Pin, &mut Node, &mut ZIndex), Without<Plate>>, mut plates: Query<(&Plate, &mut Node, &Children)>, mut points: Query<(&Point, &mut UiTransform, &Children)>, mut fills: Query<&mut ImageNode>, mut texts: Query<&mut Text>) {
+fn pins(s: Res<Session>, f: Res<Fonts>, look: Res<Look>, mut pins: Query<(&Pin, &mut Node, &mut ZIndex), Without<Plate>>, mut plates: Query<(&Plate, &mut Node, &Children)>, mut points: Query<(&Point, &mut UiTransform, &Children)>, mut fills: Query<&mut ImageNode>, mut texts: Query<&mut Text>) {
     let v = s.now();
     let edge = PIN * 0.6;
-    let place = |p: &Person| look.place(flat(p)).clamp(Vec2::splat(edge), Vec2::splat(FIELD - edge));
+    let place = |p: &Person| look.place(flat(p)).clamp(Vec2::splat(edge), Vec2::splat(look.side - edge));
     for (pin, mut node, mut layer) in &mut pins {
         // Своя стрелка поверх остальных.
         layer.set_if_neq(ZIndex(if pin.0 == v.k { 4 } else { 3 }));
@@ -319,12 +334,12 @@ fn pins(s: Res<Session>, look: Res<Look>, mut pins: Query<(&Pin, &mut Node, &mut
     let mut spots: Vec<(Vec2, f32)> = mates
         .iter()
         .map(|k| {
-            let (c, wide) = (place(&v.people[*k]), v.name(*k).chars().count() as f32 * 11.0 + 16.0);
-            let x = if c.x + PIN * 0.6 + wide > FIELD { c.x - PIN * 0.6 - wide } else { c.x + PIN * 0.6 };
-            (Vec2::new(x, c.y - PLATE / 2.0), wide)
+            let (c, wide) = (place(&v.people[*k]), v.name(*k).chars().count() as f32 * f.pick(11.0, 14.0) + 16.0);
+            let x = if c.x + PIN * 0.6 + wide > look.side { c.x - PIN * 0.6 - wide } else { c.x + PIN * 0.6 };
+            (Vec2::new(x, c.y - plate(&f) / 2.0), wide)
         })
         .collect();
-    spread(&mut spots, PLATE + 2.0);
+    spread(&mut spots, plate(&f) + 2.0);
     for (plate, mut node, kids) in &mut plates {
         let n = mates.iter().position(|k| *k == plate.0);
         show(&mut node, n.is_some());
@@ -332,7 +347,7 @@ fn pins(s: Res<Session>, look: Res<Look>, mut pins: Query<(&Pin, &mut Node, &mut
         let (c, wide) = spots[n];
         // У правого края табличка слева от стрелки и прижата к ней.
         let left = c.x < place(&v.people[plate.0]).x;
-        let to = if left { (Val::Auto, px(FIELD - c.x - wide)) } else { (px(c.x), Val::Auto) };
+        let to = if left { (Val::Auto, px(look.side - c.x - wide)) } else { (px(c.x), Val::Auto) };
         if (node.left, node.right, node.top) != (to.0, to.1, px(c.y)) {
             (node.left, node.right, node.top) = (to.0, to.1, px(c.y));
         }
@@ -505,17 +520,17 @@ mod tests {
     /// Открытая карта показывает город целиком, а ушедшего в лес — вместе с городом.
     #[test]
     fn everyone_is_on_the_map() {
-        let l = Look::around([Vec2::splat(500.0)].into_iter());
+        let l = Look::around([Vec2::splat(500.0)].into_iter(), FIELD);
         assert_eq!((l.mid, l.wide), (Vec2::splat(NX as f32 / 2.0), (E - A) as f32 + 2.0 * ROOM));
         let far = Vec2::new(20.0, 1000.0);
-        let c = Look::around([Vec2::splat(500.0), far].into_iter()).place(far);
+        let c = Look::around([Vec2::splat(500.0), far].into_iter(), FIELD).place(far);
         assert!(c.cmpge(Vec2::ZERO).all() && c.cmple(Vec2::splat(FIELD)).all(), "{c}");
     }
 
     /// Место под курсором при увеличении не уезжает, край мира не отходит от края окна.
     #[test]
     fn zoom_keeps_the_spot() {
-        let l = Look { mid: Vec2::splat(512.0), wide: 700.0 };
+        let l = Look { mid: Vec2::splat(512.0), wide: 700.0, side: FIELD };
         let at = Vec2::new(0.25, -0.1);
         let spot = |l: Look| l.mid + at * l.wide;
         let n = l.zoom(1.5, at);
