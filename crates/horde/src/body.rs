@@ -16,6 +16,8 @@ pub(crate) const STEADY: f32 = 0.9;
 const CLAWS: usize = 2;
 /// Раз в столько секунд тело, проверяющее место, идёт дальше.
 const SNOOP: f32 = 4.0;
+/// Так близко к упавшему тело стоит и ждёт тех, кто придёт его поднять.
+const BESIDE: f32 = 6.0;
 
 /// Сторона обхода, если смотреть от погони на человека.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -225,8 +227,9 @@ impl Horde {
             Mode::Look { at, t, lost } => {
                 if b.path.is_empty() && b.want.is_none() {
                     b.yaw += math::sin(env.time * 0.9 + i as f32) * dt * 1.8;
-                    // Осмотрелся и идёт дальше по округе: человек где-то рядом.
-                    if t > 0.0 && (t / SNOOP) as i32 != ((t - dt) / SNOOP) as i32 {
+                    // Осмотрелся и идёт дальше по округе: человек где-то рядом. От упавшего не отходят: за ним придут.
+                    let watch = humans.iter().any(|h| h.lying && dist(h.p, b.p) < BESIDE);
+                    if t > 0.0 && !watch && (t / SNOOP) as i32 != ((t - dt) / SNOOP) as i32 {
                         b.path = stroll(&env.city.w, env.nav, env.rng, b.node, if lost { 12 } else { 7 });
                     }
                     if t <= 0.0 {

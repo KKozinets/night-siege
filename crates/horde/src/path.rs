@@ -27,6 +27,13 @@ pub(crate) fn shut(b: B) -> bool {
 /// Во сколько шагов обходится такой проём: обойти два квартала быстрее, чем выламывать дверь.
 const SHUT: u32 = 24;
 
+/// Есть ли у клетки a шаг в клетку b. Не всякий шаг обратим: со второй ступени лестницы сходят сразу на тротуар,
+/// а с тротуара встают только на первую. Поле шагов до цели считают лишь по тем шагам, которые ведут к ней,
+/// иначе у подножия лестницы тела стоят: соседние клетки кажутся одинаково далёкими.
+pub(crate) fn leads(nav: &Nav, a: u32, b: u32) -> bool {
+    nav.near[a as usize].contains(&b)
+}
+
 /// Шаги до цели для погони, не дальше max. Запертый проём стоит SHUT шагов: открытую дверь рядом тела предпочтут выламыванию.
 pub(crate) fn hound(w: &World, nav: &Nav, goal: u32, max: u16) -> Vec<u16> {
     let mut d = vec![FAR; nav.cells.len()];
@@ -40,7 +47,7 @@ pub(crate) fn hound(w: &World, nav: &Nav, goal: u32, max: u16) -> Vec<u16> {
             }
             let k = at + if shut(w.get(nav.cells[n as usize])) { SHUT as u16 } else { 1 };
             // Через дверь дошли раньше, а в обход вышло короче: шаги пересчитываются.
-            if k <= max && k < d[n as usize] {
+            if k <= max && k < d[n as usize] && leads(nav, n, c) {
                 d[n as usize] = k;
                 q.push_back(n);
             }

@@ -8,7 +8,7 @@ const RUN: usize = 8;
 const SIZE: usize = 16 * 16 * RUN;
 const TALL: usize = NY as usize / RUN;
 const WIDE: usize = NX as usize / 16;
-const _: () = assert!(NY as usize % RUN == 0 && NX % 16 == 0 && NZ % 16 == 0);
+const _: () = assert!((NY as usize).is_multiple_of(RUN) && NX % 16 == 0 && NZ % 16 == 0);
 type Page = [B; SIZE];
 /// Отметка в таблице: страница своя, её можно менять.
 const OWN: u32 = 1 << 31;
@@ -18,6 +18,8 @@ pub(crate) struct Store {
     /// Где лежит каждая страница: номер в общих или, с отметкой, в своих.
     table: Vec<u32>,
     base: Arc<Vec<Page>>,
+    /// Каждая отдельно: пока город строится, список растёт, и переносить с места на место сами страницы дорого.
+    #[allow(clippy::vec_box)]
     own: Vec<Box<Page>>,
 }
 
