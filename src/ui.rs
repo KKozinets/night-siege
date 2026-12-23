@@ -10,7 +10,7 @@ use crate::{
     menu::Page,
     quality::{Opt, Quality},
     session::Session,
-    settings::{Group, Settings},
+    settings::{Group, Knob, Settings, Tab},
 };
 use bevy::{
     input::mouse::{MouseScrollUnit, MouseWheel},
@@ -110,6 +110,8 @@ pub enum Press {
     Settings,
     /// Громкость: на ступень тише или громче.
     Volume(Group, i32),
+    /// Управление: скорость, инверсия, подсказки. На ступень меньше или больше.
+    Knob(Knob, i32),
     /// Кто думает за зомби.
     Think(Head),
     /// Графика: на вариант дальше или ближе.
@@ -130,10 +132,10 @@ pub enum Press {
     Go,
     /// Собрать всех снова после итога.
     Gather,
-    /// Под пальцы: применить выбранную вещь, положить столько штук на землю. Вкладка настроек: false — звук, true — графика.
+    /// Под пальцы: применить выбранную вещь, положить столько штук на землю. Вкладка настроек.
     Apply(Item),
     Lay(Item, u32),
-    Tab(bool),
+    Tab(Tab),
     /// Вещь в сумке: левая кнопка — главное действие, правая — положить.
     Thing(Item),
     /// Записка по порядку в списке.
@@ -316,6 +318,7 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Help => *screen = Screen::Help,
         Press::Settings => *screen = Screen::Settings,
         Press::Volume(g, by) => set.turn(g, by),
+        Press::Knob(k, by) => set.adjust(k, by),
         Press::Think(h) => l.think(h),
         Press::Graphic(o, by) => quality.shift(o, by),
         Press::Leave | Press::Again => {

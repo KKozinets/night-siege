@@ -1,12 +1,12 @@
 //! Мышь и клавиатура: собирает нажатия и каждый кадр отдаёт готовый `sim::Input`.
 //! Разовое нажатие отдаётся ровно один раз, дальше до шага партии его хранит `net::Client`.
-use crate::session::{Me, QUICK, Session};
+use crate::{session::{Me, QUICK, Session}, settings::Settings, ui::Fonts};
 use bevy::{input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll}, prelude::*};
 use sim::{Input, Item};
 use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-/// Поворот на точку движения мыши.
+/// Поворот на точку движения мыши при обычной скорости.
 const TURN: f32 = 0.0022;
 
 /// За один шаг партия принимает одну вещь. Два шага между ними хватает, чтобы вторая не затёрла первую.
@@ -72,7 +72,7 @@ pub struct Controls {
 }
 
 impl Controls {
-    /// Учесть один кадр ввода. По `me` видно, что сейчас на быстрых клавишах и в руках.
+    /// Учесть один кадр ввода. Скорость и инверсия в `motion` уже учтены. По `me` видно, что сейчас на быстрых клавишах и в руках.
     pub fn feed(&mut self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, motion: Vec2, me: &Me) {
         self.yaw = (self.yaw - motion.x * TURN).rem_euclid(TAU);
         self.pitch = (self.pitch - motion.y * TURN).clamp(-FRAC_PI_2 + 0.02, FRAC_PI_2 - 0.02);
@@ -174,12 +174,12 @@ impl Controls {
 #[derive(Resource, Default)]
 pub struct Captured(pub bool);
 
-pub fn gather(mut c: ResMut<Controls>, on: Res<Captured>, s: Option<Res<Session>>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>) {
+pub fn gather(mut c: ResMut<Controls>, on: Res<Captured>, (set, f): (Res<Settings>, Res<Fonts>), s: Option<Res<Session>>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>) {
     // Щелчок, который захватил курсор, ударом не считается.
     match s {
         Some(s) if on.0 && !on.is_changed() => {
             let me = &s.now().me;
-            c.feed(&keys, &mouse, motion.delta, me);
+            c.feed(&keys, &mouse, motion.delta * set.look(f.touch), me);
             if wheel.delta.y != 0.0 {
                 c.roll(wheel.delta.y > 0.0, me);
             }
