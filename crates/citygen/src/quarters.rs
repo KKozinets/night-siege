@@ -212,7 +212,7 @@ impl City {
                     match (road.way, part) {
                         (Way::Foot, _) => if d as i32 % 3 == 2 { B::Walk } else { B::Paver },
                         (_, Part::Walk) => B::Walk,
-                        (Way::Dirt, _) => if (0.8..1.7).contains(&d) { B::Dirt } else { B::Gravel },
+                        (Way::Dirt, _) => B::Gravel,
                         // Разделительная полоса зелёная, на мосту бетонная.
                         (Way::Avenue, Part::Axis) => if deck { B::Concrete } else { B::Grass },
                         (Way::Avenue, _) => if (3.3..4.3).contains(&d) && s as i32 % 6 < 3 && s > 1.0 && s < road.len() - 1.0 { B::Mark } else { B::Asphalt },

@@ -148,7 +148,8 @@ struct Room {
 /// Комнаты столба чанков с запасом по краям.
 pub struct Rooms {
     label: Vec<u16>,
-    list: Vec<Room>,
+    /// None — под открытым небом, без отделки.
+    list: Vec<Option<Room>>,
 }
 
 pub fn hash(c: Cell, s: u32) -> u32 {
@@ -245,13 +246,19 @@ impl Rooms {
             }
             k += 1;
         }
+        // Спуск в подвал под балконом: пола нет ни в одной клетке, а рядом открытое небо. Это улица, а не подъезд.
+        let sky = |c: Cell| (c[1]..NY).all(|y| r.get([c[0], y, c[2]]) == B::Air);
+        if !cells.iter().any(|c| r.get(up(*c, -1)).floor()) && cells.iter().any(|c| TURNS.iter().any(|d| sky(up(add(*c, *d), 1)))) {
+            self.list.push(None);
+            return;
+        }
         let whole = (0..3).all(|a| hi[a] - lo[a] < SPAN);
         let room = if whole { small(r, &cells, lo, hi) } else { large(r, &cells, lo[1]) };
-        self.list.push(room);
+        self.list.push(Some(room));
     }
     fn of(&self, r: &Region, c: Cell) -> Option<&Room> {
         let i = self.label[Self::slot(r, c)?];
-        (i > 0).then(|| &self.list[i as usize - 1])
+        self.list.get((i as usize).wrapping_sub(1))?.as_ref()
     }
     /// Вид комнаты, в которой лежит клетка.
     pub fn style(&self, r: &Region, c: Cell) -> Option<&Style> {
@@ -286,7 +293,7 @@ impl Rooms {
     pub fn build(&self, r: &Region, level: i32, trim: Trim, mut out: impl FnMut(Cell, Vec<Quad>)) {
         let get = |c: Cell| r.get(c);
         let mine = |c: Cell| (r.x..r.x + S).contains(&c[0]) && (r.z..r.z + S).contains(&c[2]) && c[1].div_euclid(S) == level;
-        for m in &self.list {
+        for m in self.list.iter().flatten() {
             for i in m.items.iter().filter(|i| mine(i.c)) {
                 let near = trim.near(i.c[1]);
                 let big = matches!(i.what, What::Window { .. } | What::Rug | What::Board(_));

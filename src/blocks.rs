@@ -222,6 +222,16 @@ fn wall(b: B, at: Cell, get: &impl Fn(Cell) -> B) -> B {
     if facade(b) && up != b && up == down && facade(up) && !belt() { up } else { b }
 }
 
+/// Столб, а не дерево: сбоку подходит стена из другого материала или сверху на него опирается кровля.
+pub fn post(at: Cell, get: &impl Fn(Cell) -> B) -> bool {
+    let top = (1..=6).map(|n| get(add(at, [0, n, 0]))).find(|b| *b != B::Log);
+    if top.is_some_and(|b| full(b) && !leafy(b)) {
+        return true;
+    }
+    let stem = |s: i32| (0..3).map(move |n| add(at, [0, n * s, 0])).take_while(|c| get(*c) == B::Log);
+    stem(1).chain(stem(-1)).any(|c| TURNS.iter().any(|d| matches!(get(add(c, *d)), B::Wood | B::WoodD | B::Siding | B::Glass) || facade(get(add(c, *d)))))
+}
+
 /// Во что пожар, улей и огород в квартире превращают пол.
 pub fn wreck(b: B) -> bool {
     matches!(b, B::Slime | B::Burnt | B::Dirt)
@@ -318,6 +328,8 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         B::Rail if up => L::Rail,
         B::Rail | B::Gravel => L::Gravel,
         B::Log if up || down => L::LogEnd,
+        // Столб в стене или у стены обшит доской, кора бывает только у дерева и поленницы.
+        B::Log if post(at, get) => L::WoodD,
         B::Log => L::Bark,
         B::Leaves => L::Leaves,
         B::Pine => L::Pine,

@@ -255,7 +255,7 @@ fn visible(b: B, n: B) -> bool {
 }
 
 /// Ствол дерева, а не бревно в срубе: по бокам нет ни стен, ни других брёвен.
-fn trunk(r: &Region, c: Cell) -> bool {
+pub(crate) fn trunk(r: &Region, c: Cell) -> bool {
     r.get(c) == B::Log && [[1, 0], [-1, 0], [0, 1], [0, -1]].iter().all(|d| !full(r.get([c[0] + d[0], c[1], c[2] + d[1]])))
 }
 
@@ -608,6 +608,23 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, m: &mut C
                         let shade = if open.is_empty() { 90 } else { 190 };
                         let tint = |low: bool| [sky * 20, lamp * 20, if low { shade } else { shade + 60 }, layer as u8];
                         leaf(&mut m.cut, p, n, [tint(true), tint(true), tint(false), tint(false)]);
+                    }
+                } else if b == B::Log && trunk(r, c) && post(c, &|c| r.get(c)) {
+                    // Столб навеса: брус от земли до подшивки ската.
+                    let top = k.roof_at(add(c, [0, 1, 0])).unwrap_or(1.0);
+                    let light = cube_light(r, l, c);
+                    let (lo, hi) = ([0.34, 0.0, 0.34], [0.66, top, 0.66]);
+                    for dir in [0, 1, 4, 5] {
+                        let (na, ua, va) = axes(dir);
+                        let q = ring(dir).map(|k| {
+                            let mut q = [0.0; 3];
+                            q[na] = if dir % 2 == 0 { hi[na] } else { lo[na] };
+                            q[ua] = if k == 1 || k == 2 { hi[ua] } else { lo[ua] };
+                            q[va] = if k >= 2 { hi[va] } else { lo[va] };
+                            q
+                        });
+                        let uv = q.map(|q| spread_uv(std::array::from_fn(|i| q[i] + o[i]), dir, L::WoodD.span()));
+                        m.solid.quad(q.map(|q| std::array::from_fn(|i| q[i] + o[i])), DIRS[dir].map(|v| v as f32), uv, q.map(|q| mix(&light, q, L::WoodD)));
                     }
                 } else if b == B::Log && trunk(r, c) {
                     let foot = full(r.get([x, y - 1, z])) && !trunk(r, [x, y - 1, z]);

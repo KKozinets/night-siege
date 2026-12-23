@@ -76,8 +76,9 @@ impl City {
                         if !full && !(x && z) && (k == y + 1 || k == y + 2) && h - k >= 2 && (if x { v } else { u }).rem_euclid(3) != 0 { B::Glass } else { wall }
                     } else if full {
                         wall
-                    } else if let Some(t) = bay.filter(|_| k > y - 1 + base) {
-                        if u > t.r.x0 && u < t.r.x1 { B::Glass } else { wall }
+                    } else if let Some(t) = bay.filter(|_| k >= y - 1 + base) {
+                        // Под стенкой скат продолжается, иначе перед окном дыра.
+                        if k == y - 1 + base { tiles } else if u > t.r.x0 && u < t.r.x1 { B::Glass } else { wall }
                     } else {
                         B::Air
                     };
