@@ -142,12 +142,7 @@ impl Game {
                 }
             }
         }
-        for b in at {
-            for _ in self.nav.open(&self.c.w, *b) {
-                self.links.push(1);
-            }
-        }
-        self.horde.new_paths();
+        self.passage(at);
         for (c, b) in was {
             self.c.w.put(c[0], c[1], c[2], b);
         }
