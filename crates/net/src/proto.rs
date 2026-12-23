@@ -5,7 +5,7 @@
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
-use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, StoryView, Summary, Thing, Trap};
+use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Size, Sleep, StoryView, Summary, Thing, Trap};
 use std::collections::hash_map::RandomState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{BuildHasher, Hasher};
@@ -442,7 +442,7 @@ pub enum Msg {
     /// Настройки партии: при входе и когда создатель их поменял.
     Setup(Setup),
     /// Построить мир. Остальные настройки уже пришли.
-    Load { seed: u64 },
+    Load { seed: u64, size: Size },
     /// Старт не состоялся, все снова в лобби.
     Cancel(String),
     /// Партия идёт, вы игрок с этим номером. Дальше приходит всё, что изменилось с начала.

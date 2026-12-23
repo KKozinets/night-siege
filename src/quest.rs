@@ -503,8 +503,8 @@ mod tests {
     /// Места названы так, что дом не надо обыскивать: в многоэтажном доме всегда есть этаж, в жилом ещё и квартира.
     #[test]
     fn places_name_floor_and_door() {
-        for seed in [1, 2, 3] {
-            let c = City::shared(seed);
+        for (seed, size) in [(1, citygen::Size::Medium), (2, citygen::Size::Small), (3, citygen::Size::Large)] {
+            let c = City::shared(seed, size);
             let q = Quest::new(&c, &sample(&c, 0), 300.0);
             for s in q.spots.iter().filter(|s| s.what.thing()) {
                 let p = &c.places[c.place_at(s.at).expect("вещи лежат в домах")];

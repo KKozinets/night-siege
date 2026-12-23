@@ -241,7 +241,7 @@ impl Game {
                         }
                         B::Door | B::Locked | B::Boards => {
                             self.boards.remove(&q);
-                            self.c.w.set(q, B::DoorOpen);
+                            self.c.w.set(q, if self.c.field.gap(q).is_some() { B::Air } else { B::DoorOpen });
                         }
                         _ => {}
                     }

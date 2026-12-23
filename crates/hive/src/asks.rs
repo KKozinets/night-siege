@@ -53,6 +53,7 @@ pub fn tools() -> [(&'static str, &'static str, Value); 3] {
 /// План города до партии. Улицы и выходы считаются один раз, пока модель думает над первым донесением, в стороне от игры.
 pub(crate) struct Town {
     seed: u64,
+    size: citygen::Size,
     houses: Vec<House>,
     bridges: Vec<Cell>,
     /// Клеток в секунду: стая в дороге и в погоне.
@@ -74,10 +75,10 @@ impl Town {
             district: v.c.district((p.r.x0 + p.r.x1) / 2, (p.r.z0 + p.r.z1) / 2),
             links: k.links[i].iter().map(|(n, c)| format!("здание {} ({})", n + 1, if c[1] < G { "подвал" } else { "верхом" })).collect(),
         });
-        Town { seed, houses: houses.collect(), bridges: v.c.bridges.clone(), pace, plan: OnceLock::new() }
+        Town { seed, size: v.c.size, houses: houses.collect(), bridges: v.c.bridges.clone(), pace, plan: OnceLock::new() }
     }
     fn plan(&self) -> &Streets {
-        self.plan.get_or_init(|| Streets::new(&City::shared(self.seed)))
+        self.plan.get_or_init(|| Streets::new(&City::shared(self.seed, self.size)))
     }
 }
 

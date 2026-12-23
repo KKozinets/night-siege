@@ -22,7 +22,7 @@ use bevy::{
     ui::InteractionDisabled,
     ui_widgets::{Activate, Button},
 };
-use sim::{Difficulty, Item};
+use sim::{Difficulty, Item, Size};
 use std::net::SocketAddr;
 
 pub const BONE: Color = Color::srgb(0.914, 0.882, 0.812);
@@ -156,6 +156,7 @@ pub enum Press {
     Day(i32),
     Density(i32),
     Level(Difficulty),
+    Size(Size),
     Aim(sim::Aim),
     Seed,
     /// Экранные цифры: в номер города или, если true, в адрес. None стирает.
@@ -373,6 +374,7 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Day(d) => menu.day(d),
         Press::Density(d) => menu.density(d),
         Press::Level(l) => menu.setup.difficulty = l,
+        Press::Size(s) => menu.setup.size = s,
         Press::Aim(a) => menu.setup.aim = a,
         Press::Seed => menu.shuffle(),
         Press::Digit(c, true) => commands.trigger(crate::lobby::Digit(c)),
