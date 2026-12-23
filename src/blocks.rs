@@ -197,7 +197,7 @@ impl L {
 /// Стороны куба: +X -X +Y -Y +Z -Z.
 pub const DIRS: [Cell; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 /// Стороны света по порядку поворотов: +Z +X -Z -X.
-pub const TURNS: [Cell; 4] = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]];
+pub use world::TURNS;
 
 /// Непрозрачный куб целиком: закрывает грани соседей и не пропускает свет.
 pub fn full(b: B) -> bool {
@@ -554,14 +554,9 @@ pub fn pair(c: Cell, b: B, get: &impl Fn(Cell) -> B) -> Option<(usize, usize)> {
     })
 }
 
-/// Куда поднимается лестница: туда, где следующая ступень выше или пол этажа.
+/// Куда поднимается лестница.
 pub fn climb(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
-    let climbs = |k: usize| {
-        let n = add(c, TURNS[k]);
-        let (up, dn) = (get(add(n, [0, 1, 0])), get(add(c, [-TURNS[k][0], -1, -TURNS[k][2]])));
-        i32::from(up == B::Stair) * 4 + i32::from(dn == B::Stair) * 4 + i32::from(full(get(n)) && get(add(n, [0, 1, 0])) == B::Air) + i32::from(get(add(c, [-TURNS[k][0], 0, -TURNS[k][2]])) == B::Air)
-    };
-    (0..4).max_by_key(|&k| (climbs(k), 4 - k)).unwrap_or(0)
+    world::ground::climb(get, c)
 }
 
 /// Форма блока, который не занимает клетку целиком.

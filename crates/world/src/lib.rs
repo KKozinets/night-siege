@@ -16,6 +16,8 @@ pub const NY: i32 = 72;
 pub const G: i32 = 8;
 /// Высота этажа вместе с перекрытием.
 pub const FLOOR: i32 = 4;
+/// Четыре стороны: вперёд по Z, вправо по X и обратно.
+pub const TURNS: [Cell; 4] = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]];
 pub const FAR: u16 = u16::MAX;
 pub const NONE: u32 = u32::MAX;
 

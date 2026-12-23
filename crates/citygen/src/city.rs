@@ -305,6 +305,7 @@ impl City {
         c.bars();
         c.apart(1, 0, City::locks);
         c.relics(&base);
+        c.tops();
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();
@@ -756,6 +757,38 @@ impl City {
             }
             n += 1;
             self.flats.insert([x, y, z], n);
+        }
+    }
+
+    // ---------- Верх лестниц ----------
+
+    /// Последняя ступень каждого марша. Марш в три ступени кончается на блок ниже пола следующего этажа, поэтому крайняя
+    /// клетка пола над ним тоже ступень. Для ходьбы ничего не меняется: ступень такой же твёрдый блок.
+    fn tops(&mut self) {
+        // Коврик, стул или цветы на последней ступени не нужны: они остались бы висеть над ней.
+        let minor = |b: B| matches!(b, B::Air | B::Flowers | B::Crop | B::Mat | B::Chair | B::Puddle);
+        let mut last = vec![];
+        for z in 1..NZ - 1 {
+            for x in 1..NX - 1 {
+                let col = self.w.column(x, z);
+                for y in 1..NY - 3 {
+                    if col[y as usize] != B::Stair {
+                        continue;
+                    }
+                    for (d, e) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let t = [x + d, y + 1, z + e];
+                        let b = self.w.get(t);
+                        let ground = b.floor() || ground::soil(b).is_some() || matches!(b, B::Roof | B::RoofR | B::Slime | B::Burnt | B::Wood | B::WoodD | B::Metal);
+                        if ground && self.w.get([x - d, y - 1, z - e]) == B::Stair && minor(self.w.get([t[0], t[1] + 1, t[2]])) && self.w.get([t[0], t[1] + 2, t[2]]) == B::Air && !self.notes.contains_key(&[t[0], t[1] + 1, t[2]]) {
+                            last.push(t);
+                        }
+                    }
+                }
+            }
+        }
+        for [x, y, z] in last {
+            self.w.put(x, y, z, B::Stair);
+            self.w.put(x, y + 1, z, B::Air);
         }
     }
 
