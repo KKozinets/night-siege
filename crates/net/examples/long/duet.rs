@@ -328,7 +328,9 @@ fn play(s: &Arc<Shared>, a: &Args, k: usize, port: u16) {
 }
 
 /// Что случится со связью в эту минуту.
-fn trouble(minute: u32) -> Option<&'static str> {
+fn trouble(minute: u32, hurry: bool) -> Option<&'static str> {
+    // Те же беды, но без передышек между ними.
+    let minute = if hurry { [0, 0, 4, 17, 10, 8][minute as usize % 6] } else { minute };
     match minute {
         m if m % 12 == 4 => Some("обрыв у игрока 0 на 15 с"),
         m if m % 12 == 8 => Some("обрыв у игрока 1 на 60 с"),
@@ -356,7 +358,7 @@ pub fn run(a: &Args) -> Result<u32, String> {
         let mut bad = 0;
         for minute in 1..=a.mins.ceil() as u32 {
             // Полминуты на беду, остальное — спокойно.
-            let what = trouble(minute).filter(|_| !a.calm && minute as f32 + 1.0 < a.mins);
+            let what = trouble(minute, a.hurry).filter(|_| !a.calm && minute as f32 + 1.0 < a.mins);
             let mut spent = Duration::ZERO;
             if let Some(w) = what {
                 println!("-- {w}");
@@ -373,6 +375,8 @@ pub fn run(a: &Args) -> Result<u32, String> {
                         // Прощание до клиентов не доходит, как при настоящем падении.
                         s.cut.iter().for_each(|c| c.store(true, Relaxed));
                         drop(server.take());
+                        // Что уже летело по плохой сети, тоже пропадает.
+                        std::thread::sleep(Duration::from_secs(1));
                         let file = lock(&s.file).clone();
                         s.cut.iter().for_each(|c| c.store(false, Relaxed));
                         match Server::start(hosting(&s, a, port, file)) {

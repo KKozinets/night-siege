@@ -179,8 +179,7 @@ impl Game {
         me.things[n].wear -= 1.0 / uses;
         if me.things[n].wear < 0.5 / uses {
             me.take(it, self.time);
-            let name = self.rules.item(it).name.clone();
-            self.say(k, format!("{name}: закончилось"));
+            self.say(k, if it == Item::Burner { "Газ в горелке кончился" } else { "Таблетки для воды кончились" });
         }
     }
 
@@ -263,7 +262,7 @@ impl Game {
             match job {
                 Job::Fill(true) => "Держите E: набрать воды. Скоро её отключат",
                 Job::Fill(_) => "Держите E: набрать речной воды. Сырую пить опасно",
-                Job::Sip(true) => "Держите E: пить из крана",
+                Job::Sip(true) => "Держите E: пить из крана. Впрок нужна пустая бутылка",
                 _ => "Держите E: пить из реки, можно отравиться",
             }
             .into(),
