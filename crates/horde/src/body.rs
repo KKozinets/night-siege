@@ -14,6 +14,10 @@ const AROUND: f32 = 3.0;
 pub(crate) const STEADY: f32 = 0.9;
 /// Больше стольких тел на одного человека сразу не замахивается: иначе толпа убивает за две секунды и вырваться нельзя.
 const CLAWS: usize = 2;
+/// С такого расстояния тело замахивается.
+const REACH: f32 = 1.45;
+/// Больше стольких тел в одной клетке дверь не ломают: остальные ждут позади.
+const JAM: usize = 3;
 /// Раз в столько секунд тело, проверяющее место, идёт дальше.
 const SNOOP: f32 = 4.0;
 
@@ -133,6 +137,17 @@ impl Body {
     }
 }
 
+/// Что делать телу рядом с человеком, чтобы толпа встала кругом, а не друг в друге.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Place {
+    /// Место своё: подходить и бить.
+    Free,
+    /// Шаг в сторону по кругу.
+    Round(u32),
+    /// Вокруг человека занято.
+    Wait,
+}
+
 /// Случайное число тела для этого места: одинаковое на любой машине.
 fn mark(i: usize, n: u32) -> u32 {
     let h = (i as u32).wrapping_mul(0x9E37_79B1) ^ n.wrapping_mul(0x85EB_CA77);
@@ -156,8 +171,9 @@ impl Horde {
             let p = humans[k].p;
             math::hypot(p[0] - b.p[0], p[2] - b.p[2]) < far && (-1.5..2.3).contains(&(p[1] - b.p[1])) && open(&env.city.w, b.p, p)
         });
-        let ready = reaches(&self.bodies[i], 1.45) && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
+        let ready = reaches(&self.bodies[i], REACH) && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
         let crowded = ready && self.bodies.iter().filter(|b| b.alive() && b.hit > 0.0 && b.target == self.bodies[i].target).count() >= CLAWS;
+        let place = near.filter(|n| n.0 < 6.0 && self.bodies[i].mode == Mode::Chase && self.bodies[i].sees).map(|(_, k)| self.place(env.nav, i, k, humans[k].p));
         let b = &mut self.bodies[i];
         b.speed = 0.0;
         b.recover -= dt;
@@ -185,39 +201,45 @@ impl Horde {
                 let Some(k) = b.target else { return };
                 let last = self.chase[k].last.unwrap_or(humans[k].p);
                 b.yaw = turn_to(b.yaw, yaw_to(b.p, if b.sees { humans[k].p } else { last }), dt * 9.0);
-                if reaches(b, 1.45) && b.sees {
+                if reaches(b, REACH) && b.sees {
                     if b.recover <= 0.0 && !crowded {
                         b.hit = 0.5;
+                        return;
                     }
+                    // Место уже занято: обходит человека, а не встаёт в затылок.
+                    let Some(Place::Round(n)) = place else { return };
+                    b.path = vec![n];
+                } else if place == Some(Place::Wait) {
                     return;
-                }
-                let c = &self.chase[k];
-                // В обход идут, пока не дошли до своей стороны и пока до человека ещё далеко.
-                if let Some(s) = b.flank {
-                    let side = &c.sides[s as usize];
-                    let here = side.field.get(b.node as usize).copied().unwrap_or(FAR);
-                    let near = c.field.get(b.node as usize).copied().unwrap_or(FAR);
-                    if here <= 2 || near < NEAR || here == FAR || here > near.saturating_add(26) {
-                        b.flank = None;
-                    }
-                }
-                let field = b.flank.map_or(&c.field, |s| &c.sides[s as usize].field);
-                let at = field.get(b.node as usize).copied().unwrap_or(FAR);
-                if at == FAR {
-                    // Человек недосягаем: идёт к месту, где его видели.
-                    // Дороги не нашлось — следующая попытка не сразу: поиск по всему городу дорог.
-                    b.rest -= dt;
-                    if b.path.is_empty() && b.rest <= 0.0 {
-                        b.want = reach(env.nav, env.links, cell(last)).filter(|&n| n != b.node);
-                    }
                 } else {
-                    let near = env.nav.near[b.node as usize];
-                    // Из равных дорог тело каждые несколько клеток берёт то одну, то другую: погоня идёт веером, а не цепочкой.
-                    let next = near.into_iter().filter(|&n| n != NONE).min_by_key(|&n| (field.get(n as usize).copied().unwrap_or(FAR), mark(i, n / 6)));
-                    b.path.clear();
-                    b.want = None;
-                    if let Some(n) = next.filter(|&n| field[n as usize] < at) {
-                        b.path.push(n);
+                    let c = &self.chase[k];
+                    // В обход идут, пока не дошли до своей стороны и пока до человека ещё далеко.
+                    if let Some(s) = b.flank {
+                        let side = &c.sides[s as usize];
+                        let here = side.field.get(b.node as usize).copied().unwrap_or(FAR);
+                        let near = c.field.get(b.node as usize).copied().unwrap_or(FAR);
+                        if here <= 2 || near < NEAR || here == FAR || here > near.saturating_add(26) {
+                            b.flank = None;
+                        }
+                    }
+                    let field = b.flank.map_or(&c.field, |s| &c.sides[s as usize].field);
+                    let at = field.get(b.node as usize).copied().unwrap_or(FAR);
+                    if at == FAR {
+                        // Человек недосягаем: идёт к месту, где его видели.
+                        // Дороги не нашлось — следующая попытка не сразу: поиск по всему городу дорог.
+                        b.rest -= dt;
+                        if b.path.is_empty() && b.rest <= 0.0 {
+                            b.want = reach(env.nav, env.links, cell(last)).filter(|&n| n != b.node);
+                        }
+                    } else {
+                        let near = env.nav.near[b.node as usize];
+                        // Из равных дорог тело каждые несколько клеток берёт то одну, то другую: погоня идёт веером, а не цепочкой.
+                        let next = near.into_iter().filter(|&n| n != NONE).min_by_key(|&n| (field.get(n as usize).copied().unwrap_or(FAR), mark(i, n / 6)));
+                        b.path.clear();
+                        b.want = None;
+                        if let Some(n) = next.filter(|&n| field[n as usize] < at) {
+                            b.path.push(n);
+                        }
                     }
                 }
                 pace.chase
@@ -312,6 +334,11 @@ impl Horde {
         let c = env.nav.cells[next as usize];
         let block = env.city.w.get(c);
         if shut(block) {
+            let (at, who) = (b.node, b.target);
+            if b.mode == Mode::Chase && self.bodies[..i].iter().filter(|o| o.mode == Mode::Chase && o.node == at && o.target == who).count() >= JAM {
+                return;
+            }
+            let b = &mut self.bodies[i];
             b.walk += dt * 6.0;
             let hp = env.boards.entry(c).or_insert(if block == B::Glass { 2.0 } else { 16.0 });
             let old = *hp;
@@ -399,6 +426,52 @@ impl Horde {
         if b.path.is_empty() {
             b.p[1] = to[1];
         }
+    }
+
+    /// Как телу i встать у человека k: вокруг него восемь клеток, и каждая вмещает одного.
+    fn place(&self, nav: &Nav, i: usize, k: usize, me: V3) -> Place {
+        let core = self.chase[k].at;
+        let (Some(&c), node) = (nav.cells.get(core as usize), self.bodies[i].node) else { return Place::Free };
+        // Человек на заборе или уже отошёл: круг вокруг пустого места не нужен.
+        if dist(mid(c), me) > 1.0 {
+            return Place::Free;
+        }
+        let near = |n: u32| nav.near[n as usize].into_iter().filter(|&n| n != NONE);
+        // Восемь клеток по кругу; None — стена.
+        const ROUND: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+        let ring: [Option<u32>; 8] = ROUND.map(|(x, z)| [0, 1, -1].into_iter().find_map(|y| nav.at([c[0] + x, c[1] + y, c[2] + z])));
+        let others = || self.bodies.iter().enumerate().filter(|(j, o)| *j != i && o.mode == Mode::Chase && o.target == Some(k));
+        let mut busy = [false; 8];
+        for (_, o) in others() {
+            if let Some(r) = ring.iter().position(|n| *n == Some(o.node)) {
+                busy[r] = true;
+            }
+        }
+        let open = |r: usize| ring[r].is_some() && !busy[r];
+        if node == core {
+            // В одной клетке с человеком не стоят.
+            return near(node).find(|n| ring.iter().zip(busy).any(|(r, b)| *r == Some(*n) && !b)).map_or(Place::Free, Place::Round);
+        }
+        let Some(mine) = ring.iter().position(|n| *n == Some(node)) else {
+            // Второй ряд: пока вокруг человека нет места, стоят поодаль.
+            let next = near(node).any(|n| ring.contains(&Some(n)));
+            return if next && !(0..8).any(open) { Place::Wait } else { Place::Free };
+        };
+        if !others().any(|(j, o)| j < i && o.node == node) {
+            // С угла круга не всегда достать; ближе подходят, только если там свободно.
+            let far = math::hypot(self.bodies[i].p[0] - me[0], self.bodies[i].p[2] - me[2]) >= REACH;
+            return if far && mine % 2 == 1 && !open((mine + 1) % 8) && !open(mine - 1) { Place::Wait } else { Place::Free };
+        }
+        // Ближайшая свободная клетка в ту или другую сторону, если дотуда можно пройти по кругу.
+        for d in 1..5 {
+            for step in [1, 7] {
+                let way = |s: usize| (mine + step * s) % 8;
+                if open(way(d)) && (0..d).all(|s| ring[way(s)].is_some_and(|a| near(a).any(|n| Some(n) == ring[way(s + 1)]))) {
+                    return ring[way(1)].map_or(Place::Free, Place::Round);
+                }
+            }
+        }
+        Place::Free
     }
 
     /// Тело отвлекли от обыска: точка, до которой оно не дошло, снова ждёт осмотра. Вызывать до `hunt` и `check`.

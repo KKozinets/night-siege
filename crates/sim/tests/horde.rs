@@ -270,3 +270,99 @@ fn uniforms_are_tougher() {
     let armed = street.clone().filter(|b| b.breed != Breed::Plain).count();
     assert!(armed * 5 < street.count(), "на улицах слишком много военных: {armed}");
 }
+
+/// Вокруг стоящего человека толпа встаёт кругом: никто не стоит друг в друге, лишние ждут поодаль.
+#[test]
+fn crowd_makes_a_ring() {
+    let mut all = vec![];
+    for seed in 1..7 {
+        let mut g = Game::new(seed);
+        let (c, yaw) = field(&g);
+        let n = 14;
+        g.horde.bodies.truncate(n);
+        g.players[0].p = mid(c);
+        // Все приходят с одной стороны.
+        for k in 0..n {
+            let p = [mid(c)[0] - math::sin(yaw) * (9.0 + k as f32 * 0.5), c[1] as f32, mid(c)[2] - math::cos(yaw) * (9.0 + k as f32 * 0.5)];
+            let n = g.nav.snap(cell(p)).unwrap();
+            g.horde.put(k, mid(g.nav.cells[n as usize]), n, 0);
+        }
+        let (mut stacked, mut looks, mut sides) = (0, 0, std::collections::BTreeSet::new());
+        for t in 0..60 {
+            run(&mut g, 0.25, Input { yaw, ..Default::default() });
+            g.players[0].hp = 100.0;
+            g.players[0].health = Health::default();
+            if t < 32 {
+                continue;
+            }
+            let near: Vec<V3> = g.horde.bodies.iter().map(|b| b.p).filter(|p| dist(*p, mid(c)) < 5.0).collect();
+            looks += near.len();
+            stacked += near.iter().enumerate().filter(|(a, p)| near.iter().enumerate().any(|(b, q)| *a != b && dist(**p, *q) < 0.45)).count();
+            for p in near.iter().filter(|p| dist(**p, mid(c)) < 2.2) {
+                sides.insert(((math::atan2(p[0] - mid(c)[0], p[2] - mid(c)[2]) / std::f32::consts::FRAC_PI_4).round() as i32).rem_euclid(8));
+            }
+        }
+        all.push((sides.len(), stacked as f32 / looks.max(1) as f32));
+    }
+    println!("сторон из восьми и доля стоящих друг в друге: {all:?}");
+    assert!(all.iter().filter(|a| a.0 >= 6).count() >= 5, "подошли с одной стороны: {all:?}");
+    assert!(all.iter().filter(|a| a.1 < 0.25).count() >= 5, "стоят друг в друге: {all:?}");
+}
+
+/// Частыми слабыми ударами нельзя держать тело оглушённым: между ними оно успевает ударить.
+#[test]
+fn blows_do_not_lock_a_body() {
+    let mut g = Game::new(3);
+    let (c, yaw) = field(&g);
+    g.horde.bodies.truncate(1);
+    g.players[0].p = mid(c);
+    let n = g.nav.snap([c[0] + 1, c[1], c[2]]).unwrap();
+    g.horde.put(0, mid(g.nav.cells[n as usize]), n, 0);
+    g.horde.bodies[0].hp = 1e6;
+    let mut hits = 0;
+    for _ in 0..60 {
+        let Game { horde, c, nav, links, boards, rng, events, fx, time, rules, .. } = &mut g;
+        let mut env = horde::Env { city: c, nav, links, boards, rng, events, fx, time: *time, tune: &rules.horde };
+        horde.strike(0, 1.0, false, &mut env);
+        let hp = g.players[0].hp;
+        run(&mut g, 0.2, Input { yaw, ..Default::default() });
+        hits += usize::from(g.players[0].hp < hp - 4.0);
+        g.players[0].hp = 100.0;
+        g.players[0].health = Health::default();
+    }
+    println!("за 12 секунд избиваемое тело ударило {hits} раз");
+    assert!((3..=9).contains(&hits), "ударов {hits}");
+}
+
+/// Человека видно на крыше с улицы: стая находит лестницу дома, поднимается и бьёт.
+#[test]
+fn pack_climbs_to_a_human_seen_on_a_roof() {
+    let mut up = vec![];
+    for seed in 1..6 {
+        let mut g = Game::new(seed);
+        // Плоская крыша с пожарной лестницей: край, откуда видна улица под домом.
+        let spot = g.nav.cells.iter().enumerate().filter(|(n, c)| c[1] >= G + 1 + 2 * FLOOR && g.main(*n as u32) && !g.roofed(**c) && g.c.place_at(**c).is_some_and(|p| c[1] == G + 1 + g.c.places[p].floors * FLOOR)).step_by(37).find_map(|(n, &c)| {
+            let f = g.nav.field(n as u32, 85);
+            let on = [mid(c)[0], c[1] as f32 + 1.5, mid(c)[2]];
+            let street: Vec<u32> = (0..f.len()).filter(|&m| (30..85).contains(&f[m]) && g.nav.cells[m][1] == G + 1 && !g.roofed(g.nav.cells[m])).map(|m| m as u32).filter(|&m| {
+                let q = mid(g.nav.cells[m as usize]);
+                dist(q, on) < 30.0 && g.c.w.sees([q[0], q[1] + 1.6, q[2]], on)
+            }).step_by(5).take(5).collect();
+            (street.len() == 5).then_some((c, street))
+        });
+        let Some((c, street)) = spot else { continue };
+        g.players[0].p = mid(c);
+        g.horde.bodies.truncate(5);
+        for (k, &n) in street.iter().enumerate() {
+            g.horde.put(k, mid(g.nav.cells[n as usize]), n, 0);
+        }
+        let mut t = 0.0;
+        while t < 90.0 && g.players[0].hp > 99.0 {
+            run(&mut g, 0.5, Input::default());
+            t += 0.5;
+        }
+        up.push((seed, c[1] - G - 1, t, g.players[0].hp < 99.0));
+    }
+    println!("сид, высота крыши, через сколько секунд ударили: {up:?}");
+    assert!(up.len() >= 4 && up.iter().filter(|u| u.3).count() * 5 >= up.len() * 4, "на крыше не достают: {up:?}");
+}
