@@ -334,6 +334,58 @@ impl City {
         self.fittings.push((f, s.at, s.dir as u8));
     }
 
+    // ---------- Решётки ----------
+
+    /// Решётки на окнах первого этажа: у кого стояли, у того и остались. Хотя бы одно окно в доме всегда без решётки.
+    pub(crate) fn bars(&mut self) {
+        let mut r = Rng::new(self.r.0 ^ 0xBA_25);
+        for i in 0..self.places.len() {
+            let (q, kind) = (self.places[i].r, self.places[i].kind);
+            let odds = match kind {
+                // В бедных домах внизу боятся за вещи, в новых ставят сигнализацию.
+                Kind::Flat => [0.4, 0.3, 0.15][self.wealth((q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2).min(2) as usize],
+                Kind::Police | Kind::Bank => 0.75,
+                Kind::Post | Kind::Hospital | Kind::School => 0.2,
+                _ => continue,
+            };
+            let mut all: Vec<Vec<Cell>> = vec![];
+            for dir in 0..4 {
+                let (from, to) = if dir < 2 { (q.x0 - 1, q.x1 + 1) } else { (q.z0 - 1, q.z1 + 1) };
+                let edge = [q.z0, q.z1, q.x0, q.x1][dir];
+                for a in from..=to {
+                    let start = off(if dir < 2 { [a, G + 2, edge] } else { [edge, G + 2, a] }, dir, 3);
+                    let Some(k) = (0..6).find(|k| self.w.get(off(start, dir, -k)) != B::Air) else { continue };
+                    let c = off(start, dir, -k);
+                    // Окно с подоконником; витрина от самой земли не в счёт.
+                    let window = (0..2).all(|h| self.w.get([c[0], c[1] + h, c[2]]) == B::Glass) && self.w.get([c[0], c[1] - 1, c[2]]) != B::Glass;
+                    if k == 0 || !window {
+                        continue;
+                    }
+                    match all.last_mut() {
+                        Some(v) if v.last().is_some_and(|l| shift(*l, dir, 1) == c) => v.push(c),
+                        _ => all.push(vec![c]),
+                    }
+                }
+            }
+            if all.len() < 2 {
+                continue;
+            }
+            let free = r.range(0, all.len() as i32) as usize;
+            // Соседние окна обычно одной квартиры: решётки ставили сразу на все.
+            let mut on = false;
+            for (n, v) in all.iter().enumerate() {
+                if n % 2 == 0 {
+                    on = r.chance(odds);
+                }
+                if on && n != free {
+                    v.iter().for_each(|c| (0..2).for_each(|h| self.w.put(c[0], c[1] + h, c[2], B::Grate)));
+                }
+            }
+        }
+    }
+
+    // ---------- Вывески ----------
+
     /// Вывеска над витриной.
     fn shop_sign(&self, s: &Shop, taken: &Set<Cell>, r: &mut Rng) -> Option<(u8, Span)> {
         let ((x0, z0), (x1, z1)) = (s.p.at(s.span.0, 0), s.p.at(s.span.1, 0));
@@ -439,7 +491,7 @@ impl City {
             let Some(i) = self.place_at(nest).filter(|_| (1..=30).contains(&floor)) else { continue };
             let doors: Vec<Cell> = (0..4).flat_map(|d| self.doors(self.places[i].r, d)).collect();
             let gap = |s: &Span| doors.iter().map(|d| (d[0] - s.at[0]).abs() + (d[2] - s.at[2]).abs()).min().unwrap_or(99);
-            let Some(s) = spots(i).into_iter().filter(|s| far(&out, s.at, 60)).min_by_key(gap).filter(|s| gap(s) < 14) else { continue };
+            let Some(s) = spots(i).into_iter().filter(|s| far(&out, s.at, 60)).min_by_key(gap).filter(|s| gap(s) < 24) else { continue };
             let Some(n) = words.next() else { break };
             out.push((Fitting::Scrawl(n as u8, floor as u8), s));
         }
