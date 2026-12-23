@@ -266,7 +266,7 @@ impl City {
                             let to = if fits(w, n) {
                                 (0..=SAFE).map(|h| [n[0], n[1] - h, n[2]]).take_while(|n| opens(w, *n)).find(|n| w.get([n[0], n[1] - 1, n[2]]).solid() || w.rung(*n))
                             } else {
-                                Some(up).filter(|_| fits(w, up) && opens(w, [c[0], c[1] + 2, c[2]]))
+                                (fits(w, up) && opens(w, [c[0], c[1] + 2, c[2]])).then_some(up)
                             };
                             if let Some(to) = to && !all.contains(&to) {
                                 all.push(to);

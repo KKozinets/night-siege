@@ -110,12 +110,15 @@ fn chase_survives_loading() {
     for _ in 0..600 {
         t.play(&mut g, 0.5);
         // Раненых держим на ногах, чтобы погоня не кончилась раньше сохранения.
-        g.players.iter_mut().for_each(|p| p.hp = 100.0);
+        g.players.iter_mut().for_each(|p| {
+            p.hp = 100.0;
+            p.health.germ = p.health.germ.min(50.0);
+        });
         if g.horde.bodies.iter().filter(|b| b.mode == Mode::Chase).count() > 3 {
             break;
         }
     }
-    assert!(g.horde.hunted() > 3, "тела дошли до людей и гонятся");
+    assert!(g.horde.hunted() > 3, "за людьми гонятся {} тел на {:.0} с, конец: {:?}", g.horde.hunted(), g.lived, g.end);
     same_after_load(g, t, "погоня");
 }
 

@@ -397,6 +397,10 @@ impl City {
         // Окна: внизу зашиты фанерой или заложены, выше заколочены досками.
         for (c, d) in wall {
             let low = c[1] < G + 4;
+            // За окном комната, а не пустота зала в два этажа.
+            if !self.w.get([c[0] - d.0, c[1] - 2, c[2] - d.1]).solid() {
+                continue;
+            }
             let sill = [c[0], c[1] - 1, c[2]];
             if self.w.get(c) != B::Glass || !masonry(self.w.get(sill)) || self.w.get(sill) == B::Glass || !self.r.chance(if low { 0.09 } else { 0.05 }) {
                 continue;
