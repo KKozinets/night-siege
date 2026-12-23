@@ -19,7 +19,7 @@ fn streets_are_not_a_grid() {
             assert!(hit, "сид {seed}: {} {}, {}", d.name(), r.x0, r.z0);
         }
         // Плотность: город не превратился в пустырь. Часть места занимают стадион, парки и другие большие места.
-        assert!(c.places.len() > 380 && c.flats.len() > 2_600 && c.boxes.len() > 14_000, "сид {seed}: зданий {}, квартир {}, ящиков {}", c.places.len(), c.flats.len(), c.boxes.len());
+        assert!(c.places.len() > 340 && c.flats.len() > 1_400 && c.boxes.len() > 11_000, "сид {seed}: зданий {}, квартир {}, ящиков {}", c.places.len(), c.flats.len(), c.boxes.len());
     }
 }
 

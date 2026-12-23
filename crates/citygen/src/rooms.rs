@@ -1031,7 +1031,10 @@ impl City {
         let (u0, v0) = (r.x0 + (r.w() - a) / 2, r.z0 + (r.d() - b) / 2);
         for u in u0..u0 + a {
             for v in v0..v0 + b {
-                self.put(p, u, y - 1, v, B::Carpet);
+                // У срезанного угла прямоугольник комнаты заходит на стену и наружу.
+                if self.look(p, u, y - 1, v).floor() {
+                    self.put(p, u, y - 1, v, B::Carpet);
+                }
             }
         }
     }

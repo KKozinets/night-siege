@@ -661,13 +661,23 @@ impl City {
         self.sign(r, face, Kind::Flat, home.floors, if home.floors < 6 { "пятиэтажка" } else { "панельный дом" });
         if let Some(q) = home.last {
             let (a, b) = if q.x0 < r.x0 || q.z0 < r.z0 { (q, r) } else { (r, q) };
-            // Сквозь обе стены там, где вдоль кладовых идёт коридор.
-            let row = |r: Rect| [r.z0 + 4, r.z1 - 4, r.x0 + 4, r.x1 - 4][face as usize];
-            if face < 2 && a.x1 + 1 == b.x0 && a.z0 == b.z0 {
-                (a.x1..=b.x0).for_each(|x| (G - 3..G - 1).for_each(|y| self.w.put(x, y, row(r), B::Air)));
-            } else if face > 1 && a.z1 + 1 == b.z0 && a.x0 == b.x0 {
-                (a.z1..=b.z0).for_each(|z| (G - 3..G - 1).for_each(|y| self.w.put(row(r), y, z, B::Air)));
-            }
+            let (x, z) = (a.x1 + 1 == b.x0 && a.z0 == b.z0, a.z1 + 1 == b.z0 && a.x0 == b.x0);
+            // Сквозь обе стены там, где с двух сторон можно встать в полный рост: не в кладовой и не под лестницей.
+            let cell = |along: i32, v: i32, y: i32| match face {
+                0 => [along, y, r.z0 + v],
+                1 => [along, y, r.z1 - v],
+                2 => [r.x0 + v, y, along],
+                _ => [r.x1 - v, y, along],
+            };
+            let ends = if face < 2 { (a.x1, b.x0) } else { (a.z1, b.z0) };
+            let depth = if face < 2 { a.d().min(b.d()) } else { a.w().min(b.w()) };
+            let free = |c: &City, v: i32| [ends.0 - 1, ends.0 - 2, ends.1 + 1, ends.1 + 2].iter().all(|&k| (G - 3..G).all(|y| c.w.get(cell(k, v, y)) == B::Air));
+            if (if face < 2 { x } else { z })
+                && let Some(v) = (4..depth - 1).find(|&v| free(self, v)) {
+                    for k in [ends.0, ends.1] {
+                        (G - 3..G - 1).for_each(|y| self.w.set(cell(k, v, y), B::Air));
+                    }
+                }
         }
         home.last = Some(r);
         home.left -= 1;

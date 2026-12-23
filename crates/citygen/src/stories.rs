@@ -106,7 +106,10 @@ impl City {
             let n = [c[0] + x, c[1], c[2] + z];
             self.w.get(n).loot() && !RING.iter().step_by(2).any(|(a, b)| (*a, *b) != (-x, -z) && self.w.stand([n[0] + a, n[1], n[2] + b]))
         });
-        !doors && !shut && turns == 2 && (0..8).step_by(2).any(|k| !open[k]) && (0..8).step_by(2).any(|k| open[k])
+        // Последняя клетка перед ванной или кроватью: за ящиком до них не добраться.
+        let side = |k: usize| self.w.get([c[0] + RING[k].0, c[1], c[2] + RING[k].1]);
+        let last = (0..8).step_by(2).filter(|&k| open[k]).count() < 2 && (0..8).step_by(2).any(|k| matches!(side(k), B::Bath | B::Bed));
+        !doors && !shut && !last && turns == 2 && (0..8).step_by(2).any(|k| !open[k]) && (0..8).step_by(2).any(|k| open[k])
     }
     fn put_box(&mut self, c: Cell, b: B, kind: Kind, theme: Theme) {
         self.w.put(c[0], c[1], c[2], b);

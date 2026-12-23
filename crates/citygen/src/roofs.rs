@@ -37,10 +37,9 @@ impl Part {
             Top::Gable | Top::Mansard => b,
             Top::Across => a,
             Top::Shed => v - r.z0 + 1,
-            Top::Lean => r.z1 - v + 1,
             _ => a.min(b),
         };
-        Some(self.lift + if self.top == Top::Mansard { m.min(4) + (m - 4).max(0) / 2 } else if self.soft || matches!(self.top, Top::Shed | Top::Lean) { m / 2 + 1 } else { m })
+        Some(self.lift + if self.top == Top::Mansard { m.min(4) + (m - 4).max(0) / 2 } else if self.soft || self.top == Top::Shed { m / 2 + 1 } else { m })
     }
     fn edge(&self, u: i32, v: i32) -> bool {
         u == self.r.x0 || u == self.r.x1 || v == self.r.z0 || v == self.r.z1

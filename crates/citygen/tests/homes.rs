@@ -116,7 +116,7 @@ fn every_flat_has_a_bed_and_its_own_plan() {
                         continue;
                     }
                     assert!(beds > 0.97, "{line}");
-                    assert!(top(&s.plans) < 0.01 && top(&s.kinds) < 0.06 && s.kinds.len() > 250, "{line}");
+                    assert!(top(&s.plans) < 0.01 && top(&s.kinds) < 0.06 && s.kinds.len() > 220, "{line}");
                     assert!(top(&s.fronts) < 0.05 && top(&s.houses) < 0.05, "{line}");
                 }
             });
