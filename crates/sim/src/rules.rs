@@ -295,6 +295,14 @@ pub struct BoardRules {
     pub layers: u32,
     pub reach: i32,
 }
+/// Чем снимают решётку с окна.
+#[derive(Deserialize, Clone, Debug)]
+pub struct BarRule {
+    pub tool: Item,
+    pub how: String,
+    pub secs: f32,
+    pub noise: f32,
+}
 /// Шанс отравиться и насколько сильно.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Taint {
@@ -327,6 +335,7 @@ pub struct Needs {
     pub cold: Cold,
     pub load: Load,
     pub boards: BoardRules,
+    pub bars: Vec<BarRule>,
     pub tap: f32,
     pub sip: f32,
     pub raw: Taint,
@@ -811,6 +820,9 @@ impl Rules {
         }
         for w in &mut self.locks {
             w.noise *= l.hearing;
+        }
+        for b in &mut self.needs.bars {
+            b.noise *= l.hearing;
         }
         for w in self.weapons.iter_mut().flatten() {
             w.thud *= l.hearing;

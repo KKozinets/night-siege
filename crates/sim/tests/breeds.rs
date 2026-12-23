@@ -208,8 +208,8 @@ fn shares_follow_place_and_hour() {
 #[test]
 fn windows_take_time() {
     let mut g = Game::new(2);
-    let c = g.nav.cells.iter().copied().filter(|c| g.c.w.get(*c) == B::Air && ledge(&g.c.w, *c) && c[1] == G + 2).find_map(|c| {
-        [[1, 0], [0, 1]].into_iter().find_map(|d| Some((c, g.nav.at([c[0] - d[0] * 2, c[1] - 1, c[2] - d[1] * 2])?, g.nav.at([c[0] + d[0] * 2, c[1] - 1, c[2] + d[1] * 2])?)))
+    let c = g.nav.cells.iter().copied().filter(|c| g.c.w.get(*c) == B::Air && c[1] == G + 2).find_map(|c| {
+        [[1, 0], [0, 1]].into_iter().filter(|d| ledge(&g.c.w, c, *d)).find_map(|d| Some((c, g.nav.at([c[0] - d[0] * 2, c[1] - 1, c[2] - d[1] * 2])?, g.nav.at([c[0] + d[0] * 2, c[1] - 1, c[2] + d[1] * 2])?)))
     });
     let (c, a, b) = c.expect("в городе есть открытое окно или низкий забор");
     g.horde.bodies.truncate(1);

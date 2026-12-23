@@ -51,7 +51,7 @@ fn shelf_keeps_the_previous_file() {
 
 fn end(seed: u64, lived: f64, difficulty: Difficulty, end: End) -> Summary {
     let setup = Setup { difficulty, aim: if end == End::Won { sim::Aim::Car } else { sim::Aim::Hold }, ..Setup::new(seed, &Rules::standard()) };
-    Summary { setup, end, lived, day: 1, kills: 0, searched: 0, players: vec![Fate { lived, kills: 0, cause: None }] }
+    Summary { setup, end, lived, day: 1, kills: 0, searched: 0, players: vec![Fate { lived, kills: 0, cause: None, flown: false }] }
 }
 
 #[test]
