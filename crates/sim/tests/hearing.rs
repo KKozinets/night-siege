@@ -178,7 +178,7 @@ fn reaction_grows_with_loudness() {
     assert!(!looks(&g.horde.bodies[0]), "на шорох уже идёт");
     (0..40).for_each(|_| step(&mut g));
     let b = &g.horde.bodies[0];
-    let side = (b.yaw - math::atan2(-1.0, 0.0)).sin().abs();
+    let side = math::sin(b.yaw - math::atan2(-1.0, 0.0)).abs();
     assert!(side < 0.3 && b.speed == 0.0, "не повернулось на звук: {side}");
     assert!(g.events.is_empty(), "о том, что показалось, улью не говорят");
     g.noise(from, Sound::Vault, r(act.check.from * 0.5));
