@@ -33,7 +33,7 @@ pub use mode::{AIMS, Aim, DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary
 pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
-pub use story::{Stage, Story, StoryView, item_of};
+pub use story::{Haul, Stage, Story, StoryView, item_of};
 pub use stray::Stray;
 pub use weather::{Air, Sky, Weather, open_sky, sheds};
 

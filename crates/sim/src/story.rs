@@ -6,7 +6,12 @@ use std::collections::HashMap;
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Haul {
+    /// Не меньше стольких секунд. Если с вещью идут, то столько, сколько занимает путь.
     pub secs: f32,
+    /// Какую долю пути до обочины она проходит в руках. Остальное докатится или доскользит сама.
+    pub far: f32,
+    /// Человек идёт вместе с вещью. Иначе он толкает её с места.
+    pub walk: bool,
     pub how: String,
     pub noise: f32,
 }
@@ -59,6 +64,8 @@ pub struct Story {
     pub fitted: Vec<u32>,
     /// Убрано с полосы, по номерам `Field::junk`.
     pub cleared: Vec<bool>,
+    /// Какая доля работы с каждой уже сделана, 0..1. Общая: вдвоём одну вещь двигают вдвое быстрее, брошенная остаётся, где бросили.
+    pub hauled: Vec<f32>,
     /// Сколько секунд ещё горят прожекторы.
     pub lamps: f32,
     /// Мотор работает.
@@ -96,6 +103,8 @@ pub struct StoryView {
     pub marks: Vec<(Need, Cell)>,
     /// Убрано с полосы, по номерам `Field::junk`.
     pub cleared: Vec<bool>,
+    /// Какая доля каждой уже оттащена, в двадцатых: 20 — убрана.
+    pub hauled: Vec<u8>,
     /// Заложены ли проёмы, по номерам `Field::gaps`.
     pub walled: Vec<bool>,
     pub lamps: bool,
@@ -130,7 +139,7 @@ impl Game {
         }
     }
     pub(crate) fn story_begin(&mut self) {
-        self.story = Story { fitted: vec![0; self.rules.story.needs.len()], cleared: vec![false; self.c.field.junk.len()], ..Default::default() };
+        self.story = Story { fitted: vec![0; self.rules.story.needs.len()], cleared: vec![false; self.c.field.junk.len()], hauled: vec![0.0; self.c.field.junk.len()], ..Default::default() };
         if !self.plane() {
             return;
         }
@@ -170,7 +179,7 @@ impl Game {
         let marks = self.drops.iter().filter_map(|d| needs.iter().find(|n| item_of(n.0) == d.item && n.1 < n.2).map(|n| (n.0, cell(d.p)))).collect();
         let walled = self.c.field.gaps.iter().map(|g| g.iter().all(|c| self.c.w.get(*c) == B::Boards)).collect();
         let part = |v: f32| (v * 100.0) as u8;
-        Some(StoryView { stage: self.stage(), needs, marks, cleared: s.cleared.clone(), walled, lamps: s.lamps > 0.0, motor: s.motor, warm: part(s.warm), choke: part(s.choke), secs: s.motor.then(|| ((1.0 - s.warm) * self.rules.story.motor.warm).ceil() as u16), far: if s.motor { self.behind().into_iter().map(|(k, d)| (k, d as u16)).collect() } else { vec![] }, flown: s.flown.clone() })
+        Some(StoryView { stage: self.stage(), needs, marks, cleared: s.cleared.clone(), hauled: s.hauled.iter().map(|h| (h * 20.0) as u8).collect(), walled, lamps: s.lamps > 0.0, motor: s.motor, warm: part(s.warm), choke: part(s.choke), secs: s.motor.then(|| ((1.0 - s.warm) * self.rules.story.motor.warm).ceil() as u16), far: if s.motor { self.behind().into_iter().map(|(k, d)| (k, d as u16)).collect() } else { vec![] }, flown: s.flown.clone() })
     }
 }
 
@@ -196,6 +205,10 @@ impl Game {
         if !f.near(cell(self.players[k].p), 6) {
             return None;
         }
+        // Вещь уже сдвинута: блоков под ней нет, рука находит её по месту.
+        if let Some(i) = self.held(k).or_else(|| self.shifted(k)) {
+            return Some(Spot::Junk(i));
+        }
         let (c, _) = self.target(k).filter(|t| t.1 == B::CarBody)?;
         if f.hull.contains(&c) {
             Some(Spot::Plane)
@@ -203,6 +216,91 @@ impl Game {
             Some(Spot::Lamps)
         } else {
             f.litter(c).filter(|&i| !self.story.cleared[i]).map(Spot::Junk)
+        }
+    }
+    /// Вещь, которую человек уже тянет и от которой не отошёл.
+    fn held(&self, k: usize) -> Option<usize> {
+        let Job::Haul(i) = self.players[k].act?.job else { return None };
+        let (p, at) = (self.players[k].p, self.junk_at(i)?);
+        let half = self.c.field.junk[i].r;
+        let reach = 3.4 + (half.w().max(half.d()) as f32) / 2.0;
+        ((p[0] - at[0]).powi(2) + (p[2] - at[2]).powi(2) < reach * reach).then_some(i)
+    }
+    /// Сдвинутая и брошенная на полпути вещь, на которую смотрит человек.
+    fn shifted(&self, k: usize) -> Option<usize> {
+        let (e, d) = (self.players[k].eye(), self.players[k].dir());
+        (0..self.c.field.junk.len()).filter(|&i| self.story.hauled[i] > 0.0).find(|&i| {
+            let (r, Some(at)) = (self.c.field.junk[i].r, self.junk_at(i)) else { return false };
+            let (w, h) = (r.w() as f32 / 2.0 + 0.2, r.d() as f32 / 2.0 + 0.2);
+            (0..32).map(|s| s as f32 * 0.1).any(|s| (e[0] + d[0] * s - at[0]).abs() < w && (e[2] + d[2] * s - at[2]).abs() < h && (0.0..1.4).contains(&(e[1] + d[1] * s - at[1])))
+        })
+    }
+    /// Где сейчас середина вещи с полосы, на земле. None — уже убрана.
+    pub fn junk_at(&self, i: usize) -> Option<V3> {
+        if self.story.cleared[i] {
+            return None;
+        }
+        let j = &self.c.field.junk[i];
+        let part = self.story.hauled[i] * self.rules.story.junk[&j.kind].far;
+        Some([(j.r.x0 + j.r.x1 + 1) as f32 / 2.0 + j.by.0 as f32 * part, (G + 1) as f32, (j.r.z0 + j.r.z1 + 1) as f32 / 2.0 + j.by.1 as f32 * part])
+    }
+    /// Сколько секунд убирать вещь одному: с ней идут не быстрее шага с грузом.
+    fn haul_secs(&self, i: usize) -> f32 {
+        const PACE: f32 = 2.4;
+        let j = &self.c.field.junk[i];
+        let r = &self.rules.story.junk[&j.kind];
+        if r.walk { r.secs.max(math::hypot(j.by.0 as f32, j.by.1 as f32) * r.far / PACE) } else { r.secs }
+    }
+    /// Человек тянет вещь ещё dt секунд и идёт вместе с ней.
+    fn haul(&mut self, k: usize, i: usize, need: f32, dt: f32) {
+        if self.story.hauled[i] == 0.0 {
+            self.uproot(i);
+        }
+        let was = self.story.hauled[i];
+        self.story.hauled[i] = (was + dt / need).min(1.0);
+        let (by, r) = (self.c.field.junk[i].by, &self.rules.story.junk[&self.c.field.junk[i].kind]);
+        if r.walk {
+            let part = (self.story.hauled[i] - was) * r.far;
+            // Вдвоём идут оба.
+            for m in 0..self.players.len() {
+                if m == k || self.players[m].up() && self.players[m].act.is_some_and(|a| a.job == Job::Haul(i)) {
+                    crate::player::shove(&mut self.players[m], &self.c.w, [by.0 as f32 * part, by.1 as f32 * part]);
+                }
+            }
+        }
+        if let Some(a) = &mut self.players[k].act {
+            a.done = self.story.hauled[i] * need;
+        }
+    }
+    /// Блоки под вещью исчезают, когда она стронулась с места.
+    fn uproot(&mut self, i: usize) {
+        let r = self.c.field.junk[i].r;
+        for x in r.x0..=r.x1 {
+            for z in r.z0..=r.z1 {
+                self.reblock([x, G + 1, z], B::Air);
+            }
+        }
+        self.horde.new_paths();
+    }
+    fn reblock(&mut self, c: Cell, b: B) {
+        self.c.w.set(c, b);
+        for _ in self.nav.open(&self.c.w, c) {
+            self.links.push(1);
+        }
+    }
+    /// На обочине тяжёлая вещь снова преграда. Через лист, мачту, ветки и чемоданы перешагивают.
+    fn rest(&mut self, i: usize) {
+        let j = self.c.field.junk[i];
+        if matches!(j.kind, Junk::Sheet | Junk::Mast | Junk::Birch | Junk::Bags) {
+            return;
+        }
+        for x in j.r.x0..=j.r.x1 {
+            for z in j.r.z0..=j.r.z1 {
+                let c = [x + j.by.0, G + 1, z + j.by.1];
+                if self.c.w.get(c) == B::Air && self.c.w.get([c[0], G, c[2]]).solid() && !self.blocked(c) {
+                    self.reblock(c, B::CarBody);
+                }
+            }
         }
     }
     /// Проём, на который смотрит человек: ворота или пролом.
@@ -286,7 +384,7 @@ impl Game {
         let r = &self.rules.story;
         let c = cell(self.players[k].p);
         match self.spot(k)? {
-            Spot::Junk(i) => { let j = &self.c.field.junk[i]; Some(([j.r.x0, c[1], j.r.z0], Job::Haul(i), r.junk[&j.kind].secs)) }
+            Spot::Junk(i) => { let j = &self.c.field.junk[i]; Some(([j.r.x0, c[1], j.r.z0], Job::Haul(i), self.haul_secs(i))) }
             Spot::Lamps => (self.story.lamps <= 0.0).then_some((self.c.field.gen_set[0], Job::Lamps, r.lamps.secs)),
             Spot::Plane if self.brings(k).is_some() => None,
             Spot::Plane => {
@@ -299,10 +397,15 @@ impl Game {
         }
     }
     /// Пока дело идёт: шум и предупреждение тем, кого оставляют.
-    pub(crate) fn story_work(&mut self, job: Job, at: Cell, had: f32, dt: f32) {
+    pub(crate) fn story_work(&mut self, k: usize, job: Job, at: Cell, had: f32, dt: f32) {
         let every = |s: f32| (had / s) as i32 != ((had - dt) / s) as i32;
+        if let Job::Haul(i) = job {
+            let need = self.haul_secs(i);
+            self.haul(k, i, need, dt);
+        }
         match job {
             Job::Haul(i) if had == dt || every(1.0) => {
+                let at = self.junk_at(i).map_or(at, cell);
                 let r = self.rules.story.junk[&self.c.field.junk[i].kind].noise * self.rules.level.hearing;
                 self.noise(mid(at), Sound::Haul, r);
             }
@@ -314,18 +417,9 @@ impl Game {
             // Вдвоём могли тянуть одну вещь: второй раз она не сдвинется.
             Job::Haul(i) if !self.story.cleared[i] => {
                 self.story.cleared[i] = true;
-                let r = self.c.field.junk[i].r;
-                for x in r.x0..=r.x1 {
-                    for z in r.z0..=r.z1 {
-                        let c = [x, G + 1, z];
-                        self.c.w.set(c, B::Air);
-                        for _ in self.nav.open(&self.c.w, c) {
-                            self.links.push(1);
-                        }
-                    }
-                }
+                self.story.hauled[i] = 1.0;
+                self.rest(i);
                 self.horde.new_paths();
-                self.fx.push((Fx::Rubble, mid([r.x0, G + 1, r.z0])));
                 match self.story.cleared.iter().filter(|c| !**c).count() {
                     0 => self.say_all("Полоса чистая"),
                     n => self.say(k, format!("Осталось убрать: {n}")),

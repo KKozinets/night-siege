@@ -216,7 +216,7 @@ impl Game {
                 self.sound(mid(c), Sound::Engine);
             }
         }
-        self.story_work(job, c, had, dt);
+        self.story_work(k, job, c, had, dt);
         if matches!(job, Job::Search | Job::Revive(_)) && (had / 2.0) as i32 != ((had - dt) / 2.0) as i32 {
             self.sound(mid(c), Sound::Rustle);
         }

@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
+mod airfield;
 mod arms;
 mod blocks;
 mod bodies;
@@ -15,7 +16,9 @@ mod chunks;
 #[cfg(feature = "dev")]
 mod debug;
 mod decor;
+mod din;
 mod drag;
+mod dust;
 mod echo;
 mod effects;
 mod figure;
@@ -23,12 +26,14 @@ mod fittings;
 mod signs;
 mod guide;
 mod home;
+mod hull;
 mod hud;
 mod icons;
 mod input;
 mod keeper;
 mod keys;
 mod kit;
+mod litter;
 mod lobby;
 mod logbook;
 mod look;
@@ -38,6 +43,7 @@ mod menu;
 mod mesher;
 mod music;
 mod plan;
+mod plane;
 mod player;
 mod props;
 mod quality;
@@ -219,7 +225,7 @@ fn main() -> AppExit {
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
         .add_plugins(((quality::plugin, canvas::plugin), look::plugin, chunks::plugin, player::plugin, (sky::plugin, water::plugin), bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
-        .add_plugins(signs::plugin)
+        .add_plugins((signs::plugin, dust::plugin, din::plugin, plane::plugin, airfield::plugin))
         .insert_resource(settings::Open(args.tab))
         .add_plugins(touch::plugin(args.touch, args.notch))
         .add_systems(OnEnter(Phase::Loading), load)

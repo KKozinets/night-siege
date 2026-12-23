@@ -26,7 +26,7 @@ const PER_FRAME: usize = 6;
 const QUADS_PER_FRAME: usize = 60_000;
 
 /// Слой и свет в вершине по байту вместо чисел с плавающей точкой: сетки города втрое легче.
-const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
+pub const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
 
 type Key = (i32, i32);
 /// Видов сеток в чанке: сплошное, дырявое, прозрачное, трава, вода.

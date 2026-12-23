@@ -278,6 +278,18 @@ fn hits(w: &World, me: &Player, p: V3) -> bool {
     (lo[0]..=hi[0]).any(|x| (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| w.get([x, y, z]).solid())))
 }
 
+/// Человека ведёт вещь, которую он тянет: сдвиг по земле, пока не упрётся.
+pub(crate) fn shove(me: &mut Player, w: &World, by: [f32; 2]) {
+    for (a, v) in [(0, by[0]), (2, by[1])] {
+        let mut n = me.p;
+        n[a] += v;
+        if !hits(w, me, n) {
+            me.p = n;
+            me.moving |= v != 0.0;
+        }
+    }
+}
+
 /// Есть ли человеку место там, где он стоит или лежит.
 pub(crate) fn fits(w: &World, me: &Player) -> bool {
     !hits(w, me, me.p)
