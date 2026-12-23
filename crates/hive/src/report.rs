@@ -96,7 +96,7 @@ pub fn report(v: &View, k: &Knowledge, events: &[(f32, Event)], m: &Memory) -> S
     shut.sort_unstable();
     shut.dedup();
     for i in shut.into_iter().take(3) {
-        let all: Vec<String> = ways(&v.c.w, k.sites[i].r).into_iter().take(10).map(|(c, _, what)| format!("{what} {},{}", c[0], c[2])).collect();
+        let all: Vec<String> = ways(v.c, v.nav, k.sites[i].r).into_iter().take(10).map(|e| format!("{} {},{}", e.what, e.at[0], e.at[2])).collect();
         if !all.is_empty() {
             s += &format!("\nВЫХОДЫ ЗДАНИЯ {}: {}", i + 1, all.join("; "));
         }

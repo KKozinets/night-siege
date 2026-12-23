@@ -401,11 +401,22 @@ impl Horde {
         }
     }
 
+    /// Тело отвлекли от обыска: точка, до которой оно не дошло, снова ждёт осмотра. Вызывать до `hunt` и `check`.
+    pub(crate) fn leave(&mut self, i: usize) {
+        let b = &self.bodies[i];
+        if b.mode == Mode::Duty
+            && let Some(n) = b.want.or(b.path.first().copied())
+            && let Task::Search { left, .. } = &mut self.groups[b.group].task {
+                left.push(n);
+            }
+    }
+
     /// Тело без дела берёт следующую точку из задания своей стаи.
     fn duty(&mut self, env: &mut Env, i: usize) {
         let g = self.bodies[i].group;
         let p = self.bodies[i].p;
-        let id = self.bodies[..i].iter().filter(|b| b.group == g).count();
+        // Найденные убитые мест не занимают: их выход закроет следующий.
+        let id = self.bodies[..i].iter().filter(|b| b.group == g && (b.alive() || b.missed)).count();
         let spots = self.groups[g].spots.clone();
         if spots.is_empty() {
             self.bodies[i].rest = 3.0;
