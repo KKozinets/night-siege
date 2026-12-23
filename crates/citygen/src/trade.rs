@@ -263,7 +263,10 @@ impl City {
             let h = self.r.range(0, 3);
             self.solid(p, (u, d - 1), (u, d - 1), (y, y + h), B::Burnt);
         }
+        // Ящик с инструментом взамен аккумулятора, о нём записка.
+        let was = std::mem::replace(&mut self.theme, Theme::Master);
         self.loot(p, 7, y, back + 1, B::Crate, k);
+        self.theme = was;
         for u in [2, 8, 14] {
             if self.r.chance(0.5) {
                 let r = p.rect((u, 2), (u + 3, 3));
