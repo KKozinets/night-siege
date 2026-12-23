@@ -1,7 +1,7 @@
-//! Лётное поле войсковой части: стоянка с самолётом за дальним забором и полоса вдоль шоссе, от карантинной стены до города.
+//! Лётное поле войсковой части: стоянка с самолётом за дальним забором и полоса вдоль шоссе, от карантинной стены к городу.
 //! Полоса завалена хламом, его растаскивают руками. Здесь же решается, где лежат вещи для самолёта: место каждой видно на карте.
 //!
-//! Чертёж тот же, что у части (`army`): u вдоль забора, v вглубь. Стоянка 23 на 24, полоса 13 на полторы сотни клеток.
+//! Чертёж тот же, что у части (`army`): u вдоль забора, v вглубь. Стоянка 23 на 24, полоса 13 на полторы сотни клеток, у большого города на сотню.
 use crate::army::*;
 use crate::city::*;
 use world::*;
@@ -14,6 +14,8 @@ const STRIP: (i32, i32) = (D + 26, D + 38);
 const AXIS: i32 = 58;
 const TAIL: i32 = D + 5;
 const NOSE: i32 = D + 18;
+/// Длиннее полоса не бывает: у небольшого города места больше, чем нужно для разбега.
+const LONG: i32 = 160;
 
 /// Что валяется на полосе. Клиент рисует его моделью, под ней невидимые блоки `B::CarBody`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
@@ -131,18 +133,18 @@ impl Field {
 }
 
 /// Стоянка и полоса для части с этим чертежом у шоссе way. Полоса идёт почти от стены до города.
-pub(crate) fn lands(p: Pen, way: usize) -> (Rect, Rect) {
+pub(crate) fn lands(p: Pen, way: usize, size: Size) -> (Rect, Rect) {
     let apron = p.rect((APRON[0], APRON[1]), (APRON[2], APRON[3]));
-    let (a, b) = span(p, way);
+    let (a, b) = span(p, way, size);
     (apron, p.rect((a, STRIP.0), (b, STRIP.1)))
 }
 /// Концы полосы по чертежу: у стены и у города.
-fn span(p: Pen, way: usize) -> (i32, i32) {
+fn span(p: Pen, way: usize, size: Size) -> (i32, i32) {
     let along = |u: i32| { let c = p.at(u, 0); if way < 2 { c.1 } else { c.0 } };
     let (zero, step) = (along(0), along(1) - along(0));
     let n = if way < 2 { NZ } else { NX };
     let u = |s: i32| ((if way % 2 == 0 { s } else { n - 1 - s }) - zero) * step;
-    (u(14), u(A - 18))
+    (u(14), u((size.lo() - 18).min(14 + LONG)))
 }
 
 impl City {
@@ -150,7 +152,7 @@ impl City {
     pub(crate) fn airfield(&mut self, b: &Base) {
         let p = b.p;
         let at = |u: i32, y: i32, v: i32| { let (x, z) = p.at(u, v); [x, y, z] };
-        let (wall, town) = span(p, b.way());
+        let (wall, town) = span(p, b.way(), self.size);
         let (u0, u1) = (wall.min(town), wall.max(town));
         let mut f = Field { strip: vec![b.strip], apron: vec![b.apron], run: [at(wall, G + 1, (STRIP.0 + STRIP.1) / 2), at(town, G + 1, (STRIP.0 + STRIP.1) / 2)], ..Default::default() };
         // Полоса из плит, осевая и пороги белой краской, обочины из гравия.
@@ -227,6 +229,8 @@ impl City {
     fn litter_strip(&mut self, p: Pen, (u0, u1): (i32, i32), f: &mut Field) {
         use Junk::*;
         let list = [Car, Barrel, Crates, Sheet, Bags, Hedgehog, Birch, Barrel, Tires, Mast, Spool, Bags, Sheet, Hedgehog, Barrel, Crates];
+        // На короткой полосе хватит и десятка разных.
+        let list = &list[..list.len().min(((u1 - u0 - 28) / 6) as usize)];
         // По порядку вдоль полосы, у каждой свой участок. У порогов чисто: там самолёт разворачивается.
         let room = (u1 - u0 - 28) / list.len() as i32;
         let turn = self.r.range(0, list.len() as i32) as usize;

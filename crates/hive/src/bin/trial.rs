@@ -2,6 +2,7 @@
 //! trial <первый сид> <сколько сидов> <минут> <потоков> [1 — осторожный выживший: бежит и прячется]
 use hive::Mind;
 use hive::play::{Outcome, Play};
+use sim::Aim;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 

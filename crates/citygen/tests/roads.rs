@@ -44,7 +44,8 @@ fn bridges_and_main_buildings_differ_by_seed() {
         assert_eq!(army.len(), 1, "сид {seed}");
         let r = army[0].r;
         assert!(army[0].name.starts_with("войсковая часть") && r.w().min(r.d()) >= 46 && r.w().max(r.d()) >= 60, "сид {seed}: {} {r:?}", army[0].name);
-        assert!(r.x1 < A || r.x0 > E || r.z1 < A || r.z0 > E, "сид {seed}: часть в городе, {r:?}");
+        let (lo, hi) = (c.size.lo(), c.size.hi());
+        assert!(r.x1 < lo || r.x0 > hi || r.z1 < lo || r.z0 > hi, "сид {seed}: часть в городе, {r:?}");
         println!("сид {seed}: часть {r:?}");
         sets.insert(set);
     }
