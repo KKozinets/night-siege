@@ -180,7 +180,7 @@ fn thunder(take: usize) -> Vec<f32> {
 /// Погода из партии, отсвет молнии и то, как намокла улица.
 fn follow(mut commands: Commands, (s, film): (Res<Session>, Res<crate::finale::Film>), news: Res<News>, time: Res<Time>, still: Option<Res<Shots>>, eye: Single<&Transform, With<Eye>>, looks: Option<Res<Looks>>, mut mats: ResMut<Assets<BlockMaterial>>, mut g: ResMut<Gloom>) {
     // Самолёт уходит под чистым небом, на нём только редкие облака.
-    let (dt, air) = (time.delta_secs(), if film.on { sim::Air::default() } else { s.now().air });
+    let (dt, air) = (time.delta_secs(), if film.own_sky { sim::Air::default() } else { s.now().air });
     let was = (g.wet, g.gloom, g.rain);
     (g.cloud, g.rain, g.fog) = (air.cloud, air.rain, air.fog);
     g.gloom = air.cloud.max(air.fog);

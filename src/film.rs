@@ -9,7 +9,7 @@ use world::{B, G, NX, NY, NZ, World};
 /// Планы по порядку.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Shot {
-    /// У колеса: мотор ревёт, к самолёту бегут.
+    /// Прямо из боя: стоянка, самолёт трогается, люди прыгают в дверь, зомби там, где их застал последний миг осады.
     Wheel,
     /// Издали в лоб: самолёт и толпа за ним.
     Nose,
@@ -70,6 +70,8 @@ pub struct Strip {
 #[derive(Clone, Debug)]
 pub struct Place {
     pub strip: Strip,
+    /// Стоянка: где самолёт простоял осаду и куда смотрел.
+    park: (Vec3, Vec3),
     /// На сколько метров над полосой надо подняться, чтобы пройти над тем, что стоит за её концом.
     rise: f32,
     /// И с какой скоростью подниматься дальше, м/с.
@@ -185,13 +187,15 @@ impl Place {
         let roof = (r.x0..=r.x1).flat_map(|x| (r.z0..=r.z1).map(move |z| (x, z))).map(|(x, z)| top(w, x as f32, z as f32)).fold(0.0, f32::max);
         let home = mid.with_y(land(w, mid.x, r.z0 as f32 - 2.0));
         // Стену проходят напротив дома, но не у ворот и не над холмом.
-        let edge = if out > 0.0 { NX as f32 - 1.0 } else { 1.0 };
+        let edge = c.gates.get(if out > 0.0 { 3 } else { 2 }).map_or(if out > 0.0 { NX as f32 - 1.0 } else { 1.0 }, |g| g[0] as f32 + if out > 0.0 { 1.0 } else { 0.0 });
         let gate = c.gates.iter().find(|g| (g[0] as f32 - edge).abs() < 8.0).map_or(-1e3, |g| g[2] as f32);
         let spot = (-12..=12).map(|k| (mid.z + k as f32 * 24.0).clamp(120.0, NZ as f32 - 120.0)).filter(|z| (z - gate).abs() > 40.0);
         let flat = |z: f32| (0..14).flat_map(|k| (-3..=3).map(move |j| (k, j))).map(|(k, j)| top(w, edge - out * (3.0 + k as f32 * 2.0), z + j as f32 * 4.0) - (G + 1) as f32).sum::<f32>();
         let z = spot.min_by(|a, b| (flat(*a) + (a - mid.z).abs() * 0.01).total_cmp(&(flat(*b) + (b - mid.z).abs() * 0.01))).unwrap_or(mid.z);
         let wall = Vec3::new(edge, top(w, edge, z), z);
-        Place { strip, rise, climb, home, roof, name, yard: yard(w, r, home, roof, sun), wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 }
+        let nose = [Vec3::NEG_Z, Vec3::Z, Vec3::NEG_X, Vec3::X][c.field.plane.1 as usize % 4];
+        let park = (Vec3::from(world::mid(c.field.plane.0)).with_y((G + 1) as f32) + nose * 1.0, nose);
+        Place { strip, park, rise, climb, home, roof, name, yard: yard(w, r, home, roof, sun), wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 }
     }
 
     /// Точка полосы: вдоль, вправо, вверх.
@@ -209,7 +213,7 @@ impl Place {
         match shot {
             Shot::Wheel => {
                 let go = (s - 2.2).max(0.0);
-                Fly { roll: buzz(1.4), ..run(4.0 + 0.55 * go * go, 0.0, 1.1 * go, TAIL + buzz(1.0)) }
+                Fly { at: self.park.0 + self.park.1 * 0.62 * go * go, yaw: heading(self.park.1), pitch: TAIL + buzz(1.0), roll: buzz(1.4), speed: 1.24 * go }
             }
             Shot::Nose => Fly { roll: buzz(2.0), ..run(16.0 + 8.0 * s + 1.05 * s * s, 0.0, 8.0 + 2.1 * s, TAIL * (1.0 - smooth(0.4, 3.0, s)) + buzz(1.0)) },
             Shot::Side => Fly { roll: buzz(1.6), ..run(20.0 + 15.0 * s + 0.8 * s * s, 0.0, 15.0 + 1.6 * s, 0.01 + buzz(1.0)) },
@@ -273,7 +277,7 @@ impl Place {
                 // У хвоста, у самой земли, слева: видно дверь, колесо и винт против зари.
                 let at = self.fly(shot, 0.0).place();
                 let eye = at.transform_point(Vec3::new(-3.3 - 0.10 * s, 0.75 + 0.05 * s, 6.6 - 0.35 * s));
-                (see(eye + hand(s * 2.0, 0.012, 1.0), body.transform_point(Vec3::new(-0.6, 1.75, -1.2))), 52.0, 5.42, None)
+                (see(eye + hand(s * 2.0, 0.012, 1.0), body.transform_point(Vec3::new(-0.6, 1.75, -1.2))), 56.0, 5.42, None)
             }
             Shot::Nose => {
                 let eye = self.on(82.0 * k, -2.6 * lit, 1.0);
@@ -360,6 +364,8 @@ impl Place {
             // Полоса длиннее, чем видно на слабых настройках: ведём вдоль неё.
             Shot::Fence => vec![self.on(self.strip.long, 0.0, 0.0)],
             Shot::Left => vec![self.on(self.strip.long * 0.45, 0.0, 0.0)],
+            // Стоянка и начало полосы: столбы вокруг человека уже стоят с осады.
+            Shot::Wheel => vec![self.park.0, self.on(self.strip.long * 0.35, 0.0, 0.0)],
             _ => vec![self.on(self.strip.long * 0.35, 0.0, 0.0)],
         };
         let near = |s: Shot, before: f32| t < start(f, s) && t > start(f, s) - before;

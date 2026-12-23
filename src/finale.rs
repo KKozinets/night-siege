@@ -33,6 +33,8 @@ pub struct Film {
     pub t: f32,
     pub shot: Option<(Shot, f32)>,
     pub clock: Option<f32>,
+    /// Чистое небо сцены вместо погоды партии.
+    pub own_sky: bool,
     pub reach: Option<f32>,
     /// Вокруг каких мест строить город.
     pub foci: Vec<Vec3>,
@@ -81,6 +83,10 @@ struct Scene {
     fires: Vec<Vec3>,
     /// Угол обзора до сцены.
     fov: f32,
+    /// Глаза игрока в последний миг осады: первый план выходит из них.
+    from: Transform,
+    /// Живые тела в этот миг: они и есть толпа первого плана.
+    siege: Vec<Walker>,
     /// Полный набор графики: зарю в нём снимают с большей выдержкой, а пыль тусклее.
     rich: bool,
 }
@@ -127,7 +133,7 @@ fn names(s: &Session) -> Vec<String> {
     (0..v.people.len()).map(|k| if v.names.iter().all(|n| n.is_empty()) && v.people.len() == 1 { "Вы".into() } else { v.name(k) }).collect()
 }
 
-fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, skin: Res<ModelSkin>, f: Res<Fonts>, quality: Res<Quality>, mut mats: ResMut<Assets<StandardMaterial>>, mut stage: ResMut<Stage>, mut film: ResMut<Film>, mut afar: ResMut<Afar>, eye: Single<&Projection, With<Eye>>) {
+fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, skin: Res<ModelSkin>, f: Res<Fonts>, quality: Res<Quality>, mut mats: ResMut<Assets<StandardMaterial>>, mut stage: ResMut<Stage>, mut film: ResMut<Film>, mut afar: ResMut<Afar>, eye: Single<(&Transform, &Projection), With<Eye>>) {
     let Some(flight) = s.now().flight else { return };
     if stage.0.is_some() {
         return;
@@ -149,11 +155,11 @@ fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, skin: Res<ModelS
     let n = city.places.len() as i32;
     let fires = (0..200).map(|k| &city.places[(dice(k, 41) * n as f32) as usize % n as usize]).filter(|p| p.floors >= 2).map(|p| Vec3::new((p.r.x0 + p.r.x1) as f32 / 2.0, 0.0, (p.r.z0 + p.r.z1) as f32 / 2.0)).filter(|p| p.xz().distance(place.home.xz()) > 90.0).take(FIRES).map(|p| p.with_y(film::top(s.world(), p.x, p.z) - 1.0)).collect();
     let sheet = sheet(&mut commands, &f, &s, &place, &flight);
-    let fov = if let Projection::Perspective(p) = *eye { p.fov } else { 1.2 };
+    let fov = if let Projection::Perspective(p) = eye.1 { p.fov } else { 1.2 };
     (afar.on, afar.coarse) = (true, !rich);
     film.on = true;
     film.t = flight.t;
-    stage.0 = Some(Scene { place, flight, plane: hull, prop, motes, looks, sheet, crowd: vec![], at: None, many, fires, fov, rich });
+    stage.0 = Some(Scene { place, flight, plane: hull, prop, motes, looks, sheet, crowd: vec![], at: None, many, fires, fov, rich, from: *eye.0, siege: s.now().bodies.iter().filter(|b| !b.dead).copied().collect() });
 }
 
 /// Полосы кинокадра, подписи и имена.
@@ -238,10 +244,32 @@ fn gather(c: &Scene, w: &World, shot: Shot) -> Vec<Extra> {
     let start = p.fly(shot, 0.0);
     let body = start.place();
     match shot {
-        Shot::Wheel | Shot::Nose | Shot::Side | Shot::Wing => (0..many)
+        Shot::Wheel => {
+            // Те, кто был рядом, и немного тех, кто как раз подбегает: у клиента по сети дальних тел нет.
+            let near = |v: Vec3| (v - start.at).with_y(0.0).length();
+            let mut real: Vec<(f32, Extra)> = c
+                .siege
+                .iter()
+                .filter(|b| near(b.p.into()) < 60.0)
+                .map(|b| {
+                    let k = b.id as i32;
+                    let aim = Vec3::new((r(k, 7) * 2.0 - 1.0) * 3.6, 0.0, 1.5 + r(k, 8) * 5.5);
+                    (near(b.p.into()), Extra { p: b.p.into(), yaw: b.yaw, speed: b.speed, walk: b.walk, breed: b.breed, ..make(k, b.p.into(), aim, 4.4, 0.0, true) })
+                })
+                .collect();
+            real.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let have = real.len().min(c.many * 2);
+            let more = (0..(many * 2 / 3 - have as i32).max(0)).map(|k| {
+                let a = PI * 0.5 + (r(k, 5) - 0.5) * 2.6;
+                let at = body.transform_point(Vec3::new(a.cos() * 1.3, 0.0, a.sin()) * (17.0 + r(k, 6) * 20.0));
+                make(k + 4096, at, Vec3::new((r(k, 7) * 2.0 - 1.0) * 3.6, 0.0, 1.5 + r(k, 8) * 5.5), 4.4, r(k, 9) * 0.8, true)
+            });
+            real.into_iter().take(c.many * 2).map(|e| e.1).chain(more.filter(free)).collect()
+        }
+        Shot::Nose | Shot::Side | Shot::Wing => (0..many)
             .map(|k| {
                 // Бегут за хвостом широкой рекой, в кадре «сбоку» ещё и вдоль всей полосы.
-                let (near, deep) = match shot { Shot::Wheel => (13.0, 30.0), Shot::Nose => (-34.0, 62.0), Shot::Side => (-105.0, 115.0), _ => (3.0, 32.0) };
+                let (near, deep) = match shot { Shot::Nose => (-34.0, 62.0), Shot::Side => (-105.0, 115.0), _ => (3.0, 32.0) };
                 let back = near + r(k, 5) * deep;
                 let wide = if shot == Shot::Side { 13.0 } else { p.strip.wide * 0.5 + 3.0 + 0.1 * back.abs() };
                 let mut side = (r(k, 6) * 2.0 - 1.0) * wide;
@@ -251,7 +279,7 @@ fn gather(c: &Scene, w: &World, shot: Shot) -> Vec<Extra> {
                 }
                 let at = body.transform_point(Vec3::new(side, 0.0, back));
                 let aim = Vec3::new((r(k, 7) * 2.0 - 1.0) * 3.6, 0.0, 1.5 + r(k, 8) * 5.5);
-                make(k, at, aim, match shot { Shot::Wheel => 4.4, Shot::Nose => 7.0, _ => 6.4 }, if shot == Shot::Wheel { r(k, 9) * 0.8 } else { 0.0 }, true)
+                make(k, at, aim, if shot == Shot::Nose { 7.0 } else { 6.4 }, 0.0, true)
             })
             .filter(free)
             .collect(),
@@ -446,12 +474,21 @@ fn drive(
     let t = film.t;
     let (shot, now) = film::cue(&c.flight, t);
     let w = s.world();
-    let Frame { plane: fly, eye: at, fov, clock, reach } = c.place.frame(w, shot, now);
+    let Frame { plane: fly, eye: mut at, mut fov, clock, reach } = c.place.frame(w, shot, now);
+    // Первый план не начинается со склейки: камера выходит из глаз игрока. Час и погода в нём ещё те, что в партии.
+    let first = shot == Shot::Wheel;
+    let leave = step(0.0, 1.5, t);
+    if first && leave < 1.0 {
+        at = Transform { translation: c.from.translation.lerp(at.translation, leave) + Vec3::Y * (leave * PI).sin() * 0.9, rotation: c.from.rotation.slerp(at.rotation, leave), scale: Vec3::ONE };
+        fov = c.fov + (fov - c.fov) * leave;
+    }
+    let clock = if first { s.now().clock } else { clock };
+    film.own_sky = !first;
     (*eye.0, film.shot) = (at, Some((shot, now)));
     if let Projection::Perspective(p) = &mut *eye.1 {
         p.fov = fov;
     }
-    eye.2.global.exposure = quality.exposure() + 0.12 + if c.rich { 0.75 } else { 0.0 };
+    eye.2.global.exposure = quality.exposure() + 0.12 + if first { 0.3 * leave } else if c.rich { 0.75 } else { 0.0 };
     (film.clock, film.reach, film.foci) = (Some(clock), reach, c.place.foci(&c.flight, t));
 
     // Толпа: новый план — новая расстановка, дальше шагами.
@@ -483,7 +520,7 @@ fn drive(
     }
 
     // Заря красит пыль, ночью её почти не видно.
-    let light = step(5.0, 6.2, if c.place.dusk { 26.5 - clock } else { clock });
+    let light = step(5.0, 6.2, clock).min(1.0 - step(20.3, 21.5, clock));
     for (k, (day, night)) in [([0.46, 0.33, 0.24], [0.16, 0.11, 0.09]), ([0.05, 0.045, 0.045], [0.02, 0.018, 0.018]), ([0.15, 0.13, 0.13], [0.07, 0.06, 0.065])].into_iter().enumerate() {
         if let Some(mut m) = mats.get_mut(&c.looks[k]) {
             let v = Vec3::from(night).lerp(Vec3::from(day), light);
@@ -517,7 +554,8 @@ fn mix(c: &Scene, shot: Shot, now: f32, eye: &Transform, t: f32) -> Mix {
     let far = way.length().max(1.0);
     // Мотор набирает обороты у колеса и дальше работает во всю силу, после взлёта его прибирают.
     let rev = match shot {
-        Shot::Wheel => 13.0 + 21.0 * step(0.6, 3.2, now),
+        // Мотор уже прогрет, перед рывком ему дают полный газ.
+        Shot::Wheel => 22.0 + 13.0 * step(0.8, 2.6, now),
         Shot::Nose | Shot::Side | Shot::Wing | Shot::Fence => 36.0,
         _ => 30.0,
     };
@@ -543,7 +581,7 @@ fn mix(c: &Scene, shot: Shot, now: f32, eye: &Transform, t: f32) -> Mix {
         _ => 0.0,
     };
     let wind = match shot { Shot::Wing => 0.55, Shot::Door => 0.60, Shot::Home => 0.38, Shot::Wall => 0.42, Shot::Names => 0.22, Shot::Left => 0.18, _ => 0.1 };
-    let start = step(0.0, 0.8, t);
+    let start = step(0.0, 0.5, t);
     Mix { rev, engine: engine * end * start * if shot == Shot::Wheel { 0.75 } else { 1.0 }, bright, crowd: crowd * end * start, wind: wind * end, pan: (way / far).dot(*eye.right()) }
 }
 
@@ -565,21 +603,25 @@ fn cast(c: &Scene, s: &Session, shot: Shot, now: f32, fly: &film::Fly) -> Cast {
     let door = |x: f32, z: f32| body.transform_point(Vec3::new(x, 1.18, z));
     match shot {
         Shot::Wheel => {
-            // Последний бежит к двери и запрыгивает.
-            if let Some(&k) = aboard.last() {
-                let start = c.place.fly(shot, 0.0).place();
-                let run = (now / 1.7).min(1.0);
-                let from = start.transform_point(Vec3::new(-3.4, 0.0, 9.5));
-                let to = start.transform_point(Vec3::new(-1.25, 0.0, 2.0));
-                let d = to - from;
-                if now < 1.7 {
-                    show(k, from.lerp(to, run), (-d.x).atan2(-d.z), false, 4.0, 0.0);
-                } else if aboard.len() > 1 {
-                    show(k, door(-0.35, 2.2), fly.yaw + PI * 0.62, true, 0.0, 0.0);
+            // Каждый бежит к двери оттуда, где дрался, и запрыгивает. Первым — тот, кто ближе: он и поведёт.
+            let start = c.place.fly(shot, 0.0).place();
+            let to = start.transform_point(Vec3::new(-1.35, 0.0, 2.0));
+            let from = |k: usize| Vec3::from(v.people[k].p);
+            let mut order = aboard.clone();
+            order.sort_by(|a, b| from(*a).distance(to).total_cmp(&from(*b).distance(to)));
+            for (n, &k) in order.iter().enumerate() {
+                let d = to - from(k);
+                let secs = (d.with_y(0.0).length() / 5.5).clamp(0.5, 1.8) + 0.35 * n as f32;
+                if now < secs {
+                    let at = from(k).lerp(to, now / secs);
+                    show(k, at.with_y(land(s.world(), at.x, at.z).min(at.y.max(to.y) + 0.6)), (-d.x).atan2(-d.z), false, 4.0, 0.0);
+                } else if n > 0 && n < 3 {
+                    show(k, door(-0.42, 2.25 - 0.95 * (n - 1) as f32), fly.yaw + PI * 0.66, true, 0.0, 0.0);
                 }
             }
-            if aboard.len() > 2 {
-                show(aboard[1], door(-0.45, 1.35), fly.yaw + PI * 0.72, true, 0.0, 0.0);
+            // Кто не успел, остаётся там, где был.
+            for k in (0..v.people.len()).filter(|k| c.flight.who[*k] == Seat::Stayed) {
+                show(k, from(k), v.people[k].yaw, v.people[k].crouch, 0.0, 0.0);
             }
         }
         Shot::Side | Shot::Wing | Shot::Nose | Shot::Door if aboard.len() > 1 => {
@@ -618,7 +660,7 @@ fn write(s: Res<Session>, stage: Res<Stage>, film: Res<Film>, f: Res<Fonts>, scr
     let all = c.flight.length();
     let (shot, now) = film.shot.unwrap_or((Shot::Wheel, 0.0));
     let since = |a: Shot| t - film::start(&c.flight, a);
-    let fade = (1.0 - step(0.0, 1.1, t)).max(step(all - 2.2, all - 0.5, t));
+    let fade = step(all - 2.2, all - 0.5, t);
     let voted = (0..v.people.len()).filter(|k| c.flight.voted(*k)).count();
     let many = v.people.iter().filter(|p| p.here).count();
         // Надпись гаснет вместе со своей тенью.
