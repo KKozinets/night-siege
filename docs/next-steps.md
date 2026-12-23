@@ -38,7 +38,7 @@
 |---|---|---|
 | корень (`src/`, будущая `assets/`) | клиент на Bevy: графика, звук, интерфейс | графика |
 | `crates/world` | блоки `B`, `World`, лучи, граф путей `Nav`, `Rng`, `Fx`, `Map`/`Set`, `Digest` | общий |
-| `crates/citygen` | генератор города `City`: улицы `roads.rs`, кварталы `quarters.rs`, парки `parks.rs`, формы домов `forms.rs`, лестницы и квартиры `houses.rs`, приметные места `landmarks.rs`, следы событий `stories.rs`; бинарник `map`, пример `peek` | город |
+| `crates/citygen` | генератор города `City`: улицы `roads.rs`, кварталы `quarters.rs`, парки `parks.rs`, формы домов `forms.rs`, лестницы и квартиры `houses.rs`, приметные места `landmarks.rs`, истории домов `stories.rs` и `clues.rs`, места событий `events.rs`, тексты записок `tales.rs` и `letters.rs`; бинарник `map`, пример `peek` | город |
 | `crates/horde` | тела улья: `Body`, стаи `Group`/`Task`, зрение, слух, погоня, следы, A* | ИИ |
 | `crates/hive` | разум: встроенный (`builtin.rs`, привычки человека в `habits.rs`), донесения агенту, разбор приказов, связь с Qwen и Claude; бинарники `run`, `trial`, `hive` | ИИ |
 | `src/keeper.rs`, `src/lobby.rs` | разум улья, сохранения и рекорды у создателя; связь и экраны лобби | клиент |

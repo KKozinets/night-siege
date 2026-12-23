@@ -413,6 +413,22 @@ impl City {
                 }
             }
         }
+        // Что не держится ни за землю, ни за стену соседа, то упало.
+        let solid = |w: &World, c: Cell| r.has(c[0], c[2]) && (G + 1..=high).contains(&c[1]) && w.get(c) != B::Air;
+        let all: Vec<Cell> = (r.x0..=r.x1).flat_map(|x| (r.z0..=r.z1).flat_map(move |z| (G + 1..=high).map(move |y| [x, y, z]))).filter(|&c| solid(&self.w, c)).collect();
+        let mut q: Vec<Cell> = all.iter().copied().filter(|c| c[1] == G + 1 || side(c[0], c[2]) == 0).collect();
+        let mut firm: HashSet<Cell> = q.iter().copied().collect();
+        while let Some(c) = q.pop() {
+            for d in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] {
+                let n = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+                if solid(&self.w, n) && firm.insert(n) {
+                    q.push(n);
+                }
+            }
+        }
+        for c in all.into_iter().filter(|c| !firm.contains(c)) {
+            self.w.put(c[0], c[1], c[2], B::Air);
+        }
         // Снаружи: балконы, крыльцо, лестница по стене.
         for x in r.x0 - 3..=r.x1 + 3 {
             for z in r.z0 - 3..=r.z1 + 3 {
@@ -435,6 +451,7 @@ impl City {
         self.boxes.retain(|b| !gone(w, b.0));
         self.notes.retain(|c, _| !gone(w, *c));
         self.flats.retain(|c, _| !r.has(c[0], c[2]));
+        self.shops.retain(|s| { let c = s.p.at(s.door, 0); !r.has(c.0, c.1) });
 
         // Гора: выше у соседей и посередине, языки на улицу и во двор. Нигде не круче ступени.
         let wave = [self.r.f() * 6.3, self.r.f() * 6.3];
