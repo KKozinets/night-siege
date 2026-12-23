@@ -127,7 +127,7 @@ impl City {
             self.link(p, y, ax, (&mut l[0], &mut r[0]), &doors, (0, 1), false);
         }
         // Длинную комнату делят поперёк: дальняя спальня проходная из ближней.
-        if len - deep - 1 >= 8 {
+        if len - deep > 8 {
             let i = self.r.range(0, rear.len() as i32) as usize;
             let (lo, hi) = spans[i];
             if let Some(c) = self.best_cut(far.x0 + 3, far.x1 - 3, |s| (pier)(true, s)).filter(|c| rear[i].keep.iter().all(|k| (lo..=hi).all(|t| ax.at(*c, t) != *k))) {

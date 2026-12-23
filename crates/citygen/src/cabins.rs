@@ -369,10 +369,8 @@ impl City {
                     self.put(p, u, y + 3, v, B::Concrete);
                     let rows = if x && z { 3 } else if x || v == d - 1 { self.r.range(0, 3) } else { 0 };
                     (0..rows).for_each(|h| self.put(p, u, y + 4 + h, v, look.wall));
-                } else if x || z || wall {
-                    if self.r.chance(0.5) {
-                        self.put(p, u, y + 3, v, look.wall);
-                    }
+                } else if wall && self.r.chance(0.5) {
+                    self.put(p, u, y + 3, v, look.wall);
                 }
             }
         }
