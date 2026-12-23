@@ -40,22 +40,29 @@ impl Exits {
 pub struct Outside {
     r: Rect,
     on: Vec<bool>,
+    /// Высота улицы в каждом столбце: отсюда считаются клетки.
+    level: Vec<u8>,
 }
-const LOW: i32 = G - 4;
+/// На столько клеток ниже улицы опускается примерка.
+const DEEP: i32 = 4;
 const TALL: i32 = 10;
 impl Outside {
     pub fn new(c: &City) -> Self {
-        let mut s = Outside { r: Rect::new(0, 0, NX - 1, NZ - 1), on: vec![false; (NX * NZ * TALL) as usize] };
+        let mut s = Outside::blank(&c.w, Rect::new(0, 0, NX - 1, NZ - 1));
         s.flood(&c.w, c.gates.iter().chain(&c.bridges).copied().collect());
         s
     }
     /// То же вокруг одного дома, быстрее обхода всего города: улицей считается всё, что доходит до края примерки.
     pub(crate) fn near(w: &World, r: Rect) -> Self {
         let r = Rect::new((r.x0 - 6).max(0), (r.z0 - 6).max(0), (r.x1 + 6).min(NX - 1), (r.z1 + 6).min(NZ - 1));
-        let mut s = Outside { r, on: vec![false; (r.w() * r.d() * TALL) as usize] };
+        let mut s = Outside::blank(w, r);
         let rim = (r.x0..=r.x1).flat_map(|x| [(x, r.z0), (x, r.z1)]).chain((r.z0..=r.z1).flat_map(|z| [(r.x0, z), (r.x1, z)]));
-        s.flood(w, rim.map(|(x, z)| [x, G + 1, z]).collect());
+        s.flood(w, rim.map(|(x, z)| [x, w.level(x, z) + 1, z]).collect());
         s
+    }
+    fn blank(w: &World, r: Rect) -> Self {
+        let level = (r.z0..=r.z1).flat_map(|z| (r.x0..=r.x1).map(move |x| w.level(x, z) as u8)).collect();
+        Outside { r, on: vec![false; (r.w() * r.d() * TALL) as usize], level }
     }
     fn flood(&mut self, w: &World, from: Vec<Cell>) {
         let mut q: Vec<Cell> = from.into_iter().filter(|&c| self.fits(w, c)).collect();
@@ -83,8 +90,12 @@ impl Outside {
         }
     }
     fn at(&self, c: Cell) -> Option<usize> {
-        let y = c[1] - LOW;
-        (self.r.has(c[0], c[2]) && (0..TALL).contains(&y)).then(|| (((c[2] - self.r.z0) * self.r.w() + c[0] - self.r.x0) * TALL + y) as usize)
+        if !self.r.has(c[0], c[2]) {
+            return None;
+        }
+        let k = (c[2] - self.r.z0) * self.r.w() + c[0] - self.r.x0;
+        let y = c[1] - self.level[k as usize] as i32 + DEEP;
+        (0..TALL).contains(&y).then_some((k * TALL + y) as usize)
     }
     pub fn has(&self, c: Cell) -> bool {
         self.at(c).is_some_and(|i| self.on[i])
@@ -101,7 +112,8 @@ impl Outside {
         // Под крышей на полу комнаты уже не улица. Под аркой и балконом пол уличный.
         let under = w.get([c[0], c[1] - 1, c[2]]);
         let roof = |to: i32| (c[1] + 2..=to).any(|y| w.get([c[0], y, c[2]]).solid());
-        if c[1] <= G { !roof(G) } else { !(under.floor() || matches!(under, B::Roof | B::Slime | B::Burnt) || under == B::Concrete && c[1] == G + 1) || !roof(c[1] + 16) }
+        let street = w.level(c[0], c[2]);
+        if c[1] <= street { !roof(street) } else { !(under.floor() || matches!(under, B::Roof | B::Slime | B::Burnt) || under == B::Concrete && c[1] == street + 1) || !roof(c[1] + 16) }
     }
 }
 
@@ -152,6 +164,8 @@ pub fn exits(c: &City) -> Vec<Exits> {
 pub fn exits_of(c: &City, out: &Outside, plan: &[u32], i: usize) -> Exits {
     let (w, p) = (&c.w, &c.places[i]);
     let r = p.r;
+    // Высота улицы у дома. Со стороны улицы земля бывает выше или ниже, поэтому в столбце двора счёт свой.
+    let g = w.level(r.x0, r.z0);
     let mut e = Exits::default();
     let own = |x: i32, z: i32| inside([x, 0, z]) && plan[(z * NX + x) as usize] == i as u32;
     // Крыльцо, тамбур и выступ бывают за чертой участка.
@@ -162,7 +176,7 @@ pub fn exits_of(c: &City, out: &Outside, plan: &[u32], i: usize) -> Exits {
             if !near(x, z) {
                 continue;
             }
-            for y in G - 3..=G + 4 {
+            for y in g - 3..=g + 4 {
                 let n = [x, y, z];
                 let b = w.get(n);
                 if out.has(n) || !(b.pass() || b == B::Glass || b.solid()) {
@@ -177,14 +191,14 @@ pub fn exits_of(c: &City, out: &Outside, plan: &[u32], i: usize) -> Exits {
                     let deep = [x - a, y, z - d];
                     if shut(b) && !shut(w.get([x, y - 1, z])) {
                         let to = [0, -1, 1].iter().any(|h| { let t = [deep[0], y + h, deep[2]]; w.stand(t) && !out.has(t) });
-                        if to && y <= G {
+                        if to && y <= g {
                             cellar.push(n);
                         } else if to {
                             match b { B::Locked => &mut locked, B::Boards => &mut boarded, _ => &mut open }.push(n);
                         }
                     } else if w.stand(n) && !shut(b) && b != B::Ladder && out.has(o) && own(x, z) {
-                        if y <= G { cellar.push(n) } else { holes.push(n) }
-                    } else if b == B::Glass && y > G && out.has([o[0], y - 1, o[2]]) && w.get([x, y + 1, z]) == B::Glass && w.stand([deep[0], y - 1, deep[2]]) {
+                        if y <= g { cellar.push(n) } else { holes.push(n) }
+                    } else if b == B::Glass && y > g && out.has([o[0], y - 1, o[2]]) && w.get([x, y + 1, z]) == B::Glass && w.stand([deep[0], y - 1, deep[2]]) {
                         panes.push(n);
                     }
                 }
@@ -200,14 +214,14 @@ pub fn exits_of(c: &City, out: &Outside, plan: &[u32], i: usize) -> Exits {
     // Лестницы снаружи: стоят у стены и поднимаются хотя бы на этаж.
     for x in r.x0 - 3..=r.x1 + 3 {
         for z in r.z0 - 3..=r.z1 + 3 {
-            let Some(low) = (G + 1..=G + 3).find(|&y| w.get([x, y, z]) == B::Ladder) else { continue };
+            let Some(low) = (g + 1..=g + 3).find(|&y| w.get([x, y, z]) == B::Ladder) else { continue };
             if !near(x, z) || !SIDES.iter().any(|(a, b)| (-1..=0).any(|h| out.has([x + a, low + h, z + b]))) || w.get([x, low + 3, z]) != B::Ladder {
                 continue;
             }
             e.ladders += 1;
             for f in 1..=p.floors {
                 // Дом на цоколе выше на блок. На плоской крыше балкона нет, а на чердак ведёт дверца.
-                e.decks += u32::from((0..2).map(|h| G + 1 + f * FLOOR + h).any(|y| {
+                e.decks += u32::from((0..2).map(|h| g + 1 + f * FLOOR + h).any(|y| {
                     w.get([x, y, z]) == B::Ladder
                         && SIDES.iter().any(|(a, b)| {
                             let n = [x + a, y, z + b];
@@ -217,7 +231,7 @@ pub fn exits_of(c: &City, out: &Outside, plan: &[u32], i: usize) -> Exits {
             }
         }
     }
-    let top = G + 1 + p.floors * FLOOR;
+    let top = g + 1 + p.floors * FLOOR;
     let mut link = vec![];
     for x in r.x0..=r.x1 {
         for z in r.z0..=r.z1 {
@@ -230,13 +244,13 @@ pub fn exits_of(c: &City, out: &Outside, plan: &[u32], i: usize) -> Exits {
                     continue;
                 }
                 let j = plan[((z + b) * NX + x + a) as usize];
-                for y in G - 3..=top {
+                for y in g - 3..=top {
                     let (n, o) = ([x, y, z], [x + a, y, z + b]);
                     if !w.stand(n) || !w.stand(o) || out.has(n) || out.has(o) {
                         continue;
                     }
                     // Доска висит в пустоте между крышами.
-                    let plank = j == u32::MAX && w.get([o[0], y - 1, o[2]]) == B::WoodD && y > G + 4 && !w.get([o[0], y - 2, o[2]]).solid();
+                    let plank = j == u32::MAX && w.get([o[0], y - 1, o[2]]) == B::WoodD && y > g + 4 && !w.get([o[0], y - 2, o[2]]).solid();
                     if (j != u32::MAX && j != i as u32 && y < top) || plank {
                         link.push(n);
                     }

@@ -309,7 +309,7 @@ fn main() {
     if a[0] == "empty" {
         // Комната с окном — от 9 клеток под крышей; пустая — не больше одной вещи на 12 клеток.
         let mut by: std::collections::BTreeMap<String, (usize, usize, Vec<String>)> = Default::default();
-        for p in &c.places { for f in 0..p.floors.max(1) { for (at, n, m) in tour(&c, p, G + 1 + f * FLOOR) {
+        for p in &c.places { for f in 0..p.floors.max(1) { for (at, n, m) in tour(&c, p, c.w.level(p.r.x0, p.r.z0) + 1 + f * FLOOR) {
             if n < 9 || m == usize::MAX || indoors([at[0] as i32, at[1] as i32, at[2] as i32], &|c| w.get(c)).is_none() { continue }
             let word = p.name.split(',').next().unwrap().split('№').next().unwrap();
             let e = by.entry(format!("{:?} {word}", p.kind)).or_default();
@@ -350,7 +350,7 @@ fn main() {
         let all: Vec<_> = c.places.iter().filter(|p| p.name.to_lowercase().contains(name) || format!("{:?}", p.kind) == name).collect();
         if all.is_empty() { println!("нет {name}"); continue }
         let p = all[n.parse::<usize>().unwrap() % all.len()];
-        let y = G + 1 + f.parse::<i32>().unwrap() * FLOOR;
+        let y = c.w.level(p.r.x0, p.r.z0) + 1 + f.parse::<i32>().unwrap() * FLOOR;
         let mut rooms = tour(&c, p, y); if rooms.is_empty() { rooms = tour(&c, p, y + 1) }
         for (v, n, m) in rooms { list.push((v, format!("{} эт {f} клеток {n} мебели {}", p.name, m.min(999)))) }
     }
@@ -375,7 +375,7 @@ fn scan(c: &citygen::City, marks: &Marks, tex: &Tex, a: &[String]) {
     while list.len() < want {
         let p = &c.places[rnd.range(0, c.places.len() as i32) as usize];
         let f = rnd.range(0, p.floors.max(1));
-        let mut rooms = tour(c, p, G + 1 + f * FLOOR);
+        let mut rooms = tour(c, p, c.w.level(p.r.x0, p.r.z0) + 1 + f * FLOOR);
         // STAIR=1 — только места у лестниц.
         if std::env::var("STAIR").is_ok() { rooms.retain(|(at, _, _)| (-3..=3).any(|a| (-3..=3).any(|b| c.w.get([at[0] as i32 + a, at[1] as i32, at[2] as i32 + b]) == B::Stair))) }
         if rooms.is_empty() { continue }

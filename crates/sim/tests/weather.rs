@@ -117,7 +117,7 @@ fn rain_and_thunder_cover_sounds() {
 
     // С какого расстояния тело слышит топот на улице.
     let start = mid(g.nav.cells[g.nav.snap(g.c.start).unwrap() as usize]);
-    let at = g.nav.cells.iter().copied().find(|c| c[1] == G + 1 && g.links[g.nav.at(*c).unwrap() as usize] < 200 && open_sky(&g.c.w, *c) && dist(mid(*c), start) > 10.0).map(mid).unwrap();
+    let at = g.nav.cells.iter().copied().find(|c| c[1] == g.c.w.level(c[0], c[2]) + 1 && g.links[g.nav.at(*c).unwrap() as usize] < 200 && open_sky(&g.c.w, *c) && dist(mid(*c), start) > 10.0).map(mid).unwrap();
     let mut hears = |air: Air| {
         hold(&mut g, Sky::Rain, air);
         (1..60).take_while(|d| {

@@ -18,7 +18,7 @@ impl Horde {
                 if env.city.places[*i].r.has(c[0], c[2]) {
                     let open = !(c[1] + 2..NY).any(|y| env.city.w.get([c[0], y, c[2]]).solid());
                     // На крышах и вышках никто не живёт.
-                    if !open || c[1] <= G + 1 {
+                    if !open || c[1] <= env.city.w.level(c[0], c[2]) + 1 {
                         cells[h].push((c[1], open, n as u32));
                     }
                 }

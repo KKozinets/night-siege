@@ -373,7 +373,7 @@ impl Builtin {
         let lured = k.heard.is_some_and(|h| v.time - h.t < 30.0) && k.habits.fooled();
         let topic = match last {
             Some(s) if s.now => match k.site_at(s.at) {
-                Some(_) => Topic::Inside((s.at[1] - G - 1).div_euclid(FLOOR) + 1),
+                Some(_) => Topic::Inside(v.c.w.story(s.at) + 1),
                 None => Topic::Seen,
             },
             _ if lured => Topic::Lure,
@@ -415,7 +415,7 @@ impl Builtin {
                 let seen = k.fields.iter().filter_map(|f| f.seen).filter(|s| v.time - s.t < 40.0 && k.site_at(s.at) == Some(i)).map(|s| (s.t, s.at));
                 let last = seen.chain(heard).filter(|_| first).max_by(|a, b| a.0.total_cmp(&b.0));
                 // На крыше обыскивать нечего: туда пойдёт погоня, а стае нужен весь дом.
-                let floor = last.map(|(_, at)| (at[1] - G - 1).div_euclid(FLOOR) + 1).filter(|&n| n <= k.sites[i].floors.max(1)).map(i64::from);
+                let floor = last.map(|(_, at)| v.c.w.story(at) + 1).filter(|&n| n <= k.sites[i].floors.max(1)).map(i64::from);
                 Order { floor, ..Order::new(g, Act::Search, site(i)) }
             }
             Goal::Ring(i) => Order::new(g, Act::Surround, site(i)),

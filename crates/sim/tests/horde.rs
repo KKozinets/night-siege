@@ -54,7 +54,7 @@ fn field(g: &Game) -> (Cell, f32) {
     }));
     for z in (200..820).step_by(3) {
         for x in (200..820).step_by(3) {
-            let c = [x, G + 1, z];
+            let c = [x, g.c.w.level(x, z) + 1, z];
             for (d, yaw) in [((1, 0), -std::f32::consts::FRAC_PI_2), ((-1, 0), std::f32::consts::FRAC_PI_2), ((0, 1), std::f32::consts::PI), ((0, -1), 0.0)] {
                 if long(c, d) {
                     return (c, yaw);
@@ -201,7 +201,7 @@ fn roof_is_not_safe() {
     let mut g = Game::new(3);
     let eye = |c: Cell| [mid(c)[0], c[1] as f32 + 1.6, mid(c)[2]];
     // Лестница на улице у глухой стены: низ, верх, в какой стороне стена и откуда низ видно.
-    let (low, top, wall, start) = g.nav.cells.iter().filter(|c| c[1] == G + 1 && g.c.w.get(**c) == B::Ladder && !g.roofed(**c)).find_map(|&c| {
+    let (low, top, wall, start) = g.nav.cells.iter().filter(|c| c[1] == g.c.w.level(c[0], c[2]) + 1 && g.c.w.get(**c) == B::Ladder && !g.roofed(**c)).find_map(|&c| {
         let top = (c[1]..NY - 2).take_while(|&y| g.c.w.get([c[0], y, c[2]]) == B::Ladder).last()?;
         let wall = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().find(|d| g.c.w.get([c[0] + d.0, c[1], c[2] + d.1]).solid())?;
         let roof = (1..4).all(|k| g.nav.at([c[0] + wall.0 * k, top, c[2] + wall.1 * k]).is_some());
@@ -332,7 +332,7 @@ fn crowd_comes_through_a_door_one_by_one() {
         // Комната на первом этаже с единственной дверью не у самого человека.
         let (n, door) = (0..g.nav.cells.len() as u32).step_by(7).find_map(|n| {
             let c = g.nav.cells[n as usize];
-            if c[1] != G + 1 || c[0] < 300 || c[2] < 300 || g.c.w.get(c) != B::Air || !g.main(n) || !g.roofed(c) {
+            if c[1] != g.c.w.level(c[0], c[2]) + 1 || c[0] < 300 || c[2] < 300 || g.c.w.get(c) != B::Air || !g.main(n) || !g.roofed(c) {
                 return None;
             }
             let (mut room, mut doors, mut k) = (vec![n], std::collections::BTreeSet::new(), 0);
@@ -411,10 +411,11 @@ fn pack_climbs_to_a_human_seen_on_a_roof() {
     for seed in 1..6 {
         let mut g = Game::new(seed);
         // Плоская крыша с пожарной лестницей: край, откуда видна улица под домом.
-        let spot = g.nav.cells.iter().enumerate().filter(|(n, c)| c[1] >= G + 1 + 2 * FLOOR && g.main(*n as u32) && !g.roofed(**c) && g.c.place_at(**c).is_some_and(|p| c[1] == G + 1 + g.c.places[p].floors * FLOOR)).step_by(37).find_map(|(n, &c)| {
+        let up_to = |c: Cell| c[1] - g.c.w.level(c[0], c[2]) - 1;
+        let spot = g.nav.cells.iter().enumerate().filter(|(n, c)| up_to(**c) >= 2 * FLOOR && g.main(*n as u32) && !g.roofed(**c) && g.c.place_at(**c).is_some_and(|p| up_to(**c) == g.c.places[p].floors * FLOOR)).step_by(37).find_map(|(n, &c)| {
             let f = g.nav.field(n as u32, 85);
             let on = [mid(c)[0], c[1] as f32 + 1.5, mid(c)[2]];
-            let street: Vec<u32> = (0..f.len()).filter(|&m| (30..85).contains(&f[m]) && g.nav.cells[m][1] == G + 1 && !g.roofed(g.nav.cells[m])).map(|m| m as u32).filter(|&m| {
+            let street: Vec<u32> = (0..f.len()).filter(|&m| (30..85).contains(&f[m]) && up_to(g.nav.cells[m]) == 0 && !g.roofed(g.nav.cells[m])).map(|m| m as u32).filter(|&m| {
                 let q = mid(g.nav.cells[m as usize]);
                 dist(q, on) < 30.0 && g.c.w.sees([q[0], q[1] + 1.6, q[2]], on)
             }).step_by(5).take(5).collect();
@@ -431,7 +432,7 @@ fn pack_climbs_to_a_human_seen_on_a_roof() {
             run(&mut g, 0.5, Input::default());
             t += 0.5;
         }
-        up.push((seed, c[1] - G - 1, t, g.players[0].hp < 99.0));
+        up.push((seed, c[1] - g.c.w.level(c[0], c[2]) - 1, t, g.players[0].hp < 99.0));
     }
     println!("сид, высота крыши, через сколько секунд ударили: {up:?}");
     assert!(up.len() >= 4 && up.iter().filter(|u| u.3).count() * 5 >= up.len() * 4, "на крыше не достают: {up:?}");

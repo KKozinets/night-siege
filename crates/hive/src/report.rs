@@ -101,7 +101,7 @@ pub fn report(v: &View, k: &Knowledge, events: &[(f32, Event)], m: &Memory) -> S
             s += &format!("\nВЫХОДЫ ЗДАНИЯ {}: {}", i + 1, all.join("; "));
         }
         if !k.links[i].is_empty() {
-            let next: Vec<String> = k.links[i].iter().map(|(n, c)| format!("здание {} ({})", n + 1, if c[1] < G { "подвал" } else { "верхом" })).collect();
+            let next: Vec<String> = k.links[i].iter().map(|(n, c)| format!("здание {} ({})", n + 1, if c[1] < v.c.w.level(c[0], c[2]) { "подвал" } else { "верхом" })).collect();
             s += &format!("\nИЗ НЕГО НЕ ВЫХОДЯ НА УЛИЦУ МОЖНО ПОПАСТЬ В: {}", next.join("; "));
         }
     }

@@ -365,10 +365,11 @@ pub fn check(c: &City, nav: &Nav) -> Report {
     let masonry = |c: Cell| Some(w.get([c[0], c[1] - 1, c[2]])).is_some_and(|b| crate::stories::outer_wall(b) && !matches!(b, B::Concrete | B::Granite));
     for (i, &at) in nav.cells.iter().enumerate() {
         let p = place(at);
-        let low = at[1] <= G - 2;
+        let g = w.level(at[0], at[2]);
+        let low = at[1] <= g - 2;
         // Частный дом бывает на цоколе: пол в нём на блок выше.
-        let story = (at[1] - G - 1) % FLOOR == 0 || (at[1] - G - 1) % FLOOR == 1 && w.get([at[0], at[1] - 1, at[2]]).floor();
-        let room = p.is_some_and(|p| at[1] > G && story && (at[1] - G - 1) / FLOOR < c.places[p].floors)
+        let story = (at[1] - g - 1) % FLOOR == 0 || (at[1] - g - 1) % FLOOR == 1 && w.get([at[0], at[1] - 1, at[2]]).floor();
+        let room = p.is_some_and(|p| at[1] > g && story && (at[1] - g - 1) / FLOOR < c.places[p].floors)
             // Без потолка это не комната, а крыша или карниз соседнего дома.
             && (at[1] + 2..NY).any(|y| w.get([at[0], y, at[2]]) != B::Air)
             // И козырёк крыльца под свесом тоже.

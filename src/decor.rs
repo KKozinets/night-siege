@@ -51,7 +51,7 @@ pub mod paint {
 use paint::*;
 
 const W: i32 = S + PAD * 2;
-/// Этажей по высоте: пол первого яруса на y = 1, дальше через `FLOOR`.
+/// Этажей по высоте: пол первого яруса на y = 1, на холме выше на высоту улицы, дальше через `FLOOR`.
 const TIERS: i32 = NY / FLOOR;
 /// Комнаты длиннее этого видны из соседних чанков не целиком: их отделка зависит только от места, а не от размеров.
 const SPAN: i32 = 11;
@@ -69,7 +69,7 @@ pub enum Trim {
     Full(i32),
 }
 impl Trim {
-    /// Подробна ли отделка на этой высоте.
+    /// Подробна ли отделка этажа. y — нижняя клетка комнаты, см. `base`.
     pub fn near(self, y: i32) -> bool {
         matches!(self, Trim::Full(t) if (tier(y) - t).abs() <= 1)
     }
@@ -162,9 +162,14 @@ pub fn hash(c: Cell, s: u32) -> u32 {
     h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
     h ^ (h >> 15)
 }
-/// Нижняя клетка комнаты того этажа, где лежит y.
-fn base(y: i32) -> i32 {
-    (y - 1).div_euclid(FLOOR) * FLOOR + 1
+/// На сколько улица в этом столбце выше G: на столько же сдвинуты этажи.
+fn rise(r: &Region, c: Cell) -> i32 {
+    r.level(c) - G
+}
+/// Нижняя клетка комнаты того этажа, где лежит c.
+pub fn base(r: &Region, c: Cell) -> i32 {
+    let k = rise(r, c) + 1;
+    (c[1] - k).div_euclid(FLOOR) * FLOOR + k
 }
 fn along(c: Cell, k: usize, n: i32) -> Cell {
     // Право стены, если смотреть на неё из комнаты, — это право детали: x растёт туда же.
@@ -202,9 +207,9 @@ impl Rooms {
     pub fn new(r: &Region) -> Self {
         let mut all = Rooms { label: vec![0; (W * W * TIERS) as usize], list: vec![] };
         for t in 0..TIERS {
-            let y = t * FLOOR + 1;
             for z in r.z - PAD..r.z + S + PAD {
                 for x in r.x - PAD..r.x + S + PAD {
+                    let y = t * FLOOR + 1 + rise(r, [x, 0, z]);
                     if Self::slot(r, [x, y, z]).is_some_and(|i| all.label[i] == 0) && Self::open(r, [x, y, z]) {
                         all.flood(r, [x, y, z]);
                     }
@@ -214,7 +219,7 @@ impl Rooms {
         all
     }
     fn slot(r: &Region, c: Cell) -> Option<usize> {
-        let (x, z, t) = (c[0] - r.x + PAD, c[2] - r.z + PAD, (c[1] - 1).div_euclid(FLOOR));
+        let (x, z, t) = (c[0] - r.x + PAD, c[2] - r.z + PAD, (c[1] - 1 - rise(r, c)).div_euclid(FLOOR));
         ((0..W).contains(&x) && (0..W).contains(&z) && (0..TIERS).contains(&t)).then(|| ((t * W + z) * W + x) as usize)
     }
     /// Пустое ли место в помещении: внизу пол, наверху потолок или лестничный проём.
@@ -241,7 +246,8 @@ impl Rooms {
         while k < cells.len() {
             for d in TURNS {
                 let n = add(cells[k], d);
-                let Some(i) = Self::slot(r, n) else {
+                // Комната стоит на одной высоте: за перепадом земли уже двор.
+                let Some(i) = Self::slot(r, n).filter(|_| r.level(n) == r.level(from)) else {
                     continue;
                 };
                 if self.label[i] == 0 && Self::open(r, n) {
@@ -277,7 +283,7 @@ impl Rooms {
     /// Чем оклеена грань стены изнутри. None — это не стена комнаты.
     pub fn coat(&self, r: &Region, b: B, dir: usize, c: Cell) -> Option<L> {
         let f = add(c, DIRS[dir]);
-        let y = base(f[1]);
+        let y = base(r, f);
         let h = f[1] - y;
         let foot = [f[0], y, f[2]];
         // Проход в толстой стене: комнатой он не считается, но фасаду в нём не место.
@@ -292,7 +298,7 @@ impl Rooms {
             }
             let near = TURNS.iter().flat_map(|d| (1..4).map(move |n| [c[0] + d[0] * n, c[1], c[2] + d[2] * n])).find(|c| r.get(*c).floor() && self.style(r, up(*c, 1)).is_some());
             if let Some(n) = near.filter(|_| h == 0) {
-                return Some(face(r.get(n), 2, n, &|c| r.get(c)));
+                return Some(face(r.get(n), 2, n, r.level(n), &|c| r.get(c)));
             }
         }
         if dir == 2 {
@@ -338,14 +344,13 @@ impl Rooms {
             }
         }
         for t in 0..TIERS {
-            let y = t * FLOOR + 1;
-            let near = trim.near(y);
-            if y.div_euclid(S) != level {
-                continue;
-            }
             for z in r.z..r.z + S {
                 for x in r.x..r.x + S {
-                    let c = [x, y, z];
+                    let c = [x, t * FLOOR + 1 + rise(r, [x, 0, z]), z];
+                    if c[1].div_euclid(S) != level {
+                        continue;
+                    }
+                    let near = trim.near(c[1]);
                     // Мебель не выше двух клеток, лестница — весь этаж.
                     for h in 0..if near { FLOOR } else { 0 } {
                         let b = r.get(up(c, h));
@@ -635,7 +640,7 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
     } else {
         Use::Hall
     };
-    let tier = (lo[1] - 1) / FLOOR;
+    let tier = (lo[1] - 1 - rise(r, lo)) / FLOOR;
     // У комнат через стенку углы отличаются на несколько клеток, поэтому и номера разные. Подъезд одного цвета снизу доверху.
     let n = if kind == Use::Stairs { hash([lo[0], 0, lo[2]], 7) } else { (lo[0] + lo[2] * 3 + tier * 5 + (hash([lo[0] >> 5, 0, lo[2] >> 5], 3) & 63) as i32) as u32 };
     let style = style(kind, key, n, near[0] > 1, near[1] > 1 || key & 7 == 0);
@@ -782,7 +787,7 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
             if porch {
                 put(take(&|c, _| low(c) == B::Air), What::Meter);
             }
-            if porch && lo[1] == G + 1 {
+            if porch && lo[1] == r.level(lo) + 1 {
                 put(take(&|c, _| low(c) == B::Air), What::Mail);
             }
         }

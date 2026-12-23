@@ -269,7 +269,8 @@ impl Horde {
                     break n;
                 }
                 gap *= 0.9999;
-                let c = if g % 8 == 7 { [r.range(20, NX - 20), G + 1, r.range(20, NZ - 20)] } else { [r.range(size.lo(), size.hi()), G + 1, r.range(size.lo(), size.hi())] };
+                let (x, z) = if g % 8 == 7 { (r.range(20, NX - 20), r.range(20, NZ - 20)) } else { (r.range(size.lo(), size.hi()), r.range(size.lo(), size.hi())) };
+                let c = [x, env.city.w.level(x, z) + 1, z];
                 if let Some(n) = env.nav.at(c).filter(|&n| env.links[n as usize] != FAR)
                     && dist(mid(c), start) > 45.0 && self.groups.iter().all(|o| o.spots.first().is_none_or(|&q| dist(mid(env.nav.cells[q as usize]), mid(c)) > gap.min(40.0))) {
                         break n;

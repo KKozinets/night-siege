@@ -42,7 +42,7 @@ fn answers_do_not_give_the_human_away() {
             g.players[0].p = at;
             g.step(DT, &[]);
             if n == 300 {
-                g.events.push(Event::Noise { what: "звон".into(), g: 0, at: [500, G + 1, 400], near: false, quiet: false, err: 5.0 });
+                g.events.push(Event::Noise { what: "звон".into(), g: 0, at: [500, g.c.w.level(500, 400) + 1, 400], near: false, quiet: false, err: 5.0 });
             }
             assert!(g.events.iter().all(|e| !matches!(e, Event::Sight { .. } | Event::Trace { .. })), "человека заметили, сравнивать нечего");
             m.tick(&mut g);
@@ -53,7 +53,8 @@ fn answers_do_not_give_the_human_away() {
         if trace {
             let door = ways(&g.c, &g.nav, r)[0].at;
             g.c.w.set(door, B::Boards);
-            let glass = (r.x0 - 1..=r.x1 + 1).flat_map(|x| (r.z0 - 1..=r.z1 + 1).flat_map(move |z| (G + 1..G + 4).map(move |y| [x, y, z]))).find(|c| g.c.w.get(*c) == B::Glass).expect("окно на первом этаже");
+            let street = g.c.w.level(r.x0, r.z0);
+            let glass = (r.x0 - 1..=r.x1 + 1).flat_map(|x| (r.z0 - 1..=r.z1 + 1).flat_map(move |z| (street + 1..street + 4).map(move |y| [x, y, z]))).find(|c| g.c.w.get(*c) == B::Glass).expect("окно на первом этаже");
             g.c.w.set(glass, B::Air);
             let new = g.nav.open(&g.c.w, glass).len();
             g.links.extend(std::iter::repeat_n(FAR, new));
@@ -136,7 +137,7 @@ fn route_time_is_true() {
         m.tick(&mut g);
         let packs = View::new(&g).packs();
         for (i, p) in packs.iter().filter(|p| !g.horde.groups[p.g].lair).step_by(6).take(5).enumerate() {
-            let goal = g.c.places.iter().map(|h| [(h.r.x0 + h.r.x1) / 2, G + 1, h.r.z1 + 4]).filter(|c| (120.0..260.0).contains(&flat(mid(*c), p.at))).nth(i * 3).expect("дом неподалёку");
+            let goal = g.c.places.iter().map(|h| ((h.r.x0 + h.r.x1) / 2, h.r.z1 + 4)).map(|(x, z)| [x, g.c.w.level(x, z) + 1, z]).filter(|c| (120.0..260.0).contains(&flat(mid(*c), p.at))).nth(i * 3).expect("дом неподалёку");
             let place = format!("{},{}", goal[0], goal[2]);
             let Ok(road) = m.desk(&g).answer("route", &json!({ "from": format!("P{}", p.g + 1), "to": place })) else { continue };
             let secs: f32 = road.split("примерно за ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).expect("время в ответе");

@@ -43,9 +43,9 @@ fn rich_and_poor_quarters_look_different() {
             let near = || (p.r.z0 - 2..=p.r.z1 + 2).flat_map(|z| (p.r.x0 - 2..=p.r.x1 + 2).map(move |x| (x, z)));
             let g = grade(p.r);
             n[g][0] += 1;
-            n[g][1] += usize::from(near().filter(|&(x, z)| c.w.get([x, G + 1, z]) == B::Flowers).count() > 5);
-            n[g][2] += usize::from(near().filter(|&(x, z)| matches!(c.w.get([x, G + 1, z]), B::Granite | B::Clinker)).count() > 12);
-            n[g][3] += usize::from(near().any(|(x, z)| (G + 2..G + p.floors * FLOOR).any(|y| c.w.get([x, y, z]) == B::Planks)));
+            n[g][1] += usize::from(near().filter(|&(x, z)| c.w.get([x, c.w.level(x, z) + 1, z]) == B::Flowers).count() > 5);
+            n[g][2] += usize::from(near().filter(|&(x, z)| matches!(c.w.get([x, c.w.level(x, z) + 1, z]), B::Granite | B::Clinker)).count() > 12);
+            n[g][3] += usize::from(near().any(|(x, z)| (2..p.floors * FLOOR).any(|y| c.w.get([x, c.w.level(x, z) + y, z]) == B::Planks)));
         }
         println!("сид {seed}: бедные {:?}, обычные {:?}, богатые {:?}", n[0], n[1], n[2]);
         assert!(n[2][1] * 10 > n[2][0] * 6, "сид {seed}: цветы у {} богатых домов из {}", n[2][1], n[2][0]);

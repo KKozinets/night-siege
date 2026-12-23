@@ -48,8 +48,9 @@ type Belt = (i32, i32, i32, L);
 /// Какие пояса идут по этой клетке стены со стороны dir.
 fn belts(x: &Ctx, c: Cell, dir: usize) -> &'static [Belt] {
     let f = add(c, DIRS[dir]);
-    let foot = c[1] == G + 1;
-    if !foot && (c[1] % FLOOR != 0 || c[1] <= G) || full(x.get(f)) {
+    let street = x.r.level(c);
+    let foot = c[1] == street + 1;
+    if !foot && ((c[1] - street) % FLOOR != 0 || c[1] <= street) || full(x.get(f)) {
         return &[];
     }
     let Some(s) = x.wall(c).filter(|_| x.street(f)) else { return &[] };
@@ -70,10 +71,10 @@ fn belts(x: &Ctx, c: Cell, dir: usize) -> &'static [Belt] {
     let belt = b != x.get(above) && b != x.get(up(c, -1)) && full(x.get(above));
     match s {
         Style::Stucco | Style::Brick if crown => &[(34, 46, 5, L::Trim), (46, 56, 10, L::Trim), (56, 64, 16, L::Trim)],
-        Style::Stucco | Style::Brick if c[1] == G + FLOOR || belt => &[(44, 52, 4, L::Trim), (52, 58, 8, L::Trim)],
+        Style::Stucco | Style::Brick if c[1] == street + FLOOR || belt => &[(44, 52, 4, L::Trim), (52, 58, 8, L::Trim)],
         Style::Plain | Style::Panel if crown => &[(48, 64, 6, L::Concrete)],
         Style::Plain if belt => &[(50, 58, 5, L::Trim)],
-        Style::Wood if crown || c[1] == G + FLOOR => &[(40, 56, 3, L::Trim)],
+        Style::Wood if crown || c[1] == street + FLOOR => &[(40, 56, 3, L::Trim)],
         _ => &[],
     }
 }
@@ -105,7 +106,7 @@ fn belt(x: &Ctx, c: Cell, dir: usize, out: &mut Out) {
                 skip.push(axis * 2 + usize::from(!front));
             }
         }
-        if c[1] == G + 1 {
+        if c[1] == x.r.level(c) + 1 {
             skip.push(3);
         }
         out.bar(lo, hi, axis, layer, g, &skip);
@@ -132,7 +133,7 @@ fn eave(x: &Ctx, c: Cell, out: &mut Out) {
 /// Крышка из жести на верхнем ряду стены: парапет, труба, забор.
 fn coping(x: &Ctx, c: Cell, out: &mut Out) {
     let above = up(c, 1);
-    if c[1] <= G + 1 || x.get(above) != B::Air || x.l.of(x.r, above).0 < 11 || !facade(x.get(c)) && x.get(c) != B::Concrete {
+    if c[1] <= x.r.level(c) + 1 || x.get(above) != B::Air || x.l.of(x.r, above).0 < 11 || !facade(x.get(c)) && x.get(c) != B::Concrete {
         return;
     }
     let base = c.map(|v| v * Q);
@@ -190,13 +191,14 @@ fn corner(x: &Ctx, c: Cell, s: Style, (a, b): (usize, usize), out: &mut Out) {
 /// Водосточная труба у угла: от карниза до земли, если стена на всём пути цела и ничто не выступает.
 fn drain(x: &Ctx, c: Cell, (a, b): (usize, usize), out: &mut Out) {
     let h = hash([c[0], 0, c[2]]);
-    if c[1] != G + 1 || h % 5 > 2 {
+    let street = x.r.level(c);
+    if c[1] != street + 1 || h % 5 > 2 {
         return;
     }
     let (dir, other) = if h & 8 == 0 { (a, b) } else { (b, a) };
     let front = |y: i32| add([c[0], y, c[2]], DIRS[dir]);
     let top = (c[1]..NY - 2).find(|&y| !full(x.get([c[0], y, c[2]])) || x.get(front(y)) != B::Air || x.k.carved([c[0], y, c[2]])).unwrap_or(NY - 2);
-    if top - c[1] < 3 || !full(x.get(front(G))) {
+    if top - c[1] < 3 || !full(x.get(front(street))) {
         return;
     }
     let g = x.glow(front((c[1] + top) / 2));
@@ -343,7 +345,7 @@ fn window(x: &Ctx, c: Cell, out: &mut Out) {
                 sill(out, 3, 3, 7, L::Tin);
                 // Кондиционер под окном, у редкой квартиры.
                 let low = add(up(c, -1), DIRS[dir]);
-                if c[1] > G + FLOOR && hash(c).is_multiple_of(11) && x.get(low) == B::Air && full(x.get(up(c, -1))) {
+                if c[1] > x.r.level(c) + FLOOR && hash(c).is_multiple_of(11) && x.get(low) == B::Air && full(x.get(up(c, -1))) {
                     q.bar(out, dir, (6, 58), (-50, -14), (3, 22), L::Enamel, g, &[dir ^ 1]);
                     q.bar(out, dir, (10, 54), (-46, -18), (22, 23), L::Tin, g, &[dir ^ 1]);
                 }
@@ -361,7 +363,7 @@ fn doorway(x: &Ctx, c: Cell, out: &mut Out) {
         casing(&q, x, out, dir, if s == Style::Wood { (8, 3, 10) } else { (7, 3, 8) }, if matches!(s, Style::Panel | Style::Plain) { L::Concrete } else { L::Trim }, g);
         // Козырёк, если его не построил сам дом: наклонный лист на двух подкосах.
         let bare = (-1..=q.w).all(|a| (0..3).all(|h| !full(x.get(add(up(far(c, e, a), 1 + h), d)))));
-        if c[1] != G + 1 || !bare || !full(x.get(up(c, 2))) || !full(x.get(up(c, 3))) {
+        if c[1] != x.r.level(c) + 1 || !bare || !full(x.get(up(c, 2))) || !full(x.get(up(c, 3))) {
             continue;
         }
         let (n, axis) = (dir / 2, q.axis);
@@ -388,7 +390,7 @@ fn doorway(x: &Ctx, c: Cell, out: &mut Out) {
 fn rooftop(x: &Ctx, c: Cell, out: &mut Out) {
     let k = hash([c[0], c[1] + 7, c[2]]) % 150;
     let clear = |n: i32| (-n..=n).all(|a| (-n..=n).all(|b| x.get(add(c, [a, 0, b])) == B::Roof && (1..4).all(|h| x.get(add(c, [a, h, b])) == B::Air)));
-    if k > 3 || c[1] < G + 2 * FLOOR || !clear(1) || x.l.of(x.r, up(c, 1)).0 < SKY {
+    if k > 3 || c[1] < x.r.level(c) + 2 * FLOOR || !clear(1) || x.l.of(x.r, up(c, 1)).0 < SKY {
         return;
     }
     let base = [c[0] * Q + 32, (c[1] + 1) * Q, c[2] * Q + 32];
@@ -411,7 +413,7 @@ fn rooftop(x: &Ctx, c: Cell, out: &mut Out) {
 pub(crate) fn build(x: &Ctx, y0: i32, out: &mut Out) {
     for z in x.r.z..x.r.z + S {
         for u in x.r.x..x.r.x + S {
-            for y in y0.max(G + 1)..(y0 + S).min(NY - 4) {
+            for y in y0.max(x.r.level([u, 0, z]) + 1)..(y0 + S).min(NY - 4) {
                 let c = [u, y, z];
                 let b = x.get(c);
                 if b == B::Air || x.k.carved(c) {

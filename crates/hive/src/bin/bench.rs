@@ -41,13 +41,18 @@ fn main() {
     }
 }
 
+/// На сколько клетка выше улицы.
+fn high(w: &World, c: Cell) -> i32 {
+    c[1] - w.level(c[0], c[2])
+}
+
 /// Минута партии: время каждого кадра, время разума в нём и сколько тел в среднем гналось за человеком.
 fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize) {
     let mut rules = Rules::standard();
     rules.modes.density.max = 100.0;
     let density = bodies.div_ceil(PER) as f32 / horde::GROUPS as f32;
     let mut g = Game::start(Setup { density, ..Setup::new(1, &rules) }, rules).expect("настройки подходят");
-    let street = around(&g.nav, g.nav.snap(cell(g.players[0].p)).expect("старт стоит на земле"), 3000, 1).into_iter().find(|&n| g.nav.cells[n as usize][1] == G + 1 && g.c.place_at(g.nav.cells[n as usize]).is_none()).expect("рядом есть улица");
+    let street = around(&g.nav, g.nav.snap(cell(g.players[0].p)).expect("старт стоит на земле"), 3000, 1).into_iter().find(|&n| high(&g.c.w, g.nav.cells[n as usize]) == 1 && g.c.place_at(g.nav.cells[n as usize]).is_none()).expect("рядом есть улица");
     let siege = matches!(scene, Scene::Siege | Scene::Noise);
     let at = if siege { mid(g.nav.cells[street as usize]) } else { [12.5, 40.0, 12.5] };
     if siege {
@@ -57,7 +62,7 @@ fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize) {
     }
     let mut mind = (scene == Scene::Mind).then(|| Mind::new(&g));
     // Комната на верхнем этаже ближайшего многоэтажного дома.
-    let room = (0..g.nav.cells.len()).map(|n| g.nav.cells[n]).filter(|&c| c[1] == G + 1 + 2 * FLOOR && g.roofed(c) && g.c.w.get(c) == B::Air).map(mid).min_by(|a, b| dist(*a, at).total_cmp(&dist(*b, at))).expect("рядом есть дом");
+    let room = (0..g.nav.cells.len()).map(|n| g.nav.cells[n]).filter(|&c| high(&g.c.w, c) == 1 + 2 * FLOOR && g.roofed(c) && g.c.w.get(c) == B::Air).map(mid).min_by(|a, b| dist(*a, at).total_cmp(&dist(*b, at))).expect("рядом есть дом");
     let (mut all, mut thought, mut hunted) = (vec![], vec![], 0);
     let gather = if siege { GATHER } else { 0 };
     for k in 0..gather + 1800 {

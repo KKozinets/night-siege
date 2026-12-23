@@ -30,14 +30,15 @@ fn play(seed: u64, day: f32, secs: f32) -> Option<Hunt> {
     let house = (0..m.know.sites.len()).filter(|&i| (2..=9).contains(&m.know.sites[i].floors) && near(i, 1.0) == 0 && near(i, 130.0) >= 12).min_by_key(|&i| (i * 7919 + seed as usize * 31) % 1009)?;
     let r = m.know.sites[house].r;
     let floors = m.know.sites[house].floors;
+    let street = g.c.w.level(r.x0, r.z0);
     let rooms: Vec<u32> = (0..g.nav.cells.len() as u32)
         .filter(|&n| {
             let c = g.nav.cells[n as usize];
-            r.has(c[0], c[2]) && c[1] > G && c[1] <= G + 1 + (floors - 1) * FLOOR && g.main(n) && g.c.w.get(c) == B::Air && g.roofed(c)
+            r.has(c[0], c[2]) && c[1] > street && c[1] <= street + 1 + (floors - 1) * FLOOR && g.main(n) && g.c.w.get(c) == B::Air && g.roofed(c)
         })
         .collect();
     // Прячется в углу: рядом меньше всего свободных клеток.
-    let top: Vec<u32> = rooms.iter().copied().filter(|&n| g.nav.cells[n as usize][1] == G + 1 + FLOOR).collect();
+    let top: Vec<u32> = rooms.iter().copied().filter(|&n| g.nav.cells[n as usize][1] == street + 1 + FLOOR).collect();
     let hide = *top.iter().min_by_key(|&&n| (g.nav.near[n as usize].iter().filter(|m| **m != NONE).count(), (n as usize * 7919) % 1009))?;
     let doors: Vec<(Cell, V3)> = hive::ways(&g.c, &g.nav, r).into_iter().map(|e| (e.at, mid(g.nav.cells[e.post as usize]))).collect();
     let gate = doors.first()?.0;

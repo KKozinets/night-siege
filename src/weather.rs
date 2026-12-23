@@ -292,12 +292,13 @@ fn hear(mut commands: Commands, s: Option<Res<Session>>, eye: Single<&Transform,
     let me = eye.translation;
     let above = |s: &Session| (floor(s.world(), me.x.floor() as i32, me.z.floor() as i32) - me.y).max(0.0);
     let (rain, roof) = s.as_ref().map_or((0.0, 0.0), |s| (s.now().air.rain, above(s)));
+    let cellar = s.as_ref().is_some_and(|s| me.y < s.world().level(me.x.floor() as i32, me.z.floor() as i32) as f32 + 1.0);
     let volume = set.volume(Group::Air);
     for (mut p, mut sink) in &mut loops {
         // Чем больше этажей над головой, тем тише.
         let to = rain.sqrt() * match (roof > 0.0, p.inside) {
             (false, false) => 0.34,
-            (true, true) => 0.30 * (1.0 - roof / 16.0).clamp(0.12, 1.0) * if me.y < world::G as f32 + 1.0 { 0.0 } else { 1.0 },
+            (true, true) => 0.30 * (1.0 - roof / 16.0).clamp(0.12, 1.0) * if cellar { 0.0 } else { 1.0 },
             _ => 0.0,
         };
         p.now += (to - p.now) * (1.0 - (-4.0 * dt).exp());

@@ -997,6 +997,7 @@ fn mood(ears: &mut Ears, clock: f32, dt: f32) {
     if ears.bank.mood > 0.0 && (day || ears.bank.cricket > 0.0) {
         return;
     }
+    let deep = ears.eye.y < ears.world.level(ears.eye.x.floor() as i32, ears.eye.z.floor() as i32) as f32 + 1.0;
     let roof = ears.world.ray(ears.eye.into(), [0.0, 1.0, 0.0], world::NY as f32, |b| !b.clear()).is_some();
     // Звук приходит со случайной стороны.
     let mut around = |far: f32, up: f32| {
@@ -1014,7 +1015,7 @@ fn mood(ears: &mut Ears, clock: f32, dt: f32) {
         ears.bank.mood = 6.0 + ears.bank.r.f() * 14.0;
         let odd = ears.bank.r.chance(0.5);
         let (k, at) = match (roof, day) {
-            (true, _) if ears.eye.y < world::G as f32 + 1.0 || odd && !day => (Kind::Drip, near),
+            (true, _) if deep || odd && !day => (Kind::Drip, near),
             (true, _) => (Kind::Creak, near),
             (false, true) => if odd { (Kind::Crow, field) } else { (Kind::Bird, tree) },
             (false, false) => (Kind::Howl, field),

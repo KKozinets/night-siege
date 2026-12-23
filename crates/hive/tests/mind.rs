@@ -36,7 +36,7 @@ fn hive_does_not_know_where_the_human_is() {
             g.players[0].p = at;
             g.step(DT, &[]);
             if n == 900 {
-                g.events.push(Event::Noise { what: "звон".into(), g: 0, at: [500, G + 1, 400], near: false, quiet: false, err: 5.0 });
+                g.events.push(Event::Noise { what: "звон".into(), g: 0, at: [500, g.c.w.level(500, 400) + 1, 400], near: false, quiet: false, err: 5.0 });
             }
             assert!(g.events.iter().all(|e| !matches!(e, Event::Sight { .. })), "человека увидели, сравнивать нечего");
             m.tick(&mut g);
@@ -56,7 +56,7 @@ fn hive_does_not_know_where_the_human_is() {
 #[test]
 fn probability_never_outruns_a_human() {
     let (mut g, mut k) = empty();
-    let at = [500, G + 1, 500];
+    let at = [500, g.c.w.level(500, 500) + 1, 500];
     k.update(&View::new(&g), &[sight(at)], &[]);
     for t in 1..=60 {
         g.time = t as f32;
@@ -79,7 +79,7 @@ fn river_holds_the_probability() {
     let (mut g, mut k) = empty();
     let z = (g.c.bridges[0][2] + g.c.bridges[1][2]) / 2;
     let x = g.c.river_x(z);
-    k.update(&View::new(&g), &[sight([x - 14, G + 1, z])], &[]);
+    k.update(&View::new(&g), &[sight([x - 14, g.c.w.level(x - 14, z) + 1, z])], &[]);
     // До ближайшего моста 60 клеток: бегом больше десяти секунд. А сама река вплавь — пять.
     g.time = 10.0;
     k.update(&View::new(&g), &[], &[]);
@@ -173,7 +173,7 @@ fn passages_join_neighbours() {
     let g = Game::new(3);
     let k = Knowledge::new(&g.c, &g.nav);
     let all: Vec<_> = k.links.iter().enumerate().flat_map(|(i, l)| l.iter().map(move |p| (i, p.0, p.1))).collect();
-    println!("проходов {}, подвалами {}", all.len(), all.iter().filter(|p| p.2[1] < G).count());
+    println!("проходов {}, подвалами {}", all.len(), all.iter().filter(|p| p.2[1] < g.c.w.level(p.2[0], p.2[2])).count());
     assert!(!all.is_empty());
     for (a, b, c) in all {
         assert!(a != b && k.sites[b].r.has(c[0], c[2]) && k.sites[a].gap(mid(c)) < 14.0, "проход из {a} в {b} у {c:?}");
@@ -296,7 +296,7 @@ fn siege_closes_every_way_out() {
         for n in 0..30 * 150 {
             // Из окна его видят снова и снова.
             if n % 600 == 0 {
-                g.events.push(sight([at[0], G + 1, at[2]]));
+                g.events.push(sight([at[0], g.c.w.level(at[0], at[2]) + 1, at[2]]));
             }
             g.players[0].p = [12.5, 40.0, 12.5];
             g.step(DT, &[]);
@@ -329,7 +329,7 @@ fn packs_do_not_clump_at_a_house() {
         let mut sides = [0; 4];
         for n in 0..30 * 150 {
             if n % 600 == 0 {
-                g.events.push(sight([at[0] as i32, G + 1, at[2] as i32]));
+                g.events.push(sight([at[0] as i32, g.c.w.level(at[0] as i32, at[2] as i32) + 1, at[2] as i32]));
             }
             g.players[0].p = [12.5, 40.0, 12.5];
             g.step(DT, &[]);

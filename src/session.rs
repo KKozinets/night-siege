@@ -11,7 +11,7 @@ use bevy::prelude::Resource;
 use citygen::City;
 use net::Client;
 use sim::{ALL_ITEMS, Air, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing, Wound};
-use world::{Cell, FLOOR, Fx, G, V3, World};
+use world::{Cell, Fx, V3, World};
 
 pub use sim::End;
 
@@ -431,7 +431,7 @@ impl Session {
     pub fn building(&self, c: Cell) -> Option<String> {
         let city = self.city();
         let p = &city.places[city.place_at(c)?];
-        let floor = (c[1] - G - 1).div_euclid(FLOOR) + 1;
+        let floor = city.w.story(c) + 1;
         let floor = if floor > p.floors { "крыша".into() } else if floor < 1 { "подвал".into() } else { format!("{floor} этаж") };
         Some(format!("{}, {floor}", p.name))
     }
@@ -544,7 +544,7 @@ impl Session {
                 let p = put(f, r);
                 // Ставим на землю или крышу: место выбрано наугад.
                 let [x, _, z] = world::cell(p);
-                let y = (1..world::NY - 2).rev().find(|y| g.c.w.get([x, *y - 1, z]).solid()).unwrap_or(G + 1);
+                let y = (1..world::NY - 2).rev().find(|y| g.c.w.get([x, *y - 1, z]).solid()).unwrap_or(g.c.w.level(x, z) + 1);
                 (g.players[k + 1].p, g.players[k + 1].yaw) = ([p[0], y as f32, p[2]], 1.0 + 1.7 * k as f32);
             }
             g.players[3].fallen = Some(41.0);

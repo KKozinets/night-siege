@@ -26,6 +26,8 @@ const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 /// Здание глазами улья.
 pub struct Site {
     pub r: Rect,
+    /// Высота улицы у дома.
+    level: i32,
     pub kind: Kind,
     pub floors: i32,
     /// Сколько внутри места: площадь на этажи, в тысячах клеток.
@@ -37,7 +39,7 @@ pub struct Site {
 }
 impl Site {
     pub fn mid(&self) -> V3 {
-        [(self.r.x0 + self.r.x1) as f32 / 2.0, (G + 1) as f32, (self.r.z0 + self.r.z1) as f32 / 2.0]
+        [(self.r.x0 + self.r.x1) as f32 / 2.0, (self.level + 1) as f32, (self.r.z0 + self.r.z1) as f32 / 2.0]
     }
     /// Сколько клеток от точки до стены здания; 0 внутри.
     pub fn gap(&self, p: V3) -> f32 {
@@ -148,7 +150,7 @@ impl Knowledge {
                 };
                 let (a, b) = ((p.r.x0 - 4) / STEP, (p.r.z0 - 4) / STEP);
                 let around = (b..=(p.r.z1 + 4) / STEP).flat_map(|z| (a..=(p.r.x1 + 4) / STEP).map(move |x| slot(x * STEP, z * STEP))).collect();
-                Site { r: p.r, kind: p.kind, floors: p.floors, size: (p.r.w() * p.r.d() * p.floors.max(1)) as f32 / 1000.0, lure, around }
+                Site { r: p.r, level: c.w.level(p.r.x0, p.r.z0), kind: p.kind, floors: p.floors, size: (p.r.w() * p.r.d() * p.floors.max(1)) as f32 / 1000.0, lure, around }
             })
             .collect();
         // Сколько пешеходных переходов между соседними клетками карты. Выбитые за партию окна не в счёт:
@@ -189,7 +191,7 @@ impl Knowledge {
         }
         let searched = vec![None; sites.len()];
         let mut k = Knowledge { cross, sites, links: vec![], near, town: c.size.lo()..c.size.hi(), fields: vec![], searched, marks: vec![], heard: None, habits: Habits::default(), left: vec![], t: 0.0 };
-        k.links = passages(&k, nav);
+        k.links = passages(&k, &c.w, nav);
         k
     }
 
@@ -269,7 +271,7 @@ impl Knowledge {
                 self.point(*who, *at, t);
                 self.fields[*who].seen = Some(Contact { t, at: *at, dir: [0.0; 2], now: true });
                 let house = self.site_at(*at).map(|i| (self.sites[i].kind, self.sites[i].floors));
-                self.habits.meet(house, *at, t);
+                self.habits.meet(house, *at, v.c.w.story(*at), t);
             }
             Event::Lost { who, at, dir } => {
                 self.point(*who, *at, t);

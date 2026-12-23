@@ -22,7 +22,7 @@ pub(crate) fn compass(d: [f32; 2]) -> &'static str {
 pub fn spot(c: &City, at: Cell) -> String {
     let sq = square(at[0], at[2]);
     match c.place_at(at) {
-        Some(k) => format!("{sq}, внутри здания {} ({}), этаж {}", k + 1, c.places[k].name, (at[1] - G - 1).max(0) / FLOOR + 1),
+        Some(k) => format!("{sq}, внутри здания {} ({}), этаж {}", k + 1, c.places[k].name, c.w.story(at).max(0) + 1),
         None => format!("{sq}, снаружи у точки {},{}", at[0], at[2]),
     }
 }

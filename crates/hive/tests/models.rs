@@ -8,7 +8,6 @@ use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use world::*;
 
 const KEY: &str = "sk-test-0123456789";
 const DT: f32 = 1.0 / 30.0;
@@ -224,7 +223,7 @@ impl Match {
         for _ in 0..(secs / DT) as usize {
             self.g.time += DT;
             if noisy {
-                self.g.events.push(Event::Noise { what: "звон".into(), g: 0, at: [500, G + 1, 400], near: false, quiet: false, err: 5.0 });
+                self.g.events.push(Event::Noise { what: "звон".into(), g: 0, at: [500, self.g.c.w.level(500, 400) + 1, 400], near: false, quiet: false, err: 5.0 });
             }
             let was = self.m.spend().requests;
             self.m.tick(&mut self.g);
@@ -265,7 +264,7 @@ fn one_request_at_a_time() {
     let mut m = Mind::with_model(&g, Box::new(Fake { seen, answer: Box::new(move |_| rx.recv().map(|_| orders()).map_err(|e| e.to_string())) }));
     for _ in 0..600 {
         g.time += 0.1;
-        g.events.push(Event::Silent { g: 0, at: [500, G + 1, 400], told: true });
+        g.events.push(Event::Silent { g: 0, at: [500, g.c.w.level(500, 400) + 1, 400], told: true });
         m.tick(&mut g);
     }
     assert_eq!(m.spend().requests, 1);
@@ -512,7 +511,7 @@ fn questions_count_as_requests() {
     let start = a.g.time;
     for _ in 0..1800 {
         a.g.time += DT;
-        a.g.events.push(Event::Noise { what: "звон".into(), g: 0, at: [500, G + 1, 400], near: false, quiet: false, err: 5.0 });
+        a.g.events.push(Event::Noise { what: "звон".into(), g: 0, at: [500, a.g.c.w.level(500, 400) + 1, 400], near: false, quiet: false, err: 5.0 });
         a.m.tick(&mut a.g);
         // Игра ждёт ответа, чтобы время в тесте не зависело от машины.
         let t = Instant::now();

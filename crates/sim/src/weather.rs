@@ -61,7 +61,7 @@ impl Weather {
     }
 
     /// Ход погоды за шаг. Ответ — куда ударила молния, если ударила.
-    fn step(&mut self, dt: f32, clock: f32, near: V3, r: &Rules) -> Option<V3> {
+    fn step(&mut self, dt: f32, clock: f32, near: V3, land: &World, r: &Rules) -> Option<V3> {
         let w = &r.weather;
         let rng = &mut self.rng;
         self.left -= dt;
@@ -94,7 +94,8 @@ impl Weather {
                 self.next = between(rng, w.thunder.every);
                 let (s, c) = math::sin_cos(rng.f() * std::f32::consts::TAU);
                 let d = between(rng, w.thunder.far);
-                let at = [(near[0] + s * d).clamp(1.0, NX as f32 - 1.0), G as f32 + 1.0, (near[2] + c * d).clamp(1.0, NZ as f32 - 1.0)];
+                let (x, z) = ((near[0] + s * d).clamp(1.0, NX as f32 - 1.0), (near[2] + c * d).clamp(1.0, NZ as f32 - 1.0));
+                let at = [x, land.level(x as i32, z as i32) as f32 + 1.0, z];
                 self.bolt = Some((at, 0.0));
                 hit = Some(at);
             }
@@ -121,7 +122,7 @@ impl Game {
     pub(crate) fn weather_step(&mut self, dt: f32) {
         let was = self.weather.air.rain;
         let near = self.players.iter().find(|p| p.up()).or(self.players.first()).map_or(mid(self.c.start), |p| p.p);
-        if let Some(at) = self.weather.step(dt, self.clock, near, &self.rules) {
+        if let Some(at) = self.weather.step(dt, self.clock, near, &self.c.w, &self.rules) {
             self.fx.push((Fx::Thunder, at));
         }
         // В погоне тела видят дальше обычного, но не сквозь дождь и туман.

@@ -36,8 +36,8 @@ pub struct Habits {
 }
 
 impl Habits {
-    pub(crate) fn meet(&mut self, k: Option<(Kind, i32)>, at: Cell, t: f32) {
-        let floor = (at[1] - G - 1).div_euclid(FLOOR);
+    /// floor — этаж от улицы, 0 — первый.
+    pub(crate) fn meet(&mut self, k: Option<(Kind, i32)>, at: Cell, floor: i32, t: f32) {
         let lair = match k {
             None => Lair::Street,
             Some(_) if floor < 0 => Lair::Cellar,
@@ -107,11 +107,11 @@ impl Habits {
 
 /// Проходы из дома в дом, минуя улицу: общие подвалы, проломы в стенах, доски между крышами.
 /// По зданию — соседнее здание и клетка сразу за проходом.
-pub(crate) fn passages(k: &Knowledge, nav: &Nav) -> Vec<Vec<(usize, Cell)>> {
+pub(crate) fn passages(k: &Knowledge, w: &World, nav: &Nav) -> Vec<Vec<(usize, Cell)>> {
     let mut out: Vec<Vec<(usize, Cell)>> = vec![vec![]; k.sites.len()];
     // С доски между крышами дома не видно: идём по ней, пока не начнётся следующий.
     const PLANK: usize = 10;
-    let high = |c: Cell| c[1] != G + 1;
+    let high = |c: Cell| c[1] != w.level(c[0], c[2]) + 1;
     for (i, &c) in nav.cells[..nav.base()].iter().enumerate().filter(|(_, c)| high(**c)) {
         let Some(from) = k.site_at(c) else { continue };
         for (d, &n) in nav.near[i][..4].iter().enumerate() {

@@ -40,7 +40,7 @@ impl Game {
             .collect();
         let k = if can.is_empty() { self.c.boxes[0].0 } else { self.rng.pick(&can) };
         self.loot.get_mut(&k).expect("ящик с ключами").push(Item::Key);
-        self.key_at = (self.c.place_at(k).unwrap_or(0), (k[1] - G - 1) / FLOOR + 1);
+        self.key_at = (self.c.place_at(k).unwrap_or(0), (k[1] - self.c.w.level(k[0], k[2]) - 1) / FLOOR + 1);
         for sp in &l.spread {
             let spots: Vec<Cell> = self.c.boxes.iter().filter(|b| sp.places.contains(&b.1)).map(|b| b.0).collect();
             let have = spots.iter().filter(|s| self.loot[*s].contains(&sp.item)).count();

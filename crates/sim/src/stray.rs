@@ -103,8 +103,8 @@ fn nook(c: &City, nav: &Nav, links: &[u16], r: &mut Rng, at: Nook) -> Option<V3>
         }),
         Nook::Yard => (0..TRIES).find_map(|_| {
             let [x, z] = any(r);
-            let at = [x, G + 1, z];
-            (nav.at(at).is_some_and(|n| links[n as usize] != FAR) && !(2..12).any(|y| c.w.get([x, G + 1 + y, z]).solid())).then(|| mid(at))
+            let at = [x, c.w.level(x, z) + 1, z];
+            (nav.at(at).is_some_and(|n| links[n as usize] != FAR) && !(2..12).any(|y| c.w.get([x, at[1] + y, z]).solid())).then(|| mid(at))
         }),
         Nook::Tree => (0..TRIES * 4).find_map(|_| {
             let [x, z] = any(r);
@@ -113,7 +113,7 @@ fn nook(c: &City, nav: &Nav, links: &[u16], r: &mut Rng, at: Nook) -> Option<V3>
         Nook::Roof => house.and_then(|q| {
             let (x, z) = (r.range(q.x0, q.x1 + 1), r.range(q.z0, q.z1 + 1));
             // Верхний блок столбца, кроме деревьев.
-            c.w.column(x, z).iter().rposition(|b| b.solid() && !matches!(b, B::Leaves | B::Pine | B::Log)).filter(|&y| y as i32 > G + 2).map(|y| mid([x, y as i32 + 1, z]))
+            c.w.column(x, z).iter().rposition(|b| b.solid() && !matches!(b, B::Leaves | B::Pine | B::Log)).filter(|&y| y as i32 > c.w.level(x, z) + 2).map(|y| mid([x, y as i32 + 1, z]))
         }),
         Nook::Kitchen => (0..TRIES).find_map(|_| (!c.boxes.is_empty()).then(|| r.pick(&c.boxes).0).filter(|&k| c.w.get(k) == B::Fridge).map(mid)),
         Nook::Door | Nook::Window => house.and_then(|q| {

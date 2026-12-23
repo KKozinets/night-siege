@@ -278,8 +278,8 @@ fn lofty(c: Cell, get: &impl Fn(Cell) -> B) -> bool {
     matches!((run(1), run(-1)), (Some(u), Some(d)) if u + d > FLOOR + 1)
 }
 
-/// Слой грани куба в клетке `at`.
-pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
+/// Слой грани куба в клетке `at`. level — высота улицы в этом столбце: от неё считаются этажи.
+pub fn face(b: B, dir: usize, at: Cell, level: i32, get: &impl Fn(Cell) -> B) -> L {
     let (up, down) = (dir == 2, dir == 3);
     let b = wall(b, at, get);
     // Обои зависят от этажа и от пола: в квартирах с разным полом они разные.
@@ -289,7 +289,7 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
             B::Lino => 2,
             _ => 0,
         };
-        [L::PaperA, L::PaperB, L::PaperC, L::PaperD][(((y - G - 1).div_euclid(FLOOR) * 7 + k) & 3) as usize]
+        [L::PaperA, L::PaperB, L::PaperC, L::PaperD][(((y - level - 1).div_euclid(FLOOR) * 7 + k) & 3) as usize]
     };
     let floor = if !up && !down && (facade(b) || matches!(b, B::Wallpaper | B::Concrete)) { indoors(add(at, DIRS[dir]), get) } else { None };
     let hall = (floor.is_some() || b == B::Wallpaper) && !up && !down && lofty(add(at, DIRS[dir]), get);
@@ -339,7 +339,7 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         B::WoodD => L::WoodD,
         B::Roof if down => L::Ceiling,
         // Торец плоской крыши — та же стена, что под ним, а не метровая полоса рубероида.
-        B::Roof if !up && facade(get(add(at, [0, -1, 0]))) && !full(get(add(at, [0, 1, 0]))) => face(get(add(at, [0, -1, 0])), dir, add(at, [0, -1, 0]), get),
+        B::Roof if !up && facade(get(add(at, [0, -1, 0]))) && !full(get(add(at, [0, 1, 0]))) => face(get(add(at, [0, -1, 0])), dir, add(at, [0, -1, 0]), level, get),
         B::Roof => L::Roof,
         B::RoofR => L::RoofR,
         B::Metal => L::Metal,
@@ -571,7 +571,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             s.sheets.push(at(0.5, L::Glass));
             if b == B::Grate {
                 // Прутья со стороны улицы: там под стеной нет настеленного пола.
-                let room = |d: i32| get(if along { [c[0], world::G, c[2] + d] } else { [c[0] + d, world::G, c[2]] }).floor();
+                let room = |d: i32| (1..FLOOR).any(|h| get(if along { [c[0], c[1] - h, c[2] + d] } else { [c[0] + d, c[1] - h, c[2]] }).floor());
                 s.sheets.push(at(if room(1) && !room(-1) { 0.06 } else { 0.94 }, L::Grille));
             }
         }
@@ -869,7 +869,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         }
         B::Lamp => {
             // Кронштейн в сторону дороги: от стены и от травы.
-            let k = (0..4).find(|&k| matches!(get([c[0] + TURNS[k][0] * 2, G, c[2] + TURNS[k][2] * 2]), B::Asphalt | B::Mark | B::Paver)).unwrap_or(0);
+            let k = (0..4).find(|&k| (1..12).any(|h| matches!(get([c[0] + TURNS[k][0] * 2, c[1] - h, c[2] + TURNS[k][2] * 2]), B::Asphalt | B::Mark | B::Paver))).unwrap_or(0);
             s.pieces.push(brick([0.46, 0.0, 0.46], [0.54, 0.42, 0.54], L::Metal));
             s.pieces.push(brick([0.46, 0.36, 0.46], [0.54, 0.43, 1.0], L::Metal).turn(k));
             s.pieces.push(brick([0.38, 0.3, 0.62], [0.62, 0.44, 1.0], L::Metal).turn(k));

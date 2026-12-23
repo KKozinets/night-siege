@@ -78,7 +78,7 @@ fn stat(seed: u64) -> Stat {
             // Дом на одну семью: за дверью своя лестница, спальни на любом этаже.
             let p = &c.places[c.place_at(*door).expect("квартира в здании")];
             if c.flats.keys().filter(|d| p.r.has(d[0], d[2])).count() == 1 {
-                let bed = (G + 1..=G + 1 + p.floors * FLOOR).any(|y| (p.r.z0..=p.r.z1).any(|z| (p.r.x0..=p.r.x1).any(|x| c.w.get([x, y, z]) == B::Bed)));
+                let bed = (1..=1 + p.floors * FLOOR).map(|y| c.w.level(p.r.x0, p.r.z0) + y).any(|y| (p.r.z0..=p.r.z1).any(|z| (p.r.x0..=p.r.x1).any(|x| c.w.get([x, y, z]) == B::Bed)));
                 families += 1;
                 sleepy += usize::from(!bed);
             }
@@ -96,12 +96,13 @@ fn stat(seed: u64) -> Stat {
     }
     let (mut fronts, mut houses) = (BTreeMap::new(), BTreeMap::new());
     for p in c.places.iter().filter(|p| p.kind == Kind::Flat) {
+        let g = c.w.level(p.r.x0, p.r.z0);
         let edge = |a: Cell| a[0] == p.r.x0 || a[0] == p.r.x1 || a[2] == p.r.z0 || a[2] == p.r.z1;
         // Двери и доски у одинаковых домов разные: сравниваем только отделку, окна и размеры.
         let skin = |a: Cell, b: B| edge(a) && !matches!(b, B::Air | B::Door | B::Locked | B::Boards | B::Burnt | B::Slime);
-        *fronts.entry(print(&c, p.r, G + 1, G + p.floors * FLOOR, skin)).or_insert(0) += 1;
+        *fronts.entry(print(&c, p.r, g + 1, g + p.floors * FLOOR, skin)).or_insert(0) += 1;
         let (w, d) = (p.r.w().min(p.r.d()), p.r.w().max(p.r.d()));
-        let wall = c.w.get([p.r.x0, G + 1 + (p.floors - 1) * FLOOR, p.r.z0]);
+        let wall = c.w.get([p.r.x0, g + 1 + (p.floors - 1) * FLOOR, p.r.z0]);
         *houses.entry(((w * 100 + d) * 100 + p.floors) as u64 * 1000 + wall as u64).or_insert(0) += 1;
     }
     Stat { flats, beds, families, sleepy, plans, fronts, kinds, houses }

@@ -173,7 +173,8 @@ impl Horde {
             for _ in 0..6 {
                 let a = env.rng.f() * std::f32::consts::TAU;
                 let d = 18.0 + env.rng.f() * 30.0;
-                let to = [from[0] + (math::cos(a) * d) as i32, G + 1, from[2] + (math::sin(a) * d) as i32];
+                let mut to = [from[0] + (math::cos(a) * d) as i32, 0, from[2] + (math::sin(a) * d) as i32];
+                to[1] = env.city.w.level(to[0], to[2]) + 1;
                 // На улицу, под открытое небо: в дома улей заходит по делу.
                 let Some(n) = env.nav.at(to).filter(|&n| env.links[n as usize] != FAR) else { continue };
                 if (2..12).any(|y| env.city.w.get([to[0], to[1] + y, to[2]]).solid()) {

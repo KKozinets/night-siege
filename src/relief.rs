@@ -279,7 +279,8 @@ fn hatch(r: &Region, c: Cell) -> Option<Cell> {
 fn ledge(r: &Region, c: Cell) -> Kind {
     let b = r.get(c);
     let low = r.get(up(c, -1));
-    if c[1] % FLOOR != 0 || c[1] <= G || !full(b) || b.floor() || matches!(b, B::Log | B::Hedge) || full(low) || low == B::Water {
+    let street = r.level(c);
+    if (c[1] - street) % FLOOR != 0 || c[1] <= street || !full(b) || b.floor() || matches!(b, B::Log | B::Hedge) || full(low) || low == B::Water {
         return Kind::Plain;
     }
     let above = r.get(up(c, 1));
@@ -315,7 +316,7 @@ fn ledge(r: &Region, c: Cell) -> Kind {
         }
         // Над стеной парапет, а не ещё один этаж: это карниз.
         let crown = |c: Cell| full(r.get(up(c, 1))) && !full(r.get(up(c, 2))) && !pane(r.get(up(c, 2)));
-        if deep == 1 && c[1] > G + FLOOR && (crown(out(-1)) || across(d).iter().any(|s| crown(add(out(-1), *s)))) {
+        if deep == 1 && c[1] > street + FLOOR && (crown(out(-1)) || across(d).iter().any(|s| crown(add(out(-1), *s)))) {
             return Kind::Cornice;
         }
         return Kind::Slab;
@@ -330,7 +331,7 @@ fn shelf(r: &Region, c: Cell) -> Kind {
         return Kind::Hood;
     }
     let kind = ledge(r, c);
-    if kind != Kind::Plain || c[1] % FLOOR != 0 || c[1] <= G || !full(b) || full(r.get(up(c, -1))) {
+    if kind != Kind::Plain || (c[1] - r.level(c)) % FLOOR != 0 || c[1] <= r.level(c) || !full(b) || full(r.get(up(c, -1))) {
         return kind;
     }
     let turn = !full(r.get(up(c, 1)))
@@ -756,7 +757,7 @@ impl Ctx<'_> {
         if self.fine { [v.0 * 20, v.1 * 20] } else { [v.0.div_ceil(3) * 60, v.1.div_ceil(3) * 60] }
     }
     pub fn layer(&self, c: Cell, dir: usize) -> L {
-        face(self.get(c), dir, c, &|c| self.r.get(c))
+        face(self.get(c), dir, c, self.r.level(c), &|c| self.r.get(c))
     }
 }
 
@@ -1060,7 +1061,7 @@ fn ground(x: &Ctx, c: Cell, out: &mut Out) {
     };
     let mut fill = |poly: &[[f32; 2]], b: B| {
         let v = |q: [f32; 2]| [c[0] as f32 + q[0], (c[1] + 1) as f32, c[2] as f32 + q[1]];
-        let layer = if b == B::Mark { L::Asphalt } else { face(b, 2, c, &|c| x.r.get(c)) };
+        let layer = if b == B::Mark { L::Asphalt } else { face(b, 2, c, x.r.level(c), &|c| x.r.get(c)) };
         for i in (1..poly.len().saturating_sub(1)).step_by(2) {
             let t = [poly[0], poly[i], poly[i + 1], poly[(i + 2).min(poly.len() - 1)]];
             out.quad(t.map(v), layer, false, t.map(tint));

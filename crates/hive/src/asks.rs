@@ -66,6 +66,8 @@ struct House {
     r: Rect,
     district: &'static str,
     links: Vec<String>,
+    /// Высота улицы у дома.
+    level: i32,
 }
 impl Town {
     pub fn new(seed: u64, v: &View, k: &Knowledge, pace: [f32; 2]) -> Self {
@@ -73,7 +75,8 @@ impl Town {
             line: house(v.c, i),
             r: p.r,
             district: v.c.district((p.r.x0 + p.r.x1) / 2, (p.r.z0 + p.r.z1) / 2),
-            links: k.links[i].iter().map(|(n, c)| format!("здание {} ({})", n + 1, if c[1] < G { "подвал" } else { "верхом" })).collect(),
+            links: k.links[i].iter().map(|(n, c)| format!("здание {} ({})", n + 1, if c[1] < v.c.w.level(c[0], c[2]) { "подвал" } else { "верхом" })).collect(),
+            level: v.c.w.level(p.r.x0, p.r.z0),
         });
         Town { seed, size: v.c.size, houses: houses.collect(), bridges: v.c.bridges.clone(), pace, plan: OnceLock::new() }
     }
@@ -96,7 +99,10 @@ impl Streets {
     fn new(c: &City) -> Self {
         let nav = Nav::new(&c.w);
         let at = |n: u32| column(nav.cells[n as usize][0], nav.cells[n as usize][2]);
-        let street = |n: u32| (G - 1..=G + 5).contains(&nav.cells[n as usize][1]) && yard(&c.w, nav.cells[n as usize]);
+        let street = |n: u32| {
+            let [x, y, z] = nav.cells[n as usize];
+            (-1..=5).contains(&(y - c.w.level(x, z))) && yard(&c.w, [x, y, z])
+        };
         let mut node = vec![NONE; (NX * NZ) as usize];
         let mut q: Vec<u32> = c.bridges.iter().filter_map(|b| nav.snap(*b)).filter(|&n| street(n)).collect();
         q.iter().for_each(|&n| node[at(n)] = n);
@@ -250,7 +256,7 @@ impl Desk {
         let i = n.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&i| i < self.town.houses.len()).ok_or(format!("здания «{n}» нет, номера от 1 до {}", self.town.houses.len()))?;
         let (h, k) = (&self.town.houses[i], &self.known);
         let inside = |c: Cell| h.r.has(c[0], c[2]);
-        let floor = |c: Cell| (c[1] - G - 1).div_euclid(FLOOR) + 1;
+        let floor = |c: Cell| (c[1] - h.level - 1).div_euclid(FLOOR) + 1;
         let mut s = format!("Здание {}, {}, середина {},{}, стены {} на {} кл.", h.line, h.district, (h.r.x0 + h.r.x1) / 2, (h.r.z0 + h.r.z1) / 2, h.r.w(), h.r.d());
         s += &format!("\nВероятность, что человек здесь: {}.", self.odds(i));
         s += &k.searched[i].map_or("\nЕщё не обыскивали.".into(), |t| format!("\nОбыскали {} с назад, было пусто.", self.ago(t)));

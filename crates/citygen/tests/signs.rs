@@ -100,14 +100,15 @@ fn bars_leave_a_way_through_a_window() {
         let bars: HashSet<Cell> = c.w.blocks().filter(|(_, b)| *b == B::Grate).map(|b| b.0).collect();
         let mut houses = HashSet::new();
         for &[x, y, z] in &bars {
-            assert!(y == G + 2 && bars.contains(&[x, y + 1, z]) || y == G + 3 && bars.contains(&[x, y - 1, z]), "сид {seed}: решётка у {:?}", [x, y, z]);
+            let g = c.w.level(x, z);
+            assert!(y == g + 2 && bars.contains(&[x, y + 1, z]) || y == g + 3 && bars.contains(&[x, y - 1, z]), "сид {seed}: решётка у {:?}", [x, y, z]);
             houses.extend(c.place_at([x, y, z]));
         }
         println!("сид {seed}: решёток {}, домов с ними {}", bars.len() / 2, houses.len());
         assert!(bars.len() > 300, "сид {seed}: {}", bars.len());
         for i in houses {
             let r = c.places[i].r;
-            let free = (r.x0 - 3..=r.x1 + 3).any(|x| (r.z0 - 3..=r.z1 + 3).any(|z| c.w.get([x, G + 2, z]) == B::Glass));
+            let free = (r.x0 - 3..=r.x1 + 3).any(|x| (r.z0 - 3..=r.z1 + 3).any(|z| c.w.get([x, c.w.level(x, z) + 2, z]) == B::Glass));
             assert!(free, "сид {seed}: все окна за решётками: {}", c.places[i].name);
         }
     });

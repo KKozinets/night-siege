@@ -34,6 +34,8 @@ pub struct Region {
     pub x: i32,
     pub z: i32,
     b: Vec<B>,
+    /// Высота улицы в каждом столбце, см. `World::level`. Пусто — везде G.
+    lift: Vec<u8>,
     /// Машины, которые заходят в столб или в запас.
     cars: Vec<Auto>,
     /// Открыт ли багажник у каждой из них.
@@ -48,8 +50,10 @@ pub(crate) fn at(x: i32, y: i32, z: i32) -> usize {
 impl Region {
     pub fn cut(w: &World, x: i32, z: i32) -> Self {
         let mut b = Vec::with_capacity((W * W * NY) as usize);
+        let mut lift = Vec::with_capacity((W * W) as usize);
         for wz in z - PAD..z + S + PAD {
             for wx in x - PAD..x + S + PAD {
+                lift.push(w.level(wx, wz) as u8);
                 if inside([wx, 0, wz]) {
                     b.extend_from_slice(&w.column(wx, wz));
                 } else {
@@ -58,7 +62,12 @@ impl Region {
                 }
             }
         }
-        Region { x, z, b, cars: vec![], trunks: vec![], marks: vec![] }
+        Region { x, z, b, lift, cars: vec![], trunks: vec![], marks: vec![] }
+    }
+    /// Высота улицы в столбце этой клетки: отсюда считаются этажи.
+    pub fn level(&self, c: Cell) -> i32 {
+        let (x, z) = (c[0] - self.x + PAD, c[2] - self.z + PAD);
+        if (0..W).contains(&x) && (0..W).contains(&z) { self.lift.get((z * W + x) as usize).map_or(G, |l| *l as i32) } else { G }
     }
     /// С машинами города: без них на их месте кубы.
     pub fn with(mut self, cars: &[Auto]) -> Self {
@@ -487,7 +496,7 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, deta
                     if !fine && own.0 < DEEP && own.1 == 0 && f[1] < NY {
                         continue;
                     }
-                    let layer = if window { L::Glass } else if k.painted(c) && b == B::Mark { L::Asphalt } else { rooms.coat(r, b, dir, c).unwrap_or_else(|| face(b, dir, c, &|c| r.get(c))) };
+                    let layer = if window { L::Glass } else if k.painted(c) && b == B::Mark { L::Asphalt } else { rooms.coat(r, b, dir, c).unwrap_or_else(|| face(b, dir, c, r.level(c), &|c| r.get(c))) };
                     let (sky, lamp, ao) = if fine { corners(r, l, f, ua, va) } else { even(own) };
                     let glow = if b == B::Slime { [240; 4] } else { lamp };
                     mask[(v * size[ua] + u) as usize] = Key { layer: layer as u8 + 1, sky, lamp: glow, ao };
@@ -584,7 +593,7 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: 
                 let c = [x, y, z];
                 let b = r.get(c);
                 // Мебель вблизи рисует `home`.
-                if !shaped(b) || k.carved(c) || trim.near(y) && home::redone(b) || matches!(b, B::Trunk | B::CarBody | B::CarGlass) && r.cars.iter().any(|a| a.has(c)) {
+                if !shaped(b) || k.carved(c) || trim.near(crate::decor::base(r, c)) && home::redone(b) || matches!(b, B::Trunk | B::CarBody | B::CarGlass) && r.cars.iter().any(|a| a.has(c)) {
                     continue;
                 }
                 if !shut.is_empty() && Light::index(r, c).is_some_and(|i| shut[i]) {
@@ -978,7 +987,7 @@ pub(crate) mod tests {
                 b.extend((0..NY).map(|y| f([x, y, z])));
             }
         }
-        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], marks: vec![] }
+        Region { x: 0, z: 0, b, lift: vec![], cars: vec![], trunks: vec![], marks: vec![] }
     }
     fn list(r: &Region, level: usize) -> Vec<Face> {
         let l = Light::new(r);
@@ -1009,7 +1018,7 @@ pub(crate) mod tests {
                         }
                         let p = [x, y - y0, z];
                         let (na, ua, va) = axes(dir);
-                        out.insert((dir, p[na], p[ua], p[va], rooms.coat(r, b, dir, [x, y, z]).unwrap_or_else(|| face(b, dir, [x, y, z], &|c| r.get(c))) as u8 + 1));
+                        out.insert((dir, p[na], p[ua], p[va], rooms.coat(r, b, dir, [x, y, z]).unwrap_or_else(|| face(b, dir, [x, y, z], r.level([x, y, z]), &|c| r.get(c))) as u8 + 1));
                     }
                 }
             }
@@ -1082,7 +1091,7 @@ pub(crate) mod tests {
             let edge = c[0].rem_euclid(9) == 0 || c[2].rem_euclid(9) == 0;
             if c[1] <= 8 || c[1] % 4 == 0 && c[1] < 40 { B::Floor } else if c[1] < 40 && edge && c[1] % 4 != 2 { B::Brick } else { B::Air }
         };
-        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], marks: vec![] }, region(house)] {
+        for r in [Region { x: 0, z: 0, b: noise, lift: vec![], cars: vec![], trunks: vec![], marks: vec![] }, region(house)] {
             for level in 0..LEVELS {
                 let v = list(&r, level);
                 let c = cells(&v);
@@ -1227,6 +1236,39 @@ pub(crate) mod tests {
             assert!(odd.is_empty(), "столб {x},{z}: разных мест {} из {}", odd.len(), a.len());
         }
         assert!(seen > 5_000, "мест всего {seen}");
+    }
+
+    /// На холме дом выглядит так же, как на ровном месте: этажи считаются от улицы, а не от нуля.
+    #[test]
+    fn hill_lifts_the_house_whole() {
+        const UP: i32 = 3;
+        let w = citygen::City::new(5).w;
+        let mut rooms_seen = 0;
+        for (x, z) in [(352, 256), (416, 512), (608, 512), (704, 576)] {
+            let low = Region::cut(&w, x, z);
+            let mut high = Region::cut(&w, x, z);
+            for (i, b) in high.b.chunks_mut(NY as usize).enumerate() {
+                b.rotate_right(UP as usize);
+                b[..UP as usize].fill(B::Dirt);
+                high.lift[i] += UP as u8;
+            }
+            let (a, b) = (Shell::new(&low), Shell::new(&high));
+            let (ra, rb) = (Rooms::new(&low), Rooms::new(&high));
+            let mut shapes = 0;
+            for cz in z..z + S {
+                for cx in x..x + S {
+                    for y in 1..NY - UP - 1 {
+                        let (p, q) = ([cx, y, cz], [cx, y + UP, cz]);
+                        assert_eq!(a.of(p), b.of(q), "{p:?}");
+                        shapes += usize::from(a.of(p) != relief::Kind::Plain);
+                        assert_eq!(ra.style(&low, p).is_some(), rb.style(&high, q).is_some(), "{p:?}");
+                        rooms_seen += usize::from(ra.style(&low, p).is_some());
+                    }
+                }
+            }
+            assert!(shapes > 10, "столб {x},{z}: {shapes}");
+        }
+        assert!(rooms_seen > 2_000, "{rooms_seen}");
     }
 
     /// Сломали стену — шторы, батарея, плинтус и всё, что на ней висело, пропали вместе с ней.

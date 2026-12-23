@@ -100,9 +100,9 @@ fn main() {
             let Some(p) = list.get(k) else { println!("{n}: нет такого дома"); continue };
             println!("{n}: {} {:?}", p.name, p.r);
             // Место на высоте забора и крыши сарая, откуда к дому ничего не мешает.
-            let m = [(p.r.x0 + p.r.x1) as f32 / 2.0, G as f32 + 3.0, (p.r.z0 + p.r.z1) as f32 / 2.0];
+            let m = [(p.r.x0 + p.r.x1) as f32 / 2.0, c.w.level(p.r.x0, p.r.z0) as f32 + 3.0, (p.r.z0 + p.r.z1) as f32 / 2.0];
             let mut best = (f32::MIN, m, 0.0f32);
-            for s in 0..48 { let y = s as f32 * std::f32::consts::TAU / 48.0; let o = [m[0] - y.sin() * 25.0, G as f32 + 9.0, m[2] - y.cos() * 25.0];
+            for s in 0..48 { let y = s as f32 * std::f32::consts::TAU / 48.0; let o = [m[0] - y.sin() * 25.0, m[1] + 6.0, m[2] - y.cos() * 25.0];
                 let sc: f32 = (-5..=5).flat_map(|a| (-3..=0).map(move |b| (a, b))).map(|(a, b)| { let (h, v) = (y + a as f32 * 0.1, b as f32 * 0.14 - 0.08); trace(&c.w, o, [h.sin() * v.cos(), v.sin(), h.cos() * v.cos()], 40.0).map_or(40.0, |t| t.3).min(24.0) }).sum();
                 if sc > best.0 { best = (sc, o, y); } }
             shot(&c.w, &name("home"), best.1, best.2, -0.26);
@@ -119,8 +119,8 @@ fn main() {
         // Улица: место, откуда дома видны дальше всего и под углом.
         let mut best = (0.0f32, [0.0; 3], 0.0f32);
         for p in &list { let m = [(p.r.x0 + p.r.x1) as f32 / 2.0, (p.r.z0 + p.r.z1) as f32 / 2.0];
-            for s in 0..32 { let y = s as f32 * std::f32::consts::TAU / 32.0; let o = [m[0] - y.sin() * 26.0, G as f32 + 2.9, m[1] - y.cos() * 26.0];
-                let g0 = c.w.get([o[0] as i32, G, o[2] as i32]);
+            for s in 0..32 { let y = s as f32 * std::f32::consts::TAU / 32.0; let o = [m[0] - y.sin() * 26.0, 0.0, m[1] - y.cos() * 26.0]; let o = [o[0], c.w.level(o[0] as i32, o[2] as i32) as f32 + 2.9, o[2]];
+                let g0 = c.w.get([o[0] as i32, c.w.level(o[0] as i32, o[2] as i32), o[2] as i32]);
                 if !matches!(g0, B::Asphalt | B::Walk | B::Mark | B::Gravel) { continue }
                 let mut sc = 0.0; for k in -6..=6 { let a = y + k as f32 * 0.11; let t = trace(&c.w, o, [a.sin(), 0.0, a.cos()], 60.0).map_or(60.0, |t| t.3); sc += t.min(26.0); if t < 7.0 { sc -= 40.0 } }
                 if sc > best.0 { best = (sc, o, y); } } }

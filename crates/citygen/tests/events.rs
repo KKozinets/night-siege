@@ -29,7 +29,7 @@ fn barricade_makes_a_detour() {
         let c = City::new(seed);
         for (_, at) in c.events.iter().filter(|e| e.0 == Event::Barricade) {
             // Преграда в два блока высотой не дальше шести клеток от ящика, за ней снова улица.
-            let wall = |x: i32, z: i32| (1..=2).all(|y| matches!(c.w.get([x, G + y, z]), B::WoodD | B::Wood | B::Metal | B::Sofa | B::Stove | B::Table));
+            let wall = |x: i32, z: i32| (1..=2).all(|y| matches!(c.w.get([x, c.w.level(x, z) + y, z]), B::WoodD | B::Wood | B::Metal | B::Sofa | B::Stove | B::Table));
             let far = SIDES.into_iter().find_map(|(a, b)| (2..=6).find(|k| wall(at[0] + a * k, at[2] + b * k)).map(|k| (at[0] + a * (k + 1), at[2] + b * (k + 1))));
             let to = far.unwrap_or_else(|| panic!("сид {seed}: у ящика {at:?} нет баррикады"));
             let from = SIDES.map(|(a, b)| (at[0] + a, at[2] + b));
@@ -42,7 +42,7 @@ fn barricade_makes_a_detour() {
                 }
                 for (a, b) in SIDES {
                     let m = (p.0 + a, p.1 + b);
-                    let at = [m.0, G + 1, m.1];
+                    let at = [m.0, c.w.level(m.0, m.1) + 1, m.1];
                     if n < 260 && c.w.stand(at) && !matches!(c.w.get(at), B::Door | B::Locked | B::Boards) && seen.insert(m) {
                         q.push_back((m, n + 1));
                     }

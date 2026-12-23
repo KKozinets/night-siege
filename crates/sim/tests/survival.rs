@@ -1,7 +1,7 @@
 //! Выживание: потребности, раны, лечение, сон, сумка. Каждая проверка ставит игрока в известное состояние.
 use sim::*;
 use std::sync::OnceLock;
-use world::{B, Cell, FLOOR, G, mid};
+use world::{B, Cell, FLOOR, mid};
 
 const DT: f32 = 0.05;
 const DAY: f32 = HOUR * 24.0;
@@ -475,7 +475,7 @@ fn crawls_under_a_low_gap() {
 fn bed_offers_sleep_on_e() {
     let mut g = quiet();
     let bed = |g: &Game, c: Cell| [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, z)| [c[0] + x, c[1], c[2] + z]).into_iter().find(|b| g.c.w.get(*b) == B::Bed);
-    let at = g.nav.cells.iter().copied().find(|c| c[1] == G + 1 + FLOOR && g.c.w.get(*c) == B::Air && bed(&g, *c).is_some()).expect("кровать на втором этаже");
+    let at = g.nav.cells.iter().copied().find(|c| c[1] == g.c.w.level(c[0], c[2]) + 1 + FLOOR && g.c.w.get(*c) == B::Air && bed(&g, *c).is_some()).expect("кровать на втором этаже");
     let b = bed(&g, at).expect("рядом");
     g.players[0].p = mid(at);
     let look = [b[0] as f32 - at[0] as f32, b[2] as f32 - at[2] as f32];

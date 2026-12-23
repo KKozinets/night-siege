@@ -31,7 +31,6 @@ fn neighbours(g: &Game, c: Cell) -> usize {
 }
 fn house(near: Near) -> House {
     let mut g = Game::new(5);
-    let floor = world::G + 1;
     // Окно, с одной стороны которого комната, с другой улица.
     let mut found = None;
     'all: for p in &g.c.places {
@@ -39,6 +38,7 @@ fn house(near: Near) -> House {
         if g.horde.bodies.iter().any(|b| p.r.has(cell(b.p)[0], cell(b.p)[2])) {
             continue;
         }
+        let floor = g.c.w.level(p.r.x0, p.r.z0) + 1;
         for x in p.r.x0..=p.r.x1 {
             for z in p.r.z0..=p.r.z1 {
                 for y in floor..floor + 3 {
@@ -84,7 +84,7 @@ fn house(near: Near) -> House {
         for z in r.z0..=r.z1 {
             let edge = x == r.x0 || x == r.x1 || z == r.z0 || z == r.z1;
             // Подвал тоже закрыт.
-            for y in 1..floor + 4 {
+            for y in 1..g.c.w.level(r.x0, r.z0) + 5 {
                 let c = [x, y, z];
                 if [x, z] == [win[0], win[2]] {
                     continue;

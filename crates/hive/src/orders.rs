@@ -135,6 +135,7 @@ pub fn schema() -> Value {
 pub(crate) fn latin(at: &str) -> String {
     at.trim().to_uppercase().chars().map(|c| match c { 'А' => 'A', 'В' => 'B', 'С' => 'C', 'Е' => 'E', 'М' => 'M', 'Н' => 'H', 'Д' => 'D', 'Р' => 'P', c => c }).collect()
 }
+/// Высота точки — как на ровном месте: на холме её поправляет `command`.
 /// Место из приказа или вопроса: здание «12», квадрат «C4», мост «M2», точка «130,210». Как назвать, середина, номер здания с нуля.
 pub(crate) fn target(at: &str, bridges: &[Cell], house: impl Fn(usize) -> Option<Rect>) -> Result<(String, Cell, Option<usize>), String> {
     let at = latin(at);
@@ -175,15 +176,19 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
         return Ok(format!("стая {} влилась в {}", k + 1, to + 1));
     }
     let (label, center, place) = target(&o.place, &g.c.bridges, |n| g.c.places.get(n).map(|p| p.r))?;
+    let mut center = center;
+    if !g.c.bridges.contains(&center) {
+        center[1] = g.c.w.level(center[0], center[2]) + 1;
+    }
     let node = reach(g, center).ok_or("туда не дойти")?;
     let ring = |g: &Game, gap: i32| -> Vec<u32> {
         let Some(p) = place.map(|p| g.c.places[p].r) else { return vec![] };
         let (x0, z0, x1, z1) = (p.x0 - gap, p.z0 - gap, p.x1 + gap, p.z1 + gap);
-        let mut line: Vec<Cell> = (x0..x1).map(|x| [x, G + 1, z0]).collect();
-        line.extend((z0..z1).map(|z| [x1, G + 1, z]));
-        line.extend((x0 + 1..=x1).rev().map(|x| [x, G + 1, z1]));
-        line.extend((z0 + 1..=z1).rev().map(|z| [x0, G + 1, z]));
-        line.iter().step_by(3).filter_map(|&c| g.nav.at(c).filter(|&n| g.main(n))).collect()
+        let mut line: Vec<(i32, i32)> = (x0..x1).map(|x| (x, z0)).collect();
+        line.extend((z0..z1).map(|z| (x1, z)));
+        line.extend((x0 + 1..=x1).rev().map(|x| (x, z1)));
+        line.extend((z0 + 1..=z1).rev().map(|z| (x0, z)));
+        line.iter().step_by(3).filter_map(|&(x, z)| g.nav.at([x, g.c.w.level(x, z) + 1, z]).filter(|&n| g.main(n))).collect()
     };
     let (task, spots) = match o.act {
         Act::Search => {
@@ -241,10 +246,11 @@ pub(crate) fn yard(w: &World, c: Cell) -> bool {
     if gate(w.get(c)) || w.get(c) == B::Ladder || under == B::Ladder {
         return false;
     }
-    if c[1] <= G {
-        return !roofed(w, c, G);
+    let street = w.level(c[0], c[2]);
+    if c[1] <= street {
+        return !roofed(w, c, street);
     }
-    let room = under.floor() || matches!(under, B::Roof | B::Slime | B::Burnt) || under == B::Concrete && c[1] == G + 1;
+    let room = under.floor() || matches!(under, B::Roof | B::Slime | B::Burnt) || under == B::Concrete && c[1] == street + 1;
     !room || !roofed(w, c, c[1] + 16)
 }
 /// На столько клеток за стены дома выходит примерка: дальше уже улица.
@@ -254,9 +260,9 @@ const RIM: i32 = 6;
 pub fn ways(c: &City, nav: &Nav, r: Rect) -> Vec<Exit> {
     let w = &c.w;
     let big = Rect::new(r.x0 - RIM, r.z0 - RIM, r.x1 + RIM, r.z1 + RIM);
-    let fits = |c: Cell| big.has(c[0], c[2]) && (G - 4..=G + 5).contains(&c[1]);
+    let fits = |c: Cell| big.has(c[0], c[2]) && (-4..=5).contains(&(c[1] - w.level(c[0], c[2])));
     let rim = (big.x0..=big.x1).flat_map(|x| [(x, big.z0), (x, big.z1)]).chain((big.z0..=big.z1).flat_map(|z| [(big.x0, z), (big.x1, z)]));
-    let mut q: Vec<u32> = rim.filter_map(|(x, z)| nav.at([x, G + 1, z])).filter(|&n| yard(w, nav.cells[n as usize])).collect();
+    let mut q: Vec<u32> = rim.filter_map(|(x, z)| nav.at([x, w.level(x, z) + 1, z])).filter(|&n| yard(w, nav.cells[n as usize])).collect();
     let mut out: HashSet<u32> = q.iter().copied().collect();
     let mut found: Vec<(u32, u32)> = vec![];
     while let Some(o) = q.pop() {
@@ -302,12 +308,12 @@ pub fn ways(c: &City, nav: &Nav, r: Rect) -> Vec<Exit> {
                 continue;
             }
             match b {
-                _ if at[1] <= G => (1, "спуск в подвал"),
+                _ if at[1] <= w.level(at[0], at[2]) => (1, "спуск в подвал"),
                 B::Locked => (3, "запертая дверь"),
                 B::Boards => (3, "заколоченная дверь"),
                 _ => (0, "дверь"),
             }
-        } else if from[1] <= G {
+        } else if from[1] <= w.level(from[0], from[2]) {
             (1, "спуск в подвал")
         } else if from[1] > at[1] && r.has(from[0], from[2]) {
             (1, "выбитое окно")
@@ -323,13 +329,13 @@ pub fn ways(c: &City, nav: &Nav, r: Rect) -> Vec<Exit> {
         let twin = taken.iter().any(|(c, w)| *w == what && (c[0] - at[0]).abs() + (c[2] - at[2]).abs() <= 1 && (c[1] - at[1]).abs() <= 1);
         taken.push((at, what));
         if !twin {
-            exits.push(Exit { at, what, post: post(nav, &out, o, at) });
+            exits.push(Exit { at, what, post: post(w, nav, &out, o, at) });
         }
     }
     exits
 }
 /// Место у выхода: ближайшая клетка на земле не ближе двух шагов, из равных — та, что дальше от двери.
-fn post(nav: &Nav, out: &HashSet<u32>, o: u32, door: Cell) -> u32 {
+fn post(w: &World, nav: &Nav, out: &HashSet<u32>, o: u32, door: Cell) -> u32 {
     let (mut line, mut seen, mut k) = (vec![(o, 0)], HashSet::from([o]), 0);
     // Шаги, расстояние до двери, клетка.
     let mut best: Option<(i32, i32, u32)> = None;
@@ -340,7 +346,7 @@ fn post(nav: &Nav, out: &HashSet<u32>, o: u32, door: Cell) -> u32 {
         }
         let c = nav.cells[n as usize];
         let far = (c[0] - door[0]).pow(2) + (c[2] - door[2]).pow(2);
-        if d >= 2 && c[1] == G + 1 && best.is_none_or(|b| (far, n) > (b.1, b.2)) {
+        if d >= 2 && c[1] == w.level(c[0], c[2]) + 1 && best.is_none_or(|b| (far, n) > (b.1, b.2)) {
             best = Some((d, far, n));
         }
         for m in nav.near[n as usize] {
@@ -374,8 +380,9 @@ fn rooms(g: &Game, place: Option<usize>, center: Cell, floor: Option<i64>) -> Ve
     match place {
         Some(p) => {
             let p = &g.c.places[p];
+            let street = g.c.w.level(p.r.x0, p.r.z0);
             // Снизу вверх по каждой высоте: пол бывает и на цоколе, и в полуподвале. Этаж считается по полу, подвал ниже первого.
-            for y in (G - 7..NY - 1).filter(|y| floor.is_none_or(|n| ((y - G - 1).div_euclid(FLOOR) + 1) as i64 == n)) {
+            for y in (street - 7..NY - 1).filter(|y| floor.is_none_or(|n| ((y - street - 1).div_euclid(FLOOR) + 1) as i64 == n)) {
                 for z in p.r.z0..=p.r.z1 {
                     for x in p.r.x0..=p.r.x1 {
                         let Some(n) = g.nav.at([x, y, z]).filter(|&n| g.main(n) && !seen.contains(&n) && !door(g, n) && !g.c.w.rung([x, y, z])) else { continue };
@@ -395,7 +402,7 @@ fn rooms(g: &Game, place: Option<usize>, center: Cell, floor: Option<i64>) -> Ve
             for z in z0..=z1 {
                 for x in x0..=x1 {
                     if houses.iter().all(|r| !r.has(x, z))
-                        && let Some(n) = g.nav.at([x, G + 1, z]).filter(|&n| g.main(n))
+                        && let Some(n) = g.nav.at([x, g.c.w.level(x, z) + 1, z]).filter(|&n| g.main(n))
                         && seen.insert(((x / 14) << 16 | (z / 14)) as u32)
                     {
                         left.push(n);

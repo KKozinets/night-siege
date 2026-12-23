@@ -60,7 +60,7 @@ fn check_sees_broken_city() {
     assert_eq!(r.stray_notes, [note]);
     c.w.set(note, old);
     // Дверь квартиры замурована: пропала квартира и всё, что за ней.
-    let door = c.flats.keys().copied().filter(|d| c.w.get(*d) == B::Locked && d[1] == G + 1 + FLOOR).min().expect("запертые квартиры есть");
+    let door = c.flats.keys().copied().filter(|d| c.w.get(*d) == B::Locked && d[1] == c.w.level(d[0], d[2]) + 1 + FLOOR).min().expect("запертые квартиры есть");
     let had = c.w.get(door);
     for y in 0..2 {
         c.w.set([door[0], door[1] + y, door[2]], B::Concrete);
@@ -99,7 +99,7 @@ fn stories_stay_indoors() {
     each_seed(|seed| {
         let c = City::new(seed);
         // Колодец с тайником бывает во дворе, свеча там под землёй.
-        let out = |at: Cell| at[1] > G && !c.places.iter().any(|p| (p.r.x0 - 3..=p.r.x1 + 3).contains(&at[0]) && (p.r.z0 - 3..=p.r.z1 + 3).contains(&at[2]));
+        let out = |at: Cell| at[1] > c.w.level(at[0], at[2]) && !c.places.iter().any(|p| (p.r.x0 - 3..=p.r.x1 + 3).contains(&at[0]) && (p.r.z0 - 3..=p.r.z1 + 3).contains(&at[2]));
         let lost: Vec<Cell> = c.w.blocks().filter(|(at, b)| *b == B::Candle && out(*at)).map(|(at, _)| at).collect();
         assert!(lost.is_empty(), "сид {seed}: свечи на улице {lost:?}");
         let lost: Vec<Cell> = c.boxes.iter().filter(|b| b.1 == Kind::Flat && matches!(b.2, Theme::Stash | Theme::Hoarder | Theme::Doctor) && out(b.0)).map(|b| b.0).collect();
