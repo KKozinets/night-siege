@@ -167,6 +167,14 @@ impl Buf {
     pub fn quads(&self) -> usize {
         self.pos.len() / 4
     }
+    /// Место ещё под n граней.
+    fn room(&mut self, n: usize) {
+        self.pos.reserve(n * 4);
+        self.normal.reserve(n * 4);
+        self.uv.reserve(n * 4);
+        self.tint.reserve(n * 4);
+        self.index.reserve(n * 6);
+    }
     /// Углы по кругу против часовой стрелки, если смотреть с лица.
     pub(crate) fn quad(&mut self, p: [V3; 4], n: V3, uv: [[f32; 2]; 4], tint: [[u8; 4]; 4]) {
         let k = self.pos.len() as u32;
@@ -255,8 +263,33 @@ fn visible(b: B, n: B) -> bool {
 }
 
 /// Ствол дерева, а не бревно в срубе: по бокам нет ни стен, ни других брёвен.
-fn trunk(r: &Region, c: Cell) -> bool {
+pub(crate) fn trunk(r: &Region, c: Cell) -> bool {
     r.get(c) == B::Log && [[1, 0], [-1, 0], [0, 1], [0, -1]].iter().all(|d| !full(r.get([c[0] + d[0], c[1], c[2] + d[1]])))
+}
+
+/// Бельё на верёвке: ткань висит в воздухе, а не лежит навесом у стены и не натянута палаткой. Отдаёт ось верёвки.
+fn linen(r: &Region, c: Cell) -> Option<usize> {
+    if r.get(c) != B::Cloth {
+        return None;
+    }
+    let at = |a: usize, n: i32, y: i32| r.get(std::array::from_fn(|i| c[i] + if i == a { n } else if i == 1 { y } else { 0 }));
+    let free = |b: B| !full(b);
+    [0, 2].into_iter().find(|&a| {
+        free(at(a, 0, 1)) && free(at(a, 0, -1)) && [-1, 1].iter().all(|&s| free(at(2 - a, s, 0)) && at(2 - a, s, -1) != B::Cloth && at(a, s, -1) != B::Cloth && (free(at(a, s, 0)) || matches!(at(a, s, 0), B::Cloth | B::Metal)))
+    })
+}
+/// Стойка, к которой привязана верёвка с бельём.
+fn prop(r: &Region, c: Cell) -> bool {
+    r.get(c) == B::Metal && (0..2).any(|h| [[1, h, 0], [-1, h, 0], [0, h, 1], [0, h, -1]].iter().any(|d| linen(r, add(c, *d)).is_some()))
+}
+/// Вблизи рисуется не кубом, а тонкой фигурой: стволы, столбы, бельё.
+fn thin(r: &Region, c: Cell) -> bool {
+    match r.get(c) {
+        B::Log => trunk(r, c),
+        B::Cloth => linen(r, c).is_some(),
+        B::Metal => prop(r, c),
+        _ => false,
+    }
 }
 
 /// Плоская маска одного слоя граней и её жадное слияние.
@@ -363,12 +396,12 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, fine
                     c[va] += v;
                     let b = r.get(c);
                     // Вблизи листву и стволы рисуют ветки и круглые столбы.
-                    if !(full(b) || leafy(b) || b == B::Water) || fine && (leafy(b) || trunk(r, c)) || k.carved(c) || dir == 2 && k.split(c) {
+                    if !(full(b) || leafy(b) || b == B::Water) || fine && (leafy(b) || thin(r, c)) || k.carved(c) || dir == 2 && k.split(c) {
                         continue;
                     }
                     let f = [c[0] + DIRS[dir][0], c[1] + DIRS[dir][1], c[2] + DIRS[dir][2]];
                     // Дно мира никто не видит.
-                    if f[1] < 0 || !visible(b, r.get(f)) && !(fine && trunk(r, f)) && !k.open(f, dir) {
+                    if f[1] < 0 || !visible(b, r.get(f)) && !(fine && thin(r, f)) && !k.open(f, dir) {
                         continue;
                     }
                     // Глубину комнат и подвалы издалека не видно, а граней там больше, чем на улице.
@@ -454,11 +487,10 @@ fn cube_light(r: &Region, l: &Light, c: Cell) -> [[f32; 3]; 8] {
     std::array::from_fn(|k| knot(r, l, [c[0] + (k & 1) as i32, c[1] + (k >> 1 & 1) as i32, c[2] + (k >> 2 & 1) as i32]))
 }
 fn mix(q: &[[f32; 3]; 8], p: V3, layer: L) -> [u8; 4] {
-    let mut o = [0.0; 3];
-    for (k, v) in q.iter().enumerate() {
-        let w = (0..3).map(|i| if k >> i & 1 == 1 { p[i].clamp(0.0, 1.0) } else { 1.0 - p[i].clamp(0.0, 1.0) }).product::<f32>();
-        (0..3).for_each(|i| o[i] += v[i] * w);
-    }
+    let [x, y, z] = p.map(|v| v.clamp(0.0, 1.0));
+    let to = |a: V3, b: V3, t: f32| -> V3 { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
+    let row = |k: usize| to(q[k], q[k + 1], x);
+    let o = to(to(row(0), row(2), y), to(row(4), row(6), y), z);
     [o[0] as u8, o[1] as u8, o[2] as u8, layer as u8]
 }
 
@@ -609,6 +641,82 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, m: &mut C
                         let tint = |low: bool| [sky * 20, lamp * 20, if low { shade } else { shade + 60 }, layer as u8];
                         leaf(&mut m.cut, p, n, [tint(true), tint(true), tint(false), tint(false)]);
                     }
+                } else if let Some(a) = linen(r, c) {
+                    // В самой ткани темно: для света это сплошной блок.
+                    let (sky, lamp) = DIRS.iter().map(|d| l.of(r, add(c, *d))).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+                    let shine = |k: u8, layer: L| [[sky * 20, lamp * 20, k, layer as u8]; 4];
+                    // Точка: вдоль верёвки, вверх, поперёк.
+                    let to = |u: f32, y: f32, v: f32| if a == 0 { [o[0] + u, o[1] + y, o[2] + 0.5 + v] } else { [o[0] + 0.5 - v, o[1] + y, o[2] + u] };
+                    let out = |s: f32| if a == 0 { [0.0, 0.0, s] } else { [-s, 0.0, 0.0] };
+                    let along = |n: i32| r.get(if a == 0 { [x + n, y, z] } else { [x, y, z + n] });
+                    // Верёвка дотягивается до следующей тряпки или стойки: справа всегда, слева — от первой тряпки.
+                    let run = |s: i32| (1..9).find(|n| full(along(n * s))).filter(|n| matches!(along(n * s), B::Cloth | B::Metal));
+                    let end = |n: i32, s: f32| 0.5 + s * (n as f32 - if along(n * s as i32) == B::Metal { 0.0 } else { 0.5 });
+                    let right = run(1).map_or(1.0, |n| end(n, 1.0));
+                    let left = run(-1).filter(|n| along(-n) == B::Metal).map_or(0.0, |n| end(n, -1.0));
+                    const ROPE: f32 = 0.9;
+                    for s in [1.0, -1.0] {
+                        let q = [to(left, ROPE - 0.01, 0.0), to(right, ROPE - 0.01, 0.0), to(right, ROPE + 0.01, 0.0), to(left, ROPE + 0.01, 0.0)];
+                        let q = if s > 0.0 { q } else { [q[1], q[0], q[3], q[2]] };
+                        m.solid.patch(q, [out(s); 4], [[0.0; 2]; 4], shine(120, L::Metal));
+                    }
+                    let layer = rnd.pick(&[L::Sheet, L::Sheet, L::Blanket, L::Cloth]);
+                    let (u0, u1) = (0.04 + 0.1 * rnd.f(), 0.96 - 0.1 * rnd.f());
+                    let (foot, sway, turn) = (-0.45 + 0.5 * rnd.f(), 0.02 + 0.02 * rnd.f(), rnd.f() * tau);
+                    // Ткань собрана мягкими складками, внизу её отдувает сильнее.
+                    const N: usize = 8;
+                    // Изнанка отстоит на волос: иначе ткань затеняет сама себя полосами.
+                    let p = |i: usize, low: bool, s: f32| {
+                        let t = i as f32 / N as f32;
+                        let fold = (t * tau * 1.5 + turn).sin() * sway;
+                        to(u0 + (u1 - u0) * t, if low { foot } else { ROPE }, if low { fold * 1.6 + sway } else { fold * 0.25 } + s * 0.012)
+                    };
+                    for i in 0..N {
+                        let uv = [(i, true), (i + 1, true), (i + 1, false), (i, false)].map(|(i, low)| [(u0 + (u1 - u0) * i as f32 / N as f32) / layer.span(), if low { ROPE - foot } else { 0.0 } / layer.span()]);
+                        let slope = (((i as f32 + 0.5) / N as f32) * tau * 1.5 + turn).cos() * sway * 8.0;
+                        for s in [1.0, -1.0] {
+                            let n = if a == 0 { [-slope * s, 0.0, s] } else { [-s, 0.0, -slope * s] };
+                            let len = (1.0 + slope * slope).sqrt();
+                            let q = [p(i, true, s), p(i + 1, true, s), p(i + 1, false, s), p(i, false, s)];
+                            let (q, uv) = if s > 0.0 { (q, uv) } else { ([q[1], q[0], q[3], q[2]], [uv[1], uv[0], uv[3], uv[2]]) };
+                            m.solid.patch(q, [n.map(|v| v / len); 4], uv, shine(235, layer));
+                        }
+                    }
+                } else if b == B::Metal && prop(r, c) {
+                    let light = cube_light(r, l, c);
+                    for dir in [0, 1, 2, 4, 5] {
+                        let (na, ua, va) = axes(dir);
+                        let (lo, hi) = ([0.46, 0.0, 0.46], [0.54, 1.0, 0.54]);
+                        if dir == 2 && r.get([x, y + 1, z]) == B::Metal {
+                            continue;
+                        }
+                        let q = ring(dir).map(|k| {
+                            let mut q = [0.0; 3];
+                            q[na] = if dir % 2 == 0 { hi[na] } else { lo[na] };
+                            q[ua] = if k == 1 || k == 2 { hi[ua] } else { lo[ua] };
+                            q[va] = if k >= 2 { hi[va] } else { lo[va] };
+                            q
+                        });
+                        let uv = q.map(|q| spread_uv(std::array::from_fn(|i| q[i] + o[i]), dir, L::Metal.span()));
+                        m.solid.quad(q.map(|q| std::array::from_fn(|i| q[i] + o[i])), DIRS[dir].map(|v| v as f32), uv, q.map(|q| mix(&light, q, L::Metal)));
+                    }
+                } else if b == B::Log && trunk(r, c) && post(c, &|c| r.get(c)) {
+                    // Столб навеса: брус от земли до подшивки ската.
+                    let top = k.roof_at(add(c, [0, 1, 0])).unwrap_or(1.0);
+                    let light = cube_light(r, l, c);
+                    let (lo, hi) = ([0.34, 0.0, 0.34], [0.66, top, 0.66]);
+                    for dir in [0, 1, 4, 5] {
+                        let (na, ua, va) = axes(dir);
+                        let q = ring(dir).map(|k| {
+                            let mut q = [0.0; 3];
+                            q[na] = if dir % 2 == 0 { hi[na] } else { lo[na] };
+                            q[ua] = if k == 1 || k == 2 { hi[ua] } else { lo[ua] };
+                            q[va] = if k >= 2 { hi[va] } else { lo[va] };
+                            q
+                        });
+                        let uv = q.map(|q| spread_uv(std::array::from_fn(|i| q[i] + o[i]), dir, L::WoodD.span()));
+                        m.solid.quad(q.map(|q| std::array::from_fn(|i| q[i] + o[i])), DIRS[dir].map(|v| v as f32), uv, q.map(|q| mix(&light, q, L::WoodD)));
+                    }
                 } else if b == B::Log && trunk(r, c) {
                     let foot = full(r.get([x, y - 1, z])) && !trunk(r, [x, y - 1, z]);
                     let light = cube_light(r, l, [x, y, z]);
@@ -697,14 +805,21 @@ fn finish(r: &Region, l: &Light, rooms: &Rooms, level: usize, trim: Trim, m: &mu
         }
         lit[*s as usize - 1]
     };
+    // Соседние вершины почти всегда в одной клетке: свет её углов держим под рукой.
+    let (mut last, mut cube) = ([i32::MIN; 3], [[0.0; 3]; 8]);
     rooms.build(r, level as i32, trim, |c, quads: Vec<Quad>| {
-        for q in quads {
+        m.solid.room(quads.len());
+        for q in &quads {
             let tint = std::array::from_fn(|i| {
                 let near: V3 = std::array::from_fn(|k| q.at[i][k] + q.normal[i][k] * 0.02);
-                let cell = near.map(|v| v.floor() as i32);
+                // floor() здесь — вызов функции, а вершин сотни тысяч.
+                let cell = near.map(|v| v as i32 - i32::from(v < v as i32 as f32));
                 let at = add(c, cell);
-                let light = &std::array::from_fn(|k| light([at[0] + (k & 1) as i32, at[1] + (k >> 1 & 1) as i32, at[2] + (k >> 2 & 1) as i32]));
-                let mut t = mix(light, std::array::from_fn(|k| near[k] - cell[k] as f32), q.layer);
+                if at != last {
+                    cube = std::array::from_fn(|k| light([at[0] + (k & 1) as i32, at[1] + (k >> 1 & 1) as i32, at[2] + (k >> 2 & 1) as i32]));
+                    last = at;
+                }
+                let mut t = mix(&cube, std::array::from_fn(|k| near[k] - cell[k] as f32), q.layer);
                 (0..3).for_each(|k| t[k] = (t[k] as f32 * q.gain).min(255.0) as u8);
                 t
             });
@@ -882,5 +997,163 @@ pub(crate) mod tests {
         assert!(l.of(&r, [10, 42, 8]).0 > 0);
         let r = room(false);
         assert_eq!(Light::new(&r).of(&r, [8, 42, 8]).0, 0);
+    }
+
+    /// Отделка одного места одинакова, из какого бы столба её ни строили: на стыке ничего не двоится и не пропадает.
+    /// Два столба сдвинуты на полстолба, сравниваются детали, лежащие в общей части.
+    #[test]
+    fn trim_meets_at_seams() {
+        let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let len = |a: V3| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+        // Часть многоугольника по одну сторону плоскости «ось a = v». Грань в самой плоскости достаётся правой клетке.
+        let cut = |p: &[V3], a: usize, v: f32, side: f32| -> Vec<V3> {
+            if p.iter().all(|q| (q[a] - v).abs() < 1e-3) {
+                return if side > 0.0 { p.to_vec() } else { vec![] };
+            }
+            let mut out = vec![];
+            for (i, q) in p.iter().enumerate() {
+                let n = p[(i + 1) % p.len()];
+                let (d, e) = ((q[a] - v) * side, (n[a] - v) * side);
+                if d >= 0.0 {
+                    out.push(*q);
+                }
+                if d * e < 0.0 {
+                    out.push(std::array::from_fn(|k| q[k] + (n[k] - q[k]) * d / (d - e)));
+                }
+            }
+            out
+        };
+        let w = citygen::City::new(5).w;
+        let half = S / 2;
+        let parts = |x: i32, z: i32, inner: [i32; 2]| {
+            let r = Region::cut(&w, x, z);
+            let (k, mut l, rooms) = (Shell::new(&r), Light::new(&r), Rooms::new(&r));
+            l.lend(&r, &k);
+            // Площадь деталей по клеткам, слоям и наклону. У края общей части отступ: широкое окно целиком рисует столб, где оно началось. Полосы сливаются в пределах чанка, поэтому сами грани не сравнить.
+            let mut set = std::collections::BTreeMap::<(bool, u8, [i32; 3], Cell), f32>::new();
+            for level in 0..LEVELS {
+                for home in [false, true] {
+                    let mut m = ChunkMesh::default();
+                    if home { finish(&r, &l, &rooms, level, Trim::Full(2), &mut m) } else { relief::build(&r, &l, &k, level, Detail::Fine, true, &mut m) }
+                    let b = &m.solid;
+                    for (i, q) in b.pos.chunks(4).enumerate() {
+                        let q: Vec<V3> = q.iter().map(|p| [p[0] + x as f32, p[1] + (level as i32 * S) as f32, p[2] + z as f32]).collect();
+                        let n = b.normal[i * 4].map(|v| (v * 8.0).round() as i32);
+                        let span = |a: usize| {
+                            let (lo, hi) = q.iter().fold((f32::MAX, f32::MIN), |s, p| (s.0.min(p[a]), s.1.max(p[a])));
+                            ((lo - 1e-3).floor() as i32).max(inner[a / 2] + 4)..((hi + 1e-3).ceil() as i32).min(inner[a / 2] + half - 4)
+                        };
+                        for cx in span(0) {
+                            for cz in span(2) {
+                                let piece = [(0, cx), (2, cz)].iter().fold(q.clone(), |p, &(a, v)| cut(&cut(&p, a, v as f32, 1.0), a, (v + 1) as f32, -1.0));
+                                let size: f32 = (2..piece.len()).map(|i| len(cross(sub(piece[i - 1], piece[0]), sub(piece[i], piece[0]))) / 2.0).sum();
+                                if size > 0.0 {
+                                    let y = piece.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                                    *set.entry((home, b.tint[i * 4][3], n, [cx, (y * 4.0 + 0.1).floor() as i32, cz])).or_default() += size;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            set
+        };
+        let mut seen = 0;
+        for (x, z) in [(256, 480), (352, 256), (416, 512), (480, 672), (608, 512), (640, 256), (704, 576), (736, 288)] {
+            let inner = [x + half, z + half];
+            let (a, b) = (parts(x, z, inner), parts(x + half, z + half, inner));
+            seen += a.len();
+            let keys: BTreeSet<_> = a.keys().chain(b.keys()).collect();
+            let odd: Vec<_> = keys.iter().map(|k| (*k, a.get(*k).unwrap_or(&0.0), b.get(*k).unwrap_or(&0.0))).filter(|(_, p, q)| (*p - *q).abs() > 0.01).collect();
+            for (k, p, q) in odd.iter().take(8) {
+                println!("{k:?} {p:.3} {q:.3}");
+            }
+            assert!(odd.is_empty(), "столб {x},{z}: разных мест {} из {}", odd.len(), a.len());
+        }
+        assert!(seen > 5_000, "мест всего {seen}");
+    }
+
+    /// Сломали стену — шторы, батарея, плинтус и всё, что на ней висело, пропали вместе с ней.
+    #[test]
+    fn trim_goes_with_its_wall() {
+        let room = |broken: bool| {
+            region(move |[x, y, z]| {
+                let inside = (4..10).contains(&x) && (4..10).contains(&z);
+                let shell = (3..11).contains(&x) && (3..11).contains(&z);
+                if !shell || !(40..=44).contains(&y) {
+                    B::Air
+                } else if y == 40 || y == 44 {
+                    B::Floor
+                } else if inside || broken && x == 3 {
+                    B::Air
+                } else if x == 3 && (6..8).contains(&z) && y > 41 {
+                    B::Glass
+                } else {
+                    B::Brick
+                }
+            })
+        };
+        // Детали у стены x = 3 выше пола, без углов комнаты.
+        let near_wall = |broken: bool| {
+            let r = room(broken);
+            let mut m = ChunkMesh::default();
+            finish(&r, &Light::new(&r), &Rooms::new(&r), 1, Trim::Full(crate::decor::tier(41)), &mut m);
+            assert!(m.solid.quads() > 0);
+            m.solid.pos.chunks(4).filter(|q| q.iter().all(|p| p[0] < 4.35 && p[1] + S as f32 > 41.01 && (4.5..9.5).contains(&p[2]))).count()
+        };
+        assert!(near_wall(false) > 20);
+        assert_eq!(near_wall(true), 0);
+    }
+
+    /// Замер, не проверка: cargo test --release -p night-siege column_times -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn column_times() {
+        let w = citygen::City::new(2).w;
+        let mut rows = vec![];
+        for x in (0..world::NX).step_by(S as usize) {
+            for z in (0..world::NZ).step_by(S as usize) {
+                let r = Region::cut(&w, x, z);
+                // Лучшее из трёх: процессор занят не только нами.
+                let (mut ms, mut quads) = (vec![f32::MAX; 9], 0);
+                for _ in 0..3 {
+                    let mut t = vec![std::time::Instant::now()];
+                    let mut lap = || t.push(std::time::Instant::now());
+                    let k = Shell::new(&r);
+                    lap();
+                    let mut l = Light::new(&r);
+                    l.lend(&r, &k);
+                    lap();
+                    let rooms = Rooms::new(&r);
+                    lap();
+                    let mut m: [ChunkMesh; LEVELS] = Default::default();
+                    (0..LEVELS).for_each(|v| faces(&r, &l, &k, &rooms, v, true, |f| emit(&mut m[v], f)));
+                    lap();
+                    (0..LEVELS).for_each(|v| shapes(&r, &l, &k, v, true, Trim::Full(2), &mut m[v]));
+                    lap();
+                    (0..LEVELS).for_each(|v| relief::build(&r, &l, &k, v, Detail::Fine, true, &mut m[v]));
+                    lap();
+                    (0..LEVELS).for_each(|v| plants(&r, &l, &k, v, true, &mut m[v]));
+                    lap();
+                    (0..LEVELS).for_each(|v| finish(&r, &l, &rooms, v, Trim::Full(2), &mut m[v]));
+                    lap();
+                    let mut n = 0;
+                    (0..LEVELS).for_each(|v| rooms.build(&r, v as i32, Trim::Full(2), |_, q| n += q.len()));
+                    assert!(n < usize::MAX);
+                    lap();
+                    ms.iter_mut().zip(t.windows(2)).for_each(|(m, p)| *m = m.min((p[1] - p[0]).as_secs_f32() * 1000.0));
+                    quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.grass.quads()).sum::<usize>();
+                }
+                rows.push((ms.iter().take(8).sum::<f32>(), ms, (x, z), quads));
+            }
+        }
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let n = rows.len() as f32;
+        println!("всего | рельеф свет комнаты грани фигуры отделка растения мебель, мебель без света");
+        println!("среднее {:.1} | {:.1?}", rows.iter().map(|r| r.0).sum::<f32>() / n, (0..9).map(|i| rows.iter().map(|r| r.1[i]).sum::<f32>() / n).collect::<Vec<_>>());
+        for r in rows.iter().take(6) {
+            println!("{:.1} | {:.1?} {:?} граней {}", r.0, r.1, r.2, r.3);
+        }
     }
 }

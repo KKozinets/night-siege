@@ -22,6 +22,8 @@ use world::{NX, NZ};
 
 /// Сколько столбов чанков ставить за кадр: больше — заметны рывки.
 const PER_FRAME: usize = 6;
+/// И сколько граней: квартал с мебелью весит как десяток пустых, по нескольку таких за кадр видеокарта не проглотит.
+const QUADS_PER_FRAME: usize = 60_000;
 
 /// Слой и свет в вершине по байту вместо чисел с плавающей точкой: сетки города втрое легче.
 const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
@@ -150,9 +152,9 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
 fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>) {
     let (c, reach) = (&mut *chunks, quality.reach());
     // Готовое: ставим по нескольку столбов за кадр.
-    let mut placed = 0;
+    let (mut placed, mut quads) = (0, 0);
     c.jobs.retain_mut(|j| {
-        if placed >= PER_FRAME {
+        if placed >= PER_FRAME || quads >= QUADS_PER_FRAME {
             return true;
         }
         let Some((ready, b)) = check_ready(&mut j.task) else { return true };
@@ -160,6 +162,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         (col.detail, col.trim) = (j.detail, j.trim);
         place(&mut commands, &mut meshes, &looks, col, j.key, ready);
         placed += 1;
+        quads += b.quads;
         c.built += 1;
         c.secs += b.secs;
         c.worst = c.worst.max(b.secs);

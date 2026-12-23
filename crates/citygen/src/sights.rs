@@ -545,7 +545,8 @@ impl City {
                     }
                 }
                 for u in 1..w - 1 {
-                    if self.r.chance(0.7) {
+                    // У стоек бельё висит всегда: по нему видно, что это сушилка.
+                    if self.r.chance(0.7) || u == 1 || u == w - 2 {
                         self.put(p, u, y + 1, 1, B::Cloth);
                     }
                 }

@@ -6,7 +6,7 @@
 //!
 //! `Shell` заранее отмечает клетки, которые куб занимает не целиком: их рисует этот модуль, а соседи показывают свои грани.
 use crate::blocks::*;
-use crate::mesher::{Buf, ChunkMesh, Detail, Light, PAD, Region, S, W, at, lid};
+use crate::mesher::{Buf, ChunkMesh, Detail, Light, PAD, Region, S, W, at, lid, trunk};
 use std::collections::HashMap;
 use world::*;
 
@@ -116,103 +116,146 @@ fn steep(r: &Region, c: Cell, b: B) -> bool {
         matches!((run(1), run(-1)), (Some(a), Some(b)) if a * b < 0)
     })
 }
-/// Клетка принадлежит скату: рядом есть подъём или спуск, и он не случайный.
+/// Короткий навес: в поперечнике одна ступень, с обеих сторон край, под нижним рядом пусто.
+fn awning(r: &Region, c: Cell, b: B) -> bool {
+    [[1, 0, 0], [0, 0, 1]].into_iter().any(|d| {
+        // Сколько клеток до первой ступени или края в эту сторону и что там.
+        let walk = |from: Cell, s: i32| {
+            let d = [d[0] * s, 0, d[2] * s];
+            let n = (0..4).find(|&n| step(r, far(from, d, n), b, d) != Some(0))?;
+            Some((far(from, d, n), step(r, far(from, d, n), b, d)))
+        };
+        let (Some((p, a)), Some((q, z))) = (walk(c, 1), walk(c, -1)) else { return false };
+        // Нижний ряд: его дальний край и сторона подъёма.
+        let low = match (a, z) {
+            (Some(1), None) => q,
+            (None, Some(1)) => p,
+            (Some(-1), None) => match walk(up(add(p, d), -1), 1) {
+                Some((e, None)) => e,
+                _ => return false,
+            },
+            (None, Some(-1)) => match walk(up(far(q, d, -1), -1), -1) {
+                Some((e, None)) => e,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        let below = up(low, -1);
+        !full(r.get(below)) || r.get(below) == B::Log
+    })
+}
+/// Клетка принадлежит скату: рядом есть подъём или спуск, и он не случайный. Угол вальмы видит скат только через клетку.
 fn sloped(r: &Region, c: Cell) -> bool {
     let b = r.get(c);
     if !tiles(b) || !top(r, c, b) {
         return false;
     }
-    let (mut near, mut steps) = (false, steep(r, c, b));
-    for k in 0..9 {
-        let d = [k % 3 - 1, 0, k / 3 - 1];
-        if k != 4 && let Some(s) = step(r, c, b, d) {
-            near |= s != 0;
-            steps = steps || steep(r, up(add(c, d), s), b);
+    let (mut near, mut steps) = (false, steep(r, c, b) || awning(r, c, b));
+    let mut look = |c: Cell, reach: i32| {
+        let mut found = [None; 9];
+        for (k, f) in found.iter_mut().enumerate() {
+            let d = [k as i32 % 3 - 1, 0, k as i32 / 3 - 1];
+            if k != 4 && let Some(s) = step(r, c, b, d) {
+                near |= s != 0;
+                let n = up(add(c, d), s);
+                steps = steps || steep(r, n, b) || reach == 0 && awning(r, n, b);
+                *f = Some(n);
+            }
+        }
+        found
+    };
+    let around = look(c, 0);
+    for k in [0, 2, 6, 8] {
+        if let Some(n) = around[k] {
+            look(n, 1);
         }
     }
     near && steps
 }
 
-/// Высоты ската. Середина клетки остаётся на высоте блока, края встречаются с соседями на полпути.
+/// Высоты ската. Высота в углу зависит только от кровли вокруг него, поэтому у соседних клеток она одна.
+/// Между углами скат ровный, а конёк и ендова в одну клетку проходят через её середину.
 fn heights(r: &Region, c: Cell) -> Heights {
     let b = r.get(c);
-    let look = |x: i32, z: i32| rise(r, c, b, [x, 0, z]);
-    // Пологий скат: по два-три блока на ступень.
-    for d in [[1, 0, 0], [0, 0, 1]] {
-        if !across(d).iter().all(|s| matches!(look(s[0], s[2]), None | Some(0))) {
-            continue;
-        }
-        let run = |s: i32| {
-            let d = [d[0] * s, 0, d[2] * s];
-            let n = (0..4).find(|&n| rise(r, far(c, d, n), b, d) != Some(0)).unwrap_or(4);
-            (n, rise(r, far(c, d, n), b, d))
+    // Кровля в соседнем столбце относительно этой клетки.
+    let hop = |s: i32, at: Cell, d: Cell| rise(r, up(add(c, at), s), b, d).map(|t| s + t);
+    // Скат за краем кровли продолжается так же, как шёл. d — в сторону края.
+    let past = |s: i32, at: Cell, d: Cell| {
+        let back = [-d[0], 0, -d[2]];
+        let next = |s: i32, n: i32| {
+            let p = up(add(c, far(at, back, n)), s);
+            if d[0] == 0 || d[2] == 0 {
+                return rise(r, p, b, back);
+            }
+            let by = |e: Cell, f: Cell| rise(r, p, b, e).and_then(|t| rise(r, up(add(p, e), t), b, f).map(|u| t + u));
+            by([back[0], 0, 0], [0, 0, back[2]]).or_else(|| by([0, 0, back[2]], [back[0], 0, 0]))
         };
-        let ((ahead, a), (behind, z)) = (run(1), run(-1));
-        let len = ahead + behind + 1;
-        let sign = match (a, z) {
-            (Some(1), None | Some(-1)) | (None, Some(-1)) => 1,
-            (Some(-1), None | Some(1)) | (None, Some(1)) => -1,
-            _ => 0,
-        };
-        if (2..=3).contains(&len) && sign != 0 {
-            let k = if sign > 0 { behind } else { ahead };
-            let h = |half: i32| Q + Q * (2 * k + half - len) / (2 * len);
-            return std::array::from_fn(|i| {
-                let t = if d[0] == 1 { i as i32 % 3 } else { i as i32 / 3 };
-                h(if sign > 0 { t } else { 2 - t })
-            });
+        s + match next(s, 0) {
+            // Две клетки на ступень: у края либо вся ступень, либо её половина.
+            Some(0) => next(s, 1).map_or(0, |t| -t.signum()),
+            Some(t) if next(s + t, 1) == Some(0) && next(s + t, 2).is_some_and(|u| u * t > 0) => 0,
+            Some(t) => -t.signum(),
+            None => 0,
         }
-    }
-    type Grid = [[Option<i32>; 3]; 3];
-    fn slot(v: &mut Grid, x: i32, z: i32) -> &mut Option<i32> {
-        &mut v[(z + 1) as usize][(x + 1) as usize]
-    }
-    let get = |v: &Grid, x: i32, z: i32| v[(z + 1) as usize][(x + 1) as usize];
-    const NEAR: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-    const DIAG: [(i32, i32); 4] = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
-    let mut v: Grid = Default::default();
-    *slot(&mut v, 0, 0) = Some(0);
-    for (x, z) in NEAR {
-        *slot(&mut v, x, z) = look(x, z);
-    }
-    // Углы — через соседа, с которым есть связь.
-    for (x, z) in DIAG {
-        let by = |a: Cell, d: Cell| {
-            let s = get(&v, a[0], a[2])?;
-            rise(r, up(add(c, a), s), b, d).map(|t| s + t)
-        };
-        let q = by([x, 0, 0], [0, 0, z]).or_else(|| by([0, 0, z], [x, 0, 0]));
-        *slot(&mut v, x, z) = q;
-    }
-    // За краем кровли скат продолжается так же, как шёл.
-    let seen = v;
-    for (x, z) in NEAR {
-        if get(&seen, x, z).is_some() {
-            continue;
+    };
+    let corner = |x: i32, z: i32| -> i32 {
+        let (dx, dz) = ([x, 0, 0], [0, 0, z]);
+        let (a, e) = (hop(0, [0; 3], dx), hop(0, [0; 3], dz));
+        let q = a.and_then(|s| hop(s, dx, dz)).or_else(|| e.and_then(|s| hop(s, dz, dx)));
+        let mut all = vec![0];
+        all.extend([a, e, q].into_iter().flatten());
+        // Соседа с одной стороны может не быть, а клетка за углом есть: тогда край считаем от обеих.
+        let zero = [0; 3];
+        if a.is_none() {
+            all.push(past(0, zero, dx));
+            if let Some(s) = q {
+                all.push(past(s, [x, 0, z], [0, 0, -z]));
+            }
         }
-        let corner = |s: i32| {
-            let (a, b) = if x == 0 { (s, 0) } else { (0, s) };
-            get(&seen, a, b) == Some(0) && get(&seen, -a, -b).is_none() && get(&seen, a - x, b - z) == Some(1)
-        };
-        *slot(&mut v, x, z) = Some(match get(&seen, -x, -z) {
-            Some(s) if s != 0 => -s.signum(),
-            Some(_) if corner(1) || corner(-1) => -1,
-            _ => 0,
-        });
-    }
-    let val = |v: &Grid, x: i32, z: i32| get(v, x, z).unwrap_or(0);
-    for (x, z) in DIAG {
-        if get(&v, x, z).is_none() {
-            let (a, b) = (val(&v, x, 0), val(&v, 0, z));
-            *slot(&mut v, x, z) = Some((a + b).clamp(a.min(b), a.max(b)));
+        if e.is_none() {
+            all.push(past(0, zero, dz));
+            if let Some(s) = q {
+                all.push(past(s, [x, 0, z], [-x, 0, 0]));
+            }
         }
-    }
-    std::array::from_fn(|i| {
-        let (x, z) = (i as i32 % 3 - 1, i as i32 / 3 - 1);
-        let all = [0, val(&v, x, 0), val(&v, 0, z), val(&v, x, z)];
-        let (lo, hi) = (all.into_iter().min().unwrap_or(0), all.into_iter().max().unwrap_or(0));
+        if q.is_none() {
+            if let Some(s) = a {
+                all.push(past(s, dx, dz));
+            }
+            if let Some(s) = e {
+                all.push(past(s, dz, dx));
+            }
+            if a.is_none() && e.is_none() {
+                all.push(past(0, zero, [x, 0, z]));
+            }
+        }
+        let (lo, hi) = (all.iter().min().copied().unwrap_or(0), all.iter().max().copied().unwrap_or(0));
         Q + (lo + hi) * Q / 2
-    })
+    };
+    let v = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+    // Середина стороны между двумя углами: через неё проходит конёк, если обе клетки выше или ниже углов.
+    let side = |d: Cell, p: i32, q: i32| {
+        let own = match hop(0, [0; 3], d) {
+            Some(s) => Q + s * Q / 2,
+            // На краю кровли излом бывает только у конька и ендовы: кровля в обе стороны идёт вниз или в обе вверх.
+            None => match across(d).map(|e| hop(0, [0; 3], e)) {
+                [Some(a), Some(b)] if a * b > 0 => Q + past(0, [0; 3], d) * Q / 2,
+                _ => return (p + q) / 2,
+            },
+        };
+        if own > p.max(q) || own < p.min(q) { own } else { (p + q) / 2 }
+    };
+    let (n, e, s, w) = (side([0, 0, -1], v[0], v[1]), side([1, 0, 0], v[1], v[2]), side([0, 0, 1], v[2], v[3]), side([-1, 0, 0], v[3], v[0]));
+    let (lo, hi) = (v.iter().min().copied().unwrap_or(Q), v.iter().max().copied().unwrap_or(Q));
+    let mid = if Q > hi || Q < lo {
+        Q
+    } else if (v[0] - v[2]).abs() >= (v[1] - v[3]).abs() {
+        // Ребро вальмы и ендова идут по той диагонали, вдоль которой высота меняется.
+        (v[0] + v[2]) / 2
+    } else {
+        (v[1] + v[3]) / 2
+    };
+    [v[0], n, v[1], w, mid, e, v[3], s, v[2]]
 }
 
 /// Окно в скате: стекло на месте кровли, выше и ниже по скату она продолжается. Даёт сторону подъёма.
@@ -332,6 +375,12 @@ fn cover(r: &Region, c: Cell) -> Option<B> {
     (!full(r.get(up(c, 1)))).then_some(own)
 }
 
+/// Порядок покрытий от середины улицы к газону. Кромка двух покрытий делит все на «до» и «после»: бортовая полоса
+/// в одну плитку срезается с обеих сторон, хотя за ней сразу третье покрытие.
+fn rank(b: B) -> usize {
+    [B::Asphalt, B::Walk, B::Paver, B::Granite, B::Gravel, B::Dirt, B::Sand, B::Moss, B::Snow, B::Grass].iter().position(|x| *x == b).unwrap_or(0)
+}
+
 /// Срезанный угол покрытия: вершина угла, концы среза и чужое покрытие, которое его заменяет. Координаты клетки по X и Z.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Bite {
@@ -356,7 +405,9 @@ fn bites(r: &Region, c: Cell) -> Vec<Bite> {
     let Some(own) = cover(r, c) else { return out };
     for s in SIDES.map(|d| DIRS[d]) {
         let Some(by) = cover(r, add(c, s)).filter(|b| *b != own) else { continue };
-        let is = |c: Cell, b: B| cover(r, c) == Some(b);
+        let line = rank(own).max(rank(by));
+        // Лежит ли клетка по ту же сторону кромки, что и покрытие b.
+        let is = |c: Cell, b: B| cover(r, c).is_some_and(|x| (rank(x) >= line) == (rank(b) >= line));
         for e in across(s) {
             let back = [-e[0], 0, -e[2]];
             let Some(k) = (1..=EASE).find(|&k| !(is(far(c, e, k), own) && is(add(far(c, e, k), s), by))) else { continue };
@@ -454,7 +505,7 @@ impl Shell {
                         }
                     } else if sloped(r, c) {
                         k.roof.insert(c, heights(r, c));
-                        if full(r.get(up(c, -1))) { Kind::SlopeOnWall } else { Kind::Slope }
+                        if full(r.get(up(c, -1))) && !trunk(r, up(c, -1)) { Kind::SlopeOnWall } else { Kind::Slope }
                     } else {
                         shelf(r, c)
                     };
@@ -505,6 +556,10 @@ impl Shell {
     }
     pub fn of(&self, c: Cell) -> Kind {
         if self.near(c) { self.kind[self.index(c)] } else { Kind::Plain }
+    }
+    /// До какой высоты над дном клетки под ней стоит столб, если в клетке скат: до его подшивки. Отсчёт от дна клетки столба.
+    pub fn roof_at(&self, c: Cell) -> Option<f32> {
+        self.roof.get(&c).map(|h| 1.0 + (h[4] - THICK / 2) as f32 / Q as f32)
     }
     /// Блок в клетке целиком рисует рельеф.
     pub fn carved(&self, c: Cell) -> bool {
@@ -1165,10 +1220,9 @@ mod tests {
     /// Из чердака не видно неба, снаружи не видно чердака: любой луч упирается в лицевую грань.
     #[test]
     fn slopes_have_no_holes() {
-        let forms: [(&str, fn(i32) -> i32); 3] = [("один к одному", |i| i), ("один к двум", |i| i / 2), ("мансарда", |i| [0, 3, 4][i.clamp(0, 2) as usize])];
+        let forms: [(&str, fn(i32) -> i32); 4] = [("один к одному", |i| i), ("один к двум", |i| i / 2), ("один к двум, свес шире", |i| (i + 1) / 2), ("мансарда", |i| [0, 3, 4][i.clamp(0, 2) as usize])];
         for (name, rise) in forms {
-            // Пологих вальм генератор не строит, и стык граней у них не сходится.
-            for hip in if name == "один к двум" { &[false][..] } else { &[false, true] } {
+            for hip in &[false, true] {
                 let r = house(rise, *hip);
                 for detail in [Detail::Far, Detail::Fine] {
                     let all = triangles(&r, detail);

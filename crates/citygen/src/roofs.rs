@@ -59,7 +59,14 @@ impl City {
                 let Some(i) = high(u, v, true).filter(|_| !skip(u, v)) else { continue };
                 let h = y - 1 + i;
                 if !foot(u, v) {
-                    if self.look(p, u, h, v) == B::Air {
+                    // Свесы двух крыш в одном столбце не складываются стопкой: остаётся верхний.
+                    let mine = |c: &City, k: i32| c.look(p, u, k, v) == tiles;
+                    if self.look(p, u, h, v) == B::Air && !(h + 1..h + 3).any(|k| mine(self, k)) {
+                        for k in h - 2..h {
+                            if mine(self, k) && self.look(p, u, k - 1, v) == B::Air {
+                                self.put(p, u, k, v, B::Air);
+                            }
+                        }
                         self.put(p, u, h, v, tiles);
                         self.over(p, u, v);
                     }
@@ -76,8 +83,9 @@ impl City {
                         if !full && !(x && z) && (k == y + 1 || k == y + 2) && h - k >= 2 && (if x { v } else { u }).rem_euclid(3) != 0 { B::Glass } else { wall }
                     } else if full {
                         wall
-                    } else if let Some(t) = bay.filter(|_| k > y - 1 + base) {
-                        if u > t.r.x0 && u < t.r.x1 { B::Glass } else { wall }
+                    } else if let Some(t) = bay.filter(|_| k >= y - 1 + base) {
+                        // Под стенкой скат продолжается, иначе перед окном дыра.
+                        if k == y - 1 + base { tiles } else if u > t.r.x0 && u < t.r.x1 { B::Glass } else { wall }
                     } else {
                         B::Air
                     };

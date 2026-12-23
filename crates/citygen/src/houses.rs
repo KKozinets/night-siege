@@ -256,7 +256,8 @@ impl City {
                 for v in 1..s.d - 1 {
                     let clear = (1..=3).all(|k| (0..3).all(|h| self.look(s.p, s.u + s.out * k, y + h, v) == B::Air));
                     let inner = (1..3).all(|h| self.look(s.p, s.u - s.out, y + h, v) == B::Air);
-                    if !s.look.panes.at(v, s.d) || !clear || !inner {
+                    let door = !self.look(s.p, s.u, y, v).solid() || matches!(self.look(s.p, s.u, y, v), B::Door | B::Locked);
+                    if !s.look.panes.at(v, s.d) || !clear || !inner || door {
                         continue;
                     }
                     for h in 0..3 {
@@ -716,6 +717,7 @@ impl City {
             }
         }
         self.door(p, w - 1, G + 1, c);
+        self.sides.extend([(0, -1), (w - 1, 1)].map(|(u, out)| Side { p, u, out, d, floors, look: *look }));
         if !flat || floors < 4 {
             self.escape(p, w - 3, d, floors);
         } else {

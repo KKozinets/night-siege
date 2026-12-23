@@ -1,7 +1,7 @@
 //! Отделка домов снаружи: цоколь, пояса и карнизы, углы, наличники и отливы, козырьки, водостоки, парапеты, вентиляция и антенны.
 //! Что ставить, зависит от материала стены: у панельного дома отливы и кондиционеры, у оштукатуренного русты, у деревянного доски.
 use crate::blocks::*;
-use crate::mesher::{S, SKY};
+use crate::mesher::{S, SKY, trunk};
 use crate::relief::*;
 use world::*;
 
@@ -31,9 +31,14 @@ impl Ctx<'_> {
     fn street(&self, f: Cell) -> bool {
         !full(self.get(f)) && !pane(self.get(f)) && !is_door(self.get(f)) && self.l.of(self.r, f).0 >= 9 && indoors(f, &|c| self.r.get(c)).is_none()
     }
-    /// Стена, которую рисует куб.
+    /// Стена, которую рисует куб. Отдельный столб — брус тоньше клетки: доски вокруг него висели бы в воздухе.
     fn wall(&self, c: Cell) -> Option<Style> {
-        style(self.get(c)).filter(|_| !self.k.carved(c))
+        self.style(c).filter(|_| !self.k.carved(c) && !trunk(self.r, c))
+    }
+    /// Отделка клетки. Столб в углу деревянного дома — та же обшивка.
+    fn style(&self, c: Cell) -> Option<Style> {
+        let b = self.get(c);
+        if b == B::Log && post(c, &|c| self.r.get(c)) { Some(Style::Wood) } else { style(b) }
     }
 }
 
@@ -299,7 +304,7 @@ fn window(x: &Ctx, c: Cell, out: &mut Out) {
     if !q.framed(x) || q.h > 3 {
         return;
     }
-    let Some(s) = style(x.get(far(c, e, -1))).or_else(|| style(x.get(up(c, -1)))) else { return };
+    let Some(s) = x.style(far(c, e, -1)).or_else(|| x.style(up(c, -1))) else { return };
     for dir in q.fronts(x) {
         let g = x.glow(add(c, DIRS[dir]));
         let sill = |out: &mut Out, side: i32, high: i32, deep: i32, l: L| q.bar(out, dir, (-side, w + side), (-high, 0), (0, deep), l, g, &[dir ^ 1]);
@@ -331,7 +336,7 @@ fn window(x: &Ctx, c: Cell, out: &mut Out) {
 
 fn doorway(x: &Ctx, c: Cell, out: &mut Out) {
     let Some(q) = gap(x, c, is_door).filter(|q| q.h >= 2 && q.framed(x)) else { return };
-    let Some(s) = style(x.get(far(c, DIRS[q.axis * 2], -1))) else { return };
+    let Some(s) = x.style(far(c, DIRS[q.axis * 2], -1)) else { return };
     for dir in q.fronts(x) {
         let (d, e) = (DIRS[dir], DIRS[q.axis * 2]);
         let g = x.glow(add(c, d));
@@ -402,7 +407,7 @@ pub(crate) fn build(x: &Ctx, y0: i32, out: &mut Out) {
                     rooftop(x, c, out);
                     eave(x, c, out);
                 }
-                let Some(s) = style(b) else { continue };
+                let Some(s) = x.wall(c) else { continue };
                 let bare = SIDES.map(|d| !full(x.get(add(c, DIRS[d]))));
                 if bare == [false; 4] {
                     continue;
