@@ -135,6 +135,13 @@ pub enum L {
     Trim,
     Tin,
     Kerb,
+    /// Белая, чёрная, бежевая и жёлтая краска машин, горелое железо, лист надписей.
+    CarE,
+    CarF,
+    CarG,
+    CarH,
+    CarSoot,
+    Livery,
     // Дальше только то, что качается на ветру: шейдер узнаёт эти слои по номеру. Новые неподвижные слои — выше.
     /// Пучок травы, ветка листьев, ветка хвои.
     Tuft,
@@ -150,6 +157,7 @@ pub const ALL: [L; LAYERS] = {
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
         CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, PaperE, PaperF, PaperG, PaperH, PaperI, PaperJ, DadoG, DadoB, DadoT, TileW, TileB, Lining, LogIn, Plaster, Swatch, Art, SofaB, SofaC, BlanketB, BlanketC, DrapeA, DrapeB, Rug, Veneer, VeneerD, CabinetB, WardrobeB, Carton, Trim, Tin, Kerb,
+        CarE, CarF, CarG, CarH, CarSoot, Livery,
         Tuft, Sprig, Twig,
     ]
 };
@@ -158,7 +166,7 @@ impl L {
     /// Рисунок на всю грань формы: дверца, экран, корешки книг. Остальные слои тянутся по миру.
     pub fn whole(self) -> bool {
         use L::*;
-        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven | Swatch | Art | Rug | CabinetB | WardrobeB | Carton)
+        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven | Swatch | Art | Rug | CabinetB | WardrobeB | Carton | Livery)
     }
     /// Сколько блоков накрывает один повтор текстуры.
     pub fn span(self) -> f32 {
@@ -388,18 +396,9 @@ pub struct Sheet {
     pub layer: L,
 }
 
-/// Гладкий кусок поверхности: углы против часовой стрелки с лица, нормаль в каждом углу.
-#[derive(Clone, Copy)]
-pub struct Patch {
-    pub at: [V3; 4],
-    pub normal: [V3; 4],
-    pub layer: L,
-}
-
-/// Форма блока: бруски, плоскости и гладкие поверхности.
+/// Форма блока: бруски и плоскости.
 #[derive(Default)]
 pub struct Shape {
-    pub patches: Vec<Patch>,
     pub pieces: Vec<Piece>,
     pub sheets: Vec<Sheet>,
 }
@@ -458,29 +457,6 @@ pub fn climb(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
         i32::from(up == B::Stair) * 4 + i32::from(dn == B::Stair) * 4 + i32::from(full(get(n)) && get(add(n, [0, 1, 0])) == B::Air) + i32::from(get(add(c, [-TURNS[k][0], 0, -TURNS[k][2]])) == B::Air)
     };
     (0..4).max_by_key(|&k| (climbs(k), 4 - k)).unwrap_or(0)
-}
-
-/// Угол машины (клетка багажника), которой принадлежит клетка, и стоит ли машина вдоль Z.
-fn car_of(c: Cell, get: &impl Fn(Cell) -> B) -> Option<(Cell, bool)> {
-    for dy in 0..2 {
-        for dx in 0..4 {
-            for dz in 0..4 {
-                let t = [c[0] - dx, c[1] - dy, c[2] - dz];
-                if get(t) != B::Trunk {
-                    continue;
-                }
-                let along = get(add(t, [0, 0, 3])) == B::CarBody && get(add(t, [0, 0, 2])) == B::CarBody;
-                let across = get(add(t, [3, 0, 0])) == B::CarBody && get(add(t, [2, 0, 0])) == B::CarBody;
-                if along && dx < 2 {
-                    return Some((t, true));
-                }
-                if across && dz < 2 {
-                    return Some((t, false));
-                }
-            }
-        }
-    }
-    None
 }
 
 /// Форма блока, который не занимает клетку целиком.
@@ -779,14 +755,8 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             }
             s.pieces.push(brick([0.34, 0.05, 0.34], [0.66, 0.48, 0.66], L::Plastic));
         }
-        B::Trunk | B::CarBody | B::CarGlass => match car_of(c, get) {
-            Some((t, along)) => {
-                if t == c {
-                    s.patches = crate::cars::car(hash(t), along);
-                }
-            }
-            None => s.pieces.push(brick([0.0; 3], [1.0; 3], if b == B::CarGlass { L::CarGlass } else { L::CarA })),
-        },
+        // Целые машины рисует `cars`, здесь военная техника из блоков.
+        B::Trunk | B::CarBody | B::CarGlass => s.pieces.push(brick([0.0; 3], [1.0; 3], if b == B::CarGlass { L::CarGlass } else { L::CarA })),
         _ => {}
     }
     s
@@ -824,12 +794,5 @@ mod tests {
             let front = DIRS.iter().position(|d| d == t).unwrap();
             assert_eq!(s.pieces[0].faces[front], L::CabinetFront);
         }
-    }
-
-    #[test]
-    fn car_is_drawn_once() {
-        let get = |c: Cell| if c == [0, 0, 0] { B::Trunk } else if (0..2).contains(&c[0]) && (0..4).contains(&c[2]) && c[1] == 0 { B::CarBody } else { B::Air };
-        let drawn = (0..2).flat_map(|x| (0..4).map(move |z| [x, 0, z])).filter(|&c| !shape(get(c), c, &get).patches.is_empty()).count();
-        assert_eq!(drawn, 1);
     }
 }

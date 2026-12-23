@@ -312,11 +312,13 @@ impl City {
             let i = self.r.range(0, can.len() as i32) as usize;
             self.blocks[can.swap_remove(i)].1 = District::Park;
         }
+        self.grades(&blocks);
         self.plaza();
         let mut used = self.specials(&blocks);
         self.sights(&blocks, &mut used);
         for b in &blocks {
             let d = self.blocks[b.id as usize].1;
+            self.rich = self.grade[b.id as usize];
             // Крошечный треугольник у перекрёстка — сквер.
             if b.area >= 420 {
                 match d {
@@ -332,11 +334,47 @@ impl City {
             self.yards(b, d);
             self.green(b, d, trees);
         }
+        self.rich = 1;
         self.open_sides();
         self.avenues();
         self.wrecks();
         self.cars();
         self.street_poles();
+    }
+
+    /// Достаток кварталов. Плавное поле от места: выше у площади, парков и воды, ниже у заводов, рельсов и объездной,
+    /// поэтому богатые кварталы лежат рядом друг с другом, бедные тоже. Границы между ними выбраны по площади:
+    /// в каждом городе и в каждом его районе есть и те и другие.
+    fn grades(&mut self, blocks: &[Block]) {
+        let p: [f32; 4] = std::array::from_fn(|_| self.r.f() * 6.3);
+        let out: Vec<bool> = self.plan.inner.iter().map(|i| !i).collect();
+        let rim = spread_from(&out, 120);
+        let far = |a: (i32, i32), b: (i32, i32)| (((a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)) as f32).sqrt();
+        let near = |c: &City, b: &Block, d: District| blocks.iter().filter(|o| o.id != b.id && o.area > 900 && c.blocks[o.id as usize].1 == d).map(|o| far(o.mid, b.mid)).fold(1e6, f32::min);
+        let pull = |d: f32, max: f32| (1.0 - d / max).max(0.0);
+        let mut list: Vec<(f32, District, i32, usize)> = vec![];
+        for b in blocks {
+            let (x, z) = (b.mid.0 as f32, b.mid.1 as f32);
+            let wave = math::sin(x * 0.011 + p[0]) * math::cos(z * 0.012 + p[1]) + 0.6 * math::sin((x + z) * 0.009 + p[2]) + 0.4 * math::cos((x - z) * 0.013 + p[3]);
+            let good = 0.8 * pull(far(b.mid, self.core), 260.0) + 0.8 * pull(near(self, b, District::Park), 130.0) + 0.4 * pull((b.mid.0 - self.river[b.mid.1 as usize]).abs() as f32, 110.0);
+            let bad = 1.1 * pull(near(self, b, District::Industry), 200.0) + 0.7 * pull(rim[at(b.mid.0, b.mid.1)] as f32, 70.0);
+            list.push((0.6 * wave + good - bad, self.blocks[b.id as usize].1, b.area, b.id as usize));
+        }
+        list.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.3.cmp(&b.3)));
+        self.grade = vec![1; blocks.len()];
+        // Место в городе и место среди своего района: доля площади кварталов беднее этого.
+        let rank = |k: usize, own: bool| {
+            let (mut under, mut all) = (0, 0);
+            for (i, q) in list.iter().enumerate().filter(|(_, q)| q.1 != District::Industry && (!own || q.1 == list[k].1)) {
+                under += if i < k { q.2 * 2 } else if i == k { q.2 } else { 0 };
+                all += q.2 * 2;
+            }
+            under as f32 / all.max(1) as f32
+        };
+        for (k, q) in list.iter().enumerate() {
+            let r = 0.45 * rank(k, false) + 0.55 * rank(k, true);
+            self.grade[q.3] = if q.1 == District::Industry || r < 0.32 { 0 } else if r > 0.7 { 2 } else { 1 };
+        }
     }
 
     /// Стороны квартала, выходящие на улицу, длинные первыми.
@@ -1041,14 +1079,15 @@ impl City {
                 let (a, b) = (road.line[k], road.line[k + 1]);
                 let d = [b[0] - a[0], b[1] - a[1]];
                 let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(0.01);
-                let out = if self.r.chance(0.5) { out } else { -out };
+                let side = if self.r.chance(0.5) { 1.0 } else { -1.0 };
                 let along = d[1].abs() > d[0].abs();
-                let (w, h) = if along { (1.0, 2.0) } else { (2.0, 1.0) };
-                spots.push(((a[0] - d[1] / l * out - w).round() as i32, (a[1] + d[0] / l * out - h).round() as i32, along));
+                // Справа от оси едут вперёд, слева навстречу.
+                let ahead = if along { d[1] } else { d[0] } * side;
+                spots.push(((a[0] - d[1] / l * out * side, a[1] + d[0] / l * out * side), along, ahead < 0.0));
             }
         }
-        for (x, z, along) in spots {
-            self.park(x, z, along, false);
+        for (at, along, flip) in spots {
+            self.park_street(at, along, flip);
         }
     }
 }

@@ -3,7 +3,7 @@
 use crate::blocks::{ALL, L};
 use bevy::{
     asset::RenderAssetUsages,
-    image::{Image, ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
+    image::{CompressedImageFormats, Image, ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor, ImageType},
     render::render_resource::{Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor, TextureViewDimension},
 };
 
@@ -101,6 +101,23 @@ fn rect(u: f32, v: f32, r: [f32; 4], soft: f32) -> f32 {
 }
 fn px(c: Rgb, h: f32, r: f32) -> Px {
     Px { c, h, r, a: 1.0, glow: 0.0 }
+}
+
+/// Лист надписей на машинах: `assets/livery.png` набран шрифтом Oswald.
+fn livery(u: f32, v: f32) -> Rgb {
+    static SHEET: std::sync::OnceLock<(usize, Vec<u8>)> = std::sync::OnceLock::new();
+    let (side, data) = SHEET.get_or_init(|| {
+        let i = Image::from_buffer(include_bytes!("../assets/livery.png"), ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::MAIN_WORLD).expect("надписи зашиты в программу");
+        (i.width() as usize, i.data.expect("картинка только что прочитана"))
+    });
+    // Среднее по девяти точкам: слой вдвое мельче листа.
+    let at = |v: f32, d: usize| ((v * *side as f32) as usize + d).saturating_sub(1).min(side - 1);
+    let mut c = [0.0; 3];
+    for k in 0..9 {
+        let i = (at(v, k / 3) * side + at(u, k % 3)) * 4;
+        (0..3).for_each(|j| c[j] += data[i + j] as f32 / (255.0 * 9.0));
+    }
+    c
 }
 
 /// Доски: вдоль V, n штук по U. Волокна, щели, сучки.
@@ -1197,6 +1214,17 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         L::CarB => painted(u, v, rgb(0x2f4f6e), 91),
         L::CarC => painted(u, v, rgb(0xb5b1a3), 92),
         L::CarD => painted(u, v, rgb(0x4f6446), 93),
+        L::CarE => painted(u, v, rgb(0xd6d3c8), 104),
+        L::CarF => painted(u, v, rgb(0x24262a), 105),
+        L::CarG => painted(u, v, rgb(0xb09c74), 106),
+        L::CarH => painted(u, v, rgb(0xc99a32), 107),
+        L::CarSoot => {
+            // Краска выгорела: сажа, рыжее железо и белёсый пепел.
+            let (a, b) = (fbm(u, v, 4, 5, 108), fbm(u, v, 9, 4, 109));
+            let c = mix(mix(rgb(0x1b1917), rgb(0x5e3a24), step(0.46, 0.66, a)), rgb(0x857c70), step(0.64, 0.8, b) * 0.5);
+            px(c, 0.004 * b, 0.95)
+        }
+        L::Livery => px(mul(livery(u, v), 0.8 + 0.25 * fbm(u, v, 9, 4, 110)), 0.0, 0.45),
         L::CarGlass => {
             let f = fbm(u, v, 4, 4, 94);
             px(mix(rgb(0x141a1d), rgb(0x46504f), f * f), 0.0, 0.08 + 0.3 * f)
