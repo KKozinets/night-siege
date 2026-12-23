@@ -5,6 +5,7 @@ impl Horde {
     pub(crate) fn bodies_step(&mut self, env: &mut Env, humans: &[Human], dt: f32, hits: &mut Vec<(usize, f32)>) {
         self.budget = 70_000;
         self.roads = 4;
+        self.ahead.clear();
         // Поле расстояний до каждого человека, за которым гонятся. Пока его видит хоть одно тело, погоня знает, где он;
         // потом она идёт к месту, где его видели последний раз.
         for (k, h) in humans.iter().enumerate() {
@@ -18,7 +19,7 @@ impl Horde {
                     let c = &mut self.chase[k];
                     c.t = 0.2;
                     if n != c.at || c.field.is_empty() {
-                        c.field = hound(&env.city.w, env.nav, n, 90);
+                        c.field = hound(&env.city.w, env.nav, n, 90, std::mem::take(&mut c.field));
                         c.at = n;
                     }
                 }
@@ -35,6 +36,8 @@ impl Horde {
                 b.want = None;
             }
         }
+        self.rings(env, humans);
+        self.hold();
         let eyes = env.tune.eyes.clone();
         let mut sees_any = vec![false; humans.len()];
         let mut lost = vec![false; humans.len()];
@@ -162,7 +165,7 @@ impl Horde {
             });
             let way = &mut self.chase[k].sides[s];
             match place {
-                Some(n) if n != way.at || way.field.is_empty() => *way = Way { field: hound(&env.city.w, env.nav, n, 60), at: n },
+                Some(n) if n != way.at || way.field.is_empty() => *way = Way { field: hound(&env.city.w, env.nav, n, 60, std::mem::take(&mut way.field)), at: n },
                 Some(_) => {}
                 None => way.field.clear(),
             }

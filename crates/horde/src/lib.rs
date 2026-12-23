@@ -10,6 +10,7 @@ mod lairs;
 mod news;
 mod pack;
 mod path;
+mod ring;
 mod save;
 mod sense;
 mod tuning;
@@ -183,6 +184,12 @@ pub struct Horde {
     /// Рабочая память поиска пути: между шагами в ней ничего нужного нет.
     #[serde(skip)]
     maze: path::Maze,
+    /// Клетка и тело погони, которое в ней стоит или уже шагает в неё. Собирается заново каждый шаг.
+    #[serde(skip)]
+    held: Map<u32, usize>,
+    /// Какая стая считает маршрут до этой клетки. На один шаг.
+    #[serde(skip)]
+    ahead: Map<u32, usize>,
 }
 
 impl Horde {
@@ -254,10 +261,12 @@ impl Horde {
     pub fn node_of(&self, nav: &Nav, i: usize) -> Cell {
         nav.cells[self.bodies[i].node as usize]
     }
-    /// Поставить тело i на клетку графа node и пустить в погоню за человеком who. Для проверок.
+    /// Поставить тело i на клетку графа node и пустить в погоню за человеком who, которого оно видит. Для проверок.
     pub fn put(&mut self, i: usize, p: V3, node: u32, who: usize) {
         let b = &mut self.bodies[i];
-        (b.p, b.node, b.aware, b.saw, b.sees) = (p, node, 1.0, Some(p), true);
+        (b.p, b.node, b.aware, b.saw) = (p, node, 1.0, Some(p));
+        // Только что заметило: иначе тело, которое случайно стоит спиной, теряет человека на первом же шаге.
+        (b.sees, b.since) = (true, 0.0);
         b.hunt(i, who, 0.0);
     }
     /// Мёртвое тело рядом с точкой.
