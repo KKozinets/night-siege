@@ -19,13 +19,16 @@ mod mesher;
 #[path = "../../../../src/relief.rs"]
 #[allow(dead_code)]
 mod relief;
+#[path = "../../../../src/shore.rs"]
+#[allow(dead_code)]
+mod shore;
 #[path = "../../../../src/trim.rs"]
 #[allow(dead_code)]
 mod trim;
 use mesher::*;
 use decor::Trim;
 fn main() {
-    let w = citygen::City::shared(3).w;
+    let w = citygen::City::shared(3, citygen::Size::default()).w;
     for (name, x, z) in [("центр", 648, 498), ("жилой", 398, 734), ("окраина", 226, 600)] {
         for detail in [Detail::Far, Detail::Trees, Detail::Mid, Detail::Fine] {
             let mut by: std::collections::BTreeMap<(usize, String), (usize, usize, usize)> = Default::default();

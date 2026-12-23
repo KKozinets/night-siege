@@ -82,7 +82,7 @@ pub struct Body {
     pub(crate) off: [f32; 2],
     pub(crate) turn: f32,
     /// Своя скорость: одни волочат ноги, другие идут бодрее.
-    pace: f32,
+    pub(crate) pace: f32,
     /// Бежит туда, где громко шумели.
     pub(crate) rush: bool,
     /// В какую сторону тело обходит человека в этой погоне. None — идёт прямо.
@@ -429,7 +429,9 @@ impl Horde {
         let v = [to[0] - b.p[0], to[2] - b.p[2]];
         let l = (v[0] * v[0] + v[1] * v[1]).sqrt();
         // Из-за одного тела на подоконнике ждут и остальные: у окна человек выигрывает время.
-        let run = if ledge(&env.city.w, c) || ledge(&env.city.w, env.nav.cells[b.node as usize]) { run.min(OVER * legs) } else { run };
+        let h = env.nav.cells[b.node as usize];
+        let way = [c[0] - h[0], c[2] - h[2]];
+        let run = if h[1] != c[1] && (ledge(&env.city.w, c, way) || ledge(&env.city.w, h, way)) { run.min(OVER * legs) } else { run };
         let s = run * dt;
         b.speed = run;
         b.walk += s * 2.4;

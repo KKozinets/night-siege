@@ -1,0 +1,23 @@
+Записи шагов
+
+Все исходные записи отданы в общественное достояние (CC0 1.0 или Public Domain): их можно менять и использовать
+в игре без условий. Файлы здесь собраны из них скриптом tools/steps/steps.py, формат wav, 32 кГц, G.711.
+Условия взяты из файлов copyright и README пакетов Ubuntu 24.04, откуда и скачаны записи.
+
+step_lth1–4: шаг в обуви, пятка, носок и шорох кожи. Есть во всех файлах, в gravel тише остального.
+    https://opengameart.org/content/footsteps-leather-cloth-armor
+    Public Domain по файлу copyright пакета crossfire-client 1.75.0-2build4.
+
+footsteps/gravel: шаги по гравию, автор Ali_6868. В hard, gravel.
+    https://freesound.org/people/Ali_6868/packs/21608/
+    CC0 1.0 по файлу copyright пакета cdogs-sdl-data 2.0.0+dfsg-1.
+
+default_sand_footstep: шаги по песку, автор worthahep88. В grass, drag.
+    https://freesound.org/people/worthahep88/sounds/319224/
+default_metal_footstep: шаги по железу, автор mypantsfelldown. В metal.
+    https://freesound.org/people/mypantsfelldown/sounds/398937/
+default_dig_snappy: шорох веток, автор blukotek. В grass.
+    https://freesound.org/people/blukotek/sounds/251660/
+    Все три CC0 1.0 по README.txt мода default в пакете minetest-data 5.6.1+dfsg+~1.9.0mt8+dfsg-4build3.
+
+CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
