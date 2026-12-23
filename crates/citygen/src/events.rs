@@ -252,8 +252,9 @@ impl City {
         let wards: Vec<Rect> = self.places.iter().filter(|p| p.kind == Kind::Hospital).map(|p| p.r).collect();
         let light = |b: B| matches!(b, B::Air | B::Bench | B::Bin | B::Flowers | B::Crop | B::Hedge);
         let mut best: Option<(i32, Rect, u8)> = None;
-        for z in (A + 4..E - 24).step_by(2) {
-            for x in (A + 4..E - 24).step_by(2) {
+        let (lo, hi) = (self.size.lo() + 4, self.size.hi() - 24);
+        for z in (lo..hi).step_by(2) {
+            for x in (lo..hi).step_by(2) {
                 if self.roofed(x, z) || self.wet(x, z, 4) || self.w.get([x, G + 2, z]) != B::Air {
                     continue;
                 }

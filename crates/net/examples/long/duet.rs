@@ -26,6 +26,9 @@ struct Truth {
     day: u32,
     edits: BTreeMap<Cell, B>,
     opened: Set<Cell>,
+    /// Обысканные, где что-то осталось, и вынесенные до игроков.
+    kept: Set<Cell>,
+    bare: Set<Cell>,
     parts: Vec<u32>,
     drops: Vec<sim::Drop>,
     traps: Vec<Trap>,
@@ -91,6 +94,8 @@ fn truth(g: &Game, n: u32) -> Truth {
         day: g.day,
         edits: g.c.w.edits.iter().map(|c| (*c, g.c.w.get(*c))).collect(),
         opened: g.opened.clone(),
+        kept: g.opened.iter().filter(|c| g.kept(**c)).copied().collect(),
+        bare: g.c.boxes.iter().map(|b| b.0).filter(|c| g.bare(*c)).collect(),
         parts: g.parts.clone(),
         drops: g.drops.clone(),
         traps: g.traps.iter().map(|t| Trap { t: 0.0, ..*t }).collect(),
@@ -178,6 +183,9 @@ fn differ(c: &Client, t: &Truth) -> Vec<String> {
         }
     };
     say(v.opened != t.opened, "обысканные ящики");
+    say(v.kept != t.kept, "остатки в ящиках");
+    // Список приходит один раз; обысканный ящик вынесенным уже не считается.
+    say(v.bare.iter().filter(|c| !v.opened.contains(*c)).copied().collect::<Set<Cell>>() != t.bare, "вынесенные ящики");
     say(v.parts != t.parts, "детали машины");
     say(v.drops != t.drops, "вещи на земле");
     say(v.traps != t.traps, "ловушки");
