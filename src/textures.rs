@@ -99,6 +99,19 @@ fn inner(x: f32, y: f32, wx: f32, wy: f32) -> f32 {
 fn rect(u: f32, v: f32, r: [f32; 4], soft: f32) -> f32 {
     step(r[0] - soft, r[0] + soft, u) * (1.0 - step(r[2] - soft, r[2] + soft, u)) * step(r[1] - soft, r[1] + soft, v) * (1.0 - step(r[3] - soft, r[3] + soft, v))
 }
+/// Рябь на воде, м: много волн под разными углами вокруг одного ветра. Числа волн целые, поэтому края сходятся.
+fn ripples(u: f32, v: f32) -> f32 {
+    let mut h = 0.0;
+    for i in 0..22 {
+        let k = 3.0 * 1.13f32.powi(i);
+        let a = (hash(i, 1, 130) - 0.5) * 2.6 + 1.2;
+        let (x, y) = ((k * a.cos()).round(), (k * a.sin()).round());
+        let s = ((u * x + v * y + hash(i, 2, 130)) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+        // Гребни острее впадин.
+        h += s.powf(1.5) * 0.62 / k.powf(1.15);
+    }
+    h * 0.5
+}
 fn px(c: Rgb, h: f32, r: f32) -> Px {
     Px { c, h, r, a: 1.0, glow: 0.0 }
 }
@@ -547,7 +560,8 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         }
         L::Water => {
             let f = fbm(u, v, 5, 4, 9);
-            let mut p = px(mix(rgb(0x142b28), rgb(0x27433c), f), f * 0.03, 0.08);
+            // Рябь: её наклоны читает water.wesl, цвет слоя идёт на лужи и мелочи.
+            let mut p = px(mix(rgb(0x142b28), rgb(0x27433c), f), ripples(u, v), 0.08);
             // Вода мутная: дно в ней едва видно и только у самого берега.
             p.a = 0.955;
             p
