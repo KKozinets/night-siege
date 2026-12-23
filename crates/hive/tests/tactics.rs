@@ -83,7 +83,9 @@ fn storm_works_in_real_houses() {
             let doors = gates(&g.c, &g.nav, &g.links, p);
             stand(&mut g, k[0], doors[0].post);
             command(&mut g, &Order::new(k[0], Act::Search, format!("{}", p + 1))).expect("дом штурмуют");
-            let (by, done) = enter(&mut g, p, 420.0);
+            // Восемь тел проходят подъезды по порядку: на этаж уходит не больше минуты.
+            let most = g.c.places[p].floors as f32 * 60.0;
+            let (by, done) = enter(&mut g, p, most);
             let left = if let horde::Task::Search { left, total } = &g.horde.groups[k[0]].task { (left.len(), *total) } else { (0, 0) };
             (seed, p + 1, g.c.places[p].floors, by, done, left)
         }).collect::<Vec<_>>()

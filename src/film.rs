@@ -79,6 +79,8 @@ pub struct Place {
     /// Дом, где началась партия: середина, крыша и название.
     pub home: Vec3,
     pub roof: f32,
+    /// Высота, на которой самолёт проходит над двором: выше всех крыш на своём пути.
+    pub over: f32,
     pub name: String,
     /// Откуда дом видно с земли и куда смотреть.
     yard: (Vec3, Vec3),
@@ -195,7 +197,9 @@ impl Place {
         let wall = Vec3::new(edge, top(w, edge, z), z);
         let (at, yaw) = crate::airfield::stand(&c.field);
         let park = (at, Quat::from_rotation_y(yaw) * Vec3::NEG_Z);
-        Place { strip, park, rise, climb, home, roof, name, yard: yard(w, r, home, roof, sun), wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 }
+        let yard = yard(w, r, home, roof, sun);
+        let over = (0..=60).map(|k| pass(yard, k as f32 / 10.0)).flat_map(|p| [(0.0, 0.0), (5.0, 0.0), (-5.0, 0.0), (0.0, 5.0), (0.0, -5.0)].map(|(x, z)| top(w, p.x + x, p.z + z))).fold(roof + 8.0, |a, h| a.max(h + 5.0));
+        Place { over, strip, park, rise, climb, home, roof, name, yard, wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 }
     }
 
     /// Точка полосы: вдоль, вправо, вверх.
@@ -247,11 +251,7 @@ impl Place {
                 Fly { at, yaw: heading(d), pitch: 0.04, roll: 0.46, speed: r * w }
             }
             Shot::Yard => {
-                let (eye, look) = self.yard;
-                let view = (look - eye).with_y(0.0).normalize_or(Vec3::X);
-                // Над краем крыши, поперёк кадра и немного от нас.
-                let d = (view * 0.35 + right(view)).normalize();
-                Fly { at: look.with_y(self.roof + 8.0) + view * 5.0 + d * (s - 3.5) * 27.0, yaw: heading(d), pitch: 0.03, roll: -0.10, speed: 27.0 }
+                Fly { at: pass(self.yard, s).with_y(self.over), yaw: heading(pass(self.yard, 1.0) - pass(self.yard, 0.0)), pitch: 0.03, roll: -0.10, speed: 27.0 }
             }
             Shot::Wall => {
                 let d = Vec3::X * self.out;
@@ -322,7 +322,7 @@ impl Place {
                 let (eye, look) = self.yard;
                 // Сперва двор и окна, потом взгляд уходит вверх за самолётом.
                 let up = smooth(1.0, 2.9, s);
-                let to = look.lerp(look.with_y(self.roof + 2.0), up * 0.88);
+                let to = look.lerp(look.with_y(self.over - 6.0), up * 0.88);
                 (see(eye + hand(s, 0.015, 9.0), to), 60.0, 6.0, None)
             }
             Shot::Wall => {
@@ -391,6 +391,12 @@ fn strip(c: &City) -> Strip {
     let r = c.field.strip[0];
     let dir = (b - a).with_y(0.0).normalize_or(Vec3::X);
     Strip { from: a.with_y((G + 1) as f32), dir, long: a.distance(b), wide: r.w().min(r.d()) as f32 }
+}
+
+/// Где самолёт над двором на секунде s: над краем крыши, поперёк кадра и немного от нас. Высота здесь не считается.
+fn pass((eye, look): (Vec3, Vec3), s: f32) -> Vec3 {
+    let view = (look - eye).with_y(0.0).normalize_or(Vec3::X);
+    look + view * 5.0 + (view * 0.35 + right(view)).normalize() * (s - 3.5) * 27.0
 }
 
 /// Откуда смотреть на дом с земли: открытое место в полутора десятках метров, лучше со стороны, где окна заколочены и светит солнце.

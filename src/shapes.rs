@@ -179,7 +179,7 @@ impl Solid {
                 let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
                 let (ru, rw, half) = (b.size[u] * 0.5, b.size[w] * 0.5, b.size[axis] * 0.5);
                 let thick = ru.max(rw);
-                let sides = if thick < 0.008 { 6 } else if thick < 0.03 { 10 } else { 16 };
+                let sides = if thick < 0.012 { 5 } else if thick < 0.03 { 7 } else if thick < 0.07 { 9 } else if thick < 0.25 { 12 } else { 16 };
                 let lip = (thick * 0.25).min(half * 0.5).min(0.01);
                 // Торец, фаска, стенка, фаска, торец.
                 let rings = [(-half, 1.0, 0.8, -1.0), (-half, 1.0, 0.86, -0.7), (-half + lip, 1.0, 1.0, 0.0), (half - lip, k, 1.0, 0.0), (half, k, 0.86, 0.7), (half, k, 0.8, 1.0)];

@@ -237,6 +237,7 @@ impl City {
             .copied()
             .filter(|&c| {
                 self.w.get(c) == B::Air
+                    && self.w.get([c[0], c[1] + 3, c[2]]) != B::Air
                     && !drawn(c)
                     && self.w.get([c[0], c[1] - 1, c[2]]) != B::Stair
                     && c != self.start

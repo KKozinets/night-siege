@@ -129,6 +129,8 @@ fn pack_checks_a_broken_window_without_a_mind() {
         checking = checking.max(g.horde.bodies.iter().filter(|b| matches!(b.mode, Mode::Look { .. })).count());
         best = g.horde.bodies.iter().map(|b| dist(b.p, at)).fold(best, f32::min);
     }
-    assert!((2..=4).contains(&checking), "проверяют {checking} тел");
+    // Кому слышно громко, бегут; остальные проверяют втроём. Больше, чем бежит на громкий звук, не срывается никто.
+    let most = g.rules.horde.hearing.act.run.most;
+    assert!((2..=most).contains(&checking), "проверяют {checking} тел");
     assert!(best < 6.0, "за 20 с никто не дошёл, ближайший в {best}");
 }
