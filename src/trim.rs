@@ -1,7 +1,7 @@
 //! Отделка домов снаружи: цоколь, пояса и карнизы, углы, наличники и отливы, козырьки, водостоки, парапеты, вентиляция и антенны.
 //! Что ставить, зависит от материала стены: у панельного дома отливы и кондиционеры, у оштукатуренного русты, у деревянного доски.
 use crate::blocks::*;
-use crate::mesher::{S, SKY};
+use crate::mesher::{S, SKY, trunk};
 use crate::relief::*;
 use world::*;
 
@@ -31,9 +31,9 @@ impl Ctx<'_> {
     fn street(&self, f: Cell) -> bool {
         !full(self.get(f)) && !pane(self.get(f)) && !is_door(self.get(f)) && self.l.of(self.r, f).0 >= 9 && indoors(f, &|c| self.r.get(c)).is_none()
     }
-    /// Стена, которую рисует куб.
+    /// Стена, которую рисует куб. Отдельный столб — брус тоньше клетки: доски вокруг него висели бы в воздухе.
     fn wall(&self, c: Cell) -> Option<Style> {
-        self.style(c).filter(|_| !self.k.carved(c))
+        self.style(c).filter(|_| !self.k.carved(c) && !trunk(self.r, c))
     }
     /// Отделка клетки. Столб в углу деревянного дома — та же обшивка.
     fn style(&self, c: Cell) -> Option<Style> {
