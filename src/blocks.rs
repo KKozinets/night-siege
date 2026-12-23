@@ -194,7 +194,7 @@ pub fn full(b: B) -> bool {
     use B::*;
     matches!(
         b,
-        Grass | Dirt | Sand | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Rail | Gravel | Log | Burnt | Slime | Cloth | Moss | Snow | BrickW | StuccoR | StuccoB | PanelT | Carpet | Parquet | Lino | StuccoY | Clinker | Siding | Paver | Granite | Hedge
+        Grass | Dirt | Sand | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Rail | Gravel | Log | Burnt | Slime | Cloth | Moss | Snow | BrickW | StuccoR | StuccoB | PanelT | Carpet | Parquet | Lino | StuccoY | Clinker | Siding | Paver | Granite | Hedge | Chalk
     )
 }
 /// Куб с дырявой текстурой.
@@ -252,7 +252,9 @@ pub fn wreck(b: B) -> bool {
 /// Пол под клеткой, если она в помещении: над ней есть потолок, под ней настелен пол.
 pub fn indoors(c: Cell, get: &impl Fn(Cell) -> B) -> Option<B> {
     let roof = (1..=FLOOR).map(|d| get([c[0], c[1] + d, c[2]])).any(|b| b.floor() || wreck(b) || matches!(b, B::Roof | B::RoofR | B::WoodD));
-    let floor = (1..=FLOOR).map(|d| get([c[0], c[1] - d, c[2]])).find(|b| full(*b))?;
+    let below = |c: Cell| (1..=FLOOR).map(|d| get([c[0], c[1] - d, c[2]])).find(|b| full(*b) || *b == B::Ladder);
+    // Над люком с лестницей пол тот же, что рядом.
+    let floor = below(c).filter(|b| *b != B::Ladder).or_else(|| TURNS.iter().filter_map(|d| below(add(c, *d))).find(|b| b.floor()))?;
     // Выгоревший или заросший пол: стены всё равно в обоях, а каких, видно по уцелевшему полу рядом.
     let floor = if wreck(floor) {
         let d = (1..=FLOOR).find(|d| full(get([c[0], c[1] - d, c[2]]))).unwrap_or(1);
@@ -292,9 +294,9 @@ pub fn face(b: B, dir: usize, at: Cell, get: &impl Fn(Cell) -> B) -> L {
         }
     }
     match b {
-        B::Grass if up => L::Grass,
-        B::Grass if down => L::Dirt,
-        B::Grass => L::GrassSide,
+        B::Grass | B::Chalk if up => L::Grass,
+        B::Grass | B::Chalk if down => L::Dirt,
+        B::Grass | B::Chalk => L::GrassSide,
         B::Dirt => L::Dirt,
         B::Sand => L::Sand,
         B::Asphalt => L::Asphalt,
@@ -767,13 +769,28 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         }
         B::Cross => {
             // Православный: короткая верхняя перекладина, длинная средняя, нижняя.
-            let l = if full(below) && !matches!(below, B::Grass | B::Dirt | B::Sand) { L::Metal } else { L::WoodD };
+            let l = if full(below) && !matches!(below, B::Grass | B::Chalk | B::Dirt | B::Sand) { L::Metal } else { L::WoodD };
             s.pieces.push(brick([0.45, 0.0, 0.45], [0.55, 1.0, 0.55], l));
             s.pieces.push(brick([0.36, 0.82, 0.46], [0.64, 0.88, 0.54], l));
             s.pieces.push(brick([0.2, 0.62, 0.46], [0.8, 0.7, 0.54], l));
             s.pieces.push(brick([0.34, 0.3, 0.46], [0.66, 0.36, 0.54], l));
         }
         B::Post => {
+            // Перекладина на двух столбах, как у футбольных ворот: лежит по низу клетки.
+            let held = |c: Cell| {
+                let b = get(add(c, [0, -1, 0]));
+                b == B::Post || full(b)
+            };
+            let beam = TURNS.map(|d| get(add(c, d)) == B::Post && !(held(c) && held(add(c, d))));
+            for (k, _) in beam.iter().enumerate().filter(|b| *b.1) {
+                s.pieces.push(brick([0.45, 0.0, 0.5], [0.55, 0.1, 1.0], L::Metal).turn(k));
+            }
+            if beam.contains(&true) {
+                if held(c) {
+                    s.pieces.push(brick([0.445, 0.0, 0.445], [0.555, 0.105, 0.555], L::Metal));
+                }
+                return s;
+            }
             s.pieces.push(brick([0.45, 0.0, 0.45], [0.55, 1.0, 0.55], L::Metal));
             if low && full(below) {
                 // Чугунное основание.

@@ -71,6 +71,23 @@ pub(crate) fn toll(w: &World, nav: &Nav, n: u32) -> u16 {
     if shut(w.get(nav.cells[n as usize])) { 60 } else { 1 }
 }
 
+/// Один шаг обхода от цели: из клетки c в соседние. Так считают маршруты и `Horde::waves`, и сохранение, когда восстанавливает их.
+pub(crate) fn flood(w: &World, nav: &Nav, c: u32, flow: &mut [u16], wave: &mut VecDeque<u32>) {
+    let at = flow[c as usize];
+    for n in nav.near[c as usize] {
+        // Дешевле шага не войти: почти все соседи уже посчитаны, и смотреть, что там за блок, незачем.
+        if n == NONE || flow.get(n as usize).is_none_or(|&v| v <= at.saturating_add(1)) {
+            continue;
+        }
+        let k = at.saturating_add(toll(w, nav, n));
+        // Через дом дошли раньше, а в обход вышло короче: шаги пересчитываются.
+        if k < flow[n as usize] && leads(nav, n, c) {
+            flow[n as usize] = k;
+            wave.push_back(n);
+        }
+    }
+}
+
 impl Horde {
     /// Выполнить приказ из записи. Ошибка — такого приказа в этой партии быть не могло, запись испорчена.
     pub fn obey(&mut self, nav: &Nav, city: &City, rng: &mut Rng, o: Order) -> Result<(), String> {
@@ -99,6 +116,7 @@ impl Horde {
     /// Новый приказ стае. Тела без дела сразу берутся за него.
     pub fn order(&mut self, rng: &mut Rng, g: usize, task: Task, what: String, spots: Vec<u32>, place: Option<usize>) {
         self.said.push(Order::Task { g, task: task.clone(), what: what.clone(), spots: spots.clone(), place });
+        self.leave_route(g);
         self.groups[g] = Group::new(task, what, spots, place, false);
         for b in self.bodies.iter_mut().filter(|b| b.group == g && b.mode == Mode::Duty) {
             b.path.clear();
@@ -161,10 +179,47 @@ impl Horde {
                 if (2..12).any(|y| env.city.w.get([to[0], to[1] + y, to[2]]).solid()) {
                     continue;
                 }
+                // Прежний маршрут вёл к старому месту.
+                self.leave_route(g);
                 self.groups[g].spots = yard(&env.city.w, env.nav, n, PER * 5, SPREAD);
                 break;
             }
         }
+    }
+
+    /// Чей маршрут ведёт стаю g от клетки a; None — туда ещё не досчитали. Стаи, посланные в одно место, идут по одному маршруту:
+    /// его считает и хранит одна из них, иначе осада из полусотни стай считала бы и держала в памяти полсотни одинаковых полей.
+    pub(crate) fn route(&mut self, len: usize, g: usize, a: u32) -> Option<usize> {
+        let &goal = self.groups[g].spots.first()?;
+        let ahead = self.ahead.get(&goal).copied().or_else(|| (0..self.groups.len()).find(|&o| !self.groups[o].flow.is_empty() && self.groups[o].spots.first() == Some(&goal)));
+        if let Some(o) = ahead {
+            self.ahead.insert(goal, o);
+            let s = &mut self.groups[o];
+            // Когда обошли всё, что могли, ждать нечего: дороги туда нет, и дальше решает поиск пути.
+            if s.flow.get(a as usize).is_some_and(|&v| v != FAR) || s.wave.is_empty() {
+                return Some(o);
+            }
+            s.wait = true;
+        } else if self.roads > 0 {
+            self.roads -= 1;
+            let s = &mut self.groups[g];
+            s.flow = vec![FAR; len];
+            s.flow[goal as usize] = 0;
+            (s.wave, s.done, s.wait) = (VecDeque::from([goal]), 0, true);
+            self.ahead.insert(goal, g);
+        }
+        None
+    }
+
+    /// Стае g маршрут больше не нужен. Если по нему ещё идут другие, он переходит к ним.
+    fn leave_route(&mut self, g: usize) {
+        let s = &mut self.groups[g];
+        let (flow, wave, done) = (std::mem::take(&mut s.flow), std::mem::take(&mut s.wave), std::mem::take(&mut s.done));
+        let goal = s.spots.first().copied();
+        if !flow.is_empty()
+            && let Some(o) = self.groups.iter_mut().enumerate().find(|(o, s)| *o != g && !s.arrived && s.flow.is_empty() && s.spots.first().copied() == goal).map(|o| o.1) {
+                (o.flow, o.wave, o.done) = (flow, wave, done);
+            }
     }
 
     /// Стая выполнила приказ: сообщить разуму один раз.
@@ -202,7 +257,7 @@ impl Horde {
                 self.groups[g].arrived = true;
                 self.groups[g].drift = STALE;
                 // Дорога больше не нужна: отставшие посчитают её заново, если далеко.
-                (self.groups[g].flow, self.groups[g].wave, self.groups[g].done) = Default::default();
+                self.leave_route(g);
                 let what = self.groups[g].what.clone();
                 let search = matches!(self.groups[g].task, Task::Search { .. });
                 events.push(Event::Done { g, what, search, place: self.groups[g].place });
@@ -216,25 +271,14 @@ impl Horde {
     /// Маршруты стай считаются понемногу, чтобы игра не дёргалась, и только до тех тел, которым они нужны. Вызывать в начале шага.
     /// Запертую дверь стая обходит, а ломает, только если другого пути нет или он длиннее на два квартала.
     pub fn waves(&mut self, w: &World, nav: &Nav) {
-        let mut left = 90_000;
+        let mut left = 45_000;
         for g in self.groups.iter_mut().filter(|g| g.wait) {
             g.wait = left == 0;
             while left > 0 {
                 let Some(c) = g.wave.pop_front() else { break };
                 left -= 1;
                 g.done += 1;
-                let at = g.flow[c as usize];
-                for n in nav.near[c as usize] {
-                    if n == NONE {
-                        continue;
-                    }
-                    let k = at.saturating_add(toll(w, nav, n));
-                    // Через дом дошли раньше, а в обход вышло короче: шаги пересчитываются.
-                    if g.flow.get(n as usize).is_some_and(|&v| v > k) {
-                        g.flow[n as usize] = k;
-                        g.wave.push_back(n);
-                    }
-                }
+                flood(w, nav, c, &mut g.flow, &mut g.wave);
             }
         }
     }

@@ -10,6 +10,8 @@ mod lairs;
 mod news;
 mod pack;
 mod path;
+mod peek;
+mod ring;
 mod save;
 mod sense;
 mod tuning;
@@ -17,9 +19,10 @@ mod tuning;
 pub use body::{Body, Mode, Side};
 pub use pack::{Group, Order, Task};
 pub use path::around;
+pub use peek::Whisper;
 pub use save::Flow;
 pub use tuning::{Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
-use path::{hound, reach, shut, stroll, yard};
+use path::{hound, leads, reach, shut, stroll, yard};
 
 use citygen::{A, City, E};
 use news::{News, Note};
@@ -183,6 +186,12 @@ pub struct Horde {
     /// Рабочая память поиска пути: между шагами в ней ничего нужного нет.
     #[serde(skip)]
     maze: path::Maze,
+    /// Клетка и тело погони, которое в ней стоит или уже шагает в неё. Собирается заново каждый шаг.
+    #[serde(skip)]
+    held: Map<u32, usize>,
+    /// Какая стая считает маршрут до этой клетки. На один шаг.
+    #[serde(skip)]
+    ahead: Map<u32, usize>,
 }
 
 impl Horde {
@@ -212,10 +221,14 @@ impl Horde {
         self.settle(env, start, groups as f32 / GROUPS as f32);
     }
 
+    /// Места стаи у клетки at.
+    fn ground(env: &Env, at: u32, task: &Task) -> Vec<u32> {
+        if matches!(task, Task::Ambush) { around(env.nav, at, PER * 5, 3) } else { yard(&env.city.w, env.nav, at, PER * 5, SPREAD) }
+    }
+
     /// Новая стая у клетки at.
     fn pack(&mut self, env: &mut Env, at: u32, task: Task, size: usize) {
-        let skip = if matches!(task, Task::Ambush) { 3 } else { SPREAD };
-        let (g, spots) = (self.groups.len(), if skip == SPREAD { yard(&env.city.w, env.nav, at, PER * 5, skip) } else { around(env.nav, at, PER * 5, skip) });
+        let (g, spots) = (self.groups.len(), Self::ground(env, at, &task));
         for k in 0..size {
             let n = spots[(k * 7) % spots.len()];
             let breed = env.tune.breeds.passer(env.rng);
@@ -250,10 +263,12 @@ impl Horde {
     pub fn node_of(&self, nav: &Nav, i: usize) -> Cell {
         nav.cells[self.bodies[i].node as usize]
     }
-    /// Поставить тело i на клетку графа node и пустить в погоню за человеком who. Для проверок.
+    /// Поставить тело i на клетку графа node и пустить в погоню за человеком who, которого оно видит. Для проверок.
     pub fn put(&mut self, i: usize, p: V3, node: u32, who: usize) {
         let b = &mut self.bodies[i];
         (b.p, b.node, b.aware, b.saw) = (p, node, 1.0, Some(p));
+        // Только что заметило: иначе тело, которое случайно стоит спиной, теряет человека на первом же шаге.
+        (b.sees, b.since) = (true, 0.0);
         b.hunt(i, who, 0.0);
     }
     /// Мёртвое тело рядом с точкой.
@@ -296,7 +311,7 @@ impl Horde {
         b.hp -= if quiet { 100.0 } else { dmg };
         // Удар сбивает замах, но не подряд: иначе одно тело в дверях можно было бы держать оглушённым, сколько хватит сил.
         if b.stun <= -body::STEADY || quiet {
-            b.stun = 0.55;
+            b.stun = b.stun.max(0.55);
         }
         b.aware = b.aware.max(if quiet { 0.0 } else { 0.8 });
         let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);

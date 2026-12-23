@@ -192,7 +192,7 @@ impl<'a> Walker<'a> {
     fn opens(&self, c: Cell) -> bool {
         inside(c) && {
             let b = self.w.get(c);
-            !b.solid() || matches!(b, B::Door | B::Locked | B::Boards | B::Glass)
+            !b.solid() || matches!(b, B::Door | B::Locked | B::Boards | B::Planks | B::Glass)
         }
     }
     fn fits(&self, c: Cell) -> bool {
@@ -361,6 +361,8 @@ pub fn check(c: &City, nav: &Nav) -> Report {
     }
 
     // Комнаты и подвалы.
+    // Бетон и гранит здесь не стена: из них полы гаражей, цехов и проездов.
+    let masonry = |c: Cell| Some(w.get([c[0], c[1] - 1, c[2]])).is_some_and(|b| crate::stories::outer_wall(b) && !matches!(b, B::Concrete | B::Granite));
     for (i, &at) in nav.cells.iter().enumerate() {
         let p = place(at);
         let low = at[1] <= G - 2;
@@ -370,7 +372,9 @@ pub fn check(c: &City, nav: &Nav) -> Report {
             // Без потолка это не комната, а крыша или карниз соседнего дома.
             && (at[1] + 2..NY).any(|y| w.get([at[0], y, at[2]]) != B::Air)
             // И козырёк крыльца под свесом тоже.
-            && (w.get([at[0], at[1] - 1, at[2]]) != B::Metal || w.get([at[0], at[1] - 2, at[2]]) != B::Air);
+            && (w.get([at[0], at[1] - 1, at[2]]) != B::Metal || w.get([at[0], at[1] - 2, at[2]]) != B::Air)
+            // И верх чужого эркера в срезанном углу дома, под балконом соседа: стоят на стене, а пола рядом нет.
+            && !(masonry(at) && SIDES.iter().map(|(x, z)| [at[0] + x, at[1], at[2] + z]).all(|n| masonry(n) || !w.get([n[0], n[1] - 1, n[2]]).solid()));
         if !low && !room {
             continue;
         }

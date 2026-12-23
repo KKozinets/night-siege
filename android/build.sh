@@ -59,7 +59,8 @@ with zipfile.ZipFile(f"{work}/base.apk", "a") as z:
     for abi in sorted(os.listdir(f"{work}/apk/lib")):
         z.write(f"{work}/apk/lib/{abi}/libnight_siege.so", f"lib/{abi}/libnight_siege.so", zipfile.ZIP_DEFLATED, compresslevel=9)
 PY
-"$tools/zipalign$exe" -f -P 16 4 "$work/base.apk" "$work/aligned.apk"
+# -z пережимает Zopfli: на пару минут дольше, на несколько процентов меньше.
+"$tools/zipalign$exe" -f -z -P 16 4 "$work/base.apk" "$work/aligned.apk"
 key=$(slash "${NIGHT_SIEGE_KEY:-$HOME/.android/night-siege.keystore}")
 mkdir -p "$(dirname "$key")"
 [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug" 2>/dev/null

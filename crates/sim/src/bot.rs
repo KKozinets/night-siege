@@ -167,7 +167,8 @@ impl Bot {
             i.yaw = math::atan2(-v[0], -v[2]);
             i.pitch = math::atan2(v[1], (v[0] * v[0] + v[2] * v[2]).sqrt());
         };
-        let Some(here) = g.nav.snap(cell(me.p)) else { return Drive::Lift(i) };
+        // Падает с высоты: скоро приземлится сам. Поднятый в воздухе не опустился бы уже никогда.
+        let Some(here) = g.nav.snap(cell(me.p)) else { return if me.ground { Drive::Lift(i) } else { Drive::Step(i) } };
         let goal = [(1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (0, 4), (-1, 1), (2, 1)].iter().flat_map(|(x, z)| [0, -1].map(|y| [c[0] + x, c[1] + y, c[2] + z])).filter_map(|c| g.nav.at(c)).find(|&n| g.main(n));
         let Some(goal) = goal else {
             if car {

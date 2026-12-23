@@ -36,7 +36,9 @@ fn idle_bodies_wander() {
         }
     }
     let (walking, close) = (walking as f32 / all as f32, close as f32 / all as f32);
-    let moved = g.horde.bodies.iter().zip(&from).filter(|(b, p)| dist(b.p, **p) > 10.0).count() as f32 / from.len() as f32;
+    // Жильцы больниц, вокзала и других людных мест никуда не уходят по замыслу: считаем уличных.
+    let street = || g.horde.bodies.iter().zip(&from).filter(|(b, _)| !g.horde.groups[b.group].lair);
+    let moved = street().filter(|(b, p)| dist(b.p, **p) > 10.0).count() as f32 / street().count() as f32;
     println!("идут {walking:.2}, вплотную {close:.2}, ушли дальше десяти клеток {moved:.2}");
     assert!((0.3..0.9).contains(&walking), "идут {walking}");
     assert!(close < 0.15, "вплотную {close}");
@@ -181,6 +183,18 @@ fn low_perch_is_not_safe() {
     assert!(g.players[0].hp < 100.0, "тело стоит под забором и не бьёт: человек {:?}, тело {:?} {:?} замах {}", g.players[0].p, b.p, b.mode, b.hit);
 }
 
+/// Все связи графа путей двусторонние. Поле шагов считают от человека, а тела идут по нему к человеку: со связью в одну сторону
+/// погоня вставала у подножия пожарной лестницы, а человек висел над ней сутками.
+#[test]
+fn every_step_has_a_way_back() {
+    for seed in [3, 8] {
+        let g = Game::new(seed);
+        let near = |n: u32| g.nav.near[n as usize].into_iter().filter(|m| *m != NONE);
+        let odd = (0..g.nav.cells.len() as u32).find_map(|n| near(n).find(|&m| !near(m).any(|k| k == n)).map(|m| (g.nav.cells[n as usize], g.nav.cells[m as usize])));
+        assert_eq!(odd, None, "сид {seed}: туда можно, обратно нельзя");
+    }
+}
+
 /// Крыша с пожарной лестницей — передышка, а не убежище: стая видела, куда человек полез, поднимается следом и достаёт.
 #[test]
 fn roof_is_not_safe() {
@@ -269,6 +283,100 @@ fn uniforms_are_tougher() {
     let street = g.horde.bodies.iter().filter(|b| !g.horde.groups[b.group].lair);
     let armed = street.clone().filter(|b| b.breed != Breed::Plain).count();
     assert!(armed * 5 < street.count(), "на улицах слишком много военных: {armed}");
+}
+
+/// Вокруг стоящего человека толпа встаёт кругом: никто не стоит друг в друге, лишние ждут поодаль.
+#[test]
+fn crowd_makes_a_ring() {
+    let mut all = vec![];
+    for seed in 1..7 {
+        let mut g = Game::new(seed);
+        let (c, yaw) = field(&g);
+        let n = 14;
+        g.horde.bodies.truncate(n);
+        g.players[0].p = mid(c);
+        // Все приходят с одной стороны.
+        for k in 0..n {
+            let p = [mid(c)[0] - math::sin(yaw) * (9.0 + k as f32 * 0.5), c[1] as f32, mid(c)[2] - math::cos(yaw) * (9.0 + k as f32 * 0.5)];
+            let n = g.nav.snap(cell(p)).unwrap();
+            g.horde.put(k, mid(g.nav.cells[n as usize]), n, 0);
+        }
+        let (mut stacked, mut looks, mut sides) = (0, 0, std::collections::BTreeSet::new());
+        for t in 0..60 {
+            run(&mut g, 0.25, Input { yaw, ..Default::default() });
+            g.players[0].hp = 100.0;
+            g.players[0].health = Health::default();
+            if t < 32 {
+                continue;
+            }
+            let near: Vec<V3> = g.horde.bodies.iter().map(|b| b.p).filter(|p| dist(*p, mid(c)) < 5.0).collect();
+            looks += near.len();
+            stacked += near.iter().enumerate().filter(|(a, p)| near.iter().enumerate().any(|(b, q)| *a != b && dist(**p, *q) < 0.45)).count();
+            for p in near.iter().filter(|p| dist(**p, mid(c)) < 2.2) {
+                sides.insert(((math::atan2(p[0] - mid(c)[0], p[2] - mid(c)[2]) / std::f32::consts::FRAC_PI_4).round() as i32).rem_euclid(8));
+            }
+        }
+        all.push((sides.len(), stacked as f32 / looks.max(1) as f32));
+    }
+    println!("сторон из восьми и доля стоящих друг в друге: {all:?}");
+    assert!(all.iter().filter(|a| a.0 >= 6).count() >= 5, "подошли с одной стороны: {all:?}");
+    assert!(all.iter().filter(|a| a.1 < 0.25).count() >= 5, "стоят друг в друге: {all:?}");
+}
+
+/// Человек в комнате с одной запертой дверью: толпа ломает вход, входит друг за другом и расходится по комнате.
+#[test]
+fn crowd_comes_through_a_door_one_by_one() {
+    let (mut all, mut stacked) = (0, 0);
+    for seed in [3, 5, 6] {
+        let mut g = Game::new(seed);
+        // Комната на первом этаже с единственной дверью не у самого человека.
+        let (n, door) = (0..g.nav.cells.len() as u32).step_by(7).find_map(|n| {
+            let c = g.nav.cells[n as usize];
+            if c[1] != G + 1 || c[0] < 300 || c[2] < 300 || g.c.w.get(c) != B::Air || !g.main(n) || !g.roofed(c) {
+                return None;
+            }
+            let (mut room, mut doors, mut k) = (vec![n], std::collections::BTreeSet::new(), 0);
+            while k < room.len() && room.len() <= 40 {
+                for m in g.nav.near[room[k] as usize].into_iter().filter(|m| *m != NONE) {
+                    if g.c.w.get(g.nav.cells[m as usize]) != B::Air {
+                        doors.insert(m);
+                    } else if !room.contains(&m) {
+                        room.push(m);
+                    }
+                }
+                k += 1;
+            }
+            let door = g.nav.cells[*doors.first()? as usize];
+            ((14..=40).contains(&room.len()) && doors.len() == 1 && g.c.w.get(door) == B::Door && dist(mid(door), mid(c)) > 3.0).then_some((n, door))
+        }).expect("комната с одной дверью");
+        let me = mid(g.nav.cells[n as usize]);
+        let far = g.nav.field(n, 40);
+        let from: Vec<u32> = (0..far.len() as u32).filter(|&m| (15..40).contains(&far[m as usize]) && g.main(m)).step_by(3).take(14).collect();
+        assert_eq!(from.len(), 14);
+        g.c.w.set_door(door, B::Locked);
+        (g.players[0].p, g.players[0].asleep) = (me, None);
+        g.horde.bodies.truncate(from.len());
+        for (k, &m) in from.iter().enumerate() {
+            g.horde.put(k, mid(g.nav.cells[m as usize]), m, 0);
+        }
+        for _ in 0..160 {
+            let i = Input::idle(&g.players[0]);
+            for _ in 0..8 {
+                // Погоня знает, где он, сколько бы ни ломала дверь.
+                g.horde.bodies.iter_mut().for_each(|b| (b.sees, b.since) = (true, 0.0));
+                g.step(DT, &[i]);
+                g.players[0].hp = 100.0;
+                g.players[0].health = Health::default();
+            }
+            let on: Vec<V3> = g.horde.bodies.iter().map(|b| b.p).filter(|p| dist(*p, me) < 12.0).collect();
+            all += on.len();
+            stacked += on.iter().enumerate().filter(|(a, p)| on.iter().enumerate().any(|(b, q)| *a != b && dist(**p, *q) < 0.45)).count();
+        }
+        let near = g.horde.bodies.iter().filter(|b| dist(b.p, me) < 7.0).count();
+        println!("сид {seed}: у человека {near} из 14, у дома {all}, друг в друге {stacked}");
+        assert!(near >= 10, "сид {seed}: внутрь прошли только {near}");
+    }
+    assert!(stacked * 10 < all, "в дверях стоят друг в друге: {stacked} из {all}");
 }
 
 /// Частыми слабыми ударами нельзя держать тело оглушённым: между ними оно успевает ударить.

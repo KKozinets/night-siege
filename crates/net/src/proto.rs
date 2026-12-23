@@ -5,7 +5,7 @@
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
-use sim::{Act, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, Summary, Thing, Trap};
+use sim::{Act, Air, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, Summary, Thing, Trap};
 use std::collections::hash_map::RandomState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{BuildHasher, Hasher};
@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 6;
+pub const PROTO: u16 = 7;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -97,17 +97,17 @@ impl std::fmt::Display for Why {
         f.write_str(match self {
             Why::Version => "Разные версии игры. Обновите игру у всех до одной версии",
             Why::Generator => "Разные версии генератора города. Обновите игру у всех до одной версии",
-            Why::Rules => "Отличаются данные игры (файлы data/*.ron)",
+            Why::Rules => "У вас другие данные игры (файлы data/*.ron). Поставьте такую же версию, как у создателя",
             Why::Full => "В лобби нет мест",
-            Why::Started => "Партия уже идёт, войти можно только в лобби",
+            Why::Started => "Партия уже идёт, новых игроков в неё не берут",
             Why::World => "Город построился не таким, как у создателя партии. Проверьте, что версия игры у всех одна",
-            Why::Slow => "Город строился слишком долго",
+            Why::Slow => "Город строился слишком долго. Закройте лишние программы и войдите в лобби ещё раз",
             Why::Closed => "Создатель закрыл партию",
             Why::Silent => "Сервер не отвечает. Проверьте сеть и разрешение в брандмауэре Windows",
-            Why::Broken => "Пришли повреждённые данные",
+            Why::Broken => "Пришли повреждённые данные, связь прервана. Войдите ещё раз",
             Why::Left => "Вы вышли из партии",
-            Why::Crashed => "Сервер партии остановился из-за ошибки",
-            Why::Start => "Партия не началась",
+            Why::Crashed => "Партия остановилась из-за ошибки. Создатель может продолжить её с последнего сохранения",
+            Why::Start => "Город не построился, партия не началась. Выберите другой номер города",
         })
     }
 }
@@ -241,6 +241,8 @@ pub struct State {
     /// Свет 0..1 и насколько этот игрок заметен: считает сервер, чтобы формула была одна.
     pub sun: f32,
     pub visible: f32,
+    /// Тучи, дождь, туман: 255 — в полную силу.
+    pub air: [u8; 3],
     pub me: Me,
     pub mates: Vec<MateState>,
     /// Брошенное и стрелы.
@@ -248,6 +250,16 @@ pub struct State {
     pub shafts: Vec<Flight>,
     /// Тела подряд, по `BODY` байт.
     pub bodies: Vec<u8>,
+}
+
+impl State {
+    pub fn weather(&self) -> Air {
+        let [cloud, rain, fog] = self.air.map(|v| v as f32 / 255.0);
+        Air { cloud, rain, fog }
+    }
+}
+pub fn air(a: Air) -> [u8; 3] {
+    [a.cloud, a.rain, a.fog].map(|v| (v * 255.0).ceil() as u8)
 }
 
 /// Свой игрок без сжатия: клиент досчитывает от него свой ввод и должен получить те же числа.
@@ -568,7 +580,7 @@ pub fn block(n: u8) -> Option<B> {
     ALL.get(n as usize).copied()
 }
 
-const FX: [Fx; 20] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm];
+const FX: [Fx; 21] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm, Fx::Thunder];
 /// Номер звука и как далеко он слышен. Новый `Fx` добавь сюда и в конец списка `FX`.
 pub fn fx_code(f: Fx) -> (u8, f32) {
     match f {
@@ -592,6 +604,8 @@ pub fn fx_code(f: Fx) -> (u8, f32) {
         Fx::Pop => (17, 120.0),
         Fx::Trap => (18, 50.0),
         Fx::Alarm => (19, 200.0),
+        // Молнию видно отовсюду.
+        Fx::Thunder => (20, 1e9),
     }
 }
 const SHOT: f32 = 250.0;
@@ -714,7 +728,7 @@ mod tests {
         p.act = Some(Act { at: [1000, 60, 1000], job: Job::Use(Item::Siren), done: 1.0, need: 2.0 });
         p.asleep = Some(Sleep { t: 1.0, faint: true, rest: 1.0 });
         let f = Flight::new(p.p, [-150.0; 3], Item::Siren);
-        let s = State { tick: u32::MAX, ack: u32::MAX, lead: -1, time: 1e5, lived: 1e5, clock: 1.0, day: 300, sun: 1.0, visible: 1.0, me: Me::new(&p), mates: vec![MateState::new(3, &p, true); 3], bottles: vec![f; MAX_FLIGHTS], shafts: vec![f; MAX_FLIGHTS], bodies: vec![] };
+        let s = State { tick: u32::MAX, ack: u32::MAX, lead: -1, time: 1e5, lived: 1e5, clock: 1.0, day: 300, sun: 1.0, visible: 1.0, air: [255; 3], me: Me::new(&p), mates: vec![MateState::new(3, &p, true); 3], bottles: vec![f; MAX_FLIGHTS], shafts: vec![f; MAX_FLIGHTS], bodies: vec![] };
         let n = postcard::to_stdvec(&s).unwrap().len();
         println!("худший снимок без тел {n} байт");
         assert!(n + crate::link::HEAD + 100 < MTU, "{n} байт");
