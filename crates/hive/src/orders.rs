@@ -131,11 +131,37 @@ pub fn schema() -> Value {
     })
 }
 
+/// Место без лишних пробелов, русские буквы вместо похожих латинских.
+pub(crate) fn latin(at: &str) -> String {
+    at.trim().to_uppercase().chars().map(|c| match c { 'А' => 'A', 'В' => 'B', 'С' => 'C', 'Е' => 'E', 'М' => 'M', 'Н' => 'H', 'Д' => 'D', 'Р' => 'P', c => c }).collect()
+}
+/// Место из приказа или вопроса: здание «12», квадрат «C4», мост «M2», точка «130,210». Как назвать, середина, номер здания с нуля.
+pub(crate) fn target(at: &str, bridges: &[Cell], house: impl Fn(usize) -> Option<Rect>) -> Result<(String, Cell, Option<usize>), String> {
+    let at = latin(at);
+    if let Some(b) = at.strip_prefix('M').and_then(|n| n.trim().parse::<usize>().ok()) {
+        return Ok((format!("мост M{b}"), *b.checked_sub(1).and_then(|b| bridges.get(b)).ok_or("такого моста нет")?, None));
+    }
+    if let Some((x, z)) = at.split_once(',') {
+        let f = |s: &str| s.trim().parse::<i32>().map_err(|_| "точка не понята");
+        let (x, z) = (f(x)?, f(z)?);
+        if !inside([x, G + 1, z]) {
+            return Err("точка за краем карты".into());
+        }
+        return Ok((format!("точка {x},{z}"), [x, G + 1, z], None));
+    }
+    if let Ok(n) = at.parse::<usize>() {
+        let r = n.checked_sub(1).and_then(house).ok_or("такого здания нет")?;
+        return Ok((format!("здание {n}"), [(r.x0 + r.x1) / 2, G + 1, (r.z0 + r.z1) / 2], Some(n - 1)));
+    }
+    match at.as_bytes() {
+        &[a @ b'A'..=b'H', n @ b'1'..=b'8'] => Ok((format!("квадрат {at}"), [(a - b'A') as i32 * SQ + SQ / 2, G + 1, (n - b'1') as i32 * SQ + SQ / 2], None)),
+        _ => Err(format!("место «{at}» не понято")),
+    }
+}
+
 /// Проверить приказ, понять место, превратить в задание.
 pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
     let k = usize::try_from(o.pack - 1).ok().filter(|&k| k < g.horde.groups.len() && g.horde.felt(k) > 0).ok_or("такой стаи нет")?;
-    // Русские буквы вместо похожих латинских.
-    let at: String = o.place.trim().to_uppercase().chars().map(|c| match c { 'А' => 'A', 'В' => 'B', 'С' => 'C', 'Е' => 'E', 'М' => 'M', 'Н' => 'H', 'Д' => 'D', c => c }).collect();
     if o.act == Act::Split {
         if g.horde.felt(k) < 2 {
             return Err("делить некого".into());
@@ -144,30 +170,11 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
         return Ok(format!("стая {} разделилась, новая стая {}", k + 1, new + 1));
     }
     if o.act == Act::Merge {
-        let to = at.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&t| t < g.horde.groups.len() && t != k && g.horde.felt(t) > 0).ok_or("не к кому присоединять")?;
+        let to = o.place.trim().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&t| t < g.horde.groups.len() && t != k && g.horde.felt(t) > 0).ok_or("не к кому присоединять")?;
         g.horde.merge(k, to);
         return Ok(format!("стая {} влилась в {}", k + 1, to + 1));
     }
-    let mut place = None;
-    let (label, center) = if let Some(b) = at.strip_prefix('M').and_then(|n| n.trim().parse::<usize>().ok()) {
-        (format!("мост M{b}"), *b.checked_sub(1).and_then(|b| g.c.bridges.get(b)).ok_or("такого моста нет")?)
-    } else if let Some((x, z)) = at.split_once(',') {
-        let f = |s: &str| s.trim().parse::<i32>().map_err(|_| "точка не понята");
-        let (x, z) = (f(x)?, f(z)?);
-        if !inside([x, G + 1, z]) {
-            return Err("точка за краем карты".into());
-        }
-        (format!("точка {x},{z}"), [x, G + 1, z])
-    } else if let Ok(n) = at.parse::<usize>() {
-        let p = n.checked_sub(1).and_then(|n| g.c.places.get(n)).ok_or("такого здания нет")?;
-        place = Some(n - 1);
-        (format!("здание {n}"), [(p.r.x0 + p.r.x1) / 2, G + 1, (p.r.z0 + p.r.z1) / 2])
-    } else if at.len() == 2 && (b'A'..=b'H').contains(&at.as_bytes()[0]) && (b'1'..=b'8').contains(&at.as_bytes()[1]) {
-        let b = at.as_bytes();
-        (format!("квадрат {at}"), [(b[0] - b'A') as i32 * SQ + SQ / 2, G + 1, (b[1] - b'1') as i32 * SQ + SQ / 2])
-    } else {
-        return Err(format!("место «{at}» не понято"));
-    };
+    let (label, center, place) = target(&o.place, &g.c.bridges, |n| g.c.places.get(n).map(|p| p.r))?;
     let node = reach(g, center).ok_or("туда не дойти")?;
     let ring = |g: &Game, gap: i32| -> Vec<u32> {
         let Some(p) = place.map(|p| g.c.places[p].r) else { return vec![] };
@@ -226,7 +233,7 @@ fn roofed(w: &World, c: Cell, to: i32) -> bool {
     (c[1] + 2..=to).any(|y| w.get([c[0], y, c[2]]).solid())
 }
 /// Клетка двора или улицы: траншея у подвала и крыльцо под козырьком тоже. Правило то же, что в `citygen::Outside`.
-fn yard(w: &World, c: Cell) -> bool {
+pub(crate) fn yard(w: &World, c: Cell) -> bool {
     let under = w.get([c[0], c[1] - 1, c[2]]);
     if gate(w.get(c)) || w.get(c) == B::Ladder || under == B::Ladder {
         return false;

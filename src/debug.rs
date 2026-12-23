@@ -246,9 +246,22 @@ impl Probe {
             marks: k.marks.iter().filter(|m| m.what != "шум").map(|m| (over(mid(m.at)), m.what.clone(), g.time - m.t)).collect(),
             author: m.author.clone(),
             thought: m.thought.clone(),
-            model: [if m.spend().requests > 0 { m.spend().text() } else { String::new() }, m.error.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"),
+            model: [cost(m, g.time), asked(m), m.error.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"),
         }
     }
+}
+
+/// Расход модели за партию и за час такой игры (U-12).
+fn cost(m: &Mind, time: f32) -> String {
+    let s = m.spend();
+    if s.requests == 0 {
+        return String::new();
+    }
+    let hour = s.hour(time).filter(|h| *h > 0.0).map(|h| format!(", за час игры ${h:.2}")).unwrap_or_default();
+    s.text() + &hour
+}
+fn asked(m: &Mind) -> String {
+    if m.questions.is_empty() { String::new() } else { format!("перед ответом спросила: {}", m.questions.join("; ")) }
 }
 
 /// Какой кусок мира на карте: середина и ширина, блоков.
