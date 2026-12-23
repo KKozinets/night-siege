@@ -70,6 +70,7 @@ pub struct Scout {
     chased: f32,
     /// Сколько раз подряд до поручения не нашлось дороги.
     pub lost: u32,
+    retry: f32,
 }
 
 /// Насколько далеко по шагам ищет цель.
@@ -77,7 +78,7 @@ const LOOK: u16 = 220;
 
 impl Scout {
     pub fn new(style: Style) -> Self {
-        Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 }, errand: None, fresh: false, tried: vec![], chased: -99.0, lost: 0 }
+        Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 }, errand: None, fresh: false, tried: vec![], chased: -99.0, lost: 0, retry: 0.0 }
     }
 
     /// Поручить дело. То же самое можно поручать каждый кадр.
@@ -289,7 +290,8 @@ impl Scout {
             }
             return;
         }
-        if let Some(e) = self.errand.filter(|e| self.fit(g, k, e)) {
+        // Дороги не нашлось: обход города дорог, ищет снова не каждую секунду.
+        if let Some(e) = self.errand.filter(|e| self.fit(g, k, e) && (self.lost == 0 || g.time > self.retry)) {
             let spots: Vec<V3> = seen.iter().map(|s| s.1).collect();
             // В обход, а если так не выйти, то ближе к телам. К самолёту — напролом.
             let gaps: &[f32] = if e.hot { &[1.9, 0.0] } else if self.style == Style::Careful { &[14.0, 8.0, 4.0] } else { &[8.0, 4.0, 1.9] };
@@ -301,6 +303,7 @@ impl Scout {
                 }
             }
             self.lost += 1;
+            self.retry = g.time + 4.0;
         }
         let near = Self::around(g, here, LOOK, &[]);
         let (field, from) = (&near.0, &near.1);
