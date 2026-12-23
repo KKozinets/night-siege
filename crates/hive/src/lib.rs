@@ -13,6 +13,7 @@ mod models;
 mod orders;
 pub mod play;
 mod report;
+mod rush;
 pub mod skill;
 mod view;
 
@@ -25,7 +26,7 @@ pub use link::{Answer, Files, Limit, Model, Spend, Usage};
 pub use models::{Claude, Local, PORTS};
 pub use orders::{Act, Exit, Order, Reply, command, schema, ways};
 pub use report::{Memory, report};
-pub use view::{Pack, View};
+pub use view::{Engine, Pack, View};
 
 use asks::{CALM, HURRY, Town};
 use horde::Event;
@@ -140,7 +141,7 @@ impl Mind {
 
     /// Улей под управлением модели; встроенный разум остаётся резервом.
     pub fn with_model(g: &Game, model: Box<dyn Model>) -> Self {
-        let brief = briefing(&g.c, g.players.len(), g.setup.escape);
+        let brief = briefing(&g.c, g.players.len(), g.setup.aim);
         Mind { line: Some(Line::new(model, brief)), ..Self::new(g) }
     }
 
@@ -165,7 +166,7 @@ impl Mind {
         if m.sent > 0 || m.asked {
             (m.sent, m.asked, m.last) = (0, false, None);
         }
-        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.escape)));
+        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.aim)));
         Ok(m)
     }
 
@@ -200,7 +201,9 @@ impl Mind {
             self.events.extend(events.into_iter().map(|e| (g.time, e)));
         }
         self.listen(g);
-        if self.alone() && due(g.time, self.thinking, if self.urgent.1 { LOCAL_URGENT } else { LOCAL_QUIET }) {
+        // К самолёту стаи ведёт встроенный разум: ждать ответа модели некогда.
+        let engine = g.story.motor;
+        if (self.alone() || engine) && due(g.time, self.thinking, if self.urgent.1 || engine { LOCAL_URGENT } else { LOCAL_QUIET }) {
             self.thinking = Some(g.time);
             self.urgent.1 = false;
             let r = self.builtin.think(&View::new(g), &self.know, &self.jobs);
@@ -255,6 +258,9 @@ impl Mind {
 
     /// Отправить донесение, если пора.
     fn tell(&mut self, g: &Game) {
+        if g.story.motor {
+            return;
+        }
         let idle = g.horde.groups.iter().filter(|g| g.arrived).count() * 4 > g.horde.groups.len();
         let gap = if self.fails >= FAILS {
             PROBE
@@ -333,7 +339,7 @@ impl Mind {
 
 const BUILTIN: &str = "встроенный разум";
 /// Раскладка памяти в сохранении. Поднимается, когда меняются поля `Mind` и всего вложенного.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 
 fn due(now: f32, last: Option<f32>, gap: f32) -> bool {
     last.is_none_or(|t| now - t >= gap)

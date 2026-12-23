@@ -149,7 +149,7 @@ pub enum Press {
     Density(i32),
     Level(Difficulty),
     Size(Size),
-    Escape(bool),
+    Aim(sim::Aim),
     Seed,
     /// Экранные цифры: в номер города или, если true, в адрес. None стирает.
     Digit(Option<char>, bool),
@@ -366,7 +366,7 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Density(d) => menu.density(d),
         Press::Level(l) => menu.setup.difficulty = l,
         Press::Size(s) => menu.setup.size = s,
-        Press::Escape(on) => menu.setup.escape = on,
+        Press::Aim(a) => menu.setup.aim = a,
         Press::Seed => menu.shuffle(),
         Press::Digit(c, true) => commands.trigger(crate::lobby::Digit(c)),
         Press::Digit(c, false) => menu.type_in(c.and_then(|c| c.to_digit(10)).map(u64::from)),

@@ -712,7 +712,7 @@ fn creator_chooses_the_party() {
     cs.push(join(&s, "Боря"));
     wait(&mut cs, "двое в лобби", |cs| cs.iter().all(|c| c.members().len() == 2));
     assert_eq!(cs[1].setup().seed, 11, "вошедший сразу видит настройки");
-    let want = sim::Setup { seed: 12, size: sim::Size::Small, day: 10.0, density: 0.5, difficulty: sim::Difficulty::Hard, escape: true };
+    let want = sim::Setup { seed: 12, size: sim::Size::Small, day: 10.0, density: 0.5, difficulty: sim::Difficulty::Hard, aim: sim::Aim::Car };
     assert!(cs[1].choose(want).is_err() && !cs[1].can_choose());
     assert!(cs[0].choose(sim::Setup { density: f32::NAN, ..want }).unwrap_err().contains("Плотность"));
     cs.iter_mut().for_each(|c| c.ready(true));

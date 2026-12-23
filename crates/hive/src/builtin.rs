@@ -73,7 +73,7 @@ const BORED: f32 = 240.0;
 const PACE: f32 = 2.5;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
-enum Goal {
+pub(crate) enum Goal {
     /// Обыскать здание.
     Site(usize),
     /// Кольцо вокруг здания.
@@ -87,6 +87,9 @@ enum Goal {
     /// Засада под открытым небом.
     Lurk(Cell),
     Patrol(Cell),
+    /// Сбор у самолёта с этой стороны света и приступ.
+    Muster(u8),
+    Rush,
     /// Засада у машины.
     Car,
     /// Приказ модели: пусть стая сперва дойдёт.
@@ -94,9 +97,9 @@ enum Goal {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Plan {
+pub(crate) struct Plan {
     order: Order,
-    goal: Goal,
+    pub goal: Goal,
     value: f32,
     since: f32,
     until: f32,
@@ -144,11 +147,11 @@ impl Scheme {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Builtin {
     /// По номеру стаи: чем занята по решению встроенного разума.
-    plans: Vec<Option<Plan>>,
+    pub(crate) plans: Vec<Option<Plan>>,
     /// Последний свой приказ каждой стае: по нему видно чужие.
     mine: Vec<Option<Order>>,
     /// Куда послать не вышло (туда не дойти): больше не пробуем.
-    bad: Vec<Goal>,
+    pub(crate) bad: Vec<Goal>,
     /// Когда тела говорили в последний раз и о чём.
     said: Option<(f32, Topic)>,
     /// Сид партии: от него нрав и причуды.
@@ -164,6 +167,8 @@ pub struct Builtin {
     cold: Vec<(usize, f32)>,
     /// Когда в последний раз ходили ночью к убежищу.
     raid: Option<f32>,
+    /// Приступ к самолёту.
+    pub(crate) rush: Option<crate::rush::Rush>,
     /// По номеру человека: весть, после которой уже гнали или притворялись.
     used: Vec<f32>,
 }
@@ -184,7 +189,7 @@ enum Topic {
 }
 
 /// Стороны света: облава идёт в одну из них. x растёт на восток, z на юг.
-const WINDS: [([f32; 2], &str); 4] = [([0.0, -1.0], "на север"), ([1.0, 0.0], "на восток"), ([0.0, 1.0], "на юг"), ([-1.0, 0.0], "на запад")];
+pub(crate) const WINDS: [([f32; 2], &str); 4] = [([0.0, -1.0], "на север"), ([1.0, 0.0], "на восток"), ([0.0, 1.0], "на юг"), ([-1.0, 0.0], "на запад")];
 
 impl Builtin {
     pub fn new(seed: u64) -> Self {
@@ -198,6 +203,9 @@ impl Builtin {
         let packs: Vec<Pack> = v.packs().into_iter().filter(|p| !v.horde.groups[p.g].lair && (p.g * 7 % 10) as f32 + 0.5 <= v.share * 10.0).collect();
         self.plans.resize_with(v.horde.groups.len(), || None);
         self.mine.resize(v.horde.groups.len(), None);
+        if let Some(r) = self.assault(v) {
+            return r;
+        }
         self.forget(v, k, jobs);
         self.follow(v, k);
         self.plot(v, k);
@@ -221,6 +229,12 @@ impl Builtin {
         Reply { voice, thought: why.join("; "), orders: out.into_iter().map(Ok).collect(), ..Default::default() }
     }
 
+    /// Бросить все дела и замыслы.
+    pub(crate) fn drop_all(&mut self) {
+        self.schemes.clear();
+        self.plans.iter_mut().for_each(|p| *p = None);
+    }
+
     /// Какой замысел сейчас в работе, для отладки и дневника.
     pub fn plans(&self) -> impl Iterator<Item = (Ploy, u8)> + '_ {
         self.schemes.iter().map(|s| (s.ploy, s.step))
@@ -231,7 +245,7 @@ impl Builtin {
         self.plans.iter().flatten().map(|p| &p.goal).chain(&self.bad).all(|g| match *g {
             Goal::Site(i) | Goal::Ring(i) | Goal::Trap(i) | Goal::Ambush(i) => i < sites,
             Goal::Bridge(i) => i < bridges,
-            Goal::Meet(_) | Goal::Lurk(_) | Goal::Patrol(_) | Goal::Car | Goal::Other => true,
+            Goal::Meet(_) | Goal::Lurk(_) | Goal::Patrol(_) | Goal::Muster(_) | Goal::Rush | Goal::Car | Goal::Other => true,
         }) && self.schemes.iter().filter_map(|s| s.site).chain(self.cold.iter().map(|c| c.0)).all(|i| i < sites)
     }
 
@@ -791,13 +805,18 @@ impl Builtin {
             Goal::Bridge(i) => Order::new(g, Act::Guard, format!("M{}", i + 1)),
             Goal::Meet(c) => Order::new(g, Act::Go, point(c)),
             Goal::Patrol(c) => Order::new(g, Act::Guard, point(c)),
-            Goal::Car => Order::new(g, Act::Ambush, point(v.c.car)),
-            Goal::Other => return,
+            Goal::Car => Order::new(g, Act::Ambush, point(v.prize.unwrap_or(v.c.car))),
+            // Их раздаёт `assault`.
+            Goal::Muster(_) | Goal::Rush | Goal::Other => return,
         };
         // Время на дорогу не входит в срок дела.
         let way = route(v, p.at, target(v, k, goal)) / PACE;
+        self.put(v, goal, order, value, hold + way, out);
+    }
+    pub(crate) fn put(&mut self, v: &View, goal: Goal, order: Order, value: f32, hold: f32, out: &mut Vec<Order>) {
+        let g = order.pack as usize - 1;
         self.mine[g] = Some(order.clone());
-        self.plans[g] = Some(Plan { order: order.clone(), goal, value, since: v.time, until: v.time + hold + way });
+        self.plans[g] = Some(Plan { order: order.clone(), goal, value, since: v.time, until: v.time + hold });
         out.push(order);
     }
 }
@@ -807,7 +826,7 @@ fn rest(skill: u32) -> f32 {
     (220.0 - 25.0 * skill as f32).max(70.0)
 }
 /// Точка в d клетках отсюда в эту сторону, не за краем карты.
-fn ahead(at: Cell, dir: [f32; 2], d: f32) -> Cell {
+pub(crate) fn ahead(at: Cell, dir: [f32; 2], d: f32) -> Cell {
     let go = |v: i32, k: usize, m: i32| ((v as f32 + dir[k] * d) as i32).clamp(12, m - 13);
     [go(at[0], 0, NX), G + 1, go(at[2], 1, NZ)]
 }
@@ -820,7 +839,7 @@ fn along(at: Cell, dir: [f32; 2], p: V3) -> [f32; 2] {
 fn fore(s: &Scheme) -> Goal {
     s.site.map_or(Goal::Lurk(ahead(s.at, s.dir, AHEAD)), Goal::Ambush)
 }
-fn wind(dir: [f32; 2]) -> &'static str {
+pub(crate) fn wind(dir: [f32; 2]) -> &'static str {
     WINDS.iter().find(|w| w.0 == dir).map_or("", |w| w.1)
 }
 fn square_of(p: V3) -> usize {
@@ -857,7 +876,7 @@ fn heading(v: &View, k: &Knowledge, who: usize, c: &Contact) -> Option<([f32; 2]
 }
 
 /// Какая доля каждой стаи годится в дело: ломать, догонять, сторожить.
-fn kinds(v: &View) -> Vec<[f32; 3]> {
+pub(crate) fn kinds(v: &View) -> Vec<[f32; 3]> {
     use horde::Breed;
     let mut all = vec![[0.0f32; 4]; v.horde.groups.len()];
     for b in v.horde.bodies.iter().filter(|b| b.alive()) {
@@ -894,7 +913,7 @@ fn hint(s: &Scheme, k: &Knowledge) -> Option<Vec<String>> {
 
 /// Недавно видели, что машину кто-то чинит.
 fn repaired(v: &View, k: &Knowledge) -> bool {
-    k.marks.iter().any(|m| m.at == v.c.car && v.time - m.t < REPAIR)
+    k.marks.iter().any(|m| Some(m.at) == v.prize && v.time - m.t < REPAIR)
 }
 
 /// Где сторожить: места, рядом с которыми человек вероятнее всего на улице, не ближе POST друг к другу.
@@ -922,10 +941,10 @@ fn target(v: &View, k: &Knowledge, goal: Goal) -> V3 {
     match goal {
         Goal::Site(i) | Goal::Ring(i) | Goal::Trap(i) | Goal::Ambush(i) => k.sites[i].mid(),
         Goal::Bridge(i) => mid(v.c.bridges[i]),
-        Goal::Car => mid(v.c.car),
+        Goal::Car => mid(v.prize.unwrap_or(v.c.car)),
         Goal::Meet(c) | Goal::Lurk(c) | Goal::Patrol(c) => mid(c),
         // У чужого приказа место знает только он сам, путь к нему не нужен.
-        Goal::Other => [0.0; 3],
+        Goal::Muster(_) | Goal::Rush | Goal::Other => [0.0; 3],
     }
 }
 

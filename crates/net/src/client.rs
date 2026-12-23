@@ -156,6 +156,8 @@ pub struct View {
     pub stock: u32,
     /// Детали в машине по порядку `Rules::car`.
     pub parts: Vec<u32>,
+    /// Сводка сюжета. None, если партия не про самолёт.
+    pub story: Option<sim::StoryView>,
 }
 impl View {
     fn new(k: usize, me: Player) -> Self {
@@ -183,6 +185,7 @@ impl View {
             kept: Set::default(),
             stock: 0,
             parts: vec![],
+            story: None,
         }
     }
 }
@@ -442,7 +445,7 @@ impl Client {
     }
     /// Цель партии словами.
     pub fn goal(&self) -> &str {
-        self.base.modes.goal(self.setup.escape)
+        self.base.modes.goal(self.setup.aim)
     }
     /// Кнопка «Готов».
     pub fn ready(&mut self, on: bool) {
@@ -781,6 +784,7 @@ impl Client {
                 v.stock += 1;
             }
             Msg::Parts(p) => v.parts = p,
+            Msg::Story(s) => v.story = s,
             Msg::Bag { bag, weapon, toss } => {
                 self.pred.bag = [0; ITEMS];
                 bag.into_iter().for_each(|(i, n)| self.pred.bag[i as usize] = n);

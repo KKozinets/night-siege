@@ -24,10 +24,10 @@ impl Game {
     /// Деталь, которую игрок может поставить в машину сейчас.
     fn part_to_fit(&self, k: usize) -> Option<usize> {
         let car = &self.rules.car;
-        (0..car.len()).find(|&n| self.setup.escape && self.parts[n] < car[n].1 && self.players[k].has(car[n].0) > 0)
+        (0..car.len()).find(|&n| (self.setup.aim == Aim::Car) && self.parts[n] < car[n].1 && self.players[k].has(car[n].0) > 0)
     }
     fn car_ready(&self) -> bool {
-        self.setup.escape && self.rules.car.iter().zip(&self.parts).all(|(need, have)| *have >= need.1)
+        (self.setup.aim == Aim::Car) && self.rules.car.iter().zip(&self.parts).all(|(need, have)| *have >= need.1)
     }
 
     /// Подсказка, что сделает E.
@@ -44,9 +44,12 @@ impl Game {
         if let Some(n) = self.looking_at_trap(k) {
             return Some(format!("E: снять {}", crate::item::whom(&r.item(self.traps[n].item).name.to_lowercase())));
         }
+        if let Some(s) = self.story_hint(k) {
+            return Some(s);
+        }
         if let Some((c, b)) = self.target(k) {
             if self.at_car(c) {
-                if !self.setup.escape {
+                if !(self.setup.aim == Aim::Car) {
                     return Some("Мотор разбит, машина не поедет".into());
                 }
                 if let Some(n) = self.part_to_fit(k) {
@@ -117,7 +120,7 @@ impl Game {
         let t = self.target(k);
         if i.board {
             self.board_up(k);
-            if self.players[k].act.is_some_and(|a| a.job == Job::Board) {
+            if self.players[k].act.is_some_and(|a| matches!(a.job, Job::Board | Job::Wall(_))) {
                 return;
             }
         }
@@ -129,6 +132,9 @@ impl Game {
             if let Some(n) = self.looking_at_trap(k) {
                 let it = self.traps.remove(n).item;
                 self.give_back(k, it);
+                return;
+            }
+            if self.story_press(k) {
                 return;
             }
             match t {
@@ -161,7 +167,7 @@ impl Game {
                         let item = self.rules.car[n].0;
                         self.players[k].take(item, self.time);
                         self.parts[n] += 1;
-                        self.horde.traces.car_work = true;
+                        self.horde.traces.work = Some(self.c.car);
                         let p = self.players[k].p;
                         self.fx.push((Fx::Loot, p));
                         let name = self.rules.item(item).name.to_lowercase();
@@ -178,6 +184,8 @@ impl Game {
             None
         } else if let Some(m) = self.fallen_mate(k) {
             self.revive_job(k, m)
+        } else if let Some(j) = self.story_job(k) {
+            Some(j)
         } else {
             match t {
                 Some((c, _)) if self.at_car(c) => self.car_ready().then_some((self.c.car, Job::StartCar, 18.0)),
@@ -208,6 +216,7 @@ impl Game {
                 self.sound(mid(c), Sound::Engine);
             }
         }
+        self.story_work(k, job, c, had, dt);
         if matches!(job, Job::Search | Job::Revive(_)) && (had / 2.0) as i32 != ((had - dt) / 2.0) as i32 {
             self.sound(mid(c), Sound::Rustle);
         }
@@ -255,8 +264,7 @@ impl Game {
                 let note = self.c.notes.remove(&c);
                 self.rummage(k, c, note.is_some());
                 if let Some(n) = note {
-                    self.say(k, "Нашли записку. J: читать");
-                    self.players[k].journal.push(n);
+                    self.share_note(k, n);
                 }
             }
             Job::Fill(tap) => self.fill_bottle(k, tap),
@@ -265,6 +273,7 @@ impl Game {
             Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board => {}
             Job::Revive(m) => self.revived(k, m),
             Job::Stone => self.give_back(k, Item::Stone),
+            Job::Haul(_) | Job::Wall(_) | Job::Lamps | Job::Ignite | Job::Fly => self.story_done(k, job),
             Job::Bars => self.unbarred(k),
             Job::Smear => {
                 self.players[k].slime = self.rules.needs.slime.smear;

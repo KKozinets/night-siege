@@ -12,6 +12,7 @@ mod news;
 mod pack;
 mod path;
 mod peek;
+mod raid;
 mod ring;
 mod save;
 mod sense;
@@ -22,6 +23,7 @@ pub use echo::{Act, Acts, Hearing, Marks, Muffle};
 pub use pack::{Group, Order, Task};
 pub use path::{around, ledge};
 pub use peek::Whisper;
+pub use raid::{Call, Motor, Raid};
 pub use save::Flow;
 pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, leads, reach, shut, stroll, yard};
@@ -164,8 +166,8 @@ pub struct Traces {
     pub boxes: Vec<Cell>,
     /// Что ещё осталось после человека.
     pub marks: Vec<Mark>,
-    /// Кто-то ставит детали в машину.
-    pub car_work: bool,
+    /// Где люди готовят побег: машина или самолёт, в который уже что-то поставили.
+    pub work: Option<Cell>,
 }
 
 /// Всё, что улей читает и меняет в игре за один вызов.
@@ -238,6 +240,8 @@ pub struct Horde {
     /// Ступень умения улья: день партии, от 1 до 6. От неё зависит, насколько умело стая исполняет приказ. Ставит игра перед каждым шагом.
     #[serde(skip)]
     pub skill: u32,
+    /// Осада самолёта, пока она идёт.
+    pub raid: Option<Raid>,
     /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
     #[serde(skip)]
     pub said: Vec<Order>,

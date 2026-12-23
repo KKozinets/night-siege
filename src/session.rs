@@ -156,6 +156,8 @@ pub struct View {
     /// Горящие места.
     pub fires: Vec<V3>,
     pub me: Me,
+    /// Побег на самолёте: этап, вещи, полоса. None в других режимах.
+    pub story: Option<sim::StoryView>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
 }
@@ -801,6 +803,7 @@ fn view(g: &Game) -> View {
         fires: g.fires.iter().map(|f| f.p).collect(),
         drops: g.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: me(p, &g.rules, g.time, g.visible(0), g.hint(0)),
+        story: g.story_view(),
         summary: g.summary(),
     }
 }
@@ -834,6 +837,7 @@ fn net_view(c: &Client) -> View {
         fires: v.fires.iter().map(|f| f.p).collect(),
         drops: v.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: own,
+        story: v.story.clone(),
         summary: v.summary.clone(),
     }
 }

@@ -116,7 +116,9 @@ impl Horde {
                         b.turn = yaw_to(p, hp);
                         b.rest = b.rest.max(0.8);
                     }
-                    if b.aware >= 1.0 && !chase {
+                    // Кто ждёт сигнала к приступу, дальнего человека видит, но с места не сходит.
+                    let waits = dist(p, hp) > raid::HOLD && self.raid.as_ref().is_some_and(|r| r.holds(b.group));
+                    if b.aware >= 1.0 && !chase && !waits {
                         b.hunt(i, who, env.tune.send);
                         env.fx.push((Fx::Spotted, p));
                     }
@@ -364,9 +366,8 @@ impl Horde {
             if let Some(&k) = missed.iter().find(|&&k| see(cell(self.bodies[k].p), env.tune.corpse * kind.eyes) && !self.sent(|n| matches!(n, News::Corpse(d) if *d == k))) {
                 found.push((News::Corpse(k), cell(self.bodies[k].p)));
             }
-            let car = env.city.car;
-            if self.traces.car_work && see(car, far) && env.rng.chance(0.2) && !self.sent(|n| matches!(n, News::Car)) {
-                found.push((News::Car, car));
+            if let Some(at) = self.traces.work && see(at, far) && env.rng.chance(0.2) && !self.sent(|n| matches!(n, News::Work(_))) {
+                found.push((News::Work(at), at));
             }
             for (news, c) in found {
                 // По кровавому следу идут от пятна к пятну, не дожидаясь, пока осмотрятся у первого.

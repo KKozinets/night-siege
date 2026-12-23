@@ -22,6 +22,20 @@ pub struct View<'a> {
     pub skill: u32,
     /// Дождь и туман: 0 — ясно, 1 — самая сильная непогода.
     pub murk: f32,
+    /// Где люди готовят побег: машина или самолёт. Улей стережёт это место, когда заметит, что там кто-то был.
+    pub prize: Option<Cell>,
+    /// Мотор самолёта работает. Его слышит весь город, поэтому улей узнаёт о нём сразу: это единственное, что он знает не от тел.
+    pub engine: Option<Engine>,
+}
+
+/// Самолёт, который вот-вот улетит.
+#[derive(Clone, Copy, Debug)]
+pub struct Engine {
+    /// Где он стоит и сколько секунд ещё греется.
+    pub at: Cell,
+    pub left: f32,
+    /// Генератор прожекторов, пока они горят.
+    pub lamps: Option<Cell>,
 }
 
 /// Стая глазами улья.
@@ -39,7 +53,10 @@ impl<'a> View<'a> {
     pub fn new(g: &'a Game) -> Self {
         let minds = &g.rules.horde.minds;
         let share = minds.get(g.day.max(1) as usize - 1).or(minds.last()).copied().unwrap_or(1.0);
-        View { share, skill: g.day.clamp(1, skill::TOP), murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
+        let (s, f) = (&g.story, &g.c.field);
+        let warm = g.rules.story.motor.warm;
+        let engine = s.motor.then(|| Engine { at: f.stand, left: (1.0 - s.warm).max(0.0) * warm, lamps: f.gen_set.first().copied().filter(|_| s.lamps > 0.0) });
+        View { share, engine, prize: g.prize(), skill: g.day.clamp(1, skill::TOP), murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
     }
 
     /// Все стаи, в которых кто-то есть. Молчащее тело улей числит там, где оно было.

@@ -2,6 +2,7 @@
 //! trial <первый сид> <сколько сидов> <минут> <потоков> [1 — осторожный выживший: бежит и прячется]
 use hive::Mind;
 use hive::play::{Outcome, Play};
+use sim::Aim;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -16,7 +17,7 @@ struct Row {
 }
 
 fn play(seed: u64, smart: bool, careful: bool, secs: f32) -> Row {
-    let mut p = Play::new(seed, false);
+    let mut p = Play::new(seed, Aim::Hold);
     if careful {
         p = p.careful();
     }
