@@ -115,6 +115,8 @@ const WAGON: Body = Body {
     door: [1.92, 2.74],
     old: false,
 };
+// 3,14 — место задней оси в метрах, а не число π.
+#[allow(clippy::approx_constant)]
 const JEEP: Body = Body {
     hull: &[
         [0.16, 0.52, 0.78, 0.84, 0.80, 0.94, 1.05],
