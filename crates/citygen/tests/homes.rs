@@ -5,8 +5,11 @@ use world::*;
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
-/// Клетки квартиры за дверью: та сторона, откуда не выйти на лестницу и к чужим дверям. None, если такой нет.
+/// Клетки квартиры за дверью: та сторона, откуда не выйти на лестницу, к чужим дверям и на улицу. None, если такой нет.
 fn inside_of(c: &City, door: Cell) -> Option<Vec<Cell>> {
+    // Балконы и эркеры выступают из дома не дальше трёх клеток.
+    let house = c.places[c.place_at(door)?].r;
+    let out = |a: Cell| a[0] < house.x0 - 3 || a[0] > house.x1 + 3 || a[2] < house.z0 - 3 || a[2] > house.z1 + 3;
     let mut best: Option<Vec<Cell>> = None;
     for (dx, dz) in SIDES {
         let from = [door[0] + dx, door[1], door[2] + dz];
@@ -18,7 +21,7 @@ fn inside_of(c: &City, door: Cell) -> Option<Vec<Cell>> {
         while let Some(a) = q.pop() {
             for (x, z) in SIDES {
                 let n = [a[0] + x, a[1], a[2] + z];
-                hall |= matches!(c.w.get(n), B::Stair) || n != door && c.flats.contains_key(&n);
+                hall |= matches!(c.w.get(n), B::Stair) || n != door && c.flats.contains_key(&n) || out(n) && c.w.stand(n);
                 if c.w.stand(n) && seen.len() < 400 && seen.insert(n) {
                     q.push(n);
                 }
@@ -56,6 +59,9 @@ fn print(c: &City, r: Rect, y0: i32, y1: i32, take: impl Fn(Cell, B) -> bool) ->
 struct Stat {
     flats: usize,
     beds: usize,
+    /// Дома на одну семью и сколько из них без кровати.
+    families: usize,
+    sleepy: usize,
     plans: BTreeMap<u64, usize>,
     fronts: BTreeMap<u64, usize>,
     /// Квартиры по размеру и числу дверей, дома по размеру, этажам и стене.
@@ -66,8 +72,18 @@ struct Stat {
 fn stat(seed: u64) -> Stat {
     let c = City::new(seed);
     let (mut beds, mut flats, mut plans, mut kinds) = (0, 0, BTreeMap::new(), BTreeMap::new());
+    let (mut families, mut sleepy) = (0, 0);
     for door in c.flats.keys() {
-        let Some(v) = inside_of(&c, *door) else { continue };
+        let Some(v) = inside_of(&c, *door) else {
+            // Дом на одну семью: за дверью своя лестница, спальни на любом этаже.
+            let p = &c.places[c.place_at(*door).expect("квартира в здании")];
+            if c.flats.keys().filter(|d| p.r.has(d[0], d[2])).count() == 1 {
+                let bed = (G + 1..=G + 1 + p.floors * FLOOR).any(|y| (p.r.z0..=p.r.z1).any(|z| (p.r.x0..=p.r.x1).any(|x| c.w.get([x, y, z]) == B::Bed)));
+                families += 1;
+                sleepy += usize::from(!bed);
+            }
+            continue;
+        };
         flats += 1;
         let near = |a: &Cell| SIDES.iter().any(|(x, z)| c.w.get([a[0] + x, a[1], a[2] + z]) == B::Bed);
         beds += usize::from(v.iter().any(near));
@@ -88,7 +104,7 @@ fn stat(seed: u64) -> Stat {
         let wall = c.w.get([p.r.x0, G + 1 + (p.floors - 1) * FLOOR, p.r.z0]);
         *houses.entry(((w * 100 + d) * 100 + p.floors) as u64 * 1000 + wall as u64).or_insert(0) += 1;
     }
-    Stat { flats, beds, plans, fronts, kinds, houses }
+    Stat { flats, beds, families, sleepy, plans, fronts, kinds, houses }
 }
 
 #[test]
@@ -100,9 +116,11 @@ fn every_flat_has_a_bed_and_its_own_plan() {
                     let s = stat(seed);
                     let beds = s.beds as f32 / s.flats as f32;
                     let line = format!(
-                        "сид {seed}: квартир {}, с кроватью {:.1}%, видов по размеру и комнатам {}, самый частый {:.1}%, одинаковых планировок до {:.1}%; домов {}, видов {}, самый частый {:.1}%, одинаковых фасадов до {:.1}%",
+                        "сид {seed}: квартир {}, с кроватью {:.1}%, домов на семью {} (без кровати {}), видов по размеру и комнатам {}, самый частый {:.1}%, одинаковых планировок до {:.1}%; домов {}, видов {}, самый частый {:.1}%, одинаковых фасадов до {:.1}%",
                         s.flats,
                         beds * 100.0,
+                        s.families,
+                        s.sleepy,
                         s.kinds.len(),
                         top(&s.kinds) * 100.0,
                         top(&s.plans) * 100.0,
@@ -115,8 +133,9 @@ fn every_flat_has_a_bed_and_its_own_plan() {
                     if std::env::var("PRINT_STATS").is_ok() {
                         continue;
                     }
-                    assert!(beds > 0.97, "{line}");
-                    assert!(top(&s.plans) < 0.01 && top(&s.kinds) < 0.06 && s.kinds.len() > 220, "{line}");
+                    assert!(beds > 0.99 && s.sleepy == 0, "{line}");
+                    // Видов было больше 220, пока тест принимал за квартиру улицу за дверью: в каждом городе 30–80 таких «видов».
+                    assert!(top(&s.plans) < 0.01 && top(&s.kinds) < 0.06 && s.kinds.len() > 200, "{line}");
                     assert!(top(&s.fronts) < 0.05 && top(&s.houses) < 0.05, "{line}");
                 }
             });

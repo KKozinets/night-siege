@@ -4,7 +4,10 @@ import bevy_pbr::render::{
     mesh_view_bindings::{view, globals},
 };
 
+@if(TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
+
 struct Sky {
+    /// w — сколько слоёв шума в облаках.
     zenith: vec4<f32>,
     horizon: vec4<f32>,
     /// Направление на солнце и на луну, w — яркость.
@@ -30,12 +33,14 @@ fn clouds(p: vec2<f32>) -> f32 {
     var q = p;
     var sum = 0.0;
     var k = 0.5;
-    for (var i = 0; i < 5; i++) {
+    let count = i32(sky.zenith.w);
+    for (var i = 0; i < count; i++) {
         sum += noise(q) * k;
         q = q * 2.03 + vec2(17.0, 9.0);
         k *= 0.5;
     }
-    return sum;
+    // Меньше слоёв — та же средняя густота.
+    return sum * 0.96875 / (1.0 - 2.0 * k);
 }
 
 @fragment
@@ -74,5 +79,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let lit = mix(sky.horizon.rgb * 0.9, sky.horizon.rgb * 1.25 + sky.glow.rgb * 0.12 * sky.sun.w, smoothstep(0.75, 0.5, clouds(p + sky.sun.xz * 0.15)));
         c = mix(c, lit, k * 0.8);
     }
-    return vec4(c, 1.0);
+    var out = vec4(c, 1.0);
+    // Без широкого диапазона яркость сжимает сам шейдер, как у остальных.
+    @if(TONEMAP_IN_SHADER)
+    out = tone_mapping(out, view.color_grading);
+    @if(TONEMAP_IN_SHADER && DEBAND_DITHER)
+    out = vec4(pow(pow(max(out.rgb, vec3(0.0)), vec3(1.0 / 2.2)) + screen_space_dither(in.position.xy), vec3(2.2)), 1.0);
+    return out;
 }
