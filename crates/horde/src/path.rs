@@ -34,15 +34,17 @@ pub(crate) fn leads(nav: &Nav, a: u32, b: u32) -> bool {
     nav.near[a as usize].contains(&b)
 }
 
-/// Шаги до цели для погони, не дальше max. Запертый проём стоит SHUT шагов: открытую дверь рядом тела предпочтут выламыванию.
-pub(crate) fn hound(w: &World, nav: &Nav, goal: u32, max: u16) -> Vec<u16> {
-    let mut d = vec![FAR; nav.cells.len()];
+/// Шаги до цели для погони, не дальше max. d — прошлое поле: память под него уже есть, и новую не просят. Запертый проём стоит SHUT шагов: открытую дверь рядом тела предпочтут выламыванию.
+pub(crate) fn hound(w: &World, nav: &Nav, goal: u32, max: u16, mut d: Vec<u16>) -> Vec<u16> {
+    d.clear();
+    d.resize(nav.cells.len(), FAR);
     let mut q = VecDeque::from([goal]);
     d[goal as usize] = 0;
     while let Some(c) = q.pop_front() {
         let at = d[c as usize];
         for n in nav.near[c as usize] {
-            if n == NONE {
+            // Дешевле шага не войти: у посчитанных соседей блок не смотрят.
+            if n == NONE || d[n as usize] <= at + 1 {
                 continue;
             }
             let k = at + if shut(w.get(nav.cells[n as usize])) { SHUT as u16 } else { 1 };
@@ -218,7 +220,7 @@ mod tests {
         }
         let nav = Nav::new(&w);
         let at = |x, z| nav.at([x, 5, z]).expect("клетка пола");
-        let f = hound(&w, &nav, at(10, 23), 90);
+        let f = hound(&w, &nav, at(10, 23), 90, vec![]);
         // Тело прямо за запертой дверью спускается по полю шагов.
         let mut n = at(10, 17);
         while f[n as usize] > 0 {

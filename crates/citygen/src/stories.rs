@@ -1,5 +1,6 @@
 //! У каждого здания своя история: находка, опасность или новый проход, и записка о нём.
 use crate::city::*;
+use crate::tales::{self, Facts, Tale};
 use world::*;
 use std::collections::HashSet;
 
@@ -29,9 +30,13 @@ pub(crate) fn outer_wall(b: B) -> bool {
     matches!(b, Panel | PanelB | PanelT | Brick | BrickY | BrickW | Clinker | Stucco | StuccoG | StuccoR | StuccoB | StuccoY | Siding | Granite | Concrete)
 }
 
+/// Кто оставил записку, где она лежит и о чём.
+type Told = Vec<(Cell, Tale, Facts)>;
+
 impl City {
     pub(crate) fn stories(&mut self) {
         self.bridges_between();
+        let mut told = Told::new();
         for i in 0..self.places.len() {
             let (k, floors) = (self.places[i].kind, self.places[i].floors);
             let big = self.places[i].r.w().max(self.places[i].r.d()) > 30;
@@ -62,18 +67,28 @@ impl City {
                 Kind::Factory | Kind::Garage => vec![S::Workshop],
                 // Записки части пишет army.
                 Kind::Army => vec![],
+                // И у особенных зданий записки свои.
+                _ if self.civic_notes(i) => vec![],
                 _ => vec![S::Hatch],
             };
             // Пожар первым: он уничтожает на этаже ящики, а с ними и чужие записки.
             let (fire, rest): (Vec<S>, Vec<S>) = list.into_iter().partition(|s| *s == S::Fire);
             for s in fire.into_iter().chain(rest) {
-                self.tell(i, s);
+                self.tell(i, s, &mut told);
             }
             if k == Kind::Flat {
                 self.breach(i);
                 self.roof_things(i);
             }
         }
+        // Тексты раздаём в конце, когда известно, сколько их нужно: без повторов на весь город.
+        let list: Vec<(Tale, Facts)> = told.iter().map(|t| (t.1, t.2)).collect();
+        for ((at, ..), text) in told.into_iter().zip(tales::deal(self.r.0, &list)) {
+            if let (Some(text), Some(page)) = (text, self.notes.get_mut(&at)) {
+                page.0 = text;
+            }
+        }
+        self.notes.retain(|_, page| !page.0.is_empty());
     }
 
     /// Свободные клетки этажа внутри здания.
@@ -142,12 +157,22 @@ impl City {
         out
     }
     /// Кладёт записку в случайный ящик здания, но не в сам тайник.
-    pub(crate) fn note(&mut self, i: usize, not: Option<Cell>, text: String, about: Option<Cell>) {
+    pub(crate) fn note(&mut self, i: usize, not: Option<Cell>, text: String, about: Option<Cell>) -> Option<Cell> {
         let r = self.places[i].r;
         let can: Vec<Cell> = self.boxes.iter().map(|b| b.0).filter(|c| r.has(c[0], c[2]) && Some(*c) != not && !self.notes.contains_key(c)).collect();
-        if !can.is_empty() {
-            let c = self.r.pick(&can);
-            self.notes.insert(c, (text, about));
+        if can.is_empty() {
+            return None;
+        }
+        let c = self.r.pick(&can);
+        self.notes.insert(c, (text, about));
+        Some(c)
+    }
+    /// Кладёт пустой листок: что на нём написано, решит `tales::deal`. Если тайнику `stash` не нашлось места,
+    /// обещать нечего, и листок остаётся пустым. Врачи пишут не о тайнике.
+    fn leaf(&mut self, i: usize, stash: Option<Cell>, about: Option<Cell>, tale: Tale, facts: Facts, told: &mut Told) {
+        let page = self.note(i, stash, String::new(), about);
+        if stash.is_some() || tale == Tale::Doctor {
+            told.extend(page.map(|c| (c, tale, facts)));
         }
     }
     /// Комнаты квартиры за входной дверью: меньшая из двух сторон двери.
@@ -197,15 +222,15 @@ impl City {
         None
     }
 
-    fn tell(&mut self, i: usize, s: S) {
-        let (r, floors, kind, name) = (self.places[i].r, self.places[i].floors, self.places[i].kind, self.places[i].name.clone());
+    fn tell(&mut self, i: usize, s: S, told: &mut Told) {
+        let (r, floors, kind) = (self.places[i].r, self.places[i].floors, self.places[i].kind);
         let stash = (B::Crate, Theme::Stash);
         match s {
             S::Cellar => {
                 let y = G - 3;
                 let cells: Vec<Cell> = (r.x0 + 1..r.x1).flat_map(|x| (r.z0 + 1..r.z1).map(move |z| [x, y, z])).filter(|c| self.w.get(*c) == B::Air && self.w.stand(*c)).collect();
                 if let Some(&c) = self.scatter(&cells, &[stash], kind).first() {
-                    self.note(i, Some(c), format!("«Если не вернусь: всё спрятал в подвале, {name}. Ящик у стены, не проходите мимо. Со двора туда есть отдельный вход».",), Some(c));
+                    self.leaf(i, Some(c), Some(c), Tale::Cellar, Facts::default(), told);
                 }
             }
             S::Roof => {
@@ -226,7 +251,7 @@ impl City {
                         self.put_box([c[0], c[1], c[2] - 1], B::Crate, kind, Theme::Stash);
                         self.w.put(c[0] + 1, c[1], c[2] + 2, B::Candle);
                         let at = [c[0], c[1], c[2] - 1];
-                        self.note(i, Some(at), format!("«Мы на крыше, {name}. По пожарной лестнице они лезут по одному. Есть палатка и еда. Стучи три раза».",), Some(at));
+                        self.leaf(i, Some(at), Some(at), Tale::Roof, Facts::default(), told);
                         return;
                     }
                 }
@@ -236,21 +261,21 @@ impl City {
                 self.burn(i, f);
                 let cells = self.floor_cells(i, f);
                 let c = self.scatter(&cells, &[(B::Locker, Theme::Stash)], kind).first().copied();
-                self.note(i, c, format!("«{} этаж выгорел в первую ночь. Говорят, сейф хозяина цел, но пол там проваливается».", f + 1), c);
+                self.leaf(i, c, c, Tale::Fire, Facts { floor: f + 1, ..Facts::default() }, told);
             }
             S::Survivor => {
                 let door = if kind == Kind::Village { None } else { self.flat_of(i, 1) };
-                let (cells, what) = match door {
+                let (cells, tale, facts) = match door {
                     Some((d, v, n)) => {
                         self.w.put(d[0], d[1], d[2], B::Boards);
                         self.w.put(d[0], d[1] + 1, d[2], B::Boards);
-                        (v, format!("квартира {n}, этаж {}", (d[1] - G - 1) / FLOOR + 1))
+                        (v, Tale::Flat, Facts { flat: n, floor: (d[1] - G - 1) / FLOOR + 1, day: 0 })
                     }
-                    None => (self.floor_cells(i, 0), "дом".into()),
+                    None => (self.floor_cells(i, 0), Tale::House, Facts::default()),
                 };
                 let day = self.r.range(9, 40);
                 let c = self.scatter(&cells, &[stash, (B::Candle, Theme::Plain), (B::Crate, Theme::Hoarder)], kind);
-                self.note(i, c.first().copied(), format!("Дневник: «День {day}. Заколотил дверь ({what}). Они проходят мимо и говорят хором. Вчера назвали меня по имени. Воды ещё много. Ухожу через балкон, остальное берите».",), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), tale, Facts { day, ..facts }, told);
             }
             S::Nest => {
                 let f = if floors > 1 { self.r.range(0, floors) } else { 0 };
@@ -272,7 +297,7 @@ impl City {
                 let c = self.scatter(&cells, &[stash, stash], kind);
                 let mid = *cells[cells.len() / 2..].iter().chain(&cells).find(|c| self.w.stand(**c) && self.w.get(**c) == B::Air).unwrap_or(&cells[0]);
                 self.nests.push(mid);
-                self.note(i, c.first().copied(), format!("«Не ходите на {} этаж. Они там спят стоя, стены мокрые. У них остались все наши вещи».", f + 1), Some(mid));
+                self.leaf(i, c.first().copied(), Some(mid), if kind == Kind::Flat { Tale::Nest } else { Tale::Ward }, Facts { floor: f + 1, ..Facts::default() }, told);
             }
             S::Garden => {
                 let cells = match self.flat_of(i, 0) {
@@ -286,7 +311,7 @@ impl City {
                     }
                 }
                 let c = self.scatter(&cells, &[(B::Crate, Theme::Hoarder), (B::Shelf, Theme::Hoarder), (B::Candle, Theme::Plain)], kind);
-                self.note(i, c.first().copied(), "«Картошка в ванной взошла! Огурцы в зале. Нам хватит до весны, если не жечь свет по ночам».".into(), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Garden, Facts::default(), told);
             }
             S::Cult => {
                 let cells = match self.flat_of(i, 0) {
@@ -295,7 +320,7 @@ impl City {
                 };
                 self.scatter(&cells, &[(B::Candle, Theme::Plain); 5], kind);
                 let c = self.scatter(&cells, &[(B::Crate, Theme::Doctor)], kind);
-                self.note(i, c.first().copied(), "«Оно не злое. Оно слушает. Кто измажется его слизью, того не тронут, пока не побежит. Мы проверяли».".into(), None);
+                self.leaf(i, c.first().copied(), None, Tale::Cult, Facts::default(), told);
             }
             S::Hatch => {
                 let cells = self.floor_cells(i, 0);
@@ -308,7 +333,9 @@ impl City {
                         continue;
                     }
                     let Some(at) = self.pit(c, 2, kind) else { continue };
-                    self.note(i, Some(at), format!("«Под полом погреб, {name}. Люк в комнате у стены. Дед рыл ещё в войну».",), Some(at));
+                    let shop = ["супермаркет", "продукты", "хозтовары", "крытый рынок", "рынок", "заправка"].iter().any(|n| self.places[i].name.starts_with(n));
+                    let tale = if kind == Kind::Village { Tale::Hatch } else if shop { Tale::Store } else { Tale::Vault };
+                    self.leaf(i, Some(at), Some(at), tale, Facts::default(), told);
                     return;
                 }
             }
@@ -327,35 +354,35 @@ impl City {
                             self.w.put(c[0] + x, G + 1, c[2] + z, if (x, z) == (0, 0) { B::Ladder } else { B::Concrete });
                         }
                     }
-                    self.note(i, Some(at), "«Колодец сухой с прошлого лета. Самое ценное спустили туда, внизу боковая камера».".into(), Some(at));
+                    self.leaf(i, Some(at), Some(at), Tale::Well, Facts::default(), told);
                     return;
                 }
             }
             S::Hunter => {
                 let cells = self.floor_cells(i, 0);
                 let c = self.scatter(&cells, &[(B::Locker, Theme::Hunter), (B::Locker, Theme::Stash)], kind);
-                self.note(i, c.first().copied(), "«Ружьё сдал, а наградной в сейфе. Патроны там же. Стрелять только если конец: на выстрел придут все».".into(), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Hunter, Facts::default(), told);
             }
             S::Shelter => {
                 let cells = self.floor_cells(i, floors - 1);
                 self.scatter(&cells, &[(B::Bed, Theme::Plain); 6], kind);
                 let c = self.scatter(&cells, &[stash, (B::Crate, Theme::Hoarder), (B::Candle, Theme::Plain), (B::Candle, Theme::Plain)], kind);
-                self.note(i, c.first().copied(), format!("Объявление: «Пункт сбора на {floors} этаже. Воду выдаём по утрам». Ниже от руки: «За нами никто не приехал».",), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Shelter, Facts { floor: floors, ..Facts::default() }, told);
             }
             S::Armory => {
                 let f = self.r.range(0, floors);
                 let cells = self.floor_cells(i, f);
                 let c = self.scatter(&cells, &[(B::Locker, Theme::Hunter), (B::Locker, Theme::Hunter), (B::Locker, Theme::Stash)], kind);
-                self.note(i, c.first().copied(), format!("Рапорт: «Оружейную перенесли на {} этаж. Ключ у дежурного. Дежурный больше не отзывается на имя».", f + 1), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Armory, Facts { floor: f + 1, ..Facts::default() }, told);
             }
             S::Quarantine => {
-                self.tell(i, S::Nest);
-                self.note(i, None, "Журнал врача: «Они слышат друг друга не сразу. Больному нужна секунда, чтобы увиденное дошло до остальных. Если успеть, остальные не узнают».".into(), None);
+                self.tell(i, S::Nest, told);
+                self.leaf(i, None, None, Tale::Doctor, Facts::default(), told);
             }
             S::Workshop => {
                 let cells: Vec<Cell> = self.floor_cells(i, 0);
                 let c = self.scatter(&cells, &[(B::Crate, Theme::Master), (B::Crate, Theme::Master), (B::Locker, Theme::Parts)], kind);
-                self.note(i, c.first().copied(), "Накладная: «Топоры и инструмент сложены в железный шкаф. Лишнего не брать, всё посчитано».".into(), c.first().copied());
+                self.leaf(i, c.first().copied(), c.first().copied(), Tale::Workshop, Facts::default(), told);
             }
         }
     }

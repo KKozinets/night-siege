@@ -632,6 +632,8 @@ pub(crate) struct Out<'a> {
     strips: Vec<Strip>,
     /// Угол чанка.
     o: Cell,
+    /// Стекло непрозрачное, без тонких поручней: так простой набор рисует то, что вдали.
+    solid: bool,
 }
 
 pub(crate) fn sub(a: V3, b: V3) -> V3 {
@@ -671,7 +673,7 @@ impl Out<'_> {
         let o = self.o.map(|v| v as f32);
         let buf: &mut Buf = match layer {
             L::Fence => &mut self.m.cut,
-            L::Glass => &mut self.m.clear,
+            L::Glass if !self.solid => &mut self.m.clear,
             _ => &mut self.m.solid,
         };
         buf.quad(p.map(|p| sub(p, o)), n, uv, tint.map(|t| [t[0], t[1], t[2], layer as u8]));
@@ -1040,6 +1042,9 @@ fn railing(x: &Ctx, c: Cell, out: &mut Out) {
         let q = [v(lo[axis], base[1]), v(hi[axis], base[1]), v(hi[axis], hi[1]), v(lo[axis], hi[1])];
         out.plain(q, L::Fence, g, 255);
         out.plain([q[1], q[0], q[3], q[2]], L::Fence, g, 255);
+        if out.solid {
+            continue;
+        }
         out.bar([lo[0], hi[1] - 3, lo[2]], [hi[0], hi[1] + 2, hi[2]], axis, L::Tin, g, &[]);
     }
 }
@@ -1204,8 +1209,8 @@ fn kerb(x: &Ctx, c: Cell, out: &mut Out) {
 /// Рельеф одного чанка. rich — с мелкими деталями: на слабом наборе остаются только скаты, плиты и кромки.
 pub fn build(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, rich: bool, m: &mut ChunkMesh) {
     let y0 = level as i32 * S;
-    let x = Ctx { r, l, k, fine: detail >= Detail::Fine };
-    let mut out = Out { m, strips: vec![], o: [r.x, y0, r.z] };
+    let x = Ctx { r, l, k, fine: detail.fine() };
+    let mut out = Out { m, strips: vec![], o: [r.x, y0, r.z], solid: !rich && !x.fine };
     let here = |c: Cell| (r.x..r.x + S).contains(&c[0]) && (r.z..r.z + S).contains(&c[2]) && (y0..y0 + S).contains(&c[1]);
     for &c in k.list.iter().filter(|c| here(**c)) {
         match k.of(c) {

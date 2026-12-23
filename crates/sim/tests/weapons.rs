@@ -410,26 +410,32 @@ fn guns_are_rare() {
     // L-05: за оружием идут в войсковую часть и в полицию. Кроме них и тайников стволы единицы, автоматов и пулемётов там нет.
     // Автомат в тайнике — находка на несколько городов, четыре города о такой редкости ничего не говорят: считаем двенадцать.
     let sum = std::thread::scope(|s| {
-        let jobs: Vec<_> = (1..=3).map(|k| s.spawn(move || (k..=12).step_by(3).map(guns_in_city).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1)))).collect();
-        jobs.into_iter().map(|j| j.join().expect("город проверен")).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+        let jobs: Vec<_> = (1..=3).map(|k| s.spawn(move || (k..=12).step_by(3).map(guns_in_city).fold((0, 0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2)))).collect();
+        jobs.into_iter().map(|j| j.join().expect("город проверен")).fold((0, 0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2))
     });
-    let (out, auto) = sum;
-    println!("за 12 городов вне оружейных мест {out}, автоматов и пулемётов вне части и полиции {auto}");
+    let (out, auto, chance) = sum;
+    println!("за 12 городов вне оружейных мест {out}, автоматов и пулемётов вне части, полиции и тайников {auto}, в тайниках в среднем {chance:.1}");
     assert!((12..=108).contains(&out), "за 12 городов вне оружейных мест {out}");
-    assert!(auto <= 6, "автоматов и пулемётов вне части и полиции за 12 городов {auto}");
+    assert_eq!(auto, 0, "автоматы и пулемёты вне части, полиции и тайников");
+    // Для тайников считаем шанс, а не находки: он не зависит от удачи.
+    assert!(chance <= 4.5, "автоматов и пулемётов в тайниках за 12 городов в среднем {chance}");
 }
-/// Стволы вне части, полиции и тайников и автоматы с пулемётами вне части и полиции в одном городе. Заодно проверяет сами оружейные места.
-fn guns_in_city(seed: u64) -> (usize, usize) {
+/// Стволы и отдельно автоматы с пулемётами вне части, полиции и тайников и сколько автоматов в среднем лежит в тайниках одного города. Заодно проверяет сами оружейные места.
+fn guns_in_city(seed: u64) -> (usize, usize, f32) {
     use citygen::{Kind, Theme};
-    let (mut out, mut auto) = (0, 0);
+    let (mut out, mut auto, mut chance) = (0, 0, 0.0);
     let g = Game::new(seed);
+    let loud = |i: &Item| matches!(i, Item::Rifle | Item::MachineGun);
+    let hoard: f32 = g.rules.loot.themes.iter().filter(|t| t.theme == Theme::Stash).flat_map(|t| &t.items).filter(|t| loud(&t.0)).map(|t| t.1).sum();
     {
         let guns = |c: &world::Cell| g.loot[c].iter().filter(|i| g.rules.weapon(**i).is_some_and(|w| w.gun())).count();
         let inside = |p: &citygen::Place, only: Option<B>| g.c.boxes.iter().map(|b| b.0).filter(|c| p.r.has(c[0], c[2]) && only.is_none_or(|b| g.c.w.get(*c) == b)).collect::<Vec<world::Cell>>();
         for (c, k, t) in &g.c.boxes {
             if !matches!(k, Kind::Police | Kind::Army) {
-                auto += g.loot[c].iter().filter(|i| matches!(i, Item::Rifle | Item::MachineGun)).count();
-                if *t != Theme::Stash {
+                if *t == Theme::Stash {
+                    chance += hoard;
+                } else {
+                    auto += g.loot[c].iter().filter(|i| loud(i)).count();
                     out += guns(c);
                 }
             }
@@ -444,7 +450,7 @@ fn guns_in_city(seed: u64) -> (usize, usize) {
         let (n, m): (usize, usize) = (all.iter().map(guns).sum(), safe.iter().map(guns).sum());
         assert!(n >= 4 && m * all.len() > 3 * n * safe.len(), "сид {seed}: в части стволов {n}, в оружейной {m}");
     }
-    (out, auto)
+    (out, auto, chance)
 }
 
 #[test]

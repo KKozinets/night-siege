@@ -24,6 +24,23 @@ pub enum Kind {
     Yard,
     /// Войсковая часть.
     Army,
+    // Особенные здания из civic: у каждого своя добыча.
+    Station,
+    Mall,
+    Bank,
+    /// Автосервис.
+    Service,
+    Post,
+    /// Баня.
+    Bath,
+    Museum,
+    Circus,
+    /// Элеватор.
+    Grain,
+    /// Бизнес-центр.
+    Office,
+    /// Следственный изолятор.
+    Jail,
 }
 
 /// Кто жил в квартире: от этого зависит мебель и добыча.
@@ -88,6 +105,10 @@ pub enum Fitting {
     /// Колёса, башня и фары. Клетка — середина носа машины.
     Btr,
     Truck,
+    /// Вывеска здания. Клетка — перед стеной, посередине вывески.
+    Board(crate::Civic),
+    /// Часы на башне. Клетка — перед стеной, середина циферблата.
+    Clock,
 }
 
 /// Здание, которое улей и карта называют по имени.
@@ -210,6 +231,7 @@ impl City {
         c.entries();
         c.finish();
         c.climbs();
+        c.hatches();
         c.ledges();
         c.halls();
         // Разметка стройки больше не нужна.
@@ -687,6 +709,13 @@ impl City {
         let mut flats: Vec<usize> = (0..self.places.len()).filter(|&i| self.places[i].kind == Kind::Flat && self.places[i].floors >= 4 && far(self, &self.places[i]) > 30).collect();
         if flats.is_empty() {
             flats = (0..self.places.len()).filter(|&i| self.places[i].floors >= 2).collect();
+        }
+        // И не у людного места: рядом с началом партии жильцов нет, и полиция через дорогу стояла бы пустой.
+        let crowd: Vec<Rect> = self.places.iter().filter(|p| matches!(p.kind, Kind::Hospital | Kind::Police | Kind::Station | Kind::Mall | Kind::Circus | Kind::Jail)).map(|p| p.r).collect();
+        let gap = |a: &Rect, b: &Rect| ((a.x0 - b.x1).max(b.x0 - a.x1).max(0).pow(2) + (a.z0 - b.z1).max(b.z0 - a.z1).max(0).pow(2)) as f32;
+        let calm: Vec<usize> = flats.iter().copied().filter(|&i| crowd.iter().all(|r| gap(&self.places[i].r, r) > 42.0 * 42.0)).collect();
+        if !calm.is_empty() {
+            flats = calm;
         }
         // Выгоревший этаж не подходит: пола там нет.
         let mut spots = vec![];
