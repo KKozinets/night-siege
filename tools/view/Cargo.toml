@@ -5,6 +5,7 @@ edition = "2024"
 [dependencies]
 world = { path = "../../crates/world" }
 citygen = { path = "../../crates/citygen" }
+sim = { path = "../../crates/sim" }
 png = "0.18"
 [profile.release]
 opt-level = 3

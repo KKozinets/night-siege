@@ -309,6 +309,9 @@ struct Party {
     hash: u64,
     tick: u32,
     opened: Set<u32>,
+    /// Вынесенные до игроков и обысканные не до конца, как в `Msg::Bare` и `Msg::Kept`.
+    bare: Vec<u8>,
+    kept: Vec<u32>,
     parts: Vec<u32>,
     mind: Option<Mind>,
     /// Фаза шага и место тел в прошлом тике: ноги идут, а тело стоит — ломает преграду.
@@ -779,7 +782,7 @@ impl Host {
         // Первый игрок уже есть, новые встают рядом с тем, кто играет.
         while game.players.len() < self.slots.len() && game.join().is_some() {}
         let mind = self.hosting.mind.as_mut().map(|m| m(&game));
-        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
+        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), bare: bare(&game), kept: vec![], parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
         for k in 0..self.slots.len() {
             enter(&mut party, &mut self.slots, k);
         }
@@ -943,6 +946,10 @@ pub fn city_print(c: &City) -> u64 {
     print(blocks.value(), city.value())
 }
 
+fn bare(g: &Game) -> Vec<u8> {
+    g.c.boxes.chunks(8).map(|l| l.iter().enumerate().fold(0, |b, (i, x)| b | u8::from(g.bare(x.0)) << i)).collect()
+}
+
 /// Впускает игрока k в партию: номер, имена и всё, что изменилось с её начала.
 fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     let names = slots.iter().map(|s| s.name.clone()).collect();
@@ -959,6 +966,8 @@ fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     for part in opened.chunks(MAX_BLOCKS) {
         l.push(&Msg::Opened(part.to_vec()));
     }
+    l.push(&Msg::Bare(p.bare.clone()));
+    l.push(&Msg::Kept(p.kept.clone()));
     l.push(&Msg::Parts(p.parts.clone()));
     for (t, s) in log {
         l.push(&Msg::Say(t, s));
@@ -982,6 +991,14 @@ impl Party {
             let new: Vec<u32> = g.opened.iter().map(|c| idx(*c) as u32).filter(|c| !self.opened.contains(c)).collect();
             self.opened.extend(&new);
             common.extend(new.chunks(MAX_BLOCKS).map(|b| Msg::Opened(b.to_vec())));
+        }
+        // Остаток бывает только в обысканных, а их за партию сотни.
+        let mut kept: Vec<u32> = g.opened.iter().filter(|c| g.kept(**c)).map(|c| idx(*c) as u32).collect();
+        kept.sort_unstable();
+        kept.truncate(MAX_BLOCKS);
+        if kept != self.kept {
+            self.kept.clone_from(&kept);
+            common.push(Msg::Kept(kept));
         }
         if g.parts != self.parts {
             self.parts.clone_from(&g.parts);
@@ -1156,5 +1173,5 @@ fn ghoul(i: usize, b: &Ghoul, breaking: bool) -> BodyState {
         Mode::Look { .. } => 1,
         _ => 0,
     };
-    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed }
+    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed, lame: b.limps() }
 }
