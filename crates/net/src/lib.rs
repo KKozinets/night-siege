@@ -42,10 +42,11 @@ mod tests;
 mod wire;
 
 pub use client::{BodyView, Client, Flying, Mate, News, Phase, Ticket, Traffic, View};
-pub use find::{Finder, Found};
+pub use find::{Finder, Found, addresses};
 pub use proto::{GEN, Member, PROTO, Why, random};
 pub use puppet::Puppet;
-pub use server::{Hosting, MakeMind, Mind, Server, Stats};
+pub use save::Seat;
+pub use server::{Hosting, Keep, MakeMind, Mind, Resume, Server, Stats};
 pub use sim::{Input, MAX_PLAYERS};
 pub use wire::{Faults, Noisy, Udp, Wire, pipe};
 

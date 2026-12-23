@@ -16,12 +16,29 @@ struct House {
     /// Клетка снаружи напротив окна.
     outside: Cell,
 }
-fn house() -> House {
+/// Кто живёт рядом с домом.
+#[derive(Clone, Copy, PartialEq)]
+enum Near {
+    /// Поблизости никого: успеть заколотить и снять доски.
+    Quiet,
+    /// Стае есть кому прийти.
+    Pack,
+}
+/// Сколько тел дойдёт до клетки за 70 шагов: погоня видит дорогу не дальше 90.
+fn neighbours(g: &Game, c: Cell) -> usize {
+    let steps = g.nav.field(g.nav.at(c).expect("клетка в графе"), 70);
+    g.horde.bodies.iter().filter(|b| dist(b.p, mid(c)) < 70.0 && g.nav.snap(cell(b.p)).is_some_and(|n| steps[n as usize] != world::FAR)).count()
+}
+fn house(near: Near) -> House {
     let mut g = Game::new(5);
     let floor = world::G + 1;
     // Окно, с одной стороны которого комната, с другой улица.
     let mut found = None;
     'all: for p in &g.c.places {
+        // Стая придёт снаружи, поэтому внутри никого быть не должно.
+        if g.horde.bodies.iter().any(|b| p.r.has(cell(b.p)[0], cell(b.p)[2])) {
+            continue;
+        }
         for x in p.r.x0..=p.r.x1 {
             for z in p.r.z0..=p.r.z1 {
                 for y in floor..floor + 3 {
@@ -30,12 +47,13 @@ fn house() -> House {
                         continue;
                     }
                     for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                        let near = |s: i32| (-1..=1).map(|h| [x + dx * s, y + h, z + dz * s]).find_map(|c| g.nav.at(c).filter(|n| g.main(*n)).map(|_| c));
-                        if let (Some(a), Some(b)) = (near(1), near(-1))
+                        let step = |s: i32| (-1..=1).map(|h| [x + dx * s, y + h, z + dz * s]).find_map(|c| g.nav.at(c).filter(|n| g.main(*n)).map(|_| c));
+                        if let (Some(a), Some(b)) = (step(1), step(-1))
                             && p.r.has(a[0], a[2])
                             && !p.r.has(b[0], b[2])
                             && g.roofed(a)
                             && !g.roofed(b)
+                            && if near == Near::Pack { neighbours(&g, b) >= 8 } else { neighbours(&g, b) == 0 }
                         {
                             found = Some((c, a, b, p.r));
                             break 'all;
@@ -119,6 +137,7 @@ fn siege(h: &mut House, max: f32) -> Option<f32> {
         // Проверяем доски, а не здоровье.
         g.players[0].hp = 1000.0;
         g.step(DT, &[Input::default()]);
+        assert!(g.end.is_none(), "партия кончилась раньше осады");
         g.events.clear();
         // Считаем от момента, когда первое тело оказалось у окна.
         if came.is_none() && ids[..8].iter().any(|i| dist(g.horde.bodies[*i].p, o) < 2.0) {
@@ -133,7 +152,7 @@ fn siege(h: &mut House, max: f32) -> Option<f32> {
 
 #[test]
 fn boards_go_on_and_come_off() {
-    let mut h = house();
+    let mut h = house(Near::Quiet);
     assert!(h.g.hint(0).is_some() || h.g.window_at(0).is_none());
     board(&mut h, 1);
     assert_eq!(h.g.c.w.get(h.win), B::Planks);
@@ -153,7 +172,7 @@ fn boards_go_on_and_come_off() {
 
 #[test]
 fn no_more_than_three_layers() {
-    let mut h = house();
+    let mut h = house(Near::Quiet);
     board(&mut h, 4);
     let b = h.g.rules.needs.boards.clone();
     assert_eq!(h.g.boards[&h.win], b.hp * b.layers as f32);
@@ -167,7 +186,7 @@ fn pack_breaks_the_boards_and_climbs_in() {
             .into_iter()
             .map(|n| {
                 s.spawn(move || {
-                    let mut h = house();
+                    let mut h = house(Near::Pack);
                     board(&mut h, n);
                     let t = siege(&mut h, 240.0);
                     assert_ne!(h.g.c.w.get(h.win), if n > 0 { B::Planks } else { B::Glass }, "окно выбито");
@@ -187,7 +206,7 @@ fn pack_breaks_the_boards_and_climbs_in() {
 
 #[test]
 fn pounding_wakes_the_sleeper() {
-    let mut h = house();
+    let mut h = house(Near::Pack);
     board(&mut h, 3);
     h.g.players[0].asleep = Some(Sleep { t: 1.0, faint: false, rest: 1.0 });
     h.g.players[0].tired = 60.0;

@@ -1,4 +1,5 @@
 //! Сервер и клиенты в одном процессе через 127.0.0.1 и через память. Порты случайные, у каждого ожидания есть предел.
+use crate::find::PORTS;
 use crate::link::Link;
 use crate::proto::*;
 use crate::wire::{HERE, Noisy};
@@ -203,7 +204,7 @@ impl Fake {
         self.wire.send(self.to, &pack(p));
     }
     fn hello(&mut self, gen_version: u32) {
-        self.send(&Packet::Hello(Hello { nonce: 1, name: "Обманщик".into(), token: None, gen_version, rules: Rules::standard().print }));
+        self.send(&Packet::Hello(Hello { nonce: 1, name: "Обманщик".into(), id: 1, token: None, gen_version, rules: Rules::standard().print }));
     }
     /// Приём и отправка; возвращает сообщения сервера.
     fn poll(&mut self, body: Body) -> Vec<Msg> {
@@ -267,7 +268,7 @@ fn four_players_and_strangers() {
     f.hello(GEN + 1);
     assert_eq!(f.refused(), Why::Generator);
     let mut f = Fake::new(&s);
-    let mut old = pack(&Packet::Hello(Hello { nonce: 1, name: String::new(), token: None, gen_version: GEN, rules: 0 }));
+    let mut old = pack(&Packet::Hello(Hello { nonce: 1, name: String::new(), id: 1, token: None, gen_version: GEN, rules: 0 }));
     old[2] ^= 0x55;
     f.wire.send(f.to, &old);
     assert_eq!(f.refused(), Why::Version);
@@ -461,9 +462,9 @@ fn crowd_fits_the_wire() {
         let start = mid(g.c.start);
         let (mut bodies, mut groups) = (vec![], vec![]);
         for _ in 0..5 {
-            let Game { horde, c, nav, links, boards, rng, events, fx, time, .. } = g;
+            let Game { horde, c, nav, links, boards, rng, events, fx, time, rules, .. } = g;
             let shift = groups.len();
-            horde.populate(&mut horde::Env { city: c, nav, links, boards, rng, events, fx, time: *time }, start, horde::GROUPS);
+            horde.populate(&mut horde::Env { city: c, nav, links, boards, rng, events, fx, time: *time, tune: &rules.horde }, start, horde::GROUPS);
             for mut b in horde.bodies.drain(..) {
                 b.group += shift;
                 bodies.push(b);
@@ -507,6 +508,44 @@ fn crowd_fits_the_wire() {
         (near / frames as f32 / want - 1.0).abs() < 0.3
     });
     assert!(steady, "тела идут не с той скоростью");
+}
+
+/// Партия, которую можно открыть один раз.
+fn once(seats: Vec<Seat>, g: Game) -> Resume {
+    let g = Mutex::new(Some(g));
+    Resume { seats, open: Arc::new(move |_| g.lock().unwrap().take().ok_or("сохранение открыли дважды".into())) }
+}
+
+/// Продолжение с сохранения: игрок видит изменённый мир и своё место. При паузе и закрытии партию зовут сохранить.
+#[test]
+fn solo_goes_on_from_a_save() {
+    let mut old = sim::Game::new(3);
+    old.time = 500.0;
+    let me = old.players[0].p;
+    let c = cell(me);
+    let wall = [c[0], c[1] + 1, c[2] - 2];
+    old.c.w.set(wall, B::Planks);
+    let saved = Arc::new(Mutex::new(vec![]));
+    let into = saved.clone();
+    let setup = old.setup;
+    let keep: Keep = Box::new(move |g, seats, stop| {
+        assert_eq!(seats.len(), 1);
+        if stop {
+            into.lock().unwrap().push(g.time);
+        }
+    });
+    let hosting = Hosting { setup, resume: Some(once(vec![], old)), keep: Some(keep), ..Default::default() };
+    let mut cs = vec![Client::solo("Один", hosting).unwrap()];
+    wait(&mut cs, "партия продолжилась", |cs| cs[0].phase() == Phase::Playing && cs[0].view().time > 500.3);
+    wait(&mut cs, "доска на месте", |cs| cs[0].city().is_some_and(|w| w.w.get(wall) == B::Planks));
+    let p = cs[0].view().me.p;
+    assert!((p[0] - me[0]).abs() < 0.5 && (p[2] - me[2]).abs() < 0.5, "{p:?} вместо {me:?}");
+    cs[0].pause(true);
+    spin(&mut cs, 0.3, still, |_| false);
+    assert_eq!(saved.lock().unwrap().len(), 1, "сохранено на паузе");
+    drop(cs);
+    let times = saved.lock().unwrap();
+    assert!(times.len() == 2 && times.iter().all(|t| *t > 500.0), "{times:?}");
 }
 
 /// Одиночная игра через память: старт без лобби, пауза, конец и новая партия.
@@ -572,6 +611,37 @@ fn lobby_is_found_and_disappears() {
         assert!(t0.elapsed().as_secs() < 20, "закрытое лобби осталось в списке");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Рассылка не дошла: лобби находится по введённому адресу. На 127.0.0.2 рассылка не приходит.
+#[test]
+fn lobby_is_found_by_address() {
+    let ip = Ipv4Addr::new(127, 0, 0, 2);
+    let far = PORTS.clone().find_map(|p| std::net::UdpSocket::bind((ip, p)).ok()).expect("все порты заняты");
+    far.set_nonblocking(true).unwrap();
+    let lobby = || Lobby { id: 77, name: "у соседа".into(), players: 1, max: 4, open: true, gen_version: GEN };
+    let mut finder = Finder::new().unwrap();
+    for bad in ["", "192.168.1", "дом", "0.0.0.0", "192.168.1.300"] {
+        assert!(finder.ask(bad).is_err(), "{bad}");
+    }
+    let look = |finder: &mut Finder, secs: f32| {
+        let (t0, mut b) = (Instant::now(), [0; 2048]);
+        while t0.elapsed().as_secs_f32() < secs {
+            if let Ok((n, from)) = far.recv_from(&mut b)
+                && matches!(unpack(&b[..n]), Got::Ours(Packet::Find))
+            {
+                far.send_to(&pack(&Packet::Lobby(lobby())), from).unwrap();
+            }
+            if finder.poll().iter().any(|l| l.id == 77 && l.can_join() && l.addr.ip() == ip) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    };
+    assert!(!look(&mut finder, 1.5), "без адреса не слышно");
+    finder.ask(" 127.0.0.2 ").unwrap();
+    assert!(look(&mut finder, 10.0), "по адресу слышно");
 }
 
 /// Сервера нет: вход заканчивается понятной ошибкой, а не ожиданием. Клиент можно держать в общем состоянии Bevy.
@@ -677,21 +747,41 @@ fn everything_on_screen_arrives() {
     assert_eq!(drops.iter().filter(|d| d.item == Item::Bread).count(), 3);
     wait(&mut cs, "выброшенное видят оба", |cs| cs.iter().all(|c| c.view().drops == drops) && same(cs[0].view(), &now));
 
+    // Гость уничтожает последний хлеб: на земле нового не появляется.
+    let g = cs[1].my_index();
+    inside.ask(move |w| w.players[g].put(Item::Bread, 1, Some(Thing::new(Item::Bread))));
+    let guest = std::cell::Cell::new(true);
+    spin(&mut cs, 0.5, |n| Input { scrap: (n == 1 && guest.replace(false)).then_some((Item::Bread, 1)), ..Default::default() }, |_| false);
+    assert_eq!(inside.ask(move |w| (w.players[g].has(Item::Bread), w.drops.len())), (0, drops.len()));
+
     // Лук: натягивается, пока держат, и стреляет один раз, когда отпустили.
     let arrows = inside.ask(move |g| {
         g.players[k].act = None;
         g.players[k].put(Item::Arrow, 9, None);
         g.players[k].has(Item::Arrow)
     });
+    // Стреляет с улицы в открытое небо: старт бывает и в квартире.
+    let yaw = inside.ask(move |g| {
+        let near = horde::around(&g.nav, g.nav.snap(g.c.start).expect("старт на земле"), 40_000, 1);
+        let mut me = g.players[k].clone();
+        me.pitch = 1.0;
+        let (at, yaw) = near.into_iter().step_by(40).flat_map(|n| (0..8).map(move |a| (n, a as f32 * 0.8))).find(|&(n, yaw)| {
+            (me.p, me.yaw) = (mid(g.nav.cells[n as usize]), yaw);
+            g.c.w.ray(me.eye(), me.dir(), 40.0, |b| b != B::Air).is_none()
+        }).expect("рядом есть открытое небо");
+        let p = mid(g.nav.cells[at as usize]);
+        g.players.iter_mut().for_each(|m| m.p = p);
+        yaw
+    });
     let mut pulled = 0f32;
-    spin(&mut cs, 1.0, |n| Input { attack: n == 0, pitch: 1.0, ..Default::default() }, |cs| {
+    spin(&mut cs, 1.0, |n| Input { attack: n == 0, pitch: 1.0, yaw, ..Default::default() }, |cs| {
         pulled = pulled.max(cs[1].view().others[0].player.draw);
         false
     });
     assert_eq!(real(&inside).has(Item::Arrow), arrows, "пока держат, стрела на тетиве");
     assert!(pulled > 0.3 && cs[0].view().me.draw > 0.3, "натяжение видно обоим: {pulled}");
     let mut flew = false;
-    let ok = spin(&mut cs, 3.0, |_| Input { pitch: 1.0, ..Default::default() }, |cs| {
+    let ok = spin(&mut cs, 3.0, |_| Input { pitch: 1.0, yaw, ..Default::default() }, |cs| {
         flew |= cs[1].view().shafts.iter().any(|f| f.item == Item::Arrow && f.v[1] > 0.0);
         flew && cs[0].view().me.has(Item::Arrow) == arrows - 1
     });
@@ -765,7 +855,9 @@ fn sleep_runs_time_and_stays_in_step() {
     let fast = cs[0].rules().needs.sleep.fast as f32;
     assert!(all > fast * 0.6 && all < fast * 1.3, "спят все: {all}");
     assert!(cs[0].view().sun < 0.05 && cs[0].view().hint.is_none());
-    assert!(jump > 0.0 && jump < 3.0, "тело сдвинулось на {jump}");
+    // Идущее по приказу тело проходит за тик ускоренного времени до 1,4 блока. Там, где обновления становятся реже, на экране
+    // может выйти три таких тика сразу, но не больше.
+    assert!(jump > 0.0 && jump < 4.3, "тело сдвинулось на {jump}");
     let after = cs[0].traffic();
     assert_eq!(after.fixes, before.fixes, "спящий лежит на месте: {after:?}");
     assert!(dist(at, cs[0].view().me.p) < 0.01);
@@ -851,4 +943,224 @@ fn shots_land_where_the_player_sees() {
     println!("попаданий {hits} из {SHOTS}, на экране тело отстаёт на {gap:.2} блока, задержка {:.0} мс", cs[0].traffic().rtt * 1e3);
     assert!(gap > 0.45, "без отмотки выстрелы шли бы мимо: {gap}");
     assert!(hits * 10 >= SHOTS * 8, "попаданий {hits} из {SHOTS}");
+}
+
+/// Файл сохранения, который пишет `keep`, когда партия встала.
+type File = Arc<Mutex<Option<Vec<u8>>>>;
+fn keep(into: &File) -> Option<Keep> {
+    let into = into.clone();
+    Some(Box::new(move |g, seats, stop| {
+        if stop {
+            let meta = save::Meta { seats: seats.to_vec(), ..save::Meta::new(g, "", 0) };
+            *into.lock().unwrap() = Some(save::pack(g, &meta, &save::Blocks::new()).unwrap());
+        }
+    }))
+}
+/// Продолжить партию из файла.
+fn resume(inside: &Inside, file: &File, port: u16) -> Hosting {
+    let bytes = file.lock().unwrap().clone().expect("партия сохранена");
+    let meta = save::meta(&bytes).unwrap();
+    let open = move |r: Rules| save::unpack(&bytes, r).map(|l| l.0).map_err(|e| e.to_string());
+    Hosting { setup: meta.setup, port: Some(port), resume: Some(Resume { seats: meta.seats, open: Arc::new(open) }), keep: keep(file), ..inside.hosting("продолжение", meta.setup.seed) }
+}
+fn guest(port: u16, name: &str, id: u64) -> Client {
+    Client::join((Ipv4Addr::LOCALHOST, port).into(), name, Rules::standard()).unwrap().known_as(id)
+}
+fn cans(cs: &[Client]) -> Vec<u32> {
+    cs.iter().map(|c| c.view().me.has(Item::Can)).collect()
+}
+
+/// Сетевая партия сохраняется у создателя, когда он выходит, и продолжается: каждый получает своего человека, в каком бы
+/// порядке ни вошли и даже если сменил имя. Кто не зашёл, того нет в городе, но войти он может и позже.
+#[test]
+fn party_goes_on_from_a_save() {
+    let (inside, file) = (Inside::default(), File::default());
+    let host = Client::host("Кот", Hosting { keep: keep(&file), ..inside.hosting("первая", 5) }).unwrap().known_as(7);
+    let port = host.server_port().unwrap();
+    // Вторая игра на том же компьютере: номер и имя те же.
+    let mut cs = vec![host];
+    wait(&mut cs, "создатель вошёл", |cs| cs[0].phase() == Phase::Lobby);
+    for (n, id) in [("Кот", 7), ("Аня", 11), ("Боря", 12)] {
+        cs.push(guest(port, n, id));
+        let k = cs.len();
+        wait(&mut cs, "гость вошёл", |cs| cs[0].members().len() == k);
+    }
+    begin(&mut cs);
+    let at = inside.ask(|g| {
+        g.horde.bodies.clear();
+        for (k, p) in g.players.iter_mut().enumerate() {
+            p.bag[Item::Can as usize] = k as u32 + 1;
+            p.journal.push((format!("записка {k}"), None));
+            p.food = 80.0;
+        }
+        g.c.w.set([300, 60, 300], B::Brick);
+        g.players.iter().map(|p| p.p).collect::<Vec<_>>()
+    });
+    wait(&mut cs, "вещи дошли", |cs| cans(cs) == [1, 2, 3, 4]);
+    // Создатель вышел: остальные это видят, партия записана.
+    cs.remove(0);
+    wait(&mut cs, "гости узнали", |cs| all_in(cs, Phase::Lost(Why::Closed)));
+    drop(cs);
+
+    let host = Client::host("Кот", resume(&inside, &file, 0)).unwrap().known_as(7);
+    let port = host.server_port().unwrap();
+    let mut cs = vec![host];
+    wait(&mut cs, "создатель вошёл", |cs| cs[0].phase() == Phase::Lobby && cs[0].members().len() == 4);
+    assert!(cs[0].saved() && cs[0].leads() && !cs[0].can_choose());
+    assert_eq!(cs[0].members().iter().map(|m| (m.name.as_str(), m.here)).collect::<Vec<_>>(), [("Кот", true), ("Кот 2", false), ("Аня", false), ("Боря", false)]);
+    // Мест нет: все четыре ждут своих.
+    let mut other = [guest(port, "Чужой", 99)];
+    wait(&mut other, "чужому отказано", |c| c[0].phase() == Phase::Lost(Why::Full));
+    // Боря сменил имя, Аня не пришла.
+    cs.push(guest(port, "Борис", 12));
+    wait(&mut cs, "Борис вошёл", |cs| cs[0].members()[3].here && cs[0].members()[3].name == "Борис");
+    cs.push(guest(port, "Кот", 7));
+    wait(&mut cs, "второй Кот вошёл", |cs| cs[0].members()[1].here);
+    cs.iter_mut().for_each(|c| c.ready(true));
+    wait(&mut cs, "можно начать без Ани", |cs| cs[0].can_start());
+    cs[0].start();
+    wait(&mut cs, "партия продолжилась", |cs| all_in(cs, Phase::Playing) && cs.iter().all(|c| c.view().time > 0.2) && cans(cs) == [1, 4, 2]);
+    assert_eq!(cs.iter().map(|c| c.view().k).collect::<Vec<_>>(), [0, 3, 1]);
+    for c in &cs {
+        let v = c.view();
+        assert_eq!(v.me.journal, [(format!("записка {}", v.k), None)]);
+        assert!(dist(v.me.p, at[v.k]) < 0.5, "{:?} вместо {:?}", v.me.p, at[v.k]);
+        assert_eq!(c.city().unwrap().w.get([300, 60, 300]), B::Brick);
+        assert!(v.others.iter().all(|o| o.here == (o.k != 2)), "Ани в городе нет");
+    }
+    spin(&mut cs, 2.0, still, |_| false);
+    assert_eq!(inside.ask(|g| g.players[2].food), 80.0, "отсутствующий не голодает");
+
+    // Чужой в идущую партию не войдёт, а Аня находит её в списке и занимает своё место.
+    let mut other = [guest(port, "Аня", 99)];
+    wait(&mut other, "посреди партии чужому не войти", |c| c[0].phase() == Phase::Lost(Why::Started));
+    cs.push(guest(port, "Аня", 11));
+    wait(&mut cs, "Аня вернулась", |cs| cs[3].phase() == Phase::Playing && cs[3].view().time > 0.0 && cans(cs) == [1, 4, 2, 3] && cs[0].view().others.iter().all(|o| o.here));
+    assert!(dist(cs[3].view().me.p, at[2]) < 0.5);
+    // Второе сохранение помнит новое имя.
+    drop(cs);
+    let meta = save::meta(file.lock().unwrap().as_ref().unwrap()).unwrap();
+    assert_eq!(meta.seats.iter().map(|s| (s.name.as_str(), s.id)).collect::<Vec<_>>(), [("Кот", 7), ("Кот 2", 7), ("Аня", 11), ("Борис", 12)]);
+}
+
+/// Идущую партию видно в списке как свою только тому, чьё место в ней свободно.
+#[test]
+fn own_party_is_marked_in_the_list() {
+    let inside = Inside::default();
+    let mut cs = vec![Client::host("Хозяин", Hosting { port: None, ..inside.hosting("моя 7301", 1) }).unwrap()];
+    let port = cs[0].server_port().unwrap();
+    cs.push(guest(port, "Аня", 21));
+    begin(&mut cs);
+    let find = |id| Finder::new().unwrap().known_as(id);
+    let mut all = [find(21), find(22)];
+    let mut look = |cs: &mut [Client], want: [bool; 2]| {
+        wait(cs, "метка в списке", |_| {
+            let got = all.each_mut().map(|f| {
+                f.poll().iter().find(|f| f.name == "моя 7301").map(|f| (f.can_join(), f.yours()))
+            });
+            got == want.map(|y| Some((y, y)))
+        });
+    };
+    look(&mut cs, [false, false]);
+    cs.pop();
+    look(&mut cs, [true, false]);
+    cs.push(guest(port, "Аня", 21));
+    wait(&mut cs, "вернулась по номеру", |cs| cs[1].phase() == Phase::Playing);
+    look(&mut cs, [false, false]);
+}
+
+/// Компьютер создателя упал. Он открыл последнее сохранение, и гость, который всё ещё ждёт связи, сам попадает в лобби
+/// на своё место. Новый человек в продолженную партию тоже может войти, он появляется рядом с создателем.
+#[test]
+fn guests_find_the_reopened_party() {
+    let (inside, file) = (Inside::default(), File::default());
+    let host = Client::host("Хозяин", Hosting { keep: keep(&file), ..inside.hosting("падение", 5) }).unwrap().known_as(1);
+    let port = host.server_port().unwrap();
+    let cut = Arc::new(AtomicBool::new(false));
+    let ann = Client::over(Box::new(Cut(udp(), cut.clone())), (Ipv4Addr::LOCALHOST, port).into(), "Аня", Rules::standard(), None).known_as(2);
+    let mut cs = vec![host, ann];
+    begin(&mut cs);
+    let far = inside.ask(|g| {
+        g.horde.bodies.clear();
+        g.players[1].bag[Item::Can as usize] = 5;
+        // Создатель ушёл далеко от начала.
+        let far = (0..g.nav.cells.len() as u32).map(|n| (n, mid(g.nav.cells[n as usize]))).find(|(n, p)| g.main(*n) && dist(*p, g.players[0].p) > 200.0).unwrap().1;
+        g.players[0].p = far;
+        far
+    });
+    // Прощание сервера до гостя не доходит.
+    cut.store(true, Ordering::Relaxed);
+    cs.remove(0);
+    wait(&mut cs, "обрыв замечен", |cs| cs[0].phase() == Phase::Returning);
+    let host = Client::host("Хозяин", resume(&inside, &file, port)).unwrap().known_as(1);
+    assert_eq!(host.server_port(), Some(port));
+    cs.insert(0, host);
+    wait(&mut cs, "создатель вошёл", |cs| cs[0].phase() == Phase::Lobby);
+    cut.store(false, Ordering::Relaxed);
+    wait(&mut cs, "гость сам вернулся в лобби", |cs| cs[1].phase() == Phase::Lobby && cs[0].members().iter().all(|m| m.here));
+    cs.push(guest(port, "Вера", 3));
+    begin(&mut cs);
+    wait(&mut cs, "своё при своих", |cs| cans(cs) == [0, 5, 0]);
+    assert!(dist(cs[2].view().me.p, far) < 12.0, "новый человек рядом с создателем: {:?}", cs[2].view().me.p);
+}
+
+/// Старт сорвался: сохранение не теряется, следующая попытка продолжает ту же партию, а не начинает новую.
+#[test]
+fn failed_start_keeps_the_save() {
+    let inside = Inside::default();
+    let mut old = Game::new(3);
+    old.time = 700.0;
+    let (setup, game, first) = (old.setup, Mutex::new(Some(old)), AtomicBool::new(true));
+    let open = move |_| if first.swap(false, Ordering::Relaxed) { Err("диск занят".to_string()) } else { game.lock().unwrap().take().ok_or("нет партии".into()) };
+    let seats = vec![Seat { name: "Хозяин".into(), id: 1 }];
+    let mut cs = vec![Client::host("Хозяин", Hosting { setup, resume: Some(Resume { seats, open: Arc::new(open) }), ..inside.hosting("срыв", 3) }).unwrap()];
+    for want in ["диск занят", ""] {
+        wait(&mut cs, "лобби", |cs| cs[0].phase() == Phase::Lobby && !cs[0].members().is_empty() && !cs[0].members()[0].ready);
+        cs[0].ready(true);
+        wait(&mut cs, "готов", |cs| cs[0].can_start());
+        cs[0].start();
+        if !want.is_empty() {
+            wait(&mut cs, "причина названа", |cs| cs[0].take_news().contains(&News::Cancelled(want.into())));
+        }
+    }
+    wait(&mut cs, "партия продолжена", |cs| cs[0].phase() == Phase::Playing && cs[0].view().time > 700.0);
+}
+
+/// Одиночное сохранение не открылось: игрок видит причину, новая партия на его месте не начинается.
+#[test]
+fn broken_solo_save_does_not_start_a_new_party() {
+    let kept = Arc::new(AtomicBool::new(false));
+    let k = kept.clone();
+    let resume = Resume { seats: vec![], open: Arc::new(|_| Err("Город строится иначе".into())) };
+    let mut cs = vec![Client::solo("Один", Hosting { resume: Some(resume), keep: Some(Box::new(move |_, _, _| k.store(true, Ordering::Relaxed))), ..Default::default() }).unwrap()];
+    wait(&mut cs, "партия не началась", |cs| cs[0].phase() == Phase::Lost(Why::Start));
+    assert!(cs[0].take_news().contains(&News::Cancelled("Город строится иначе".into())));
+    spin(&mut cs, 0.5, still, |_| false);
+    drop(cs);
+    assert!(!kept.load(Ordering::Relaxed), "сохранять нечего");
+}
+
+/// Создатель погиб, у последнего живого пропала связь: партия его дожидается.
+#[test]
+fn party_survives_a_dropped_connection() {
+    let inside = Inside::default();
+    let s = Server::start(inside.hosting("обрыв", 2)).unwrap();
+    let cut = Arc::new(AtomicBool::new(false));
+    let mut cs = vec![join(&s, "Аня"), Client::over(Box::new(Cut(udp(), cut.clone())), local(&s), "Боря", Rules::standard(), None)];
+    begin(&mut cs);
+    let k = cs[0].view().k;
+    inside.ask(move |g| {
+        g.horde.bodies.clear();
+        g.harm(k, 1000.0, sim::Cause::Thirst);
+    });
+    wait(&mut cs, "Аня упала", |cs| cs[0].view().me.fallen.is_some());
+    inside.ask(move |g| g.players[k].fallen = Some(0.1));
+    wait(&mut cs, "Аня выбыла", |cs| cs[0].view().me.down);
+    cut.store(true, Ordering::Relaxed);
+    wait(&mut cs, "обрыв замечен", |cs| cs[1].phase() == Phase::Returning && !cs[0].view().others[0].here);
+    spin(&mut cs, 1.0, still, |_| false);
+    assert!(cs[0].view().summary.is_none(), "партия ждёт Борю");
+    cut.store(false, Ordering::Relaxed);
+    wait(&mut cs, "Боря вернулся", |cs| cs[1].phase() == Phase::Playing && cs[1].view().time > 0.0 && cs[1].view().me.up());
+    assert!(cs[0].view().summary.is_none());
 }

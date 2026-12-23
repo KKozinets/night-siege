@@ -1,4 +1,4 @@
-//! Данные игры из data/*.ron: предметы, оружие, потребности, шум, добыча.
+//! Данные игры из data/*.ron: предметы, оружие, потребности, шум, добыча, поведение улья.
 //! Файлы встроены в программу при сборке; `Rules::load` читает их из папки, чтобы подбирать баланс без пересборки.
 use crate::{DIFFICULTIES, Difficulty, HOUR, Hurt, Item, Part, Setup};
 use citygen::{Kind, Theme};
@@ -356,6 +356,7 @@ pub struct Revive {
     pub work: f32,
     pub bandage: f32,
     pub medkit: f32,
+    pub wait: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct HealthRules {
@@ -465,6 +466,26 @@ pub struct Loot {
     pub start: Vec<Item>,
 }
 
+/// Насколько человек заметен для тел: смысл чисел описан в data/sight.ron.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Sight {
+    pub far: f32,
+    pub night: f32,
+    pub roof: f32,
+    pub dark: f32,
+    pub crouch: f32,
+    pub prone: f32,
+    pub run: f32,
+    pub wet: f32,
+    pub least: f32,
+    pub lamp: Lamp,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Lamp {
+    pub far: f32,
+    pub vis: f32,
+}
+
 /// Границы настройки и обычное значение.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Scale {
@@ -522,6 +543,9 @@ pub struct Rules {
     /// По номеру звука.
     pub sounds: Vec<SoundSpec>,
     pub loot: Loot,
+    pub sight: Sight,
+    /// Поведение тел улья.
+    pub horde: horde::Tuning,
     pub modes: Modes,
     /// Сверка текста файлов данных: повтор партии возможен только с теми же данными.
     pub print: u64,
@@ -531,7 +555,7 @@ pub struct Rules {
     pub hour: f32,
 }
 
-const FILES: [(&str, &str); 8] = [
+const FILES: [(&str, &str); 10] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
     ("bombs.ron", include_str!("../data/bombs.ron")),
@@ -539,6 +563,8 @@ const FILES: [(&str, &str); 8] = [
     ("health.ron", include_str!("../data/health.ron")),
     ("noise.ron", include_str!("../data/noise.ron")),
     ("loot.ron", include_str!("../data/loot.ron")),
+    ("sight.ron", include_str!("../data/sight.ron")),
+    ("horde.ron", include_str!("../data/horde.ron")),
     ("modes.ron", include_str!("../data/modes.ron")),
 ];
 
@@ -573,6 +599,8 @@ impl Rules {
         }
         let sounds: HashMap<Sound, SoundSpec> = get(&read, "noise.ron")?;
         let loot: Loot = get(&read, "loot.ron")?;
+        let sight: Sight = get(&read, "sight.ron")?;
+        let horde: horde::Tuning = get(&read, "horde.ron")?;
         let modes: Modes = get(&read, "modes.ron")?;
         if let Some(d) = DIFFICULTIES.iter().find(|d| !modes.levels.contains_key(d)) {
             return Err(format!("modes.ron: нет уровня сложности {d:?}"));
@@ -605,6 +633,8 @@ impl Rules {
             health,
             sounds: list,
             loot,
+            sight,
+            horde,
             print,
             level: modes.level(Difficulty::Normal).clone(),
             modes,

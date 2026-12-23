@@ -1,6 +1,7 @@
 //! Выживание: потребности, раны, лечение, сон, сумка. Каждая проверка ставит игрока в известное состояние.
 use sim::*;
 use std::sync::OnceLock;
+use world::{B, Cell, FLOOR, G, mid};
 
 const DT: f32 = 0.05;
 const DAY: f32 = HOUR * 24.0;
@@ -131,13 +132,11 @@ fn absent_mate_does_not_hold_the_night() {
     let mut g = quiet();
     g.join().unwrap();
     g.players[0].tired = 60.0;
-    g.tuck(1);
-    assert!(g.players[1].asleep.is_none(), "первый не спит: второй стоит как стоял");
+    g.leave(1, false);
     g.step(DT, &[Input { sleep: true, ..Default::default() }, Input::default()]);
-    g.tuck(1);
     let t = g.time;
     g.step(DT, &[Input::default(); 2]);
-    assert!(g.time - t > DT * 10.0, "ушедший уложен, время идёт быстрее");
+    assert!(g.time - t > DT * 10.0, "ушедшего ждать не надо, время идёт быстрее");
 }
 
 #[test]
@@ -324,11 +323,11 @@ fn bag_has_limits() {
     for it in [Item::Backpack, Item::Vest] {
         give(&mut g, it, 1);
     }
-    // Даже с рюкзаком и разгрузкой 20 банок и 100 патронов вместе не унести.
-    let cans = g.players[0].fits(Item::Can, &r).min(20);
+    // Рюкзак большой, но не бездонный: с рюкзаком и разгрузкой 60 банок и 100 патронов вместе не унести.
+    let cans = g.players[0].fits(Item::Can, &r).min(60);
     give(&mut g, Item::Can, cans);
     let ammo = g.players[0].fits(Item::Ammo, &r);
-    assert!(cans < 20 || ammo < 100, "влезло {cans} банок и {ammo} патронов");
+    assert!(cans < 60 || ammo < 100, "влезло {cans} банок и {ammo} патронов");
     assert!(g.players[0].litres(&r) <= g.players[0].room(&r) + 1e-3);
     // Груз замедляет.
     let light = g.players[0].over(&r);
@@ -349,6 +348,22 @@ fn dropped_things_can_be_picked_up() {
     assert!(g.hint(0).is_some_and(|h| h.contains("взять")), "{:?}", g.hint(0));
     g.step(DT, &[Input { press: true, ..look }]);
     assert_eq!((g.players[0].has(Item::Bandage), g.drops.len()), (3, 0));
+}
+
+/// Уничтоженного нет ни в сумке, ни на земле. Просят больше, чем есть, — пропадает только своё.
+#[test]
+fn scrapped_things_are_gone() {
+    let mut g = quiet();
+    give(&mut g, Item::Bandage, 3);
+    give(&mut g, Item::Axe, 1);
+    g.players[0].weapon = Some(Item::Axe);
+    press(&mut g, Input { scrap: Some((Item::Bandage, 2)), ..Default::default() }, 0.1);
+    assert_eq!((g.players[0].has(Item::Bandage), g.players[0].has(Item::Axe), g.drops.len()), (1, 1, 0));
+    press(&mut g, Input { scrap: Some((Item::Axe, 9)), ..Default::default() }, 0.1);
+    assert_eq!((g.players[0].has(Item::Axe), g.players[0].weapon, g.drops.len()), (0, None, 0));
+    assert!(g.players[0].things.iter().all(|t| t.item != Item::Axe));
+    press(&mut g, Input { scrap: Some((Item::Medkit, 1)), ..Default::default() }, 0.1);
+    assert_eq!(g.players[0].has(Item::Bandage), 1);
 }
 
 /// Обысканный ящик пуст до конца партии: вещи в городе конечны.
@@ -377,7 +392,7 @@ fn bag_and_things_agree() {
     let mut rng = world::Rng::new(7);
     for _ in 0..400 {
         let it = rng.pick(&ALL_ITEMS);
-        let i = match rng.range(0, 3) {
+        let i = match rng.range(0, 4) {
             0 => {
                 if g.players[0].fits(it, r) > 0 {
                     give(&mut g, it, 1);
@@ -385,6 +400,7 @@ fn bag_and_things_agree() {
                 Input::default()
             }
             1 => Input { drop: Some((it, 1)), ..Default::default() },
+            2 => Input { scrap: Some((it, 1)), ..Default::default() },
             _ => Input { item: Some(it), ..Default::default() },
         };
         press(&mut g, i, 1.0);
@@ -448,4 +464,26 @@ fn crawls_under_a_low_gap() {
         g.players[0].p[2] < (c[2] - 2) as f32
     };
     assert!(pass(true) && !pass(false));
+}
+
+/// Кровать видно по подсказке: посмотрел, нажал E, уснул. Днём игра говорит, почему нельзя.
+#[test]
+fn bed_offers_sleep_on_e() {
+    let mut g = quiet();
+    let bed = |g: &Game, c: Cell| [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, z)| [c[0] + x, c[1], c[2] + z]).into_iter().find(|b| g.c.w.get(*b) == B::Bed);
+    let at = g.nav.cells.iter().copied().find(|c| c[1] == G + 1 + FLOOR && g.c.w.get(*c) == B::Air && bed(&g, *c).is_some()).expect("кровать на втором этаже");
+    let b = bed(&g, at).expect("рядом");
+    g.players[0].p = mid(at);
+    let look = [b[0] as f32 - at[0] as f32, b[2] as f32 - at[2] as f32];
+    let i = Input { yaw: world::math::atan2(-look[0], -look[1]), pitch: -0.9, ..Default::default() };
+    g.players[0].tired = 0.0;
+    run(&mut g, 0.3, i);
+    assert_eq!(g.hint(0).as_deref(), Some("Кровать. Спать не хочется"));
+    g.step(DT, &[Input { press: true, ..i }]);
+    assert!(g.players[0].asleep.is_none());
+    g.players[0].tired = 60.0;
+    g.step(DT, &[i]);
+    assert_eq!(g.hint(0).as_deref(), Some("E: лечь спать. Шум рядом разбудит"));
+    g.step(DT, &[Input { press: true, ..i }]);
+    assert!(g.players[0].asleep.is_some_and(|s| !s.faint && s.rest == g.rules.needs.sleep.bed), "{}", log(&g));
 }

@@ -2,14 +2,21 @@
 name = "hive"
 version.workspace = true
 edition.workspace = true
-description = "Разум улья: донесения ИИ-агенту (Qwen, Claude) и исполнение приказов. Бинарники run и hive."
+description = "Разум улья: карта знаний, встроенная стратегия, донесения моделям и исполнение приказов. Бинарники run, trial и hive."
 
 [dependencies]
 world.workspace = true
+citygen.workspace = true
 horde.workspace = true
 sim.workspace = true
+serde.workspace = true
 save.workspace = true
 serde_json.workspace = true
+postcard.workspace = true
+# HTTPS для моделей. Криптография aws-lc: ring в rustls объявлен устаревшим.
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+# Без готовых объектных файлов сборка под Windows требует установленный NASM.
+aws-lc-rs = { version = "1", default-features = false, features = ["prebuilt-nasm"] }
 
 [lints]
 workspace = true

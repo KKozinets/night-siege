@@ -1,0 +1,57 @@
+//! Всё, что задумано доступным, доступно: валидатор на сидах 1–20 не находит ни одной ошибки.
+//! И сам валидатор замечает испорченный город.
+use citygen::*;
+use world::*;
+
+/// Сиды делятся на три потока: город занимает 75 МБ, а строится и проверяется около секунды.
+fn each_seed(f: impl Fn(u64) + Sync) {
+    std::thread::scope(|s| {
+        for k in 1..=3 {
+            let f = &f;
+            s.spawn(move || (k..=20).step_by(3).for_each(f));
+        }
+    });
+}
+
+#[test]
+fn everything_is_reachable_on_seeds_1_to_20() {
+    each_seed(|seed| {
+        let c = City::new(seed);
+        let r = check(&c, &Nav::new(&c.w));
+        assert!(r.ok(), "сид {seed}:\n{r}");
+        // Счётчики не пусты: проверка действительно смотрела на город.
+        assert!(r.boxes.all > 10_000 && r.rooms.all > 100_000 && r.cellars.all > 10_000 && r.flats.all > 2_000, "сид {seed}:\n{r}");
+    });
+}
+
+#[test]
+fn check_sees_broken_city() {
+    let mut c = City::new(1);
+    let look = |c: &City| check(c, &Nav::new(&c.w));
+    assert!(look(&c).ok());
+    // Ящик затёрт, а записка осталась.
+    let note = c.notes.keys().copied().min().expect("записки есть");
+    let old = c.w.get(note);
+    c.w.set(note, B::Concrete);
+    let r = look(&c);
+    assert!(r.boxes.lost.iter().any(|m| m.at == note && m.why == Why::Stale));
+    assert_eq!(r.stray_notes, [note]);
+    c.w.set(note, old);
+    // Дверь квартиры замурована: пропала квартира и всё, что за ней.
+    let door = c.flats.keys().copied().filter(|d| c.w.get(*d) == B::Locked && d[1] == G + 1 + FLOOR).min().expect("запертые квартиры есть");
+    let had = c.w.get(door);
+    for y in 0..2 {
+        c.w.set([door[0], door[1] + y, door[2]], B::Concrete);
+    }
+    assert!(look(&c).flats.lost.iter().any(|m| m.at == door && m.why == Why::Stale));
+    c.w.set_door(door, had);
+    // Два одинаковых номера в доме.
+    let (a, b) = {
+        let mut same: Vec<Cell> = c.flats.keys().copied().filter(|d| c.place_at(*d) == c.place_at(door)).collect();
+        same.sort_unstable();
+        (same[0], same[1])
+    };
+    let n = c.flats[&a];
+    c.flats.insert(b, n);
+    assert_eq!(look(&c).repeats, [(c.place_at(door).expect("квартира в здании"), n)]);
+}

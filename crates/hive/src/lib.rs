@@ -1,304 +1,285 @@
-//! Разум улья. Стратегии в игре нет: донесения уходят ИИ-агенту (Qwen или Claude), его приказы исполняют стаи.
-//! Тела и их рефлексы — в крейте `horde`, правила игры — в `sim`.
+//! Разум улья: карта знаний, стратегия, донесения и приказы.
+//!
+//! Тела и их рефлексы живут в крейте `horde`, правила игры — в `sim`. Здесь решают, куда послать стаи.
+//! Решает либо модель (`Model`), либо встроенный разум (`Builtin`): оба видят одно и то же и отдают одинаковые приказы.
+//! Встроенный разум работает, когда модели нет, когда она отказала и пока она не ответит снова.
 mod brief;
+mod builtin;
+mod know;
 mod link;
+mod models;
 mod orders;
+pub mod play;
+mod report;
+mod view;
 
 pub use brief::{SQ, briefing, spot, square};
+pub use builtin::Builtin;
+pub use know::{Contact, Field, Heard, Knowledge, Mark, RUN, STEP, Site, center, flat};
+pub use link::{Answer, Files, Limit, Model, Spend, Usage};
+pub use models::{Claude, Local};
+pub use orders::{Act, Order, Reply, schema};
+pub use report::{Memory, report};
+pub use view::{Pack, View};
 
-use brief::compass;
-use horde::{Event, Mode, Task};
-use serde_json::Value;
+use horde::Event;
+use link::Line;
+use serde::{Deserialize, Serialize};
 use sim::Game;
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
-use world::*;
 
-pub enum Link {
-    /// Сервер с адресом /v1/chat/completions: seppia или llama-server.
-    Qwen(Vec<u16>),
-    /// Обмен файлами: донесение кладём, приказы ждём не дольше timeout. Так подключается Claude.
-    Files { dir: PathBuf, timeout: Duration },
-}
-impl Link {
-    /// Обмен файлами с обычным сроком ответа.
-    pub fn files(dir: PathBuf) -> Self {
-        Link::Files { dir, timeout: Duration::from_secs(120) }
-    }
-}
+/// Срочное донесение не чаще: не больше 600 запросов в час при любой активности (U-06).
+const URGENT: f32 = 6.0;
+/// В тишине донесение раз в столько секунд; если несколько стай ждут дела — раньше.
+const QUIET: f32 = 45.0;
+const IDLE: f32 = 30.0;
+/// После стольких отказов подряд модель только проверяют раз в PROBE секунд.
+const FAILS: u32 = 3;
+const PROBE: f32 = 60.0;
+/// Встроенный разум ничего не стоит, но и ему незачем думать каждый кадр.
+const LOCAL_URGENT: f32 = 2.0;
+const LOCAL_QUIET: f32 = 8.0;
 
-enum Got {
-    Answer(String),
-    Fail(String),
-}
-
-/// Что улей знает о человеке: когда, где и куда он уходил.
-type Seen = Option<(f32, Cell, [f32; 2])>;
-
+/// Всё, кроме связи, попадает в сохранение (`store`): после загрузки улей помнит то же и решает так же.
+#[derive(Serialize, Deserialize)]
 pub struct Mind {
-    ask: Sender<(String, String)>,
-    got: Receiver<Got>,
-    pub name: &'static str,
-    pub waiting: bool,
+    pub know: Knowledge,
+    builtin: Builtin,
+    #[serde(skip)]
+    line: Option<Line>,
     pub thought: String,
     pub notes: String,
     pub voice: Option<String>,
-    /// Не пусто, если агент не отвечает.
+    /// Кто принял последнее решение.
+    pub author: String,
+    /// Не пусто, если модель не отвечает или её нельзя больше спрашивать.
     pub error: String,
-    pub turns: u32,
-    /// Сколько секунд агент думал в последний раз.
+    pub limit: Limit,
+    spend: Spend,
+    /// Отказов подряд.
+    pub fails: u32,
+    /// Сколько ходов сделала модель и сколько встроенный разум.
+    pub turns: (u32, u32),
+    /// Сколько игровых секунд модель думала в последний раз.
     pub took: f32,
+    /// Принятые приказы последнего хода, словами.
     pub orders: Vec<String>,
-    replies: Vec<String>,
+    /// Последний принятый приказ каждой стае.
+    jobs: Vec<Option<Order>>,
+    /// Непринятые приказы с причиной: модель увидит их в следующем донесении.
+    refused: Vec<String>,
+    /// События, о которых модель ещё не знает. sent — сколько из них ушло в донесении, на которое ждём ответ.
     events: Vec<(f32, Event)>,
-    searched: HashMap<String, f32>,
-    last: f32,
-    answered: f32,
-    /// По номеру игрока.
-    sight: Vec<Seen>,
-    brief: String,
-    quiet: f32,
+    sent: usize,
+    /// Донесение ушло, ответа ещё нет.
+    asked: bool,
+    /// Есть срочное для модели и для встроенного разума.
+    urgent: (bool, bool),
+    /// Когда ушло последнее донесение и когда думал встроенный разум.
+    last: Option<f32>,
+    thinking: Option<f32>,
     n: u32,
 }
 
 impl Mind {
-    pub fn new(link: Link, g: &Game) -> Self {
-        let (ask, rx) = channel::<(String, String)>();
-        let (tx, got) = channel();
-        let (name, quiet) = match link {
-            Link::Qwen(_) => ("Qwen", 20.0),
-            Link::Files { .. } => ("Claude", 40.0),
-        };
-        if let Link::Files { dir, .. } = &link {
-            let _ = std::fs::create_dir_all(dir);
-            for f in ["orders.json", "report.txt", "seen.txt"] {
-                let _ = std::fs::remove_file(dir.join(f));
-            }
-            let _ = std::fs::write(dir.join("briefing.txt"), briefing(g));
-        }
-        std::thread::spawn(move || {
-            let mut talk: Vec<Value> = vec![];
-            let mut n = 0;
-            while let Ok((brief, report)) = rx.recv() {
-                n += 1;
-                let r = match &link {
-                    Link::Qwen(ports) => link::qwen(ports, &brief, &mut talk, &report),
-                    Link::Files { dir, timeout } => link::files(dir, n, &report, *timeout),
-                };
-                if tx.send(r.map_or_else(Got::Fail, Got::Answer)).is_err() {
-                    return;
-                }
-            }
-        });
+    /// Только встроенный разум.
+    pub fn new(g: &Game) -> Self {
         Mind {
-            ask,
-            got,
-            name,
-            waiting: false,
+            know: Knowledge::new(&g.c, &g.nav),
+            builtin: Builtin::default(),
+            line: None,
             thought: String::new(),
             notes: String::new(),
             voice: None,
+            author: BUILTIN.into(),
             error: String::new(),
-            turns: 0,
+            limit: Limit::default(),
+            spend: Spend::default(),
+            fails: 0,
+            turns: (0, 0),
             took: 0.0,
             orders: vec![],
-            replies: vec![],
+            jobs: vec![],
+            refused: vec![],
             events: vec![],
-            searched: HashMap::new(),
-            last: -99.0,
-            answered: -99.0,
-            sight: vec![None; g.players.len()],
-            brief: briefing(g),
-            quiet,
+            sent: 0,
+            asked: false,
+            urgent: (false, false),
+            last: None,
+            thinking: None,
             n: 0,
         }
     }
 
-    /// Каждый кадр после шага игры: собрать события, отправить донесение, исполнить ответ.
+    /// Улей под управлением модели; встроенный разум остаётся резервом.
+    pub fn with_model(g: &Game, model: Box<dyn Model>) -> Self {
+        let brief = briefing(&g.c, g.players.len(), g.setup.escape);
+        Mind { line: Some(Line::new(model, brief)), ..Self::new(g) }
+    }
+
+    /// Память улья для сохранения партии: блок «hive» в `save::Blocks`.
+    pub fn store(&self) -> Vec<u8> {
+        postcard::to_stdvec(&(FORMAT, self)).expect("память улья — обычные числа и строки")
+    }
+
+    /// Улей загруженной партии. model — кто им управляет теперь, None — встроенный разум.
+    /// Ответа, которого ждали при сохранении, уже не будет: донесение уйдёт заново.
+    pub fn restore(g: &Game, model: Option<Box<dyn Model>>, block: &[u8]) -> Result<Self, String> {
+        let bad = |_| "память улья в сохранении испорчена".to_string();
+        let (format, rest): (u32, &[u8]) = postcard::take_from_bytes(block).map_err(bad)?;
+        if format != FORMAT {
+            return Err("память улья сохранена другой версией игры".into());
+        }
+        let mut m: Mind = postcard::from_bytes(rest).map_err(bad)?;
+        m.know.restore(Knowledge::new(&g.c, &g.nav), g.players.len())?;
+        if m.jobs.len() > g.horde.groups.len() || !m.builtin.fits(m.know.sites.len(), g.c.bridges.len()) {
+            return Err("память улья не подходит к этой партии".into());
+        }
+        if m.sent > 0 || m.asked {
+            (m.sent, m.asked, m.last) = (0, false, None);
+        }
+        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.escape)));
+        Ok(m)
+    }
+
+    /// Claude через API. Без ключа улей ведёт встроенный разум, причина в `error`.
+    pub fn claude(g: &Game) -> Self {
+        match Claude::from_env() {
+            Ok(c) => Self::with_model(g, Box::new(c)),
+            Err(error) => Mind { error, ..Self::new(g) },
+        }
+    }
+
+    /// Расход модели за партию.
+    pub fn spend(&self) -> Spend {
+        self.spend
+    }
+
+    /// Ждём ли ответа модели.
+    pub fn waiting(&self) -> bool {
+        self.line.as_ref().is_some_and(Line::waiting)
+    }
+
+    /// Каждый кадр после шага игры: принять события, исполнить ответ модели, при нужде решить самому, отправить донесение.
     pub fn tick(&mut self, g: &mut Game) {
-        self.sight.resize(g.players.len(), None);
-        for e in std::mem::take(&mut g.events) {
-            match &e {
-                Event::Sight { who, at, .. } => self.sight[*who] = Some((g.time, *at, [0.0; 2])),
-                Event::Lost { who, at, dir } => self.sight[*who] = Some((g.time, *at, *dir)),
-                Event::Done { what, search: true, .. } => {
-                    self.searched.insert(what.clone(), g.time);
-                }
-                _ => {}
-            }
-            self.events.push((g.time, e));
+        let events = std::mem::take(&mut g.events);
+        self.jobs.resize(g.horde.groups.len(), None);
+        let floors: Vec<Option<i64>> = self.jobs.iter().map(|j| j.as_ref().and_then(|j| j.floor)).collect();
+        self.know.update(&View::new(g), &events, &floors);
+        if events.iter().any(Event::urgent) {
+            self.urgent = (true, true);
         }
-        for (k, s) in g.horde.seen.iter().enumerate() {
-            if g.time - s.t < 1.0 {
-                self.sight[k] = Some((s.t, cell(s.at), s.dir));
-            }
+        if self.line.is_some() {
+            self.events.extend(events.into_iter().map(|e| (g.time, e)));
         }
-        if let Ok(r) = self.got.try_recv() {
-            self.waiting = false;
-            self.answered = g.time;
-            self.took = g.time - self.last;
-            match r {
-                Got::Answer(a) => {
-                    self.error.clear();
-                    self.turns += 1;
-                    self.obey(g, &a);
-                }
-                Got::Fail(e) => self.error = e,
-            }
+        self.listen(g);
+        if self.alone() && due(g.time, self.thinking, if self.urgent.1 { LOCAL_URGENT } else { LOCAL_QUIET }) {
+            self.thinking = Some(g.time);
+            self.urgent.1 = false;
+            let r = self.builtin.think(&View::new(g), &self.know, &self.jobs);
+            self.turns.1 += 1;
+            self.author = BUILTIN.into();
+            self.obey(g, r);
         }
-        let urgent = self.events.iter().any(|e| e.1.urgent());
-        let gap = if !self.error.is_empty() {
-            5.0
-        } else if urgent {
-            3.0
-        } else {
-            self.quiet
-        };
-        let idle = !urgent && self.events.iter().filter(|e| matches!(e.1, Event::Done { .. })).count() >= 3 && g.time - self.answered > 8.0;
-        if !self.waiting && (g.time - self.answered > gap || idle || self.n == 0) {
-            let r = self.report(g);
-            self.waiting = true;
-            self.last = g.time;
-            self.n += 1;
-            let _ = self.ask.send((self.brief.clone(), r));
-        }
+        self.tell(g);
     }
 
-    fn report(&mut self, g: &Game) -> String {
-        let ago = |t: f32| (g.time - t).max(0.0) as i32;
-        let many = g.players.len() > 1;
-        // В партии на одного «человек» без номера.
-        let who = |k: usize| if many { format!(" {}", k + 1) } else { String::new() };
-        let part = if g.sun() > 0.6 {
-            "светло"
-        } else if g.sun() > 0.1 {
-            "сумерки"
-        } else {
-            "темно, тела видят втрое хуже"
-        };
-        let mut s = format!("ДОНЕСЕНИЕ {}. Время {:02}:{:02}, {part}.", self.n + 1, g.clock as i32, (g.clock.fract() * 60.0) as i32);
-        if self.last > 0.0 {
-            s += &format!(" Прошло {} с.", ago(self.last));
-        }
-        s += "\nСОБЫТИЯ:";
-        if self.events.is_empty() {
-            s += " тихо.";
-        }
-        let skip = self.events.len().saturating_sub(16);
-        for (t, e) in self.events.drain(..).skip(skip) {
-            let what = match e {
-                Event::Sight { who: p, g: k, at, slime, gun } => format!("ВИДИМ ЧЕЛОВЕКА{}! {}. Заметила стая {}{}{}", who(p), spot(g, at), k + 1, if slime { ", он измазан нашей слизью" } else { "" }, if gun { ", у него пистолет" } else { "" }),
-                Event::Lost { who: p, at, dir } => format!("потеряли человека{} из виду: {}, {}", who(p), spot(g, at), compass(dir)),
-                Event::Noise { what, at, g: k, near, .. } => {
-                    if near {
-                        format!("{what}: {} (рядом стая {})", spot(g, at), k + 1)
-                    } else {
-                        let f = |v: i32| (v + 6) / 12 * 12;
-                        format!("{what} примерно у точки {},{} ({}), услышала стая {}", f(at[0]), f(at[2]), square(at[0], at[2]), k + 1)
-                    }
-                }
-                Event::Trace { g: k, at, what } => format!("след: {what}. {} (стая {})", spot(g, at), k + 1),
-                Event::Silent { g: k, at, told } => {
-                    if told {
-                        format!("тело стаи {} убито человеком: {}", k + 1, spot(g, at))
-                    } else {
-                        format!("тело стаи {} замолчало, что случилось, не видели; было в квадрате {}", k + 1, square(at[0], at[2]))
-                    }
-                }
-                Event::Done { g: k, what, search } => format!("стая {} {}: {what}", k + 1, if search { "обыскала и никого не нашла" } else { "на месте" }),
-            };
-            s += &format!("\n- {} с назад: {what}", ago(t));
-        }
-        for (k, p) in g.players.iter().enumerate() {
-            s += &format!("\nЧЕЛОВЕК{}: ", who(k));
-            let seen = &g.horde.seen[k];
-            s += &match self.sight[k] {
-                _ if p.down => "схвачен.".into(),
-                None => "ещё ни разу не видели.".into(),
-                Some((t, _, _)) if ago(t) < 3 => format!("видим прямо сейчас, {}, гонится тел: {}.", spot(g, cell(seen.at)), g.horde.hunting(k)),
-                Some((t, at, d)) => format!("последний раз видели {} с назад, {}, {}.", ago(t), spot(g, at), compass(d)),
-            };
-        }
-        s += "\nСТАИ (номер: тел, где, что делает):";
-        let h = &g.horde;
-        for k in 0..h.groups.len() {
-            let n = h.count(k);
-            if n == 0 {
-                continue;
-            }
-            let (mut x, mut z) = (0.0, 0.0);
-            let (mut chase, mut look) = (0, 0);
-            for b in h.bodies.iter().filter(|b| b.group == k && b.alive()) {
-                x += b.p[0] / n as f32;
-                z += b.p[2] / n as f32;
-                match b.mode {
-                    Mode::Chase => chase += 1,
-                    Mode::Look { .. } => look += 1,
-                    _ => {}
-                }
-            }
-            let gr = &h.groups[k];
-            let mut what = gr.task.name().to_string();
-            if !gr.what.is_empty() {
-                what += &format!(" {}", gr.what);
-            }
-            if let Task::Search { left, total } = &gr.task {
-                what += &format!(", осталось {}%", left.len() * 100 / (*total).max(1));
-            }
-            if chase > 0 {
-                what = format!("гонится за человеком, {chase} тел");
-            } else if look > 0 {
-                what += &format!(" (проверяют шум: {look})");
-            }
-            s += &format!("\n{}: {n}, {} {},{}, {what}", k + 1, square(x as i32, z as i32), x as i32, z as i32);
-        }
-        let mut done: Vec<_> = self.searched.iter().collect();
-        // Свежие сверху; при равном времени — по названию, чтобы донесение не зависело от порядка в таблице.
-        done.sort_by(|a, b| b.1.total_cmp(a.1).then(a.0.cmp(b.0)));
-        if !done.is_empty() {
-            s += "\nПУСТО ПРИ ОБЫСКЕ: ";
-            s += &done.iter().take(14).map(|(w, t)| format!("{w} ({} с назад)", ago(**t))).collect::<Vec<_>>().join("; ");
-        }
-        if !self.replies.is_empty() {
-            s += &format!("\nНЕ ВЫПОЛНЕНО: {}", std::mem::take(&mut self.replies).join("; "));
-        }
-        s += &format!("\nТВОИ ЗАМЕТКИ: {}", if self.notes.is_empty() { "пока нет" } else { &self.notes });
-        s
+    /// Решает встроенный разум: модели нет, последнее донесение осталось без ответа или кончился лимит партии.
+    fn alone(&self) -> bool {
+        self.fails > 0 || self.line.as_ref().is_none_or(|l| !l.waiting() && self.limit.reached(&self.spend))
     }
 
-    fn obey(&mut self, g: &mut Game, text: &str) {
-        let body = text.rsplit("</think>").next().unwrap_or(text);
-        let cut = match (body.find('{'), body.rfind('}')) {
-            (Some(a), Some(b)) if a < b => &body[a..=b],
-            _ => {
-                self.replies.push("ответ был без JSON".into());
-                return;
+    /// Ответ модели на прошлое донесение.
+    fn listen(&mut self, g: &mut Game) {
+        let Some(line) = &mut self.line else { return };
+        let Some(answer) = line.poll(&mut self.spend) else { return };
+        let name = line.name;
+        self.took = g.time - self.last.unwrap_or(g.time);
+        match answer.and_then(|t| Reply::parse(&t)) {
+            Ok(r) => {
+                self.error.clear();
+                self.fails = 0;
+                self.turns.0 += 1;
+                self.author = name.into();
+                self.events.drain(..self.sent);
+                self.refused.clear();
+                self.notes = r.notes.clone();
+                self.obey(g, r);
             }
-        };
-        let v: Value = match serde_json::from_str(cut) {
-            Ok(v) => v,
             Err(e) => {
-                self.replies.push(format!("ошибка в JSON: {e}"));
-                return;
+                // Донесение отменено, решать будет встроенный разум, и сразу.
+                self.fails += 1;
+                self.thinking = None;
+                self.refused.push(format!("прошлый ответ пропал: {e}"));
+                let extra = self.refused.len().saturating_sub(8);
+                self.refused.drain(..extra);
+                self.error = e;
             }
-        };
-        let str = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
-        self.thought = str("мысль");
-        if v["заметки"].is_string() {
-            self.notes = str("заметки").chars().take(1500).collect();
         }
-        let voice = str("голос");
-        if !voice.is_empty() {
-            self.voice = Some(voice.chars().take(160).collect());
+        self.sent = 0;
+        self.asked = false;
+    }
+
+    /// Отправить донесение, если пора.
+    fn tell(&mut self, g: &Game) {
+        let idle = g.horde.groups.iter().filter(|g| g.arrived).count() * 4 > g.horde.groups.len();
+        let gap = if self.fails >= FAILS {
+            PROBE
+        } else if self.urgent.0 {
+            URGENT
+        } else if idle {
+            IDLE
+        } else {
+            QUIET
+        };
+        let Some(line) = self.line.as_mut().filter(|l| !l.waiting() && due(g.time, self.last, gap)) else { return };
+        if self.limit.reached(&self.spend) {
+            self.error = format!("лимит модели на партию исчерпан: {}", self.spend.text());
+            return;
+        }
+        // Старое уже на карте знаний, помнить его дословно незачем.
+        let extra = self.events.len().saturating_sub(40);
+        self.events.drain(..extra);
+        self.n += 1;
+        let memory = Memory { n: self.n, passed: self.last.map(|t| g.time - t), notes: &self.notes, refused: &self.refused };
+        line.send(report(&View::new(g), &self.know, &self.events, &memory));
+        self.spend.requests += 1;
+        self.sent = self.events.len();
+        self.last = Some(g.time);
+        self.asked = true;
+        self.urgent.0 = false;
+    }
+
+    fn obey(&mut self, g: &mut Game, r: Reply) {
+        self.thought = r.thought;
+        if !r.voice.is_empty() {
+            self.voice = Some(r.voice);
         }
         self.orders.clear();
-        for o in v["приказы"].as_array().into_iter().flatten().take(30) {
-            match orders::command(g, o) {
-                Ok(s) => self.orders.push(s),
-                Err(e) => self.replies.push(format!("{o}: {e}")),
+        for o in r.orders.into_iter().take(orders::MAX) {
+            let done = o.and_then(|o| orders::command(g, &o).map(|s| (o.clone(), s)).map_err(|e| {
+                self.builtin.refused(&o);
+                format!("{}: {e}", o.text())
+            }));
+            match done {
+                Ok((o, s)) => {
+                    self.jobs.resize(g.horde.groups.len(), None);
+                    let g = o.pack as usize - 1;
+                    self.jobs[g] = Some(o);
+                    self.orders.push(s);
+                }
+                Err(e) => self.refused.push(e),
             }
         }
+        if self.line.is_none() {
+            self.refused.clear();
+        }
     }
+}
+
+const BUILTIN: &str = "встроенный разум";
+/// Раскладка памяти в сохранении. Поднимается, когда меняются поля `Mind` и всего вложенного.
+const FORMAT: u32 = 2;
+
+fn due(now: f32, last: Option<f32>, gap: f32) -> bool {
+    last.is_none_or(|t| now - t >= gap)
 }

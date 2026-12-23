@@ -13,6 +13,13 @@ impl Game {
                 self.tighten(k);
             }
         }
+        if let Some((it, n)) = i.scrap {
+            for _ in 0..n.min(self.players[k].has(it)) {
+                self.players[k].take(it, self.time);
+            }
+            // Без рюкзака остальное могло перестать влезать.
+            self.tighten(k);
+        }
         if i.sleep {
             match self.cannot_sleep(k) {
                 Some(why) => self.say(k, why),
@@ -232,7 +239,7 @@ impl Game {
         let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Crop))?;
         match self.c.w.get(c) {
             B::Water => Some((c, false)),
-            B::Bath if self.time < self.rules.needs.tap => Some((c, true)),
+            B::Bath | B::Sink if self.time < self.rules.needs.tap => Some((c, true)),
             _ => None,
         }
     }

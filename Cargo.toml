@@ -6,8 +6,13 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio", "wav"] }
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio", "wav", "system_clipboard"] }
+citygen.workspace = true
+hive.workspace = true
+net.workspace = true
+save.workspace = true
 sim.workspace = true
+world.workspace = true
 
 [lints]
 workspace = true
@@ -25,6 +30,8 @@ world = { path = "crates/world" }
 citygen = { path = "crates/citygen" }
 horde = { path = "crates/horde" }
 sim = { path = "crates/sim" }
+hive = { path = "crates/hive" }
+net = { path = "crates/net" }
 libm = "0.2"
 save = { path = "crates/save" }
 serde = { version = "1", features = ["derive"] }

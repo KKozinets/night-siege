@@ -1,3 +1,168 @@
-fn main() {
-    println!("Hello, world!");
+//! Клиент Night Siege: графика, звук, интерфейс и ввод поверх партии из `session`.
+// Запрет системных sin и atan2 бережёт одинаковый ход партии на разных машинах. Здесь они идут только в картинку
+// и звук и на ход партии не влияют.
+#![allow(clippy::disallowed_methods)]
+
+mod about;
+mod arms;
+mod blocks;
+mod bodies;
+mod cars;
+mod chunks;
+mod drag;
+mod effects;
+mod figure;
+mod hud;
+mod icons;
+mod input;
+mod keeper;
+mod lobby;
+mod look;
+mod map;
+mod menu;
+mod mesher;
+mod plan;
+mod player;
+mod props;
+mod quality;
+mod screens;
+mod sculpt;
+mod session;
+mod settings;
+mod shapes;
+mod shot;
+mod sky;
+mod sound;
+mod textures;
+mod ui;
+
+use bevy::{
+    app::AppExit,
+    prelude::*,
+    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+    window::{CursorGrabMode, CursorOptions, PresentMode},
+};
+use input::{Captured, Controls};
+use lobby::Lobby;
+use look::{BlockMaterial, Looks};
+use session::Session;
+use ui::Screen;
+
+pub use bevy::app::AppExit as Quit;
+pub use menu::Menu;
+
+#[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Phase {
+    /// Настройки новой партии, поиск лобби, сбор игроков.
+    #[default]
+    Menu,
+    /// Строится город.
+    Loading,
+    Play,
+}
+
+/// Фоновая подготовка: партия для снимков и, один раз за запуск, текстуры. Город игры строит `net::Client`.
+#[derive(Resource, Default)]
+struct Loading {
+    /// Игра запущена ради снимков.
+    auto: bool,
+    city: Option<Task<Result<Session, String>>>,
+    paint: Option<Task<(Image, Image)>>,
+}
+
+fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>) {
+    let (pool, setup) = (AsyncComputeTaskPool::get(), menu.setup);
+    info!("город {}", setup.seed);
+    if l.auto {
+        l.city = Some(pool.spawn(async move { Session::here(setup) }));
+    } else if lobby.client.is_none()
+        && let Err(e) = lobby.solo(setup)
+    {
+        (menu.error, menu.page) = (Some(e), menu::Page::New);
+        next.set(Phase::Menu);
+    }
+    // Текстуры рисуются один раз и ещё раз, если сменилась их подробность.
+    let side = quality.texels();
+    if looks.is_none_or(|l| l.side != side) {
+        l.paint = Some(pool.spawn(async move { textures::paint_all(side) }));
+    }
+}
+
+fn loaded(mut commands: Commands, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut c: ResMut<Controls>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>) {
+    if let Some((a, b)) = l.paint.as_mut().and_then(check_ready) {
+        l.paint = None;
+        commands.insert_resource(Looks::new(a, b, &mut images, &mut mats));
+    }
+    // Пока красок нет, показывать партию нечем.
+    if l.paint.is_some() {
+        return;
+    }
+    let s = match l.city.as_mut().map(check_ready) {
+        None => lobby::arrived(&mut lobby),
+        Some(None) => None,
+        Some(Some(s)) => {
+            l.city = None;
+            s.inspect_err(|e| {
+                (menu.error, menu.page) = (Some(e.clone()), menu::Page::New);
+                next.set(Phase::Menu);
+            })
+            .ok()
+        }
+    };
+    if let Some(s) = s {
+        let me = s.now().people[s.me()];
+        *c = Controls::default();
+        (c.yaw, c.pitch) = (me.yaw, me.pitch);
+        commands.insert_resource(s);
+        next.set(Phase::Play);
+    }
+}
+
+/// Курсор принадлежит игре, пока поверх неё ничего не открыто.
+fn capture(screen: Res<Screen>, s: Option<ResMut<Session>>, phase: Res<State<Phase>>, mut on: ResMut<Captured>, mut cursor: Single<(&mut CursorOptions, &Window)>, mut time: ResMut<Time<Virtual>>) {
+    let playing = *phase.get() == Phase::Play && s.as_ref().is_some_and(|s| s.now().summary.is_none());
+    let want = playing && *screen == Screen::Game && cursor.1.focused;
+    if on.0 != want {
+        on.0 = want;
+        cursor.0.visible = !want;
+        cursor.0.grab_mode = if want { CursorGrabMode::Locked } else { CursorGrabMode::None };
+    }
+    // Одиночная партия на паузе стоит. Пока строится город, время тоже не копится.
+    let still = playing && matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) && s.as_ref().is_some_and(|s| s.pausable());
+    if still != time.is_paused() {
+        if still { time.pause() } else { time.unpause() }
+        if let Some(mut s) = s {
+            s.pause(still);
+        }
+    }
+}
+
+fn main() -> AppExit {
+    let args = match shot::parse(std::env::args().skip(1)) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            return AppExit::error();
+        }
+    };
+    let auto = !args.shots.is_empty();
+    // С номером города в командной строке партия начинается сразу, без него — с настроек и случайного города.
+    let ready = args.seed.is_some() && !auto || args.shots.first().is_some_and(|s| !s.menu());
+    let seed = args.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() % 1_000_000));
+    let window = Window { title: "Night Siege".into(), resolution: args.size.into(), present_mode: PresentMode::AutoVsync, ..default() };
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
+        .insert_resource(Menu::new(seed))
+        .insert_resource(Loading { auto, ..default() })
+        .init_resource::<Controls>()
+        .init_resource::<Captured>()
+        .insert_state(if ready { Phase::Loading } else { Phase::Menu })
+        .insert_resource(args.quality)
+        .add_plugins((quality::plugin, look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), sound::plugin, shot::plugin(args.shots)))
+        .add_systems(OnEnter(Phase::Loading), load)
+        .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
+    if !auto {
+        app.add_systems(PreUpdate, (capture, input::gather, lobby::play.run_if(in_state(Phase::Play)), lobby::drive.run_if(not(in_state(Phase::Play)))).chain().after(bevy::input::InputSystems));
+    }
+    app.run()
 }

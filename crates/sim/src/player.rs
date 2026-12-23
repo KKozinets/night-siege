@@ -115,6 +115,9 @@ pub struct Player {
     pub down: bool,
     /// Когда выбыл, по `Game::lived`.
     pub fell: Option<f64>,
+    /// Не играет: сколько ещё секунд его ждут, если остальные упадут. Хранить незачем: кто на связи, знает сервер.
+    #[serde(skip)]
+    pub away: Option<f32>,
     pub act: Option<Act>,
     pub kills: u32,
     /// Последние сообщения игроку.
@@ -163,6 +166,7 @@ impl Player {
             fallen: None,
             down: false,
             fell: None,
+            away: None,
             act: None,
             kills: 0,
             log: VecDeque::new(),
@@ -174,14 +178,19 @@ impl Player {
     pub fn eye(&self) -> V3 {
         [self.p[0], self.p[1] + if self.prone { 0.45 } else if self.crouch { 1.05 } else { 1.62 }, self.p[2]]
     }
+    /// Что видят тела: голова и грудь стоящего, у присевшего и лежащего только то, что не выше груди.
+    pub fn aim(&self) -> [V3; 2] {
+        let at = |y: f32| [self.p[0], self.p[1] + y, self.p[2]];
+        if self.prone { [at(0.3); 2] } else if self.crouch { [at(0.7); 2] } else { [self.eye(), at(0.7)] }
+    }
     pub fn dir(&self) -> V3 {
         let (s, c) = math::sin_cos(self.yaw);
         let (ps, pc) = math::sin_cos(self.pitch);
         [-s * pc, ps, -c * pc]
     }
-    /// На ногах: не лежит и не умер.
+    /// В игре и на ногах: не лежит и не умер.
     pub fn up(&self) -> bool {
-        !self.down && self.fallen.is_none()
+        !self.down && self.fallen.is_none() && self.away.is_none()
     }
     pub fn has(&self, i: Item) -> u32 {
         self.bag[i as usize]
@@ -249,6 +258,11 @@ fn hits(w: &World, me: &Player, p: V3) -> bool {
     let lo = cell([p[0] - 0.3, p[1] + 0.001, p[2] - 0.3]);
     let hi = cell([p[0] + 0.3, p[1] + h, p[2] + 0.3]);
     (lo[0]..=hi[0]).any(|x| (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| w.get([x, y, z]).solid())))
+}
+
+/// Есть ли человеку место там, где он стоит или лежит.
+pub(crate) fn fits(w: &World, me: &Player) -> bool {
+    !hits(w, me, me.p)
 }
 
 /// Движение и силы одного человека за шаг. Зависит только от него самого, блоков и ввода, без случайных чисел:

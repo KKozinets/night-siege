@@ -9,6 +9,10 @@ impl Game {
             // Пока товарищ перевязывает, время не идёт.
             let held = self.players.iter().any(|p| p.up() && p.act.is_some_and(|a| a.job == Job::Revive(k)));
             let me = &mut self.players[k];
+            if let Some(t) = &mut me.away {
+                *t -= dt;
+                continue;
+            }
             if let Some(t) = &mut me.fallen {
                 if !held {
                     *t -= dt;
@@ -30,7 +34,7 @@ impl Game {
                 me.fallen = Some(secs);
                 me.prone = true;
                 me.crouch = true;
-                if self.players.iter().any(Player::up) {
+                if self.hope() {
                     self.say(k, "Вы упали. Вас могут поднять с бинтом или аптечкой");
                     for m in 0..self.players.len() {
                         if m != k && self.players[m].up() {
@@ -41,9 +45,12 @@ impl Game {
             }
         }
         // Поднимать некому: партия кончается сразу.
-        if !self.players.iter().any(Player::up) {
+        if !self.hope() {
             for k in 0..self.players.len() {
-                self.die(k);
+                // Кого в городе не было, тот не погиб.
+                if self.players[k].away.is_none() {
+                    self.die(k);
+                }
             }
             self.end = Some(End::Taken);
         }
@@ -64,7 +71,7 @@ impl Game {
         let me = &self.players[k];
         let (e, d) = (me.eye(), me.dir());
         (0..self.players.len())
-            .filter(|m| *m != k && self.players[*m].fallen.is_some())
+            .filter(|m| *m != k && self.players[*m].fallen.is_some() && self.players[*m].away.is_none())
             .filter_map(|m| {
                 let p = self.players[m].p;
                 let v = [p[0] - e[0], p[1] + 0.3 - e[1], p[2] - e[2]];

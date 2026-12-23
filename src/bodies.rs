@@ -1,0 +1,575 @@
+//! Тела улья и другие игроки: скелет из одиннадцати частей, походка, погоня, удар, отдача от раны, падение.
+//! Лепит части `figure`, здесь только движение.
+use crate::{
+    Phase,
+    blocks::full,
+    figure::{self, ARM, GRIP, HIP, LEG, NECK, PARTS, Part, ROT, SETS, SHOULDER, SPINE, THIGH},
+    look::{ModelSkin, tag},
+    session::{Session, melee},
+};
+use bevy::{light::NotShadowCaster, mesh::MeshTag, platform::collections::HashMap, prelude::*};
+use sim::{ALL_ITEMS, Item};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use world::{NY, cell};
+
+/// Дальше этого тел не рисуем: фигурка меньше нескольких точек и тонет в тумане.
+const FAR: f32 = 170.0;
+/// Ближе — подробные части, дальше — простые и без собственной тени в самой дали.
+const NEAR: f32 = 20.0;
+/// С этого номера идут фигуры проверочного снимка.
+const SHOW: u32 = 1 << 20;
+/// От колена до подошвы.
+const SHIN: f32 = HIP - THIGH;
+
+/// Кого изображает фигура.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Who {
+    Body(u32),
+    Person(usize),
+}
+
+/// Собранная фигура: части и плавные величины.
+struct Figure {
+    root: Entity,
+    parts: [Entity; PARTS],
+    held: Entity,
+    /// Лужа крови под убитым: появляется, когда тело легло, и растекается.
+    pool: Option<Entity>,
+    spill: f32,
+    weapon: Option<Item>,
+    set: usize,
+    /// Подробные сейчас части или простые.
+    fine: bool,
+    /// Место в прошлом кадре: шаг считается по пройденному пути, поэтому ноги не скользят.
+    was: Vec3,
+    phase: f32,
+    /// Размах шага, поднятые руки, падение, присед: 0..1.
+    stride: f32,
+    reach: f32,
+    fall: f32,
+    low: f32,
+    /// Конец удара и отдача от раны, гаснут сами.
+    follow: f32,
+    jolt: f32,
+    blow: f32,
+    /// Ранение прошлого кадра: вспышка бывает один раз.
+    hit: bool,
+    flash: f32,
+    /// Сколько неба видно, и к чему это число идёт.
+    sky: f32,
+    sky_to: f32,
+    mark: u32,
+    /// Фаза партии в прошлом кадре и сколько ещё ломают.
+    walk: f32,
+    pound: f32,
+    /// Кадров с появления: первые позы ставим сразу, иначе старые трупы падали бы заново.
+    age: u32,
+}
+
+#[derive(Resource)]
+struct Wardrobe {
+    /// Наряд, вблизи и вдали, часть.
+    sets: Vec<[[Handle<Mesh>; PARTS]; 2]>,
+    /// Оружие в руке, по номеру предмета.
+    arms: Vec<Option<Handle<Mesh>>>,
+    pools: [Handle<Mesh>; 3],
+}
+
+#[derive(Resource, Default)]
+struct Crowd {
+    all: HashMap<Who, Figure>,
+}
+
+/// Проверочный снимок: все наряды и движения рядами перед глазами. В игре его нет.
+#[derive(Resource, Default)]
+pub struct Parade(pub bool);
+
+/// Фонарик другого игрока.
+#[derive(Component)]
+struct Lamp(usize);
+
+fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
+    // Лепка всех нарядов занимает доли секунды, если разложить её по ядрам.
+    let sets: Vec<_> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..SETS).map(|k| s.spawn(move || figure::body(k).map(|parts| parts.map(|p| p.mesh())))).collect();
+        jobs.into_iter().map(|j| j.join().expect("лепка фигур")).collect()
+    });
+    commands.insert_resource(Wardrobe {
+        sets: sets.into_iter().map(|s| s.map(|parts| parts.map(|m| meshes.add(m)))).collect(),
+        pools: [0.0, 1.0, 2.0].map(|k| meshes.add(figure::pool(k).mesh())),
+        arms: ALL_ITEMS.iter().map(|i| crate::arms::weapon(*i).map(|b| meshes.add(crate::shapes::model(&b)))).collect(),
+    });
+}
+
+fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, at: Vec3, phase: f32) -> Figure {
+    let (set, person) = match who {
+        Who::Body(i) => (i as usize * 7 % ROT, None),
+        Who::Person(k) => (ROT + k % (SETS - ROT), Some(k)),
+    };
+    let parts: [Entity; PARTS] = std::array::from_fn(|k| commands.spawn((Mesh3d(w.sets[set][1][k].clone()), MeshMaterial3d(skin.0.clone()), MeshTag::default(), Transform::default())).id());
+    use Part::*;
+    let id = |p: Part| parts[p as usize];
+    for (up, down) in [(Pelvis, Chest), (Chest, Head), (Chest, ArmL), (Chest, ArmR), (ArmL, ForeL), (ArmR, ForeR), (ThighL, ShinL), (ThighR, ShinR), (Pelvis, ThighL), (Pelvis, ThighR)] {
+        commands.entity(id(up)).add_child(id(down));
+    }
+    if let Some(k) = person {
+        let lamp = commands.spawn((Lamp(k), SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 36.0, inner_angle: 0.16, outer_angle: 0.46, ..default() }, Transform::from_xyz(0.0, 0.12, -0.2))).id();
+        commands.entity(id(Head)).add_child(lamp);
+    }
+    let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
+    commands.entity(id(ForeR)).add_child(held);
+    let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
+    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, fine: false, was: at, phase, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
+}
+
+/// Что фигура делает сейчас.
+struct Pose {
+    at: Vec3,
+    yaw: f32,
+    /// Наклон взгляда вверх.
+    pitch: f32,
+    /// Метров в секунду.
+    speed: f32,
+    /// Тянется к человеку.
+    reach: bool,
+    /// Лежит: мёртвый, спящий или ползущий.
+    flat: bool,
+    crawl: bool,
+    /// Замах 0..1.
+    blow: f32,
+    /// Фаза шага от партии: растёт на месте, когда тело ломает дверь.
+    walk: f32,
+    crouch: bool,
+    stun: bool,
+    alive: bool,
+    gun: bool,
+    armed: bool,
+    seed: u32,
+    time: f32,
+}
+
+/// Повороты суставов и место таза над ногами.
+struct Joints {
+    turn: [Quat; PARTS],
+    hip: f32,
+    /// Поворот ружья в кисти, чтобы ствол смотрел туда же, куда глаза.
+    gun: Option<Quat>,
+}
+
+/// Своё случайное число тела по номеру свойства, 0..1.
+fn trait_of(seed: u32, k: u32) -> f32 {
+    let h = (seed.wrapping_mul(0x9E37_79B1) ^ k.wrapping_mul(0x85EB_CA77)).wrapping_mul(0x2C1B_3C6D);
+    ((h ^ (h >> 15)) & 0xFFFF) as f32 / 65535.0
+}
+
+/// Плечо и предплечье, чтобы кисть пришла в точку to от плеча. Локоть уходит в сторону pole.
+fn arm_to(to: Vec3, pole: Vec3) -> (Quat, Quat) {
+    let len = to.length().clamp(0.12, ARM + GRIP - 0.01);
+    let dir = to.normalize_or(Vec3::NEG_Y);
+    let a = ((ARM * ARM + len * len - GRIP * GRIP) / (2.0 * ARM * len)).clamp(-1.0, 1.0).acos();
+    let side = (pole - dir * pole.dot(dir)).normalize_or(Vec3::X);
+    let elbow = (dir * a.cos() + side * a.sin()) * ARM;
+    // Предплечье сгибается вокруг X, поэтому ось X плеча смотрит поперёк сгиба.
+    let frame = |down: Vec3, x: Vec3| {
+        let y = -down.normalize_or(Vec3::NEG_Y);
+        let x = (x - y * x.dot(y)).normalize_or(Vec3::X);
+        Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y)))
+    };
+    let x = side.cross(dir).normalize_or(Vec3::X);
+    let x = if x.x < 0.0 { -x } else { x };
+    let (up, low) = (frame(elbow, x), frame(dir * len - elbow, x));
+    (up, up.inverse() * low)
+}
+
+fn joints(f: &Figure, p: &Pose) -> Joints {
+    use Part::*;
+    let r = |k: u32| trait_of(p.seed, k);
+    let mut t = [Quat::IDENTITY; PARTS];
+    let mut hold = None;
+    let rx = Quat::from_rotation_x;
+    let up = 1.0 - f.fall;
+    let run = f.stride * ((p.speed - 2.2) / 2.5).clamp(0.0, 1.0);
+    // Мёртвые волочат ногу, сутулятся и держат голову набок. Живые идут ровно.
+    let (limp, hunch, tilt) = if p.alive { (0.0, 0.0, 0.0) } else { ((r(1) - 0.35).max(0.0) * 1.1, 0.12 + 0.28 * r(2), (r(3) - 0.5) * 0.7) };
+    let bad = if r(4) < 0.5 { 0 } else { 1 };
+    let sway = (p.time * (0.9 + 0.5 * r(5)) + r(6) * TAU).sin();
+    let calm = 1.0 - f.stride;
+
+    // Ноги: одна в полшага от другой. Опорная почти прямая, переносимая сгибается.
+    let wide = 0.30 + 0.12 * f.stride + 0.26 * run;
+    let mut sole = [0.0f32; 2];
+    let mut legs = [(0.0f32, 0.0f32); 2];
+    for k in 0..2 {
+        let phase = f.phase + if k == 0 { 0.0 } else { PI };
+        let weak = if k == bad { limp } else { 0.0 };
+        let thigh = f.stride * (phase.sin() * wide * (1.0 - 0.55 * weak) + 0.10 + 0.18 * run) + f.low * if k == 0 { 1.35 } else { 0.75 };
+        let lift = phase.cos().max(0.0).powf(0.8);
+        let bend = 0.07 + 0.05 * hunch + f.stride * (lift * (0.62 + 0.85 * run) * (1.0 - 0.75 * weak) + 0.10 + 0.22 * run) + f.low * if k == 0 { 1.55 } else { 1.75 } + f.jolt * 0.25;
+        legs[k] = (thigh, bend);
+        sole[k] = THIGH * thigh.cos() + SHIN * (thigh - bend).cos();
+    }
+    // Таз на такой высоте, чтобы нижняя подошва касалась земли; при беге есть миг полёта.
+    let hip = sole[0].max(sole[1]) + run * 0.05 * (f.phase * 2.0).cos().abs();
+    let drop = limp * f.stride * 0.09 * (f.phase + if bad == 0 { PI } else { 0.0 }).sin();
+
+    let twist = f.phase.sin() * f.stride * (0.10 + 0.10 * run);
+    let lean = 0.05 * f.stride + 0.16 * run + hunch * 0.5 + 0.35 * f.low - 0.42 * f.jolt - if p.stun { 0.12 } else { 0.0 };
+    let strike = f.follow;
+    let wind = p.blow * (1.0 - f.follow);
+    t[Pelvis as usize] = Quat::from_euler(EulerRot::YXZ, twist * up, (-lean * 0.45) * up, (drop + f.phase.sin() * f.stride * 0.05 + sway * 0.02 * calm) * up);
+    let breath = (p.time * 1.7 + r(7) * TAU).sin() * 0.018;
+    let side = if r(8) < 0.5 { -1.0 } else { 1.0 };
+    t[Chest as usize] = Quat::from_euler(EulerRot::YXZ, (-2.0 * twist + side * (0.35 * wind - 0.55 * strike) + 0.4 * f.jolt * side) * up, (-lean * 0.75 - hunch * 0.35 + 0.22 * wind - 0.42 * strike + breath) * up, (-drop * 1.5 + sway * 0.03 * calm + tilt * 0.12) * up);
+    let nod = if p.alive { p.pitch * 0.8 + lean * 0.9 } else { lean * 1.1 + hunch * 0.35 + 0.05 * (f.phase * 2.0).sin() * f.stride + 0.3 * f.jolt };
+    // Изредка голова дёргается.
+    let tic = if p.alive || p.reach { 0.0 } else { ((p.time * 0.37 + r(9) * 9.0).fract() * 14.0 - 13.0).max(0.0) * 0.35 * (p.time * 31.0).sin() };
+    t[Head as usize] = Quat::from_euler(EulerRot::YXZ, (sway * 0.12 * calm * if p.alive { 0.4 } else { 1.0 } + tic) * up, nod * up, tilt * up);
+
+    for k in 0..2 {
+        let s = if k == 0 { -1.0f32 } else { 1.0 };
+        let (thigh, bend) = legs[k];
+        // Пелвис наклонён, ноги нет.
+        let level = t[Pelvis as usize].inverse();
+        t[ThighL as usize + k] = level.slerp(Quat::IDENTITY, f.fall) * Quat::from_euler(EulerRot::ZXY, s * (0.03 + 0.07 * f.low), thigh * up, -s * 0.06);
+        t[ShinL as usize + k] = rx(-bend * up);
+
+        // Руки: болтаются в такт противоположной ноге, у погони вытянуты вперёд вразнобой.
+        let swing = -(f.phase + if k == 0 { 0.0 } else { PI }).sin() * f.stride;
+        let lame = if p.alive { 0.0 } else { r(10 + k as u32) };
+        let hang = Quat::from_euler(EulerRot::ZXY, s * (0.10 + 0.08 * lame + 0.10 * run), swing * (0.32 + 0.45 * run) * (1.0 - 0.6 * lame) + hunch * 0.5 + if p.alive { 0.06 } else { 0.12 }, 0.0);
+        let elbow = 0.22 + 0.5 * lame * hunch * 2.0 + run * if p.alive { 1.15 } else { 0.3 } + 0.12 * swing.max(0.0);
+        let first = if (side > 0.0) == (k == 1) { 1.0 } else { 0.0 };
+        let paw = (p.time * (2.3 + r(12)) + k as f32 * 2.1 + r(13) * TAU).sin();
+        let high = 1.28 - 0.38 * lame + 0.13 * paw + lean * 0.8;
+        // Удар: замах вверх и назад, затем обе руки падают, одна раньше другой.
+        let hit = wind * (0.75 + 0.45 * first) - strike * (0.75 + 0.35 * first);
+        let claw = Quat::from_euler(EulerRot::ZXY, s * (0.06 + 0.16 * lame), high + hit, -s * 0.12);
+        let grab = 0.42 + 0.35 * lame + 0.12 * paw + 0.75 * wind - 0.25 * strike;
+        let (mut a, mut b) = (hang.slerp(claw, f.reach), elbow + (grab - elbow) * f.reach);
+        if p.alive && !p.gun {
+            // Удар человека: рука с оружием идёт сверху вниз.
+            let (w, h) = (wind * if k == 1 { 1.0 } else { 0.25 }, strike * if k == 1 { 1.0 } else { 0.2 });
+            a = a.slerp(Quat::from_euler(EulerRot::ZXY, s * 0.35, 2.3 * w + 0.75 * h, 0.0), (w + h).min(1.0));
+            b += 0.9 * w - 0.1 * h + if p.armed && k == 1 { 0.55 } else { 0.0 };
+        }
+        t[ArmL as usize + k] = a.slerp(Quat::IDENTITY, f.fall);
+        t[ForeL as usize + k] = rx(b * up);
+        if p.gun && up > 0.5 {
+            // Ружьё у плеча: правая кисть на рукояти, левая на цевье.
+            let aim = Quat::from_rotation_x(p.pitch + lean * 0.75);
+            let chest = Vec3::new(s * SHOULDER[0], SHOULDER[1], 0.0);
+            let to = if k == 1 { Vec3::new(0.10, 0.27, -0.30) } else { Vec3::new(0.06, 0.29, -0.52) };
+            let to = aim * (to - Vec3::Y * 0.3) + Vec3::Y * 0.3 - chest;
+            let (u, l) = arm_to(to, Vec3::new(s * 0.6, -1.0, 0.1));
+            (t[ArmL as usize + k], t[ForeL as usize + k]) = (u, l);
+            if k == 1 {
+                hold = Some((u * l).inverse() * aim);
+            }
+        }
+    }
+
+    if f.fall > 0.0 {
+        // Лежащий: руки и ноги раскинуты по земле, каждый по-своему.
+        let mut lay = |p: Part, q: Quat| t[p as usize] = t[p as usize].slerp(q, f.fall);
+        let rz = Quat::from_rotation_z;
+        let back = r(14) < 0.5;
+        if p.crawl {
+            let pull = f.phase.sin();
+            lay(Head, rx(1.0 + p.pitch * 0.5));
+            for (k, s) in [-1.0f32, 1.0].into_iter().enumerate() {
+                let m = if k == 0 { pull } else { -pull };
+                lay([ArmL, ArmR][k], Quat::from_euler(EulerRot::ZXY, s * (2.0 + 0.45 * m), 0.25, 0.0));
+                lay([ForeL, ForeR][k], rz(s * (0.9 - 0.35 * m)));
+                lay([ThighL, ThighR][k], Quat::from_euler(EulerRot::ZXY, s * (0.25 - 0.25 * m), 0.0, 0.0));
+                lay([ShinL, ShinR][k], rz(-s * (0.35 - 0.3 * m)));
+            }
+        } else {
+            lay(Pelvis, rz((r(15) - 0.5) * 0.3));
+            lay(Chest, Quat::from_euler(EulerRot::YXZ, (r(16) - 0.5) * 0.4, 0.0, (r(17) - 0.5) * 0.5));
+            lay(Head, Quat::from_euler(EulerRot::YXZ, (r(18) - 0.5) * 2.0, if back { 0.12 } else { 0.25 }, (r(19) - 0.5) * 0.5));
+            for (k, s) in [-1.0f32, 1.0].into_iter().enumerate() {
+                let q = |j: u32| r(20 + j * 2 + k as u32);
+                lay([ArmL, ArmR][k], Quat::from_euler(EulerRot::ZXY, s * (0.25 + 2.1 * q(0)), if back { -0.12 } else { 0.12 }, 0.0));
+                lay([ForeL, ForeR][k], rz(s * (q(1) - 0.35) * 1.7));
+                lay([ThighL, ThighR][k], Quat::from_euler(EulerRot::ZXY, s * (0.05 + 0.5 * q(2)), 0.0, s * 0.35));
+                lay([ShinL, ShinR][k], rz(-s * q(3) * 1.1));
+            }
+        }
+    }
+    Joints { turn: t, hip, gun: hold }
+}
+
+fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform>) {
+    f.age = f.age.saturating_add(1);
+    let fresh = f.age <= 2;
+    let ease = |a: &mut f32, b: f32, k: f32| *a += (b - *a) * if fresh { 1.0 } else { 1.0 - (-k * dt).exp() };
+    // Путь за кадр крутит фазу шага: полный цикл — два шага.
+    let way = Vec2::new(p.at.x - f.was.x, p.at.z - f.was.z).length();
+    f.was = p.at;
+    let run = ((p.speed - 2.2) / 2.5).clamp(0.0, 1.0);
+    if way < 1.5 {
+        f.phase = (f.phase + way * TAU / (1.35 + 1.0 * run) * if p.crawl { 1.6 } else { 1.0 }) % TAU;
+    }
+    // Ломает дверь: бьёт в неё руками, пока не поддастся.
+    f.pound = if p.walk > f.walk + 1e-4 && way < 0.002 { 0.3 } else { f.pound - dt };
+    f.walk = p.walk;
+    if f.pound > 0.0 && !p.flat {
+        (p.reach, p.blow) = (true, ((p.walk / 5.0).fract() * 1.35).min(1.0));
+    }
+    ease(&mut f.stride, (p.speed / 0.9).clamp(0.0, 1.0), 8.0);
+    ease(&mut f.reach, f32::from(u8::from(p.reach)), 4.0);
+    ease(&mut f.low, f32::from(u8::from(p.crouch)), 10.0);
+    // Падают с разгоном: сначала подкашиваются ноги.
+    let to = f32::from(u8::from(p.flat));
+    if to > f.fall && !p.crawl { f.fall = if fresh { 1.0 } else { (f.fall + dt * (0.7 + 5.0 * f.fall)).min(1.0) } } else { ease(&mut f.fall, to, 7.0) }
+    if p.blow < f.blow - 0.2 {
+        f.follow = 1.0;
+    }
+    f.blow = p.blow;
+    f.follow = (f.follow - dt * 3.2).max(0.0);
+    f.jolt *= (-6.0 * dt).exp();
+
+    let j = joints(f, p);
+    let mut set = |e: Entity, t: Transform| {
+        if let Ok(mut place) = places.get_mut(e) {
+            *place = t;
+        }
+    };
+    if let Some(q) = j.gun {
+        set(f.held, Transform::from_xyz(0.0, -GRIP, 0.0).with_rotation(q));
+    }
+    // Нечётные падают ничком. Тело ложится серединой на прежнее место.
+    let face_down = p.crawl || trait_of(p.seed, 14) >= 0.5;
+    let back = if face_down { -1.0 } else { 1.0 };
+    let turn = Quat::from_rotation_y(p.yaw);
+    // Сначала оседает на колени, потом валится.
+    let sink = (f.fall * (1.0 - f.fall) * 4.0) * 0.22;
+    let shift = turn * Vec3::new(0.0, 0.125 * f.fall, back * -0.85 * f.fall);
+    set(f.root, Transform::from_translation(p.at + shift).with_rotation(turn * Quat::from_rotation_x(back * FRAC_PI_2 * f.fall)));
+    let place = |k: usize| -> Vec3 {
+        use figure::ALL;
+        match ALL[k] {
+            Part::Pelvis => Vec3::Y * (j.hip * (1.0 - f.fall) + HIP * f.fall - sink),
+            Part::Chest => Vec3::Y * SPINE,
+            Part::Head => Vec3::new(0.0, NECK, -0.008),
+            Part::ArmL | Part::ArmR => Vec3::new(if ALL[k] == Part::ArmL { -SHOULDER[0] } else { SHOULDER[0] }, SHOULDER[1], 0.0),
+            Part::ForeL | Part::ForeR => Vec3::Y * -ARM,
+            Part::ThighL | Part::ThighR => Vec3::X * if ALL[k] == Part::ThighL { -LEG } else { LEG },
+            Part::ShinL | Part::ShinR => Vec3::Y * -THIGH,
+        }
+    };
+    for k in 0..PARTS {
+        set(f.parts[k], Transform::from_translation(place(k)).with_rotation(j.turn[k]));
+    }
+}
+
+/// Сколько неба видно из места: под открытым небом 1, у окна и двери меньше, в глубине дома почти ничего.
+pub fn sky_at(s: &Session, p: Vec3) -> f32 {
+    let c = cell(p.into());
+    let get = |d: [i32; 3]| s.world().get([c[0] + d[0], c[1] + d[1], c[2] + d[2]]);
+    let roofed = |x: i32, z: i32| (2..NY - c[1]).any(|y| full(get([x, y, z])));
+    if !roofed(0, 0) {
+        return 1.0;
+    }
+    let mut best: f32 = 0.3;
+    for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)] {
+        for d in 1..=7 {
+            if full(get([x * d, 1, z * d])) {
+                break;
+            }
+            if !roofed(x * d, z * d) {
+                best = best.max(1.0 - d as f32 * 0.11);
+                break;
+            }
+        }
+    }
+    best
+}
+
+fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, Res<ModelSkin>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>, parade: Res<Parade>) {
+    let dt = time.delta_secs();
+    let now = s.now();
+    let eye = Vec3::from(now.people[s.me()].p);
+    let near = |p: [f32; 3]| Vec3::from(p).distance_squared(eye) < FAR * FAR;
+    let c = &mut *crowd;
+    c.all.retain(|who, f| {
+        let keep = match *who {
+            Who::Body(i) => now.body(i).is_some_and(|b| near(b.p)) || parade.0 && i >= SHOW,
+            Who::Person(k) => now.people.get(k).is_some_and(|p| p.here) || parade.0 && k >= 90,
+        };
+        if !keep {
+            if let Some(e) = f.pool {
+                commands.entity(e).despawn();
+            }
+            commands.entity(f.root).despawn();
+        }
+        keep
+    });
+
+    let mut show = |who: Who, mut p: Pose, hit: bool, held: Option<Item>, phase: f32, commands: &mut Commands, places: &mut Query<&mut Transform>| {
+        let f = c.all.entry(who).or_insert_with(|| spawn(commands, &w, &skin, who, p.at, phase));
+        if hit && !f.hit {
+            (f.flash, f.jolt) = (1.0, 1.0);
+        } else {
+            f.flash = (f.flash - dt * 5.0).max(0.0);
+        }
+        f.hit = hit;
+        // Небо над головой проверяем не каждый кадр, у разных тел в разные кадры.
+        if f.sky < 0.0 || (f.age + p.seed).is_multiple_of(9) {
+            f.sky_to = sky_at(&s, p.at);
+        }
+        f.sky = if f.sky < 0.0 { f.sky_to } else { f.sky + (f.sky_to - f.sky) * (1.0 - (-5.0 * dt).exp()) };
+        let shade = match who {
+            Who::Body(i) => (trait_of(i, 30) * 254.0) as u8 + 1,
+            Who::Person(_) => 0,
+        };
+        let mark = tag(f.sky, f.flash, shade);
+        if f.mark != mark.value {
+            f.mark = mark.value;
+            for e in f.parts.into_iter().chain([f.held]) {
+                commands.entity(e).insert(mark.clone());
+            }
+        }
+        let far = p.at.distance(eye);
+        let fine = far < NEAR + if f.fine { 3.0 } else { 0.0 };
+        if fine != f.fine {
+            f.fine = fine;
+            for (k, e) in f.parts.into_iter().enumerate() {
+                commands.entity(e).insert(Mesh3d(w.sets[f.set][usize::from(!fine)][k].clone()));
+            }
+        }
+        if f.weapon != held {
+            f.weapon = held;
+            match held.and_then(|i| Some((i, w.arms[i as usize].clone()?))) {
+                Some((i, m)) => {
+                    // Ствол вдоль предплечья, клинок поперёк.
+                    let turn = if melee(i) { Quat::from_rotation_x(-0.25) } else { Quat::from_rotation_x(-FRAC_PI_2) };
+                    commands.entity(f.held).insert((Mesh3d(m), MeshMaterial3d(skin.0.clone()), Transform::from_xyz(0.0, -GRIP, 0.0).with_rotation(turn), Visibility::Inherited));
+                }
+                None => {
+                    commands.entity(f.held).insert(Visibility::Hidden);
+                }
+            }
+        }
+        pose(f, &mut p, dt, places);
+        // Кровь растекается секунд десять.
+        if p.flat && !p.alive && f.fall >= 1.0 && f.spill < 1.0 {
+            f.spill = if f.age <= 3 { 1.0 } else { (f.spill + dt * 0.1).min(1.0) };
+            let e = *f.pool.get_or_insert_with(|| commands.spawn((Mesh3d(w.pools[p.seed as usize % 3].clone()), MeshMaterial3d(skin.0.clone()), mark.clone(), NotShadowCaster)).id());
+            let size = 0.25 + 0.75 * f.spill.sqrt();
+            commands.entity(e).insert(Transform::from_translation(p.at + Vec3::Y * 0.008).with_rotation(Quat::from_rotation_y(p.yaw)).with_scale(Vec3::new(size, 1.0, size)));
+        }
+    };
+
+    if parade.0 {
+        // Ряды: шаг по фазам, погоня по фазам, удар от замаха до конца, лежащие, люди с оружием.
+        let me = &now.people[s.me()];
+        let turn = Quat::from_rotation_y(me.yaw);
+        for k in 0..40u32 {
+            let (row, col) = (k / 8, k % 8);
+            let at = Vec3::from(me.p) + turn * Vec3::new((col as f32 - 3.5) * 1.05, 0.0, -3.0 - 1.9 * row as f32);
+            let person = row == 0;
+            let gun = person && col % 2 == 1;
+            let p = Pose {
+                at,
+                yaw: me.yaw + if row == 1 || row == 2 { FRAC_PI_2 } else { PI + 0.35 },
+                pitch: 0.0,
+                speed: [if col > 5 { 1.8 } else { 0.0 }, 1.3, 4.2, 0.6, 0.0][row as usize],
+                reach: row == 2 || row == 3,
+                flat: row == 4,
+                crawl: false,
+                blow: if row == 3 { col as f32 / 8.0 } else { 0.0 },
+                walk: 0.0,
+                crouch: person && col == 2,
+                stun: false,
+                alive: person,
+                gun,
+                armed: person,
+                seed: 7 * k + col,
+                time: k as f32,
+            };
+            // Номер подобран так, чтобы наряды шли по порядку.
+            let who = if person { Who::Person(90 + k as usize) } else { Who::Body(SHOW + k * 7 % 8 + 8 * k) };
+            show(who, p, false, person.then_some([Item::Axe, Item::Rifle, Item::Bat, Item::Shotgun, Item::Machete, Item::Pistol, Item::Crowbar, Item::Carbine][col as usize]), col as f32 * TAU / 8.0, &mut commands, &mut places);
+        }
+    }
+    for b in now.bodies.iter().filter(|b| near(b.p)) {
+        let p = Pose {
+            at: b.p.into(),
+            yaw: b.yaw,
+            pitch: 0.0,
+            speed: if b.dead { 0.0 } else { b.speed },
+            reach: b.hunting && !b.dead,
+            flat: b.dead,
+            crawl: false,
+            // Замах длится полсекунды.
+            blow: if b.windup > 0.0 && !b.dead { (1.0 - b.windup / 0.5).clamp(0.0, 1.0) } else { 0.0 },
+            walk: b.walk,
+            crouch: false,
+            stun: b.stun > 0.0,
+            alive: false,
+            gun: false,
+            armed: false,
+            seed: b.id,
+            time: now.time,
+        };
+        show(Who::Body(b.id), p, b.hit, None, b.walk, &mut commands, &mut places);
+    }
+    for (k, b) in now.people.iter().enumerate().filter(|(k, p)| *k != s.me() && p.here) {
+        let p = Pose {
+            at: b.p.into(),
+            yaw: b.yaw,
+            pitch: b.pitch,
+            speed: if !b.moving { 0.0 } else if b.running { 4.4 } else { 1.8 },
+            reach: false,
+            flat: b.down || b.prone,
+            crawl: b.prone && !b.down,
+            blow: (b.swing * 2.0).clamp(0.0, 1.0),
+            walk: 0.0,
+            crouch: b.crouch,
+            stun: false,
+            alive: true,
+            gun: b.weapon.is_some_and(|w| !melee(w)),
+            armed: b.weapon.is_some(),
+            seed: k as u32,
+            time: now.time,
+        };
+        show(Who::Person(k), p, false, b.weapon, 0.0, &mut commands, &mut places);
+    }
+    for (l, mut spot) in &mut lamps {
+        let on = now.people.get(l.0).is_some_and(|p| p.light && !p.down);
+        spot.intensity = if on { 700_000.0 } else { 0.0 };
+    }
+}
+
+fn clear(mut commands: Commands, mut crowd: ResMut<Crowd>) {
+    for f in crowd.all.drain() {
+        commands.entity(f.1.root).despawn();
+        if let Some(e) = f.1.pool {
+            commands.entity(e).despawn();
+        }
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Crowd>()
+        .init_resource::<Parade>()
+        .add_systems(Startup, setup)
+        .add_systems(Update, figures.after(crate::player::camera).run_if(in_state(Phase::Play)))
+        .add_systems(OnExit(Phase::Play), clear);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Кисть приходит в заданную точку, куда бы ни тянулись.
+    #[test]
+    fn hand_reaches() {
+        for to in [Vec3::new(0.1, -0.1, -0.35), Vec3::new(-0.2, 0.2, -0.3), Vec3::new(0.0, -0.5, 0.05)] {
+            let (a, b) = arm_to(to, Vec3::new(0.6, -1.0, 0.1));
+            let got = a * (Vec3::NEG_Y * ARM + b * (Vec3::NEG_Y * GRIP));
+            assert!(got.distance(to) < 0.01, "{to} {got}");
+        }
+    }
+}

@@ -4,17 +4,24 @@
 //! С игрой крейт связан узко: игра каждый кадр даёт список людей (`Human`) и окружение (`Env`),
 //! улей отвечает событиями для разума, вспышками для графики и ударами по людям.
 mod body;
+mod crowd;
+mod grow;
+mod news;
 mod pack;
 mod path;
 mod save;
 mod sense;
+mod tuning;
 
-pub use body::{Body, Mode};
+pub use body::{Body, Mode, Side};
 pub use pack::{Group, Order, Task};
 pub use path::around;
 pub use save::Flow;
+pub use tuning::{Eyes, Growth, Pace, Reflex, Tuning};
+use path::{shut, stroll, yard};
 
 use citygen::{A, City, E};
+use news::{News, Note};
 use serde::{Deserialize, Serialize};
 use world::*;
 
@@ -22,20 +29,29 @@ use world::*;
 pub const GROUPS: usize = 56;
 /// Тел в стае.
 pub const PER: usize = 8;
+/// Каждая такая клетка вокруг стаи — место, где может стоять её тело: 40 мест занимают круг клеток в двенадцать.
+pub(crate) const SPREAD: usize = 9;
+/// Не реже чем раз в столько секунд стая без приказа перебирается на соседнюю улицу.
+pub(crate) const DRIFT: f32 = 110.0;
 /// Сколько секунд тело стоит там, где упал человек.
 pub const WATCH: f32 = 25.0;
 /// Урон от удара тела.
 pub const BITE: f32 = 11.0;
 
-/// Что улей узнаёт и передаёт разуму.
+/// Что улей узнаёт и передаёт разуму. Всё это дошло от тел: чего тела не заметили, того здесь нет.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
     Sight { who: usize, g: usize, at: Cell, slime: bool, gun: bool },
     Lost { who: usize, at: Cell, dir: [f32; 2] },
-    Noise { what: String, quiet: bool, at: Cell, g: usize, near: bool },
+    /// at — где, как показалось услышавшему: на расстоянии он ошибается, err — насколько клеток может быть мимо.
+    Noise { what: String, quiet: bool, at: Cell, g: usize, near: bool, err: f32 },
     Trace { g: usize, at: Cell, what: String },
+    /// Тело убили, пока оно передавало, что видит человека (told). Об остальных убитых улей узнаёт по трупам.
     Silent { g: usize, at: Cell, told: bool },
-    Done { g: usize, what: String, search: bool },
+    /// Стая нашла убитое тело. age — сколько секунд назад его убили.
+    Corpse { g: usize, at: Cell, age: f32 },
+    /// place — здание из приказа.
+    Done { g: usize, what: String, search: bool, place: Option<usize> },
 }
 impl Event {
     /// Нужно сообщить разуму сразу, а не в плановом донесении.
@@ -53,8 +69,13 @@ impl Event {
 pub struct Human {
     pub p: V3,
     pub eye: V3,
-    /// Насколько заметен: темнота, поза, вода (считает игра).
+    /// Насколько заметен: темнота, поза, вода (считает игра). От этого зависит, как быстро его узнают.
     pub vis: f32,
+    /// С какого расстояния его можно разглядеть, в клетках (считает игра).
+    pub far: f32,
+    /// Куда смотрят тела: стоящего видно, если открыта голова или грудь; присевший и лежащий показывают только грудь,
+    /// поэтому укрытие высотой в клетку их прячет.
+    pub aim: [V3; 2],
     /// Измазан слизью: улей принимает за своего.
     pub slime: bool,
     /// Бежит или машет оружием: слизь уже не спасает.
@@ -101,6 +122,16 @@ pub struct Env<'a> {
     pub events: &'a mut Vec<Event>,
     pub fx: &'a mut Vec<(Fx, V3)>,
     pub time: f32,
+    /// Числа поведения тел.
+    pub tune: &'a Tuning,
+}
+
+/// Поле шагов до места сбоку от человека: туда идёт обход.
+#[derive(Default, Serialize, Deserialize)]
+struct Way {
+    #[serde(with = "save::sparse")]
+    field: Vec<u16>,
+    at: u32,
 }
 
 /// Поле шагов до человека, за которым гонятся.
@@ -110,6 +141,12 @@ struct Chase {
     field: Vec<u16>,
     at: u32,
     t: f32,
+    /// Где его в последний раз видел кто-то из погони. Дальше этого места погоня не знает ничего.
+    last: Option<V3>,
+    /// Слева и справа от него.
+    sides: [Way; 2],
+    /// Секунд до пересчёта обхода.
+    turn: f32,
 }
 
 /// Удар человека по телу.
@@ -128,48 +165,78 @@ pub struct Horde {
     doors: Vec<(Cell, f32)>,
     /// По номеру игрока.
     chase: Vec<Chase>,
+    /// Что тела сейчас передают улью.
+    notes: Vec<Note>,
+    /// Сколько шумов уже передано: номер следующего.
+    noises: u32,
     noise_t: f32,
+    /// Сколько стай уже прибыло за партию.
+    grown: u32,
+    /// На сколько слух острее, чем в начале партии: 0,2 — на пятую часть.
+    sharp: f32,
     /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
     #[serde(skip)]
     pub said: Vec<Order>,
     /// Узлы A* на этот шаг.
     budget: i32,
+    /// Сколько стай ещё могут начать считать дорогу на этом шаге: поле шагов занимает мегабайты, сотня сразу заметна как рывок.
+    roads: i32,
+    /// Рабочая память поиска пути: между шагами в ней ничего нужного нет.
+    #[serde(skip)]
+    maze: path::Maze,
 }
 
 impl Horde {
     /// Расставляет стаи по городу: часть в гнёздах, остальные по улицам подальше от старта.
     /// groups — сколько стай, обычно `GROUPS`.
     pub fn populate(&mut self, env: &mut Env, start: V3, groups: usize) {
-        let r = &mut *env.rng;
         for g in 0..groups {
+            let r = &mut *env.rng;
             let nest = env.city.nests.get(g * 3).filter(|n| g < 12 && dist(mid(**n), start) > 60.0).and_then(|n| env.nav.at(*n)).filter(|&n| env.links[n as usize] != FAR);
+            // Когда стай много, места на всех не хватает: чем дольше ищем, тем ближе друг к другу их ставим.
+            let mut gap = 45.0f32;
             let at = loop {
                 if let Some(n) = nest {
                     break n;
                 }
+                gap *= 0.9999;
                 let c = if g % 8 == 7 { [r.range(20, NX - 20), G + 1, r.range(20, NZ - 20)] } else { [r.range(A, E), G + 1, r.range(A, E)] };
                 if let Some(n) = env.nav.at(c).filter(|&n| env.links[n as usize] != FAR)
-                    && dist(mid(c), start) > 45.0 && self.groups.iter().all(|o| o.spots.first().is_none_or(|&q| dist(mid(env.nav.cells[q as usize]), mid(c)) > 40.0)) {
+                    && dist(mid(c), start) > 45.0 && self.groups.iter().all(|o| o.spots.first().is_none_or(|&q| dist(mid(env.nav.cells[q as usize]), mid(c)) > gap.min(40.0))) {
                         break n;
                     }
             };
-            let spots = around(env.nav, at, PER * 3, 1);
-            for k in 0..PER {
-                let n = spots[(k * 3) % spots.len()];
-                self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, r));
-            }
-            self.groups.push(Group::new(if nest.is_some() { Task::Ambush } else { Task::Rest }, String::new(), spots, None, true));
+            // Одни бродят вдвоём, другие толпой.
+            let n = [5, 3, 10, 7, 2, 9, 6, 12][g % 8];
+            self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest }, n);
         }
+    }
+
+    /// Новая стая у клетки at.
+    fn pack(&mut self, env: &mut Env, at: u32, task: Task, size: usize) {
+        let skip = if matches!(task, Task::Ambush) { 3 } else { SPREAD };
+        let (g, spots) = (self.groups.len(), if skip == SPREAD { yard(&env.city.w, env.nav, at, PER * 5, skip) } else { around(env.nav, at, PER * 5, skip) });
+        for k in 0..size {
+            let n = spots[(k * 7) % spots.len()];
+            self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng));
+        }
+        let mut group = Group::new(task, String::new(), spots, None, true);
+        group.drift = env.rng.f() * DRIFT;
+        self.groups.push(group);
     }
 
     /// Новый человек в партии: место в списках «где видели» и «поле погони».
     pub fn join(&mut self) {
         self.seen.push(Sighting::default());
-        self.chase.push(Chase { field: vec![], at: NONE, t: 0.0 });
+        self.chase.push(Chase { field: vec![], at: NONE, t: 0.0, last: None, sides: Default::default(), turn: 0.0 });
     }
 
     pub fn count(&self, g: usize) -> usize {
         self.bodies.iter().filter(|b| b.group == g && b.alive()).count()
+    }
+    /// Сколько тел в стае, как думает улей: ненайденные убитые для него ещё живы.
+    pub fn felt(&self, g: usize) -> usize {
+        self.bodies.iter().filter(|b| b.group == g && (b.alive() || b.missed)).count()
     }
     /// Сколько тел гонится за людьми.
     pub fn hunted(&self) -> usize {
@@ -182,6 +249,12 @@ impl Horde {
     pub fn node_of(&self, nav: &Nav, i: usize) -> Cell {
         nav.cells[self.bodies[i].node as usize]
     }
+    /// Поставить тело i на клетку графа node и пустить в погоню за человеком who. Для проверок.
+    pub fn put(&mut self, i: usize, p: V3, node: u32, who: usize) {
+        let b = &mut self.bodies[i];
+        (b.p, b.node, b.aware, b.saw) = (p, node, 1.0, Some(p));
+        b.hunt(i, who, 0.0);
+    }
     /// Мёртвое тело рядом с точкой.
     pub fn corpse(&self, p: V3, r: f32) -> Option<usize> {
         (0..self.bodies.len()).find(|&i| !self.bodies[i].alive() && dist(self.bodies[i].p, p) < r)
@@ -191,8 +264,10 @@ impl Horde {
     /// Возвращает удары по людям: (номер, урон) в порядке ударов.
     pub fn step(&mut self, env: &mut Env, humans: &[Human], dt: f32) -> Vec<(usize, f32)> {
         self.said.clear();
+        self.roam(env, dt);
         let mut hits = vec![];
         self.bodies_step(env, humans, dt, &mut hits);
+        self.deliver(env, dt);
         self.close_doors(env, humans, dt);
         hits
     }
@@ -201,7 +276,7 @@ impl Horde {
     pub fn new_paths(&mut self) {
         for c in &mut self.chase {
             c.field.clear();
-            c.t = 0.0;
+            (c.t, c.turn) = (0.0, 0.0);
         }
     }
 
@@ -222,11 +297,14 @@ impl Horde {
         let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);
         env.fx.push((Fx::Hit, at));
         if dead {
-            let told = self.bodies[i].told;
-            self.bodies[i].mode = Mode::Dead;
-            self.bodies[i].since = env.time;
-            // Улей чувствует потерю, но без точного места, если тело не успело передать.
-            env.events.push(Event::Silent { g, at: cell(at), told });
+            let b = &mut self.bodies[i];
+            b.mode = Mode::Dead;
+            b.since = env.time;
+            // Если тело не успело передать, что видит человека, улей узнает о потере только по трупу.
+            b.missed = !b.told;
+            if b.told {
+                env.events.push(Event::Silent { g, at: cell(at), told: true });
+            }
         }
         Strike { dead }
     }
@@ -259,6 +337,7 @@ impl Horde {
                 self.doors.push((c, 0.5));
             } else if env.city.w.get(c) == B::DoorOpen {
                 env.city.w.set_door(c, B::Door);
+                self.traces.doors.retain(|d| *d != c);
             }
         }
     }

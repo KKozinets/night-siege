@@ -33,6 +33,10 @@ pub struct Group {
     pub place: Option<usize>,
     /// Приказ выполнен, разуму сообщено.
     pub arrived: bool,
+    /// Кто-то из стаи стоит и ждёт, пока до него досчитают дорогу.
+    pub(crate) wait: bool,
+    /// Секунд до того, как стая без приказа пойдёт дальше.
+    pub(crate) drift: f32,
     /// Шаги до цели приказа из любой точки города: по ним стая идёт издалека.
     /// Город целиком в каждой стае, поэтому сохраняется отдельно и коротко: `Horde::flows`.
     #[serde(skip)]
@@ -42,7 +46,7 @@ pub struct Group {
 }
 impl Group {
     pub fn new(task: Task, what: String, spots: Vec<u32>, place: Option<usize>, arrived: bool) -> Self {
-        Group { task, what, spots, place, arrived, flow: vec![], wave: VecDeque::new() }
+        Group { task, what, spots, place, arrived, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new() }
     }
 }
 
@@ -110,27 +114,70 @@ impl Horde {
         self.bodies.iter_mut().filter(|b| b.group == k).for_each(|b| b.group = to);
     }
 
-    /// Стая выполнила приказ: сообщить разуму один раз.
-    pub fn progress(&mut self, events: &mut Vec<Event>, nav: &Nav) {
+    /// Стаи без приказа не стоят на одном месте: время от времени перебираются на соседнюю улицу.
+    /// Каждое тело уходит, когда надоест стоять, поэтому стая тянется вразброд, а не строем.
+    pub(crate) fn roam(&mut self, env: &mut Env, dt: f32) {
         for g in 0..self.groups.len() {
-            if self.groups[g].arrived || self.count(g) == 0 {
+            let s = &mut self.groups[g];
+            if !matches!(s.task, Task::Rest) || s.spots.is_empty() {
                 continue;
             }
-            let busy = self.bodies.iter().any(|b| b.group == g && b.alive() && b.mode != Mode::Duty);
-            let mine: Vec<&Body> = self.bodies.iter().filter(|b| b.group == g && b.alive()).collect();
-            let still = mine.iter().filter(|b| b.path.is_empty() && b.want.is_none()).count() * 3 >= mine.len() * 2;
-            let done = match &self.groups[g].task {
-                Task::Search { left, .. } => left.is_empty() && still && !busy,
-                _ => {
-                    let c = self.groups[g].spots.first().map(|&n| mid(nav.cells[n as usize]));
-                    c.is_some_and(|c| mine.iter().filter(|b| dist(b.p, c) < 26.0).count() * 3 >= mine.len() * 2) && still
+            s.drift -= dt;
+            if s.drift > 0.0 {
+                continue;
+            }
+            s.drift = DRIFT * (0.4 + 0.6 * env.rng.f());
+            let from = env.nav.cells[s.spots[0] as usize];
+            for _ in 0..6 {
+                let a = env.rng.f() * std::f32::consts::TAU;
+                let d = 18.0 + env.rng.f() * 30.0;
+                let to = [from[0] + (math::cos(a) * d) as i32, G + 1, from[2] + (math::sin(a) * d) as i32];
+                // На улицу, под открытое небо: в дома улей заходит по делу.
+                let Some(n) = env.nav.at(to).filter(|&n| env.links[n as usize] != FAR) else { continue };
+                if (2..12).any(|y| env.city.w.get([to[0], to[1] + y, to[2]]).solid()) {
+                    continue;
                 }
+                self.groups[g].spots = yard(&env.city.w, env.nav, n, PER * 5, SPREAD);
+                break;
+            }
+        }
+    }
+
+    /// Стая выполнила приказ: сообщить разуму один раз.
+    pub fn progress(&mut self, events: &mut Vec<Event>, nav: &Nav) {
+        if self.groups.iter().all(|g| g.arrived) {
+            return;
+        }
+        // Всё о стаях за один проход по телам: живых, занятых, стоящих, дошедших до места.
+        let mut sum = vec![[0usize; 4]; self.groups.len()];
+        for b in self.bodies.iter().filter(|b| b.alive()) {
+            let g = &self.groups[b.group];
+            if !g.arrived {
+                let near = g.spots.first().is_some_and(|&n| dist(b.p, mid(nav.cells[n as usize])) < 26.0);
+                let s = &mut sum[b.group];
+                for (k, is) in [true, b.mode != Mode::Duty, b.path.is_empty() && b.want.is_none(), near].into_iter().enumerate() {
+                    s[k] += is as usize;
+                }
+            }
+        }
+        for (g, [all, busy, still, near]) in sum.into_iter().enumerate() {
+            if self.groups[g].arrived || all == 0 {
+                continue;
+            }
+            let still = still * 3 >= all * 2;
+            let done = match &self.groups[g].task {
+                Task::Search { left, .. } => left.is_empty() && still && busy == 0,
+                Task::Ambush | Task::Surround => near * 3 >= all * 2 && still,
+                // Эти на месте не стоят, а бродят.
+                _ => near * 3 >= all * 2,
             };
             if done {
                 self.groups[g].arrived = true;
+                // Дорога больше не нужна: отставшие посчитают её заново, если далеко.
+                (self.groups[g].flow, self.groups[g].wave) = Default::default();
                 let what = self.groups[g].what.clone();
                 let search = matches!(self.groups[g].task, Task::Search { .. });
-                events.push(Event::Done { g, what, search });
+                events.push(Event::Done { g, what, search, place: self.groups[g].place });
                 if search {
                     self.groups[g].task = Task::Guard;
                 }
@@ -138,16 +185,23 @@ impl Horde {
         }
     }
 
-    /// Маршруты стай считаются понемногу, чтобы игра не дёргалась. Вызывать в начале шага.
-    pub fn waves(&mut self, nav: &Nav) {
+    /// Маршруты стай считаются понемногу, чтобы игра не дёргалась, и только до тех тел, которым они нужны. Вызывать в начале шага.
+    /// Запертую дверь стая обходит, а ломает, только если другого пути нет или он длиннее на два квартала.
+    pub fn waves(&mut self, w: &World, nav: &Nav) {
         let mut left = 90_000;
-        for g in &mut self.groups {
+        for g in self.groups.iter_mut().filter(|g| g.wait) {
+            g.wait = left == 0;
             while left > 0 {
                 let Some(c) = g.wave.pop_front() else { break };
                 left -= 1;
-                let k = g.flow[c as usize] + 1;
+                let at = g.flow[c as usize];
                 for n in nav.near[c as usize] {
-                    if n != NONE && g.flow.get(n as usize) == Some(&FAR) {
+                    if n == NONE {
+                        continue;
+                    }
+                    let k = at.saturating_add(if shut(w.get(nav.cells[n as usize])) { 60 } else { 1 });
+                    // Через дом дошли раньше, а в обход вышло короче: шаги пересчитываются.
+                    if g.flow.get(n as usize).is_some_and(|&v| v > k) {
                         g.flow[n as usize] = k;
                         g.wave.push_back(n);
                     }

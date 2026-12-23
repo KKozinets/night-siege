@@ -92,7 +92,7 @@ impl Game {
         let n = &self.rules.needs;
         let bits = [water < 20.0, water <= 0.0, food < 20.0, food <= 0.0, tired > n.sleep.sleepy, tired > 85.0, heat < n.cold.shiver, heat < n.cold.freeze];
         let was = self.players[k].warned;
-        let texts = ["Хочется пить", "Воды нет, здоровье уходит", "Хочется есть", "Еды нет, здоровье уходит", "Вы не спали сутки, силы восстанавливаются хуже", "Глаза закрываются. Ещё немного, и вы уснёте на ходу", "Вы замёрзли. Нужна крыша или куртка", "Вы коченеете, здоровье уходит"];
+        let texts = ["Хочется пить", "Воды нет, здоровье уходит", "Хочется есть", "Еды нет, здоровье уходит", "Вы не спали сутки, силы восстанавливаются хуже. Ищите кровать или диван", "Глаза закрываются. Ещё немного, и вы уснёте на ходу", "Вы замёрзли. Нужна крыша или куртка", "Вы коченеете, здоровье уходит"];
         for (b, on) in bits.into_iter().enumerate() {
             if on && was & (1 << b) == 0 {
                 self.say(k, texts[b]);
@@ -130,15 +130,6 @@ impl Game {
         me.moving = false;
         me.light = false;
     }
-    /// Уложить того, кто не на связи, когда остальные спят: иначе он задержал бы им ночь.
-    pub fn tuck(&mut self, k: usize) {
-        let me = &self.players[k];
-        let rest = |m: usize| m == k || !self.players[m].up() || self.players[m].asleep.is_some();
-        let others = (0..self.players.len()).any(|m| m != k && self.players[m].asleep.is_some()) && (0..self.players.len()).all(rest);
-        if others && me.up() && me.asleep.is_none() && !me.wet && me.ground && self.horde.hunting(k) == 0 {
-            self.lie_down(k, false);
-        }
-    }
     pub fn wake(&mut self, k: usize, why: &str) {
         if self.players[k].asleep.take().is_some() && !why.is_empty() {
             self.say(k, why);
@@ -167,7 +158,7 @@ impl Game {
     pub(crate) fn stir(&mut self, at: V3, radius: f32, what: &str) {
         for k in 0..self.players.len() {
             let me = &self.players[k];
-            if me.asleep.is_none() || me.down {
+            if me.asleep.is_none() || !me.up() {
                 continue;
             }
             let d = dist(me.p, at);
@@ -179,6 +170,7 @@ impl Game {
     }
     /// Все, кто ещё в игре, спят: время идёт быстрее.
     pub fn all_asleep(&self) -> bool {
-        self.players.iter().any(|p| !p.down) && self.players.iter().all(|p| p.down || p.asleep.is_some())
+        let mut on = self.players.iter().filter(|p| !p.down && p.away.is_none()).peekable();
+        on.peek().is_some() && on.all(|p| p.asleep.is_some())
     }
 }

@@ -23,6 +23,10 @@ pub struct Bot {
     chest: Option<Cell>,
     since: f32,
     press: f32,
+    /// Сколько раз подряд застрял по дороге к одной цели: после пятого раза бот ищет другую.
+    tries: u32,
+    /// Выбранный ящик: его бросают, только если другой заметно ближе, иначе бот мечется между двумя равными.
+    now: Option<Cell>,
 }
 
 impl Bot {
@@ -34,7 +38,7 @@ impl Bot {
     fn next_goal(&mut self, g: &Game, k: usize) -> Option<(Cell, bool)> {
         let m = &g.players[k];
         // При равных расстояниях — меньшая клетка, чтобы выбор не зависел от порядка в таблице.
-        let want = |i: Item| g.loot.iter().filter(|(c, v)| v.contains(&i) && !self.bad.contains(*c)).map(|x| *x.0).min_by_key(|c| ((dist(mid(*c), m.p) * 10.0) as i32, *c));
+        let want = |i: Item| g.loot.iter().filter(|(c, v)| v.contains(&i) && !self.bad.contains(*c)).map(|x| *x.0).min_by_key(|c| ((dist(mid(*c), m.p) * 10.0) as i32 - if self.now == Some(*c) { 40 } else { 0 }, *c));
         if m.water < 35.0 && m.has(Item::Water) == 0
             && let Some(c) = want(Item::Water) {
                 return Some((c, false));
@@ -87,6 +91,7 @@ impl Bot {
         }
         self.press -= dt;
         let Some((c, car)) = self.next_goal(g, k) else { return Drive::Step(i) };
+        self.now = Some(c);
         let at = [mid(c)[0], c[1] as f32 + 0.5, mid(c)[2]];
         let e = me.eye();
         let near = dist(e, at) < 2.6 && g.target(k).is_some_and(|t| if car { g.at_car(t.0) } else { t.0 == c || t.0 == [c[0], c[1] + 1, c[2]] });
@@ -98,6 +103,10 @@ impl Bot {
         let Some(here) = g.nav.snap(cell(me.p)) else { return Drive::Lift(i) };
         let goal = [(1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (0, 4), (-1, 1), (2, 1)].iter().flat_map(|(x, z)| [0, -1].map(|y| [c[0] + x, c[1] + y, c[2] + z])).filter_map(|c| g.nav.at(c)).find(|&n| g.main(n));
         let Some(goal) = goal else {
+            if car {
+                // Другой машины нет: ждать, а не думать вечно об одном и том же.
+                return Drive::Step(i);
+            }
             self.bad.insert(c);
             return Drive::Skip;
         };
@@ -129,10 +138,19 @@ impl Bot {
                     return Drive::Skip;
                 }
                 self.path = p;
-                self.goal = goal;
-                if self.stuck > 2.0 {
+                if self.goal != goal {
+                    self.goal = goal;
+                    self.tries = 0;
+                }
+                // Дошёл, а до вещи не дотянуться: это тоже тупик.
+                if self.stuck > 2.0 || self.path.is_empty() {
                     i.jump = true;
                     self.stuck = 0.0;
+                    self.tries += 1;
+                    if self.tries > 5 {
+                        self.tries = 0;
+                        self.bad.insert(c);
+                    }
                 }
             }
             if let Some(&n) = self.path.last() {
@@ -143,7 +161,7 @@ impl Bot {
                 }
                 i.go = [0.0, 1.0];
                 i.run = danger < 20.0 || (me.stamina > 70.0 && self.path.len() > 80 && g.time as i32 % 3 == 0);
-                if g.target(k).is_some_and(|t| t.1 == B::Locked) {
+                if g.target(k).is_some_and(|t| matches!(t.1, B::Locked | B::Boards)) {
                     i.hold = true;
                     i.go = [0.0; 2];
                     self.stuck = 0.0;

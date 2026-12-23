@@ -76,7 +76,8 @@ fn density_changes_the_horde() {
     let many = start(Setup { density: r.modes.density.max, ..setup(4) });
     assert_eq!(few.horde.groups.len(), 14);
     assert_eq!(many.horde.groups.len(), 112);
-    assert_eq!(many.horde.bodies.len(), 112 * horde::PER);
+    // Восемь стай разной величины — 54 тела.
+    assert_eq!(many.horde.bodies.len(), 112 / 8 * 54);
 }
 
 #[test]
