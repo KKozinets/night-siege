@@ -1,6 +1,7 @@
 //! Как улей умнеет по дням при том же числе тел (P-01, U-10).
 //! days <первый сид> <сколько сидов> <минут> <потоков> [scav|careful] [дни, например 1,3,6]
 //! Умение держится на одном дне всю партию, часы идут как обычно. scav — бот-мусорщик, careful — осторожный: видит не больше человека, прячется и спит.
+//! days tale <сид> <минут> [scav|careful] [с какого дня] — одна партия дневником: что улей задумал, что сказал и где был человек.
 //! По каждому дню: какую долю партий улей выиграл, сколько было погонь, какие замыслы пробовал и сколько стоит его мысль.
 use hive::Mind;
 use hive::skill::{PLOYS, lesson};
@@ -84,8 +85,49 @@ fn play(seed: u64, day: u32, careful: bool, secs: f32) -> Row {
     r
 }
 
+/// Дневник одной партии: дни идут сами, начиная с названного.
+fn tale(seed: u64, careful: bool, secs: f32, day: u32) {
+    let mut g = Game::new(seed);
+    let mut man = if careful { Man::Careful(Scout::new(Style::Careful)) } else { Man::Scav(Bot::new()) };
+    g.day = day;
+    let mut m = Mind::new(&g);
+    println!("нрав улья: {}", m.builtin.temper.name());
+    let (mut hunted, mut last, mut plans) = (false, String::new(), vec![]);
+    while g.time < secs && g.end.is_none() {
+        let i = man.input(&mut g);
+        g.step(DT, &[i]);
+        m.tick(&mut g);
+        g.fx.clear();
+        let me = &g.players[0];
+        let stamp = format!("[{:5.0} с, день {} {:02}:{:02}]", g.time, g.day, g.clock as i32, (g.clock.fract() * 60.0) as i32);
+        let now: Vec<_> = m.builtin.plans().collect();
+        if now != plans || !now.is_empty() && !m.orders.is_empty() && m.orders.join("") != last {
+            last = m.orders.join("");
+            println!("{stamp} ЗАМЫСЕЛ {:?}: {}\n      приказы: {}\n      человек: {}", now, m.thought, m.orders.join("; "), hive::spot(&g.c, world::cell(me.p)));
+            plans = now;
+        }
+        if let Some(v) = m.voice.take() {
+            let near = g.horde.bodies.iter().filter(|b| b.alive()).map(|b| world::dist(b.p, me.p)).fold(f32::MAX, f32::min);
+            println!("{stamp} ГОЛОС{}: {v}", if near < 14.0 { "" } else { " (рядом никого, не слышно)" });
+        }
+        if let Some(l) = m.lesson.take() {
+            println!("{stamp} {l}");
+        }
+        let hot = g.horde.hunted() > 0;
+        if hot != hunted {
+            hunted = hot;
+            println!("{stamp} {} {}, здоровье {:.0}", if hot { "ПОГОНЯ" } else { "оторвался" }, hive::spot(&g.c, world::cell(me.p)), me.hp);
+        }
+    }
+    println!("конец: {} на {:.0}-й с, день {}, {:?}; {}", if g.end.is_some() { "погиб" } else { "жив" }, g.time, g.day, g.players[0].health.cause, m.know.habits.text());
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.first().is_some_and(|w| w == "tale") {
+        let num = |i: usize, d: u32| a.get(i).map_or(d, |v| v.parse().expect("целое число"));
+        return tale(num(1, 1) as u64, a.get(3).is_none_or(|b| b == "careful"), num(2, 60) as f32 * 60.0, num(4, 1));
+    }
     let num = |i: usize, d: usize| a.get(i).map_or(d, |v| v.parse().expect("целое число"));
     let (from, count, mins, threads) = (num(0, 1), num(1, 12), num(2, 20), num(3, 4));
     let careful = a.get(4).is_some_and(|b| b == "careful");

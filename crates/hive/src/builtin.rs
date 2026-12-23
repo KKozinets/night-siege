@@ -12,7 +12,7 @@
 use crate::brief::spot;
 use crate::habits::Lair;
 use crate::know::{Contact, Field, Knowledge, STEP, center, flat};
-use crate::orders::{Act, MAX, Order, Reply};
+use crate::orders::{Act, Order, Reply};
 use crate::skill::{self, Ploy, Record, Temper};
 use crate::view::{Pack, View};
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,8 @@ const HOT: f32 = 90.0;
 const WARM: f32 = 300.0;
 /// Столько секунд улей помнит, что машину чинят.
 const REPAIR: f32 = 900.0;
+/// Больше приказов за одну мысль не отдаёт: остальные стаи получат их следующим ходом, и кадр не дёргается.
+const BATCH: usize = 10;
 /// Реже этого тела не говорят.
 const BREATH: f32 = 40.0;
 /// На столько клеток вбок от беглеца заходят клещи.
@@ -175,7 +177,7 @@ enum Topic {
     Lure,
     Car,
     /// Шаг замысла.
-    Plan(Ploy, u8),
+    Plan,
     /// Собираются.
     Calm,
     Road,
@@ -609,7 +611,7 @@ impl Builtin {
                 p.until = p.until.max(v.time + n.hold);
             }
         }
-        while have < n.want && out.len() < MAX {
+        while have < n.want && out.len() < BATCH {
             let best = packs
                 .iter()
                 .filter(|p| p.n > 2 && p.chase * 3 < p.n)
@@ -686,7 +688,7 @@ impl Builtin {
             }
         }
         for p in packs.iter().filter(|p| p.n > 2 && p.chase == 0) {
-            if self.plans[p.g].is_some() || out.len() >= MAX {
+            if self.plans[p.g].is_some() || out.len() >= BATCH {
                 continue;
             }
             let site = if searching < most {
@@ -725,30 +727,35 @@ impl Builtin {
             None if v.skill >= skill::RECALL && k.habits.path(v.time).is_some() => Topic::Road,
             None => Topic::Lost,
         };
-        // О новом шаге замысла говорят сразу, остальное не чаще, чем раз в BREATH.
-        let plan = self.schemes.iter_mut().find(|s| !s.told && hint(s, k).is_some());
-        let (topic, gap) = match plan {
-            Some(s) if !last.is_some_and(|c| c.now) || s.ploy != Ploy::Storm => (Topic::Plan(s.ploy, s.step), SETTLE),
-            _ if last.is_none() && matches!(topic, Topic::Lost) => return String::new(),
-            _ => (topic, BREATH),
-        };
-        if self.said.is_some_and(|(t, old)| old == topic || v.time - t < gap) {
+        // О новом шаге замысла говорят сразу, остальное не чаще, чем раз в BREATH. Пока человека не видно, замысел повторяют: первый раз рядом могло никого не быть.
+        let now = last.is_some_and(|c| c.now);
+        // Стоят у дверей или делают вид, что ушли: слова о погоне и обыске были бы неправдой.
+        let still = self.schemes.iter().any(|s| s.ploy == Ploy::Fake || s.ploy == Ploy::Hold && s.step < 2);
+        let said = self.said;
+        let ready = |gap: f32| said.is_none_or(|(t, _)| v.time - t >= gap);
+        if let Some(s) = self.schemes.iter_mut().find(|s| (!s.told || !now || still) && hint(s, k).is_some()) {
+            if !ready(if s.told { BREATH } else { SETTLE }) {
+                return String::new();
+            }
+            s.told = true;
+            let all = hint(s, k).unwrap_or_default();
+            self.said = Some((v.time, Topic::Plan));
+            return all[v.time as usize % all.len()].clone();
+        }
+        if still || last.is_none() && topic == Topic::Lost || !ready(BREATH) || said.is_some_and(|(_, old)| old == topic) {
             return String::new();
         }
-        if let Topic::Plan(p, n) = topic
-            && let Some(s) = self.schemes.iter_mut().find(|s| s.ploy == p && s.step == n) {
-                s.told = true;
-                self.said = Some((v.time, topic));
-                let all = hint(s, k).unwrap_or_default();
-                return all[v.time as usize % all.len()].clone();
-            }
         self.said = Some((v.time, topic));
         let pick = |all: &[&str]| all[v.time as usize % all.len()].to_string();
         match topic {
+            // Говорят только то, что делают: перехватывать и обходить улей учится не сразу.
+            Topic::Seen if v.skill < skill::DRIVE => pick(&["Мы тебя видим.", "Вот он. Идём к нему.", "Стой там. Мы уже идём."]),
+            Topic::Seen if v.skill < skill::TRICK => pick(&["Мы тебя видим. Впереди тоже мы.", "Беги. На соседней улице нас больше."]),
             Topic::Seen => pick(&["Мы тебя видим. Впереди тоже мы.", "Беги. На соседней улице нас больше.", "Вот он. Обходим с двух сторон."]),
             Topic::Lost => pick(&["Он где-то рядом. Проверяем двери.", "Только что был здесь. Далеко не ушёл.", "Ищем в соседних домах."]),
             Topic::Inside(n) if n < 1 => pick(&["Он в подвале. Закрываем выходы.", "Внизу кто-то дышит. Спускаемся."]),
             Topic::Inside(n) => match n {
+                1 if v.skill < skill::RING => pick(&["Он внутри. Входим.", "Он на первом этаже."]),
                 1 => pick(&["Он внутри. Встаём у дверей.", "Он на первом этаже. Окна тоже держим."]),
                 2 => "Он на втором этаже. Поднимаемся.".into(),
                 3 => "Он на третьем этаже. Поднимаемся.".into(),
@@ -758,7 +765,7 @@ impl Builtin {
             Topic::Car => pick(&["Мы нашли твою машину. Приходи.", "Капот ещё тёплый от рук. Подождём у машины."]),
             Topic::Calm => pick(&["Потеряли. Собираемся.", "Отойдём и посчитаем своих."]),
             Topic::Road => pick(&["Он всегда ходит этой улицей.", "Здесь он проходил уже трижды. Стоим."]),
-            Topic::Plan(..) => String::new(),
+            Topic::Plan => String::new(),
         }
     }
 
