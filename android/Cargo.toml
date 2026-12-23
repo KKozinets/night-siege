@@ -23,6 +23,10 @@ net = { path = "../crates/net" }
 save = { path = "../crates/save" }
 sim = { path = "../crates/sim" }
 
+# Отладка и трассировка собираются только на компьютере, но имена их флагов встречаются в общем коде.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("dev", "trace"))'] }
+
 [profile.release]
 opt-level = 3
 # Символы имён весили бы две трети файла.

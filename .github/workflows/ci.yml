@@ -2,8 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/np-city, "claude/siege-debug-*"]
   pull_request:
+
+# Новая правка отменяет проверку прошлой, кроме main.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -27,12 +35,66 @@ jobs:
       # Тесты в release: город из 75 млн блоков в отладочной сборке строится долго.
       # Хеш мира на сидах 1–20 сравнивается с эталоном.
       - name: Тесты
-        run: cargo test --release --workspace --exclude night-siege
-      - name: Город на сидах 1–6
-        shell: bash
-        run: mkdir -p out && cargo run --release -p citygen --bin map -- out
-      - name: Короткая партия с ботом
-        run: cargo run --release -p hive --bin run -- 2 3 none
+        run: cargo test --release --workspace --exclude night-siege --no-fail-fast
+
+  # На Linux: та же партия должна идти на другой системе, и сборка здесь быстрее.
+  party:
+    name: Город, партия, скорость
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # Та же версия, что в rust-toolchain.toml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: party
+      # Недоделанное не прячем в комментариях (Q-01).
+      - name: Нет заглушек
+        run: |
+          if grep -rnE 'TODO|FIXME|todo!\(|unimplemented!\(' src crates android tools --include='*.rs' --include='*.java' --include='*.sh'; then
+            echo "::error::в коде остались заглушки"; exit 1
+          fi
+      - name: Сборка
+        run: cargo build --release --locked -p citygen -p hive -p net --bins
+      # Ящики и квартиры доступны, номера домов не повторяются (X-01).
+      - name: Город на сидах 1–20
+        if: ${{ !cancelled() }}
+        run: target/release/map - 1 20
+      - name: Партии со встроенным разумом
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          for seed in 1 2 3; do
+            target/release/run $seed 10 builtin | tee party.txt
+            # Разум командовал, а не молчал.
+            grep -qE 'РАЗУМ .*встроенного [1-9]' party.txt || { echo "::error::сид $seed: встроенный разум не сделал ни одного хода"; exit 1; }
+          done
+      - name: Двое ботов по сети
+        if: ${{ !cancelled() }}
+        env:
+          NIGHT_SIEGE_LOOPBACK: "1"
+        run: |
+          timeout 180 target/release/net-check host --players 2 --secs 40 --seed 2 --name Первый > host.txt 2>&1 &
+          sleep 2
+          code=0
+          timeout 180 target/release/net-check join --secs 30 --name Второй || code=1
+          wait $! || code=1
+          cat host.txt
+          exit $code
+      # Норма 10 мс на 2000 тел (T-02) дана для игрового компьютера, здесь машина слабее и чужая нагрузка.
+      # Поэтому превышение нормы только отмечается, а ошибка — когда сервер не успевает за 30 тиками в секунду.
+      - name: Замер тика
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          target/release/bench 448 2000 | tee bench.txt
+          { echo '### Замер тика'; echo; sed '1a --- | --- | --- | --- | --- | ---' bench.txt; } >> "$GITHUB_STEP_SUMMARY"
+          LC_ALL=C awk -F' [|] ' '
+            NR > 1 { n++; if ($3 > 33) bad = 1; if ($3 > 10) print "::warning::" $1 " тел, " $2 ": тик " $3 " мс, норма 10" }
+            END { if (n != 6) { print "::error::замер не дал шести строк"; exit 1 } if (bad) { print "::error::тик дольше 33 мс: партия замедлится"; exit 1 } }' bench.txt
 
   client:
     name: Клиент
@@ -43,7 +105,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97.1"
-          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           key: client
@@ -59,5 +120,33 @@ jobs:
         with:
           name: night-siege
           path: game
+
+  # Отдельно от сборки игры, чтобы не ждать её. Видеокарта этим тестам не нужна.
+  # Флаги dev и trace включены: сборка разработчика и трассировка тоже проверяются.
+  client-tests:
+    name: Тесты клиента
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # Та же версия, что в rust-toolchain.toml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: client-tests
+          cache-on-failure: true
+      - name: Тесты
+        run: cargo test --release --locked -p night-siege --features dev,trace
+        env:
+          # Без окна брандмауэра.
+          NIGHT_SIEGE_LOOPBACK: "1"
       - name: Clippy
-        run: cargo clippy --release -p night-siege -- -D warnings
+        if: ${{ !cancelled() }}
+        run: cargo clippy --release --locked -p night-siege --all-targets --features dev,trace -- -D warnings
+      # Игрокам уходит сборка без этих флагов.
+      - name: Clippy без флагов
+        if: ${{ !cancelled() }}
+        run: cargo clippy --release --locked -p night-siege -- -D warnings
