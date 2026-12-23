@@ -19,6 +19,8 @@ pub struct View<'a> {
     pub taken: Vec<bool>,
     /// Какой долей стай командует встроенный разум (`minds` в данных) и на какой ступени его умение (`skill`): то и другое растёт по дням (P-01).
     pub share: f32,
+    /// Где люди готовят побег: машина или самолёт. Улей стережёт это место, когда заметит, что там кто-то был.
+    pub prize: Option<Cell>,
     pub skill: u32,
     /// Дождь и туман: 0 — ясно, 1 — самая сильная непогода.
     pub murk: f32,
@@ -39,7 +41,7 @@ impl<'a> View<'a> {
     pub fn new(g: &'a Game) -> Self {
         let minds = &g.rules.horde.minds;
         let share = minds.get(g.day.max(1) as usize - 1).or(minds.last()).copied().unwrap_or(1.0);
-        View { share, skill: g.day.clamp(1, skill::TOP), murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
+        View { share, prize: g.prize(), skill: g.day.clamp(1, skill::TOP), murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
     }
 
     /// Все стаи, в которых кто-то есть. Молчащее тело улей числит там, где оно было.

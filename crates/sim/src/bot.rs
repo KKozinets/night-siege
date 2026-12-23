@@ -107,7 +107,7 @@ impl Bot {
             && let Some(c) = want(Item::Knife) {
                 return Some((c, false));
             }
-        if !g.setup.escape {
+        if g.setup.aim != Aim::Car {
             // Обыскивает ближайшее и не бросает начатое, если по дороге что-то оказалось ближе.
             // Слишком долго идёт к одному ящику: значит, застрял.
             if let Some(c) = self.chest.filter(|_| g.time - self.since > 120.0) {

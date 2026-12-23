@@ -100,6 +100,9 @@ pub enum Screen {
     Bag,
     Journal,
     Map,
+    /// Письмо в начале партии и список побега.
+    Letter,
+    List,
 }
 
 /// Что делает пункт.
@@ -144,12 +147,17 @@ pub enum Press {
     Thing(Item),
     /// Записка по порядку в списке.
     Note(usize),
+    /// Побег: открыть список, выбрать в нём строку, показать места на карте, раскрыть табличку на карте.
+    List,
+    Pick(crate::list::Pick),
+    Find(crate::quest::What),
+    Spot(world::Cell),
     /// Длина суток и число тел: на ступень меньше или больше.
     Day(i32),
     Density(i32),
     Level(Difficulty),
     Size(Size),
-    Escape(bool),
+    Aim(sim::Aim),
     Seed,
     /// Экранные цифры: в номер города или, если true, в адрес. None стирает.
     Digit(Option<char>, bool),
@@ -371,15 +379,16 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
                 s.gather();
             }
         }
-        // Записку открывает свой экран.
-        Press::Note(_) | Press::Tab(_) => {}
+        Press::List => *screen = Screen::List,
+        // Записку, строку списка и метку открывает свой экран.
+        Press::Note(_) | Press::Tab(_) | Press::Pick(_) | Press::Find(_) | Press::Spot(_) => {}
         Press::Thing(i) | Press::Apply(i) => c.apply(i),
         Press::Lay(i, n) => c.put_down(i, n),
         Press::Day(d) => menu.day(d),
         Press::Density(d) => menu.density(d),
         Press::Level(l) => menu.setup.difficulty = l,
         Press::Size(s) => menu.setup.size = s,
-        Press::Escape(on) => menu.setup.escape = on,
+        Press::Aim(a) => menu.setup.aim = a,
         Press::Seed => menu.shuffle(),
         Press::Digit(c, true) => commands.trigger(crate::lobby::Digit(c)),
         Press::Digit(c, false) => menu.type_in(c.and_then(|c| c.to_digit(10)).map(u64::from)),

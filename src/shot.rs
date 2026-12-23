@@ -4,11 +4,13 @@
 //! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--weather rain|storm|fog`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
 //! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
-//! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
+//! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--letter`, `--list` (письмо и список побега), `--story 1` (сколько уже сделано: 0 начало, 1 поиски, 2 аэродром, 3 мотор греется), `--pick Fuel` (строка списка), `--find Fuel` (показать на карте), `--look` (держать клавишу осмотра), `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
 //! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--strip 5.5` (на полосе убрано пять вещей, шестая сдвинута наполовину), `--plane 0..3` (самолёт под чехлом, собран, холодный мотор, прогрет и горят прожекторы), `--wait 60` (кадров на движение перед снимком).
 //! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`), `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
+//! `--film 31.5` — кадр финальной сцены на этой секунде. Без снимков `--finale` играет всю сцену, `--finale 31.5` — с этой секунды.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
     Phase, Quit,
@@ -17,10 +19,13 @@ use crate::{
     guide::{Guide, Lesson},
     hud::Hud,
     input::Controls,
+    list::{Pick, Picked},
+    marks::Focus,
     measure::Meter,
     menu::{Menu, Page},
     player::{Eye, Moves},
     quality::{Opt, Quality},
+    quest::What,
     screens::Point,
     session::{Session, Stage},
     settings::Tab,
@@ -48,6 +53,8 @@ pub struct Shot {
     parade: u8,
     /// Доля удара от первого лица, на которой снять кадр.
     swing: Option<f32>,
+    /// Сколько кадров дать моделям на движение перед снимком.
+    settle: u32,
     /// Сколько кадров замерить после снимка.
     frames: u32,
     /// С какой скоростью лететь вперёд во время замера, м/с.
@@ -58,6 +65,11 @@ pub struct Shot {
     guide: Option<Lesson>,
     /// Вещь под курсором в сумке.
     point: Option<Item>,
+    /// Строка списка и вещь, места которой показывает карта.
+    pick: Option<What>,
+    find: Option<What>,
+    /// Держать клавишу осмотра.
+    look: bool,
     /// Снять страницу главного меню, а не партию.
     page: Option<Page>,
 }
@@ -95,6 +107,8 @@ pub struct Args {
     /// Вкладка настроек под пальцами, для снимков.
     pub tab: Tab,
     pub shots: Vec<Shot>,
+    /// Показать финальную сцену с этой секунды.
+    pub reel: Option<f32>,
 }
 
 /// Разбор командной строки. Ошибка — текст для человека.
@@ -102,6 +116,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
     let (mut seed, mut town, mut size, mut quality, mut extra, mut shots) = (None, sim::Size::default(), (1280, 720), Quality::default(), Vec::<(Opt, usize)>::new(), Vec::<Shot>::new());
     let (mut touch, mut phone, mut notch, mut tab) = (cfg!(target_os = "android"), false, 0.0, Tab::Sound);
+    let mut reel = None;
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
@@ -119,6 +134,10 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--touch" => {
                 touch = true;
+                continue;
+            }
+            "--finale" => {
+                reel = Some(a.next_if(|v| v.parse::<f32>().is_ok()).and_then(|v| v.parse().ok()).unwrap_or(0.0));
                 continue;
             }
             "--phone" => {
@@ -176,6 +195,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 });
             }
             "--body" => s.stage.body = Some(num(value()?)?),
+            "--film" => s.stage.film = Some(num(value()?)?),
             "--steps" => s.steps = num(value()?)? as u32,
             "--kit" => s.stage.kit = true,
             "--light" => s.light = true,
@@ -185,6 +205,15 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--journal" => s.screen = Screen::Journal,
             "--bag" => s.screen = Screen::Bag,
             "--map" => s.screen = Screen::Map,
+            "--pick" | "--find" => {
+                let v = value()?;
+                let w = What::named(&v).ok_or(format!("{k}: нет строки {v}"))?;
+                if k == "--pick" { s.pick = Some(w) } else { s.find = Some(w) }
+            }
+            "--look" => s.look = true,
+            "--letter" => s.screen = Screen::Letter,
+            "--list" => s.screen = Screen::List,
+            "--story" => s.stage.story = Some(value()?.parse::<u8>().ok().filter(|n| *n < 4).ok_or("--story: нужно число от 0 до 3")?),
             "--mates" => s.stage.mates = true,
             "--drops" => s.stage.drops = true,
             "--traps" => s.stage.traps = true,
@@ -202,6 +231,9 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--go" => s.go = num(value()?)?,
             "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,
+            "--strip" => s.stage.strip = Some(num(value()?)?),
+            "--plane" => s.stage.plane = Some(num(value()?)? as u8),
+            "--wait" => s.settle = num(value()?)? as u32,
             "--row" => s.row = true,
             "--guide" => {
                 let v = value()?;
@@ -229,7 +261,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         }
     }
     extra.into_iter().for_each(|(o, k)| quality.set(o, k));
-    Ok(Args { seed, town, size, quality, touch, phone, notch, tab, shots })
+    Ok(Args { seed, town, size, quality, touch, phone, notch, tab, shots, reel })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.
@@ -263,10 +295,10 @@ fn run(
     mut s: ResMut<Session>,
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
-    (mut hud, mut guide, mut point, mut bare): (ResMut<Hud>, ResMut<Guide>, ResMut<Point>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
-    chunks: Res<Chunks>,
+    (mut hud, mut guide, mut point, mut picked, mut focus, mut bare): (ResMut<Hud>, ResMut<Guide>, ResMut<Point>, ResMut<Picked>, ResMut<Focus>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
+    (chunks, afar): (Res<Chunks>, Res<crate::afar::Afar>),
     mut eye: Single<&mut Camera, With<Eye>>,
-    (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
+    (busy, mut parade, mut moves, mut keys): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>, ResMut<ButtonInput<KeyCode>>),
     mut quit: MessageWriter<Quit>,
     mut began: Local<Vec<std::time::Instant>>,
     mut meter: Meter,
@@ -288,6 +320,7 @@ fn run(
         }
         guide.pose(shot.guide);
         point.item = shot.point;
+        (picked.0, focus.0) = (shot.pick.map(Pick::Task), shot.find);
         (parade.0, moves.still) = (shot.parade, shot.swing);
         let me = s.now().people[s.me()];
         info!("снимок {} с места {:?}, yaw {:.2}, pitch {:.2}", shot.path.display(), me.p, me.yaw, me.pitch);
@@ -307,18 +340,21 @@ fn run(
         q.wait = Some(0);
         return;
     };
+    if shot.look { keys.press(KeyCode::KeyQ) } else { keys.release(KeyCode::KeyQ) }
     // Чанки вокруг нового места ставятся в очередь на следующий кадр. Пока их нет, рисовать незачем.
-    let ready = q.asked || chunks.settled();
+    let ready = q.asked || chunks.settled() && (shot.stage.film.is_none() || afar.ready());
     eye.is_active = ready;
     if !ready {
         q.wait = Some(0);
         return;
     }
-    if n == 8 && !crate::canvas::drawn() {
+    // Пока ждём движения, кадры идут, а партия стоит.
+    let taken = 8 + shot.settle;
+    if n == taken && !crate::canvas::drawn() {
         return;
     }
     q.wait = Some(n + 1);
-    if (11..=11 + shot.frames).contains(&n) {
+    if (taken + 3..=taken + 3 + shot.frames).contains(&n) {
         began.push(std::time::Instant::now());
         meter.note();
         if let (Some([x, y, z, yaw, pitch]), true) = (shot.stage.at, shot.go > 0.0) {
@@ -327,10 +363,10 @@ fn run(
             s.stage(&Stage { at: Some([x - yaw.sin() * way, y, z - yaw.cos() * way, yaw, pitch]), ..default() });
         }
     }
-    if n == 8 {
+    if n == taken {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path));
         q.asked = true;
-    } else if n > 11 + shot.frames && busy.is_empty() {
+    } else if n > taken + 3 + shot.frames && busy.is_empty() {
         let mut ms: Vec<f32> = began.windows(2).map(|w| (w[1] - w[0]).as_secs_f32() * 1000.0).collect();
         began.clear();
         if !ms.is_empty() {

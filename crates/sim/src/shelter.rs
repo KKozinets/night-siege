@@ -38,7 +38,7 @@ impl Game {
 
     /// Начать заколачивать дверь или окно перед игроком.
     pub(crate) fn board_up(&mut self, k: usize) {
-        if self.begin_prop(k) {
+        if self.wall_up(k) || self.begin_prop(k) {
             return;
         }
         let door = match self.target(k) {
@@ -108,7 +108,8 @@ impl Game {
         self.boards.remove(&at);
         self.horde.traces.leave(Clue::Boards, at, self.time);
         if self.c.w.get(at) == B::Boards {
-            self.c.w.set_door(at, B::Door);
+            // В воротах и проломе у самолёта двери нет.
+            self.c.w.set_door(at, if self.c.field.gap(at).is_some() { B::Air } else { B::Door });
         } else {
             let whole = self.windows.get(&at).copied().unwrap_or(false);
             for c in self.panes(at) {

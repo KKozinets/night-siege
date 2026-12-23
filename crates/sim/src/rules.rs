@@ -1,5 +1,6 @@
 //! Данные игры из data/*.ron: предметы, оружие, потребности, шум, добыча, поведение улья.
 //! Файлы встроены в программу при сборке; `Rules::load` читает их из папки, чтобы подбирать баланс без пересборки.
+use crate::Aim;
 use crate::{By, DIFFICULTIES, Difficulty, Gate, HOUR, Hurt, Item, Part, Setup, Sky};
 use citygen::{Kind, Theme};
 use serde::Deserialize;
@@ -461,8 +462,12 @@ pub enum Sound {
     Siren,
     /// Двигают шкаф.
     Drag,
+    /// Радиус у вещи с полосы (story.ron).
+    Haul,
+    Generator,
+    Plane,
 }
-pub const SOUNDS: [Sound; 26] = [Sound::Steps, Sound::Stomp, Sound::Fall, Sound::Door, Sound::Hammer, Sound::Window, Sound::Bottle, Sound::Engine, Sound::Shot, Sound::Knock, Sound::Pound, Sound::Rustle, Sound::Vault, Sound::Rifle, Sound::Bow, Sound::Thud, Sound::Reload, Sound::Stone, Sound::Firecracker, Sound::Fire, Sound::Blast, Sound::Snare, Sound::Alarm, Sound::Boombox, Sound::Siren, Sound::Drag];
+pub const SOUNDS: [Sound; 29] = [Sound::Steps, Sound::Stomp, Sound::Fall, Sound::Door, Sound::Hammer, Sound::Window, Sound::Bottle, Sound::Engine, Sound::Shot, Sound::Knock, Sound::Pound, Sound::Rustle, Sound::Vault, Sound::Rifle, Sound::Bow, Sound::Thud, Sound::Reload, Sound::Stone, Sound::Firecracker, Sound::Fire, Sound::Blast, Sound::Snare, Sound::Alarm, Sound::Boombox, Sound::Siren, Sound::Drag, Sound::Haul, Sound::Generator, Sound::Plane];
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct SoundSpec {
@@ -660,16 +665,20 @@ pub struct Level {
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Modes {
-    goal: String,
-    goal_escape: String,
+    goals: HashMap<Aim, String>,
+    aims: HashMap<Aim, String>,
     pub day: Scale,
     pub density: Scale,
     levels: HashMap<Difficulty, Level>,
 }
 impl Modes {
     /// Цель партии словами.
-    pub fn goal(&self, escape: bool) -> &str {
-        if escape { &self.goal_escape } else { &self.goal }
+    pub fn goal(&self, a: Aim) -> &str {
+        &self.goals[&a]
+    }
+    /// Название режима.
+    pub fn aim(&self, a: Aim) -> &str {
+        &self.aims[&a]
     }
     pub fn level(&self, d: Difficulty) -> &Level {
         &self.levels[&d]
@@ -707,6 +716,7 @@ pub struct Rules {
     /// Дальность зрения тел в погоне при ясном небе: в `horde` лежит поправленная на погоду.
     pub chase: f32,
     pub weather: WeatherRules,
+    pub story: crate::story::StoryRules,
     pub modes: Modes,
     /// Сверка текста файлов данных: повтор партии возможен только с теми же данными.
     pub print: u64,
@@ -716,7 +726,7 @@ pub struct Rules {
     pub hour: f32,
 }
 
-const FILES: [(&str, &str); 15] = [
+const FILES: [(&str, &str); 16] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
     ("ways.ron", include_str!("../data/ways.ron")),
@@ -732,6 +742,7 @@ const FILES: [(&str, &str); 15] = [
     ("hearing.ron", include_str!("../data/hearing.ron")),
     ("stray.ron", include_str!("../data/stray.ron")),
     ("weather.ron", include_str!("../data/weather.ron")),
+    ("story.ron", include_str!("../data/story.ron")),
 ];
 
 impl Rules {
@@ -775,6 +786,13 @@ impl Rules {
         }
         let modes: Modes = get(&read, "modes.ron")?;
         let weather: WeatherRules = get(&read, "weather.ron")?;
+        let story: crate::story::StoryRules = get(&read, "story.ron")?;
+        if let Some(j) = citygen::JUNK.iter().find(|j| !story.junk.contains_key(j)) {
+            return Err(format!("story.ron: нет {j:?}"));
+        }
+        if let Some(a) = crate::AIMS.iter().find(|a| !modes.goals.contains_key(a) || !modes.aims.contains_key(a)) {
+            return Err(format!("modes.ron: нет режима {a:?}"));
+        }
         if let Some(d) = DIFFICULTIES.iter().find(|d| !modes.levels.contains_key(d)) {
             return Err(format!("modes.ron: нет уровня сложности {d:?}"));
         }
@@ -812,6 +830,7 @@ impl Rules {
             horde,
             stray,
             weather,
+            story,
             print,
             level: modes.level(Difficulty::Normal).clone(),
             modes,

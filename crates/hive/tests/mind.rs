@@ -232,7 +232,7 @@ fn packs_are_not_thrown_back_and_forth() {
 /// P-04: после загрузки улей помнит то же и решает так же, шаг в шаг.
 #[test]
 fn saved_mind_goes_on_the_same() {
-    let mut a = play::Play::new(10, false);
+    let mut a = play::Play::new(10, sim::Aim::Hold);
     a.mind = Some(Mind::new(&a.g));
     let play = |a: &mut play::Play, till: f32| {
         while a.g.time < till {

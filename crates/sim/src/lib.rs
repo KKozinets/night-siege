@@ -7,6 +7,7 @@ mod bars;
 mod bombs;
 pub mod bot;
 mod deeds;
+mod flight;
 mod hands;
 mod health;
 mod item;
@@ -16,10 +17,13 @@ mod needs;
 mod keys;
 mod player;
 mod revive;
+pub mod pilot;
 pub mod rules;
 pub mod scout;
 mod shelter;
+mod story;
 mod stray;
+pub mod survey;
 mod ways;
 mod weather;
 
@@ -27,12 +31,14 @@ pub use horde::{BREEDS, Body, Breed, Clue, Event, Group, Horde, Mode, Task, ledg
 pub use arms::{Shaft, Zone};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
+pub use flight::{BAR, BARS, SKIP, STAY, Seat, Takeoff};
 pub use health::{Cause, Health, Hurt, Part, Wound};
 pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
-pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
+pub use mode::{AIMS, Aim, DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
+pub use story::{Haul, Stage, Story, StoryView, item_of};
 pub use ways::{By, Gate, relink};
 pub use stray::Stray;
 pub use weather::{Air, Sky, Weather, open_sky, sheds};
@@ -92,7 +98,7 @@ impl Input {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum End {
-    /// Уехали из города (только в режиме «Побег»).
+    /// Выбрались из города: улетели или уехали.
     Won,
     /// Схвачены все.
     Taken,
@@ -142,6 +148,8 @@ pub struct Game {
     pub parts: Vec<u32>,
     pub engine: f32,
     pub end: Option<End>,
+    /// Самолёт взлетел: идёт финальная сцена.
+    pub flight: Option<Takeoff>,
     /// Где ключи: здание и этаж.
     pub key_at: (usize, i32),
     /// Шаги от старта: чего здесь нет, туда не дойти.
@@ -150,6 +158,8 @@ pub struct Game {
     /// Город, который шумит сам.
     pub stray: Stray,
     pub weather: Weather,
+    /// Побег на самолёте.
+    pub story: Story,
 }
 
 impl Game {
@@ -195,11 +205,13 @@ impl Game {
             parts: vec![0; rules.car.len()],
             engine: 0.0,
             end: None,
+            flight: None,
             key_at: (0, 0),
             links: vec![],
             stray: Stray::new(setup.seed, &rules),
             rng: Rng::new(setup.seed ^ 0xBEE ^ secret),
             weather: Weather::new(setup.seed, &rules),
+            story: Story::default(),
             setup,
             origin: Origin::default(),
             rules,
@@ -210,6 +222,7 @@ impl Game {
         g.origin = Origin::new(&g.c, &g.links);
         g.fill();
         g.hide_keys();
+        g.story_begin();
         g.horde.night = 1.0 - g.sun();
         g.hive(|h, env| h.populate(env, start, setup.groups()));
         g.join().expect("первый игрок");
@@ -233,6 +246,7 @@ impl Game {
             mid(self.nav.cells[spots[k % spots.len()] as usize])
         };
         self.players.push(Player { yaw: self.open_side(p), ..Player::new(p, &self.rules) });
+        self.read_letter(k);
         self.horde.join();
         self.say(k, self.goal().to_string());
         Some(k)
@@ -310,6 +324,9 @@ impl Game {
             return;
         }
         let dt = dt.min(0.05);
+        if self.flight.is_some() {
+            return self.fly(dt, inputs);
+        }
         self.pass(dt);
         self.weather_step(dt);
         self.horde.waves(&self.c.w, &self.nav);
@@ -337,6 +354,7 @@ impl Game {
         self.shafts_fly(dt);
         self.burn(dt);
         self.traps_step(dt);
+        self.story_step(dt);
         self.stray_step(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
@@ -516,6 +534,12 @@ impl Game {
             d.put((t.item as u64) << 32 | t.n as u64);
         }
         self.horde.digest(&mut d);
+        // Пока самолёт на земле, сверка прежняя.
+        if let Some(f) = &self.flight {
+            d.f(f.t);
+            f.who.iter().for_each(|s| d.put(*s as u64));
+            f.skip.iter().for_each(|s| d.f(*s));
+        }
         d
     }
 }

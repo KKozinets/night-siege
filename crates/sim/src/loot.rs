@@ -70,7 +70,7 @@ impl Game {
             self.loot.get_mut(b).expect("ящик").push(*i);
         }
         // Без побега детали машины ни к чему. Убираются после раскладки, чтобы остальное лежало одинаково в обоих режимах.
-        if !self.setup.escape {
+        if self.setup.aim != Aim::Car {
             let car = &self.rules.car;
             self.loot.values_mut().for_each(|v| v.retain(|i| car.iter().all(|c| c.0 != *i)));
         }

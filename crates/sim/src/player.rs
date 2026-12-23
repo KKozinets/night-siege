@@ -28,6 +28,13 @@ pub enum Job {
     Revive(usize),
     /// Поднять камень с насыпи.
     Stone,
+    /// Убрать вещь с полосы: номер в `Field::junk`.
+    Haul(usize),
+    /// Заложить досками проём: номер в `Field::gaps`.
+    Wall(usize),
+    /// Включить прожекторы, запустить мотор, взлететь.
+    Lamps,
+    Ignite,
     /// Подпереть дверь шкафом.
     Prop,
     /// Спустить верёвку и смотать её.
@@ -39,7 +46,7 @@ pub enum Job {
 impl Job {
     /// Идёт само после нажатия, держать кнопку не нужно.
     pub fn auto(self) -> bool {
-        matches!(self, Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board | Job::Prop | Job::Rope)
+        matches!(self, Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board | Job::Wall(_) | Job::Prop | Job::Rope)
     }
     /// Можно идти шагом, не прерывая: есть и пить на ходу удобно, перевязываться нет.
     pub fn mobile(self, r: &Rules) -> bool {
@@ -62,6 +69,10 @@ impl Job {
             Job::Board => "Заколачиваю",
             Job::Revive(_) => "Поднимаю товарища",
             Job::Stone => "Беру камень",
+            Job::Haul(_) => "Убираю с полосы",
+            Job::Wall(_) => "Закладываю проём",
+            Job::Lamps => "Завожу генератор",
+            Job::Ignite => "Запускаю мотор",
             Job::Prop => "Двигаю шкаф",
             Job::Rope => "Креплю верёвку",
             Job::Coil => "Сматываю верёвку",
@@ -281,6 +292,17 @@ fn hits(w: &World, me: &Player, p: V3) -> bool {
     (lo[0]..=hi[0]).any(|x| (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| w.get([x, y, z]).solid())))
 }
 
+/// Человека ведёт вещь, которую он тянет: сдвиг по земле, пока не упрётся.
+pub(crate) fn shove(me: &mut Player, w: &World, by: [f32; 2]) {
+    for (a, v) in [(0, by[0]), (2, by[1])] {
+        let mut n = me.p;
+        n[a] += v;
+        if !hits(w, me, n) {
+            me.p = n;
+            me.moving |= v != 0.0;
+        }
+    }
+}
 /// Шаг с верёвки из a в b: остаётся в том же столбце или под ногами будет опора.
 fn footing(w: &World, a: V3, b: V3) -> bool {
     let (a, b) = (cell(a), cell([b[0], b[1] + 0.1, b[2]]));

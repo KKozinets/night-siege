@@ -10,7 +10,7 @@ use crate::{
 use bevy::prelude::Resource;
 use citygen::City;
 use net::Client;
-use sim::{ALL_ITEMS, Air, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing, Wound};
+use sim::{ALL_ITEMS, Air, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Takeoff, Thing, Wound};
 use world::{Cell, FLOOR, Fx, G, V3, World};
 
 pub use sim::End;
@@ -146,6 +146,8 @@ pub struct View {
     pub clock: f32,
     /// Какой идёт день, с первого.
     pub day: u32,
+    /// Прожитое время, секунд.
+    pub lived: f64,
     /// Тучи, дождь и туман.
     pub air: Air,
     pub people: Vec<Person>,
@@ -160,8 +162,12 @@ pub struct View {
     /// Горящие места.
     pub fires: Vec<V3>,
     pub me: Me,
+    /// Побег на самолёте: этап, вещи, полоса. None в других режимах.
+    pub story: Option<sim::StoryView>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
+    /// Самолёт взлетел: идёт финальная сцена, см. `finale`.
+    pub flight: Option<Takeoff>,
 }
 impl View {
     pub fn name(&self, k: usize) -> String {
@@ -232,8 +238,16 @@ pub struct Stage {
     pub end: bool,
     /// Ещё трое: рядом, поодаль и далеко без сил.
     pub mates: bool,
+    /// Полоса: сколько вещей с начала списка убрано, дробная часть — насколько сдвинута следующая.
+    pub strip: Option<f32>,
+    /// Самолёт: 0 под чехлом, 1 всё поставлено, 2 холодный мотор, 3 прогрет, горят прожекторы.
+    pub plane: Option<u8>,
     /// Улей говорит эти слова.
     pub say: Option<String>,
+    /// Насколько далеко зашёл побег, см. `quest::sample`.
+    pub story: Option<u8>,
+    /// Финальная сцена с этой секунды.
+    pub film: Option<f32>,
 }
 
 /// Откуда берётся партия.
@@ -253,6 +267,8 @@ pub struct Session {
     stock: Option<u32>,
     /// Ящики, которые стали выглядеть иначе.
     restocked: Vec<Cell>,
+    /// Сводка сюжета, подставленная для снимка.
+    staged: Option<sim::StoryView>,
 }
 
 impl Session {
@@ -262,7 +278,7 @@ impl Session {
         c.take_fx();
         let mut now = net_view(&c);
         [now.people[now.k].yaw, now.people[now.k].pitch] = c.look();
-        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None };
         s.restock();
         s
     }
@@ -271,7 +287,7 @@ impl Session {
     pub fn here(setup: Setup) -> Result<Self, String> {
         let game = Game::start(setup, Rules::standard())?;
         let now = view(&game);
-        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None };
         s.restock();
         Ok(s)
     }
@@ -336,6 +352,7 @@ impl Session {
                 // События для разума улья забирает hive; без него список не должен расти.
                 g.events.clear();
                 self.now = view(g);
+                self.now.story = self.staged.clone().or(self.now.story.take());
             }
         }
         self.restock();
@@ -374,6 +391,10 @@ impl Session {
         }
     }
 
+    /// Сколько секунд мотор самолёта греется целиком.
+    pub fn warming(&self) -> f32 {
+        self.parts().1.story.motor.warm
+    }
     /// Номер своего игрока в `View::people`.
     pub fn me(&self) -> usize {
         self.now.k
@@ -460,6 +481,16 @@ impl Session {
             (w.sky, w.power, w.left) = (sky, 1.0, 1e9);
             let (wet, fog) = (matches!(sky, sim::Sky::Rain | sim::Sky::Storm) as u8 as f32, (sky == sim::Sky::Fog) as u8 as f32);
             w.air = Air { cloud: wet, rain: wet, fog };
+        }
+        if let Some(n) = s.strip {
+            for i in 0..g.story.cleared.len() {
+                let part = (n - i as f32).clamp(0.0, 1.0);
+                (g.story.cleared[i], g.story.hauled[i]) = (part >= 1.0, part);
+            }
+        }
+        if let Some(n) = s.plane {
+            let all: Vec<u32> = g.rules.story.needs.iter().map(|need| if n > 0 { need.1 } else { 0 }).collect();
+            (g.story.fitted, g.story.motor, g.story.warm, g.story.lamps) = (all, n > 1, if n > 2 { 1.0 } else { 0.05 }, if n > 2 { 900.0 } else { 0.0 });
         }
         let p = &mut g.players[0];
         if let Some([x, y, z, yaw, pitch]) = s.at {
@@ -565,10 +596,20 @@ impl Session {
         if let Some(v) = &s.say {
             crate::keeper::speak(g, v);
         }
+        if let Some(t) = s.film {
+            // Рядом стоит самолёт или нет, снимку всё равно: летят все, кроме последнего из четверых.
+            g.depart(&[true, true, true, false]);
+            g.flight.iter_mut().for_each(|f| f.t = t);
+        }
         if s.end {
             g.harm(0, 1000.0, sim::Cause::Thirst);
         }
         self.now = view(g);
+        if let Some(far) = s.story {
+            // Сводка для снимка держится, пока её не заменит новая расстановка.
+            self.staged = Some(crate::quest::sample(self.city(), far));
+        }
+        self.now.story = self.staged.clone().or(self.now.story.take());
     }
 }
 
@@ -796,6 +837,7 @@ fn view(g: &Game) -> View {
         time: g.time,
         clock: g.clock,
         day: g.day,
+        lived: g.lived,
         air: g.weather.air,
         people: g.players.iter().map(person).collect(),
         names: vec![],
@@ -811,7 +853,9 @@ fn view(g: &Game) -> View {
         fires: g.fires.iter().map(|f| f.p).collect(),
         drops: g.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: me(p, &g.rules, g.time, g.visible(0), g.hint(0)),
+        story: g.story_view(),
         summary: g.summary(),
+        flight: g.flight,
     }
 }
 
@@ -831,6 +875,7 @@ fn net_view(c: &Client) -> View {
         time: v.time,
         clock: v.clock,
         day: v.day,
+        lived: v.lived,
         air: v.air,
         names: people.iter().map(|p| p.2.clone()).collect(),
         people: people.into_iter().map(|p| p.1).collect(),
@@ -844,7 +889,9 @@ fn net_view(c: &Client) -> View {
         fires: v.fires.iter().map(|f| f.p).collect(),
         drops: v.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: own,
+        story: v.story.clone(),
         summary: v.summary.clone(),
+        flight: v.flight,
     }
 }
 

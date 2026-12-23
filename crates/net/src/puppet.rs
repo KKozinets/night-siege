@@ -50,7 +50,7 @@ impl Puppet {
     pub fn input(&mut self, c: &Client, dt: f32) -> Input {
         let v = c.view();
         self.left -= dt;
-        if self.left > 0.0 || !v.me.up() || v.summary.is_some() {
+        if self.left > 0.0 || !v.me.up() || v.summary.is_some() || v.flight.is_some() {
             // Между решениями нажатия не повторяются.
             return Input { press: false, throw: false, board: false, jump: false, item: None, sleep: false, drop: None, scrap: None, reload: false, trigger: false, switch: false, ..self.last };
         }

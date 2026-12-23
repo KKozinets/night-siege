@@ -679,7 +679,7 @@ fn conditions(p: &mut ChildSpawnerCommands, f: &Fonts, c: &Client) {
     let s = c.setup();
     let level = c.rules().modes.level(s.difficulty).name.clone();
     for (name, v) in [
-        ("Режим", if s.escape { "Побег".into() } else { "Выжить".to_string() }),
+        ("Режим", c.rules().modes.aim(s.aim).to_string()),
         ("Сложность", level),
         ("Сутки длятся", format!("{:.0} мин", s.day)),
         ("Зомби в городе", format!("{:.0}%", s.density * 100.0)),

@@ -61,7 +61,7 @@ fn setup_limits() {
     let r = Rules::standard();
     let s = setup(1);
     assert!(s.check(&r).is_ok());
-    assert!(!s.escape, "побег по умолчанию выключен");
+    assert_eq!(s.aim, Aim::Plane, "обычная партия про самолёт");
     for bad in [Setup { day: 1.0, ..s }, Setup { day: f32::NAN, ..s }, Setup { density: 50.0, ..s }, Setup { density: 0.0, ..s }] {
         assert!(bad.check(&r).is_err(), "{bad:?}");
         assert!(Game::start(bad, r.clone()).is_err());
@@ -110,7 +110,7 @@ fn escape_is_off_unless_asked() {
     let hold = start(setup(3));
     assert!(car.iter().all(|&i| !has(&hold, i)), "без побега деталей машины в городе нет");
     assert!(hold.players[0].log.iter().any(|l| l.1 == hold.goal()), "цель названа в начале партии");
-    let escape = start(Setup { escape: true, ..setup(3) });
+    let escape = start(Setup { aim: Aim::Car, ..setup(3) });
     assert!(car.iter().all(|&i| has(&escape, i)));
     assert_ne!(hold.goal(), escape.goal());
 }
@@ -119,7 +119,7 @@ fn escape_is_off_unless_asked() {
 #[test]
 fn car_works_only_in_escape() {
     for escape in [true, false] {
-        let mut g = start(Setup { escape, ..setup(3) });
+        let mut g = start(Setup { aim: if escape { Aim::Car } else { Aim::Hold }, ..setup(3) });
         g.horde.bodies.clear();
         let (car, need) = (g.c.car, g.rules.car.clone());
         for (i, n) in need {

@@ -35,6 +35,7 @@ items! {
     Tripwire, Snare, Charge, Alarm, Boombox, GasTank, Siren,
     // Чтобы войти тихо
     Tape, Rope,
+    Magneto,
 }
 
 /// Вещь, у которой есть своё состояние: еда портится, газ в горелке кончается, оружие изнашивается.
@@ -265,6 +266,7 @@ impl Game {
         self.drops[n].n -= got;
         if self.drops[n].n == 0 {
             self.drops.remove(n);
+            self.note_found(k, d.item, world::cell(d.p));
         }
         self.fx.push((world::Fx::Loot, d.p));
         let name = self.label(d.item, d.thing.as_ref());

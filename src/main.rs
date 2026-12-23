@@ -6,6 +6,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
+mod afar;
+mod airfield;
 mod arms;
 mod blocks;
 mod bodies;
@@ -15,32 +17,44 @@ mod chunks;
 #[cfg(feature = "dev")]
 mod debug;
 mod decor;
+mod din;
 mod drag;
+mod dust;
 mod echo;
 mod effects;
 mod figure;
+mod film;
+mod finale;
 mod fittings;
 mod signs;
+mod roar;
+mod wings;
 mod guide;
 mod home;
+mod hull;
 mod hud;
 mod icons;
 mod input;
 mod keeper;
 mod keys;
 mod kit;
+mod list;
+mod litter;
 mod lobby;
 mod logbook;
 mod look;
 mod map;
+mod marks;
 mod measure;
 mod menu;
 mod mesher;
 mod music;
 mod plan;
+mod plane;
 mod player;
 mod props;
 mod quality;
+mod quest;
 mod relief;
 mod screens;
 mod sculpt;
@@ -162,7 +176,7 @@ fn capture(screen: Res<Screen>, curtain: Query<(), With<canvas::Curtain>>, s: Op
         }
     }
     // Одиночная партия на паузе стоит. Пока строится город, время тоже не копится.
-    let still = playing && (hidden || matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings)) && s.as_ref().is_some_and(|s| s.pausable());
+    let still = playing && (hidden || matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings | Screen::Letter)) && s.as_ref().is_some_and(|s| s.pausable());
     if still != time.is_paused() {
         if still { time.pause() } else { time.unpause() }
         if let Some(mut s) = s {
@@ -181,12 +195,13 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    let auto = !args.shots.is_empty();
+    // Финальную сцену показывают без сервера: партия стоит, пока она идёт.
+    let auto = !args.shots.is_empty() || args.reel.is_some();
     if !auto {
         logbook::watch();
     }
     // С номером города в командной строке партия начинается сразу, без него — с настроек и случайного города.
-    let ready = args.seed.is_some() && !auto || args.shots.first().is_some_and(|s| !s.menu());
+    let ready = args.reel.is_some() || args.seed.is_some() && !auto || args.shots.first().is_some_and(|s| !s.menu());
     let seed = args.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() % 1_000_000));
     let window = Window { title: "Night Siege".into(), resolution: args.size.into(), present_mode: if args.shots.iter().any(shot::Shot::timed) { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync }, ..default() };
     let mut app = App::new();
@@ -219,15 +234,20 @@ fn main() -> AppExit {
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
         .add_plugins(((quality::plugin, canvas::plugin), look::plugin, chunks::plugin, player::plugin, (sky::plugin, water::plugin), bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
-        .add_plugins(signs::plugin)
+        .add_plugins((finale::plugin, signs::plugin, marks::plugin, list::plugin, dust::plugin, din::plugin, plane::plugin, airfield::plugin))
         .insert_resource(settings::Open(args.tab))
         .add_plugins(touch::plugin(args.touch, args.notch))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     #[cfg(feature = "dev")]
     app.add_plugins(debug::plugin);
+    if let Some(from) = args.reel {
+        app.insert_resource(finale::Reel { from });
+    }
     if auto {
-        app.insert_resource(settings::Settings::silent());
+        if args.reel.is_none() {
+            app.insert_resource(settings::Settings::silent());
+        }
     } else {
         app.add_plugins(logbook::plugin);
         app.add_systems(PreUpdate, (capture, input::gather, lobby::play.run_if(in_state(Phase::Play)), lobby::drive.run_if(not(in_state(Phase::Play)))).chain().after(bevy::input::InputSystems));

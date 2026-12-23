@@ -218,7 +218,7 @@ fn unknown_change_is_not_lost_silently() {
 #[test]
 fn blocks_and_meta_come_back() {
     let r = Rules::standard();
-    let g = Game::start(Setup { day: 45.0, density: 0.5, difficulty: Difficulty::Hard, escape: true, ..Setup::new(9, &r) }, r).unwrap();
+    let g = Game::start(Setup { day: 45.0, density: 0.5, difficulty: Difficulty::Hard, aim: sim::Aim::Car, ..Setup::new(9, &r) }, r).unwrap();
     let mut blocks = Blocks::new();
     blocks.insert("hive".into(), vec![1, 2, 3]);
     let file = pack(&g, &Meta::new(&g, "Перед больницей", 77), &blocks).unwrap();
@@ -254,4 +254,68 @@ fn secret_changes_boxes_but_not_the_city() {
         l.step(DT, &i);
     }
     assert_eq!(a.digest(), l.digest());
+}
+
+/// Партия сохранена посреди сюжета: каждый этап продолжается с той же секунды и идёт так же.
+#[test]
+fn story_survives_a_save_at_every_stage() {
+    let mut g = start(5);
+    g.join();
+    let again = |g: &Game, what: &str| {
+        let mut l = load(&bytes(g));
+        assert_eq!((l.stage(), &l.story, l.story_view()), (g.stage(), &g.story, g.story_view()), "{what}");
+        assert_eq!(l.digest(), g.digest(), "{what}");
+        l.fx.clear();
+        l
+    };
+    // Половина вещей поставлена, половина полосы убрана, ворота заложены.
+    g.story.fitted = vec![1, 0, 2];
+    let cut = g.c.field.junk.len() / 2;
+    let clear = |g: &mut Game, i: usize| {
+        let r = g.c.field.junk[i].r;
+        g.story.cleared[i] = true;
+        (r.x0..=r.x1).for_each(|x| (r.z0..=r.z1).for_each(|z| { let c = [x, G + 1, z]; g.c.w.set(c, B::Air); for _ in g.nav.open(&g.c.w, c) { g.links.push(1); } }));
+    };
+    (0..cut).for_each(|i| clear(&mut g, i));
+    for c in g.c.field.gaps[0].clone() {
+        g.c.w.set_door(c, B::Boards);
+        g.boards.insert(c, 120.0);
+    }
+    g.fx.clear();
+    again(&g, "сбор");
+    g.story.fitted = g.rules.story.needs.iter().map(|n| n.1).collect();
+    again(&g, "полоса");
+    (cut..g.c.field.junk.len()).for_each(|i| clear(&mut g, i));
+    // Мотор заводят по-настоящему, и осада идёт.
+    let (s, hull) = (g.c.field.stand, g.c.field.hull.iter().copied().filter(|c| c[1] == G + 1).min_by_key(|c| (c[0] - g.c.field.stand[0]).abs() + (c[2] - g.c.field.stand[2]).abs()).unwrap());
+    let (from, to) = (mid(s), mid(hull));
+    g.players[0].p = [from[0], s[1] as f32, from[2]];
+    let look = Input { yaw: math::atan2(from[0] - to[0], from[2] - to[2]), pitch: -0.6, hold: true, ..Default::default() };
+    let mut t = 0.0;
+    while !g.story.motor {
+        g.step(DT, &[look]);
+        t += DT;
+        assert!(t < 20.0, "мотор не завёлся: {:?} {:?}", g.stage(), g.players[0].log);
+    }
+    g.rules.story.motor.jam = 1000;
+    let step = |g: &mut Game| {
+        g.players.iter_mut().for_each(|p| (p.hp, p.slime) = (100.0, 60.0));
+        g.step(DT, &[]);
+        g.fx.clear();
+        g.events.clear();
+        g.horde.progress(&mut vec![], &g.nav);
+    };
+    for _ in 0..(100.0 / DT) as usize {
+        step(&mut g);
+    }
+    assert_eq!(g.stage(), Stage::Siege);
+    let mut l = again(&g, "осада");
+    l.rules.story.motor.jam = 1000;
+    for _ in 0..(40.0 / DT) as usize {
+        step(&mut g);
+        step(&mut l);
+    }
+    assert_eq!(l.digest(), g.digest(), "после загрузки осада пошла иначе");
+    g.story.warm = 1.0;
+    assert_eq!(again(&g, "посадка").stage(), Stage::Board);
 }

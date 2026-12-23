@@ -58,6 +58,8 @@ pub enum Event {
     Silent { g: usize, at: Cell, told: bool },
     /// Стая нашла убитое тело. age — сколько секунд назад его убили.
     Corpse { g: usize, at: Cell, age: f32 },
+    /// Завели самолёт (on) или он заглох. Это улей узнаёт сразу и весь: мотор слышно всему городу.
+    Motor { at: Cell, on: bool },
     /// place — здание из приказа.
     Done { g: usize, what: String, search: bool, place: Option<usize> },
 }
@@ -169,8 +171,8 @@ pub struct Traces {
     pub boxes: Vec<Cell>,
     /// Что ещё осталось после человека.
     pub marks: Vec<Mark>,
-    /// Кто-то ставит детали в машину.
-    pub car_work: bool,
+    /// Где люди готовят побег: машина или самолёт, в который уже что-то поставили.
+    pub work: Option<Cell>,
 }
 
 /// Всё, что улей читает и меняет в игре за один вызов.

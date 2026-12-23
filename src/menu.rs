@@ -260,7 +260,7 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     };
     line(p, "Режим", &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
-            choice(p, &[("Выжить", Press::Escape(false)), ("Побег", Press::Escape(true))]);
+            choice(p, &sim::AIMS.map(|a| (menu.rules.modes.aim(a), Press::Aim(a))));
             p.spawn(Node { max_width: px(f.pick(620.0, 460.0)), ..default() }).with_child((Label::Goal, text(f, "", TEXT, DIM)));
         });
     });
@@ -316,7 +316,7 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
             Label::Density => format!("{:.0}%", s.density * 100.0),
             Label::About => menu.about(),
             Label::Span => span(s.size),
-            Label::Goal => menu.rules.modes.goal(s.escape).into(),
+            Label::Goal => menu.rules.modes.goal(s.aim).into(),
             Label::Error => menu.error.clone().unwrap_or_default(),
             Label::Warning => menu.warning.clone().unwrap_or_default(),
         }));
@@ -325,7 +325,7 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
         let on = match *p {
             Press::Level(d) => d == s.difficulty,
             Press::Size(v) => v == s.size,
-            Press::Escape(v) => v == s.escape,
+            Press::Aim(a) => a == s.aim,
             // Разум отмечает экран настроек: он бывает и на паузе.
             Press::Think(_) | Press::Tab(_) => continue,
             _ => false,

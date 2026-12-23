@@ -6,7 +6,7 @@ use crate::server::{Hosting, Server, Stats, UDP, city_print};
 use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
-use sim::{Air, Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Size, Summary, Trap, foresee};
+use sim::{Air, Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Size, Summary, Takeoff, Trap, foresee};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
@@ -148,6 +148,8 @@ pub struct View {
     pub hint: Option<String>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
+    /// Идёт финальная сцена. Между письмами сервера её секунды считает сам клиент.
+    pub flight: Option<Takeoff>,
     /// Обысканные ящики.
     pub opened: Set<Cell>,
     /// Вынесенные до игроков и обысканные, где что-то осталось.
@@ -157,6 +159,8 @@ pub struct View {
     pub stock: u32,
     /// Детали в машине по порядку `Rules::car`.
     pub parts: Vec<u32>,
+    /// Сводка сюжета. None, если партия не про самолёт.
+    pub story: Option<sim::StoryView>,
 }
 impl View {
     fn new(k: usize, me: Player) -> Self {
@@ -179,11 +183,13 @@ impl View {
             air: Air::default(),
             hint: None,
             summary: None,
+            flight: None,
             opened: Set::default(),
             bare: Set::default(),
             kept: Set::default(),
             stock: 0,
             parts: vec![],
+            story: None,
         }
     }
 }
@@ -443,7 +449,7 @@ impl Client {
     }
     /// Цель партии словами.
     pub fn goal(&self) -> &str {
-        self.base.modes.goal(self.setup.escape)
+        self.base.modes.goal(self.setup.aim)
     }
     /// Кнопка «Готов».
     pub fn ready(&mut self, on: bool) {
@@ -548,6 +554,9 @@ impl Client {
         let mut fresh = false;
         if self.phase == Phase::Playing && !self.paused {
             fresh = self.advance(dt, input);
+            if let Some(f) = &mut self.view.flight {
+                f.t = (f.t + dt).min(f.length());
+            }
         }
         self.transmit(now, fresh);
         if self.phase == Phase::Playing {
@@ -782,6 +791,7 @@ impl Client {
                 v.stock += 1;
             }
             Msg::Parts(p) => v.parts = p,
+            Msg::Story(s) => v.story = s,
             Msg::Bag { bag, weapon, toss } => {
                 self.pred.bag = [0; ITEMS];
                 bag.into_iter().for_each(|(i, n)| self.pred.bag[i as usize] = n);
@@ -801,6 +811,7 @@ impl Client {
             Msg::Note(text, at) => v.me.journal.push((text, at.and_then(place))),
             Msg::Fx(list) => self.fx.extend(list.into_iter().filter_map(|(n, p)| Some((fx(n)?, spot(p))))),
             Msg::End(s) => v.summary = Some(s),
+            Msg::Takeoff(f) => v.flight = Some(f),
         }
     }
 
@@ -844,7 +855,7 @@ impl Client {
             self.next += 1;
             self.prev = self.pred.p;
             if let Some(b) = &self.built
-                && self.view.summary.is_none() {
+                && self.view.summary.is_none() && self.view.flight.is_none() {
                     let mut made = vec![];
                     foresee(&mut self.pred, &b.city.w, &self.rules, DT, &m.input(), &mut made);
                     self.fx.extend(made.into_iter().filter_map(|m| if let Made::Step(p) = m { Some((Fx::Step, p)) } else { None }));
@@ -887,7 +898,7 @@ impl Client {
         let was = self.pred.p;
         s.me.put(&mut self.pred, &self.rules);
         if let Some(b) = &self.built
-            && self.view.summary.is_none() {
+            && self.view.summary.is_none() && self.view.flight.is_none() {
                 for (_, m) in &self.moves {
                     foresee(&mut self.pred, &b.city.w, &self.rules, DT, &m.input(), &mut vec![]);
                 }

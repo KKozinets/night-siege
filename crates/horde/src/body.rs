@@ -377,6 +377,9 @@ impl Horde {
                             env.city.w.set(k, B::Air);
                         }
                     }
+                } else if env.city.field.gap(c).is_some() {
+                    // Ворота или пролом у самолёта: доски падают, двери там нет.
+                    env.city.w.set_door(c, B::Air);
                 } else {
                     env.city.w.set_door(c, block.opened());
                     self.doors.push((c, 4.0));

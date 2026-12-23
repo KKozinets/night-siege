@@ -308,6 +308,12 @@ impl Knowledge {
                 let there = self.fields.iter().map(|f| self.within(f, mid(*at), r + 40.0)).fold(0.0, f32::max);
                 self.hint(t, *at, r, if *quiet { 0.6 } else { 0.8 } * there / (there + CITY));
             }
+            Event::Motor { at, on } => {
+                if *on {
+                    mark(*at, "завели самолёт");
+                    self.hint(t, *at, 12.0, 0.9);
+                }
+            }
             // Когда человек оставил след, неизвестно: он мог уйти далеко.
             Event::Trace { at, what, .. } => {
                 mark(*at, what);

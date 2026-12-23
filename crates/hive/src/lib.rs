@@ -11,6 +11,7 @@ mod know;
 mod link;
 mod models;
 mod orders;
+mod plane;
 pub mod play;
 mod report;
 pub mod skill;
@@ -76,6 +77,8 @@ pub struct Mind {
     pub orders: Vec<String>,
     /// Последний принятый приказ каждой стае.
     jobs: Vec<Option<Order>>,
+    /// Самолёт заведён: пока мотор работает, все стаи идут к нему, остальные замыслы ждут.
+    rush: Option<plane::Rush>,
     /// Непринятые приказы с причиной: модель увидит их в следующем донесении.
     refused: Vec<String>,
     /// События, о которых модель ещё не знает. sent — сколько из них ушло в донесении, на которое ждём ответ.
@@ -124,6 +127,7 @@ impl Mind {
             took: 0.0,
             orders: vec![],
             jobs: vec![],
+            rush: None,
             refused: vec![],
             events: vec![],
             sent: 0,
@@ -140,7 +144,7 @@ impl Mind {
 
     /// Улей под управлением модели; встроенный разум остаётся резервом.
     pub fn with_model(g: &Game, model: Box<dyn Model>) -> Self {
-        let brief = briefing(&g.c, g.players.len(), g.setup.escape);
+        let brief = briefing(&g.c, g.players.len(), g.setup.aim);
         Mind { line: Some(Line::new(model, brief)), ..Self::new(g) }
     }
 
@@ -165,7 +169,7 @@ impl Mind {
         if m.sent > 0 || m.asked {
             (m.sent, m.asked, m.last) = (0, false, None);
         }
-        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.escape)));
+        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.aim)));
         Ok(m)
     }
 
@@ -193,6 +197,11 @@ impl Mind {
         self.jobs.resize(g.horde.groups.len(), None);
         let floors: Vec<Option<i64>> = self.jobs.iter().map(|j| j.as_ref().and_then(|j| j.floor)).collect();
         self.know.update(&View::new(g), &events, &floors);
+        for e in &events {
+            if let Event::Motor { at, on } = e {
+                self.rush = on.then(|| plane::Rush::new(*at, g.time));
+            }
+        }
         if events.iter().any(Event::urgent) {
             self.urgent = (true, true);
         }
@@ -200,6 +209,16 @@ impl Mind {
             self.events.extend(events.into_iter().map(|e| (g.time, e)));
         }
         self.listen(g);
+        if let Some(mut rush) = self.rush.take() {
+            if (g.time * 0.5) as i32 != ((g.time - 0.06) * 0.5) as i32 || self.urgent.1 {
+                self.urgent.1 = false;
+                let skill = View::new(g).skill;
+                rush.think(g, skill, &mut self.jobs);
+            }
+            self.rush = Some(rush);
+            self.tell(g);
+            return;
+        }
         if self.alone() && due(g.time, self.thinking, if self.urgent.1 { LOCAL_URGENT } else { LOCAL_QUIET }) {
             self.thinking = Some(g.time);
             self.urgent.1 = false;

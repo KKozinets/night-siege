@@ -121,14 +121,14 @@ pub struct Solid {
     pub index: Vec<u32>,
 }
 impl Solid {
-    fn push(&mut self, p: Vec3, n: Vec3, ink: Ink) -> u32 {
+    pub fn push(&mut self, p: Vec3, n: Vec3, ink: Ink) -> u32 {
         self.at.push(p);
         self.normal.push(n);
         self.ink.push(ink);
         self.at.len() as u32 - 1
     }
     /// Треугольник, повёрнутый лицом туда, куда смотрят его нормали.
-    fn tri(&mut self, a: u32, b: u32, c: u32) {
+    pub fn tri(&mut self, a: u32, b: u32, c: u32) {
         let [p, q, r] = [a, b, c].map(|i| self.at[i as usize]);
         let out = (q - p).cross(r - p);
         if out.length_squared() < 1e-16 {
@@ -137,12 +137,12 @@ impl Solid {
         let n = self.normal[a as usize] + self.normal[b as usize] + self.normal[c as usize];
         self.index.extend(if out.dot(n) >= 0.0 { [a, b, c] } else { [a, c, b] });
     }
-    fn quad(&mut self, q: [u32; 4]) {
+    pub fn quad(&mut self, q: [u32; 4]) {
         self.tri(q[0], q[1], q[2]);
         self.tri(q[0], q[2], q[3]);
     }
 
-    fn block(&mut self, b: &Block) {
+    pub fn block(&mut self, b: &Block) {
         let put = |s: &mut Self, p: Vec3, n: Vec3, k: f32| s.push(b.at + b.turn * p, (b.turn * n).normalize_or(Vec3::Y), b.ink.dim(k));
         match b.form {
             Form::Bar(r) => {

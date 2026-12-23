@@ -71,6 +71,8 @@ pub struct Report {
     pub traps: Tally,
     /// Мосты, ворота, гнёзда, машина: туда улей обязан дойти ногами.
     pub posts: Tally,
+    /// Всё для побега на самолёте: вещи, самолёт, хлам на полосе, доски, генератор, проёмы. Дойти можно, не ломая ни одной двери.
+    pub plane: Tally,
     /// Квартиры с одинаковыми номерами в одном здании: здание и номер.
     pub repeats: Vec<(usize, u32)>,
     /// Проёмы, которые откроет только взрывчатка. Потерян тот, за которым ничего нет.
@@ -92,7 +94,7 @@ pub struct Report {
 impl Report {
     /// Всё задуманное доступным доступно человеку, номера и записки верны.
     pub fn ok(&self) -> bool {
-        [&self.boxes, &self.cramped, &self.rooms, &self.cellars, &self.flats, &self.traps, &self.posts, &self.hive_rooms, &self.sealed].iter().all(|t| t.lost.is_empty())
+        [&self.boxes, &self.cramped, &self.rooms, &self.cellars, &self.flats, &self.traps, &self.posts, &self.plane, &self.hive_rooms, &self.sealed].iter().all(|t| t.lost.is_empty())
             && self.repeats.is_empty()
             && [&self.twins, &self.orphans, &self.stray_notes, &self.false_notes].iter().all(|v| v.is_empty())
     }
@@ -108,6 +110,7 @@ impl fmt::Display for Report {
             ("квартиры", &self.flats),
             ("ловушки", &self.traps),
             ("мосты и ворота", &self.posts),
+            ("самолёт", &self.plane),
             ("улью: комнаты", &self.hive_rooms),
             ("запечатано", &self.sealed),
         ];
@@ -450,6 +453,50 @@ pub fn check(c: &City, nav: &Nav) -> Report {
     let posts: Vec<Cell> = c.bridges.iter().chain(&c.gates).chain(&c.nests).chain([&c.start, &c.car]).copied().collect();
     r.posts.all = posts.len();
     r.posts.lost = posts.into_iter().filter(|&at| nav.snap(at).is_none_or(|n| hive[n as usize] == FAR)).map(|at| Miss { at, why: Why::Cut, place: place(at) }).collect();
+
+    // Самолёт: до всего нужного человек дойдёт с улицы, не ломая дверей. Дверь своей квартиры бывает заперта: её он откроет изнутри.
+    let shut = |n: u32| matches!(w.get(nav.cells[n as usize]), B::Locked | B::Boards | B::Planks | B::Glass | B::Grate);
+    let mut open = vec![false; nav.cells.len()];
+    let mut order: Vec<u32> = nav.at(c.field.stand).into_iter().collect();
+    order.iter().for_each(|&n| open[n as usize] = true);
+    let mut k = 0;
+    while k < order.len() {
+        for n in nav.near[order[k] as usize] {
+            if n != NONE && !open[n as usize] && !shut(n) {
+                open[n as usize] = true;
+                order.push(n);
+            }
+        }
+        k += 1;
+    }
+    let f = &c.field;
+    let on = |at: Cell| nav.at(at).is_some_and(|n| open[n as usize]) && man.here[idx(at)] && man.back[idx(at)];
+    // Рядом с прямоугольником на земле есть где встать.
+    let beside = |r: Rect| (r.x0 - 1..=r.x1 + 1).any(|x| (r.z0 - 1..=r.z1 + 1).any(|z| !r.has(x, z) && on([x, G + 1, z])));
+    let mut need = |at: Cell, ok: bool, why: Why| {
+        r.plane.all += 1;
+        if !ok {
+            r.plane.lost.push(Miss { at, why, place: place(at) });
+        }
+    };
+    for x in &f.relics {
+        need(x.at, on(x.at), Why::Cut);
+    }
+    for at in [f.stand, f.planks].into_iter().chain(f.gaps.iter().flatten().copied()) {
+        need(at, on(at), Why::Cut);
+    }
+    for j in &f.junk {
+        need([j.r.x0, G + 1, j.r.z0], beside(j.r), Why::Buried);
+    }
+    for g in &f.gen_set {
+        need(*g, beside(Rect::new(g[0], g[2], g[0], g[2])), Why::Buried);
+    }
+    // Каждая вещь лежит хотя бы в двух местах, и одно из них не в части; хлама хватает, чтобы полосу было что расчищать.
+    for n in [Need::Magneto, Need::Battery, Need::Fuel] {
+        let of = |army: bool| f.relics.iter().any(|x| x.need == n && army == matches!(x.room, Room::Office | Room::Hangar));
+        need(f.stand, of(true) && of(false), Why::Stale);
+    }
+    need(f.stand, f.junk.len() >= 10 && f.gaps.len() == 2, Why::Stale);
 
     // Записки.
     let mut notes: Vec<(Cell, Option<Cell>)> = c.notes.iter().map(|(k, v)| (*k, v.1)).collect();

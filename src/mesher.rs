@@ -593,8 +593,8 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: 
             for y in y0..(y0 + S).min(NY) {
                 let c = [x, y, z];
                 let b = r.get(c);
-                // Мебель вблизи рисует `home`.
-                if !shaped(b) || k.carved(c) || trim.near(y) && home::redone(b) || matches!(b, B::Trunk | B::CarBody | B::CarGlass) && r.cars.iter().any(|a| a.has(c)) {
+                // Мебель вблизи рисует `home`. Кузова машин, самолёт и хлам на полосе — модели поверх блоков `CarBody`.
+                if !shaped(b) || k.carved(c) || trim.near(y) && home::redone(b) || b == B::CarBody || matches!(b, B::Trunk | B::CarGlass) && r.cars.iter().any(|a| a.has(c)) {
                     continue;
                 }
                 if !shut.is_empty() && Light::index(r, c).is_some_and(|i| shut[i]) {
