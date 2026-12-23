@@ -9,7 +9,7 @@ const WARY: f32 = 0.2;
 
 impl Horde {
     pub(crate) fn bodies_step(&mut self, env: &mut Env, humans: &[Human], dt: f32, hits: &mut Vec<(usize, f32)>) {
-        self.budget = 14_000;
+        self.budget = body::NODES;
         self.roads = 2;
         // Поля погони за разными людьми считаются в разные шаги: четыре подряд заметны как рывок.
         let mut fields = 2;
