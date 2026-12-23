@@ -106,7 +106,7 @@ impl Shelf {
         let (path, old) = (self.path(slot, EXT)?, self.path(slot, OLD)?);
         // Испорченный файл не должен лечь поверх целой прошлой записи: до конца этой она единственная.
         let whole = fs::read(&path).is_ok_and(|b| crate::meta(&b).is_ok());
-        write_whole(&path, &data, Some(old.as_path()).filter(|_| whole))
+        write_whole(&path, &data, whole.then_some(old.as_path()))
     }
 
     pub fn read(&self, slot: &str, rules: Rules) -> Result<Loaded, Error> {
