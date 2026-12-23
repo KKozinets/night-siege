@@ -317,5 +317,5 @@ fn story_survives_a_save_at_every_stage() {
     }
     assert_eq!(l.digest(), g.digest(), "после загрузки осада пошла иначе");
     g.story.warm = 1.0;
-    again(&g, "посадка");
+    assert_eq!(again(&g, "посадка").stage(), Stage::Board);
 }

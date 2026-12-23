@@ -1366,7 +1366,7 @@ fn story_is_one_for_all() {
     let look = inside.ask(move |g| {
         g.horde.bodies.clear();
         let s = g.c.field.stand;
-        let hull = g.c.field.hull.iter().copied().filter(|c| c[1] == citygen::G + 1).min_by_key(|c| (c[0] - s[0]).abs() + (c[2] - s[2]).abs()).unwrap();
+        let hull = g.c.field.hull.iter().copied().filter(|c| c[1] == world::G + 1).min_by_key(|c| (c[0] - s[0]).abs() + (c[2] - s[2]).abs()).unwrap();
         for (n, item, much) in [(0, Item::Magneto, 1), (1, Item::Battery, 1), (2, Item::Fuel, 3)] {
             let p = &mut g.players[k2[n]];
             p.p = [s[0] as f32 + 0.5, s[1] as f32, s[2] as f32 + 0.5];

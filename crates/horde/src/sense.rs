@@ -116,9 +116,7 @@ impl Horde {
                         b.turn = yaw_to(p, hp);
                         b.rest = b.rest.max(0.8);
                     }
-                    // Кто ждёт сигнала к приступу, дальнего человека видит, но с места не сходит.
-                    let waits = dist(p, hp) > raid::HOLD && self.raid.as_ref().is_some_and(|r| r.holds(b.group));
-                    if b.aware >= 1.0 && !chase && !waits {
+                    if b.aware >= 1.0 && !chase {
                         b.hunt(i, who, env.tune.send);
                         env.fx.push((Fx::Spotted, p));
                     }
