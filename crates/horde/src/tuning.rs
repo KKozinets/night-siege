@@ -17,6 +17,9 @@ pub struct Tuning {
     pub growth: Growth,
     pub lairs: Vec<Lair>,
     pub breeds: Breeds,
+    /// Слух и следы лежат в своём файле, hearing.ron.
+    #[serde(skip)]
+    pub hearing: crate::Hearing,
 }
 
 /// Место, где с начала партии много тел.

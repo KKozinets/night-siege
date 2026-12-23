@@ -87,10 +87,17 @@ enum Kind {
     Drip,
     /// Низкий гул, когда за игроком гонятся.
     Dread,
+    /// Город шумит сам: лай, посуда, лист железа, обвал, гудение проводов, сломанная ветка.
+    Bark,
+    Dishes,
+    Clang,
+    Rubble,
+    Hum,
+    Crack,
 }
-const ALL: [Kind; 43] = {
+const ALL: [Kind; 49] = {
     use Kind::*;
-    [Step, Soft, Plank, Door, Glass, Shot, Swing, Hit, Hurt, Loot, Nail, Pound, Crash, Spotted, Engine, Drink, Bow, Reload, Click, Blast, Ignite, Pop, Trap, Alarm, Music, Siren, Crackle, Groan, Shuffle, Wind, Growl, Snarl, Fall, Iron, Splash, Pant, Crow, Bird, Cricket, Howl, Creak, Drip, Dread]
+    [Step, Soft, Plank, Door, Glass, Shot, Swing, Hit, Hurt, Loot, Nail, Pound, Crash, Spotted, Engine, Drink, Bow, Reload, Click, Blast, Ignite, Pop, Trap, Alarm, Music, Siren, Crackle, Groan, Shuffle, Wind, Growl, Snarl, Fall, Iron, Splash, Pant, Crow, Bird, Cricket, Howl, Creak, Drip, Dread, Bark, Dishes, Clang, Rubble, Hum, Crack]
 };
 
 impl Kind {
@@ -118,6 +125,13 @@ impl Kind {
             Fx::Alarm => Kind::Alarm,
             // Гром звучит в weather.rs, `play` его пропускает.
             Fx::Thunder => Kind::Blast,
+            Fx::Dog => Kind::Bark,
+            Fx::Dishes => Kind::Dishes,
+            Fx::Clang => Kind::Clang,
+            Fx::Rubble => Kind::Rubble,
+            Fx::Hum => Kind::Hum,
+            Fx::Crack => Kind::Crack,
+            Fx::Creak => Kind::Creak,
         }
     }
     /// Громкость и расстояние в блоках, до которого звук слышно в полную силу. Дальше гаснет с квадратом.
@@ -165,6 +179,12 @@ impl Kind {
             Kind::Creak => (0.16, 7.0),
             Kind::Drip => (0.16, 6.0),
             Kind::Dread => (0.22, 1.0),
+            Kind::Bark => (0.6, 16.0),
+            Kind::Dishes => (0.5, 7.0),
+            Kind::Clang => (0.6, 12.0),
+            Kind::Rubble => (0.9, 22.0),
+            Kind::Hum => (0.35, 7.0),
+            Kind::Crack => (0.7, 11.0),
         }
     }
     fn secs(self) -> f32 {
@@ -208,6 +228,12 @@ impl Kind {
             Kind::Howl => 4.2,
             Kind::Creak => 1.1,
             Kind::Drip => 0.5,
+            Kind::Bark => 0.55,
+            Kind::Dishes => 0.9,
+            Kind::Clang => 1.2,
+            Kind::Rubble => 2.4,
+            Kind::Hum => 1.8,
+            Kind::Crack => 0.8,
         }
     }
     /// Какая ручка в настройках крутит громкость.
@@ -215,7 +241,7 @@ impl Kind {
         match self {
             Kind::Step | Kind::Soft | Kind::Plank | Kind::Iron | Kind::Splash | Kind::Pant => Group::Steps,
             Kind::Pound | Kind::Crash | Kind::Spotted | Kind::Groan | Kind::Shuffle | Kind::Growl | Kind::Snarl | Kind::Fall | Kind::Howl => Group::Horde,
-            Kind::Wind | Kind::Crackle | Kind::Crow | Kind::Bird | Kind::Cricket | Kind::Creak | Kind::Drip | Kind::Dread => Group::Air,
+            Kind::Wind | Kind::Crackle | Kind::Crow | Kind::Bird | Kind::Cricket | Kind::Creak | Kind::Drip | Kind::Dread | Kind::Bark | Kind::Dishes | Kind::Clang | Kind::Rubble | Kind::Hum | Kind::Crack => Group::Air,
             _ => Group::Things,
         }
     }
@@ -535,6 +561,39 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
                     };
                     plink(0.0) + 0.35 * plink(0.13) + 0.14 * plink(0.27)
                 }
+                Kind::Bark => {
+                    // Два коротких гавка: голос срывается вниз, в начале каждого рывок воздуха.
+                    let q = (p * 2.0).fract();
+                    let gate = (1.0 - q / 0.6).max(0.0).powf(0.7) * (q * 40.0).min(1.0);
+                    throat.say((430.0 - 210.0 * q) * tune, [820.0 * tune, 1500.0, 2700.0], 0.6, z.white() * 0.4) * gate
+                }
+                Kind::Dishes => {
+                    // Тарелка падает, раскалывается, и осколок докатывается.
+                    let ring = bells.iter().map(|b| (TAU * b.1 * 0.55 * t).sin() * (decay(t, b.0, 30.0) + 0.4 * decay(t, 0.26 + b.0, 34.0) + 0.2 * decay(t, 0.44 + b.0, 40.0)) * b.2 * 0.24).sum::<f32>();
+                    ring + z.band(1200.0, 5200.0) * (decay(t, 0.0, 40.0) + 0.4 * decay(t, 0.26, 46.0)) * 1.1
+                }
+                Kind::Clang => {
+                    // Лист железа: негармоничные тона гудят вразнобой и медленно гаснут.
+                    let sheet: f32 = [(143.0, 5.0, 0.5), (331.0, 6.0, 0.45), (547.0, 8.0, 0.35), (911.0, 12.0, 0.22)].iter().map(|m| (TAU * m.0 * tune * t).sin() * decay(t, 0.0, m.1) * m.2).sum();
+                    sheet * (1.0 + 0.35 * (t * 70.0).sin()) + z.body(400.0, 2400.0) * decay(t, 0.0, 28.0) * 0.9
+                }
+                Kind::Rubble => {
+                    // Кусок стены ударяет о землю, за ним сыплется мелочь.
+                    let fall = z.below(300.0) * decay(t, 0.05, 4.5) * 4.0 + (TAU * 48.0 * t).sin() * decay(t, 0.05, 7.0) * 0.7;
+                    let bits = sand.body(500.0, 2400.0) * (0.5 + 0.5 * (t * 37.0 + 3.0 * (t * 11.0).sin()).sin()).powi(3) * decay(t, 0.2, 1.8) * 0.9;
+                    fall + bits
+                }
+                Kind::Hum => {
+                    // Пятьдесят герц с обертонами и редкий треск искры.
+                    let hum = (TAU * 100.0 * t).sin() * 0.5 + (TAU * 200.0 * t).sin() * 0.3 + (TAU * 300.0 * t).sin() * 0.2;
+                    let spark = z.band(1500.0, 7000.0) * bells.iter().map(|b| decay(t, 0.3 + b.0 * 12.0, 90.0)).sum::<f32>() * 0.8;
+                    (hum * 0.5 + spark) * (p * TAU * 0.5).sin().powf(0.3)
+                }
+                Kind::Crack => {
+                    // Ветка ломается в два приёма и шуршит, падая.
+                    let snap = (z.body(500.0, 3000.0) * 0.9 + (TAU * 410.0 * tune * t).sin() * 0.4) * (decay(t, 0.0, 60.0) + decay(t, 0.09 + 0.05 * weak, 45.0));
+                    snap + sand.body(1200.0, 4200.0) * step(0.2, 0.4, p) * (1.0 - step(0.6, 1.0, p)) * 0.25
+                }
                 Kind::Dread => {
                     // Два близких низких тона бьются друг о друга; все частоты укладываются в петлю целое число раз.
                     let hum = (TAU * 55.0 * t).sin() + 0.8 * (TAU * 58.25 * t).sin() + 0.35 * (TAU * 82.5 * t).sin() * (0.5 + 0.5 * (p * TAU * 2.0).sin()) + 0.25 * (TAU * 116.5 * t).sin();
@@ -837,6 +896,13 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
         let k = match (Kind::of(f), what) {
             (Kind::Alarm, Some(Item::Boombox)) => Kind::Music,
             (Kind::Alarm, Some(Item::Siren)) => Kind::Siren,
+            // Сигнализация брошенной машины: ни будильника, ни ловушки на этом месте нет.
+            (Kind::Alarm, None) => Kind::Siren,
+            // Качели слышно через двор, а половицу только в комнате.
+            (Kind::Creak, _) => {
+                ears.play(Kind::Creak, p, 2.5);
+                continue;
+            }
             // Выломанная дверь приходит тем же событием, что разбитое стекло.
             (Kind::Glass, _) if s.world().get(cell(q)) == B::DoorOpen => Kind::Crash,
             (Kind::Nail, _) if alive().any(|b| Vec3::from(b.p).distance_squared(p) < 2.5 * 2.5) => {

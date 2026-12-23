@@ -1,6 +1,7 @@
 //! Парки разного устройства и то, что стоит вдоль улиц: фонари, урны, лавки, столбы, автобусы, блокпосты.
 use crate::autos::{Auto, Model, State};
 use crate::city::*;
+use crate::events::Event;
 use crate::roads::*;
 use world::*;
 
@@ -393,7 +394,10 @@ impl City {
             }
             let i = self.r.range(0, posts.len() as i32) as usize;
             let (x, z) = posts.swap_remove(i);
-            left -= self.checkpoint(x, z) as i32;
+            // Два поста у одного въезда ни к чему.
+            if self.events.iter().all(|(_, c)| (c[0] - x).abs().max((c[2] - z).abs()) > 30) {
+                left -= self.checkpoint(x, z) as i32;
+            }
         }
     }
 
@@ -451,6 +455,7 @@ impl City {
                 self.w.put(x, G + 1, z, B::Locker);
                 self.w.put(x, G + 2, z, B::Locker);
                 self.boxes.push(([x, G + 1, z], Kind::Police, self.theme));
+                self.events.push((Event::Post, [x, G + 1, z]));
                 break;
             }
         }
