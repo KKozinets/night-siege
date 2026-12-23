@@ -268,7 +268,8 @@ fn describe(head: Head, m: &Mind, trouble: Option<&str>) -> String {
     } else if m.turns.0 == 0 {
         format!("{who} думает над первым ходом")
     } else {
-        format!("Улей ведёт {}, последний ответ за {:.0} с", if head == Head::Local { "ваша модель" } else { "Claude" }, m.took.max(1.0))
+        let cost = if head == Head::Claude { format!(". Партия стоила примерно ${}", format!("{:.2}", m.spend().usd).replace('.', ",")) } else { String::new() };
+        format!("Улей ведёт {}, последний ответ за {:.0} с{cost}", if head == Head::Local { "ваша модель" } else { "Claude" }, m.took.max(1.0))
     }
 }
 

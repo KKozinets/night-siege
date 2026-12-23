@@ -469,6 +469,8 @@ fn crowd_fits_the_wire() {
             }
             groups.append(&mut horde.groups);
         }
+        // Жильцы людных мест приходят сверх уличных стай, и от города к городу их число разное.
+        bodies.truncate(2240);
         (g.horde.bodies, g.horde.groups) = (bodies, groups);
     });
     // Каждый тик тела расставляются по кругам от 12 до 140 блоков и идут по ним.

@@ -5,23 +5,25 @@
 //! улей отвечает событиями для разума, вспышками для графики и ударами по людям.
 mod body;
 mod crowd;
+mod echo;
 mod grow;
 mod lairs;
 mod news;
 mod pack;
 mod path;
-mod ring;
 mod peek;
+mod ring;
 mod save;
 mod sense;
 mod tuning;
 
 pub use body::{Body, Mode, Side};
+pub use echo::{Act, Acts, Hearing, Marks, Muffle};
 pub use pack::{Group, Order, Task};
-pub use path::around;
+pub use path::{around, ledge};
 pub use peek::Whisper;
 pub use save::Flow;
-pub use tuning::{Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
+pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, leads, reach, shut, stroll, yard};
 
 use citygen::{A, City, E};
@@ -82,6 +84,8 @@ pub struct Human {
     pub slime: bool,
     /// Бежит или машет оружием: слизь уже не спасает.
     pub loud: bool,
+    /// На сколько клеток слышно его шаги прямо сейчас: 0, если стоит, крадётся или ползёт. По ним человека держат слепые.
+    pub steps: f32,
     pub gun: bool,
     pub alive: bool,
     /// Упал, но товарищ ещё может поднять: не трогают, но стоят рядом.
@@ -101,6 +105,54 @@ impl Default for Sighting {
     }
 }
 
+/// След, по которому видно, что здесь был человек.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Clue {
+    /// Выбитое окно.
+    Window,
+    /// С двери или окна сняли доски.
+    Boards,
+    Blood,
+    /// Стреляные гильзы.
+    Shells,
+}
+impl Clue {
+    pub fn name(self) -> &'static str {
+        match self {
+            Clue::Window => "выбитое окно",
+            Clue::Boards => "снятые доски",
+            Clue::Blood => "свежая кровь",
+            Clue::Shells => "стреляные гильзы",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Mark {
+    pub kind: Clue,
+    pub at: Cell,
+    /// Когда оставлен.
+    pub t: f32,
+}
+
+/// Кровь высыхает и больше никуда не ведёт.
+const DRY: f32 = 600.0;
+/// Больше следов не помнят: самые старые затаптывают.
+const MARKS: usize = 120;
+
+impl Traces {
+    /// Человек оставил след. Рядом с таким же нового не видно, он только освежает старый.
+    pub fn leave(&mut self, kind: Clue, at: Cell, t: f32) {
+        if let Some(m) = self.marks.iter_mut().find(|m| m.kind == kind && dist(mid(m.at), mid(at)) < 3.0) {
+            m.t = t;
+            return;
+        }
+        if self.marks.len() >= MARKS {
+            self.marks.remove(0);
+        }
+        self.marks.push(Mark { kind, at, t });
+    }
+}
+
 /// Следы людей, которые тела ещё не заметили.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Traces {
@@ -108,6 +160,8 @@ pub struct Traces {
     pub doors: Vec<Cell>,
     /// Обысканные ящики.
     pub boxes: Vec<Cell>,
+    /// Что ещё осталось после человека.
+    pub marks: Vec<Mark>,
     /// Кто-то ставит детали в машину.
     pub car_work: bool,
 }
@@ -176,6 +230,9 @@ pub struct Horde {
     grown: u32,
     /// На сколько слух острее, чем в начале партии: 0,2 — на пятую часть.
     sharp: f32,
+    /// 0 днём, 1 ночью: от этого зависит, кто придёт в новой стае. Ставит игра перед каждым шагом.
+    #[serde(skip)]
+    pub night: f32,
     /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
     #[serde(skip)]
     pub said: Vec<Order>,
@@ -186,6 +243,9 @@ pub struct Horde {
     /// Рабочая память поиска пути: между шагами в ней ничего нужного нет.
     #[serde(skip)]
     maze: path::Maze,
+    /// Рабочая память звука, такая же.
+    #[serde(skip)]
+    echo: echo::Echo,
     /// Клетка и тело погони, которое в ней стоит или уже шагает в неё. Собирается заново каждый шаг.
     #[serde(skip)]
     held: Map<u32, usize>,
@@ -229,9 +289,10 @@ impl Horde {
     /// Новая стая у клетки at.
     fn pack(&mut self, env: &mut Env, at: u32, task: Task, size: usize) {
         let (g, spots) = (self.groups.len(), Self::ground(env, at, &task));
+        let mix = env.tune.breeds.mix(env.city, mid(env.nav.cells[at as usize]), self.night);
         for k in 0..size {
             let n = spots[(k * 7) % spots.len()];
-            let breed = env.tune.breeds.passer(env.rng);
+            let breed = Breeds::pick(&mix, env.rng);
             self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng).of(breed, env.tune));
         }
         let mut group = Group::new(task, String::new(), spots, None, true);
@@ -269,6 +330,8 @@ impl Horde {
         (b.p, b.node, b.aware, b.saw) = (p, node, 1.0, Some(p));
         // Только что заметило: иначе тело, которое случайно стоит спиной, теряет человека на первом же шаге.
         (b.sees, b.since) = (true, 0.0);
+        // Кому нужен другой вид, тот ставит его после.
+        b.breed = Breed::Plain;
         b.hunt(i, who, 0.0);
     }
     /// Мёртвое тело рядом с точкой.
@@ -311,7 +374,7 @@ impl Horde {
         b.hp -= if quiet { 100.0 } else { dmg };
         // Удар сбивает замах, но не подряд: иначе одно тело в дверях можно было бы держать оглушённым, сколько хватит сил.
         if b.stun <= -body::STEADY || quiet {
-            b.stun = b.stun.max(0.55);
+            b.stun = b.stun.max(0.55 * env.tune.breeds.of(b.breed).daze);
         }
         b.aware = b.aware.max(if quiet { 0.0 } else { 0.8 });
         let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);
@@ -338,11 +401,17 @@ impl Horde {
         Strike { dead }
     }
 
+    /// Телу перебили ногу: k — насколько, 1 — волочит. Дальше оно хромает до конца.
+    pub fn maim(&mut self, i: usize, k: f32) {
+        let b = &mut self.bodies[i];
+        b.lame = (b.lame + k).min(1.0);
+    }
+
     /// Сверка состояния тел.
     pub fn digest(&self, d: &mut Digest) {
         for b in &self.bodies {
             d.v3(b.p);
-            for v in [b.yaw, b.hp, b.aware] {
+            for v in [b.yaw, b.hp, b.aware, b.lame] {
                 d.f(v);
             }
             d.put(b.group as u64);

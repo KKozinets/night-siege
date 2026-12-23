@@ -215,7 +215,8 @@ fn hang(c: &citygen::City, at: [i32; 2], m: &mut [ChunkMesh; LEVELS]) {
     }
 }
 
-fn need(c: &citygen::City, marks: &Marks, cols: &mut Cols, at: [f32; 5]) {
+/// Столбы вокруг места. full — только ближние, с полной отделкой: их строят раньше дальних, иначе у другого снимка мебель останется грубой.
+fn need(c: &citygen::City, marks: &Marks, cols: &mut Cols, at: [f32; 5], full: bool) {
     let w = &c.w;
     let here = ((at[0] as i32).div_euclid(S), (at[2] as i32).div_euclid(S));
     let t = tier(at[1] as i32);
@@ -223,6 +224,7 @@ fn need(c: &citygen::City, marks: &Marks, cols: &mut Cols, at: [f32; 5]) {
         let k = (here.0 + a, here.1 + b, t);
         if !(0..NX / S).contains(&k.0) || !(0..NZ / S).contains(&k.1) || cols.contains_key(&k) { continue }
         let near = a.abs() <= 1 && b.abs() <= 1;
+        if full && !near { continue }
         let cut = Region::cut(w, k.0 * S, k.1 * S).with(&c.cars).marked(marks);
         let mut m = if std::env::var("PHONE").is_ok() { build(&cut, Detail::Fine, Trim::Big, false) } else { build(&cut, Detail::Fine, if near { Trim::Full(t) } else { Trim::Big }, true) };
         hang(c, [k.0, k.1], &mut m);
@@ -354,7 +356,7 @@ fn main() {
     }
     let (mut cols, mut imgs) = (Cols::new(), vec![]);
     let imgs2 = Mutex::new(vec![]);
-    for (at, _) in &list { need(&c, &marks, &mut cols, *at) }
+    for full in [true, false] { for (at, _) in &list { need(&c, &marks, &mut cols, *at, full) } }
     std::thread::scope(|s| { for t in 0..4 { let (list, cols, tex, imgs2) = (&list, &cols, &tex, &imgs2); s.spawn(move || for (i, (at, _)) in list.iter().enumerate().skip(t).step_by(4) { let o = render(w, cols, tex, *at, mark); imgs2.lock().unwrap().push((i, o)) }); } });
     let mut v = imgs2.into_inner().unwrap(); v.sort_by_key(|v| v.0);
     for (i, o) in v {
@@ -382,7 +384,7 @@ fn scan(c: &citygen::City, marks: &Marks, tex: &Tex, a: &[String]) {
     let all = Mutex::new(vec![]);
     std::thread::scope(|s| { for t in 0..4 { let (list, all) = (&list, &all); s.spawn(move || for (i, (at, _)) in list.iter().enumerate().skip(t).step_by(4) {
         let mut cols = Cols::new();
-        need(c, marks, &mut cols, *at);
+        [true, false].into_iter().for_each(|full| need(c, marks, &mut cols, *at, full));
         for k in 0..4 { let mut at = *at; at[3] += k as f32 * std::f32::consts::FRAC_PI_2; let o = render(&c.w, &cols, tex, at, true); all.lock().unwrap().push((i, at, o)) }
     }); } });
     let mut all = all.into_inner().unwrap();

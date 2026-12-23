@@ -6,7 +6,7 @@ use crate::server::{Hosting, Server, Stats, UDP, city_print};
 use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
-use sim::{Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
+use sim::{Air, Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
@@ -103,6 +103,7 @@ pub struct BodyView {
     /// Ломает преграду.
     pub breaking: bool,
     pub breed: Breed,
+    pub lame: bool,
 }
 
 /// Брошенная вещь или стрела в полёте.
@@ -141,6 +142,8 @@ pub struct View {
     pub sun: f32,
     /// Насколько свой игрок заметен улью, как `Game::visible`.
     pub visible: f32,
+    /// Тучи, дождь и туман, от 0 до 1.
+    pub air: Air,
     pub hint: Option<String>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
@@ -172,6 +175,7 @@ impl View {
             day: 1,
             sun: 1.0,
             visible: 1.0,
+            air: Air::default(),
             hint: None,
             summary: None,
             opened: Set::default(),
@@ -867,7 +871,7 @@ impl Client {
         *shift += if miss.abs() > 0.5 { miss } else { miss * 0.05 };
         self.lead += (s.lead as f32 - self.lead) * 0.05;
         let v = &mut self.view;
-        (v.time, v.lived, v.clock, v.day, v.sun, v.visible) = (s.time, s.lived, s.clock, s.day, s.sun, s.visible);
+        (v.time, v.lived, v.clock, v.day, v.sun, v.visible, v.air) = (s.time, s.lived, s.clock, s.day, s.sun, s.visible, s.weather());
         self.flights = [s.bottles.clone(), s.shafts.clone()];
         for m in &s.mates {
             if let Some(k) = self.view.others.iter().position(|o| o.k == m.k as usize) {
@@ -977,7 +981,7 @@ impl Drop for Client {
 }
 
 fn ghost(b: &BodyState) -> BodyView {
-    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed }
+    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed, lame: b.lame }
 }
 
 fn mix(a: V3, b: V3, k: f32) -> V3 {

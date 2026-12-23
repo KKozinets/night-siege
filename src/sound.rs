@@ -87,10 +87,17 @@ enum Kind {
     Drip,
     /// Низкий гул, когда за игроком гонятся.
     Dread,
+    /// Город шумит сам: лай, посуда, лист железа, обвал, гудение проводов, сломанная ветка.
+    Bark,
+    Dishes,
+    Clang,
+    Rubble,
+    Hum,
+    Crack,
 }
-const ALL: [Kind; 43] = {
+const ALL: [Kind; 49] = {
     use Kind::*;
-    [Step, Soft, Plank, Door, Glass, Shot, Swing, Hit, Hurt, Loot, Nail, Pound, Crash, Spotted, Engine, Drink, Bow, Reload, Click, Blast, Ignite, Pop, Trap, Alarm, Music, Siren, Crackle, Groan, Shuffle, Wind, Growl, Snarl, Fall, Iron, Splash, Pant, Crow, Bird, Cricket, Howl, Creak, Drip, Dread]
+    [Step, Soft, Plank, Door, Glass, Shot, Swing, Hit, Hurt, Loot, Nail, Pound, Crash, Spotted, Engine, Drink, Bow, Reload, Click, Blast, Ignite, Pop, Trap, Alarm, Music, Siren, Crackle, Groan, Shuffle, Wind, Growl, Snarl, Fall, Iron, Splash, Pant, Crow, Bird, Cricket, Howl, Creak, Drip, Dread, Bark, Dishes, Clang, Rubble, Hum, Crack]
 };
 
 impl Kind {
@@ -116,6 +123,15 @@ impl Kind {
             Fx::Pop => Kind::Pop,
             Fx::Trap => Kind::Trap,
             Fx::Alarm => Kind::Alarm,
+            // Гром звучит в weather.rs, `play` его пропускает.
+            Fx::Thunder => Kind::Blast,
+            Fx::Dog => Kind::Bark,
+            Fx::Dishes => Kind::Dishes,
+            Fx::Clang => Kind::Clang,
+            Fx::Rubble => Kind::Rubble,
+            Fx::Hum => Kind::Hum,
+            Fx::Crack => Kind::Crack,
+            Fx::Creak => Kind::Creak,
         }
     }
     /// Громкость и расстояние в блоках, до которого звук слышно в полную силу. Дальше гаснет с квадратом.
@@ -163,6 +179,12 @@ impl Kind {
             Kind::Creak => (0.16, 7.0),
             Kind::Drip => (0.16, 6.0),
             Kind::Dread => (0.22, 1.0),
+            Kind::Bark => (0.6, 16.0),
+            Kind::Dishes => (0.5, 7.0),
+            Kind::Clang => (0.6, 12.0),
+            Kind::Rubble => (0.9, 22.0),
+            Kind::Hum => (0.35, 7.0),
+            Kind::Crack => (0.7, 11.0),
         }
     }
     fn secs(self) -> f32 {
@@ -206,6 +228,12 @@ impl Kind {
             Kind::Howl => 4.2,
             Kind::Creak => 1.1,
             Kind::Drip => 0.5,
+            Kind::Bark => 0.55,
+            Kind::Dishes => 0.9,
+            Kind::Clang => 1.2,
+            Kind::Rubble => 2.4,
+            Kind::Hum => 1.8,
+            Kind::Crack => 0.8,
         }
     }
     /// Какая ручка в настройках крутит громкость.
@@ -213,7 +241,7 @@ impl Kind {
         match self {
             Kind::Step | Kind::Soft | Kind::Plank | Kind::Iron | Kind::Splash | Kind::Pant => Group::Steps,
             Kind::Pound | Kind::Crash | Kind::Spotted | Kind::Groan | Kind::Shuffle | Kind::Growl | Kind::Snarl | Kind::Fall | Kind::Howl => Group::Horde,
-            Kind::Wind | Kind::Crackle | Kind::Crow | Kind::Bird | Kind::Cricket | Kind::Creak | Kind::Drip | Kind::Dread => Group::Air,
+            Kind::Wind | Kind::Crackle | Kind::Crow | Kind::Bird | Kind::Cricket | Kind::Creak | Kind::Drip | Kind::Dread | Kind::Bark | Kind::Dishes | Kind::Clang | Kind::Rubble | Kind::Hum | Kind::Crack => Group::Air,
             _ => Group::Things,
         }
     }
@@ -231,8 +259,8 @@ impl Kind {
 /// По чему ступают.
 fn ground(b: B) -> Kind {
     match b {
-        B::Grass | B::Chalk | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Snow | B::Crop | B::Slime | B::Cloth | B::Gravel | B::Burnt => Kind::Soft,
-        B::Wood | B::WoodD | B::Floor | B::Stair | B::Log | B::Table | B::Planks | B::Boards => Kind::Plank,
+        B::Grass | B::Chalk | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Snow | B::Crop | B::Slime | B::Cloth | B::Carpet | B::Gravel | B::Burnt => Kind::Soft,
+        B::Wood | B::WoodD | B::Floor | B::Parquet | B::Log | B::Table | B::Planks | B::Boards => Kind::Plank,
         B::Metal | B::Ladder | B::Profile => Kind::Iron,
         B::Water => Kind::Splash,
         _ => Kind::Step,
@@ -340,6 +368,10 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
     let mut r = Rng::new((take * 100 + k as usize) as u64 + 77);
     // Чем варианты отличаются: высота, когда носок догоняет пятку, насколько второй удар слабее.
     let (tune, toe, weak) = (0.88 + r.f() * 0.24, 0.05 + r.f() * 0.035, 0.45 + r.f() * 0.35);
+    // Песчинки под подошвой: свой шум и свои случайные миги.
+    let mut sand = Noise::new((take * 100 + k as usize) as u64 + 503);
+    let grit: Vec<(f32, f32)> = (0..14).map(|_| (r.f(), 0.3 + r.f() * 0.7)).collect();
+    let grains = |t: f32, toe: f32| grit.iter().map(|g| push(t, toe * 0.4 + g.0 * 0.075, 0.0015, 160.0) * g.1).sum::<f32>();
     // Звон осколков: два десятка нот в случайные моменты.
     let bells: Vec<(f32, f32, f32)> = (0..22).map(|_| (r.f().powi(2) * 0.45, 2300.0 + r.f() * 5200.0, 0.3 + r.f() * 0.7)).collect();
     // Рост и глотка у каждого голоса свои: высокий, низкий, сиплый.
@@ -357,11 +389,23 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
             let t = i as f32 / RATE as f32;
             let p = i as f32 / n as f32;
             match k {
-                // Подошва: пятка, потом носок. Низов мало, иначе ходьба звучит как стук в дверь.
-                Kind::Step => z.body(520.0 * tune, 2300.0 * tune) * (push(t, 0.0, 0.004, 42.0) + push(t, toe, 0.006, 36.0) * weak),
-                Kind::Soft => z.body(380.0 * tune, 1300.0 * tune) * (push(t, 0.0, 0.03, 26.0) + push(t, toe, 0.02, 30.0) * weak),
-                Kind::Plank => z.body(330.0 * tune, 1500.0 * tune) * (push(t, 0.0, 0.004, 40.0) + push(t, toe, 0.006, 34.0) * weak) + (TAU * 205.0 * tune * t).sin() * push(t, 0.0, 0.004, 38.0) * 0.25,
-                Kind::Shuffle => z.band(300.0, 2200.0) * (p * TAU * 0.5).sin() * 1.1,
+                // Подошва: мягкий удар пятки, перекат на носок, под ним песок. Шум выше двух килогерц почти весь в песке:
+                // когда его много, шаг дребезжит, как жесть; когда много низов, он стучит, как в дверь.
+                Kind::Step => {
+                    let sole = z.body(260.0 * tune, 900.0 * tune) * (push(t, 0.0, 0.007, 48.0) + push(t, toe, 0.012, 40.0) * weak);
+                    sole + sand.body(900.0, 2600.0) * grains(t, toe) * 0.12
+                }
+                Kind::Soft => {
+                    let sole = z.body(260.0 * tune, 820.0 * tune) * (push(t, 0.0, 0.03, 30.0) + push(t, toe, 0.025, 30.0) * weak);
+                    sole + sand.body(1000.0, 3000.0) * (push(t, 0.01, 0.04, 26.0) + push(t, toe, 0.03, 26.0)) * 0.12
+                }
+                Kind::Plank => {
+                    // Доска гудит под весом и чуть скрипит, верхов в ней нет.
+                    let sole = z.body(300.0 * tune, 900.0 * tune) * (push(t, 0.0, 0.007, 44.0) + push(t, toe, 0.012, 38.0) * weak);
+                    let board = ((TAU * 172.0 * tune * t).sin() + 0.5 * (TAU * 391.0 * tune * t).sin()) * (push(t, 0.0, 0.006, 34.0) + push(t, toe, 0.01, 36.0) * weak * 0.6);
+                    sole + board * 0.16 + sand.body(900.0, 2200.0) * grains(t, toe) * 0.07
+                }
+                Kind::Shuffle => (z.body(230.0, 850.0) + sand.body(900.0, 2400.0) * 0.18) * (p * TAU * 0.5).sin() * 0.8,
                 Kind::Door => {
                     // Скрип петель и хлопок в конце.
                     let creak = (tone(210.0 + 160.0 * p + 25.0 * (t * 60.0).sin()) * 2.0 - 1.0) * (p * 1.6).min(1.0) * (1.0 - step(0.55, 0.7, p)) * 0.28;
@@ -468,12 +512,13 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
                     z.body(80.0, 620.0) * thud
                 }
                 Kind::Iron => {
-                    let ring = [317.0, 742.0, 1130.0, 1790.0].iter().enumerate().map(|(j, f)| (TAU * f * tune * t).sin() / (1.0 + j as f32)).sum::<f32>();
-                    ring * push(t, 0.0, 0.002, 19.0) * 0.4 + z.body(600.0, 2600.0) * (push(t, 0.0, 0.003, 40.0) + push(t, toe, 0.005, 36.0) * weak)
+                    // Лист под подошвой: глухой удар, звон короткий и тихий.
+                    let ring = [287.0, 613.0, 1012.0].iter().enumerate().map(|(j, f)| (TAU * f * tune * t).sin() * push(t, 0.0, 0.005, 24.0 + 12.0 * j as f32) / (1.0 + j as f32)).sum::<f32>();
+                    z.body(240.0, 1000.0) * (push(t, 0.0, 0.006, 38.0) + push(t, toe, 0.01, 36.0) * weak) + ring * 0.16 + sand.body(1000.0, 2600.0) * grains(t, toe) * 0.12
                 }
                 Kind::Splash => {
-                    let drops: f32 = bells.iter().take(9).map(|b| (TAU * (b.1 * 0.22 + 900.0 * (t - b.0).max(0.0)) * t).sin() * decay(t, b.0 * 0.6 + 0.05, 55.0) * b.2 * 0.12).sum();
-                    z.body(420.0 * tune, 3600.0) * (push(t, 0.0, 0.02, 14.0) + push(t, toe * 2.0, 0.02, 16.0) * weak) + drops
+                    let drops: f32 = bells.iter().take(9).map(|b| (TAU * (b.1 * 0.13 + 500.0 * (t - b.0).max(0.0)) * t).sin() * decay(t, b.0 * 0.6 + 0.05, 55.0) * b.2 * 0.1).sum();
+                    z.body(260.0 * tune, 1500.0) * (push(t, 0.0, 0.025, 14.0) + push(t, toe * 2.0, 0.025, 16.0) * weak) + sand.body(1500.0, 4500.0) * push(t, 0.02, 0.05, 16.0) * 0.14 + drops
                 }
                 Kind::Crow => {
                     // Три-четыре карканья подряд.
@@ -515,6 +560,39 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
                         (TAU * (780.0 * tune + 2600.0 * q) * q).sin() * decay(t, at, 48.0)
                     };
                     plink(0.0) + 0.35 * plink(0.13) + 0.14 * plink(0.27)
+                }
+                Kind::Bark => {
+                    // Два коротких гавка: голос срывается вниз, в начале каждого рывок воздуха.
+                    let q = (p * 2.0).fract();
+                    let gate = (1.0 - q / 0.6).max(0.0).powf(0.7) * (q * 40.0).min(1.0);
+                    throat.say((430.0 - 210.0 * q) * tune, [820.0 * tune, 1500.0, 2700.0], 0.6, z.white() * 0.4) * gate
+                }
+                Kind::Dishes => {
+                    // Тарелка падает, раскалывается, и осколок докатывается.
+                    let ring = bells.iter().map(|b| (TAU * b.1 * 0.55 * t).sin() * (decay(t, b.0, 30.0) + 0.4 * decay(t, 0.26 + b.0, 34.0) + 0.2 * decay(t, 0.44 + b.0, 40.0)) * b.2 * 0.24).sum::<f32>();
+                    ring + z.band(1200.0, 5200.0) * (decay(t, 0.0, 40.0) + 0.4 * decay(t, 0.26, 46.0)) * 1.1
+                }
+                Kind::Clang => {
+                    // Лист железа: негармоничные тона гудят вразнобой и медленно гаснут.
+                    let sheet: f32 = [(143.0, 5.0, 0.5), (331.0, 6.0, 0.45), (547.0, 8.0, 0.35), (911.0, 12.0, 0.22)].iter().map(|m| (TAU * m.0 * tune * t).sin() * decay(t, 0.0, m.1) * m.2).sum();
+                    sheet * (1.0 + 0.35 * (t * 70.0).sin()) + z.body(400.0, 2400.0) * decay(t, 0.0, 28.0) * 0.9
+                }
+                Kind::Rubble => {
+                    // Кусок стены ударяет о землю, за ним сыплется мелочь.
+                    let fall = z.below(300.0) * decay(t, 0.05, 4.5) * 4.0 + (TAU * 48.0 * t).sin() * decay(t, 0.05, 7.0) * 0.7;
+                    let bits = sand.body(500.0, 2400.0) * (0.5 + 0.5 * (t * 37.0 + 3.0 * (t * 11.0).sin()).sin()).powi(3) * decay(t, 0.2, 1.8) * 0.9;
+                    fall + bits
+                }
+                Kind::Hum => {
+                    // Пятьдесят герц с обертонами и редкий треск искры.
+                    let hum = (TAU * 100.0 * t).sin() * 0.5 + (TAU * 200.0 * t).sin() * 0.3 + (TAU * 300.0 * t).sin() * 0.2;
+                    let spark = z.band(1500.0, 7000.0) * bells.iter().map(|b| decay(t, 0.3 + b.0 * 12.0, 90.0)).sum::<f32>() * 0.8;
+                    (hum * 0.5 + spark) * (p * TAU * 0.5).sin().powf(0.3)
+                }
+                Kind::Crack => {
+                    // Ветка ломается в два приёма и шуршит, падая.
+                    let snap = (z.body(500.0, 3000.0) * 0.9 + (TAU * 410.0 * tune * t).sin() * 0.4) * (decay(t, 0.0, 60.0) + decay(t, 0.09 + 0.05 * weak, 45.0));
+                    snap + sand.body(1200.0, 4200.0) * step(0.2, 0.4, p) * (1.0 - step(0.6, 1.0, p)) * 0.25
                 }
                 Kind::Dread => {
                     // Два близких низких тона бьются друг о друга; все частоты укладываются в петлю целое число раз.
@@ -811,13 +889,20 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
     let (view, eye) = (s.now(), eye.translation);
     let me = view.people[s.me()];
     let alive = || view.bodies.iter().filter(|b| !b.dead);
-    for &(f, q) in &news.0 {
+    for &(f, q) in news.0.iter().filter(|f| f.0 != Fx::Thunder) {
         let p = Vec3::from(q);
         // Что именно звенит, видно по ловушке на этом месте.
         let what = view.traps.iter().find(|t| Vec3::from(t.1).distance_squared(p) < 0.01).map(|t| t.0);
         let k = match (Kind::of(f), what) {
             (Kind::Alarm, Some(Item::Boombox)) => Kind::Music,
             (Kind::Alarm, Some(Item::Siren)) => Kind::Siren,
+            // Сигнализация брошенной машины: ни будильника, ни ловушки на этом месте нет.
+            (Kind::Alarm, None) => Kind::Siren,
+            // Качели слышно через двор, а половицу только в комнате.
+            (Kind::Creak, _) => {
+                ears.play(Kind::Creak, p, 2.5);
+                continue;
+            }
             // Выломанная дверь приходит тем же событием, что разбитое стекло.
             (Kind::Glass, _) if s.world().get(cell(q)) == B::DoorOpen => Kind::Crash,
             (Kind::Nail, _) if alive().any(|b| Vec3::from(b.p).distance_squared(p) < 2.5 * 2.5) => {
@@ -1018,13 +1103,25 @@ mod tests {
                 std::fs::write(format!("{dir}/{k:?}{take}.wav"), wav(&even(synth(k, take)), 1)).expect("папка для звуков");
             }
         }
+        // Шаги по всем поверхностям подряд: асфальт, трава, доски, железо, вода.
+        let mut all = vec![0.0; RATE as usize * 14];
+        for (n, k) in [Kind::Step, Kind::Soft, Kind::Plank, Kind::Iron, Kind::Splash].into_iter().enumerate() {
+            for i in 0..5 {
+                let from = ((n as f32 * 2.8 + i as f32 * 0.48) * RATE as f32) as usize;
+                even(synth(k, i % TAKES)).iter().zip(&mut all[from..]).for_each(|(v, w)| *w += v * 0.5);
+            }
+        }
+        for (name, room) in [("dry", Room::OPEN), ("stairs", Room::like(2.8, 1.5, 0.35))] {
+            let s: Vec<f32> = Clip { s: pack(&all), wall: None, room }.decoder().collect();
+            std::fs::write(format!("{dir}/steps-{name}.wav"), wav(&s, 1)).expect("папка для звуков");
+        }
         // Одни и те же шаги, удар в дверь и слова на улице, в квартире, на лестнице и за стеной.
         let mut walk = vec![0.0; RATE as usize * 9];
         let mut put = |at: f32, gain: f32, s: Vec<f32>| s.iter().zip(&mut walk[(at * RATE as f32) as usize..]).for_each(|(v, w)| *w += v * gain);
         (0..6).for_each(|i| put(i as f32 * 0.48, 0.35, even(synth(Kind::Step, i % TAKES))));
         put(3.2, 0.7, even(synth(Kind::Pound, 1)));
         put(4.6, 0.8, even(voice::speak("Он на втором этаже. Поднимаемся.", 7)));
-        for (name, wall, room) in [("street", None, Room::OPEN), ("flat", None, Room::like(2.6, 0.55, 0.2)), ("stairs", None, Room::like(2.8, 1.5, 0.45)), ("wall", Some(1100.0), Room::like(2.6, 0.55, 0.2))] {
+        for (name, wall, room) in [("street", None, Room::OPEN), ("flat", None, Room::like(2.6, 0.55, 0.15)), ("stairs", None, Room::like(2.8, 1.5, 0.35)), ("wall", Some(1100.0), Room::like(2.6, 0.55, 0.15))] {
             let s: Vec<f32> = Clip { s: pack(&walk), wall, room }.decoder().collect();
             std::fs::write(format!("{dir}/scene-{name}.wav"), wav(&s, 1)).expect("папка для звуков");
         }
@@ -1050,7 +1147,7 @@ mod tests {
     /// Говорят трое ближайших живых: первый в полный голос и сразу, дальние молчат.
     #[test]
     fn the_nearest_body_speaks() {
-        let body = |id: u32, x: f32, dead: bool| Walker { id, p: [x, 0.0, 0.0], yaw: 0.0, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, searching: false, dead, breed: sim::Breed::Plain };
+        let body = |id: u32, x: f32, dead: bool| Walker { id, p: [x, 0.0, 0.0], yaw: 0.0, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, searching: false, dead, breed: sim::Breed::Plain, lame: false };
         let all = [body(0, 20.0, false), body(1, 3.0, true), body(2, 9.0, false), body(3, 80.0, false), body(4, 25.0, false), body(5, 12.0, false)];
         let lines = mouths(&all, Vec3::ZERO);
         assert_eq!(lines.iter().map(|l| l.id).collect::<Vec<_>>(), [2, 5, 0]);

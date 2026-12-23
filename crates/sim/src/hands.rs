@@ -275,6 +275,7 @@ impl Game {
             low[1] -= 1;
         }
         self.windows.insert(low, false);
+        self.horde.traces.leave(Clue::Window, low, self.time);
         for y in [c[1] - 1, c[1], c[1] + 1] {
             let k = [c[0], y, c[2]];
             if self.c.w.get(k) == B::Glass {
