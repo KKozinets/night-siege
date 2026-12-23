@@ -81,7 +81,7 @@ impl Region {
         }
         let b = self.get(c);
         let low = add(c, [0, -1, 0]);
-        let c = if matches!(b, B::Fridge | B::Wardrobe | B::Shelf) && self.get(low) == b { low } else { c };
+        let c = if matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Mail) && self.get(low) == b { low } else { c };
         self.marks.iter().find(|m| m.0 == c).map_or(Mark::Shut, |m| m.1)
     }
     /// Блок по координатам мира. За запасом и над миром воздух.
@@ -635,6 +635,11 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: 
                 }
                 for s in &s.sheets {
                     sheet(s, o, &light, m);
+                }
+                if b == B::Puddle {
+                    // Вода по щиколотку: один лист на клетку, края закрывают стены.
+                    let p = ring(2).map(|k| [o[0] + f32::from(u8::from(k == 1 || k == 2)), o[1] + 0.09, o[2] + f32::from(u8::from(k >= 2))]);
+                    m.clear.quad(p, [0.0, 1.0, 0.0], p.map(|p| spread_uv(p, 2, L::Water.span())), p.map(|q| mix(&light, std::array::from_fn(|i| q[i] - o[i]), L::Water)));
                 }
             }
         }

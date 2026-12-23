@@ -179,7 +179,7 @@ fn up(c: Cell, h: i32) -> Cell {
     [c[0], c[1] + h, c[2]]
 }
 fn tall(b: B) -> bool {
-    matches!(b, B::Fridge | B::Wardrobe | B::Shelf)
+    matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Prop | B::Mail)
 }
 fn wood(b: B) -> bool {
     matches!(b, B::Wood | B::WoodD | B::Log | B::Siding)

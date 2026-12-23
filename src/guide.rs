@@ -57,7 +57,7 @@ const REACH: f32 = 3.5;
 const SHUT: &str = "E: открыть";
 const OPEN: &str = "E: закрыть";
 const RUMMAGE: &str = "обыскать";
-const NAIL: &str = "B: ";
+const NAIL: &str = "B: заколотить";
 
 impl Lesson {
     /// Имя строки в файле и в ключе `--guide`.

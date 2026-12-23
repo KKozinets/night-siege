@@ -233,10 +233,10 @@ impl Kind {
 /// По чему ступают.
 fn ground(b: B) -> Kind {
     match b {
-        B::Grass | B::Chalk | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Snow | B::Crop | B::Slime | B::Cloth | B::Carpet | B::Gravel | B::Burnt => Kind::Soft,
-        B::Wood | B::WoodD | B::Floor | B::Parquet | B::Log | B::Table | B::Planks | B::Boards => Kind::Plank,
-        B::Metal | B::Ladder | B::Profile => Kind::Iron,
-        B::Water => Kind::Splash,
+        B::Grass | B::Chalk | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Snow | B::Crop | B::Slime | B::Cloth | B::Carpet | B::Mat | B::Remains | B::Gravel | B::Burnt => Kind::Soft,
+        B::Wood | B::WoodD | B::Floor | B::Parquet | B::Log | B::Table | B::Planks | B::Boards | B::Prop => Kind::Plank,
+        B::Metal | B::Ladder | B::Profile | B::Mail | B::Welded => Kind::Iron,
+        B::Water | B::Puddle => Kind::Splash,
         _ => Kind::Step,
     }
 }
@@ -838,14 +838,14 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
             (Kind::Alarm, Some(Item::Boombox)) => Kind::Music,
             (Kind::Alarm, Some(Item::Siren)) => Kind::Siren,
             // Выломанная дверь приходит тем же событием, что разбитое стекло.
-            (Kind::Glass, _) if s.world().get(cell(q)) == B::DoorOpen => Kind::Crash,
+            (Kind::Glass, _) if s.world().get(cell(q)).ajar() => Kind::Crash,
             (Kind::Nail, _) if alive().any(|b| Vec3::from(b.p).distance_squared(p) < 2.5 * 2.5) => {
                 let wait = ears.bank.r.f() * 0.4;
                 ears.bank.later.push((wait, Kind::Pound, p + Vec3::Y));
                 continue;
             }
             (Kind::Step, _) => {
-                let k = if s.world().get(cell(q)) == B::Water { Kind::Splash } else { ground(s.world().get(cell([q[0], q[1] - 0.5, q[2]]))) };
+                let k = if matches!(s.world().get(cell(q)), B::Water | B::Puddle) { Kind::Splash } else { ground(s.world().get(cell([q[0], q[1] - 0.5, q[2]]))) };
                 let own = p.distance_squared(Vec3::from(me.p)) < 1.0;
                 // Упёрся в стену: партия считает шаги, а человек стоит.
                 if own && ears.bank.trod.distance_squared(p) < 0.9 * 0.9 {

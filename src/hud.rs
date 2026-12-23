@@ -186,7 +186,7 @@ struct Tip {
 fn tips(s: &str) -> Vec<Tip> {
     s.split(".  ")
         .map(|s| {
-            for (mark, key) in [("Держите E: ", Action::Use), ("E: ", Action::Use), ("B: ", Action::Board), ("Удар: ", Action::Strike)] {
+            for (mark, key) in [("Держите E: ", Action::Use), ("E: ", Action::Use), ("B: ", Action::Board), ("X: ", Action::Way), ("Удар: ", Action::Strike)] {
                 let Some((head, rest)) = s.split_once(mark) else { continue };
                 // «взять патроны, 12» — это количество, а не пояснение.
                 let (what, more) = match rest.rsplit_once(", ") {
@@ -204,6 +204,15 @@ fn tips(s: &str) -> Vec<Tip> {
         .collect()
 }
 
+/// Нужны ли для этого доски: той же клавишей подпирают дверь шкафом и спускают верёвку.
+fn nails(deed: &str) -> bool {
+    deed.starts_with("Заколотить") || deed.starts_with("Прибить")
+}
+/// Есть ли у клавиши доски дело прямо сейчас.
+pub fn boarding(me: &Me) -> bool {
+    me.hint.as_deref().is_some_and(|h| tips(h).iter().any(|t| t.key == Some(Action::Board) && (me.boards || !nails(&t.text))))
+}
+
 /// Что подсказать сейчас. Заклинившее и пустое оружие важнее двери.
 fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
     if me.act.is_some() || me.down {
@@ -214,7 +223,7 @@ fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
         return reload("Убрать осечку");
     }
     let mut v = me.hint.as_deref().map(tips).unwrap_or_default();
-    v.retain(|t| t.key != Some(Action::Board) || me.boards);
+    v.retain(|t| t.key != Some(Action::Board) || me.boards || !nails(&t.text));
     if let Some(t) = v.first_mut().filter(|t| t.key == Some(Action::Use) && early) {
         t.note = if touch { "Не отпускайте кнопку" } else { "Не отпускайте клавишу" }.into();
     }

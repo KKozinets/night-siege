@@ -30,7 +30,7 @@ pub const HELP: [(&[Hold], &str); 22] = [
     (&[Own(Action::Crawl)], "Ползти: видно хуже всего"),
     (&[Own(Action::Jump)], "Прыгнуть, перелезть, вверх по лестнице"),
     (&[Own(Action::Use)], "Открыть, взять. Держать: обыскать, взломать"),
-    (&[Own(Action::Board)], "Прибить доску к двери или окну"),
+    (&[Own(Action::Board), Own(Action::Way)], "Прибить доску. Открыть запертое другим способом"),
     (&[Own(Action::Light)], "Фонарик: видно вам, видно и вас"),
     (&[Own(Action::Sleep)], "Лечь спать"),
     (&[Own(Action::Look)], "Осмотреть себя: держать"),
@@ -67,6 +67,7 @@ pub struct Controls {
     attack: bool,
     throw: bool,
     board: bool,
+    switch: bool,
     sleep: bool,
     reload: bool,
     trigger: bool,
@@ -93,6 +94,7 @@ impl Controls {
         self.hop |= acts.just_pressed(Action::Jump);
         self.press |= acts.just_pressed(Action::Use);
         self.board |= acts.just_pressed(Action::Board);
+        self.switch |= acts.just_pressed(Action::Way);
         self.sleep |= acts.just_pressed(Action::Sleep);
         self.reload |= acts.just_pressed(Action::Reload);
         self.trigger |= acts.just_pressed(Action::Blast);
@@ -160,6 +162,7 @@ impl Controls {
             attack: take(&mut self.attack) | self.strike,
             throw: take(&mut self.throw),
             board: take(&mut self.board),
+            switch: take(&mut self.switch),
             sleep: take(&mut self.sleep),
             reload: take(&mut self.reload),
             trigger: take(&mut self.trigger),
