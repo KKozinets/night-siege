@@ -423,7 +423,7 @@ impl Builtin {
             Goal::Bridge(i) => Order::new(g, Act::Guard, format!("M{}", i + 1)),
             Goal::Meet(c) => Order::new(g, Act::Go, point(c)),
             Goal::Patrol(c) => Order::new(g, Act::Guard, point(c)),
-            Goal::Car => Order::new(g, Act::Ambush, point(v.c.car)),
+            Goal::Car => Order::new(g, Act::Ambush, point(v.prize.unwrap_or(v.c.car))),
             Goal::Other => return,
         };
         // Время на дорогу не входит в срок дела.
@@ -436,7 +436,7 @@ impl Builtin {
 
 /// Недавно видели, что машину кто-то чинит.
 fn repaired(v: &View, k: &Knowledge) -> bool {
-    k.marks.iter().any(|m| m.at == v.c.car && v.time - m.t < REPAIR)
+    k.marks.iter().any(|m| Some(m.at) == v.prize && v.time - m.t < REPAIR)
 }
 
 /// Где сторожить: места, рядом с которыми человек вероятнее всего на улице, не ближе POST друг к другу.
@@ -464,7 +464,7 @@ fn target(v: &View, k: &Knowledge, goal: Goal) -> V3 {
     match goal {
         Goal::Site(i) | Goal::Ring(i) | Goal::Ambush(i) => k.sites[i].mid(),
         Goal::Bridge(i) => mid(v.c.bridges[i]),
-        Goal::Car => mid(v.c.car),
+        Goal::Car => mid(v.prize.unwrap_or(v.c.car)),
         Goal::Meet(c) | Goal::Patrol(c) => mid(c),
         // У чужого приказа место знает только он сам, путь к нему не нужен.
         Goal::Other => [0.0; 3],
