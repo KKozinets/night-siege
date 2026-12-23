@@ -94,10 +94,11 @@ jobs:
         run: |
           set -o pipefail
           target/release/bench 448 2000 | tee bench.txt
-          { echo '### Замер тика'; echo; sed '1a --- | --- | --- | --- | --- | ---' bench.txt; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '### Замер тика'; echo; sed '1a --- | --- | --- | --- | --- | --- | ---' bench.txt; } >> "$GITHUB_STEP_SUMMARY"
           LC_ALL=C awk -F' [|] ' '
-            NR > 1 { n++; if ($3 > 33) bad = 1; if ($3 > 10) print "::warning::" $1 " тел, " $2 ": тик " $3 " мс, норма 10" }
-            END { if (n != 6) { print "::error::замер не дал шести строк"; exit 1 } if (bad) { print "::error::тик дольше 33 мс: партия замедлится"; exit 1 } }' bench.txt
+            NR > 1 { n++; if ($3 > 33) { bad = 1; print "::error::" $1 " тел, " $2 ": тик " $3 " мс, партия замедлится" } if ($3 > 10) print "::warning::" $1 " тел, " $2 ": тик " $3 " мс, норма 10"
+              if ($2 == "осада" && $7 < $1 / 10) { print "::error::осада без погони: замер пустой"; bad = 1 } }
+            END { if (n != 6) { print "::error::замер не дал шести строк"; exit 1 } exit bad }' bench.txt
 
   client:
     name: Клиент
