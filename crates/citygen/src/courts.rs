@@ -151,12 +151,10 @@ impl City {
                         self.put(p, u, y + 4, v, B::Roof);
                     }
                 }
-                for k in 0..2 {
+                for k in 0..3 {
                     self.put(p, 1, y + k, 0, B::Metal);
                     self.put(p, 3, y + k, 0, B::Metal);
                 }
-                self.put(p, 1, y + 2, 0, B::Grate);
-                self.put(p, 3, y + 2, 0, B::Grate);
                 for u in [1, 3] {
                     self.put(p, u, y + 5, 2, B::Post);
                 }

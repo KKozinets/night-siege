@@ -217,7 +217,7 @@ impl City {
                 self.put(p, u, G + 1, 2, B::Glass);
             }
         }
-        if self.r.chance(0.6) {
+        if self.rich == 2 && self.r.chance(0.7) {
             self.theme = Theme::Rich;
         }
         let pier = |along: bool, k: i32| !look.panes.at(k, if along { w } else { d });

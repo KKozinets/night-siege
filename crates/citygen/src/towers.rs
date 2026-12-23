@@ -21,7 +21,7 @@ pub(crate) enum Outline {
 }
 impl Outline {
     pub fn pick(r: &mut Rng) -> Self {
-        r.pick(&[Outline::Round, Outline::Faceted, Outline::Terraced, Outline::Terraced, Outline::Pinwheel])
+        r.pick(&[Outline::Round, Outline::Round, Outline::Faceted, Outline::Terraced, Outline::Terraced, Outline::Pinwheel])
     }
     /// Участок вдоль и вглубь.
     pub fn size(self, r: &mut Rng) -> (i32, i32) {

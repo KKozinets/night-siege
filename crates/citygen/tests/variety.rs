@@ -3,7 +3,7 @@ use citygen::*;
 use std::collections::BTreeSet;
 use world::*;
 
-const SEEDS: std::ops::RangeInclusive<u64> = 21..=26;
+const SEEDS: std::ops::RangeInclusive<u64> = 21..=28;
 
 fn cities<T: Send>(f: impl Fn(u64, City) -> T + Sync) -> Vec<T> {
     std::thread::scope(|s| SEEDS.map(|n| { let f = &f; s.spawn(move || f(n, City::new(n))) }).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect())
