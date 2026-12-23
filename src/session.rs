@@ -8,7 +8,7 @@ use crate::{
 use bevy::prelude::Resource;
 use citygen::City;
 use net::Client;
-use sim::{ALL_ITEMS, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing, Wound};
+use sim::{ALL_ITEMS, Air, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing, Wound};
 use world::{Cell, FLOOR, Fx, G, V3, World};
 
 pub use sim::End;
@@ -138,6 +138,8 @@ pub struct View {
     pub clock: f32,
     /// Какой идёт день, с первого.
     pub day: u32,
+    /// Тучи, дождь и туман.
+    pub air: Air,
     pub people: Vec<Person>,
     /// Имена людей по номерам. Пусто, если играют не по сети.
     pub names: Vec<String>,
@@ -198,6 +200,8 @@ pub struct Stage {
     /// Место ног и взгляд: x, y, z, yaw, pitch.
     pub at: Option<[f32; 5]>,
     pub hour: Option<f32>,
+    /// Погода, которая уже разошлась в полную силу.
+    pub sky: Option<sim::Sky>,
     /// Поставить тело на столько блоков впереди, второе рядом лежит.
     pub body: Option<f32>,
     /// Дать вещи, записки, раны и болезни, чтобы интерфейс был не пустым.
@@ -382,6 +386,12 @@ impl Session {
         let Source::Here(g) = &mut self.from else { return };
         if let Some(h) = s.hour {
             g.clock = h;
+        }
+        if let Some(sky) = s.sky {
+            let w = &mut g.weather;
+            (w.sky, w.power, w.left) = (sky, 1.0, 1e9);
+            let (wet, fog) = (matches!(sky, sim::Sky::Rain | sim::Sky::Storm) as u8 as f32, (sky == sim::Sky::Fog) as u8 as f32);
+            w.air = Air { cloud: wet, rain: wet, fog };
         }
         let p = &mut g.players[0];
         if let Some([x, y, z, yaw, pitch]) = s.at {
@@ -717,6 +727,7 @@ fn view(g: &Game) -> View {
         time: g.time,
         clock: g.clock,
         day: g.day,
+        air: g.weather.air,
         people: g.players.iter().map(person).collect(),
         names: vec![],
         bodies: g
@@ -751,6 +762,7 @@ fn net_view(c: &Client) -> View {
         time: v.time,
         clock: v.clock,
         day: v.day,
+        air: v.air,
         names: people.iter().map(|p| p.2.clone()).collect(),
         people: people.into_iter().map(|p| p.1).collect(),
         bodies: v
