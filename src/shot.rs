@@ -6,7 +6,7 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--touch` — кнопки для пальцев, как на телефоне, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
@@ -46,6 +46,8 @@ pub struct Shot {
     swing: Option<f32>,
     /// Сколько кадров замерить после снимка.
     frames: u32,
+    /// С какой скоростью лететь вперёд во время замера, м/с.
+    go: f32,
     /// Быстрые клавиши на виду.
     row: bool,
     /// Вещь под курсором в сумке.
@@ -149,6 +151,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--parade" => s.parade = 1,
             "--dead" => s.parade = 2,
             "--frames" => s.frames = num(value()?)? as u32,
+            "--go" => s.go = num(value()?)?,
             "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,
             "--row" => s.row = true,
@@ -262,6 +265,10 @@ fn run(
     q.wait = Some(n + 1);
     if (11..=11 + shot.frames).contains(&n) {
         began.push(std::time::Instant::now());
+        if let (Some([x, y, z, yaw, pitch]), true) = (shot.stage.at, shot.go > 0.0) {
+            let way = shot.go * began[0].elapsed().as_secs_f32();
+            s.stage(&Stage { at: Some([x - yaw.sin() * way, y, z - yaw.cos() * way, yaw, pitch]), ..default() });
+        }
     }
     if n == 8 {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path));
@@ -271,7 +278,7 @@ fn run(
         began.clear();
         if !ms.is_empty() {
             ms.sort_by(f32::total_cmp);
-            info!("кадр: середина {:.2} мс, худшие 5% от {:.2} мс", ms[ms.len() / 2], ms[ms.len() * 95 / 100]);
+            info!("кадр: середина {:.2} мс, худшие 5% от {:.2} мс, худший 1% от {:.2} мс", ms[ms.len() / 2], ms[ms.len() * 95 / 100], ms[ms.len() * 99 / 100]);
         }
         q.list.remove(0);
         q.wait = None;

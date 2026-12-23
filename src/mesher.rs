@@ -167,6 +167,14 @@ impl Buf {
     pub fn quads(&self) -> usize {
         self.pos.len() / 4
     }
+    /// Место ещё под n граней.
+    fn room(&mut self, n: usize) {
+        self.pos.reserve(n * 4);
+        self.normal.reserve(n * 4);
+        self.uv.reserve(n * 4);
+        self.tint.reserve(n * 4);
+        self.index.reserve(n * 6);
+    }
     /// Углы по кругу против часовой стрелки, если смотреть с лица.
     pub(crate) fn quad(&mut self, p: [V3; 4], n: V3, uv: [[f32; 2]; 4], tint: [[u8; 4]; 4]) {
         let k = self.pos.len() as u32;
@@ -454,11 +462,10 @@ fn cube_light(r: &Region, l: &Light, c: Cell) -> [[f32; 3]; 8] {
     std::array::from_fn(|k| knot(r, l, [c[0] + (k & 1) as i32, c[1] + (k >> 1 & 1) as i32, c[2] + (k >> 2 & 1) as i32]))
 }
 fn mix(q: &[[f32; 3]; 8], p: V3, layer: L) -> [u8; 4] {
-    let mut o = [0.0; 3];
-    for (k, v) in q.iter().enumerate() {
-        let w = (0..3).map(|i| if k >> i & 1 == 1 { p[i].clamp(0.0, 1.0) } else { 1.0 - p[i].clamp(0.0, 1.0) }).product::<f32>();
-        (0..3).for_each(|i| o[i] += v[i] * w);
-    }
+    let [x, y, z] = p.map(|v| v.clamp(0.0, 1.0));
+    let to = |a: V3, b: V3, t: f32| -> V3 { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
+    let row = |k: usize| to(q[k], q[k + 1], x);
+    let o = to(to(row(0), row(2), y), to(row(4), row(6), y), z);
     [o[0] as u8, o[1] as u8, o[2] as u8, layer as u8]
 }
 
@@ -714,14 +721,21 @@ fn finish(r: &Region, l: &Light, rooms: &Rooms, level: usize, trim: Trim, m: &mu
         }
         lit[*s as usize - 1]
     };
+    // Соседние вершины почти всегда в одной клетке: свет её углов держим под рукой.
+    let (mut last, mut cube) = ([i32::MIN; 3], [[0.0; 3]; 8]);
     rooms.build(r, level as i32, trim, |c, quads: Vec<Quad>| {
-        for q in quads {
+        m.solid.room(quads.len());
+        for q in &quads {
             let tint = std::array::from_fn(|i| {
                 let near: V3 = std::array::from_fn(|k| q.at[i][k] + q.normal[i][k] * 0.02);
-                let cell = near.map(|v| v.floor() as i32);
+                // floor() здесь — вызов функции, а вершин сотни тысяч.
+                let cell = near.map(|v| v as i32 - i32::from(v < v as i32 as f32));
                 let at = add(c, cell);
-                let light = &std::array::from_fn(|k| light([at[0] + (k & 1) as i32, at[1] + (k >> 1 & 1) as i32, at[2] + (k >> 2 & 1) as i32]));
-                let mut t = mix(light, std::array::from_fn(|k| near[k] - cell[k] as f32), q.layer);
+                if at != last {
+                    cube = std::array::from_fn(|k| light([at[0] + (k & 1) as i32, at[1] + (k >> 1 & 1) as i32, at[2] + (k >> 2 & 1) as i32]));
+                    last = at;
+                }
+                let mut t = mix(&cube, std::array::from_fn(|k| near[k] - cell[k] as f32), q.layer);
                 (0..3).for_each(|k| t[k] = (t[k] as f32 * q.gain).min(255.0) as u8);
                 t
             });
@@ -1017,34 +1031,43 @@ pub(crate) mod tests {
         for x in (0..world::NX).step_by(S as usize) {
             for z in (0..world::NZ).step_by(S as usize) {
                 let r = Region::cut(&w, x, z);
-                let mut t = vec![std::time::Instant::now()];
-                let mut lap = || t.push(std::time::Instant::now());
-                let k = Shell::new(&r);
-                lap();
-                let mut l = Light::new(&r);
-                l.lend(&r, &k);
-                lap();
-                let rooms = Rooms::new(&r);
-                lap();
-                let mut m: [ChunkMesh; LEVELS] = Default::default();
-                (0..LEVELS).for_each(|v| faces(&r, &l, &k, &rooms, v, true, |f| emit(&mut m[v], f)));
-                lap();
-                (0..LEVELS).for_each(|v| shapes(&r, &l, &k, v, true, Trim::Full(2), &mut m[v]));
-                lap();
-                (0..LEVELS).for_each(|v| relief::build(&r, &l, &k, v, Detail::Fine, true, &mut m[v]));
-                lap();
-                (0..LEVELS).for_each(|v| plants(&r, &l, &k, v, true, &mut m[v]));
-                lap();
-                (0..LEVELS).for_each(|v| finish(&r, &l, &rooms, v, Trim::Full(2), &mut m[v]));
-                lap();
-                let ms: Vec<f32> = t.windows(2).map(|p| (p[1] - p[0]).as_secs_f32() * 1000.0).collect();
-                rows.push((ms.iter().sum::<f32>(), ms, (x, z), m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.grass.quads()).sum::<usize>()));
+                // Лучшее из трёх: процессор занят не только нами.
+                let (mut ms, mut quads) = (vec![f32::MAX; 9], 0);
+                for _ in 0..3 {
+                    let mut t = vec![std::time::Instant::now()];
+                    let mut lap = || t.push(std::time::Instant::now());
+                    let k = Shell::new(&r);
+                    lap();
+                    let mut l = Light::new(&r);
+                    l.lend(&r, &k);
+                    lap();
+                    let rooms = Rooms::new(&r);
+                    lap();
+                    let mut m: [ChunkMesh; LEVELS] = Default::default();
+                    (0..LEVELS).for_each(|v| faces(&r, &l, &k, &rooms, v, true, |f| emit(&mut m[v], f)));
+                    lap();
+                    (0..LEVELS).for_each(|v| shapes(&r, &l, &k, v, true, Trim::Full(2), &mut m[v]));
+                    lap();
+                    (0..LEVELS).for_each(|v| relief::build(&r, &l, &k, v, Detail::Fine, true, &mut m[v]));
+                    lap();
+                    (0..LEVELS).for_each(|v| plants(&r, &l, &k, v, true, &mut m[v]));
+                    lap();
+                    (0..LEVELS).for_each(|v| finish(&r, &l, &rooms, v, Trim::Full(2), &mut m[v]));
+                    lap();
+                    let mut n = 0;
+                    (0..LEVELS).for_each(|v| rooms.build(&r, v as i32, Trim::Full(2), |_, q| n += q.len()));
+                    assert!(n < usize::MAX);
+                    lap();
+                    ms.iter_mut().zip(t.windows(2)).for_each(|(m, p)| *m = m.min((p[1] - p[0]).as_secs_f32() * 1000.0));
+                    quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.grass.quads()).sum::<usize>();
+                }
+                rows.push((ms.iter().take(8).sum::<f32>(), ms, (x, z), quads));
             }
         }
         rows.sort_by(|a, b| b.0.total_cmp(&a.0));
         let n = rows.len() as f32;
-        println!("всего | рельеф свет комнаты грани фигуры отделка растения мебель");
-        println!("среднее {:.1} | {:.1?}", rows.iter().map(|r| r.0).sum::<f32>() / n, (0..8).map(|i| rows.iter().map(|r| r.1[i]).sum::<f32>() / n).collect::<Vec<_>>());
+        println!("всего | рельеф свет комнаты грани фигуры отделка растения мебель, мебель без света");
+        println!("среднее {:.1} | {:.1?}", rows.iter().map(|r| r.0).sum::<f32>() / n, (0..9).map(|i| rows.iter().map(|r| r.1[i]).sum::<f32>() / n).collect::<Vec<_>>());
         for r in rows.iter().take(6) {
             println!("{:.1} | {:.1?} {:?} граней {}", r.0, r.1, r.2, r.3);
         }
