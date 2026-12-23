@@ -647,6 +647,7 @@ impl City {
                         self.clear_away(p, n.0, y, n.1);
                         (0..3).for_each(|h| self.put(p, g.0, y + h, g.1, B::Air));
                         self.put(p, g.0, y - 1, g.1, B::Floor);
+                        self.unblock(p, vec![n], y, body);
                     }
                     None => q.iter().for_each(|c| (0..3).for_each(|h| self.put(p, c.0, y + h, c.1, look.wall))),
                 }
