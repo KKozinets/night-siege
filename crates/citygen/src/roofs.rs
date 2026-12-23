@@ -184,7 +184,7 @@ impl City {
         }
     }
     /// Где поставить лестницу до высоты y: глухая стена от земли, наверху есть куда ступить. Клетка у земли и столбец стены.
-    fn foothold(&self, r: Rect, y: i32) -> Option<(Cell, (i32, i32))> {
+    pub(crate) fn foothold(&self, r: Rect, y: i32) -> Option<(Cell, (i32, i32))> {
         let bare = |c: Cell| matches!(self.w.get(c), B::Air | B::Leaves | B::Pine);
         let fits = |x: i32, z: i32, (a, b): (i32, i32)| {
             let wall = |h: i32| self.w.get([x + a, h, z + b]);

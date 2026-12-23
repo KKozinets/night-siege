@@ -10,10 +10,16 @@
         (block: Fridge, items: [(Sausage, 0.25), (Bread, 0.18), (Can, 0.053), (Water, 0.17)]),
         (block: Cabinet, places: [Hospital], items: [(Bandage, 0.25), (Medkit, 0.05), (Painkiller, 0.12), (Splint, 0.08), (Tourniquet, 0.08), (Antibiotic, 0.03)]),
         (block: Cabinet, items: [(Can, 0.062), (Grain, 0.088), (Rusk, 0.07), (Water, 0.068), (Bottle, 0.12), (Knife, 0.02), (Burner, 0.003)]),
-        (block: MedBox, places: [Hospital], items: [(Bandage, 0.35), (Medkit, 0.08), (Painkiller, 0.2), (Charcoal, 0.1), (Tourniquet, 0.12), (Splint, 0.06), (Antibiotic, 0.08)]),
+        (block: MedBox, places: [Hospital, Army], items: [(Bandage, 0.35), (Medkit, 0.08), (Painkiller, 0.2), (Charcoal, 0.1), (Tourniquet, 0.12), (Splint, 0.06), (Antibiotic, 0.08)]),
         (block: MedBox, items: [(Bandage, 0.06), (Painkiller, 0.04), (Charcoal, 0.03), (Medkit, 0.003), (Tourniquet, 0.004), (Antibiotic, 0.002)]),
         (block: Wardrobe, items: [(Jacket, 0.05), (Backpack, 0.02), (SleepBag, 0.01), (Boards, 0.03), (Vest, 0.002), (Bat, 0.006), (Ammo, 0.03), (Ammo45, 0.015), (Buck, 0.02), (SportBow, 0.0006), (Arrow, 0.002)]),
-        (block: Locker, places: [Police], items: [(Pistol, 0.1), (Pistol45, 0.03), (Revolver, 0.02), (Rifle, 0.008), (Ammo, 0.35), (Ammo45, 0.12), (Ammo545, 0.08), (Silencer, 0.02), (Grenade, 0.02), (Vest, 0.1), (Tourniquet, 0.1)]),
+        (block: Locker, places: [Police], items: [(Pistol, 0.13), (Pistol45, 0.04), (Revolver, 0.03), (Rifle, 0.008), (Ammo, 0.35), (Ammo45, 0.12), (Ammo545, 0.08), (Silencer, 0.02), (Grenade, 0.02), (Vest, 0.1), (Tourniquet, 0.1)]),
+        // Войсковая часть. Железные шкафы стоят только в оружейной, остальное по казарме, ангару и вышкам.
+        (block: Locker, places: [Army], items: [(Rifle, 0.55), (Carbine, 0.3), (Pistol, 0.4), (MachineGun, 0.05), (Ammo545, 0.8), (Ammo762, 0.4), (Ammo, 0.5), (Grenade, 0.35), (Vest, 0.35), (Silencer, 0.05)]),
+        (block: Crate, places: [Army], items: [(Ammo545, 0.2), (Ammo762, 0.12), (Rifle, 0.05), (Carbine, 0.03), (Grenade, 0.06), (Vest, 0.05), (Boards, 0.1), (Can, 0.1), (Crowbar, 0.03)]),
+        (block: Cabinet, places: [Army], items: [(Pistol, 0.02), (Ammo, 0.07), (Can, 0.06), (Rusk, 0.07), (Water, 0.06), (Bottle, 0.08), (Knife, 0.03), (Tourniquet, 0.05)]),
+        (block: Wardrobe, places: [Army], items: [(Jacket, 0.15), (Vest, 0.12), (Backpack, 0.1), (SleepBag, 0.05)]),
+        (block: Shelf, places: [Army], items: [(Can, 0.12), (Grain, 0.08), (Rusk, 0.1), (Water, 0.08), (Tablets, 0.03), (Bottle, 0.06)]),
         (block: Locker, places: [Gas], items: [(Fuel, 1.0), (Fuel, 0.4)]),
         (block: Locker, places: [Garage], items: [(Battery, 0.3), (Fuel, 0.15), (Axe, 0.08), (Crowbar, 0.12), (Sledge, 0.06), (GasTank, 0.05)]),
         (block: Shelf, places: [Garage], items: [(Boards, 0.2), (Axe, 0.04), (Bottle, 0.15), (Burner, 0.02), (Crowbar, 0.05), (Snare, 0.02)]),
@@ -41,6 +47,8 @@
         (item: Battery, places: [Garage], count: 5),
         (item: Fuel, places: [Gas, Garage], count: 8),
     ],
+    // В каждом участке, где не выпало ни одного ствола, в шкафу лежит этот.
+    duty: (item: Pistol, block: Locker, places: [Police]),
     // Ключи от машины: шкаф в другом доме на том же берегу, от min до max клеток от старта.
     key: (block: Wardrobe, min: 60, max: 230),
     // Немного вещей в ближайших к старту ящиках, по одной в каждом.

@@ -1,5 +1,6 @@
 //! Город целиком: рельеф и вода, окрестности, дома с комнатами и мебелью, старт и машина.
 //! Улицы и кварталы лежат в roads.rs, застройка кварталов в quarters.rs.
+use crate::army::Base;
 use crate::houses::*;
 use crate::roads::*;
 use crate::villa::Villa;
@@ -20,6 +21,8 @@ pub enum Kind {
     Gas,
     Car,
     Yard,
+    /// Войсковая часть.
+    Army,
 }
 
 /// Кто жил в квартире: от этого зависит мебель и добыча.
@@ -76,6 +79,16 @@ impl Rect {
     }
 }
 
+/// Вещь, которую не сложить из блоков: клиент рисует её деталями поверх них.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Fitting {
+    /// Табличка с названием части. Клетка — перед забором, посередине таблички.
+    Sign,
+    /// Колёса, башня и фары. Клетка — середина носа машины.
+    Btr,
+    Truck,
+}
+
 /// Здание, которое улей и карта называют по имени.
 #[derive(Clone, Debug, Hash)]
 pub struct Place {
@@ -103,6 +116,8 @@ pub struct City {
     pub nests: Vec<Cell>,
     /// Ворота в карантинной стене на концах шоссе.
     pub gates: Vec<Cell>,
+    /// Что клиент дорисовывает поверх блоков: вещь, её клетка и куда она смотрит (0 север, 1 юг, 2 запад, 3 восток).
+    pub fittings: Vec<(Fitting, Cell, u8)>,
     pub(crate) river: Vec<i32>,
     /// Расстояние до воды, не больше 60; 0 в воде.
     shore: Vec<u8>,
@@ -172,16 +187,17 @@ impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
         let river = River { base: c.r.range(NX * 2 / 5, NX * 3 / 5) as f32, p: [c.r.f() * 6.3, c.r.f() * 6.3] };
         let bones = Bones::new(&mut c.r, &river);
         c.plan.enclose(&bones.ring);
-        let farms = c.ground(&river, &bones);
+        let (farms, base) = c.ground(&river, &bones);
         c.network(bones);
         c.quarters();
-        c.country(&farms);
+        c.country(&farms, &base);
         c.number_flats();
         c.stories();
+        c.army_notes(&base);
         c.finish();
         c.climbs();
         // Разметка стройки больше не нужна.
@@ -195,11 +211,11 @@ impl City {
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
         // built, busy, sides и parks нужны только стройке, дальше их никто не читает.
-        let City { w: _, boxes, flats, places, blocks, bridges, spans, start, car, notes: _, nests, gates, river, shore, built: _, plan, busy: _, sides: _, parks: _, core, theme, last: _, r } = self;
+        let City { w: _, boxes, flats, places, blocks, bridges, spans, start, car, notes: _, nests, gates, fittings, river, shore, built: _, plan, busy: _, sides: _, parks: _, core, theme, last: _, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
         (boxes, flats, places, blocks, bridges, spans, start, car).hash(d);
-        (nests, gates, river, shore, core, theme, r.0).hash(d);
+        (nests, gates, fittings, river, shore, core, theme, r.0).hash(d);
         plan.digest(d);
     }
 
@@ -236,14 +252,14 @@ impl City {
         r.x0 > 5 && r.z0 > 5 && r.x1 < NX - 6 && r.z1 < NZ - 6 && (r.z0..=r.z1).all(|z| (r.x0..=r.x1).all(|x| !self.wet(x, z, 4) && self.w.get([x, G + 1, z]) == B::Air && self.w.get([x, G, z]) != B::Air))
     }
 
-    /// Расстояние до города: улиц, кварталов и железной дороги. Не больше max.
-    fn town(&self, max: u8) -> Vec<u8> {
-        let on: Vec<bool> = (0..NX * NZ).map(|i| self.plan.inner[i as usize] || self.plan.part[i as usize] != Part::None || self.w.get([i % NX, G, i / NX]) == B::Rail).collect();
+    /// Расстояние до города и части: улиц, кварталов, железной дороги, забора. Не больше max.
+    fn town(&self, max: u8, base: &Base) -> Vec<u8> {
+        let on: Vec<bool> = (0..NX * NZ).map(|i| self.plan.inner[i as usize] || self.plan.part[i as usize] != Part::None || self.w.get([i % NX, G, i / NX]) == B::Rail || base.near(i % NX, i / NX, 0)).collect();
         spread_from(&on, max)
     }
 
-    /// Рельеф и вода. Возвращает участки деревень вдоль шоссе.
-    fn ground(&mut self, river: &River, bones: &Bones) -> Vec<Rect> {
+    /// Рельеф и вода. Возвращает участки деревень вдоль шоссе и место войсковой части.
+    fn ground(&mut self, river: &River, bones: &Bones) -> (Vec<Rect>, Base) {
         let p: Vec<f32> = (0..12).map(|_| self.r.f() * 6.3).collect();
         self.river = (0..NZ).map(|z| river.x(z as f32) as i32).collect();
         let mut water = vec![false; (NX * NZ) as usize];
@@ -284,13 +300,14 @@ impl City {
                 farms.push(Rect::new(cx - w / 2, cz - h / 2, cx + w / 2, cz + h / 2));
             }
         }
-        // Озёра с неровным берегом, подальше от деревень и шоссе.
+        let base = self.army_site(&water, &mut farms);
+        // Озёра с неровным берегом, подальше от деревень, части и шоссе.
         let mut lakes = 0;
         for _ in 0..300 {
             let (x, z, r) = (self.r.range(40, NX - 40), self.r.range(40, NZ - 40), self.r.range(14, 34));
             let out = x + r + 14 < A || x - r - 14 > E || z + r + 14 < A || z - r - 14 > E;
             let road = hx.iter().any(|h| (h - x).abs() < r + 16) || hz.iter().any(|h| (h - z).abs() < r + 16);
-            let farm = farms.iter().any(|f| x + r + 8 > f.x0 && x - r - 8 < f.x1 && z + r + 8 > f.z0 && z - r - 8 < f.z1);
+            let farm = farms.iter().chain([&base.r, &base.road]).any(|f| x + r + 8 > f.x0 && x - r - 8 < f.x1 && z + r + 8 > f.z0 && z - r - 8 < f.z1);
             if !out || road || farm || lakes >= 7 {
                 continue;
             }
@@ -314,7 +331,7 @@ impl City {
             for x in 0..NX {
                 let city = (A - 3..=E + 3).contains(&x) && (A - 3..=E + 3).contains(&z);
                 let road = (z < C && (x - hx[0]).abs() < 9) || (z > C && (x - hx[1]).abs() < 9) || (x < C && (z - hz[0]).abs() < 9) || (x > C && (z - hz[1]).abs() < 9);
-                flat[at(x, z)] = city || road || water[at(x, z)] || farms.iter().any(|f| x >= f.x0 - 3 && x <= f.x1 + 3 && z >= f.z0 - 3 && z <= f.z1 + 3) || x < 6 || z < 6 || x > NX - 7 || z > NZ - 7;
+                flat[at(x, z)] = city || road || water[at(x, z)] || base.near(x, z, 6) || farms.iter().any(|f| x >= f.x0 - 3 && x <= f.x1 + 3 && z >= f.z0 - 3 && z <= f.z1 + 3) || x < 6 || z < 6 || x > NX - 7 || z > NZ - 7;
             }
         }
         let far = spread_from(&flat, 90);
@@ -387,11 +404,11 @@ impl City {
                 }
             }
         }
-        farms
+        (farms, base)
     }
 
-    /// Всё за чертой города: деревни, поля, лес, избушки.
-    fn country(&mut self, farms: &[Rect]) {
+    /// Всё за чертой города: деревни, поля, лес, избушки, войсковая часть.
+    fn country(&mut self, farms: &[Rect], base: &Base) {
         let names = ["Ольховка", "Берёзовка", "Сосновка", "Заречье", "Малинино", "Лисьи Горки", "Дубрава", "Тихий Хутор"];
         for (i, f) in farms.iter().enumerate() {
             self.blocks.push((*f, District::Hamlet));
@@ -417,6 +434,9 @@ impl City {
             for (x0, x1) in [(f.x0 - 34, f.x0 - 6), (f.x1 + 6, f.x1 + 34)] {
                 for x in x0.max(4)..x1.min(NX - 4) {
                     for z in f.z0..=f.z1 {
+                        if base.near(x, z, 6) {
+                            continue;
+                        }
                         let t = self.ground_at(x, z);
                         if self.w.get([x, t, z]) == B::Grass && self.w.get([x, t + 1, z]) == B::Air && (!(A - 4..=E + 4).contains(&x) || !(A - 4..=E + 4).contains(&z)) {
                             self.w.put(x, t, z, B::Dirt);
@@ -437,7 +457,7 @@ impl City {
             let (x, z) = (self.r.range(12, NX - 26), self.r.range(12, NZ - 26));
             let r = Rect::new(x, z, x + self.r.range(8, 11), z + self.r.range(8, 10));
             let near = Rect::new(r.x0 - 3, r.z0 - 3, r.x1 + 3, r.z1 + 3);
-            if (x > A - 16 && x < E + 4 && z > A - 16 && z < E + 4) || !self.free(near) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| self.w.get([x, G, z]) != B::Grass)) {
+            if (x > A - 16 && x < E + 4 && z > A - 16 && z < E + 4) || !self.free(near) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| base.near(x, z, 8))) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| self.w.get([x, G, z]) != B::Grass)) {
                 continue;
             }
             huts += 1;
@@ -446,8 +466,9 @@ impl City {
             self.cottage(r, face, wall);
             self.name(r, Kind::Village, 1, "избушка в лесу", "опушка");
         }
+        self.army(base);
         // Лес начинается сразу за объездной: густота меняется пятнами, на холмах ели.
-        let near = self.town(12);
+        let near = self.town(12, base);
         let p = [self.r.f() * 6.3, self.r.f() * 6.3];
         // У карантинной стены лес вырублен: с ветвей на неё перебирались бы.
         for z in (12..NZ - 14).step_by(3) {
@@ -720,6 +741,9 @@ impl City {
         }
         if self.plan.inner(x, z) {
             return District::Center.name();
+        }
+        if self.places.iter().any(|p| p.kind == Kind::Army && p.r.has(x, z)) {
+            return "Войсковая часть";
         }
         let near = self.blocks.iter().any(|b| b.1 == District::Hamlet && x > b.0.x0 - 8 && x < b.0.x1 + 8 && z > b.0.z0 - 8 && z < b.0.z1 + 8);
         if near { "Деревня" } else { "Лес" }

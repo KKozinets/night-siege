@@ -21,7 +21,7 @@ impl City {
         }
     }
     /// Коробка со стенами и плоской крышей: h — высота внутри. Отделка: стена, карниз, пол.
-    fn case(&mut self, p: Pen, a: (i32, i32), b: (i32, i32), h: i32, (wall, trim, floor): (B, B, B)) {
+    pub(crate) fn case(&mut self, p: Pen, a: (i32, i32), b: (i32, i32), h: i32, (wall, trim, floor): (B, B, B)) {
         for u in a.0..=b.0 {
             for v in a.1..=b.1 {
                 let edge = u == a.0 || u == b.0 || v == a.1 || v == b.1;
