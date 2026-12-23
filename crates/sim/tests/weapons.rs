@@ -206,9 +206,11 @@ fn arrows_fly_in_an_arc_and_can_be_picked_up() {
     give(&mut g, Item::Arrow, 40);
     g.players[0].weapon = Some(Item::SportBow);
     let mut hits = 0;
+    let post = g.horde.bodies[0].p;
     for _ in 0..20 {
         let b = &mut g.horde.bodies[0];
-        (b.hp, b.mode) = (1000.0, Mode::Duty);
+        // Раненое тело приходит в себя и уходит с площадки по городу под ней: на каждый выстрел оно снова стоит на месте.
+        (b.hp, b.mode, b.p, b.stun) = (1000.0, Mode::Duty, post, 1e6);
         // Поправка на падение стрелы: 20 клеток при скорости 38 — полсекунды.
         let i = aim(&g, 0, 1.1 + 1.36);
         run(&mut g, 1.6, Input { attack: true, ..i });
@@ -409,15 +411,19 @@ fn thrown_stone_breaks_a_window_and_stays() {
 fn guns_are_rare() {
     // L-05: за оружием идут в войсковую часть и в полицию. Кроме них и тайников стволы единицы, автоматов и пулемётов там нет.
     use citygen::{Kind, Theme};
-    let (mut out, mut auto) = (0, 0);
+    let (mut out, mut auto, mut chance) = (0, 0, 0.0);
     for seed in 1..=4 {
         let g = Game::new(seed);
+        let loud = |i: &Item| matches!(i, Item::Rifle | Item::MachineGun);
+        let hoard: f32 = g.rules.loot.themes.iter().filter(|t| t.theme == Theme::Stash).flat_map(|t| &t.items).filter(|t| loud(&t.0)).map(|t| t.1).sum();
         let guns = |c: &world::Cell| g.loot[c].iter().filter(|i| g.rules.weapon(**i).is_some_and(|w| w.gun())).count();
         let inside = |p: &citygen::Place, only: Option<B>| g.c.boxes.iter().map(|b| b.0).filter(|c| p.r.has(c[0], c[2]) && only.is_none_or(|b| g.c.w.get(*c) == b)).collect::<Vec<world::Cell>>();
         for (c, k, t) in &g.c.boxes {
             if !matches!(k, Kind::Police | Kind::Army) {
-                auto += g.loot[c].iter().filter(|i| matches!(i, Item::Rifle | Item::MachineGun)).count();
-                if *t != Theme::Stash {
+                if *t == Theme::Stash {
+                    chance += hoard;
+                } else {
+                    auto += g.loot[c].iter().filter(|i| loud(i)).count();
                     out += guns(c);
                 }
             }
@@ -433,7 +439,9 @@ fn guns_are_rare() {
         assert!(n >= 4 && m * all.len() > 3 * n * safe.len(), "сид {seed}: в части стволов {n}, в оружейной {m}");
     }
     assert!((4..=36).contains(&out), "за 4 города вне оружейных мест {out}");
-    assert!(auto <= 2, "автоматов и пулемётов вне части и полиции за 4 города {auto}");
+    assert_eq!(auto, 0, "автоматы и пулемёты вне части, полиции и тайников");
+    // В тайниках их один на три города. Считаем шанс, а не находки: на четырёх городах три штуки выпадают и так.
+    assert!(chance <= 1.5, "автоматов и пулемётов в тайниках за 4 города в среднем {chance}");
 }
 
 #[test]

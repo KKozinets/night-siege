@@ -235,6 +235,29 @@ impl City {
             }
         }
     }
+    /// Стремянка на чердаке под окном в скате, по одной на дом: разбив стекло, человек открывает дорогу и телам.
+    /// Без неё ряд скатных крыш вплотную — большое место, куда улей не поднимется.
+    pub(crate) fn hatches(&mut self) {
+        for r in self.places.iter().map(|p| p.r).collect::<Vec<_>>() {
+            let w = &self.w;
+            let under = |x: i32, z: i32| {
+                let b = (G + FLOOR + 3..NY - 3).rev().find(|&y| w.get([x, y, z]) != B::Air)?;
+                // Стекло лежит в скате, и на него шагают с нижней ступени.
+                let step = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(a, c)| w.stand([x + a, b, z + c]) && (b + 2..NY).all(|y| w.get([x + a, y, z + c]) == B::Air));
+                let y = (b - 8..b).rev().find(|&y| w.get([x, y, z]) != B::Air)? + 1;
+                // Ящик за стремянкой рукой не достать, проход у двери она стеснит.
+                let clear = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(a, c)| {
+                    let n = w.get([x + a, y, z + c]);
+                    !n.loot() && !matches!(n, B::Door | B::Locked | B::Boards | B::Ladder)
+                });
+                (w.get([x, b, z]) == B::Glass && step && b - y >= 2 && w.stand([x, y, z]) && clear).then_some((y, b))
+            };
+            let spot = (r.z0..=r.z1).flat_map(|z| (r.x0..=r.x1).map(move |x| (x, z))).find_map(|(x, z)| under(x, z).map(|h| (x, z, h)));
+            if let Some((x, z, (y, b))) = spot {
+                (y..b).for_each(|h| self.w.put(x, h, z, B::Ladder));
+            }
+        }
+    }
     /// Обрывки карнизов и щели между домами: на них выпрыгивают из окна соседа, а дальше ни шагнуть, ни спрыгнуть.
     /// Карниз убирают, щель закладывают той же стеной.
     pub(crate) fn ledges(&mut self) {
@@ -264,7 +287,7 @@ impl City {
                             let to = if fits(w, n) {
                                 (0..=SAFE).map(|h| [n[0], n[1] - h, n[2]]).take_while(|n| opens(w, *n)).find(|n| w.get([n[0], n[1] - 1, n[2]]).solid() || w.rung(*n))
                             } else {
-                                Some(up).filter(|_| fits(w, up) && opens(w, [c[0], c[1] + 2, c[2]]))
+                                (fits(w, up) && opens(w, [c[0], c[1] + 2, c[2]])).then_some(up)
                             };
                             if let Some(to) = to && !all.contains(&to) {
                                 all.push(to);
