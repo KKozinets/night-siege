@@ -152,9 +152,69 @@ pub enum B {
     Rope,
     /// Окно за решёткой: видно насквозь, но ни человек, ни тело не пролезет, пока решётку не выломают.
     Grate,
+    // Обстановка, которую нельзя обыскать. Рисует её `src/pieces.rs`, расставляет `citygen::dwellers`.
+    /// Дом: кресло, письменный стол, тумбочка, стиральная машина, пианино на две клетки, растение в кадке, торшер,
+    /// вешалка с одеждой, детская кроватка, игрушки, трюмо, камин, печь-голландка, велосипед на две клетки, тренажёр,
+    /// аквариум, напольные часы, швейная машина, гладильная доска, чемоданы, мольберт, гитара, бельё в корзине, бойлер.
+    Armchair,
+    Desk,
+    Nightstand,
+    Washer,
+    Piano,
+    Plant,
+    Torchere,
+    Hanger,
+    Crib,
+    Toys,
+    Vanity,
+    Hearth,
+    Kiln,
+    Bike,
+    Trainer,
+    Aquarium,
+    Clock,
+    Sewing,
+    Ironing,
+    Bags,
+    Easel,
+    Guitar,
+    Laundry,
+    Boiler,
+    /// Магазины и учреждения: касса, морозильный ларь, торговый автомат, кулер, копир, капельница, кресло-каталка, ширма,
+    /// каталка на две клетки.
+    Till,
+    Freezer,
+    Vending,
+    Cooler,
+    Copier,
+    Drip,
+    Wheelchair,
+    Divider,
+    Gurney,
+    /// Цеха и гаражи: бочка, мешки, станок, покрышки, газовые баллоны.
+    Barrel,
+    Sacks,
+    Lathe,
+    Tyres,
+    Cylinders,
+    /// Улица: таксофон, почтовый ящик, мусорный бак, качалка на пружине, теннисный стол на две клетки, вазон с цветами.
+    Booth,
+    Postbox,
+    Dumpster,
+    Rocker,
+    PingPong,
+    Planter,
 }
 
 impl B {
+    /// Обстановка без ящиков: из `pieces.rs`.
+    pub fn thing(self) -> bool {
+        (B::Armchair as u8..=B::Planter as u8).contains(&(self as u8))
+    }
+    /// Вещь в две клетки высотой.
+    pub fn high(self) -> bool {
+        matches!(self, B::Kiln | B::Clock | B::Vending | B::Divider | B::Booth | B::Boiler)
+    }
     /// Сквозь блок проходят тела. Дверь они открывают сами.
     pub fn pass(self) -> bool {
         matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle | B::Flowers | B::Steel | B::SteelOpen | B::SteelLocked | B::Prop | B::Mat | B::Puddle | B::Sash | B::Rope)
@@ -166,6 +226,7 @@ impl B {
     /// Сквозь блок видно.
     pub fn clear(self) -> bool {
         matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers | B::SteelOpen | B::Mat | B::Remains | B::Puddle | B::Sash | B::Rope | B::Grate)
+            || matches!(self, B::Torchere | B::Crib | B::Toys | B::Bike | B::Trainer | B::Ironing | B::Bags | B::Easel | B::Guitar | B::Laundry | B::Drip | B::Wheelchair | B::Rocker | B::PingPong)
     }
     /// Решётчатый забор: сквозь него видно, стреляют и достают руками.
     pub fn rail(self) -> bool {
