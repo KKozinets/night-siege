@@ -30,7 +30,7 @@ impl City {
             if !dry || !soil || !open(self, p.rect((19, -14), (30, -12))) || !open(self, p.rect((w + 1, -11), (w + 6, -1))) {
                 continue;
             }
-            let free = (0..2).filter(|k| open(self, p.rect((3 + k * 16, near.0), (17 + k * 16, near.1)))).count() as i32;
+            let free = (0..2).filter(|k| open(self, p.rect((3 + k * 16, near.0 - 1), (17 + k * 16, near.1)))).count() as i32;
             can.push((free * 1000 - (x + w / 2 - C).abs() + self.r.range(0, 160), x));
         }
         let Some(&(_, x)) = can.iter().max() else { return };
@@ -68,7 +68,8 @@ impl City {
         self.terminal(p, (w, d));
         for k in 0..2 {
             let u = 3 + k * 16;
-            if open(self, p.rect((u, near.0), (u + 14, near.1))) {
+            // И дальний путь рядом пуст: иначе вагон закроет двери тому, что стоит за ним.
+            if open(self, p.rect((u, near.0 - 1), (u + 14, near.1))) {
                 self.coach(p, u, near);
             }
         }
@@ -245,7 +246,7 @@ impl City {
             }
         }
         self.opening(p, (39, 4), (41, 4), y, 3);
-        self.goods(p, y, &Room::new(Rect::new(37, 10, 43, back - 1), vec![(37, 11)]), &[B::Crate, B::Shelf, B::Crate], k);
+        self.goods(p, y, &Room::new(Rect::new(37, 11, 43, back - 1), vec![(37, 11)]), &[B::Crate, B::Shelf, B::Crate], k);
         self.screen(p, (37, 5), (37, back - 1), y2);
         self.door(p, 37, y2, 8);
         let post = Room::new(Rect::new(31, 5, 36, back - 1), vec![(31, back - 2), (36, 8)]);

@@ -22,6 +22,10 @@
         (block: Shelf, places: [Army], items: [(Can, 0.12), (Grain, 0.08), (Rusk, 0.1), (Water, 0.08), (Tablets, 0.03), (Bottle, 0.06)]),
         (block: Locker, places: [Gas], items: [(Fuel, 1.0), (Fuel, 0.4)]),
         (block: Locker, places: [Garage], items: [(Battery, 0.3), (Fuel, 0.15), (Axe, 0.08), (Crowbar, 0.12), (Sledge, 0.06), (GasTank, 0.05)]),
+        // В ячейках банка люди прятали еду и лекарства. Остальные шкафы новых зданий служебные.
+        (block: Locker, places: [Bank], items: [(Can, 0.12), (Water, 0.12), (Painkiller, 0.06), (Antibiotic, 0.02), (Tablets, 0.03), (Ammo, 0.03)]),
+        (block: Locker, places: [Service, Grain, Bath], items: [(Crowbar, 0.1), (Axe, 0.05), (Sledge, 0.04), (Burner, 0.03), (Bottle, 0.1)]),
+        (block: Locker, places: [Station, Mall, Post, Museum, Circus, Office, Jail], items: [(Water, 0.1), (Bandage, 0.06), (Bottle, 0.1), (Jacket, 0.05), (Knife, 0.03), (Alarm, 0.02)]),
         (block: Shelf, places: [Garage], items: [(Boards, 0.2), (Axe, 0.04), (Bottle, 0.15), (Burner, 0.02), (Crowbar, 0.05), (Snare, 0.02)]),
         (block: Shelf, places: [Market, Shop], items: [(Can, 0.1), (Water, 0.24), (Rusk, 0.088), (Grain, 0.088), (Bottle, 0.1), (Tablets, 0.01), (Burner, 0.01), (Firecracker, 0.02), (Alarm, 0.02), (Siren, 0.01)]),
         (block: Shelf, items: [(Bottle, 0.06), (Bandage, 0.01), (Can, 0.01), (Tablets, 0.003), (Alarm, 0.006), (Boombox, 0.002), (Firecracker, 0.002)]),

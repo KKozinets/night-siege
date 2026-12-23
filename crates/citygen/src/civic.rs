@@ -95,6 +95,9 @@ impl Civic {
 impl City {
     /// Ставит особенные здания: вокзал у железной дороги, остальные в кварталы, где ещё нет ничего приметного.
     pub(crate) fn civic(&mut self, blocks: &[Block], used: &mut [bool]) {
+        // Случай у них свой: от убранства вокзала остальной город не меняется.
+        let own = Rng::new(self.r.next());
+        let main = std::mem::replace(&mut self.r, own);
         self.station();
         let mut some = Civic::SOME.to_vec();
         for _ in 0..2 {
@@ -122,6 +125,7 @@ impl City {
                 }
             }
         }
+        self.r = main;
     }
 
     fn raise(&mut self, c: Civic, lot: Rect, face: u8) {

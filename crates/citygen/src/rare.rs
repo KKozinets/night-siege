@@ -146,11 +146,9 @@ impl City {
         self.solid(p, (m - 1, mv - 1), (m + 1, mv + 1), (y + 16, y + 17), trim);
         self.solid(p, (m, mv), (m, mv), (y + 18, y + 20), B::Post);
         // Мостик прожекторов под куполом и скобы к нему из левого прохода.
-        self.solid(p, (2, mv), (w - 6, mv), (y + 7, y + 7), B::WoodD);
-        self.solid(p, (2, mv), (2, mv), (y, y + 7), B::Ladder);
-        self.loot(p, 10, y + 8, mv, B::Crate, k);
-        self.put(p, 12, y + 8, mv, B::Lamp);
-        self.opening(p, (12, mv), (12, mv), y + 8, 1);
+        self.solid(p, (7, mv), (23, mv), (y + 7, y + 7), B::WoodD);
+        self.solid(p, (7, mv), (7, mv), (y, y + 7), B::Ladder);
+        self.loot(p, 23, y + 8, mv, B::Crate, k);
         // Вестибюль с кассами и гардеробом.
         self.storeys(p, (7, 0), (23, 6), 1, (B::Tile, trim), &move |s, k, _, h| if s == 0 && k % 4 != 0 && h < 2 { B::Glass } else { wall });
         for u in m - 1..=m + 1 {
@@ -390,8 +388,8 @@ impl City {
         // Корпус: камеры вдоль длинных стен, посередине колодец с галереями.
         let (u0, u1, v0, v1) = (6, 30, 11, 27);
         self.storeys(p, (u0, v0), (u1, v1), 2, (B::Concrete, B::BrickW), &move |s, k, _, h| if s < 2 && k % 4 == 2 && h == 2 { B::Fence } else { wall });
-        self.solid(p, (u0 + 2, v0 + 7), (u1 - 2, v0 + 9), (y + 3, y + 3), B::Air);
-        self.ring(p, (u0 + 1, v0 + 6), (u1 - 1, v0 + 10), (y2, y2), B::Fence);
+        self.solid(p, (u0 + 4, v0 + 7), (u1 - 4, v0 + 9), (y + 3, y + 3), B::Air);
+        self.ring(p, (u0 + 3, v0 + 6), (u1 - 3, v0 + 10), (y2, y2), B::Fence);
         self.shaft(p, (23, 24), 2, wall);
         for f in 0..2 {
             let y = G + 1 + f * FLOOR;
