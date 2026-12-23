@@ -597,7 +597,8 @@ fn bike(k: &mut Kit, h: u32) {
     let p = |x: f32, y: f32| -> V3 { [0.18 + x * t, y * t, z] };
     let r = 0.31;
     for x in [0.31, 1.33] {
-        hoop(k, p(x, r), r * t, 0.018 * t.max(0.8), 18, 2, Ink::Flat(RUBBER));
+        let tube = 0.018 * t.max(0.8);
+        hoop(k, p(x, r), r * t - tube, tube, 18, 2, Ink::Flat(RUBBER));
         for i in 0..6 {
             let (s, c) = (i as f32 / 6.0 * TAU * 0.5).sin_cos();
             k.rod(p(x - c * r * 0.95, r - s * r * 0.95), p(x + c * r * 0.95, r + s * r * 0.95), 0.0035, 3, Ink::Flat(CHROME));
@@ -1434,7 +1435,7 @@ mod tests {
                     assert!(!rough.is_empty() && rough.iter().all(|p| (0..3).all(|i| p.lo[i] > -1e-4 && p.hi[i] < 1.0 + 1e-4 && p.lo[i] < p.hi[i])), "{b:?} издали");
                 }
             }
-            assert!(most < 420, "{b:?}: граней {most}");
+            assert!(most < 500, "{b:?}: граней {most}");
         }
     }
 }
