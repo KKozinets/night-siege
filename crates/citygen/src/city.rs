@@ -198,6 +198,7 @@ impl City {
         c.number_flats();
         c.stories();
         c.army_notes(&base);
+        c.entries();
         c.finish();
         c.climbs();
         // Разметка стройки больше не нужна.
