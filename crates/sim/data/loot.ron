@@ -1,13 +1,14 @@
 // Добыча по месту. Для каждого ящика берётся первая подходящая строка tables
 // (block — что за мебель, places — в каком здании, пусто — в любом) и все подходящие строки themes
 // (кто жил в квартире). Каждая пара (вещь, шанс) бросается отдельно.
-// В городе 11–17 тысяч ящиков, за сутки игрок успевает обыскать 60–100: шансы малы намеренно.
+// В городе 11–17 тысяч ящиков, за сутки игрок успевает обыскать 60–100: шансы еды, лекарств и оружия малы намеренно.
+// Пустыми с начала должны быть 20–40% ящиков (L-02): остальное занимает мелочь вроде бутылок, досок и обезболивающего.
 // Проверка: cargo run --release -p sim --bin balance -- loot 4
 (
     // Сколько секунд обыскивать ящик.
     search: 3.5,
     tables: [
-        (block: Fridge, items: [(Sausage, 0.25), (Bread, 0.18), (Can, 0.053), (Water, 0.17)]),
+        (block: Fridge, items: [(Sausage, 0.25), (Bread, 0.18), (Can, 0.053), (Water, 0.17), (Bottle, 0.1)]),
         (block: Cabinet, places: [Hospital], items: [(Bandage, 0.25), (Medkit, 0.05), (Painkiller, 0.12), (Splint, 0.08), (Tourniquet, 0.08), (Antibiotic, 0.03)]),
         (block: MedBox, places: [Hospital, Army], items: [(Bandage, 0.35), (Medkit, 0.08), (Painkiller, 0.2), (Charcoal, 0.1), (Tourniquet, 0.12), (Splint, 0.06), (Antibiotic, 0.08)]),
         (block: Locker, places: [Police], items: [(Pistol, 0.13), (Pistol45, 0.04), (Revolver, 0.03), (Rifle, 0.008), (Ammo, 0.35), (Ammo45, 0.12), (Ammo545, 0.08), (Silencer, 0.02), (Grenade, 0.02), (Vest, 0.1), (Tourniquet, 0.1)]),
@@ -28,7 +29,7 @@
         // Торговый центр: одежда, аптека, бытовые мелочи. Еду вынесли первой.
         (block: Wardrobe, places: [Mall], items: [(Jacket, 0.15), (Backpack, 0.08), (SleepBag, 0.05), (Bat, 0.02)]),
         (block: MedBox, places: [Mall], items: [(Bandage, 0.25), (Painkiller, 0.15), (Charcoal, 0.1), (Tourniquet, 0.05), (Splint, 0.04), (Antibiotic, 0.04), (Medkit, 0.03)]),
-        (block: Shelf, places: [Mall], items: [(Bottle, 0.1), (Water, 0.08), (Rusk, 0.04), (Burner, 0.02), (Tablets, 0.01), (Alarm, 0.02), (Boombox, 0.01), (Firecracker, 0.02), (SleepBag, 0.01)]),
+        (block: Shelf, places: [Mall], items: [(Bottle, 0.25), (Jacket, 0.08), (Water, 0.08), (Rusk, 0.04), (Burner, 0.02), (Tablets, 0.01), (Alarm, 0.02), (Boombox, 0.01), (Firecracker, 0.02), (SleepBag, 0.01)]),
         (block: Crate, places: [Mall], items: [(Boards, 0.1), (Water, 0.12), (Can, 0.05), (Rusk, 0.05), (Bottle, 0.1), (Crowbar, 0.02)]),
         // Автосервис: инструмент, канистры и аккумуляторы.
         (block: Crate, places: [Service], items: [(Crowbar, 0.15), (Sledge, 0.06), (Fuel, 0.05), (Battery, 0.05), (Boards, 0.1), (GasTank, 0.03), (Rope, 0.05)]),
@@ -50,20 +51,20 @@
         // Служебные шкафы.
         (block: Locker, places: [Service, Grain, Bath], items: [(Crowbar, 0.1), (Axe, 0.05), (Sledge, 0.04), (Burner, 0.03), (Bottle, 0.1)]),
         (block: Locker, places: [Station, Mall, Post, Museum, Circus, Office], items: [(Water, 0.1), (Bandage, 0.06), (Bottle, 0.1), (Jacket, 0.05), (Knife, 0.03), (Alarm, 0.02)]),
-        (block: Shelf, places: [Garage], items: [(Boards, 0.2), (Axe, 0.04), (Bottle, 0.15), (Burner, 0.02), (Crowbar, 0.05), (Snare, 0.02), (Tape, 0.08), (Rope, 0.05)]),
+        (block: Shelf, places: [Garage], items: [(Boards, 0.25), (Axe, 0.04), (Bottle, 0.3), (Burner, 0.02), (Crowbar, 0.05), (Snare, 0.02), (Tape, 0.08), (Rope, 0.05)]),
         (block: Shelf, places: [Market, Shop], items: [(Can, 0.1), (Water, 0.24), (Rusk, 0.088), (Grain, 0.088), (Bottle, 0.1), (Tablets, 0.01), (Burner, 0.01), (Firecracker, 0.02), (Alarm, 0.02), (Siren, 0.01), (Tape, 0.02)]),
-        (block: Shelf, items: [(Bottle, 0.06), (Bandage, 0.01), (Can, 0.01), (Tablets, 0.003), (Alarm, 0.006), (Boombox, 0.002), (Firecracker, 0.002)]),
-        (block: Crate, places: [Factory], items: [(Boards, 0.2), (Axe, 0.02), (Fuel, 0.01), (Crowbar, 0.04), (Sledge, 0.03), (GasTank, 0.02), (Rope, 0.05), (Charge, 0.004)]),
-        (block: Crate, items: [(Boards, 0.1), (Bottle, 0.1), (Axe, 0.01), (Can, 0.018), (Crowbar, 0.006), (Bat, 0.004), (Siren, 0.002)]),
-        (block: Trunk, items: [(Water, 0.17), (Boards, 0.05), (Fuel, 0.02), (Axe, 0.02), (Bandage, 0.05), (Tourniquet, 0.03), (SleepBag, 0.03), (Burner, 0.02), (Crowbar, 0.06), (Bat, 0.02), (Firecracker, 0.01), (Rope, 0.05), (Tape, 0.03)]),
+        (block: Shelf, items: [(Bottle, 0.24), (Painkiller, 0.08), (Rusk, 0.08), (Knife, 0.05), (Bandage, 0.02), (Can, 0.02), (Alarm, 0.05), (Firecracker, 0.03), (Charcoal, 0.03), (Boards, 0.05), (Tablets, 0.004), (Boombox, 0.004)]),
+        (block: Crate, places: [Factory], items: [(Bottle, 0.2), (Boards, 0.25), (Axe, 0.02), (Fuel, 0.01), (Crowbar, 0.04), (Sledge, 0.03), (GasTank, 0.02), (Rope, 0.05), (Charge, 0.004)]),
+        (block: Crate, items: [(Boards, 0.25), (Bottle, 0.26), (Rusk, 0.08), (Can, 0.03), (Water, 0.03), (Jacket, 0.06), (Alarm, 0.03), (Firecracker, 0.03), (Axe, 0.01), (Crowbar, 0.01), (Bat, 0.004), (Siren, 0.004)]),
+        (block: Trunk, items: [(Water, 0.18), (Bottle, 0.2), (Jacket, 0.08), (Boards, 0.08), (Fuel, 0.02), (Axe, 0.02), (Bandage, 0.08), (Tourniquet, 0.03), (SleepBag, 0.03), (Burner, 0.02), (Crowbar, 0.06), (Bat, 0.02), (Firecracker, 0.01), (Rope, 0.05), (Tape, 0.03)]),
         // Почта за последнюю неделю и то, что сосед оставил соседу.
         (block: Mail, items: [(Pick, 0.01), (Painkiller, 0.02), (Tablets, 0.01)]),
         // В карманах у тех, кто не дошёл до дома.
         (block: Remains, items: [(Bandage, 0.06), (Knife, 0.05), (Water, 0.08), (Rusk, 0.06), (Painkiller, 0.05), (Ammo, 0.03)]),
         // Общие строки последними: иначе до строк своих зданий дело не дойдёт.
-        (block: MedBox, items: [(Bandage, 0.06), (Painkiller, 0.04), (Charcoal, 0.03), (Medkit, 0.003), (Tourniquet, 0.004), (Antibiotic, 0.002)]),
-        (block: Cabinet, items: [(Can, 0.062), (Grain, 0.088), (Rusk, 0.07), (Water, 0.068), (Bottle, 0.12), (Knife, 0.02), (Burner, 0.003)]),
-        (block: Wardrobe, items: [(Jacket, 0.05), (Backpack, 0.02), (SleepBag, 0.01), (Boards, 0.03), (Vest, 0.002), (Bat, 0.006), (Ammo, 0.03), (Ammo45, 0.015), (Buck, 0.02), (SportBow, 0.0006), (Arrow, 0.002)]),
+        (block: MedBox, items: [(Bandage, 0.08), (Painkiller, 0.27), (Charcoal, 0.22), (Medkit, 0.003), (Tourniquet, 0.004), (Antibiotic, 0.002)]),
+        (block: Cabinet, items: [(Can, 0.062), (Grain, 0.09), (Rusk, 0.12), (Water, 0.07), (Bottle, 0.22), (Knife, 0.08), (Painkiller, 0.08), (Alarm, 0.04), (Charcoal, 0.03), (Burner, 0.003)]),
+        (block: Wardrobe, items: [(Jacket, 0.22), (Backpack, 0.03), (SleepBag, 0.04), (Boards, 0.08), (Alarm, 0.09), (Painkiller, 0.08), (Bottle, 0.1), (Rusk, 0.06), (Knife, 0.05), (Vest, 0.002), (Bat, 0.006), (Ammo, 0.03), (Ammo45, 0.015), (Buck, 0.02), (SportBow, 0.0006), (Arrow, 0.002)]),
     ],
     themes: [
         (theme: Doctor, blocks: [MedBox, Cabinet], items: [(Bandage, 0.25), (Painkiller, 0.15), (Antibiotic, 0.03), (Splint, 0.04), (Medkit, 0.04)]),
