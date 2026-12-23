@@ -428,7 +428,7 @@ fn shown(story: &StoryView, was: Pose, time: f32) -> Pose {
     let power = if story.motor { 0.34 + 0.10 * warm - cough } else { 0.0 };
     Pose { cover: !story.motor && story.needs.iter().all(|n| n.1 == 0), magneto: have(Need::Magneto), battery: have(Need::Battery), power, warm: if choke > 0.2 { warm.min(0.35) } else { warm }, lights: story.motor, door: if story.stage == Stage::Flown { 0.0 } else { 1.0 }, elevator: if story.motor { 0.6 } else { -0.35 }, ..was }
 }
-fn serve(time: Res<Time>, s: Res<Session>, mut puffs: ResMut<Puffs>, mut plane: Query<(&mut Plane, &Children), (With<Parked>, Without<Directed>)>, mut dins: Query<&mut Din>, mut cans: Query<(&Can, &mut Visibility), (Without<Lens>, Without<Flood>)>, mut lens: Query<&mut Visibility, With<Lens>>, mut floods: Query<&mut SpotLight, With<Flood>>, gen_set: Query<(&Transform, &Children), With<Genset>>, mut glow: Local<f32>, mut smoke: Local<f32>) {
+fn serve(time: Res<Time>, s: Res<Session>, mut puffs: ResMut<Puffs>, mut plane: Query<(&mut Plane, &Children), (With<Parked>, Without<Directed>)>, taken: Query<&Children, (With<Directed>, Without<Genset>)>, mut dins: Query<&mut Din>, mut cans: Query<(&Can, &mut Visibility), (Without<Lens>, Without<Flood>)>, mut lens: Query<&mut Visibility, With<Lens>>, mut floods: Query<&mut SpotLight, With<Flood>>, gen_set: Query<(&Transform, &Children), With<Genset>>, mut glow: Local<f32>, mut smoke: Local<f32>) {
     let Some(story) = &s.now().story else { return };
     let (t, dt) = (time.elapsed_secs(), time.delta_secs());
     for (mut p, kids) in &mut plane {
@@ -442,6 +442,14 @@ fn serve(time: Res<Time>, s: Res<Session>, mut puffs: ResMut<Puffs>, mut plane: 
                 let turns = (to.power * 27.0 / RADIAL).max(0.3);
                 d.pitch += (turns - d.pitch) * (dt * 1.6).min(1.0);
                 d.loud += (if to.power > 0.0 { 0.95 } else { 0.0 } - d.loud) * (dt * 2.4).min(1.0);
+            }
+        }
+    }
+    // Самолёт забрала финальная сцена: голос мотора теперь у неё.
+    for kids in &taken {
+        for k in kids {
+            if let Ok(mut d) = dins.get_mut(*k) {
+                d.loud *= (-dt * 4.0).exp();
             }
         }
     }

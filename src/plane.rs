@@ -26,17 +26,10 @@ pub const REST: f32 = 0.2;
 /// Полуразмах верхнего крыла и расстояния от колёс до носа и до хвоста, м. По ним выбирают место на полосе.
 pub const SPAN: f32 = 9.1;
 pub const AHEAD: f32 = 3.7;
-#[allow(dead_code)] // Для катсцены.
 pub const BEHIND: f32 = 8.7;
 /// Середина двери от начала модели: слева за крылом. Порог на высоте `SILL`.
-#[allow(dead_code)] // Для катсцены.
 pub const DOOR: Vec3 = Vec3::new(-0.93, SILL, 4.03);
 pub const SILL: f32 = 1.4;
-/// Где стоять камере и людям на борту: глаза правого лётчика и середина салона.
-#[allow(dead_code)] // Для катсцены.
-pub const PILOT: Vec3 = Vec3::new(0.42, 2.78, 0.12);
-#[allow(dead_code)] // Для катсцены.
-pub const CABIN: Vec3 = Vec3::new(0.0, SILL, 2.4);
 
 /// Чего в нём ещё нет, как крутится винт и куда он летит.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,11 +58,13 @@ pub struct Pose {
     /// Рули, −1..1: высоты на себя, направления вправо.
     pub elevator: f32,
     pub rudder: f32,
+    /// Дымит и пылит сам. Финальная сцена делает это за него.
+    pub fumes: bool,
 }
 impl Pose {
     /// Брошенный на стоянке, под чехлом.
     pub fn parked(at: Vec3, yaw: f32) -> Self {
-        Pose { at, yaw, pitch: REST, roll: 0.0, cover: true, magneto: false, battery: false, power: 0.0, warm: 0.0, lights: false, door: 1.0, speed: 0.0, elevator: -0.35, rudder: 0.0 }
+        Pose { at, yaw, pitch: REST, roll: 0.0, cover: true, magneto: false, battery: false, power: 0.0, warm: 0.0, lights: false, door: 1.0, speed: 0.0, elevator: -0.35, rudder: 0.0, fumes: true }
     }
     /// Место модели в мире.
     pub fn place(&self) -> Transform {
@@ -1028,7 +1023,9 @@ fn drive(
             let shake = 0.0022 * m.power.min(0.5) * (1.6 - p.warm);
             let t = time.elapsed_secs();
             root.rotation *= Quat::from_euler(EulerRot::XYZ, shake * (t * 71.0).sin(), 0.0, shake * 1.6 * (t * 47.0).sin());
-            smoke(p, &mut m, &root, dt, &mut puffs);
+            if p.fumes {
+                smoke(p, &mut m, &root, dt, &mut puffs);
+            }
         }
         for k in kids {
             let Ok((part, mut t, mut seen, light)) = parts.get_mut(*k) else { continue };
@@ -1086,7 +1083,7 @@ fn smoke(p: &Pose, m: &mut Motion, root: &Transform, dt: f32, puffs: &mut Puffs)
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Shop>().add_systems(Update, (dress, drive).chain().run_if(in_state(Phase::Play))).add_systems(OnExit(Phase::Play), |mut c: Commands, all: Query<Entity, With<Plane>>| all.iter().for_each(|e| c.entity(e).despawn()));
+    app.init_resource::<Shop>().add_systems(Update, (dress, drive).chain().after(crate::finale::Directed).run_if(in_state(Phase::Play))).add_systems(OnExit(Phase::Play), |mut c: Commands, all: Query<Entity, With<Plane>>| all.iter().for_each(|e| c.entity(e).despawn()));
 }
 
 #[cfg(test)]

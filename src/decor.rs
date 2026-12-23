@@ -550,11 +550,21 @@ fn windows(r: &Region, cells: &[Cell], items: &mut Vec<Item>, heat: bool) {
     }
 }
 
-/// Стены по назначению комнаты. n — номер, который у соседних комнат разный.
-fn walls_of(kind: Use, n: u32, h: u32, log: bool) -> [L; 3] {
+/// Стены по назначению комнаты и достатку квартала. n — номер, который у соседних комнат разный.
+/// Где беднее, там чаще крашеный низ с белёным верхом и голая штукатурка, где богаче — штофные обои, лён и плитка.
+fn walls_of(kind: Use, n: u32, h: u32, log: bool, rich: u8) -> [L; 3] {
     use L::*;
     let pick = |v: &[L]| v[n as usize % v.len()];
     let one = match kind {
+        Use::Bath if rich == 0 => pick(&[DadoB, DadoG, TileW, DadoT, DadoB, DadoG, Plaster]),
+        Use::Bath if rich > 1 => pick(&[TileW, TileB]),
+        Use::Kitchen if rich == 0 && !log => pick(&[DadoG, PaperF, DadoB, PaperB, DadoT, DadoG, PaperE, DadoB, Plaster]),
+        Use::Kitchen if rich > 1 && !log => pick(&[TileW, PaperJ, TileB, PaperG, PaperJ, PaperF]),
+        Use::Hall if rich == 0 && !log => pick(&[DadoT, PaperB, DadoG, PaperE, Plaster]),
+        Use::Hall if rich > 1 && !log => pick(&[PaperG, PaperI, PaperJ, Lining, PaperD]),
+        Use::Sleep | Use::Living if rich == 0 && !log => pick(&[PaperB, PaperF, PaperE, DadoT, PaperA, PaperB, Plaster, PaperC, PaperF, DadoB, PaperE]),
+        Use::Sleep if rich > 1 && !log => pick(&[PaperD, PaperJ, PaperI, PaperC, PaperG]),
+        Use::Living if rich > 1 && !log => pick(&[PaperI, PaperG, PaperD, PaperJ, PaperI, PaperD, PaperG, Lining]),
         Use::Bare => Plaster,
         Use::Stairs => pick(&[DadoG, DadoB, DadoT]),
         Use::Public | Use::Ward | Use::Class => pick(&[DadoG, DadoB, DadoT, DadoB, DadoG]),
@@ -571,9 +581,9 @@ fn walls_of(kind: Use, n: u32, h: u32, log: bool) -> [L; 3] {
     [one, one, high]
 }
 
-fn style(kind: Use, key: u32, n: u32, log: bool, old: bool) -> Style {
+fn style(kind: Use, key: u32, n: u32, log: bool, old: bool, rich: u8) -> Style {
     let h = key >> 5;
-    let wall = walls_of(kind, n, h, log);
+    let wall = walls_of(kind, n, h, log, rich);
     let public = matches!(kind, Use::Public | Use::Ward | Use::Class | Use::Barrack | Use::Stairs);
     let trim = if public { [WHITE, BROWN, SKY][h as usize % 3] } else if log { [HONEY, WHITE, BROWN][h as usize % 3] } else { [WHITE, CREAM, BROWN, WHITE, HONEY][h as usize % 5] };
     let tiled = matches!(wall[0], L::TileW | L::TileB);
@@ -583,7 +593,7 @@ fn style(kind: Use, key: u32, n: u32, log: bool, old: bool) -> Style {
         wall,
         trim,
         skirt: (!tiled && kind != Use::Bare).then_some(if public { [BROWN, GREY, DARK][h as usize % 3] } else if trim == WHITE || trim == CREAM { [BROWN, trim, HONEY][(h >> 3) as usize % 3] } else { trim }),
-        cornice: !public && old && !log && !matches!(kind, Use::Bath | Use::Bare),
+        cornice: !public && (old || rich > 1) && rich > 0 && !log && !matches!(kind, Use::Bath | Use::Bare),
         drape: match kind {
             Use::Living | Use::Sleep | Use::Kids | Use::Kitchen if h >> 6 & 7 != 0 => Some([L::DrapeA, L::DrapeB, L::SofaC, L::DrapeB, L::DrapeA, L::SofaB][(h >> 9) as usize % 6]),
             Use::Ward if h >> 6 & 3 != 0 => Some(L::DrapeB),
@@ -638,7 +648,7 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
     let tier = (lo[1] - 1) / FLOOR;
     // У комнат через стенку углы отличаются на несколько клеток, поэтому и номера разные. Подъезд одного цвета снизу доверху.
     let n = if kind == Use::Stairs { hash([lo[0], 0, lo[2]], 7) } else { (lo[0] + lo[2] * 3 + tier * 5 + (hash([lo[0] >> 5, 0, lo[2] >> 5], 3) & 63) as i32) as u32 };
-    let style = style(kind, key, n, near[0] > 1, near[1] > 1 || key & 7 == 0);
+    let style = style(kind, key, n, near[0] > 1, near[1] > 1 || key & 7 == 0, r.wealth(lo));
     let mut items = vec![];
     windows(r, cells, &mut items, true);
 
@@ -807,7 +817,7 @@ fn free_run(cells: &[Cell], r: &Region, run: &dyn Fn(Cell, usize) -> i32) -> Opt
 /// Зал или длинный коридор: отдельные места решают сами за себя, целиком его из чанка не видно.
 fn large(r: &Region, cells: &[Cell], y: i32) -> Room {
     let key = hash([0, y, 0], 2);
-    let style = Style { cornice: false, ..style(Use::Public, key, (y / FLOOR) as u32, false, false) };
+    let style = Style { cornice: false, ..style(Use::Public, key, (y / FLOOR) as u32, false, false, 1) };
     let mut items = vec![];
     windows(r, cells, &mut items, false);
     for c in cells {
@@ -1137,5 +1147,24 @@ fn lamp(k: &mut Kit, kind: u8, x: f32, z: f32, q: u32) {
             k.lathe(x, z, &[(0.0, 2.66), (0.12, 2.67), (0.19, 2.70), (0.215, 2.74)], 12, Ink::Flat(MILK));
             k.lathe(x, z, &[(0.215, 2.74), (0.222, 2.745), (0.222, 2.755)], 12, Ink::Flat(BRASS));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    /// Отделка говорит о достатке: у бедных бывает крашеный низ и голая штукатурка, у богатых их нет.
+    #[test]
+    fn walls_follow_wealth() {
+        let all = |kind: Use, rich: u8| (0..200).map(|n| walls_of(kind, n, 9, false, rich)[0] as u8).collect::<HashSet<u8>>();
+        let cheap = |s: &HashSet<u8>| [L::DadoG, L::DadoB, L::DadoT, L::Plaster].iter().any(|l| s.contains(&(*l as u8)));
+        for kind in [Use::Living, Use::Sleep, Use::Kitchen, Use::Hall] {
+            let [poor, usual, rich] = [0, 1, 2].map(|k| all(kind, k));
+            assert!(cheap(&poor) && !cheap(&rich), "{kind:?}");
+            assert!(rich.len() > 2 && poor != usual && usual != rich, "{kind:?}");
+        }
+        assert!(!cheap(&all(Use::Bath, 2)));
     }
 }

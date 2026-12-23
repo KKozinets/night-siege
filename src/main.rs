@@ -28,7 +28,6 @@ mod finale;
 mod fittings;
 mod signs;
 mod roar;
-mod wings;
 mod guide;
 mod home;
 mod hull;

@@ -304,6 +304,18 @@ pub fn follow(s: Res<crate::session::Session>, time: Res<Time>, mut e: ResMut<Es
     }
 }
 
+/// Докуда дошли с побегом: строка итога погибших.
+pub fn reached(v: &StoryView) -> String {
+    let (have, all) = v.needs.iter().fold((0, 0), |s, n| (s.0 + n.1.min(n.2), s.1 + n.2));
+    match v.stage {
+        Stage::Gather => format!("в самолёт поставили {have} из {all}"),
+        Stage::Clear => format!("всё в самолёте, на полосе остался хлам, {} из {}", v.litter(), v.cleared.len()),
+        Stage::Ready => "оставалось запустить мотор".into(),
+        Stage::Siege => format!("мотор прогрелся на {}%", v.warm),
+        Stage::Board | Stage::Flown => "мотор прогрелся, до самолёта не добрались".into(),
+    }
+}
+
 /// Сколько до клетки по карте.
 pub fn flat(a: V3, c: Cell) -> f32 {
     (a[0] - c[0] as f32 - 0.5).hypot(a[2] - c[2] as f32 - 0.5)
@@ -397,7 +409,7 @@ impl Spot {
     }
 }
 
-/// Сводка партии для снимков и проверок. `far` — сколько уже сделано: 0 начало, 1 середина поисков, 2 аэродром, 3 мотор греется.
+/// Сводка партии для снимков и проверок. `far` — сколько уже сделано: 0 начало, 1 середина поисков, 2 аэродром, 3 мотор греется, 4 последняя минута.
 /// Игроки: 0 — свой, 1 — товарищ.
 pub fn sample(c: &City, far: u8) -> StoryView {
     use Need::*;
@@ -445,6 +457,9 @@ pub fn sample(c: &City, far: u8) -> StoryView {
     if far >= 3 {
         v.cleared.iter_mut().for_each(|c| *c = true);
         (v.stage, v.motor, v.warm, v.lamps) = (Stage::Siege, true, 33, true);
+    }
+    if far >= 4 {
+        (v.warm, v.secs, v.far) = (85, Some(45), vec![(1, 38)]);
     }
     v
 }
@@ -556,6 +571,15 @@ mod tests {
         assert_eq!((r.story.motor.warm, t.contains("пять минут")), (300.0, true));
         assert_eq!((r.story.lamps.lasts, Lamps.about().contains("пятнадцать минут")), (900.0, true));
         assert!(!t.contains('—'));
+    }
+
+    /// Итог погибших называет, на чём всё кончилось.
+    #[test]
+    fn summary_names_the_last_step() {
+        let all = [0, 1, 2, 3].map(|k| reached(&sample(&CITY, k)));
+        assert_eq!(all[..2], ["в самолёт поставили 0 из 5", "в самолёт поставили 1 из 5"]);
+        assert_eq!(all[2], format!("всё в самолёте, на полосе остался хлам, 8 из {}", CITY.field.junk.len()));
+        assert_eq!(all[3], "мотор прогрелся на 33%");
     }
 
     /// Каждая строка объясняет, зачем это: у обязательного — чего стоит, у остального — чем поможет в осаду.

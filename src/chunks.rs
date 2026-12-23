@@ -268,7 +268,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     want.dedup_by_key(|w| w.2);
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
-        let r = Region::cut(session.world(), key.0 * S, key.1 * S).with(&session.city().cars).marked(session.marks());
+        let r = Region::cut(session.world(), key.0 * S, key.1 * S).graded(session.city()).with(&session.city().cars).marked(session.marks());
         let (detail, trim, rich) = (detail(&key, d, NEAR), trim(&key, d, NEAR), quality.trim());
         c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r, detail, trim, rich) }), ready: None });
     }

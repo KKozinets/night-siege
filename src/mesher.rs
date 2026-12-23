@@ -1,7 +1,7 @@
 //! Сборка сеток города: свет по клеткам, жадное слияние граней, формы мебели.
 //! Чистые функции без Bevy: работают в фоновых потоках и проверяются тестами.
 use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home::{self, Mark}, kit::Quad, relief::{self, Shell}, shore};
-use citygen::{Auto, State};
+use citygen::{Auto, City, Rect, State};
 use std::collections::HashMap;
 use world::*;
 
@@ -38,6 +38,8 @@ pub struct Region {
     cars: Vec<Auto>,
     /// Открыт ли багажник у каждой из них.
     trunks: Vec<bool>,
+    /// Дома рядом и достаток их квартала: 0 бедно, 1 обычно, 2 богато.
+    homes: Vec<(Rect, u8)>,
     marks: Vec<(Cell, Mark)>,
 }
 
@@ -58,7 +60,17 @@ impl Region {
                 }
             }
         }
-        Region { x, z, b, cars: vec![], trunks: vec![], marks: vec![] }
+        Region { x, z, b, cars: vec![], trunks: vec![], homes: vec![], marks: vec![] }
+    }
+    /// С достатком домов: по нему выбирают обои и краску. Без него всё обычное.
+    pub fn graded(mut self, c: &City) -> Self {
+        let near = Rect::new(self.x - PAD, self.z - PAD, self.x + S + PAD, self.z + S + PAD);
+        let mid = |r: &Rect| c.wealth((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
+        self.homes = c.places.iter().filter(|p| p.r.x0 <= near.x1 && p.r.x1 >= near.x0 && p.r.z0 <= near.z1 && p.r.z1 >= near.z0).map(|p| (p.r, mid(&p.r))).collect();
+        self
+    }
+    pub(crate) fn wealth(&self, c: Cell) -> u8 {
+        self.homes.iter().find(|h| h.0.has(c[0], c[2])).map_or(1, |h| h.1)
     }
     /// С машинами города: без них на их месте кубы.
     pub fn with(mut self, cars: &[Auto]) -> Self {
@@ -1117,7 +1129,7 @@ pub(crate) mod tests {
                 b.extend((0..NY).map(|y| f([x, y, z])));
             }
         }
-        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], marks: vec![] }
+        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], homes: vec![], marks: vec![] }
     }
     fn list(r: &Region, level: usize) -> Vec<Face> {
         let l = Light::new(r);
@@ -1221,7 +1233,7 @@ pub(crate) mod tests {
             let edge = c[0].rem_euclid(9) == 0 || c[2].rem_euclid(9) == 0;
             if c[1] <= 8 || c[1] % 4 == 0 && c[1] < 40 { B::Floor } else if c[1] < 40 && edge && c[1] % 4 != 2 { B::Brick } else { B::Air }
         };
-        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], marks: vec![] }, region(house)] {
+        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], homes: vec![], marks: vec![] }, region(house)] {
             for level in 0..LEVELS {
                 let v = list(&r, level);
                 let c = cells(&v);

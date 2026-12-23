@@ -236,7 +236,7 @@ fn need(c: &citygen::City, marks: &Marks, cols: &mut Cols, at: [f32; 5], full: b
         if !(0..NX / S).contains(&k.0) || !(0..NZ / S).contains(&k.1) || cols.contains_key(&k) { continue }
         let near = a.abs() <= 1 && b.abs() <= 1;
         if full && !near { continue }
-        let cut = Region::cut(w, k.0 * S, k.1 * S).with(&c.cars).marked(marks);
+        let cut = Region::cut(w, k.0 * S, k.1 * S).graded(c).with(&c.cars).marked(marks);
         let mut m = if std::env::var("PHONE").is_ok() { build(&cut, Detail::Fine, Trim::Big, false) } else { build(&cut, Detail::Fine, if near { Trim::Full(t) } else { Trim::Big }, true) };
         hang(c, [k.0, k.1], &mut m);
         m.iter_mut().for_each(flat);
@@ -388,7 +388,7 @@ fn main() {
         let p = all[n.parse::<usize>().unwrap() % all.len()];
         let y = G + 1 + f.parse::<i32>().unwrap() * FLOOR;
         let mut rooms = tour(&c, p, y); if rooms.is_empty() { rooms = tour(&c, p, y + 1) }
-        for (v, n, m) in rooms { list.push((v, format!("{} эт {f} клеток {n} мебели {}", p.name, m.min(999)))) }
+        for (v, n, m) in rooms { list.push((v, format!("{} эт {f} достаток {} клеток {n} мебели {}", p.name, c.wealth(p.r.x0, p.r.z0), m.min(999)))) }
     }
     let (mut cols, mut imgs) = (Cols::new(), vec![]);
     let imgs2 = Mutex::new(vec![]);

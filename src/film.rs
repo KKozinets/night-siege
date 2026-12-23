@@ -193,8 +193,8 @@ impl Place {
         let flat = |z: f32| (0..14).flat_map(|k| (-3..=3).map(move |j| (k, j))).map(|(k, j)| top(w, edge - out * (3.0 + k as f32 * 2.0), z + j as f32 * 4.0) - (G + 1) as f32).sum::<f32>();
         let z = spot.min_by(|a, b| (flat(*a) + (a - mid.z).abs() * 0.01).total_cmp(&(flat(*b) + (b - mid.z).abs() * 0.01))).unwrap_or(mid.z);
         let wall = Vec3::new(edge, top(w, edge, z), z);
-        let nose = [Vec3::NEG_Z, Vec3::Z, Vec3::NEG_X, Vec3::X][c.field.plane.1 as usize % 4];
-        let park = (Vec3::from(world::mid(c.field.plane.0)).with_y((G + 1) as f32) + nose * 1.0, nose);
+        let (at, yaw) = crate::airfield::stand(&c.field);
+        let park = (at, Quat::from_rotation_y(yaw) * Vec3::NEG_Z);
         Place { strip, park, rise, climb, home, roof, name, yard: yard(w, r, home, roof, sun), wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 }
     }
 
@@ -209,7 +209,7 @@ impl Place {
         let run = |along: f32, up: f32, speed: f32, pitch: f32| Fly { at: self.on(along * k, 0.0, up), yaw: heading(self.strip.dir), pitch, roll: 0.0, speed };
         // Мотор трясёт машину на земле.
         let buzz = |hard: f32| ((s * 71.0).sin() + (s * 113.0).sin()) * 0.0018 * hard;
-        const TAIL: f32 = 0.19;
+        const TAIL: f32 = crate::plane::REST;
         match shot {
             Shot::Wheel => {
                 let go = (s - 2.2).max(0.0);
@@ -276,8 +276,8 @@ impl Place {
             Shot::Wheel => {
                 // У хвоста, у самой земли, слева: видно дверь, колесо и винт против зари.
                 let at = self.fly(shot, 0.0).place();
-                let eye = at.transform_point(Vec3::new(-3.3 - 0.10 * s, 0.75 + 0.05 * s, 6.6 - 0.35 * s));
-                (see(eye + hand(s * 2.0, 0.012, 1.0), body.transform_point(Vec3::new(-0.6, 1.75, -1.2))), 56.0, 5.42, None)
+                let eye = at.transform_point(Vec3::new(-3.9 - 0.10 * s, 0.75 + 0.05 * s, 8.4 - 0.35 * s));
+                (see(eye + hand(s * 2.0, 0.012, 1.0), body.transform_point(Vec3::new(-0.6, 1.9, 0.6))), 56.0, 5.42, None)
             }
             Shot::Nose => {
                 let eye = self.on(82.0 * k, -2.6 * lit, 1.0);
@@ -307,8 +307,8 @@ impl Place {
                 (see(eye + hand(s, 0.02, 6.0), self.on(56.0 * k + 60.0, 1.2, 9.0 + 0.6 * s)), 46.0, 5.62, Some(420.0))
             }
             Shot::Door => {
-                let eye = body.transform_point(Vec3::new(0.60, 2.45, 2.55 - 0.05 * s) + hand(s * 1.6, 0.012, 7.0));
-                (see(eye, body.transform_point(Vec3::new(-6.0, 1.75, 1.95 + 0.10 * s))), 60.0, 5.72, Some(1000.0))
+                let eye = body.transform_point(Vec3::new(0.62, 2.62, 4.55 - 0.05 * s) + hand(s * 1.6, 0.012, 7.0));
+                (see(eye, body.transform_point(Vec3::new(-6.0, 1.95, 3.95 + 0.10 * s))), 60.0, 5.72, Some(1000.0))
             }
             Shot::Home => {
                 // Снаружи круга, выше и чуть позади: дом под крылом.
