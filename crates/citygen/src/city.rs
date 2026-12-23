@@ -182,6 +182,7 @@ impl City {
         c.country(&farms);
         c.number_flats();
         c.stories();
+        c.entries();
         c.finish();
         c.climbs();
         // Разметка стройки больше не нужна.
