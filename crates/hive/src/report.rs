@@ -150,6 +150,7 @@ fn event(v: &View, e: &Event, who: &dyn Fn(usize) -> String) -> String {
         Event::Trace { g: k, at, what } => format!("след: {what}. {} (стая {})", spot(v.c, *at), k + 1),
         Event::Silent { g: k, at, .. } => format!("тело стаи {} убито человеком: {}", k + 1, spot(v.c, *at)),
         Event::Corpse { g: k, at, age } => format!("найден труп нашего тела, убит примерно {} с назад: {} (стая {})", *age as i32 / 10 * 10, spot(v.c, *at), k + 1),
+        Event::Fled { g: k, at, left } => format!("стая {} отошла из драки: {}, осталось тел {left}. Соберётся и вернётся", k + 1, spot(v.c, *at)),
         Event::Done { g: k, what, search, .. } => format!("стая {} {}: {what}", k + 1, if *search { "обыскала и никого не нашла" } else { "на месте" }),
     }
 }

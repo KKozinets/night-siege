@@ -146,13 +146,18 @@ impl Horde {
         let cell = |n: u32| (n as usize) < nav.cells.len();
         let body = |b: &Body| {
             let look = if let Mode::Look { at, .. } = b.mode { cell(at) } else { true };
-            look && cell(b.node) && b.path.iter().all(|&n| cell(n)) && b.want.is_none_or(cell) && b.group < self.groups.len() && b.target.is_none_or(|t| t < humans)
+            look && cell(b.node) && b.path.iter().all(|&n| cell(n)) && b.want.is_none_or(cell) && b.group < self.groups.len() && b.target.is_none_or(|t| t < humans) && match b.part {
+                Part::Free => true,
+                Part::Post { at, face } => cell(at) && cell(face),
+                Part::Team { gate, at } => cell(at) && matches!(&self.groups[b.group].plan, Some(Plan::Storm { gates, .. }) if gate < gates.len()),
+            }
         };
         let group = |g: &Group| {
             let left = if let Task::Search { left, .. } = &g.task { left.iter().all(|&n| cell(n)) } else { true };
-            left && g.spots.iter().all(|&n| cell(n)) && g.place.is_none_or(|p| p < city.places.len())
+            left && g.spots.iter().all(|&n| cell(n)) && g.place.is_none_or(|p| p < city.places.len()) && g.plan.as_ref().is_none_or(|p| p.fits() && p.cells().into_iter().all(cell)) && g.flee.is_none_or(|f| cell(f.to) && cell(f.back))
         };
-        let fits = self.seen.len() == humans && self.chase.len() == humans && self.bodies.iter().all(body) && self.groups.iter().all(group);
+        let chase = |c: &Chase| c.doors.as_ref().is_none_or(|d| d.0 < city.places.len() && d.1.iter().flatten().all(|&n| cell(n)) && c.front.is_none_or(|f| f < d.1.len()));
+        let fits = self.lamps.iter().all(|l| cell(l.node)) && self.chase.iter().all(chase) && self.seen.len() == humans && self.chase.len() == humans && self.bodies.iter().all(body) && self.groups.iter().all(group);
         if fits { Ok(()) } else { Err("улей в файле не подходит к этому городу".into()) }
     }
 }

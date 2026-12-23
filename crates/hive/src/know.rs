@@ -305,7 +305,7 @@ impl Knowledge {
                 self.searched[*p] = Some(t);
                 self.habits.checked(*p, t);
             }
-            Event::Done { .. } => {}
+            Event::Done { .. } | Event::Fled { .. } => {}
         }
     }
 
