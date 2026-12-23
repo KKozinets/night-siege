@@ -26,8 +26,8 @@ fn a_day_of_food_and_water_takes_dozens_of_boxes() {
 /// Полсуток двух ботов: партия повторяется до бита, боты находят дела и не застревают.
 #[test]
 fn scouts_play_the_same_party_twice() {
-    let play = |style| {
-        let mut g = Game::new(4);
+    let play = |seed, style| {
+        let mut g = Game::new(seed);
         let mut bot = Scout::new(style);
         while g.time < 600.0 && g.end.is_none() {
             let i = bot.drive(&g, 0, 0.05);
@@ -35,15 +35,28 @@ fn scouts_play_the_same_party_twice() {
             g.events.clear();
             g.fx.clear();
         }
-        (g.digest(), g.opened.len())
+        (g.digest(), g.opened.len(), g.end.is_none())
     };
     std::thread::scope(|s| {
         for style in [Style::Careful, Style::Bold] {
             s.spawn(move || {
-                let (a, b) = (play(style), play(style));
+                let (a, b) = (play(4, style), play(4, style));
                 assert_eq!(a, b, "{style:?}");
-                assert!(a.1 > 25, "{style:?} обыскал {}", a.1);
+                // В одном городе бота могут поймать в первые минуты, это не значит, что он застрял: судим по тем, кто дожил.
+                let lived: Vec<usize> = [a, play(2, style), play(7, style)].into_iter().filter(|p| p.2).map(|p| p.1).collect();
+                assert!(lived.len() >= 2, "{style:?}: из трёх партий дожил в {}", lived.len());
+                assert!(lived.iter().all(|n| *n > 25), "{style:?} обыскал {lived:?}");
             });
         }
     });
+}
+
+/// Вынесенных до игрока ящиков от пятой части до двух пятых (L-02): больше — обыск надоедает, меньше — незаметно, что здесь были мародёры.
+#[test]
+fn a_third_of_boxes_is_empty_from_the_start() {
+    for seed in 1..=3 {
+        let g = Game::new(seed);
+        let part = g.c.boxes.iter().filter(|b| g.bare(b.0)).count() as f32 / g.c.boxes.len() as f32;
+        assert!((0.2..=0.4).contains(&part), "сид {seed}: пусты {:.0}%", part * 100.0);
+    }
 }

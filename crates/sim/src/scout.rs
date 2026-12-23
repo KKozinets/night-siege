@@ -212,7 +212,7 @@ impl Scout {
             let (reach, (field, from)) = if wide { (400.0, &*far.insert(Self::around(g, here, 700, &[]))) } else { (130.0, &near) };
             let mut list: Vec<(i32, Cell, u32)> = vec![];
             for (c, kind, _) in &g.c.boxes {
-                if g.opened.contains(c) || self.bad.get(c).is_some_and(|t| *t > g.time) || dist(mid(*c), me.p) > reach {
+                if g.opened.contains(c) || g.bare(*c) || self.bad.get(c).is_some_and(|t| *t > g.time) || dist(mid(*c), me.p) > reach {
                     continue;
                 }
                 if self.style == Style::Careful && Self::risky(*kind) {
