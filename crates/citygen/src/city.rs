@@ -1,6 +1,7 @@
 //! Город целиком: рельеф и вода, окрестности, дома с комнатами и мебелью, старт и машина.
 //! Улицы и кварталы лежат в roads.rs, застройка кварталов в quarters.rs.
 use crate::army::Base;
+use crate::autos::Auto;
 use crate::houses::*;
 use crate::roads::*;
 use crate::villa::Villa;
@@ -120,6 +121,8 @@ pub struct City {
     pub gates: Vec<Cell>,
     /// Что клиент дорисовывает поверх блоков: вещь, её клетка и куда она смотрит (0 север, 1 юг, 2 запад, 3 восток).
     pub fittings: Vec<(Fitting, Cell, u8)>,
+    /// Брошенные машины и та, на которой уезжают.
+    pub cars: Vec<Auto>,
     pub(crate) river: Vec<i32>,
     /// Расстояние до воды, не больше 60; 0 в воде.
     shore: Vec<u8>,
@@ -191,7 +194,7 @@ impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], cars: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
         let river = River { base: c.r.range(NX * 2 / 5, NX * 3 / 5) as f32, p: [c.r.f() * 6.3, c.r.f() * 6.3] };
         let bones = Bones::new(&mut c.r, &river);
         c.plan.enclose(&bones.ring);
@@ -199,6 +202,7 @@ impl City {
         c.network(bones);
         c.quarters();
         c.country(&farms, &base);
+        c.fleet();
         c.number_flats();
         c.stories();
         c.army_notes(&base);
@@ -216,11 +220,11 @@ impl City {
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
         // built, busy, sides, rich и parks нужны только стройке, дальше их никто не читает.
-        let City { w: _, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, gates, fittings, river, shore, built: _, plan, busy: _, sides: _, parks: _, core, theme, last: _, r } = self;
+        let City { w: _, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, gates, fittings, cars, river, shore, built: _, plan, busy: _, sides: _, parks: _, core, theme, last: _, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
         (boxes, flats, places, blocks, grade, bridges, spans, start, car).hash(d);
-        (nests, gates, fittings, river, shore, core, theme, r.0).hash(d);
+        (nests, gates, fittings, cars, river, shore, core, theme, r.0).hash(d);
         plan.digest(d);
     }
 
@@ -635,37 +639,6 @@ impl City {
                 }
             }
         }
-    }
-
-    /// Машина 2 на 4. Возвращает клетку багажника.
-    pub(crate) fn park(&mut self, x: i32, z: i32, along: bool, exit: bool) -> Option<Cell> {
-        self.park_at(x, G, z, along, exit)
-    }
-    /// То же на этаже паркинга: g — слой, на котором стоят колёса.
-    pub(crate) fn park_at(&mut self, x: i32, g: i32, z: i32, along: bool, exit: bool) -> Option<Cell> {
-        let (w, d) = if along { (2, 4) } else { (4, 2) };
-        for a in -1..=w {
-            for b in -1..=d {
-                if self.wet(x + a, z + b, 3) || self.w.get([x + a, g + 1, z + b]) != B::Air || (!exit && !matches!(self.w.get([x + a, g, z + b]), B::Asphalt | B::Mark | B::Walk)) {
-                    return None;
-                }
-            }
-        }
-        for a in 0..w {
-            for b in 0..d {
-                let l = if along { b } else { a };
-                self.w.put(x + a, g + 1, z + b, B::CarBody);
-                if l == 1 || l == 2 {
-                    self.w.put(x + a, g + 2, z + b, B::CarGlass);
-                }
-            }
-        }
-        let t = [x, g + 1, z];
-        self.w.put(t[0], t[1], t[2], B::Trunk);
-        if !exit {
-            self.boxes.push((t, Kind::Car, self.theme));
-        }
-        Some(t)
     }
 
     /// Номера квартир: в каждом доме свои, с 1, без повторов, снизу вверх по этажам.

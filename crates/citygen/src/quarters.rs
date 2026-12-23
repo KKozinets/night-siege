@@ -1079,14 +1079,15 @@ impl City {
                 let (a, b) = (road.line[k], road.line[k + 1]);
                 let d = [b[0] - a[0], b[1] - a[1]];
                 let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(0.01);
-                let out = if self.r.chance(0.5) { out } else { -out };
+                let side = if self.r.chance(0.5) { 1.0 } else { -1.0 };
                 let along = d[1].abs() > d[0].abs();
-                let (w, h) = if along { (1.0, 2.0) } else { (2.0, 1.0) };
-                spots.push(((a[0] - d[1] / l * out - w).round() as i32, (a[1] + d[0] / l * out - h).round() as i32, along));
+                // Справа от оси едут вперёд, слева навстречу.
+                let ahead = if along { d[1] } else { d[0] } * side;
+                spots.push(((a[0] - d[1] / l * out * side, a[1] + d[0] / l * out * side), along, ahead < 0.0));
             }
         }
-        for (x, z, along) in spots {
-            self.park(x, z, along, false);
+        for (at, along, flip) in spots {
+            self.park_street(at, along, flip);
         }
     }
 }
