@@ -652,7 +652,7 @@ fn write(s: Res<Session>, stage: Res<Stage>, film: Res<Film>, f: Res<Fonts>, scr
     if hide || *hidden {
         for (e, mut t) in &mut roots {
             let own = e == c.sheet;
-            t.scale = Vec2::splat(if own == hide { 1.0 } else if own { 0.0 } else if hide { 0.0 } else { 1.0 });
+            t.scale = Vec2::splat(if own == hide { 1.0 } else { f32::from(!own && !hide) });
         }
     }
     *hidden = hide;
