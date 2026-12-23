@@ -530,8 +530,8 @@ pub fn searched(b: B, c: Cell, get: &impl Fn(Cell) -> B, kept: bool, bare: bool)
                 leaf([0.52, 0.4, 0.3], [0.55, 0.65, 0.56], L::Metal);
             }
         }
-        // Одеяло откинуто, под ним видно куртку.
-        B::Remains => s.pieces.push(brick([0.24, 0.2, 0.14], [0.66, 0.3, 0.56], L::Cloth).turn(k)),
+        // Рядом бумажник из кармана.
+        B::Remains => s.pieces.push(brick([0.86, 0.0, 0.5], [0.98, 0.02, 0.6], L::Cloth).turn(k)),
         B::Crate if !bare => s.pieces.push(brick([0.95, 0.0, 0.1], [0.99, 0.84, 0.9], L::Wood)),
         _ => {}
     }
@@ -614,7 +614,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             let l = if top { L::SteelTop } else { L::SteelLow };
             let mut v = vec![brick([0.0, 0.0, 0.44], [1.0, 1.0, 0.56], L::Metal).front(l).back(l)];
             for (a, e) in [(0.40, 0.44), (0.56, 0.60)] {
-                v.push(brick([0.06, lo, a], [0.94, hi, e], L::Metal));
+                v.push(brick([0.06, lo, a], [0.94, hi, e], L::Tin));
                 let (a, e) = (a - 0.012, e + 0.012);
                 v.extend([0.045, 0.925].map(|x| brick([x, lo, a], [x + 0.03, hi, e], L::CarSoot)));
                 let y = if top { hi } else { lo - 0.03 };
@@ -640,9 +640,9 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         }
         B::Remains => {
             let k = facing(c, get);
-            s.pieces.push(brick([0.04, 0.0, 0.16], [0.3, 0.18, 0.48], L::Blanket).turn(k));
-            s.pieces.push(brick([0.2, 0.0, 0.1], [0.7, 0.26, 0.6], L::Blanket).turn(k));
-            s.pieces.push(brick([0.6, 0.0, 0.14], [0.88, 0.16, 0.54], L::Blanket).turn(k));
+            for (lo, hi, l) in [([0.3, 0.0, 0.03], [0.7, 0.68, 0.3], L::Cloth), ([0.42, 0.68, 0.1], [0.58, 0.92, 0.3], L::Plastic), ([0.33, 0.0, 0.3], [0.47, 0.17, 0.96], L::Plastic), ([0.53, 0.0, 0.3], [0.67, 0.17, 0.96], L::Plastic)] {
+                s.pieces.push(brick(lo, hi, l).turn(k));
+            }
         }
         B::Rope => {
             s.pieces.push(brick([0.47, 0.0, 0.47], [0.53, 1.0, 0.53], L::Wood));

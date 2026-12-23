@@ -782,7 +782,8 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
             if porch {
                 put(take(&|c, _| low(c) == B::Air), What::Meter);
             }
-            if porch && lo[1] == G + 1 {
+            // Ящики, где может лежать ключ, стоят блоком: вторые рядом с ними не вешаем.
+            if porch && lo[1] == G + 1 && of(B::Mail) == 0 {
                 put(take(&|c, _| low(c) == B::Air), What::Mail);
             }
         }
