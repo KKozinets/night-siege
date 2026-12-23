@@ -31,6 +31,8 @@ fn neighbours(g: &Game, c: Cell) -> usize {
 }
 fn house(near: Near) -> House {
     let mut g = Game::new(5);
+    // Спящие в этом доме проснулись бы от молотка.
+    g.horde.sleepers.clear();
     let floor = world::G + 1;
     // Окно, с одной стороны которого комната, с другой улица.
     let mut found = None;
@@ -121,7 +123,7 @@ fn board(h: &mut House, n: u32) {
 fn siege(h: &mut House, max: f32) -> Option<f32> {
     let g = &mut h.g;
     // Ближайшие восемь тел, остальные спят далеко.
-    let mut ids: Vec<usize> = (0..g.horde.bodies.len()).collect();
+    let mut ids: Vec<usize> = (0..g.horde.bodies.len()).filter(|&i| !g.horde.bodies[i].asleep).collect();
     let o = mid(h.outside);
     ids.sort_by(|a, b| dist(g.horde.bodies[*a].p, o).total_cmp(&dist(g.horde.bodies[*b].p, o)));
     let t0 = g.time;

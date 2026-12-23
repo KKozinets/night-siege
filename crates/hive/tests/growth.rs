@@ -18,13 +18,15 @@ fn live(g: &mut Game, secs: f64) -> usize {
         (g.players[0].hp, g.players[0].health) = (1000.0, Health::default());
         g.step(DT, &[]);
         assert!(g.end.is_none(), "партия кончилась на {:.0}-й секунде: {:?}", g.lived, g.players[0].health.cause);
-        for b in &g.horde.bodies[was..] {
+        // Спящие рядом с человеком тоже становятся телами, но они здесь не новые.
+        let new = || g.horde.bodies[was..].iter().filter(|b| !b.asleep);
+        for b in new() {
             let me = &g.players[0];
             assert!(dist(b.p, me.p) >= near, "стая появилась в {} клетках", dist(b.p, me.p));
             assert!(!g.c.w.sees(me.eye(), [b.p[0], b.p[1] + 1.6, b.p[2]]), "стая появилась на глазах");
             assert!(g.c.nests.iter().chain(&g.c.gates).any(|n| dist(mid(*n), b.p) < 40.0), "стая не из гнезда и не от ворот: {:?}", b.p);
         }
-        packs += (g.horde.bodies.len() - was) / horde::PER;
+        packs += new().count() / horde::PER;
     }
     packs
 }

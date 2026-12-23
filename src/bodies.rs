@@ -209,6 +209,8 @@ struct Pose {
     breed: Breed,
     /// Нога перебита.
     lame: bool,
+    /// Спит стоя: голова на груди, не качается.
+    asleep: bool,
     /// Куда повёрнута стена с лестницей, на которой висит.
     rung: Option<f32>,
     /// Перелезает подоконник или забор.
@@ -272,11 +274,12 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
     let limp = if p.lame { limp.max(0.85) } else { limp };
     // У раненых разодрана правая.
     let bad = if r(4) < 0.5 && p.breed != Breed::Hurt { 0 } else { 1 };
-    let sway = (p.time * (0.9 + 0.5 * r(5)) + r(6) * TAU).sin();
+    let sway = (p.time * (0.9 + 0.5 * r(5)) + r(6) * TAU).sin() * if p.asleep { 0.15 } else { 1.0 };
     let calm = 1.0 - f.stride;
     // Стоят по-разному: кто-то уронил голову на грудь, кто-то задрал её вверх, остальные смотрят перед собой.
     let idle = if p.alive || p.stun { 0.0 } else { calm * (1.0 - f.reach) * up };
     let (hunch, gape) = match r(31) {
+        _ if p.asleep => (hunch + 0.30, -0.75),
         _ if own.hunch.is_some() => (hunch, 0.0),
         a if a < 0.35 => (hunch + 0.30 * idle, -0.42 * idle),
         a if a < 0.52 => (hunch, 0.55 * idle),
@@ -318,11 +321,11 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
         Breed::Blind => 0.55 * (p.time * 0.8 + r(6) * TAU).sin().signum() * (p.time * 0.8 + r(6) * TAU).sin().abs().powf(0.4),
         Breed::Sharp => 1.05 * ((p.time * 0.9 + r(6) * TAU).sin() * 1.8).clamp(-1.0, 1.0),
         _ => 0.0,
-    } * (1.0 - f.reach) * if p.alive || p.stun { 0.0 } else { 1.0 };
+    } * (1.0 - f.reach) * if p.alive || p.stun || p.asleep { 0.0 } else { 1.0 };
     t[Chest as usize] = Quat::from_euler(EulerRot::YXZ, (-2.0 * twist + side * (0.35 * wind - 0.55 * strike) + 0.4 * f.jolt * side) * up, (-lean * 0.75 - hunch * 0.35 + 0.22 * wind - 0.42 * strike + breath) * up, (-drop * 1.5 - roll * 0.6 + sway * 0.03 * calm + tilt * 0.12) * up) * Quat::from_rotation_y(f.look.x * 0.25 * up);
     let nod = if p.alive { p.pitch * 0.8 + lean * 0.9 } else { lean * 1.1 + hunch * 0.35 + 0.05 * (f.phase * 2.0).sin() * f.stride + 0.3 * f.jolt };
     // Изредка голова дёргается.
-    let tic = if p.alive || p.reach { 0.0 } else { ((p.time * 0.37 + r(9) * 9.0).fract() * 14.0 - 13.0).max(0.0) * 0.35 * (p.time * 31.0).sin() };
+    let tic = if p.alive || p.reach || p.asleep { 0.0 } else { ((p.time * 0.37 + r(9) * 9.0).fract() * 14.0 - 13.0).max(0.0) * 0.35 * (p.time * 31.0).sin() };
     t[Head as usize] = Quat::from_euler(EulerRot::YXZ, (sway * 0.12 * calm * if p.alive { 0.4 } else { 1.0 } + tic + scan + f.look.x * 0.75) * up, (nod + gape + f.look.y) * up, tilt * (1.0 - 0.7 * f.reach) * up);
 
     for k in 0..2 {
@@ -355,7 +358,7 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
             a = a.slerp(Quat::from_euler(EulerRot::ZXY, s * 0.35, 2.3 * w + 0.75 * h, 0.0), (w + h).min(1.0));
             b += 0.9 * w - 0.1 * h + if p.armed && k == 1 { 0.55 } else { 0.0 };
         }
-        if p.breed == Breed::Blind && !p.alive {
+        if p.breed == Breed::Blind && !p.alive && !p.asleep {
             // Идёт на ощупь: руки перед собой, ладони водят по сторонам.
             let feel = (p.time * 1.4 + k as f32 * 2.2 + r(13) * TAU).sin();
             let on = (0.35 + 0.65 * f.stride) * (1.0 - f.reach);
@@ -644,7 +647,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
                 at: Vec3::from(me.p) + turn * Vec3::new((k as f32 - 3.5) * 1.25, if does == 4 { 0.4 } else { 0.0 }, -5.2),
                 yaw,
                 pitch: 0.0,
-                speed: [0.0, 1.15, 2.8, 1.3, 1.6][does as usize % 5] * match breed {
+                speed: [0.0, 1.15, 2.8, 1.3, 1.6, 0.0][does as usize % 6] * match breed {
                     Breed::Hurt => 0.55,
                     Breed::Fresh if does == 2 => 1.5,
                     Breed::Heavy => 0.78,
@@ -661,6 +664,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
                 alive: false,
                 breed,
                 lame: false,
+                asleep: does == 5,
                 rung: (does == 4).then_some(yaw),
                 ledge: does == 3,
                 gun: false,
@@ -699,6 +703,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
                 alive: person,
                 breed,
                 lame: false,
+                asleep: false,
                 rung: None,
                 ledge: false,
                 gun,
@@ -731,6 +736,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             alive: false,
             breed: b.breed,
             lame: b.lame,
+            asleep: b.asleep && !b.dead,
             rung: if b.dead { None } else { rung(s.world(), b.p.into()) },
             ledge: !b.dead && b.speed > 0.2 && b.p[1].fract() < 0.98 && over(s.world(), b.p.into(), b.yaw),
             gun: false,
@@ -757,6 +763,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             alive: true,
             breed: Breed::Plain,
             lame: false,
+            asleep: false,
             rung: rung(s.world(), b.p.into()),
             ledge: false,
             gun: b.weapon.is_some_and(|w| !melee(w)),

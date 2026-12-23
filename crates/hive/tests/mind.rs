@@ -324,6 +324,8 @@ fn packs_do_not_clump_at_a_house() {
         g.lived = 3600.0;
         // Новые стаи здесь ни при чём: за пропущенный час они пришли бы все разом.
         g.rules.horde.growth.most = 0;
+        // Человек убран на край карты, чтобы не мешал, а тела у дома ходят так, как их видел бы игрок рядом.
+        g.rules.horde.away = f32::INFINITY;
         let mut m = Mind::new(&g);
         let near = |i: usize| g.horde.bodies.iter().filter(|b| m.know.sites[i].gap(b.p) < 90.0).count();
         let house = (0..m.know.sites.len()).filter(|&i| m.know.sites[i].floors > 1).max_by_key(|&i| (near(i), i)).expect("жилой дом");

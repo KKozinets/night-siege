@@ -37,6 +37,8 @@ fn answers_do_not_give_the_human_away() {
         let r = g.c.places[home].r;
         let at = [(r.x0 + r.x1) as f32 / 2.0, 60.0, (r.z0 + r.z1) as f32 / 2.0];
         g.players[0].p = at;
+        // Вдали от человека тела ходят крупными шагами и оказываются на долю клетки в стороне. Здесь сравнивается разум, поэтому шаг у всех один.
+        g.rules.horde.away = f32::INFINITY;
         let mut m = Mind::new(&g);
         for n in 0..900 {
             g.players[0].p = at;

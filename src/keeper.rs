@@ -153,7 +153,7 @@ pub fn speak(g: &mut Game, v: &str) {
     for k in 0..g.players.len() {
         let me = g.players[k].p;
         let near = |p: world::V3| (0..3).map(|i| (p[i] - me[i]).powi(2)).sum::<f32>() < EARSHOT * EARSHOT;
-        if g.players[k].up() && g.horde.bodies.iter().any(|b| b.mode != Mode::Dead && near(b.p)) {
+        if g.players[k].up() && g.horde.bodies.iter().any(|b| b.mode != Mode::Dead && !b.asleep && near(b.p)) {
             g.say(k, format!("{SAY}{}»", v.trim_matches(['«', '»', '"', ' '])));
         }
     }
