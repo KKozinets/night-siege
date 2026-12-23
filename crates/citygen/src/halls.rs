@@ -93,9 +93,11 @@ impl City {
                         });
                         let front = (-1..=1).all(|n| free.contains(&(x - back.0 + along.0 * n, z - back.1 + along.1 * n)));
                         let door = (-1..=1).any(|n| matches!(get(self, x + along.0 * n, 0, z + along.1 * n), B::Door | B::DoorOpen | B::Locked | B::Boards | B::Ladder | B::Stair));
+                        // К ящику и шкафу рядом остаётся подход.
+                        let chest = SIDES.iter().any(|d| (0..2).any(|h| get(self, x + d.0, h, z + d.1).loot()));
                         // Проход перед местом не должен быть и проходом к двери напротив.
                         let past = matches!(get(self, x - 2 * back.0, 0, z - 2 * back.1), B::Door | B::Locked | B::Ladder | B::Stair);
-                        free.contains(&(x, z)) && wall && front && !door && !past && [x, y, z] != self.start
+                        free.contains(&(x, z)) && wall && front && !door && !past && !chest && [x, y, z] != self.start
                     })
                 })
                 .map(|v| v.into_iter().map(|s| s.0).collect())
