@@ -6,6 +6,7 @@ use crate::{
     icons::PAD,
     input::Controls,
     keeper::Head,
+    keys::{Action, Keys, Rebind},
     lobby::{Lobby, Seek, save_name},
     menu::Page,
     quality::{Opt, Quality},
@@ -112,6 +113,9 @@ pub enum Press {
     Volume(Group, i32),
     /// Управление: скорость, инверсия, подсказки. На ступень меньше или больше.
     Knob(Knob, i32),
+    /// Сменить клавишу действия, вернуть все обычные.
+    Bind(Action),
+    Restore,
     /// Кто думает за зомби.
     Think(Head),
     /// Графика: на вариант дальше или ближе.
@@ -311,14 +315,20 @@ fn tint(all: Query<(&Hovered, &Press, &Children, Has<Chosen>, Has<InteractionDis
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut screen: ResMut<Screen>, mut menu: ResMut<Menu>, mut c: ResMut<Controls>, mut l: ResMut<Lobby>, (mut set, mut quality): (ResMut<Settings>, ResMut<Quality>), s: Option<ResMut<Session>>, mut next: ResMut<NextState<Phase>>, mut quit: MessageWriter<Quit>) {
-    let Ok(p) = all.get(e.entity) else { return };
+fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut screen: ResMut<Screen>, mut menu: ResMut<Menu>, mut c: ResMut<Controls>, mut l: ResMut<Lobby>, (mut set, mut quality, mut rebind): (ResMut<Settings>, ResMut<Quality>, ResMut<Rebind>), s: Option<ResMut<Session>>, mut next: ResMut<NextState<Phase>>, mut quit: MessageWriter<Quit>) {
+    // Новую клавишу выбирают и мышью: этот щелчок не для пунктов.
+    let Some(p) = all.get(e.entity).ok().filter(|_| !rebind.busy()) else { return };
     match *p {
         Press::Resume => *screen = Screen::Game,
         Press::Help => *screen = Screen::Help,
         Press::Settings => *screen = Screen::Settings,
         Press::Volume(g, by) => set.turn(g, by),
         Press::Knob(k, by) => set.adjust(k, by),
+        Press::Bind(a) => rebind.start(a),
+        Press::Restore => {
+            rebind.forget();
+            set.rebind(Keys::default());
+        }
         Press::Think(h) => l.think(h),
         Press::Graphic(o, by) => quality.shift(o, by),
         Press::Leave | Press::Again => {

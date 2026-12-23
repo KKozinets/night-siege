@@ -4,8 +4,10 @@ use crate::{
     about::cures,
     drag::{Drag, zones},
     icons::{CUT, Glyph, Icons},
-    input::{Controls, HELP},
+    input::{Controls, HELP, Hold},
+    keys::{self, Action, cap},
     session::{Cargo, End, Row, Session, Sign, View, capital},
+    settings::Settings,
     shot::Shots,
     ui::*,
 };
@@ -136,7 +138,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
                 p.spawn(text(&f, "Коснитесь экрана, чтобы встать", TEXT, BONE));
                 return;
             }
-            p.spawn(key(&f, "E", BONE));
+            p.spawn(cap(&f, Action::Use, BONE));
             p.spawn(text(&f, "Встать", TEXT, BONE));
         });
     });
@@ -168,36 +170,44 @@ fn pocket(p: &mut ChildSpawnerCommands, f: &Fonts) {
     zones(p, f);
 }
 
-/// Экран управления. Его показывают и пауза, и главное меню.
+/// Экран управления. Его показывают и пауза, и главное меню. Клавиши на нём и меняют.
 pub fn help(p: &mut ChildSpawnerCommands, f: &Fonts) {
     p.spawn(title(f, "УПРАВЛЕНИЕ"));
-    let all: &[(&[&str], &str)] = if f.touch { &crate::touch::HELP } else { &HELP };
-    let half = all.len() / 2;
-    let line = |p: &mut ChildSpawnerCommands, keys: &[&str], what: &str| {
-        p.spawn(row(24.0)).with_children(|p| {
-            p.spawn(Node { width: px(f.pick(176.0, 124.0)), flex_shrink: 0.0, justify_content: JustifyContent::FlexEnd, ..row(6.0) }).with_children(|p| {
-                for k in keys {
-                    p.spawn(key(f, *k, BONE));
-                }
-            });
-            let mut e = p.spawn(text(f, what, TEXT, BONE));
-            if !f.touch {
-                e.insert(TextLayout::no_wrap());
-            }
-        });
-    };
     if f.touch {
+        let all = &crate::touch::HELP;
         page(p, f, Node { width: px(1344), column_gap: px(40), ..at(f.left(), f.body()) }, (), |p| {
-            for side in [&all[..half], &all[half..]] {
-                p.spawn(Node { width: px(652), flex_shrink: 0.0, ..column(18.0) }).with_children(|p| side.iter().for_each(|(k, what)| line(p, k, what)));
+            for side in all.chunks(all.len() / 2) {
+                p.spawn(Node { width: px(652), flex_shrink: 0.0, ..column(18.0) }).with_children(|p| {
+                    for (keys, what) in side {
+                        p.spawn(row(24.0)).with_children(|p| {
+                            p.spawn(Node { width: px(124), flex_shrink: 0.0, justify_content: JustifyContent::FlexEnd, ..row(6.0) }).with_children(|p| keys.iter().for_each(|k| _ = p.spawn(key(f, *k, BONE))));
+                            p.spawn(text(f, *what, TEXT, BONE));
+                        });
+                    }
+                });
             }
         });
         return;
     }
-    for (k, side) in [&all[..half], &all[half..]].into_iter().enumerate() {
-        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT + 840.0 * k as f32, BODY) }).with_children(|p| side.iter().for_each(|(k, what)| line(p, k, what)));
+    for (k, side) in HELP.chunks(HELP.len() / 2).enumerate() {
+        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT + 840.0 * k as f32, BODY) }).with_children(|p| {
+            for (all, what) in side {
+                p.spawn(row(24.0)).with_children(|p| {
+                    // Длинные названия клавиш переходят на вторую строку.
+                    p.spawn(Node { width: px(176), flex_shrink: 0.0, justify_content: JustifyContent::FlexEnd, flex_wrap: FlexWrap::Wrap, row_gap: px(6), ..row(6.0) }).with_children(|p| {
+                        for h in *all {
+                            match h {
+                                Hold::Own(a) => _ = p.spawn(keys::button(f, *a)),
+                                Hold::Fixed(k) => _ = p.spawn(key(f, *k, DIM)),
+                            }
+                        }
+                    });
+                    p.spawn((text(f, *what, TEXT, BONE), TextLayout::no_wrap()));
+                });
+            }
+        });
     }
-    p.spawn(crate::menu::low(f)).with_children(|p| escape(p, f, "Назад"));
+    keys::foot(p, f);
 }
 
 fn visible(s: Res<Session>, screen: Res<Screen>, mut sheets: Query<(&Sheet, &mut Visibility)>) {
@@ -221,7 +231,7 @@ fn hide(mut sheets: Query<&mut Visibility, With<Sheet>>, mut screen: ResMut<Scre
     *screen = Screen::Game;
 }
 
-fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Screen>, point: Res<Point>, mut c: ResMut<Controls>, window: Single<Ref<Window>>, auto: Option<Res<Shots>>, mut reading: ResMut<Reading>) {
+fn keys((keys, acts): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<Action>>), s: Res<Session>, mut screen: ResMut<Screen>, point: Res<Point>, mut c: ResMut<Controls>, window: Single<Ref<Window>>, auto: Option<Res<Shots>>, mut reading: ResMut<Reading>) {
     if s.now().summary.is_some() {
         return;
     }
@@ -233,16 +243,16 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Scr
             _ => Screen::Game,
         };
     } else if !matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) && !s.now().me.down {
-        if keys.just_pressed(KeyCode::Tab) {
+        if acts.just_pressed(Action::Bag) {
             *screen = toggle(*screen, Screen::Bag);
         }
-        if keys.just_pressed(KeyCode::KeyJ) {
+        if acts.just_pressed(Action::Journal) {
             *screen = toggle(*screen, Screen::Journal);
             // Открывают ради новой записки.
             reading.0 = 0;
         }
         if *screen == Screen::Bag
-            && keys.just_pressed(KeyCode::KeyG)
+            && acts.just_pressed(Action::Drop)
             && let Some(i) = point.item
         {
             discard(&mut c, &s, i, &keys);
@@ -325,7 +335,7 @@ struct Shown {
     end: Option<Summary>,
 }
 
-fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fonts>, icons: Res<Icons>, point: Res<Point>, reading: Res<Reading>, mut shown: Local<Shown>, bodies: Query<(Entity, &Body)>) {
+fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fonts>, icons: Res<Icons>, point: Res<Point>, reading: Res<Reading>, set: Res<Settings>, mut shown: Local<Shown>, bodies: Query<(Entity, &Body)>) {
     let v = s.now();
     let me = &v.me;
     let mut rebuild = |b: Body, make: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
@@ -333,6 +343,10 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
             commands.entity(e).despawn_related::<Children>().with_children(|p| make(p));
         }
     };
+    if set.is_changed() {
+        // На бирке клавиши.
+        shown.tag = None;
+    }
     if *screen == Screen::Bag {
         let cargo = s.cargo();
         if shown.cargo != Some(cargo) {
@@ -351,7 +365,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
             let need = wound.filter(|w| !tag.0.as_ref().is_some_and(|r| cures(w).contains(&r.item))).and_then(|w| cures(w).first()).map(|i| s.item_name(*i).to_lowercase());
             rebuild(Body::Tag, &mut |p| match (&need, &tag.0) {
                 (Some(n), _) => _ = p.spawn(text(&f, format!("Чтобы вылечить, нужен предмет: {n}"), TEXT, BONE)),
-                (_, Some(r)) => label(p, &f, &icons, r),
+                (_, Some(r)) => label(p, &f, &icons, &set, r),
                 _ => _ = p.spawn(text(&f, "Сумка пуста. Вещи лежат в шкафах, ящиках и холодильниках", TEXT, BONE)),
             });
             shown.tag = Some(tag);
@@ -530,7 +544,7 @@ fn mark(mut commands: Commands, point: Res<Point>, mut cells: Query<(Entity, &Pr
 }
 
 /// Складская бирка с описанием и под ней то, что сделают кнопки мыши.
-fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row) {
+fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, set: &Settings, r: &Row) {
     let slices = TextureSlicer { border: BorderRect::all(CUT), ..default() };
     if f.touch {
         return tag(p, f, icons, r, slices);
@@ -540,7 +554,7 @@ fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row) {
         p.spawn((Node { align_self: AlignSelf::Center, margin: UiRect::bottom(px(6)), ..picture(112.0) }, ImageNode { color: Color::srgb(0.95, 0.95, 0.95), image: icons.item(r.item), ..default() }));
         let long = r.name.split(' ').map(|w| w.chars().count()).max().unwrap_or(0) > 11 || r.name.chars().count() > 22;
         p.spawn(head(f, r.name.to_uppercase(), if long { 32.0 } else { 42.0 }, 600, INK));
-        p.spawn((text(f, r.about.clone(), 25.0, INK), Node { margin: UiRect::top(px(8)), ..default() }));
+        p.spawn((text(f, set.keys.say(&r.about), 25.0, INK), Node { margin: UiRect::top(px(8)), ..default() }));
         if !r.note.is_empty() {
             p.spawn((text(f, r.note.clone(), 25.0, if r.rotten { Color::srgb(0.6, 0.12, 0.07) } else { Color::srgb(0.34, 0.29, 0.21) }), Node { margin: UiRect::top(px(6)), ..default() }));
         }
@@ -556,9 +570,11 @@ fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row) {
     }
     // Одной строкой: под самым длинным описанием должно хватить места до «На землю» и «В мусор».
     p.spawn(row(12.0)).with_children(|p| {
-        for k in ["G", "ПКМ"] {
-            p.spawn(key(f, k, BONE));
+        // Кнопки, которыми щёлкают по сумке, здесь только щёлкают.
+        if !set.keys.of(Action::Drop).clicks() {
+            p.spawn(cap(f, Action::Drop, BONE));
         }
+        p.spawn(key(f, "ПКМ", BONE));
         p.spawn(text(f, "Выбросить", 25.0, BONE));
         if r.n > 1 {
             p.spawn(key(f, "Shift", BONE));

@@ -2,6 +2,7 @@
 //! Громкости и управление живут здесь и хранятся в `settings.txt` в папке игры, графика — в `quality`.
 use crate::{
     keeper::Head,
+    keys::Keys,
     lobby::Lobby,
     quality::{Opt, Quality},
     ui::*,
@@ -103,12 +104,14 @@ impl Knob {
 pub struct Settings {
     sound: [i32; GROUPS.len()],
     knobs: [i32; KNOBS.len()],
+    /// Клавиши на выбор игрока.
+    pub keys: Keys,
     /// Эту ручку только что крутили: звук сыграет образец.
     pub sample: Option<Group>,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sound: [MOST; GROUPS.len()], knobs: [USUAL, USUAL, 0, 1], sample: None }
+        Settings { sound: [MOST; GROUPS.len()], knobs: [USUAL, USUAL, 0, 1], keys: Keys::default(), sample: None }
     }
 }
 
@@ -128,7 +131,11 @@ impl Settings {
     fn parse(text: &str) -> Self {
         let mut s = Self::default();
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
-            let (k, Ok(v)) = (k.trim(), v.trim().parse::<i32>()) else { continue };
+            let (k, v) = (k.trim(), v.trim());
+            if let Some(k) = k.strip_prefix("key.") {
+                s.keys.read(k, v);
+            }
+            let Ok(v) = v.parse::<i32>() else { continue };
             if let Some(g) = GROUPS.iter().position(|g| g.key() == k) {
                 s.sound[g] = v.clamp(0, MOST);
             } else if let Some(n) = KNOBS.into_iter().find(|n| n.key() == k) {
@@ -140,7 +147,7 @@ impl Settings {
     fn text(&self) -> String {
         let sound = GROUPS.map(|g| (g.key(), self.sound[g as usize]));
         let knobs = KNOBS.map(|k| (k.key(), self.knobs[k as usize]));
-        sound.iter().chain(&knobs).map(|(k, v)| format!("{k}={v}\n")).collect()
+        sound.iter().chain(&knobs).map(|(k, v)| format!("{k}={v}\n")).collect::<String>() + &self.keys.text()
     }
     fn keep(&self) {
         let path = file();
@@ -160,7 +167,8 @@ impl Settings {
         self.sample = Some(g);
         self.keep();
     }
-    /// Подсказывать ли новичку в первые минуты.
+    /// Подсказывать ли новичку в первые минуты. Спрашивает `guide`, пока его нет в этой ветке.
+    #[allow(dead_code)]
     pub fn hints(&self) -> bool {
         self.knobs[Knob::Hints as usize] != 0
     }
@@ -172,6 +180,11 @@ impl Settings {
     pub fn adjust(&mut self, k: Knob, by: i32) {
         let v = &mut self.knobs[k as usize];
         *v = k.step(*v, by);
+        self.keep();
+    }
+    /// Другие клавиши.
+    pub fn rebind(&mut self, to: Keys) {
+        self.keys = to;
         self.keep();
     }
     fn set(&self, k: Knob) -> String {
@@ -353,6 +366,8 @@ mod tests {
     #[test]
     fn knobs_are_kept() {
         let mut s = Settings { knobs: [35, 250, 1, 0], ..default() };
+        s.keys.read("light", "KeyE");
+        assert!(s.keys != Keys::default());
         assert_eq!(Settings::parse(&s.text()), s);
         assert!(!s.hints() && Settings::default().hints());
         assert_eq!((s.look(false), s.look(true)), (Vec2::new(0.35, -0.35), Vec2::new(2.5, -2.5)));
