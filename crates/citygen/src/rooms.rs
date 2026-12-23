@@ -1088,6 +1088,15 @@ impl City {
                     }
                 }
             },
+            // Кабинет штаба: стол и бумаги. Железные шкафы в части стоят только в оружейной: по ним считается её добыча.
+            Kind::Army => {
+                self.table(p, y, &rm, 2);
+                for (b, k) in [(B::Cabinet, 0.7), (B::Shelf, 0.5), (B::Cabinet, 0.2), (B::Chair, 0.7)] {
+                    if self.r.chance(k) {
+                        self.wallside(p, y, &rm, b, kind);
+                    }
+                }
+            }
             _ => match self.r.range(0, 5) {
                 // Класс: парты рядами, за каждой стул.
                 0..=2 if area >= 16 => {

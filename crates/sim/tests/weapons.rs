@@ -391,22 +391,33 @@ fn thrown_stone_breaks_a_window_and_stays() {
 
 #[test]
 fn guns_are_rare() {
-    // L-05: огнестрела вне полиции и тайников единицы, автоматов и пулемётов в городе почти нет.
-    let mut out = 0;
-    let mut auto = 0;
+    // L-05: за оружием идут в войсковую часть и в полицию. Кроме них и тайников стволы единицы, автоматов и пулемётов там нет.
+    use citygen::{Kind, Theme};
+    let (mut out, mut auto) = (0, 0);
     for seed in 1..=4 {
         let g = Game::new(seed);
+        let guns = |c: &world::Cell| g.loot[c].iter().filter(|i| g.rules.weapon(**i).is_some_and(|w| w.gun())).count();
+        let inside = |p: &citygen::Place, only: Option<B>| g.c.boxes.iter().map(|b| b.0).filter(|c| p.r.has(c[0], c[2]) && only.is_none_or(|b| g.c.w.get(*c) == b)).collect::<Vec<world::Cell>>();
         for (c, k, t) in &g.c.boxes {
-            for i in &g.loot[c] {
-                auto += u32::from(matches!(i, Item::Rifle | Item::MachineGun));
-                if *k != citygen::Kind::Police && *t != citygen::Theme::Stash {
-                    out += u32::from(g.rules.weapon(*i).is_some_and(|w| w.gun()));
+            if !matches!(k, Kind::Police | Kind::Army) {
+                auto += g.loot[c].iter().filter(|i| matches!(i, Item::Rifle | Item::MachineGun)).count();
+                if *t != Theme::Stash {
+                    out += guns(c);
                 }
             }
         }
+        for p in g.c.places.iter().filter(|p| p.kind == Kind::Police) {
+            let n: usize = inside(p, None).iter().map(guns).sum();
+            assert!((1..=5).contains(&n), "сид {seed}: {}, стволов {n}", p.name);
+        }
+        // Оружейная за двумя дверями богаче всей остальной части: по стволу на шкаф, а в прочих ящиках они случайны.
+        let base = g.c.places.iter().find(|p| p.kind == Kind::Army).expect("войсковая часть есть");
+        let (all, safe) = (inside(base, None), inside(base, Some(B::Locker)));
+        let (n, m): (usize, usize) = (all.iter().map(guns).sum(), safe.iter().map(guns).sum());
+        assert!(n >= 4 && m * all.len() > 3 * n * safe.len(), "сид {seed}: в части стволов {n}, в оружейной {m}");
     }
-    assert!((4..=24).contains(&out), "за 4 города вне оружейных мест {out}");
-    assert!(auto <= 8, "автоматов и пулемётов за 4 города {auto}");
+    assert!((4..=36).contains(&out), "за 4 города вне оружейных мест {out}");
+    assert!(auto <= 2, "автоматов и пулемётов вне части и полиции за 4 города {auto}");
 }
 
 #[test]
