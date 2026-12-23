@@ -34,7 +34,7 @@ pub(crate) struct Room {
     pub keep: Vec<(i32, i32)>,
     pub role: Role,
     /// Выгороженный угол: ванная внутри большой комнаты.
-    not: Option<Rect>,
+    pub not: Option<Rect>,
 }
 impl Room {
     pub fn new(r: Rect, keep: Vec<(i32, i32)>) -> Self {
@@ -75,16 +75,16 @@ pub(crate) struct Entry<'a> {
 
 /// Оси планировки.
 #[derive(Clone, Copy)]
-struct Axes {
+pub(crate) struct Axes {
     o: (i32, i32),
-    a: (i32, i32),
-    b: (i32, i32),
+    pub a: (i32, i32),
+    pub b: (i32, i32),
 }
 impl Axes {
-    fn at(self, s: i32, t: i32) -> (i32, i32) {
+    pub fn at(self, s: i32, t: i32) -> (i32, i32) {
         (self.o.0 + self.a.0 * s + self.b.0 * t, self.o.1 + self.a.1 * s + self.b.1 * t)
     }
-    fn rect(self, s0: i32, t0: i32, s1: i32, t1: i32) -> Rect {
+    pub fn rect(self, s0: i32, t0: i32, s1: i32, t1: i32) -> Rect {
         let (p, q) = (self.at(s0, t0), self.at(s1, t1));
         Rect::new(p.0.min(q.0), p.1.min(q.1), p.0.max(q.0), p.1.max(q.1))
     }
@@ -99,7 +99,7 @@ fn tall(b: B) -> bool {
 }
 
 /// Делит n клеток на комнаты со стенами между ними: начало и конец каждой. Короче least не бывает, длиннее most — если иначе никак.
-fn segments(r: &mut Rng, n: i32, least: i32, most: i32, ok: impl Fn(i32) -> bool) -> Vec<(i32, i32)> {
+pub(crate) fn segments(r: &mut Rng, n: i32, least: i32, most: i32, ok: impl Fn(i32) -> bool) -> Vec<(i32, i32)> {
     let (mut out, mut at) = (vec![], 0);
     loop {
         let left = n - at;
@@ -116,20 +116,20 @@ fn segments(r: &mut Rng, n: i32, least: i32, most: i32, ok: impl Fn(i32) -> bool
 }
 
 impl City {
-    fn partition(&mut self, p: Pen, y: i32, c: (i32, i32)) {
+    pub(crate) fn partition(&mut self, p: Pen, y: i32, c: (i32, i32)) {
         for h in 0..3 {
             self.put(p, c.0, y + h, c.1, B::Wallpaper);
         }
     }
     /// Проём между комнатами: дверь или, где она не нужна, просто арка.
-    fn way(&mut self, p: Pen, y: i32, c: (i32, i32), arch: bool) {
+    pub(crate) fn way(&mut self, p: Pen, y: i32, c: (i32, i32), arch: bool) {
         for h in 0..2 {
             self.put(p, c.0, y + h, c.1, if arch { B::Air } else { B::Door });
         }
     }
 
     /// В клетке можно стоять: ни стены, ни мебели.
-    fn void(&self, p: Pen, y: i32, c: (i32, i32)) -> bool {
+    pub(crate) fn void(&self, p: Pen, y: i32, c: (i32, i32)) -> bool {
         (0..2).all(|h| self.look(p, c.0, y + h, c.1) == B::Air) && self.indoor(p, y, c)
     }
     /// Под клеткой пол дома, а не улица у срезанного угла и не пустота.
@@ -405,6 +405,7 @@ impl City {
         if wide >= 12 && len >= 5 && (4..wide - 4).contains(&t0) && !e.shared {
             ways.extend([5, 5]);
         }
+        ways.extend(crate::plans::more((len, wide), t0, e.shared));
         if ways.is_empty() {
             return if len.max(wide) >= 6 { self.suite(p, y, area, e) } else { vec![Room::new(area, vec![e.at])] };
         }
@@ -414,6 +415,7 @@ impl City {
             2 => self.suite(p, y, area, e),
             4 => self.salon(p, y, ax, (len, wide), t0, e),
             5 => self.wings(p, y, ax, (len, wide), t0, e),
+            n if n > 5 => self.other_plan(n, p, y, ax, (len, wide), t0, e),
             _ => self.open_plan(p, y, ax, (len, wide), t0, e),
         }
     }
@@ -614,7 +616,7 @@ impl City {
     }
 
     /// Старая планировка без коридора: из комнаты в комнату.
-    fn suite(&mut self, p: Pen, y: i32, area: Rect, e: Entry) -> Vec<Room> {
+    pub(crate) fn suite(&mut self, p: Pen, y: i32, area: Rect, e: Entry) -> Vec<Room> {
         let mut done: Vec<Room> = vec![];
         let mut todo = vec![Room::new(area, vec![e.at])];
         while let Some(rm) = todo.pop() {
