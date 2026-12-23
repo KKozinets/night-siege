@@ -72,7 +72,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ref<'_, T> {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct State<'a> {
-    /// Версия генератора: с другой город не строим, он всё равно не совпадёт.
+    /// Версия генератора: с другой город не строим, он всё равно не совпадёт. Первое поле: его читает `meta`.
     gen_version: u32,
     origin: Origin,
     /// Сверка файлов данных, с которыми шла партия.
@@ -162,7 +162,7 @@ impl<'a> State<'a> {
             rules: rules.print,
             players: Ref::Live(players),
             horde: Ref::Live(horde),
-            flows: horde.flows(nav),
+            flows: horde.flows(&c.w, nav),
             loot: sorted(loot.iter().map(|(k, v)| (*k, Ref::Live(v)))),
             opened: keys(opened.iter().copied()),
             boards: sorted(boards.iter().map(|(k, v)| (*k, *v))),
@@ -225,7 +225,7 @@ impl<'a> State<'a> {
             return Err(broken("части файла не подходят друг к другу"));
         }
         horde.check(&nav, &c, players.len()).map_err(Error::Broken)?;
-        horde.set_flows(&nav, self.flows).map_err(Error::Broken)?;
+        horde.set_flows(&c.w, &nav, self.flows).map_err(Error::Broken)?;
         let mut parts = self.parts.own();
         if !same_rules {
             // Данные игры поправили: начатые действия ссылаются на них номерами, их нужно начать заново.
@@ -303,9 +303,11 @@ fn body(file: &[u8]) -> Result<&[u8], Error> {
     Ok(body)
 }
 
-/// Описание сохранения без загрузки партии.
+/// Описание сохранения без загрузки партии. Партию из города прошлой версии игры не открыть, об этом сказано сразу.
 pub fn meta(file: &[u8]) -> Result<Meta, Error> {
-    postcard::take_from_bytes(body(file)?).map(|m| m.0).map_err(|e| Error::Broken(e.to_string()))
+    // За описанием и блоками идёт состояние, а в нём первой — версия генератора.
+    let ((meta, _, made), _): ((Meta, Blocks, u32), _) = postcard::take_from_bytes(body(file)?).map_err(|e| Error::Broken(e.to_string()))?;
+    if made == citygen::GEN { Ok(meta) } else { Err(Error::City) }
 }
 
 /// Партия из байтов. rules — данные игры, обычно `Rules::standard()`; если они с тех пор изменились, партия идёт по новым.
@@ -325,4 +327,25 @@ pub(crate) fn unpack_with(file: &[u8], rules: Rules) -> Result<(Game, bool, Meta
 /// Сверка всего состояния партии, до последнего поля.
 pub(crate) fn full(g: &Game) -> Result<u64, Error> {
     postcard::to_stdvec(&State::new(g)?).map(|b| sum(&b)).map_err(|e| Error::Broken(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Сохранение из города прошлой версии видно в списке как непригодное, а не падает при загрузке.
+    #[test]
+    fn old_city_is_refused_at_once() {
+        let g = Game::new(3);
+        let (blocks, m) = (Blocks::from([("hive".to_string(), vec![1, 2, 3])]), Meta::new(&g, "", 7));
+        let file = pack(&g, &m, &blocks).unwrap();
+        assert_eq!(meta(&file), Ok(m.clone()));
+        let old = State { gen_version: citygen::GEN - 1, ..State::new(&g).unwrap() };
+        let body = postcard::to_stdvec(&(&m, &blocks, old)).unwrap();
+        let mut file = file[..HEAD - 8].to_vec();
+        file.extend(sum(&body).to_le_bytes());
+        file.extend(body);
+        assert_eq!(meta(&file), Err(Error::City));
+        assert_eq!(unpack(&file, Rules::standard()).err(), Some(Error::City));
+    }
 }

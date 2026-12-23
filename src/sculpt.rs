@@ -169,6 +169,23 @@ impl Lumps {
         best.1
     }
 
+    /// Краска, сглаженная по соседним точкам: граница цветов не идёт лесенкой по клеткам сетки.
+    fn blend(&self, p: Vec3, m: Vec3, step: f32) -> Ink {
+        let mut ink = self.ink(p);
+        let a = m.any_orthonormal_vector() * step * 0.45;
+        let b = m.cross(a);
+        let (mut sum, mut n) = (Vec3::from(ink.color), 1.0);
+        for q in [a, -a, b, -b] {
+            let near = self.ink(p + q);
+            if near.stuff == ink.stuff {
+                sum += Vec3::from(near.color);
+                n += 1.0;
+            }
+        }
+        ink.color = (sum / n).to_array();
+        ink
+    }
+
     /// Гладкая сетка с шагом step метров.
     pub fn mesh(&self, step: f32) -> Solid {
         let (lo, hi) = self.all.iter().filter(|c| c.deed == Deed::Add).map(Clay::bounds).fold((Vec3::MAX, Vec3::MIN), |(a, b), (lo, hi)| (a.min(lo), b.max(hi)));
@@ -213,7 +230,7 @@ impl Lumps {
                     let mut m = slope(p, step * 0.25);
                     p -= m * self.field(p).clamp(-step, step);
                     m = slope(p, step * 0.3);
-                    let ink = self.ink(p);
+                    let ink = self.blend(p, m, step);
                     // Складки: наклон нормали и чуть-чуть сама поверхность.
                     if self.fold > 0.0 && ink.stuff == crate::shapes::Stuff::Cloth {
                         let wave = |p: Vec3| {

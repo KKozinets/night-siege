@@ -2,6 +2,7 @@
 //! Ничего не знает о графике. Этим крейтом пользуются все остальные, поэтому правки сюда
 //! вносятся отдельными небольшими PR; список блоков `B` только дополняется в конце.
 pub mod math;
+mod store;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -105,20 +106,44 @@ pub enum B {
     Cross,
     Parquet,
     Lino,
+    /// Охристая штукатурка, тёмный клинкер, сайдинг.
+    StuccoY,
+    Clinker,
+    Siding,
+    /// Брусчатка и гранит площадей и парадных лестниц.
+    Paver,
+    Granite,
+    /// Стриженый куст кубом.
+    Hedge,
+    /// Столб фонаря или знака и фонарь на нём. Света в городе нет.
+    Post,
+    Lamp,
+    /// Урна.
+    Bin,
+    /// Заборы: кованая решётка, штакетник, лист профнастила.
+    Iron,
+    Picket,
+    Profile,
+    /// Клумба: по ней ходят.
+    Flowers,
 }
 
 impl B {
     /// Сквозь блок проходят тела. Дверь они открывают сами.
     pub fn pass(self) -> bool {
-        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle)
+        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle | B::Flowers)
     }
     /// Блок останавливает игрока.
     pub fn solid(self) -> bool {
-        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle)
+        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle | B::Flowers)
     }
     /// Сквозь блок видно.
     pub fn clear(self) -> bool {
-        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross)
+        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers)
+    }
+    /// Решётчатый забор: сквозь него видно, стреляют и достают руками.
+    pub fn rail(self) -> bool {
+        matches!(self, B::Fence | B::Iron | B::Picket)
     }
     /// Настеленный пол жилой комнаты или кабинета.
     pub fn floor(self) -> bool {
@@ -189,8 +214,9 @@ impl Rng {
     }
 }
 
+#[derive(Clone)]
 pub struct World {
-    pub b: Vec<B>,
+    b: store::Store,
     /// Изменённые блоки: графика забирает их и перестраивает куски мира.
     pub dirty: Vec<Cell>,
     /// Клетки, которые изменились после постройки города. Сохранение и сеть передают только их.
@@ -199,12 +225,12 @@ pub struct World {
 
 impl World {
     pub fn get(&self, c: Cell) -> B {
-        if inside(c) { self.b[idx(c)] } else if c[1] >= NY { B::Air } else { B::Concrete }
+        if inside(c) { self.b.get(c) } else if c[1] >= NY { B::Air } else { B::Concrete }
     }
     /// Для генератора. В партии блоки меняет только `set`: он помнит изменения.
     pub fn put(&mut self, x: i32, y: i32, z: i32, b: B) {
         if inside([x, y, z]) {
-            self.b[idx([x, y, z])] = b;
+            self.b.set([x, y, z], b);
         }
     }
     /// Дверь в два блока высотой: c — нижний.
@@ -213,8 +239,8 @@ impl World {
         self.set([c[0], c[1] + 1, c[2]], b);
     }
     pub fn set(&mut self, c: Cell, b: B) {
-        if inside(c) && self.b[idx(c)] != b {
-            self.b[idx(c)] = b;
+        if inside(c) && self.b.get(c) != b {
+            self.b.set(c, b);
             self.dirty.push(c);
             self.edits.insert(c);
         }
@@ -223,12 +249,21 @@ impl World {
     pub fn settle(&mut self) {
         self.dirty.clear();
         self.edits.clear();
+        self.b.pack();
     }
     pub fn stand(&self, c: Cell) -> bool {
         inside(c) && c[1] > 0 && self.get(c).pass() && self.get([c[0], c[1] + 1, c[2]]).pass() && {
             let u = self.get([c[0], c[1] - 1, c[2]]);
-            !u.pass() && u != B::Water && u != B::Leaves && u != B::Pine && u != B::Fence
+            !u.pass() && u != B::Water && u != B::Leaves && u != B::Pine && !matches!(u, B::Fence | B::Iron | B::Picket | B::Profile | B::Post | B::Lamp | B::Hedge)
         }
+    }
+    /// Здесь держатся за лестницу: сама ступень или место прямо над верхней.
+    pub fn rung(&self, c: Cell) -> bool {
+        inside(c) && c[1] > 0 && (self.get(c) == B::Ladder || self.get([c[0], c[1] - 1, c[2]]) == B::Ladder)
+    }
+    /// Клетка графа: здесь стоят или держатся за лестницу.
+    fn foot(&self, c: Cell) -> bool {
+        self.stand(c) || self.rung(c) && self.get(c).pass() && self.get([c[0], c[1] + 1, c[2]]).pass()
     }
     /// Луч по блокам: попавший блок, пустая клетка перед ним, расстояние.
     pub fn ray(&self, o: V3, d: V3, max: f32, hit: impl Fn(B) -> bool) -> Option<(Cell, Cell, f32)> {
@@ -238,7 +273,7 @@ impl World {
         let mut t: V3 = std::array::from_fn(|i| if step[i] > 0 { (c[i] as f32 + 1.0 - o[i]) * inv[i] } else { (o[i] - c[i] as f32) * inv[i] });
         let (mut prev, mut dist) = (c, 0.0);
         while dist <= max {
-            if inside(c) && hit(self.b[idx(c)]) {
+            if inside(c) && hit(self.b.get(c)) {
                 return Some((c, prev, dist));
             }
             prev = c;
@@ -256,6 +291,9 @@ impl World {
     }
 }
 
+/// Сколько соседей у клетки графа.
+pub const WAYS: usize = 6;
+
 /// Граф клеток, где тело может стоять. Город почти не меняется, поэтому строится один раз.
 pub struct Nav {
     /// Начало столбца в cells: клетки идут столбцами снизу вверх.
@@ -263,7 +301,8 @@ pub struct Nav {
     /// Клетки, появившиеся в разбитых окнах.
     extra: HashMap<Cell, u32>,
     pub cells: Vec<Cell>,
-    pub near: Vec<[u32; 4]>,
+    /// Соседи: +X, -X, +Z, -Z, вверх и вниз по лестнице.
+    pub near: Vec<[u32; WAYS]>,
     /// Сколько клеток было при постройке: дальше идут добавленные.
     base: usize,
     /// Клетки, у которых связи изменились после постройки.
@@ -274,7 +313,7 @@ pub struct Nav {
 #[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub struct NavPatch {
     cells: Vec<Cell>,
-    near: Vec<(u32, [u32; 4])>,
+    near: Vec<(u32, [u32; WAYS])>,
 }
 
 impl Nav {
@@ -290,7 +329,7 @@ impl Nav {
                             for x in 0..NX {
                                 n.push(cells.len() as u32);
                                 for y in 1..NY - 1 {
-                                    if w.stand([x, y, z]) {
+                                    if w.foot([x, y, z]) {
                                         cells.push([x, y, z]);
                                     }
                                 }
@@ -311,15 +350,19 @@ impl Nav {
         col.push(cells.len() as u32);
         let mut nav = Nav { col, extra: Default::default(), base: cells.len(), cells, near: vec![], touched: Default::default() };
         let (n, r) = (nav.cells.len(), &nav);
-        let near: Vec<[u32; 4]> = std::thread::scope(|s| {
+        let near: Vec<[u32; WAYS]> = std::thread::scope(|s| {
             let jobs: Vec<_> = (0..8).map(|k| s.spawn(move || r.cells[n * k / 8..n * (k + 1) / 8].iter().map(|&c| r.links(w, c)).collect::<Vec<_>>())).collect();
             jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
         });
         nav.near = near;
         nav
     }
-    fn links(&self, w: &World, c: Cell) -> [u32; 4] {
-        [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| {
+    fn links(&self, w: &World, c: Cell) -> [u32; WAYS] {
+        let rung = |dy: i32| {
+            let n = [c[0], c[1] + dy, c[2]];
+            if w.rung(c) && w.rung(n) { self.at(n).unwrap_or(NONE) } else { NONE }
+        };
+        let [east, west, south, north] = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| {
             for dy in [0, 1, -1] {
                 let n = [c[0] + dx, c[1] + dy, c[2] + dz];
                 // Вверх можно шагнуть, если над головой свободно у нижней из двух клеток.
@@ -330,19 +373,20 @@ impl Nav {
                     }
             }
             NONE
-        })
+        });
+        [east, west, south, north, rung(1), rung(-1)]
     }
     /// Блок исчез (разбили окно): добавить новые клетки и связи. Возвращает новые клетки.
     pub fn open(&mut self, w: &World, at: Cell) -> Vec<u32> {
         let mut new = vec![];
         for y in at[1] - 1..=at[1] + 1 {
             let c = [at[0], y, at[2]];
-            if inside(c) && self.at(c).is_none() && w.stand(c) {
+            if inside(c) && self.at(c).is_none() && w.foot(c) {
                 let n = self.cells.len() as u32;
                 self.extra.insert(c, n);
                 new.push(n);
                 self.cells.push(c);
-                self.near.push([NONE; 4]);
+                self.near.push([NONE; WAYS]);
                 self.touched.insert(n);
             }
         }
@@ -380,7 +424,7 @@ impl Nav {
         for c in p.cells {
             self.extra.insert(c, self.cells.len() as u32);
             self.cells.push(c);
-            self.near.push([NONE; 4]);
+            self.near.push([NONE; WAYS]);
         }
         for (k, v) in p.near {
             self.near[k as usize] = v;
@@ -529,14 +573,32 @@ impl Digest {
 impl World {
     /// Пустой мир, только воздух.
     pub fn empty() -> Self {
-        World { b: vec![B::Air; (NX * NY * NZ) as usize], dirty: vec![], edits: Set::default() }
+        World { b: store::Store::empty(), dirty: vec![], edits: Set::default() }
     }
     /// Все непустые блоки с их местом.
     pub fn digest(&self, d: &mut Digest) {
-        for (i, b) in self.b.iter().enumerate() {
-            if *b != B::Air {
-                d.put((i as u64) << 8 | *b as u64);
-            }
+        for (c, b) in self.blocks() {
+            d.put((idx(c) as u64) << 8 | b as u64);
         }
+    }
+    /// Непустые блоки по порядку номеров `idx`.
+    pub fn blocks(&self) -> impl Iterator<Item = (Cell, B)> + '_ {
+        (0..NX * NZ).flat_map(|i| {
+            let (x, z) = (i % NX, i / NX);
+            self.column(x, z).into_iter().enumerate().filter(|(_, b)| *b != B::Air).map(move |(y, b)| ([x, y as i32, z], b))
+        })
+    }
+    /// Столбец блоков снизу вверх. Место внутри мира.
+    pub fn column(&self, x: i32, z: i32) -> [B; NY as usize] {
+        self.b.column(x, z)
+    }
+    /// Одинаковы ли все блоки двух миров.
+    pub fn same(&self, o: &World) -> bool {
+        self.b.same(&o.b)
+    }
+    /// Сколько байт памяти занимают блоки, вместе с общими для всех копий.
+    pub fn bytes(&self) -> usize {
+        let (base, own) = self.b.bytes();
+        base + own
     }
 }

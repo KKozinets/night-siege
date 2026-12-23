@@ -16,7 +16,7 @@ use bevy::{
         pointer::PointerButton,
     },
     prelude::*,
-    ui::VisualBox,
+    ui::{InteractionDisabled, VisualBox},
     ui_widgets::Activate,
 };
 use sim::{Hurt, Item, Part, Summary, Wound, span};
@@ -75,13 +75,24 @@ const COLS: usize = 6;
 const ROWS: usize = 5;
 const CELL: f32 = 112.0;
 const GAP: f32 = 10.0;
+/// Ячейка и промежуток под пальцы: в ряду те же шесть.
+const FINGER: [f32; 2] = [98.0, 8.0];
+fn cell(f: &Fonts) -> (f32, f32) {
+    f.pick((CELL, GAP), (FINGER[0], FINGER[1]))
+}
+/// Сумка, записки и карта занимают место образца 1920 точек и на широком экране стоят посередине. На телефоне — весь экран.
+pub fn frame(f: &Fonts) -> Node {
+    f.pick(Node { position_type: PositionType::Absolute, left: percent(50), margin: UiRect::left(px(-960)), width: px(1920), height: percent(100), ..default() }, full())
+}
 
 fn setup(mut commands: Commands, f: Res<Fonts>) {
-    let veil = |s: Sheet, z: i32| (s, full(), BackgroundColor(VEIL), GlobalZIndex(z), Visibility::Hidden);
-    // Сумка и записки занимают место образца 1920 точек и на широком экране стоят посередине.
-    let frame = || Node { position_type: PositionType::Absolute, left: percent(50), margin: UiRect::left(px(-960)), width: px(1920), height: percent(100), ..default() };
+    let veil = |s: Sheet, z: i32| (s, Inset, full(), BackgroundColor(VEIL), GlobalZIndex(z), Visibility::Hidden);
     commands.spawn(veil(Sheet::Bag, 3)).with_children(|p| {
-        p.spawn(frame()).with_children(|p| {
+        if f.touch {
+            pocket(p, &f);
+            return;
+        }
+        p.spawn(frame(&f)).with_children(|p| {
             p.spawn(title(&f, "СУМКА"));
             p.spawn((Body::Load, Node { width: px(486), ..at(360.0, 90.0) }));
             // Запас по краям, чтобы рамка выбранной ячейки не обрезалась, и ещё немного: на экране ниже 1080 точек
@@ -96,22 +107,24 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
         });
     });
     commands.spawn(veil(Sheet::Journal, 3)).with_children(|p| {
-        p.spawn(frame()).with_children(|p| {
+        p.spawn(frame(&f)).with_children(|p| {
             p.spawn(title(&f, "ЗАПИСКИ"));
-            p.spawn((Body::Notes, Scroll, Node { width: px(520), height: px(780), flex_direction: FlexDirection::Column, row_gap: px(22), overflow: Overflow::scroll_y(), ..at(LEFT, BODY) }));
-            p.spawn((Body::Page, Node { width: px(860), flex_direction: FlexDirection::Column, row_gap: px(24), ..at(760.0, BODY) }));
+            p.spawn((Body::Notes, Scroll, Node { width: px(f.pick(520.0, 470.0)), height: f.pick(px(780), auto()), bottom: f.pick(auto(), px(0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(22.0, 0.0)), overflow: Overflow::scroll_y(), ..at(f.left(), f.body()) }));
+            page(p, &f, Node { width: px(f.pick(860.0, 830.0)), flex_direction: FlexDirection::Column, row_gap: px(24), ..at(f.pick(760.0, 560.0), f.body()) }, Body::Page, |_| {});
         });
     });
     commands.spawn(veil(Sheet::Pause, 4)).with_children(|p| {
         p.spawn(title(&f, "ПАУЗА"));
-        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT, BODY) }).with_children(|p| {
+        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(26.0, 8.0)), ..at(f.left(), f.body()) }).with_children(|p| {
             for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Настройки", Press::Settings), ("", Press::Leave), ("Выйти из игры", Press::Quit)] {
                 let mut e = p.spawn(item(&f, t, ITEM, press));
                 if press == Press::Leave {
                     e.insert(Exit);
                 }
             }
-            p.spawn((Said, text(&f, "", TEXT, DIM)));
+            // На телефоне под пунктами места нет, слова стоят справа от них.
+            let node = f.pick(Node::default(), Node { width: px(600), ..at(720.0, 24.0) });
+            p.spawn((Said, text(&f, "", TEXT, DIM), node));
         });
     });
     commands.spawn(veil(Sheet::Help, 4)).with_children(|p| help(p, &f));
@@ -119,41 +132,72 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     commands.spawn((Sheet::Sleep, Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, flex_direction: FlexDirection::Column, row_gap: px(24), ..full() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.94)), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
         p.spawn((SleepClock, stencil(&f, "", 84.0, 500, BONE)));
         p.spawn(row(12.0)).with_children(|p| {
+            if f.touch {
+                p.spawn(text(&f, "Коснитесь экрана, чтобы встать", TEXT, BONE));
+                return;
+            }
             p.spawn(key(&f, "E", BONE));
             p.spawn(text(&f, "Встать", TEXT, BONE));
         });
     });
     commands.spawn(veil(Sheet::End, 5)).with_children(|p| {
-        p.spawn((Body::End, Node { flex_direction: FlexDirection::Column, row_gap: px(16), ..at(LEFT, TOP - 4.0) }));
-        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
-            p.spawn((Body::After, column(26.0)));
+        p.spawn((Body::End, Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(16.0, 8.0)), ..at(f.left(), f.pick(TOP - 4.0, 24.0)) }));
+        let low = crate::menu::low(&f);
+        // На телефоне итог занимает всю высоту слева.
+        p.spawn(if f.touch { Node { left: px(980), ..low } } else { low }).with_children(|p| {
+            p.spawn((Body::After, column(f.pick(26.0, 8.0))));
             p.spawn(item(&f, "Выйти из игры", ITEM, Press::Quit));
         });
     });
 }
 
+/// Сумка под пальцы: ячейки, бирка с кнопками, справа шкалы, раны и состояние.
+fn pocket(p: &mut ChildSpawnerCommands, f: &Fonts) {
+    let (size, gap) = cell(f);
+    p.spawn(title(f, "СУМКА"));
+    p.spawn((Body::Load, Node { width: px(420), ..at(262.0, 36.0) }));
+    let wide = COLS as f32 * (size + gap) - gap + 12.0;
+    p.spawn((Body::Grid, Scroll, Node { width: px(wide), bottom: px(0), padding: UiRect { bottom: px(24), ..UiRect::all(px(4)) }, flex_wrap: FlexWrap::Wrap, column_gap: px(gap), row_gap: px(gap), align_content: AlignContent::FlexStart, overflow: Overflow::scroll_y(), ..at(f.left() - 4.0, f.body() - 4.0) }));
+    // Бирка сверху, кнопки прижаты к низу: на них не надо смотреть, чтобы попасть.
+    p.spawn((Body::Tag, Node { bottom: px(24), justify_content: JustifyContent::SpaceBetween, width: px(372), ..Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..at(706.0, f.body()) } }));
+    p.spawn((Scroll, Node { right: px(24), bottom: px(0), padding: UiRect::bottom(px(24)), flex_direction: FlexDirection::Column, row_gap: px(18), overflow: Overflow::scroll_y(), ..at(1108.0, f.body()) })).with_children(|p| {
+        p.spawn((Body::Levels, Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, flex_shrink: 0.0, ..default() }));
+        p.spawn((Body::Man, Node { flex_shrink: 0.0, ..column(8.0) }));
+        p.spawn((Body::State, Node { flex_shrink: 0.0, ..column(12.0) }));
+    });
+    zones(p, f);
+}
+
 /// Экран управления. Его показывают и пауза, и главное меню.
 pub fn help(p: &mut ChildSpawnerCommands, f: &Fonts) {
     p.spawn(title(f, "УПРАВЛЕНИЕ"));
-    let half = HELP.len() / 2;
-    for (k, side) in [&HELP[..half], &HELP[half..]].into_iter().enumerate() {
-        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT + 840.0 * k as f32, BODY) }).with_children(|p| {
-            for (keys, what) in side {
-                p.spawn(row(24.0)).with_children(|p| {
-                    p.spawn(Node { width: px(176), justify_content: JustifyContent::FlexEnd, ..row(6.0) }).with_children(|p| {
-                        for k in *keys {
-                            p.spawn(key(f, *k, BONE));
-                        }
-                    });
-                    p.spawn((text(f, *what, TEXT, BONE), TextLayout::no_wrap()));
-                });
+    let all: &[(&[&str], &str)] = if f.touch { &crate::touch::HELP } else { &HELP };
+    let half = all.len() / 2;
+    let line = |p: &mut ChildSpawnerCommands, keys: &[&str], what: &str| {
+        p.spawn(row(24.0)).with_children(|p| {
+            p.spawn(Node { width: px(f.pick(176.0, 124.0)), flex_shrink: 0.0, justify_content: JustifyContent::FlexEnd, ..row(6.0) }).with_children(|p| {
+                for k in keys {
+                    p.spawn(key(f, *k, BONE));
+                }
+            });
+            let mut e = p.spawn(text(f, what, TEXT, BONE));
+            if !f.touch {
+                e.insert(TextLayout::no_wrap());
             }
         });
+    };
+    if f.touch {
+        page(p, f, Node { width: px(1344), column_gap: px(40), ..at(f.left(), f.body()) }, (), |p| {
+            for side in [&all[..half], &all[half..]] {
+                p.spawn(Node { width: px(652), flex_shrink: 0.0, ..column(18.0) }).with_children(|p| side.iter().for_each(|(k, what)| line(p, k, what)));
+            }
+        });
+        return;
     }
-    p.spawn(Node { position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..row(16.0) }).with_children(|p| {
-        p.spawn(key(f, "Esc", DIM));
-        p.spawn(text(f, "Назад", TEXT, DIM));
-    });
+    for (k, side) in [&all[..half], &all[half..]].into_iter().enumerate() {
+        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT + 840.0 * k as f32, BODY) }).with_children(|p| side.iter().for_each(|(k, what)| line(p, k, what)));
+    }
+    p.spawn(crate::menu::low(f)).with_children(|p| escape(p, f, "Назад"));
 }
 
 fn visible(s: Res<Session>, screen: Res<Screen>, mut sheets: Query<(&Sheet, &mut Visibility)>) {
@@ -205,18 +249,19 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, s: Res<Session>, mut screen: ResMut<Scr
         }
     }
     // Ушли в другое окно — пауза.
-    if !window.focused && window.is_changed() && auto.is_none() && *screen == Screen::Game {
+    if !window.focused && window.is_changed() && auto.is_none() && !matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) {
         *screen = Screen::Pause;
     }
 }
 
 /// Куда показывает курсор: вещь остаётся на бирке, пока не навели на другую.
-fn point(s: Res<Session>, screen: Res<Screen>, things: Query<(&Hovered, &Press)>, limbs: Query<(&Hovered, &Limb)>, mut point: ResMut<Point>) {
+fn point(s: Res<Session>, f: Res<Fonts>, screen: Res<Screen>, things: Query<(&Hovered, &Press)>, limbs: Query<(&Hovered, &Limb)>, mut point: ResMut<Point>) {
     if *screen != Screen::Bag {
         return;
     }
-    let part = limbs.iter().find(|l| l.0.0).map(|l| l.1.0);
     let thing = things.iter().find_map(|(h, p)| if let Press::Thing(i) = p { h.0.then_some(*i) } else { None });
+    // Палец подняли, а рана остаётся выбранной, пока не коснулись другого.
+    let part = limbs.iter().find(|l| l.0.0).map(|l| l.1.0).or(point.part.filter(|_| f.touch && thing.is_none()));
     let owned = |i: Item| s.now().me.bag.get(i as usize).is_some_and(|n| *n > 0);
     let mut to = thing.or(point.item);
     if let Some(w) = part.and_then(|p| worst(s.wounds(), p)) {
@@ -242,7 +287,7 @@ fn discard(c: &mut Controls, s: &Session, i: Item, keys: &ButtonInput<KeyCode>) 
 }
 
 /// Щелчок по вещи или по ране.
-fn click(e: On<PointerPress>, s: Option<Res<Session>>, things: Query<&Press>, limbs: Query<&Limb>, point: Res<Point>, keys: Res<ButtonInput<KeyCode>>, mut c: ResMut<Controls>, mut drag: ResMut<Drag>, window: Single<&Window>) {
+fn click(e: On<PointerPress>, f: Res<Fonts>, s: Option<Res<Session>>, things: Query<&Press>, limbs: Query<&Limb>, point: Res<Point>, keys: Res<ButtonInput<KeyCode>>, mut c: ResMut<Controls>, mut drag: ResMut<Drag>, window: Single<&Window>) {
     let Some(s) = s else { return };
     let (left, right) = (e.button == PointerButton::Primary, e.button == PointerButton::Secondary);
     if let Ok(Press::Thing(i)) = things.get(e.entity) {
@@ -254,6 +299,7 @@ fn click(e: On<PointerPress>, s: Option<Res<Session>>, things: Query<&Press>, li
         }
     } else if let Ok(l) = limbs.get(e.entity)
         && left
+        && !f.touch
         && let Some(i) = point.item
         && worst(s.wounds(), l.0).is_some_and(|w| cures(w).contains(&i))
     {
@@ -275,7 +321,7 @@ struct Shown {
     wounds: Option<(Vec<Wound>, Option<Part>)>,
     levels: Option<[u32; 4]>,
     state: Option<(u32, u32, Vec<Sign>)>,
-    notes: Option<(usize, usize, String)>,
+    notes: Option<(Vec<String>, usize, String)>,
     end: Option<Summary>,
 }
 
@@ -312,7 +358,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
         }
         let wounds = (s.wounds().to_vec(), point.part);
         if shown.wounds.as_ref() != Some(&wounds) {
-            rebuild(Body::Man, &mut |p| man(p, &f, &wounds.0));
+            rebuild(Body::Man, &mut |p| if f.touch { hurts(p, &f, &wounds.0, wounds.1) } else { man(p, &f, &wounds.0) });
             shown.wounds = Some(wounds);
         }
         let levels = [me.hp, me.food, me.water, me.stamina].map(|v| v.max(0.0).ceil() as u32);
@@ -352,11 +398,11 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
         let notes: Vec<_> = me.journal.iter().rev().collect();
         let open = reading.0.min(notes.len().saturating_sub(1));
         let place = notes.get(open).and_then(|n| n.1).map(|c| s.place(c)).unwrap_or_default();
-        let now = (notes.len(), open, place);
+        let now = (notes.iter().map(|n| n.0.clone()).collect(), open, place);
         if shown.notes.as_ref() != Some(&now) {
             rebuild(Body::Notes, &mut |p| {
                 for (k, n) in notes.iter().enumerate() {
-                    let mut e = p.spawn((Press::Note(k), bevy::ui_widgets::Button, Hovered::default(), Node { flex_shrink: 0.0, ..default() }, children![(text(&f, opening(&n.0), TEXT, BONE), TextLayout::no_wrap())]));
+                    let mut e = p.spawn((Press::Note(k), bevy::ui_widgets::Button, Hovered::default(), Node { flex_shrink: 0.0, min_height: f.pick(auto(), px(TAP)), align_items: AlignItems::Center, ..default() }, children![(text(&f, opening(&n.0), TEXT, BONE), TextLayout::no_wrap())]));
                     if k == open {
                         e.insert(Chosen);
                     }
@@ -367,7 +413,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
                     p.spawn(text(&f, "Пока ни одной. Записки лежат в ящиках и шкафах", TEXT, BONE));
                     return;
                 };
-                p.spawn((Node { width: percent(100), min_height: px(520), padding: UiRect::axes(px(72), px(60)), ..default() }, ImageNode { image: icons.paper.clone(), image_mode: NodeImageMode::Stretch, visual_box: VisualBox::BorderBox, ..default() })).with_child(written(&f, n.0.clone(), 42.0));
+                p.spawn((Node { width: percent(100), min_height: px(f.pick(520.0, 460.0)), padding: f.pick(UiRect::axes(px(72), px(60)), UiRect::axes(px(56), px(48))), flex_shrink: 0.0, ..default() }, ImageNode { image: icons.paper.clone(), image_mode: NodeImageMode::Stretch, visual_box: VisualBox::BorderBox, ..default() })).with_child(written(&f, n.0.clone(), 42.0));
                 if !now.2.is_empty() {
                     p.spawn(text(&f, capital(&now.2), TEXT, BONE));
                 }
@@ -385,9 +431,10 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
     }
 }
 
-fn said(l: Res<crate::lobby::Lobby>, mut t: Single<&mut Text, With<Said>>) {
+fn said(l: Res<crate::lobby::Lobby>, s: Res<Session>, mut t: Single<&mut Text, With<Said>>) {
     let r = crate::keeper::lock(&l.report);
-    let all: Vec<&str> = [r.save.as_str(), r.mind.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+    let guest = if s.pausable() || s.can_gather() { "" } else { "Партию сохраняет создатель. Если выйдете, ваши вещи и место в ней останутся" };
+    let all: Vec<&str> = [guest, r.save.as_str(), r.mind.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
     t.set_if_neq(Text(all.join("\n")));
 }
 
@@ -448,14 +495,15 @@ fn load(p: &mut ChildSpawnerCommands, f: &Fonts, c: &Cargo) {
 
 fn grid(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, rows: &[Row]) {
     let cells = rows.len().div_ceil(COLS).max(ROWS) * COLS;
+    let side = cell(f).0;
     for k in 0..cells {
         let Some(r) = rows.get(k) else {
-            p.spawn((picture(CELL), BackgroundColor(BONE.with_alpha(0.004))));
+            p.spawn((picture(side), BackgroundColor(BONE.with_alpha(0.004))));
             continue;
         };
-        p.spawn((Press::Thing(r.item), Back(if r.held { 0.035 } else { 0.012 }), Hovered::default(), picture(CELL), BackgroundColor(BONE.with_alpha(0.012)))).with_children(|p| {
+        p.spawn((Press::Thing(r.item), Back(if r.held { 0.035 } else { 0.012 }), Hovered::default(), picture(side), BackgroundColor(BONE.with_alpha(0.012)))).with_children(|p| {
             // Испорченное тускнеет: его видно и без чтения.
-            p.spawn((Node { position_type: PositionType::Absolute, left: px(8), top: px(8), ..picture(96.0) }, ImageNode { color: if r.rotten { Color::srgb(0.62, 0.5, 0.42) } else { Color::srgb(0.93, 0.93, 0.93) }, image: icons.item(r.item), ..default() }));
+            p.spawn((Node { position_type: PositionType::Absolute, left: px(8), top: px(8), ..picture(side - 16.0) }, ImageNode { color: if r.rotten { Color::srgb(0.62, 0.5, 0.42) } else { Color::srgb(0.93, 0.93, 0.93) }, image: icons.item(r.item), ..default() }));
             if r.n > 1 {
                 p.spawn(Node { position_type: PositionType::Absolute, right: px(8), bottom: px(3), ..default() }).with_child((stencil(f, r.n.to_string(), 24.0, 500, BONE), shade()));
             }
@@ -484,6 +532,9 @@ fn mark(mut commands: Commands, point: Res<Point>, mut cells: Query<(Entity, &Pr
 /// Складская бирка с описанием и под ней то, что сделают кнопки мыши.
 fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row) {
     let slices = TextureSlicer { border: BorderRect::all(CUT), ..default() };
+    if f.touch {
+        return tag(p, f, icons, r, slices);
+    }
     p.spawn((Node { width: px(372), padding: UiRect { left: px(30), right: px(30), top: px(25), bottom: px(24) }, margin: UiRect::bottom(px(20)), ..column(0.0) }, ImageNode { image: icons.tag.clone(), image_mode: NodeImageMode::Sliced(slices), visual_box: VisualBox::BorderBox, ..default() })).with_children(|p| {
         p.spawn((Node { width: px(32), height: px(32), border: UiRect::all(px(5)), border_radius: BorderRadius::MAX, align_self: AlignSelf::Center, margin: UiRect::bottom(px(10)), ..default() }, BackgroundColor(Color::srgb(0.082, 0.075, 0.059)), BorderColor::all(Color::srgb(0.627, 0.557, 0.408))));
         p.spawn((Node { align_self: AlignSelf::Center, margin: UiRect::bottom(px(6)), ..picture(112.0) }, ImageNode { color: Color::srgb(0.95, 0.95, 0.95), image: icons.item(r.item), ..default() }));
@@ -513,6 +564,37 @@ fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row) {
             p.spawn(key(f, "Shift", BONE));
             p.spawn(text(f, "все", 25.0, BONE));
         }
+    });
+}
+/// Бирка под пальцы: значок рядом с названием, под ней кнопки того, что можно сделать.
+fn tag(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row, slices: TextureSlicer) {
+    let paper = Node { width: percent(100), flex_shrink: 1.0, min_height: px(0), overflow: Overflow::clip(), padding: UiRect { left: px(24), right: px(24), top: px(18), bottom: px(16) }, ..column(0.0) };
+    p.spawn((paper, ImageNode { image: icons.tag.clone(), image_mode: NodeImageMode::Sliced(slices), visual_box: VisualBox::BorderBox, ..default() })).with_children(|p| {
+        p.spawn(Node { flex_shrink: 0.0, ..row(16.0) }).with_children(|p| {
+            p.spawn((picture(84.0), ImageNode { color: Color::srgb(0.95, 0.95, 0.95), image: icons.item(r.item), ..default() }));
+            p.spawn(head(f, r.name.to_uppercase(), 30.0, 600, INK));
+        });
+        p.spawn((text(f, crate::touch::say(&r.about), 28.0, INK), Node { margin: UiRect::top(px(8)), flex_shrink: 0.0, ..default() }));
+        if !r.note.is_empty() {
+            p.spawn((text(f, r.note.clone(), 28.0, if r.rotten { Color::srgb(0.6, 0.12, 0.07) } else { Color::srgb(0.34, 0.29, 0.21) }), Node { margin: UiRect::top(px(6)), flex_shrink: 0.0, ..default() }));
+        }
+        p.spawn((Node { justify_content: JustifyContent::SpaceBetween, margin: UiRect::top(px(10)), flex_shrink: 0.0, ..row(0.0) }, children![stencil(f, format!("{} шт.", r.n), 28.0, 400, INK), stencil(f, format!("{} кг", weight(r.kg)), 28.0, 400, INK)]));
+    });
+    let wide = |grow: f32| framed(Node { height: px(TAP), flex_grow: grow, padding: UiRect::horizontal(px(16)), ..default() });
+    p.spawn(Node { flex_shrink: 0.0, ..column(12.0) }).with_children(|p| {
+        if let Some(d) = &r.deed {
+            let mut e = p.spawn(item(f, d.text.clone(), 32.0, Press::Apply(r.item)));
+            e.insert(wide(0.0));
+            if !d.ready {
+                e.insert(InteractionDisabled);
+            }
+        }
+        p.spawn(Node { width: percent(100), ..row(12.0) }).with_children(|p| {
+            p.spawn(item(f, "Выбросить", 32.0, Press::Lay(r.item, 1))).insert(wide(1.0));
+            if r.n > 1 {
+                p.spawn(item(f, "Все", 32.0, Press::Lay(r.item, r.n))).insert(wide(1.0));
+            }
+        });
     });
 }
 /// Вес мелочи: патрон не весит «0 кг».
@@ -586,6 +668,20 @@ fn man(p: &mut ChildSpawnerCommands, f: &Fonts, wounds: &[Wound]) {
     }
 }
 
+/// Раны списком: в часть тела на рисунке пальцем не попасть. Касание находит в сумке то, чем лечат.
+fn hurts(p: &mut ChildSpawnerCommands, f: &Fonts, wounds: &[Wound], chosen: Option<Part>) {
+    for (part, wound) in PARTS.into_iter().filter_map(|p| Some((p, worst(wounds, p)?))) {
+        let (what, bad) = state(wound);
+        let line = if chosen == Some(part) { RUST } else if bad { ALARM } else { DIM };
+        let node = Node { min_height: px(TAP), padding: UiRect::axes(px(16), px(6)), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, ..column(0.0) };
+        p.spawn((Limb(part), Hovered::default(), node, BorderColor::all(line))).with_children(|p| {
+            p.spawn((text(f, capital(part.name()), TEXT, BONE), TextLayout::no_wrap()));
+            let kind = wound.kind.name().to_lowercase();
+            p.spawn((text(f, if what.is_empty() { kind } else { format!("{kind}, {what}") }, TEXT, if bad { ALARM } else { DIM }), TextLayout::no_wrap()));
+        });
+    }
+}
+
 /// Что делать после итога. По сети новую партию собирает создатель, остальных переносит в лобби вместе с ним.
 fn after(p: &mut ChildSpawnerCommands, f: &Fonts, gather: bool, many: bool) {
     if gather {
@@ -602,11 +698,11 @@ fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, v: &View, score
         End::Won => ("ВЫ УЕХАЛИ ИЗ ГОРОДА", None),
         End::Taken => ("ВЫ ПОГИБЛИ", e.players.get(me).and_then(|p| p.cause)),
     };
-    p.spawn(stencil(f, title, 58.0, 600, BONE));
+    p.spawn(stencil(f, title, f.pick(58.0, 48.0), 600, BONE));
     if let Some(c) = why {
         p.spawn(text(f, format!("Причина: {}", c.name()), TEXT, ALARM));
     }
-    p.spawn(Node { height: px(24), ..default() });
+    p.spawn(Node { height: px(f.pick(24.0, 8.0)), ..default() });
     let mut line = |name: String, v: String| {
         p.spawn(row(24.0)).with_children(|p| {
             p.spawn(Node { width: px(260), flex_shrink: 0.0, ..default() }).with_child(text(f, name, TEXT, DIM));

@@ -1,10 +1,12 @@
 //! Экран настроек, один для главного меню и паузы: звук и графика.
 //! Громкости живут здесь и хранятся в `settings.txt` в папке игры, графика — в `quality`.
 use crate::{
+    keeper::Head,
+    lobby::Lobby,
     quality::{Opt, Quality},
     ui::*,
 };
-use bevy::prelude::*;
+use bevy::{prelude::*, ui_widgets::Activate};
 use std::path::PathBuf;
 
 /// Ручка громкости. Общая действует на все остальные.
@@ -38,7 +40,7 @@ impl Group {
             Group::Steps => "Шаги",
             Group::Things => "Оружие и вещи",
             Group::Horde => "Зомби",
-            Group::Air => "Ветер и огонь",
+            Group::Air => "Ветер, птицы, фон",
         }
     }
 }
@@ -60,6 +62,10 @@ fn file() -> PathBuf {
 }
 
 impl Settings {
+    /// Для съёмки и замеров: игра идёт сама, слушать её некому.
+    pub fn silent() -> Self {
+        Settings { sound: [0; GROUPS.len()], sample: None }
+    }
     pub fn load() -> Self {
         std::fs::read_to_string(file()).map(|t| Self::parse(&t)).unwrap_or_default()
     }
@@ -107,51 +113,109 @@ impl Settings {
 enum Value {
     Sound(Group),
     Graphic(Opt),
+    Mind,
 }
 
-/// Содержимое экрана настроек: слева звук, справа графика.
+/// Лист вкладки на телефоне: false — звук, true — графика.
+#[derive(Component)]
+struct Leaf(bool);
+/// Какая вкладка открыта.
+#[derive(Resource, Default)]
+struct Open(bool);
+
+/// Содержимое экрана настроек: слева звук, справа графика. Под пальцами это две вкладки.
 pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
     p.spawn(title(f, "НАСТРОЙКИ"));
-    let list = |p: &mut ChildSpawnerCommands, left: f32, head: &str, rows: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
-        // Двенадцать строк графики должны уместиться на экране без прокрутки.
-        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..at(left, BODY - 20.0) }).with_children(|p| {
-            p.spawn((Node { margin: UiRect::bottom(px(8)), ..default() }, children![stencil(f, head, 32.0, 500, BONE)]));
+    if f.touch {
+        p.spawn(Node { column_gap: px(48), ..at(360.0, 16.0) }).with_children(|p| {
+            for (t, graphic) in [("Звук", false), ("Графика", true)] {
+                p.spawn(item(f, t, 36.0, Press::Tab(graphic)));
+            }
+        });
+    }
+    let list = |p: &mut ChildSpawnerCommands, graphic: bool, left: f32, head: &str, rows: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
+        if f.touch {
+            // Запас снизу: на загнутом углу экрана до последней строки не дотянуться.
+            page(p, f, Node { width: px(1344), flex_direction: FlexDirection::Column, row_gap: px(12), ..at(f.left(), f.body()) }, Leaf(graphic), rows);
+            return;
+        }
+        // Строки графики должны уместиться на экране без прокрутки.
+        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(7), ..at(left, BODY - 32.0) }).with_children(|p| {
+            p.spawn((Node { margin: UiRect::bottom(px(4)), ..default() }, children![stencil(f, head, 32.0, 500, BONE)]));
             rows(p);
         });
     };
+    let line = || Node { flex_shrink: 0.0, ..row(0.0) };
     let name = |p: &mut ChildSpawnerCommands, width: f32, s: &str| {
-        p.spawn(Node { width: px(width), flex_shrink: 0.0, ..default() }).with_child((text(f, s, TEXT, DIM), TextLayout::no_wrap()));
+        p.spawn(Node { width: px(f.pick(width, 400.0)), flex_shrink: 0.0, ..default() }).with_child((text(f, s, TEXT, DIM), TextLayout::no_wrap()));
     };
-    list(p, LEFT, "Звук", &mut |p| {
+    list(p, false, LEFT, "Звук", &mut |p| {
         for g in GROUPS {
-            p.spawn(row(0.0)).with_children(|p| {
+            p.spawn(line()).with_children(|p| {
                 name(p, 220.0, g.name());
-                steps(p, f, Value::Sound(g), 150.0, Press::Volume(g, -1), Press::Volume(g, 1));
+                steps(p, f, Value::Sound(g), f.pick(150.0, 260.0), Press::Volume(g, -1), Press::Volume(g, 1));
             });
         }
+        // На телефоне модель не запустить.
+        if !f.touch {
+            p.spawn((Node { margin: UiRect::new(Val::ZERO, Val::ZERO, px(26), px(4)), ..default() }, children![stencil(f, "Кто думает за зомби", 32.0, 500, BONE)]));
+            p.spawn(row(34.0)).with_children(|p| {
+                for (t, h) in [("Игра", Head::Own), ("Своя модель", Head::Local), ("Claude", Head::Claude)] {
+                    p.spawn(item(f, t, 30.0, Press::Think(h)));
+                }
+            });
+            p.spawn(Node { max_width: px(520), ..default() }).with_child((Value::Mind, text(f, "", 22.0, DIM)));
+            p.spawn(Node { max_width: px(520), ..default() }).with_child(text(f, "Выбор действует со следующей партии", 22.0, DIM));
+        }
     });
-    list(p, 760.0, "Графика", &mut |p| {
-        for o in Opt::ALL {
-            p.spawn(row(0.0)).with_children(|p| {
+    list(p, true, 760.0, "Графика", &mut |p| {
+        // Окна и его развёртки на телефоне нет.
+        for o in Opt::ALL.into_iter().filter(|o| !f.touch || !matches!(o, Opt::Window | Opt::Sync)) {
+            p.spawn(line()).with_children(|p| {
                 name(p, 350.0, o.name());
-                steps(p, f, Value::Graphic(o), 230.0, Press::Graphic(o, -1), Press::Graphic(o, 1));
+                steps(p, f, Value::Graphic(o), f.pick(230.0, 260.0), Press::Graphic(o, -1), Press::Graphic(o, 1));
                 if !o.about().is_empty() {
-                    p.spawn(Node { margin: UiRect::left(px(24)), max_width: px(380), ..default() }).with_child(text(f, o.about().trim_end_matches('.'), 22.0, DIM));
+                    p.spawn(Node { margin: UiRect::left(px(24)), max_width: px(f.pick(380.0, 470.0)), ..default() }).with_child(text(f, o.about().trim_end_matches('.'), 22.0, DIM));
                 }
             });
         }
     });
-    p.spawn(Node { position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..row(16.0) }).with_children(|p| {
-        p.spawn(key(f, "Esc", DIM));
-        p.spawn(text(f, "Назад", TEXT, DIM));
-    });
+    p.spawn(crate::menu::low(f)).with_children(|p| escape(p, f, "Назад"));
 }
 
-fn write(set: Res<Settings>, quality: Res<Quality>, mut all: Query<(&Value, &mut Text)>) {
+fn turn(e: On<Activate>, all: Query<&Press>, mut open: ResMut<Open>) {
+    if let Ok(Press::Tab(graphic)) = all.get(e.entity) {
+        open.0 = *graphic;
+    }
+}
+fn tabs(mut commands: Commands, open: Res<Open>, mut leaves: Query<(&Leaf, &mut Node)>, all: Query<(Entity, &Press, Has<Chosen>)>) {
+    for (l, mut n) in &mut leaves {
+        show(&mut n, l.0 == open.0);
+    }
+    for (e, p, was) in &all {
+        match *p {
+            Press::Tab(t) if (t == open.0) != was => {
+                let mut e = commands.entity(e);
+                if was { e.remove::<Chosen>() } else { e.insert(Chosen) };
+            }
+            _ => {}
+        }
+    }
+}
+
+fn write(mut commands: Commands, set: Res<Settings>, quality: Res<Quality>, mut l: ResMut<Lobby>, mut all: Query<(&Value, &mut Text)>, heads: Query<(Entity, &Press, Has<Chosen>)>) {
+    for (e, p, was) in &heads {
+        let Press::Think(h) = *p else { continue };
+        if (h == l.brain.head) != was {
+            let mut e = commands.entity(e);
+            if was { e.remove::<Chosen>() } else { e.insert(Chosen) };
+        }
+    }
     for (v, mut t) in &mut all {
         let new = match *v {
             Value::Sound(g) => set.shown(g),
             Value::Graphic(o) => o.values()[quality.get(o)].into(),
+            Value::Mind => l.bypass_change_detection().thinker(),
         };
         if t.0 != new {
             t.0 = new;
@@ -160,7 +224,7 @@ fn write(set: Res<Settings>, quality: Res<Quality>, mut all: Query<(&Value, &mut
 }
 
 pub fn plugin(app: &mut App) {
-    app.insert_resource(Settings::load()).add_systems(Update, write);
+    app.insert_resource(Settings::load()).init_resource::<Open>().add_systems(Update, (write, tabs)).add_observer(turn);
 }
 
 #[cfg(test)]

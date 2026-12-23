@@ -43,6 +43,16 @@ impl Game {
                 }
             }
         }
+        // Участок полиции без единого ствола — обман ожиданий: дежурный пистолет лежит в одном из железных шкафов.
+        for p in self.c.places.iter().filter(|p| l.duty.places.contains(&p.kind)) {
+            let spots: Vec<Cell> = self.c.boxes.iter().map(|b| b.0).filter(|b| p.r.has(b[0], b[2])).collect();
+            let armed = spots.iter().any(|s| self.loot[s].iter().any(|i| self.rules.weapon(*i).is_some_and(|w| w.gun())));
+            let spots: Vec<Cell> = spots.into_iter().filter(|s| self.c.w.get(*s) == l.duty.block).collect();
+            if !armed && !spots.is_empty() {
+                let at = self.rng.pick(&spots);
+                self.loot.get_mut(&at).expect("ящик").push(l.duty.item);
+            }
+        }
         // Немного вещей рядом со стартом.
         let mut near: Vec<Cell> = self.c.boxes.iter().map(|b| b.0).collect();
         near.sort_by_key(|b| (b[0] - s[0]).pow(2) + (b[2] - s[2]).pow(2) + (b[1] - s[1]).pow(2) * 9);

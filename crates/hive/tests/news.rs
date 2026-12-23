@@ -72,9 +72,13 @@ fn killed_messenger_tells_nothing() {
 #[test]
 fn heard_noise_arrives_late_and_not_exact() {
     let mut g = scene(3);
+    // Тело и выстрел на улице: стены между ними глушат по-разному в каждом городе.
+    let open = |p: V3| (0..40).all(|y| g.c.w.get([p[0] as i32, p[1] as i32 + y, p[2] as i32]) == B::Air);
+    let away = |p: V3| [p[0] + 60.0, p[1], p[2]];
+    let k = g.horde.bodies.iter().position(|b| open(b.p) && open(away(b.p))).expect("тело на улице");
+    g.horde.bodies.swap(0, k);
     alone(&mut g, 1);
-    let b = g.horde.bodies[0].p;
-    let at = [b[0] + 60.0, b[1], b[2]];
+    let at = away(g.horde.bodies[0].p);
     g.sound(at, Sound::Shot);
     assert!(g.events.is_empty(), "улей узнал мгновенно");
     let t = g.time;

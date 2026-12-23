@@ -141,6 +141,28 @@ fn local_model_through_openai_address() {
     assert!(failure(m.ask("", "")).contains("не ответила вовремя"));
 }
 
+/// Модель ищется сама: молчащие порты и модели для поиска по смыслу пропускаются.
+#[test]
+fn model_is_found_and_checked() {
+    let l = TcpListener::bind("127.0.0.1:0").expect("порт");
+    let port = l.local_addr().expect("адрес").port();
+    let dead = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("свободный порт").port();
+    std::thread::spawn(move || {
+        let (mut s, _) = l.accept().expect("запрос");
+        let n = s.read(&mut [0; 4096]).expect("запрос читается");
+        assert!(n > 0);
+        let body = json!({ "data": [{ "id": "nomic-embed-text" }, { "id": "qwen3:14b" }] }).to_string();
+        write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).expect("ответ");
+    });
+    assert_eq!(Local::find(&[dead, port]), Some((format!("http://127.0.0.1:{port}/v1"), "qwen3:14b".into())));
+    assert_eq!(Local::find(&[dead]), None);
+
+    let say = |t: &str| Some((200, json!({ "choices": [{ "finish_reason": "stop", "message": { "content": t } }] }).to_string()));
+    let (url, _got) = server(vec![say(&orders()), say("Привет! Чем помочь?")]);
+    assert!(Local::check(&url, "qwen3:14b", Duration::from_secs(3)).is_ok());
+    assert!(Local::check(&url, "qwen3:14b", Duration::from_secs(3)).is_err());
+}
+
 /// Все места схемы, где Claude требует закрытый объект со всеми полями.
 #[test]
 fn schema_is_strict() {

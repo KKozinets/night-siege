@@ -6,17 +6,20 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами). `--menu home|new|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
-//! `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики.
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
+//! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
+//! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
     Phase, Quit,
     bodies::Parade,
     chunks::Chunks,
     hud::Hud,
     input::Controls,
+    measure::Meter,
     menu::{Menu, Page},
     player::{Eye, Moves},
-    quality::Quality,
+    quality::{Opt, Quality},
     screens::Point,
     session::{Session, Stage},
     ui::Screen,
@@ -40,11 +43,13 @@ pub struct Shot {
     bare: bool,
     steps: u32,
     /// Все наряды и движения рядами.
-    parade: bool,
+    parade: u8,
     /// Доля удара от первого лица, на которой снять кадр.
     swing: Option<f32>,
     /// Сколько кадров замерить после снимка.
     frames: u32,
+    /// С какой скоростью лететь вперёд во время замера, м/с.
+    go: f32,
     /// Быстрые клавиши на виду.
     row: bool,
     /// Вещь под курсором в сумке.
@@ -53,6 +58,10 @@ pub struct Shot {
     page: Option<Page>,
 }
 impl Shot {
+    /// Нужны ли замеры.
+    pub fn timed(&self) -> bool {
+        self.frames > 0
+    }
     pub fn menu(&self) -> bool {
         self.page.is_some()
     }
@@ -72,13 +81,20 @@ pub struct Args {
     /// Окно, точек.
     pub size: (u32, u32),
     pub quality: Quality,
+    /// Кнопки для пальцев.
+    pub touch: bool,
+    /// Рисовать как на телефоне.
+    pub phone: bool,
+    /// Вырез камеры слева, точек.
+    pub notch: f32,
     pub shots: Vec<Shot>,
 }
 
 /// Разбор командной строки. Ошибка — текст для человека.
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
-    let (mut seed, mut size, mut quality, mut shots) = (None, (1280, 720), Quality::default(), Vec::<Shot>::new());
+    let (mut seed, mut size, mut quality, mut extra, mut shots) = (None, (1280, 720), Quality::default(), Vec::<(Opt, usize)>::new(), Vec::<Shot>::new());
+    let (mut touch, mut phone, mut notch) = (cfg!(target_os = "android"), false, 0.0);
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
@@ -89,9 +105,27 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 seed = Some(v.parse().map_err(|_| format!("--seed: не число: {v}"))?);
                 continue;
             }
+            "--touch" => {
+                touch = true;
+                continue;
+            }
+            "--phone" => {
+                (touch, phone, quality) = (true, true, Quality::fresh(true));
+                continue;
+            }
+            "--notch" => {
+                notch = num(value()?)?;
+                continue;
+            }
             "--size" => {
                 let v = value()?;
                 size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or(format!("--size: нужно 1920x1080, а не {v}"))?;
+                continue;
+            }
+            "--set" => {
+                let v = value()?;
+                let row = v.split_once('=').and_then(|(k, n)| Some((Opt::ALL.into_iter().find(|o| o.key() == k)?, n.parse().ok()?)));
+                extra.push(row.ok_or(format!("--set: нужно shadows=0, а не {v}"))?);
                 continue;
             }
             "--quality" => {
@@ -132,8 +166,10 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let v = value()?.split(',').map(|v| num(v.trim().into())).collect::<Result<Vec<_>, _>>()?;
                 s.stage.body_at = Some(v.try_into().map_err(|_| "--state: нужны здоровье,еда,вода,силы".to_string())?);
             }
-            "--parade" => s.parade = true,
+            "--parade" => s.parade = 1,
+            "--dead" => s.parade = 2,
             "--frames" => s.frames = num(value()?)? as u32,
+            "--go" => s.go = num(value()?)?,
             "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,
             "--row" => s.row = true,
@@ -143,11 +179,12 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 s.page = Some(match value()?.as_str() {
                     "home" => Page::Home,
                     "new" => Page::New,
+                    "saves" => Page::Saves,
                     "help" => Page::Help,
                     "settings" => Page::Settings,
                     "net" => Page::Net,
                     "lobby" => Page::Lobby,
-                    v => return Err(format!("--menu: home, new, help, settings, net или lobby, а не {v}")),
+                    v => return Err(format!("--menu: home, new, saves, help, settings, net или lobby, а не {v}")),
                 });
             }
             "--sleep" => s.stage.sleep = true,
@@ -157,7 +194,8 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             _ => return Err(format!("неизвестный ключ {k}")),
         }
     }
-    Ok(Args { seed, size, quality, shots })
+    extra.into_iter().for_each(|(o, k)| quality.set(o, k));
+    Ok(Args { seed, size, quality, touch, phone, notch, shots })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.
@@ -172,6 +210,9 @@ fn pages(mut commands: Commands, mut q: ResMut<Shots>, mut menu: ResMut<Menu>, m
     };
     menu.page = page;
     let n = q.wait.unwrap_or(0);
+    if n == 60 && !crate::canvas::drawn() {
+        return;
+    }
     q.wait = Some(n + 1);
     // Первые кадры пустые: видеокарта ещё готовит рисование.
     if n == 60 {
@@ -188,12 +229,13 @@ fn run(
     mut s: ResMut<Session>,
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
-    (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, Without<ChildOf>>),
+    (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
     (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
     mut quit: MessageWriter<Quit>,
-    mut began: Local<Option<std::time::Instant>>,
+    mut began: Local<Vec<std::time::Instant>>,
+    mut meter: Meter,
 ) {
     let Some(shot) = q.list.first().cloned() else {
         info!("город: {}", chunks.report());
@@ -237,15 +279,28 @@ fn run(
         q.wait = Some(0);
         return;
     }
+    if n == 8 && !crate::canvas::drawn() {
+        return;
+    }
     q.wait = Some(n + 1);
+    if (11..=11 + shot.frames).contains(&n) {
+        began.push(std::time::Instant::now());
+        meter.note();
+        if let (Some([x, y, z, yaw, pitch]), true) = (shot.stage.at, shot.go > 0.0) {
+            let way = shot.go * began[0].elapsed().as_secs_f32();
+            s.stage(&Stage { at: Some([x - yaw.sin() * way, y, z - yaw.cos() * way, yaw, pitch]), ..default() });
+        }
+    }
     if n == 8 {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path));
         q.asked = true;
-    } else if n == 11 {
-        *began = Some(std::time::Instant::now());
     } else if n > 11 + shot.frames && busy.is_empty() {
-        if let (Some(t), true) = (*began, shot.frames > 0) {
-            info!("кадр в среднем {:.2} мс", t.elapsed().as_secs_f32() * 1000.0 / (n - 11) as f32);
+        let mut ms: Vec<f32> = began.windows(2).map(|w| (w[1] - w[0]).as_secs_f32() * 1000.0).collect();
+        began.clear();
+        if !ms.is_empty() {
+            ms.sort_by(f32::total_cmp);
+            info!("кадр: середина {:.2} мс, худшие 5% от {:.2} мс, худший 1% от {:.2} мс", ms[ms.len() / 2], ms[ms.len() * 95 / 100], ms[ms.len() * 99 / 100]);
+            info!("{}", meter.report());
         }
         q.list.remove(0);
         q.wait = None;
@@ -255,6 +310,9 @@ fn run(
 
 pub fn plugin(shots: Vec<Shot>) -> impl Fn(&mut App) {
     move |app| {
+        if shots.iter().any(Shot::timed) {
+            app.add_plugins(crate::measure::plugin);
+        }
         if !shots.is_empty() {
             app.insert_resource(Shots { list: shots.clone(), wait: None, asked: false }).add_systems(PostUpdate, (pages.run_if(in_state(Phase::Menu)), run.run_if(in_state(Phase::Play))));
         }

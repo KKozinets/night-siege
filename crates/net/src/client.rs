@@ -6,7 +6,7 @@ use crate::server::{Hosting, Server, Stats, UDP, city_print};
 use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
-use sim::{Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
+use sim::{Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
@@ -102,6 +102,7 @@ pub struct BodyView {
     pub stun: f32,
     /// Ломает преграду.
     pub breaking: bool,
+    pub breed: Breed,
 }
 
 /// Брошенная вещь или стрела в полёте.
@@ -276,6 +277,8 @@ pub struct Client {
     next: u32,
     lead: f32,
     paused: bool,
+    /// Куда человек смотрит в начале партии: поворот и наклон.
+    look: [f32; 2],
     // Чужие движения
     tick: u32,
     epoch: Instant,
@@ -358,6 +361,7 @@ impl Client {
             next: 1,
             lead: 1.0,
             paused: false,
+            look: [0.0; 2],
             tick: 0,
             epoch: now,
             shift: None,
@@ -464,6 +468,10 @@ impl Client {
 
     // Партия
 
+    /// Куда смотреть, пока партия не на экране и взгляд ещё не за игроком: с этого он и начнёт.
+    pub fn look(&self) -> [f32; 2] {
+        self.look
+    }
     /// Состояние для рисования.
     pub fn view(&self) -> &View {
         &self.view
@@ -491,7 +499,7 @@ impl Client {
     /// Блок, на который смотрит игрок, в пределах руки: для рамки вокруг него.
     pub fn target(&self) -> Option<Cell> {
         let me = &self.view.me;
-        self.city()?.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop)).map(|t| t.0)
+        self.city()?.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers)).map(|t| t.0)
     }
     pub fn traffic(&self) -> Traffic {
         Traffic { rtt: self.link.as_ref().map_or(0.0, |l| l.rtt), ..self.traffic }
@@ -701,8 +709,7 @@ impl Client {
                 } else if self.job.as_ref().is_none_or(|j| j.0 != seed) {
                     self.built = None;
                     let work = move || {
-                        let mut city = Box::new(City::new(seed));
-                        city.w.settle();
+                        let city = Box::new(City::shared(seed));
                         Built { seed, hash: city_print(&city), city }
                     };
                     self.job = Some((seed, std::thread::spawn(work)));
@@ -715,7 +722,8 @@ impl Client {
                     self.lose(Why::Start);
                 }
             }
-            Msg::Begin { k, names } => {
+            Msg::Begin { k, names, look } => {
+                self.look = look;
                 self.rules = self.base.clone();
                 self.rules.tune(&self.setup);
                 let me = Player::new([0.0; 3], &self.rules);
@@ -731,6 +739,10 @@ impl Client {
                 self.held = Input::default();
                 self.news.push(News::Began);
                 self.set(Phase::Playing, now);
+                // Паузу могли снять или поставить, пока связи не было.
+                if self.members.len() == 1 {
+                    self.ask(&Ask::Pause(self.paused));
+                }
             }
             Msg::Blocks(list) => {
                 if let Some(b) = &mut self.built {
@@ -944,7 +956,7 @@ impl Drop for Client {
 }
 
 fn ghost(b: &BodyState) -> BodyView {
-    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking }
+    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed }
 }
 
 fn mix(a: V3, b: V3, k: f32) -> V3 {

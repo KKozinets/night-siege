@@ -2,7 +2,7 @@
 //! Всё это живёт на сервере, гостям по сети о разуме не приходит ничего, кроме слов, которые говорят тела (U-13).
 use hive::{Claude, Limit, Local, Mind, Model};
 use net::Hosting;
-use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf};
+use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf, Slot};
 use sim::{End, Game, Mode, Rules, Setup, Summary};
 use std::{
     sync::{Arc, Mutex, MutexGuard},
@@ -45,14 +45,23 @@ impl Brain {
         };
         Brain { head, url: l.next().unwrap_or_default(), model: l.next().unwrap_or_default() }
     }
-    #[cfg(test)]
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let head = match self.head {
             Head::Own => "own",
             Head::Local => "local",
             Head::Claude => "claude",
         };
         format!("{head}\n{}\n{}\n", self.url, self.model)
+    }
+    /// Что надо знать о выбранном разуме.
+    pub fn about(&self) -> String {
+        match self.head {
+            Head::Own => "Правила внутри игры. Ничего ставить не нужно, интернет не нужен".into(),
+            Head::Local if self.url.is_empty() => "Нужна программа с моделью на этом компьютере: LM Studio или Ollama".into(),
+            Head::Local => format!("Модель {} по адресу {}", self.model, self.url),
+            Head::Claude if std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty()) => "Ключ найден. Партия тратит деньги с вашего счёта Anthropic, не больше доллара".into(),
+            Head::Claude => "Нет ключа: задайте переменную окружения ANTHROPIC_API_KEY. Без неё думают правила внутри игры".into(),
+        }
     }
     fn model(&self) -> Result<Option<Box<dyn Model>>, String> {
         Ok(match self.head {
@@ -63,9 +72,22 @@ impl Brain {
     }
 }
 
-/// Последнее сохранение, которое открывается: партии по сети или на одного.
-pub fn latest(lan: bool) -> Option<(String, Meta)> {
-    Shelf::default().list().ok()?.into_iter().filter_map(|s| Some((s.slot, s.meta.ok()?))).find(|s| lan != s.1.seats.is_empty())
+/// Сохранения, новые сверху; те, что не открыть, — в конце: о них игрок должен знать и может их удалить.
+pub fn saves() -> Vec<Slot> {
+    Shelf::default().list().unwrap_or_else(|e| {
+        bevy::log::warn!("сохранения: {e}");
+        vec![]
+    })
+}
+/// Когда сохранено, словами. at — секунды с начала 1970 года.
+pub fn ago(at: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    match now.saturating_sub(at) / 60 {
+        0..=1 => "сохранено только что".into(),
+        n @ 2..=59 => format!("сохранено {n} мин назад"),
+        n @ 60..=2879 => format!("сохранено {} ч назад", n / 60),
+        n => format!("сохранено {} дн. назад", n / 1440),
+    }
 }
 
 /// Что видно создателю на паузе.
@@ -138,7 +160,13 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
             let l = shelf.read(&slot, rules).map_err(|e| e.to_string())?;
             let mut d = lock(&desk);
             d.memory = l.blocks.get(BLOCK).cloned();
-            Ok(l.game)
+            let mut g = l.game;
+            if l.older {
+                for k in 0..g.players.len() {
+                    g.say(k, "Последнее сохранение повреждено, открыто предыдущее");
+                }
+            }
+            Ok(g)
         };
         net::Resume { seats: meta.seats, open: Arc::new(open) }
     });

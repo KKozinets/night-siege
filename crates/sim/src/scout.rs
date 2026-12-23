@@ -46,9 +46,13 @@ impl Scout {
         Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 } }
     }
 
+    /// Что бот делает сейчас, для дневника.
+    pub fn plan(&self) -> String {
+        format!("{:?}, осталось {} клеток, застрял {:.1}", self.goal, self.path.len(), self.stuck)
+    }
     /// Опасные места: там больше добычи и чаще стоят стаи.
     fn risky(k: Kind) -> bool {
-        matches!(k, Kind::Hospital | Kind::Police | Kind::Market | Kind::Factory | Kind::School | Kind::Gas)
+        matches!(k, Kind::Hospital | Kind::Police | Kind::Army | Kind::Market | Kind::Factory | Kind::School | Kind::Gas)
     }
     /// Тела, которых человек видит или слышит рядом.
     fn seen(g: &Game, k: usize) -> Vec<(f32, V3, bool)> {
@@ -61,7 +65,7 @@ impl Scout {
             .filter_map(|b| {
                 let d = dist(b.p, me.p);
                 let hunts = b.mode == Mode::Chase && b.target == Some(k);
-                (d < 45.0 && (d < 5.0 || hunts || g.c.w.sees(e, [b.p[0], b.p[1] + 1.5, b.p[2]]))).then_some((d, b.p, hunts))
+                (d < 45.0 && (d < 5.0 || hunts || d < 9.0 && b.speed > 0.5 && (b.p[1] - me.p[1]).abs() < 4.0 || g.c.w.sees(e, [b.p[0], b.p[1] + 1.5, b.p[2]]))).then_some((d, b.p, hunts))
             })
             .collect()
     }
@@ -80,6 +84,26 @@ impl Scout {
         }
         v.pop();
         v
+    }
+    /// Шаги от человека в обход тел: через них не пробежать.
+    fn around(g: &Game, here: u32, far: u16, foes: &[V3]) -> Vec<u16> {
+        let mut f = vec![FAR; g.nav.cells.len()];
+        f[here as usize] = 0;
+        let mut q = std::collections::VecDeque::from([here]);
+        while let Some(n) = q.pop_front() {
+            let d = f[n as usize];
+            if d >= far {
+                break;
+            }
+            for m in g.nav.near[n as usize].into_iter().filter(|m| *m != NONE) {
+                let p = mid(g.nav.cells[m as usize]);
+                if f[m as usize] == FAR && (foes.iter().all(|t| dist(*t, p) > 1.9)) {
+                    f[m as usize] = d + 1;
+                    q.push_back(m);
+                }
+            }
+        }
+        f
     }
     /// Клетка рядом с целью, откуда до неё достать рукой, ближайшая по шагам.
     fn beside(g: &Game, field: &[u16], c: Cell) -> Option<(u16, u32)> {
@@ -103,11 +127,13 @@ impl Scout {
         self.since = g.time;
         self.stuck = 0.0;
         let hunted = seen.iter().any(|s| s.2);
-        if hunted {
+        // Услышал тела рядом, пока прятался: уходит тихо, не дожидаясь, пока найдут.
+        let foes: Vec<V3> = seen.iter().filter(|s| s.2 || !hunted && s.0 < 12.0).map(|s| s.1).collect();
+        if hunted || self.goal == Some(Goal::Hide) && seen.iter().any(|s| s.0 < 9.0) {
             self.goal = Some(Goal::Flee);
-            let field = g.nav.field(here, 120);
+            let field = Self::around(g, here, 120, &foes);
             // Туда, где погоня потеряет из виду: за угол, в дом. Тела бросают погоню, когда не видят человека пару секунд.
-            let foe = |p: V3| seen.iter().filter(|s| s.2).map(|s| dist(s.1, p)).fold(f32::MAX, f32::min);
+            let foe = |p: V3| foes.iter().map(|s| dist(*s, p)).fold(f32::MAX, f32::min);
             let step = (g.nav.cells.len() / 6000).max(1);
             let mut list: Vec<(i32, u32)> = (0..g.nav.cells.len())
                 .filter(|n| (field[*n] as usize + n / 7).is_multiple_of(step.min(23)) && (12..100).contains(&field[*n]))
@@ -121,7 +147,7 @@ impl Scout {
             list.sort_by_key(|x| (std::cmp::Reverse(x.0), x.1));
             let hidden = |n: u32| {
                 let c = mid(g.nav.cells[n as usize]);
-                seen.iter().filter(|s| s.2).all(|s| !g.c.w.sees([s.1[0], s.1[1] + 1.6, s.1[2]], [c[0], c[1] + 1.4, c[2]]))
+                foes.iter().all(|s| !g.c.w.sees([s[0], s[1] + 1.6, s[2]], [c[0], c[1] + 1.4, c[2]]))
             };
             if let Some((_, n)) = list.iter().take(400).find(|x| hidden(x.1)).or(list.first()) {
                 self.path = Self::trail(g, &field, *n);
@@ -243,6 +269,10 @@ impl Scout {
                 return Some(Item::Grain);
             }
         }
+        // Пока рядом тела, руки заняты.
+        if !safe {
+            return None;
+        }
         if me.water < 65.0 && have(Item::Water) {
             return Some(Item::Water);
         }
@@ -326,8 +356,16 @@ impl Scout {
         if safe && i.item.is_none() && me.room(&g.rules) - me.litres(&g.rules) < 2.0 {
             i.drop = self.junk(g, k);
         }
-        // Загнали: бьёт ближайшего.
-        if let Some(foe) = seen.iter().filter(|s| s.0 < if s.2 { 2.4 } else { 1.8 }).min_by(|a, b| a.0.total_cmp(&b.0)) {
+        // Дерётся с одним-двумя, а от стаи бежит, пока есть куда.
+        let pack = seen.iter().filter(|s| s.2 && s.0 < 7.0).count();
+        let brave = pack <= 2 && me.hp > 45.0 && me.weapon.is_some();
+        if hunted && !brave && self.think <= g.time && (self.goal != Some(Goal::Flee) || self.path.is_empty() || near < 3.0) {
+            self.think = g.time + 0.7;
+            self.decide(g, k, &seen);
+        }
+        let cornered = self.goal != Some(Goal::Flee) || self.path.is_empty();
+        if (brave || cornered)
+            && let Some(foe) = seen.iter().filter(|s| s.0 < if s.2 { 2.4 } else { 1.8 }).min_by(|a, b| a.0.total_cmp(&b.0)) {
             look(&mut i, [foe.1[0], foe.1[1] + 1.3, foe.1[2]]);
             i.attack = me.swing <= 0.0;
             i.go = [0.0, if foe.0 < 1.4 { -1.0 } else { 0.0 }];
@@ -348,9 +386,10 @@ impl Scout {
         let fleeing = self.goal == Some(Goal::Flee);
         let stale = match self.goal {
             None => true,
-            Some(Goal::Flee) => !hunted || self.path.is_empty() || g.time - self.since > 6.0,
+            Some(Goal::Flee) => self.path.is_empty() || g.time - self.since > if hunted { 6.0 } else { 12.0 },
             Some(Goal::Box(c)) => g.opened.contains(&c) || g.time - self.since > 180.0,
             Some(Goal::Water(_)) => g.time - self.since > 60.0 || (me.has(Item::Bottle) == 0 && me.water > 90.0),
+            Some(Goal::Hide) if near < 9.0 => true,
             Some(Goal::Hide) => self.path.is_empty() && !self.night(g) && self.calm <= g.time && me.tired < 80.0,
         } || (hunted && !fleeing);
         // Впереди показались тела: выбрать другую дорогу.
@@ -370,6 +409,12 @@ impl Scout {
         }
         if let Some(&n) = self.path.last() {
             let t = mid(g.nav.cells[n as usize]);
+            if let Some(to) = crate::bot::rungs(g, me, g.nav.cells[n as usize]) {
+                look(&mut i, to);
+                i.go = [0.0, 1.0];
+                self.stuck += dt;
+                return i;
+            }
             look(&mut i, [t[0], e[1], t[2]]);
             if math::hypot(t[0] - me.p[0], t[2] - me.p[2]) < 0.3 {
                 self.path.pop();
@@ -387,6 +432,11 @@ impl Scout {
                 i.press = true;
                 self.press = 0.4;
             }
+            // Дорога через окно: разбить и перелезть.
+            if ahead == Some(B::Glass) && self.stuck > 0.2 {
+                i.attack = me.swing <= 0.0;
+            }
+            i.jump |= t[1] > me.p[1] + 0.6 && self.stuck > 0.2 && ahead != Some(B::Glass);
             if matches!(ahead, Some(B::Locked | B::Boards)) {
                 i.hold = true;
                 i.go = [0.0; 2];

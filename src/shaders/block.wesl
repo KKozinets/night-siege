@@ -14,6 +14,8 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> special: vec4<f32>;
 /// Первый слой, который качается (трава стеблями), дёрн, тротуар, первый уличный слой стен.
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> more: vec4<f32>;
+/// x: 0 — без пятен, потёков и зерна, для слабых видеокарт.
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> rich: vec4<f32>;
 
 fn hash(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
@@ -32,6 +34,11 @@ fn noise(p: vec3<f32>) -> f32 {
 /// Наклон нормали по осям развёртки: вправо и вниз по грани.
 fn tilt(n: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
     if abs(n.y) > 0.5 {
+        // На скате «вниз» — вдоль ската, на полу — вдоль Z.
+        if abs(n.y) < 0.95 {
+            let right = normalize(vec3(n.z, 0.0, -n.x));
+            return normalize(n + right * d.x + cross(right, n) * d.y);
+        }
         return normalize(n + vec3(d.x, 0.0, d.y));
     }
     return normalize(n + cross(vec3(0.0, 1.0, 0.0), n) * d.x - vec3(0.0, d.y, 0.0));
@@ -63,9 +70,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var slope = (detail.rg * 2.0 - 1.0) * 1.7;
 
     // Крупные пятна по месту в мире: стена не повторяет сама себя.
-    let blot = noise(p * 0.17) * 0.5 + noise(p * 0.55 + 7.0) * 0.3 + noise(p * 1.9 + 3.0) * 0.2;
+    var blot = 0.5;
+    if rich.x > 0.5 {
+        blot = noise(p * 0.17) * 0.5 + noise(p * 0.55 + 7.0) * 0.3 + noise(p * 1.9 + 3.0) * 0.2;
+    }
     var c = color.rgb * (0.62 + 0.76 * blot);
-    if !water && !glass && !green {
+    if rich.x > 0.5 && !water && !glass && !green {
         // Мелкое зерно вблизи: точки текстуры не видно, даже если подойти вплотную.
         let near = 1.0 - smoothstep(0.003, 0.012, far);
         if near > 0.0 {

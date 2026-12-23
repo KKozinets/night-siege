@@ -19,6 +19,10 @@ pub enum Stuff {
     Rubber,
     /// Мокрое: кровь, глаза, слизистая.
     Wet,
+    /// Лицо живого и лицо мёртвого: черты рисует шейдер.
+    Face,
+    Dead,
+    Hair,
 }
 
 /// Краска точки: цвет в линейном пространстве, вещество, шероховатость.
@@ -38,6 +42,9 @@ impl Ink {
             Stuff::Wood => 0.68,
             Stuff::Rubber => 0.8,
             Stuff::Wet => 0.16,
+            Stuff::Face => 0.55,
+            Stuff::Dead => 0.62,
+            Stuff::Hair => 0.7,
         };
         Ink { color, stuff, rough }
     }
@@ -243,6 +250,30 @@ impl Solid {
 
     /// Сетка для материала моделей: место точки уходит в развёртку, вещество рядом с ним, шероховатость в четвёртый канал цвета.
     pub fn mesh(&self) -> Mesh {
+        self.parted().raw()
+    }
+    /// Вещество внутри треугольника одно: на границе точки удваиваются, иначе между тканью и кожей проступали бы чужие вещества.
+    fn parted(&self) -> Solid {
+        let mut s = self.clone();
+        let mut twins = std::collections::BTreeMap::<(u32, u8), u32>::new();
+        for t in s.index.chunks_mut(3) {
+            let kind = |i: u32| self.ink[i as usize].stuff;
+            let main = if kind(t[1]) == kind(t[2]) { kind(t[1]) } else { kind(t[0]) };
+            for i in t {
+                if kind(*i) != main {
+                    *i = *twins.entry((*i, main as u8)).or_insert_with(|| {
+                        let k = *i as usize;
+                        s.at.push(self.at[k]);
+                        s.normal.push(self.normal[k]);
+                        s.ink.push(Ink { stuff: main, ..self.ink[k] });
+                        s.at.len() as u32 - 1
+                    });
+                }
+            }
+        }
+        s
+    }
+    fn raw(&self) -> Mesh {
         let color: Vec<[f32; 4]> = self.ink.iter().map(|i| [i.color[0], i.color[1], i.color[2], i.rough]).collect();
         let uv: Vec<[f32; 2]> = self.at.iter().map(|p| [p.x, p.y]).collect();
         let more: Vec<[f32; 2]> = self.at.iter().zip(&self.ink).map(|(p, i)| [p.z, i.stuff as u8 as f32]).collect();

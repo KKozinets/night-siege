@@ -103,7 +103,32 @@ pub struct Local {
     timeout: Duration,
 }
 
+/// Где обычно слушают LM Studio, Ollama, llama.cpp и серверы вроде vLLM.
+pub const PORTS: [u16; 5] = [1234, 11434, 8080, 8099, 8003];
+
 impl Local {
+    /// Первая модель, которую назвал сервер на этом компьютере: адрес и имя.
+    pub fn find(ports: &[u16]) -> Option<(String, String)> {
+        std::thread::scope(|s| {
+            let asks: Vec<_> = ports.iter().map(|p| s.spawn(move || Self::list(&format!("http://127.0.0.1:{p}/v1")))).collect();
+            asks.into_iter().filter_map(|a| a.join().ok().flatten()).next()
+        })
+    }
+    fn list(url: &str) -> Option<(String, String)> {
+        let mut r = agent(Duration::from_secs(3), url).get(format!("{url}/models")).call().ok()?;
+        let v: Value = serde_json::from_str(&r.body_mut().with_config().limit(BODY).read_to_string().ok()?).ok()?;
+        // Модели для поиска по смыслу тоже стоят в списке, но разговаривать не умеют.
+        let name = v["data"].as_array()?.iter().filter_map(|m| m["id"].as_str()).find(|n| !n.contains("embed"))?;
+        Some((url.into(), name.into()))
+    }
+    /// Пробный приказ. Сколько секунд модель думала или почему она не годится.
+    pub fn check(url: &str, model: &str, wait: Duration) -> Result<f32, String> {
+        let start = Instant::now();
+        let brief = "Ты командуешь зомби в игре. Ответь одним объектом JSON по схеме. Если приказывать нечего, список приказов пустой.";
+        let text = Self::new([url], model, wait).ask(brief, "Стая 1 стоит у моста, 12 тел. Человека никто не видел.").text?;
+        crate::Reply::parse(&text)?;
+        Ok(start.elapsed().as_secs_f32())
+    }
     /// Адреса из HIVE_MODEL_URL через запятую и имя модели из HIVE_MODEL; без них Qwen на обычных портах этого компьютера.
     pub fn from_env() -> Self {
         let get = |k: &str, d: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty()).unwrap_or(d.into());

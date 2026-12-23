@@ -1,7 +1,7 @@
 //! Приказы разума: проверка и превращение в задание стаи.
 //! Приказы модели и встроенного разума проходят через один и тот же код (`command`).
 use crate::brief::SQ;
-use citygen::Rect;
+use citygen::{City, Rect};
 use horde::{Task, around};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -180,7 +180,11 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
     };
     let (task, spots) = match o.act {
         Act::Search => {
-            let left = rooms(g, place, center, o.floor);
+            let mut left = rooms(g, place, center, o.floor);
+            if left.is_empty() && o.floor.is_some() {
+                // Этаж назван мимо: обходят весь дом, а не отказываются от него.
+                left = rooms(g, place, center, None);
+            }
             if left.is_empty() {
                 return Err("там нечего обыскивать".into());
             }
@@ -189,7 +193,7 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
         }
         Act::Surround => {
             // Сначала выходы, потом кольцо; соседние в списке места далеко друг от друга, поэтому и трое закроют дом с трёх сторон.
-            let mut spots = place.map_or(vec![], |p| exits(g, g.c.places[p].r));
+            let mut spots: Vec<u32> = place.map_or(vec![], |p| ways(&g.c, &g.nav, g.c.places[p].r)).into_iter().map(|e| e.post).filter(|&n| g.main(n)).collect();
             spots.extend(apart(&ring(g, 3)));
             (Task::Surround, if spots.is_empty() { around(&g.nav, node, 24, 12) } else { spots })
         }
@@ -206,34 +210,136 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
     Ok(say)
 }
 
-/// Где встать, чтобы из дома не вышли: перед дверями, выбитыми окнами и пожарными лестницами, на два шага от стены.
-fn exits(g: &Game, r: Rect) -> Vec<u32> {
-    // Рядом с дверью может стоять машина или забор: тогда место подальше.
-    ways(&g.c.w, r).into_iter().filter_map(|(c, d, _)| (2..=4).chain([1]).find_map(|n| g.nav.at([c[0] + d.0 * n, c[1], c[2] + d.1 * n]).filter(|&n| g.main(n)))).collect()
+/// Выход дома на улицу.
+#[derive(Clone, Copy, Debug)]
+pub struct Exit {
+    /// Дверь, клетка за проломом или низ лестницы.
+    pub at: Cell,
+    pub what: &'static str,
+    /// Где встать, чтобы отсюда не вышли: на земле, в двух шагах. Подвал сторожат у верха спуска.
+    pub post: u32,
 }
-/// Выходы дома на улицу: клетка в стене, куда ведёт и что это.
-pub(crate) fn ways(w: &World, r: Rect) -> Vec<(Cell, (i32, i32), &'static str)> {
-    let mut out = vec![];
-    let mut look = |c: Cell, d: (i32, i32)| {
-        let what = match w.get(c) {
-            B::Door | B::DoorOpen => "дверь",
-            B::Locked => "запертая дверь",
-            B::Boards => "заколоченная дверь",
-            B::Air if w.get([c[0], c[1] + 2, c[2]]).solid() => "выбитое окно",
-            _ if w.get([c[0] + d.0, c[1], c[2] + d.1]) == B::Ladder => "пожарная лестница",
-            _ => return,
+fn gate(b: B) -> bool {
+    matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards)
+}
+fn roofed(w: &World, c: Cell, to: i32) -> bool {
+    (c[1] + 2..=to).any(|y| w.get([c[0], y, c[2]]).solid())
+}
+/// Клетка двора или улицы: траншея у подвала и крыльцо под козырьком тоже. Правило то же, что в `citygen::Outside`.
+fn yard(w: &World, c: Cell) -> bool {
+    let under = w.get([c[0], c[1] - 1, c[2]]);
+    if gate(w.get(c)) || w.get(c) == B::Ladder || under == B::Ladder {
+        return false;
+    }
+    if c[1] <= G {
+        return !roofed(w, c, G);
+    }
+    let room = under.floor() || matches!(under, B::Roof | B::Slime | B::Burnt) || under == B::Concrete && c[1] == G + 1;
+    !room || !roofed(w, c, c[1] + 16)
+}
+/// На столько клеток за стены дома выходит примерка: дальше уже улица.
+const RIM: i32 = 6;
+/// Выходы дома: двери, в том числе на крыльце, спуски в подвал, проломы, ворота рампы, выбитые окна, лестницы по стене.
+/// Двор обходят от улицы, не заходя под крышу; всё, куда из него есть шаг внутрь, — выход.
+pub fn ways(c: &City, nav: &Nav, r: Rect) -> Vec<Exit> {
+    let w = &c.w;
+    let big = Rect::new(r.x0 - RIM, r.z0 - RIM, r.x1 + RIM, r.z1 + RIM);
+    let fits = |c: Cell| big.has(c[0], c[2]) && (G - 4..=G + 5).contains(&c[1]);
+    let rim = (big.x0..=big.x1).flat_map(|x| [(x, big.z0), (x, big.z1)]).chain((big.z0..=big.z1).flat_map(|z| [(big.x0, z), (big.x1, z)]));
+    let mut q: Vec<u32> = rim.filter_map(|(x, z)| nav.at([x, G + 1, z])).filter(|&n| yard(w, nav.cells[n as usize])).collect();
+    let mut out: HashSet<u32> = q.iter().copied().collect();
+    let mut found: Vec<(u32, u32)> = vec![];
+    while let Some(o) = q.pop() {
+        for n in nav.near[o as usize].into_iter().filter(|&n| n != NONE) {
+            let to = nav.cells[n as usize];
+            if out.contains(&n) || !fits(to) {
+                continue;
+            }
+            if yard(w, to) {
+                out.insert(n);
+                q.push(n);
+                continue;
+            }
+            found.push((n, o));
+            if gate(w.get(to)) {
+                // Калитка в заборе: за ней двор под открытым небом, обход идёт дальше.
+                for m in nav.near[n as usize].into_iter().filter(|&m| m != NONE) {
+                    let c = nav.cells[m as usize];
+                    if fits(c) && yard(w, c) && !roofed(w, c, c[1] + 16) && out.insert(m) {
+                        q.push(m);
+                    }
+                }
+            }
+        }
+    }
+    let mut all: Vec<(u8, Cell, u32, &'static str)> = vec![];
+    for (n, o) in found {
+        let (at, from) = (nav.cells[n as usize], nav.cells[o as usize]);
+        // Дверь соседнего дома не наша; крыльцо и тамбур бывают за чертой участка.
+        let near = at[0] >= r.x0 - 3 && at[0] <= r.x1 + 3 && at[2] >= r.z0 - 3 && at[2] <= r.z1 + 3;
+        if !near || !r.has(at[0], at[2]) && c.place_at(at).is_some() {
+            continue;
+        }
+        let b = w.get(at);
+        let (rank, what) = if b == B::Ladder {
+            if !(1..4).all(|h| w.get([at[0], at[1] + h, at[2]]) == B::Ladder) {
+                continue;
+            }
+            (2, "пожарная лестница")
+        } else if gate(b) {
+            // По обе стороны двор: это калитка.
+            if nav.near[n as usize].iter().all(|m| *m == NONE || out.contains(m)) {
+                continue;
+            }
+            match b {
+                _ if at[1] <= G => (1, "спуск в подвал"),
+                B::Locked => (3, "запертая дверь"),
+                B::Boards => (3, "заколоченная дверь"),
+                _ => (0, "дверь"),
+            }
+        } else if from[1] <= G {
+            (1, "спуск в подвал")
+        } else if from[1] > at[1] && r.has(from[0], from[2]) {
+            (1, "выбитое окно")
+        } else {
+            (0, "пролом")
         };
-        out.push((c, d, what));
-    };
-    for x in r.x0..=r.x1 {
-        look([x, G + 1, r.z0], (0, -1));
-        look([x, G + 1, r.z1], (0, 1));
+        all.push((rank, at, o, what));
     }
-    for z in r.z0..=r.z1 {
-        look([r.x0, G + 1, z], (-1, 0));
-        look([r.x1, G + 1, z], (1, 0));
+    // Сперва то, через что выйти проще. Створки одной двери и вся ширина одного пролома — один выход.
+    all.sort_unstable_by_key(|e| (e.0, e.1, e.2));
+    let (mut exits, mut taken): (Vec<Exit>, Vec<(Cell, &str)>) = (vec![], vec![]);
+    for (_, at, o, what) in all {
+        let twin = taken.iter().any(|(c, w)| *w == what && (c[0] - at[0]).abs() + (c[2] - at[2]).abs() <= 1 && (c[1] - at[1]).abs() <= 1);
+        taken.push((at, what));
+        if !twin {
+            exits.push(Exit { at, what, post: post(nav, &out, o, at) });
+        }
     }
-    out
+    exits
+}
+/// Место у выхода: ближайшая клетка на земле не ближе двух шагов, из равных — та, что дальше от двери.
+fn post(nav: &Nav, out: &HashSet<u32>, o: u32, door: Cell) -> u32 {
+    let (mut line, mut seen, mut k) = (vec![(o, 0)], HashSet::from([o]), 0);
+    // Шаги, расстояние до двери, клетка.
+    let mut best: Option<(i32, i32, u32)> = None;
+    while let Some(&(n, d)) = line.get(k) {
+        k += 1;
+        if d > best.map_or(14, |b| b.0) {
+            break;
+        }
+        let c = nav.cells[n as usize];
+        let far = (c[0] - door[0]).pow(2) + (c[2] - door[2]).pow(2);
+        if d >= 2 && c[1] == G + 1 && best.is_none_or(|b| (far, n) > (b.1, b.2)) {
+            best = Some((d, far, n));
+        }
+        for m in nav.near[n as usize] {
+            if m != NONE && out.contains(&m) && seen.insert(m) {
+                line.push((m, d + 1));
+            }
+        }
+    }
+    best.map_or(o, |b| b.2)
 }
 /// Те же места в другом порядке: каждое следующее далеко от прошлых.
 fn apart(v: &[u32]) -> Vec<u32> {
@@ -248,26 +354,26 @@ fn apart(v: &[u32]) -> Vec<u32> {
     out.into_iter().map(|k| v[k]).collect()
 }
 
-/// Точки, которые надо обойти при обыске: комнаты здания по этажам или улицы квадрата.
+/// С одной точки осматривают столько шагов вокруг, но не дальше дверей комнаты.
+const GLANCE: u32 = 6;
+
+/// Точки, которые надо обойти при обыске: по одной на комнату здания, в длинных комнатах больше, или улицы квадрата.
 fn rooms(g: &Game, place: Option<usize>, center: Cell, floor: Option<i64>) -> Vec<u32> {
     let mut seen = HashSet::new();
     let mut left = vec![];
-    let mut visit = |c: Cell, step: i32| {
-        if let Some(n) = g.nav.at(c).filter(|&n| g.main(n))
-            && seen.insert((c[0] / step, c[1], c[2] / step)) {
-                left.push(n);
-            }
-    };
     match place {
         Some(p) => {
             let p = &g.c.places[p];
-            // Ниже первого этажа подвалы.
-            for f in (-2..(NY - G - 1) / FLOOR).filter(|f| floor.is_none_or(|n| *f as i64 + 1 == n)) {
+            // Снизу вверх по каждой высоте: пол бывает и на цоколе, и в полуподвале. Этаж считается по полу, подвал ниже первого.
+            for y in (G - 7..NY - 1).filter(|y| floor.is_none_or(|n| ((y - G - 1).div_euclid(FLOOR) + 1) as i64 == n)) {
                 for z in p.r.z0..=p.r.z1 {
                     for x in p.r.x0..=p.r.x1 {
-                        if p.r.has(x, z) {
-                            visit([x, G + 1 + f * FLOOR, z], 3);
-                        }
+                        let Some(n) = g.nav.at([x, y, z]).filter(|&n| g.main(n) && !seen.contains(&n) && !door(g, n) && !g.c.w.rung([x, y, z])) else { continue };
+                        // Смотреть лучше не из угла, а с середины.
+                        let at = room(g, n, GLANCE / 2).into_iter().max_by_key(|&(m, d)| (g.nav.near[m as usize].iter().filter(|k| **k != NONE).count(), d, m)).map_or(n, |m| m.0);
+                        left.push(at);
+                        seen.extend(room(g, at, GLANCE).into_iter().map(|m| m.0));
+                        seen.insert(n);
                     }
                 }
             }
@@ -277,14 +383,37 @@ fn rooms(g: &Game, place: Option<usize>, center: Cell, floor: Option<i64>) -> Ve
             let houses: Vec<_> = g.c.places.iter().map(|p| p.r).filter(|r| r.x1 >= x0 && r.x0 <= x1 && r.z1 >= z0 && r.z0 <= z1).collect();
             for z in z0..=z1 {
                 for x in x0..=x1 {
-                    if houses.iter().all(|r| !r.has(x, z)) {
-                        visit([x, G + 1, z], 14);
+                    if houses.iter().all(|r| !r.has(x, z))
+                        && let Some(n) = g.nav.at([x, G + 1, z]).filter(|&n| g.main(n))
+                        && seen.insert(((x / 14) << 16 | (z / 14)) as u32)
+                    {
+                        left.push(n);
                     }
                 }
             }
         }
     }
     left
+}
+
+fn door(g: &Game, n: u32) -> bool {
+    gate(g.c.w.get(g.nav.cells[n as usize]))
+}
+/// Клетки вокруг n не дальше far шагов, не проходя через двери, и сколько до них шагов.
+fn room(g: &Game, n: u32, far: u32) -> Vec<(u32, u32)> {
+    let mut out = vec![(n, 0)];
+    let mut k = 0;
+    while let Some(&(c, d)) = out.get(k) {
+        k += 1;
+        if d < far {
+            for m in g.nav.near[c as usize] {
+                if m != NONE && !door(g, m) && !out.iter().any(|o| o.0 == m) {
+                    out.push((m, d + 1));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Ближайшая к точке клетка, до которой можно дойти с улиц.

@@ -7,6 +7,7 @@ use world::*;
 
 pub struct View<'a> {
     pub c: &'a City,
+    pub nav: &'a Nav,
     pub horde: &'a Horde,
     pub time: f32,
     /// Часы: 0..24.
@@ -34,7 +35,7 @@ impl<'a> View<'a> {
     pub fn new(g: &'a Game) -> Self {
         let growth = &g.rules.horde.growth;
         let share = growth.mind + (1.0 - growth.mind) * growth.power(g.lived);
-        View { share, c: &g.c, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
+        View { share, c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
     }
 
     /// Все стаи, в которых кто-то есть. Молчащее тело улей числит там, где оно было.

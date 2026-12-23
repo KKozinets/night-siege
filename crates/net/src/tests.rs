@@ -94,9 +94,7 @@ fn begin(cs: &mut [Client]) {
     wait(cs, "партия началась", |cs| all_in(cs, Phase::Playing) && cs.iter().all(|c| c.view().time > 0.2));
 }
 fn same_worlds(cs: &[Client]) -> bool {
-    let b = |c: &Client| c.city().map(|c| c.w.b.as_ptr());
-    assert!(b(&cs[0]).is_some());
-    cs.windows(2).all(|p| p[0].city().unwrap().w.b == p[1].city().unwrap().w.b)
+    cs.windows(2).all(|p| p[0].city().unwrap().w.same(&p[1].city().unwrap().w))
 }
 
 /// Партия на двоих: старт рядом, ходьба видна другому, мир одинаков, нажатия исполняются ровно один раз.
@@ -461,7 +459,7 @@ fn crowd_fits_the_wire() {
     inside.ask(|g| {
         let start = mid(g.c.start);
         let (mut bodies, mut groups) = (vec![], vec![]);
-        for _ in 0..5 {
+        for _ in 0..4 {
             let Game { horde, c, nav, links, boards, rng, events, fx, time, rules, .. } = g;
             let shift = groups.len();
             horde.populate(&mut horde::Env { city: c, nav, links, boards, rng, events, fx, time: *time, tune: &rules.horde }, start, horde::GROUPS);
@@ -536,7 +534,7 @@ fn solo_goes_on_from_a_save() {
     });
     let hosting = Hosting { setup, resume: Some(once(vec![], old)), keep: Some(keep), ..Default::default() };
     let mut cs = vec![Client::solo("Один", hosting).unwrap()];
-    wait(&mut cs, "партия продолжилась", |cs| cs[0].phase() == Phase::Playing && cs[0].view().time > 500.3);
+    wait(&mut cs, "партия продолжилась", |cs| cs[0].phase() == Phase::Playing && cs[0].view().time > 502.5);
     wait(&mut cs, "доска на месте", |cs| cs[0].city().is_some_and(|w| w.w.get(wall) == B::Planks));
     let p = cs[0].view().me.p;
     assert!((p[0] - me[0]).abs() < 0.5 && (p[2] - me[2]).abs() < 0.5, "{p:?} вместо {me:?}");
@@ -546,6 +544,35 @@ fn solo_goes_on_from_a_save() {
     drop(cs);
     let times = saved.lock().unwrap();
     assert!(times.len() == 2 && times.iter().all(|t| *t > 500.0), "{times:?}");
+}
+
+/// Свёрнутая игра не шлёт пакетов: партия сохраняется и стоит, а потом идёт с того же места.
+/// Взгляд в начале тот, что был в сохранении.
+#[test]
+fn solo_waits_for_a_hidden_window() {
+    let mut old = sim::Game::new(3);
+    (old.time, old.players[0].yaw) = (500.0, 2.0);
+    let saved = Arc::new(Mutex::new(vec![]));
+    let into = saved.clone();
+    let setup = old.setup;
+    let keep: Keep = Box::new(move |g, _, stop| {
+        if stop {
+            into.lock().unwrap().push(g.time);
+        }
+    });
+    let hosting = Hosting { setup, resume: Some(once(vec![], old)), keep: Some(keep), ..Default::default() };
+    let mut cs = vec![Client::solo("Один", hosting).unwrap()];
+    wait(&mut cs, "партия продолжилась", |cs| cs[0].phase() == Phase::Playing && cs[0].view().time > 502.5);
+    assert!((cs[0].look()[0] - 2.0).abs() < 1e-3, "{:?}", cs[0].look());
+    let t = cs[0].view().time;
+    std::thread::sleep(Duration::from_secs(3));
+    let kept = saved.lock().unwrap().clone();
+    assert_eq!(kept.len(), 1, "свёрнутая партия сохранена один раз: {kept:?}");
+    assert!(kept[0] < t + 1.6, "без игрока прошло {}", kept[0] - t);
+    spin(&mut cs, 0.3, still, |_| false);
+    let now = cs[0].view().time;
+    assert!(now < t + 2.2, "партия шла без игрока: {now} после {t}");
+    wait(&mut cs, "идёт дальше", |cs| cs[0].view().time > now + 0.5);
 }
 
 /// Одиночная игра через память: старт без лобби, пауза, конец и новая партия.
@@ -642,6 +669,8 @@ fn lobby_is_found_by_address() {
     assert!(!look(&mut finder, 1.5), "без адреса не слышно");
     finder.ask(" 127.0.0.2 ").unwrap();
     assert!(look(&mut finder, 10.0), "по адресу слышно");
+    assert!(finder.answer("127.0.0.2").is_some_and(|l| l.id == 77));
+    assert!(finder.answer("127.0.0.9").is_none());
 }
 
 /// Сервера нет: вход заканчивается понятной ошибкой, а не ожиданием. Клиент можно держать в общем состоянии Bevy.
@@ -683,7 +712,7 @@ fn creator_chooses_the_party() {
     spin(&mut cs, 0.3, still, |_| false);
     assert!(cs.iter().all(|c| *c.setup() == want));
     begin(&mut cs);
-    let (setup, hunger, bodies) = inside.ask(|g| (g.setup, g.rules.needs.hunger, g.horde.groups.len()));
+    let (setup, hunger, bodies) = inside.ask(|g| (g.setup, g.rules.needs.hunger, g.horde.groups.iter().filter(|g| !g.lair).count()));
     assert_eq!((setup, bodies), (want, want.groups()));
     for c in &mut cs {
         assert_eq!(c.rules().needs.hunger, hunger, "клиент считает по тем же числам");
