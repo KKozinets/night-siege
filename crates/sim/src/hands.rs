@@ -3,9 +3,10 @@ use crate::*;
 
 impl Game {
     /// Блок, на который смотрит игрок, в пределах руки.
+    /// Лестницу рука не замечает: из шахты с лестницей иначе не открыть ни одной двери, взгляд упирается в свою же клетку.
     pub fn target(&self, k: usize) -> Option<(Cell, B)> {
         let me = &self.players[k];
-        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers))?;
+        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers | B::Ladder))?;
         Some((c, self.c.w.get(c)))
     }
     pub fn at_car(&self, c: Cell) -> bool {

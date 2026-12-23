@@ -155,7 +155,8 @@ impl Scout {
             }
             return;
         }
-        let (field, from) = Self::around(g, here, LOOK, &[]);
+        let near = Self::around(g, here, LOOK, &[]);
+        let (field, from) = (&near.0, &near.1);
         // Не идти туда, где стоят тела.
         let clear = |v: &[u32]| v.iter().rev().take(40).all(|n| seen.iter().all(|s| dist(s.1, mid(g.nav.cells[*n as usize])) > self.margin));
         if self.night(g) || self.calm > g.time || me.tired > 80.0 {
@@ -185,7 +186,7 @@ impl Scout {
                         if g.c.w.get(q) != if tap { B::Bath } else { B::Water } || self.bad.get(&q).is_some_and(|t| *t > g.time) {
                             continue;
                         }
-                        if let Some((d, n)) = Self::beside(g, &field, q)
+                        if let Some((d, n)) = Self::beside(g, field, q)
                             && best.is_none_or(|b| d < b.0)
                         {
                             best = Some((d, q, n));
@@ -194,7 +195,7 @@ impl Scout {
                 }
             }
             if let Some((_, q, n)) = best {
-                let v = Self::trail(&from, n);
+                let v = Self::trail(from, n);
                 if clear(&v) {
                     self.goal = Some(Goal::Water(q));
                     self.path = v;
@@ -205,32 +206,41 @@ impl Scout {
         // Ближайший необысканный ящик; еда и вода вероятнее на кухне, лекарства в аптечке.
         let hurt = me.health.bleeding() || me.health.germ > 0.0 || me.hp < 50.0;
         let hungry = me.food < 50.0 || me.water < 60.0;
-        let mut list: Vec<(i32, Cell, u32)> = vec![];
-        for (c, kind, _) in &g.c.boxes {
-            if g.opened.contains(c) || self.bad.get(c).is_some_and(|t| *t > g.time) || dist(mid(*c), me.p) > 130.0 {
-                continue;
+        // Рядом ничего нет, как в лесу у стены или в обысканном квартале: ищет дальше.
+        let mut far = None;
+        for wide in [false, true] {
+            let (reach, (field, from)) = if wide { (400.0, &*far.insert(Self::around(g, here, 700, &[]))) } else { (130.0, &near) };
+            let mut list: Vec<(i32, Cell, u32)> = vec![];
+            for (c, kind, _) in &g.c.boxes {
+                if g.opened.contains(c) || self.bad.get(c).is_some_and(|t| *t > g.time) || dist(mid(*c), me.p) > reach {
+                    continue;
+                }
+                if self.style == Style::Careful && Self::risky(*kind) {
+                    continue;
+                }
+                let Some((d, n)) = Self::beside(g, field, *c) else { continue };
+                let b = g.c.w.get(*c);
+                let bonus = match b {
+                    B::Fridge | B::Cabinet if hungry => 25,
+                    B::Shelf if hungry && matches!(kind, Kind::Market | Kind::Shop) => 60,
+                    B::MedBox if hurt => if *kind == Kind::Hospital { 80 } else { 30 },
+                    B::Shelf if *kind == Kind::Flat => -12,
+                    _ => 0,
+                };
+                list.push((d as i32 - bonus, *c, n));
             }
-            if self.style == Style::Careful && Self::risky(*kind) {
-                continue;
+            list.sort();
+            let none = list.is_empty();
+            for (_, c, n) in list.into_iter().take(12) {
+                let v = Self::trail(from, n);
+                if clear(&v) {
+                    self.goal = Some(Goal::Box(c));
+                    self.path = v;
+                    return;
+                }
             }
-            let Some((d, n)) = Self::beside(g, &field, *c) else { continue };
-            let b = g.c.w.get(*c);
-            let bonus = match b {
-                B::Fridge | B::Cabinet if hungry => 25,
-                B::Shelf if hungry && matches!(kind, Kind::Market | Kind::Shop) => 60,
-                B::MedBox if hurt => if *kind == Kind::Hospital { 80 } else { 30 },
-                B::Shelf if *kind == Kind::Flat => -12,
-                _ => 0,
-            };
-            list.push((d as i32 - bonus, *c, n));
-        }
-        list.sort();
-        for (_, c, n) in list.into_iter().take(12) {
-            let v = Self::trail(&from, n);
-            if clear(&v) {
-                self.goal = Some(Goal::Box(c));
-                self.path = v;
-                return;
+            if !none {
+                break;
             }
         }
         // Всё рядом обыскано или занято: переждать.
@@ -412,7 +422,27 @@ impl Scout {
             let t = mid(g.nav.cells[n as usize]);
             if let Some(to) = crate::bot::rungs(g, me, g.nav.cells[n as usize]) {
                 look(&mut i, to);
-                i.go = [0.0, 1.0];
+                // Взгляд решает, вверх или вниз; полный шаг вперёд снял бы с лестницы там, где за ней нет стены.
+                i.go = [0.0, 0.12];
+                self.stuck += dt;
+                return i;
+            }
+            // Сойти с лестницы боком: шаг вперёд на ней поднимает, и бот проехал бы мимо выхода.
+            let (dx, dz) = (t[0] - me.p[0], t[2] - me.p[2]);
+            if g.c.w.rung(cell([me.p[0], me.p[1] + 0.5, me.p[2]])) && me.p[1] >= t[1] - 0.02 && math::hypot(dx, dz) >= 0.3 && self.stuck < 2.5 {
+                look(&mut i, [t[0], e[1], t[2]]);
+                let next = g.nav.cells[n as usize];
+                if [0, 1].iter().any(|y| g.c.w.get([next[0], next[1] + y, next[2]]) == B::Door) {
+                    // Лаз закрыт дверцей: повернуться к ней и открыть.
+                    i.press = self.press <= 0.0 && g.target(k).is_some_and(|t| t.1 == B::Door);
+                    self.press = if i.press { 0.4 } else { self.press };
+                } else if me.p[1] > t[1] + 0.15 {
+                    // Ещё чуть вниз, иначе голова заденет притолоку.
+                    i.go = [0.0, -0.12];
+                } else {
+                    i.yaw = math::atan2(-dz, dx);
+                    i.go = [1.0, 0.0];
+                }
                 self.stuck += dt;
                 return i;
             }

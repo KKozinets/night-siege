@@ -111,6 +111,7 @@ fn main() {
                             return;
                         }
                         let r = play(seed, style, days, people, &rules);
+                        eprintln!("{name}, сид {seed}: {:.2} сут, {}", r.days, r.cause.map_or("дожил", Cause::name));
                         rows.lock().expect("другой поток не падал").push(r);
                     }
                 });
