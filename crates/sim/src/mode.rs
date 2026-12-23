@@ -11,7 +11,7 @@ pub enum Difficulty {
 }
 pub const DIFFICULTIES: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard];
 
-/// Настройки партии. Вместе с версией игры полностью задают её начало.
+/// Настройки партии. Вместе с версией игры и тайной сервера (`Game::start_secret`) полностью задают её начало.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Setup {
     pub seed: u64,

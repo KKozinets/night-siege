@@ -228,3 +228,30 @@ fn blocks_and_meta_come_back() {
     assert_eq!((m.name.as_str(), m.at, m.players), ("Перед больницей", 77, 1));
     assert_eq!(l.rules.needs.hunger, g.rules.needs.hunger, "сложность применяется один раз");
 }
+
+/// Тайна сервера меняет вещи и тела, но не город. С одной тайной партия та же до бита, а сохранение тайны не требует:
+/// содержимое ящиков лежит в нём самом.
+#[test]
+fn secret_changes_boxes_but_not_the_city() {
+    let r = Rules::standard();
+    let start = |secret| Game::start_secret(Setup::new(4, &r), r.clone(), secret).unwrap();
+    let (plain, mut a, b) = (start(0), start(77), start(77));
+    assert_eq!(plain.digest(), Game::start(Setup::new(4, &r), r.clone()).unwrap().digest());
+    assert_eq!(a.origin, plain.origin);
+    assert_eq!((a.digest(), &a.loot, a.key_at), (b.digest(), &b.loot, b.key_at));
+    let full = a.loot.values().filter(|v| !v.is_empty()).count();
+    let hit = a.loot.iter().filter(|(c, v)| !v.is_empty() && plain.loot[*c] == **v).count();
+    assert!(hit * 4 < full, "без тайны угадано {hit} из {full} непустых ящиков");
+    let bytes = pack(&a, &Meta::new(&a, "", 0), &Blocks::new()).unwrap();
+    let mut l = unpack(&bytes, Rules::standard()).unwrap().0;
+    assert_eq!((&a.loot, a.key_at), (&l.loot, l.key_at));
+    let mut bots = team();
+    a.join();
+    l.join();
+    for _ in 0..600 {
+        let i = bots.inputs(&a);
+        a.step(DT, &i);
+        l.step(DT, &i);
+    }
+    assert_eq!(a.digest(), l.digest());
+}
