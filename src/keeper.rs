@@ -97,6 +97,9 @@ pub struct Report {
     pub mind: String,
     /// Когда сохранено или почему не вышло.
     pub save: String,
+    /// Карта улья для отладки, см. `debug`.
+    #[cfg(feature = "dev")]
+    pub glass: crate::debug::Glass,
 }
 pub type Shared = Arc<Mutex<Report>>;
 
@@ -217,10 +220,20 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
         drop(d);
         let (desk, report, head) = (desk.clone(), report.clone(), brain.head);
         let mut turns = None;
+        #[cfg(feature = "dev")]
+        let mut probe = crate::debug::Probe::default();
         Box::new(move |g| {
             let mut d = lock(&desk);
             let Some(m) = &mut d.mind else { return };
-            m.tick(g);
+            #[cfg(feature = "dev")]
+            probe.listen(g);
+            {
+                #[cfg(feature = "trace")]
+                let _span = bevy::log::info_span!("разум улья").entered();
+                m.tick(g);
+            }
+            #[cfg(feature = "dev")]
+            probe.publish(g, m, &report);
             if let Some(v) = m.voice.take() {
                 speak(g, &v);
             }

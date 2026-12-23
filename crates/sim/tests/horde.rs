@@ -36,9 +36,9 @@ fn idle_bodies_wander() {
         }
     }
     let (walking, close) = (walking as f32 / all as f32, close as f32 / all as f32);
-    // Жильцы больниц, вокзала и прочих людных мест оттуда и не должны уходить.
-    let packs: Vec<f32> = g.horde.bodies.iter().zip(&from).filter(|(b, _)| !g.horde.groups[b.group].lair).map(|(b, p)| dist(b.p, *p)).collect();
-    let moved = packs.iter().filter(|d| **d > 10.0).count() as f32 / packs.len() as f32;
+    // Жильцы больниц, вокзала и других людных мест никуда не уходят по замыслу: считаем уличных.
+    let street = || g.horde.bodies.iter().zip(&from).filter(|(b, _)| !g.horde.groups[b.group].lair);
+    let moved = street().filter(|(b, p)| dist(b.p, **p) > 10.0).count() as f32 / street().count() as f32;
     println!("идут {walking:.2}, вплотную {close:.2}, ушли дальше десяти клеток {moved:.2}");
     assert!((0.3..0.9).contains(&walking), "идут {walking}");
     assert!(close < 0.15, "вплотную {close}");
@@ -76,8 +76,6 @@ fn runner_outruns_walker_does_not() {
         let back = [c[0] as f32 + 0.5 + math::sin(yaw) * 4.0, c[1] as f32, c[2] as f32 + 0.5 + math::cos(yaw) * 4.0];
         let n = g.nav.snap(cell(back)).unwrap();
         g.horde.put(0, mid(g.nav.cells[n as usize]), n, 0);
-        // Погоня начинается со взгляда: тело, стоящее к человеку спиной, теряет его, не сделав шага.
-        g.horde.bodies[0].yaw = yaw;
         run(&mut g, 9.0, Input { yaw, go: [0.0, 1.0], run: go, ..Default::default() });
         (dist(g.horde.bodies[0].p, g.players[0].p), g.horde.bodies[0].mode == Mode::Chase)
     };

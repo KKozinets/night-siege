@@ -12,17 +12,21 @@ mod bodies;
 mod canvas;
 mod cars;
 mod chunks;
+#[cfg(feature = "dev")]
+mod debug;
 mod decor;
 mod drag;
 mod echo;
 mod effects;
 mod figure;
 mod fittings;
+mod guide;
 mod home;
 mod hud;
 mod icons;
 mod input;
 mod keeper;
+mod keys;
 mod kit;
 mod lobby;
 mod logbook;
@@ -206,10 +210,12 @@ fn main() -> AppExit {
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
-        .add_plugins(((quality::plugin, canvas::plugin), look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), shot::plugin(args.shots)))
+        .add_plugins(((quality::plugin, canvas::plugin), look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
         .add_plugins(touch::plugin(args.touch, args.notch))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
+    #[cfg(feature = "dev")]
+    app.add_plugins(debug::plugin);
     if auto {
         app.insert_resource(settings::Settings::silent());
     } else {

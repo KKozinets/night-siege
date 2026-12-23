@@ -143,23 +143,48 @@ pub(crate) enum Era {
     Manor,
 }
 
+/// Стена, первый этаж, отделка: сочетания, которые бывают на самом деле. rich — достаток квартала. В бедном отделку
+/// не обновляли: голая панель, силикатный кирпич, доска. В богатом цоколь из гранита и свежая штукатурка.
+fn paints(era: Era, rich: u8) -> &'static [(B, B, B)] {
+    match (era, rich) {
+        (Era::Rent, 0) => &[(B::Brick, B::Concrete, B::BrickY), (B::Brick, B::Brick, B::Concrete), (B::BrickY, B::Concrete, B::Brick), (B::StuccoR, B::Concrete, B::Brick), (B::Stucco, B::Brick, B::Brick), (B::StuccoG, B::Brick, B::Concrete), (B::BrickW, B::Concrete, B::Brick)],
+        (Era::Rent, 2) => &[(B::StuccoY, B::Granite, B::BrickW), (B::Stucco, B::Granite, B::BrickW), (B::StuccoB, B::Granite, B::BrickW), (B::Clinker, B::Granite, B::BrickY), (B::BrickY, B::Granite, B::Stucco), (B::StuccoG, B::Granite, B::BrickW), (B::BrickW, B::Granite, B::StuccoY), (B::StuccoR, B::Granite, B::BrickW)],
+        (Era::Rent, _) => &[(B::BrickY, B::Concrete, B::Stucco), (B::Stucco, B::StuccoR, B::BrickW), (B::StuccoB, B::Concrete, B::BrickW), (B::StuccoR, B::Concrete, B::Stucco), (B::StuccoG, B::Concrete, B::BrickW), (B::Brick, B::Concrete, B::BrickW), (B::Brick, B::Brick, B::BrickY), (B::StuccoY, B::Granite, B::BrickW), (B::StuccoY, B::Concrete, B::Stucco), (B::Clinker, B::Granite, B::BrickY)],
+        (Era::Stalin, 0) => &[(B::BrickY, B::Concrete, B::Brick), (B::Stucco, B::Concrete, B::Concrete), (B::StuccoR, B::Concrete, B::Brick)],
+        (Era::Stalin, 2) => &[(B::StuccoY, B::Granite, B::BrickW), (B::Stucco, B::Granite, B::BrickW), (B::BrickY, B::Granite, B::BrickW), (B::StuccoR, B::Granite, B::Stucco)],
+        (Era::Stalin, _) => &[(B::StuccoY, B::Granite, B::BrickW), (B::Stucco, B::Concrete, B::BrickW), (B::BrickY, B::Concrete, B::BrickW), (B::StuccoR, B::Concrete, B::Stucco), (B::BrickY, B::StuccoR, B::Stucco)],
+        (Era::Old, 0) => &[(B::Brick, B::Brick, B::Concrete), (B::Brick, B::Concrete, B::Brick), (B::Stucco, B::Brick, B::Brick), (B::StuccoG, B::Concrete, B::Concrete), (B::StuccoR, B::Brick, B::Brick), (B::Wood, B::Brick, B::WoodD), (B::WoodD, B::Brick, B::Wood), (B::BrickW, B::Concrete, B::Brick)],
+        (Era::Old, 2) => &[(B::StuccoY, B::Granite, B::BrickW), (B::StuccoB, B::Granite, B::BrickW), (B::Clinker, B::Granite, B::BrickY), (B::BrickW, B::Clinker, B::Clinker), (B::StuccoG, B::Granite, B::BrickW), (B::Stucco, B::Clinker, B::Clinker), (B::BrickY, B::Granite, B::BrickW)],
+        (Era::Old, _) => &[(B::Brick, B::Brick, B::BrickW), (B::BrickY, B::Brick, B::Brick), (B::Stucco, B::Brick, B::BrickW), (B::StuccoB, B::Brick, B::BrickW), (B::StuccoG, B::Stucco, B::Stucco), (B::StuccoR, B::Brick, B::Stucco), (B::Wood, B::Brick, B::WoodD), (B::StuccoY, B::Brick, B::BrickW), (B::Clinker, B::Clinker, B::BrickY)],
+        (Era::Barrack, 0) => &[(B::Wood, B::Wood, B::WoodD), (B::WoodD, B::WoodD, B::WoodD), (B::WoodD, B::WoodD, B::Wood), (B::Stucco, B::Stucco, B::WoodD), (B::StuccoG, B::StuccoG, B::WoodD)],
+        (Era::Barrack, _) => &[(B::Wood, B::Wood, B::WoodD), (B::WoodD, B::WoodD, B::Wood), (B::Stucco, B::Stucco, B::WoodD), (B::StuccoG, B::StuccoG, B::WoodD), (B::Siding, B::Brick, B::WoodD), (B::StuccoY, B::StuccoY, B::WoodD)],
+        (Era::Khrush, 0) => &[(B::BrickW, B::Concrete, B::Concrete), (B::Panel, B::Concrete, B::Concrete), (B::Brick, B::Concrete, B::Concrete), (B::PanelT, B::Concrete, B::Concrete), (B::Panel, B::Panel, B::PanelB)],
+        (Era::Khrush, 2) => &[(B::BrickW, B::Granite, B::StuccoB), (B::StuccoY, B::Granite, B::BrickW), (B::Stucco, B::Clinker, B::BrickW), (B::StuccoG, B::Granite, B::BrickW), (B::BrickW, B::Clinker, B::Clinker)],
+        (Era::Khrush, _) => &[(B::BrickW, B::BrickW, B::Brick), (B::Brick, B::Brick, B::BrickW), (B::Panel, B::Concrete, B::PanelB), (B::BrickW, B::Concrete, B::StuccoB), (B::PanelT, B::Concrete, B::Panel)],
+        (Era::Panel, 0) => &[(B::Panel, B::Concrete, B::Concrete), (B::PanelB, B::Concrete, B::Concrete), (B::PanelT, B::Concrete, B::Concrete), (B::Panel, B::Concrete, B::PanelB), (B::Panel, B::Panel, B::Concrete), (B::PanelT, B::Concrete, B::Panel)],
+        (Era::Panel, 2) => &[(B::StuccoY, B::Granite, B::BrickW), (B::BrickW, B::Clinker, B::StuccoY), (B::StuccoB, B::Granite, B::BrickW), (B::PanelT, B::Granite, B::BrickW), (B::Stucco, B::Clinker, B::Clinker), (B::BrickY, B::Granite, B::Clinker), (B::BrickW, B::Granite, B::StuccoG)],
+        (Era::Panel, _) => &[(B::Panel, B::Concrete, B::PanelB), (B::PanelB, B::Concrete, B::Panel), (B::PanelT, B::Concrete, B::BrickW), (B::Panel, B::Panel, B::StuccoR), (B::Panel, B::PanelT, B::StuccoB), (B::PanelT, B::PanelT, B::StuccoR), (B::Panel, B::Concrete, B::StuccoG), (B::PanelB, B::Panel, B::StuccoY), (B::Panel, B::Concrete, B::Clinker)],
+        (Era::Tower, 0) => &[(B::Panel, B::Concrete, B::PanelB), (B::BrickW, B::Concrete, B::Brick), (B::PanelT, B::Concrete, B::Concrete), (B::Brick, B::Concrete, B::Concrete), (B::PanelB, B::Concrete, B::Panel)],
+        (Era::Tower, 2) => &[(B::Clinker, B::Granite, B::Stucco), (B::BrickW, B::Granite, B::Clinker), (B::StuccoY, B::Clinker, B::Clinker), (B::BrickY, B::Granite, B::BrickW), (B::Stucco, B::Granite, B::Clinker), (B::BrickW, B::Clinker, B::StuccoB)],
+        (Era::Tower, _) => &[(B::BrickY, B::Concrete, B::Brick), (B::Brick, B::Concrete, B::BrickY), (B::BrickW, B::Concrete, B::StuccoB), (B::PanelT, B::Concrete, B::StuccoR), (B::Panel, B::PanelT, B::StuccoB), (B::BrickW, B::Brick, B::Brick), (B::Clinker, B::Granite, B::Stucco), (B::StuccoY, B::Clinker, B::Clinker)],
+        (Era::Manor, 0) => &[(B::BrickW, B::Brick, B::Concrete), (B::Stucco, B::Concrete, B::WoodD), (B::Siding, B::Concrete, B::WoodD), (B::StuccoG, B::Brick, B::WoodD), (B::Brick, B::Brick, B::Concrete)],
+        (Era::Manor, 2) => &[(B::Clinker, B::Granite, B::BrickW), (B::BrickY, B::Granite, B::BrickW), (B::StuccoY, B::Granite, B::BrickW), (B::Stucco, B::Granite, B::Clinker), (B::BrickW, B::Clinker, B::Clinker), (B::Brick, B::Granite, B::BrickW), (B::StuccoB, B::Granite, B::BrickW)],
+        (Era::Manor, _) => &[(B::Siding, B::Brick, B::BrickW), (B::Clinker, B::Granite, B::BrickW), (B::StuccoY, B::Brick, B::WoodD), (B::Brick, B::Brick, B::BrickW), (B::BrickY, B::Concrete, B::Brick), (B::BrickW, B::Brick, B::Brick), (B::Stucco, B::Brick, B::WoodD), (B::StuccoR, B::Concrete, B::BrickW), (B::StuccoB, B::BrickW, B::BrickW)],
+    }
+}
+
 impl Look {
+    /// Облик в обычном квартале.
     pub fn new(r: &mut Rng, era: Era) -> Self {
+        Self::of(r, era, 1)
+    }
+    /// Облик по достатку квартала: 0 бедный, 1 обычный, 2 богатый. Случайных чисел берёт поровну при любом достатке.
+    pub fn of(r: &mut Rng, era: Era, rich: u8) -> Self {
         use {Balcony as Bc, Panes as P, Skin as S, Top as T};
-        // Стена, первый этаж, отделка: сочетания, которые бывают на самом деле.
-        let paints: &[(B, B, B)] = match era {
-            Era::Rent => &[(B::BrickY, B::Concrete, B::Stucco), (B::Stucco, B::StuccoR, B::BrickW), (B::StuccoB, B::Concrete, B::BrickW), (B::StuccoR, B::Concrete, B::Stucco), (B::StuccoG, B::Concrete, B::BrickW), (B::Brick, B::Concrete, B::BrickW), (B::Brick, B::Brick, B::BrickY), (B::StuccoY, B::Granite, B::BrickW), (B::StuccoY, B::Concrete, B::Stucco), (B::Clinker, B::Granite, B::BrickY)],
-            Era::Stalin => &[(B::StuccoY, B::Granite, B::BrickW), (B::Stucco, B::Concrete, B::BrickW), (B::BrickY, B::Concrete, B::BrickW), (B::StuccoR, B::Concrete, B::Stucco), (B::BrickY, B::StuccoR, B::Stucco)],
-            Era::Old => &[(B::Brick, B::Brick, B::BrickW), (B::BrickY, B::Brick, B::Brick), (B::Stucco, B::Brick, B::BrickW), (B::StuccoB, B::Brick, B::BrickW), (B::StuccoG, B::Stucco, B::Stucco), (B::StuccoR, B::Brick, B::Stucco), (B::Wood, B::Brick, B::WoodD), (B::StuccoY, B::Brick, B::BrickW), (B::Clinker, B::Clinker, B::BrickY)],
-            Era::Barrack => &[(B::Wood, B::Wood, B::WoodD), (B::WoodD, B::WoodD, B::Wood), (B::Stucco, B::Stucco, B::WoodD), (B::StuccoG, B::StuccoG, B::WoodD), (B::Siding, B::Brick, B::WoodD), (B::StuccoY, B::StuccoY, B::WoodD)],
-            Era::Khrush => &[(B::BrickW, B::BrickW, B::Brick), (B::Brick, B::Brick, B::BrickW), (B::Panel, B::Concrete, B::PanelB), (B::BrickW, B::Concrete, B::StuccoB), (B::PanelT, B::Concrete, B::Panel)],
-            Era::Panel => &[(B::Panel, B::Concrete, B::PanelB), (B::PanelB, B::Concrete, B::Panel), (B::PanelT, B::Concrete, B::BrickW), (B::Panel, B::Panel, B::StuccoR), (B::Panel, B::PanelT, B::StuccoB), (B::PanelT, B::PanelT, B::StuccoR), (B::Panel, B::Concrete, B::StuccoG), (B::PanelB, B::Panel, B::StuccoY), (B::Panel, B::Concrete, B::Clinker)],
-            Era::Tower => &[(B::BrickY, B::Concrete, B::Brick), (B::Brick, B::Concrete, B::BrickY), (B::BrickW, B::Concrete, B::StuccoB), (B::PanelT, B::Concrete, B::StuccoR), (B::Panel, B::PanelT, B::StuccoB), (B::BrickW, B::Brick, B::Brick), (B::Clinker, B::Granite, B::Stucco), (B::StuccoY, B::Clinker, B::Clinker)],
-            Era::Manor => &[(B::Siding, B::Brick, B::BrickW), (B::Clinker, B::Granite, B::BrickW), (B::StuccoY, B::Brick, B::WoodD), (B::Brick, B::Brick, B::BrickW), (B::BrickY, B::Concrete, B::Brick), (B::BrickW, B::Brick, B::Brick), (B::Stucco, B::Brick, B::WoodD), (B::StuccoR, B::Concrete, B::BrickW), (B::StuccoB, B::BrickW, B::BrickW)],
-        };
-        let (wall, base, trim) = r.pick(paints);
+        let (wall, base, trim) = r.pick(paints(era, rich));
         let panes = r.pick(match era {
-            Era::Rent => &[P::Pair, P::Narrow, P::Mixed, P::Wide][..],
+            Era::Khrush | Era::Panel | Era::Tower if rich == 0 => &[P::Pair, P::Narrow, P::Mixed, P::Pair][..],
+            Era::Rent => &[P::Pair, P::Narrow, P::Mixed, P::Wide],
             Era::Stalin => &[P::Pair, P::Mixed, P::Narrow],
             Era::Old => &[P::Pair, P::Small, P::Narrow, P::Mixed],
             Era::Barrack => &[P::Small, P::Pair, P::Mixed],
@@ -169,7 +194,10 @@ impl Look {
             Era::Manor => &[P::Wide, P::Mixed, P::Small, P::Pair],
         });
         let skin = r.pick(match era {
-            Era::Rent => &[S::Belts, S::Strips, S::Corners, S::Crown, S::Aprons][..],
+            _ if rich == 0 => &[S::Plain, S::Plain, S::Belts, S::Aprons][..],
+            Era::Old | Era::Khrush if rich == 2 => &[S::Belts, S::Corners, S::Crown, S::WideBelts],
+            Era::Manor if rich == 2 => &[S::Corners, S::Belts, S::Crown],
+            Era::Rent => &[S::Belts, S::Strips, S::Corners, S::Crown, S::Aprons],
             Era::Stalin => &[S::WideBelts, S::Corners, S::Crown],
             Era::Old => &[S::Plain, S::Belts, S::Corners, S::Crown],
             Era::Barrack => &[S::Plain, S::Belts, S::Corners],
@@ -179,7 +207,9 @@ impl Look {
             Era::Manor => &[S::Plain, S::Corners, S::Belts, S::Crown],
         });
         let top = r.pick(match era {
-            Era::Rent => &[T::Cornice, T::Mansard, T::Hip, T::Flat, T::Gable][..],
+            Era::Rent | Era::Old if rich == 0 => &[T::Gable, T::Flat, T::Gable, T::Hip][..],
+            Era::Rent | Era::Old if rich == 2 => &[T::Cornice, T::Mansard, T::Hip, T::Mansard],
+            Era::Rent => &[T::Cornice, T::Mansard, T::Hip, T::Flat, T::Gable],
             Era::Stalin => &[T::Cornice, T::Cornice, T::Hip],
             Era::Old => &[T::Gable, T::Hip, T::Flat, T::Cornice, T::Gable],
             Era::Barrack => &[T::Gable, T::Hip],
@@ -188,7 +218,9 @@ impl Look {
             Era::Manor => &[T::Gable, T::Hip, T::Mansard, T::Cornice],
         });
         let balcony = r.pick(match era {
-            Era::Rent => &[Bc::Short, Bc::None, Bc::Stagger][..],
+            Era::Khrush | Era::Panel | Era::Tower if rich == 0 => &[Bc::Glazed, Bc::Glazed, Bc::Short, Bc::Long][..],
+            Era::Khrush | Era::Panel | Era::Tower if rich == 2 => &[Bc::Glazed, Bc::Long, Bc::Stagger],
+            Era::Rent => &[Bc::Short, Bc::None, Bc::Stagger],
             Era::Stalin => &[Bc::Short, Bc::Stagger, Bc::None],
             Era::Old => &[Bc::None, Bc::Short, Bc::None],
             Era::Barrack => &[Bc::None],
@@ -202,8 +234,14 @@ impl Look {
             Era::Stalin | Era::Tower => 0.3,
             Era::Panel => 0.12,
             _ => 0.0,
-        });
-        Look { wall, base, trim, panes, skin, top, tiles: r.pick(&[B::RoofR, B::Roof, B::RoofR, B::Metal]), balcony, back: r.chance(0.5) || oriel, oriel, soft: r.chance(0.35) }
+        } * [0.3, 1.0, 1.5][rich.min(2) as usize]);
+        // Рваная жесть и шифер против черепицы.
+        let tiles: &[B] = match rich {
+            0 => &[B::Metal, B::Roof, B::Metal, B::Roof],
+            2 => &[B::RoofR, B::Roof, B::RoofR],
+            _ => &[B::RoofR, B::Roof, B::RoofR, B::Metal],
+        };
+        Look { wall, base, trim, panes, skin, top, tiles: r.pick(tiles), balcony, back: r.chance(0.5) || oriel, oriel, soft: r.chance(0.35) }
     }
     /// Под скатом есть чердак.
     pub fn pitched(&self) -> bool {
@@ -402,11 +440,17 @@ impl City {
     /// Дверь квартиры: у неё есть жилец, номер и, бывает, замок.
     pub(crate) fn home(&mut self, p: Pen, u: i32, y: i32, v: i32) {
         use Theme::*;
-        self.theme = self.r.pick(&[Plain, Plain, Plain, Plain, Doctor, Hunter, Hoarder, Master, Drunk, Drunk, Robbed, Robbed]);
+        // Охотников везде поровну: оружие от достатка не зависит.
+        self.theme = self.r.pick(&match self.rich {
+            0 => [Plain, Plain, Plain, Plain, Plain, Hunter, Master, Drunk, Drunk, Drunk, Drunk, Robbed],
+            2 => [Rich, Rich, Rich, Rich, Rich, Hunter, Doctor, Doctor, Hoarder, Plain, Robbed, Robbed],
+            _ => [Plain, Plain, Plain, Plain, Doctor, Hunter, Hoarder, Master, Drunk, Drunk, Robbed, Robbed],
+        });
         // Ценное чаще под замком, разграбленное всегда открыто.
         let lock = match self.theme {
             Robbed => 0.0,
             Doctor | Hunter | Hoarder => 0.85,
+            Rich => 0.7,
             _ => 0.4,
         };
         self.entry(p, u, y, v, lock);
@@ -420,15 +464,21 @@ impl City {
         let (inner, wv, s) = if d == 0 { (1, 0, -1) } else { (d - 2, d - 1, 1) };
         let doors: Vec<i32> = (a..=b).filter(|&u| (0..2).all(|h| self.look(p, u, y + h, inner) == B::Air) && self.indoor(p, y, (u, inner))).collect();
         let v = wv + s;
-        if doors.is_empty() || (a..=b).any(|u| (0..2).any(|k| (-1..3).any(|h| self.look(p, u, y + h, v + k * s) != B::Air))) {
+        // Крыша застеклённого балкона этажом ниже становится полом: иначе с неё некуда уйти.
+        let stacked = (a..=b).all(|u| self.look(p, u, y - 2, v + s) == B::Glass && (0..2).all(|k| self.look(p, u, y - 1, v + k * s).solid()));
+        if doors.is_empty() || (a..=b).any(|u| (0..2).any(|k| (if stacked { 0 } else { -1 }..3).any(|h| self.look(p, u, y + h, v + k * s) != B::Air))) {
             return;
         }
+        // В бедном доме каждый стеклил балкон сам, чем нашёл.
+        let trim = wall;
+        let (x, z) = p.at(a, v);
+        let wall = if self.rich == 0 && glazed { self.apart(x + y * 7, z, |c| c.r.pick(&[wall, B::Siding, B::WoodD, B::Metal, B::PanelB, B::Wood])) } else { wall };
         // Листва не должна забить балкон.
         self.build(p.rect((a, v), (b, v + s)));
         for u in a..=b {
             self.put(p, u, y - 1, v, B::Concrete);
-            self.put(p, u, y - 1, v + s, wall);
-            self.put(p, u, y, v + s, if glazed { wall } else { B::Fence });
+            self.put(p, u, y - 1, v + s, trim);
+            self.put(p, u, y, v + s, if glazed { wall } else if self.rich == 2 { B::Iron } else { B::Fence });
             if glazed {
                 self.put(p, u, y + 1, v + s, B::Glass);
                 self.put(p, u, y + 2, v + s, B::Glass);
@@ -455,6 +505,22 @@ impl City {
             self.put(p, u, y, d, B::Ladder);
         }
         self.put(p, u, top, d - 1, B::Air);
+    }
+
+    /// Лестница по задней стене на скат: без неё на крыше отсиживаются, а тела туда не поднимутся.
+    /// us — среди каких столбцов искать, y — первая клетка чердака.
+    pub(crate) fn eave_ladder(&mut self, p: Pen, us: (i32, i32), d: i32, y: i32) {
+        // Свес над лестницей прорезан, стена за ней глухая.
+        let fits = |c: &City, u: i32| {
+            (G + 1..=y + 2).all(|h| c.look(p, u, h, d) == B::Air || h >= y - 1 && c.look(p, u, h + 1, d) == B::Air)
+                && (G + 1..y - 1).all(|h| { let b = c.look(p, u, h, d - 1); b.solid() && !matches!(b, B::Glass | B::Door | B::Locked | B::Boards) })
+                && c.look(p, u, y, d - 1).solid() && !c.look(p, u, G, d).pass()
+                && (y + 1..y + 3).all(|h| c.look(p, u, h, d - 1) == B::Air)
+                && { let (x, z) = p.at(u, d); !c.by_door(x, G + 1, z, 1) }
+        };
+        if let Some(u) = (us.0..us.1).rev().find(|&u| fits(self, u)) {
+            (G + 1..=y + 1).for_each(|h| self.put(p, u, h, d, B::Ladder));
+        }
     }
 
     /// Подвал под домом: кладовки жильцов, вход с лестницы и со двора.
@@ -497,7 +563,7 @@ impl City {
         }
         // Спуск со двора: траншея из четырёх ступеней вдоль задней стены.
         let a = 2;
-        if !arch && (a..a + 5).all(|u| (0..2).all(|v| (1..3).all(|h| self.look(p, u, G + h, d + v) == B::Air) && matches!(self.look(p, u, G, d + v), B::Grass | B::Gravel | B::Walk | B::Dirt))) {
+        if !arch && (a..a + 5).all(|u| (0..2).all(|v| (1..3).all(|h| self.look(p, u, G + h, d + v) == B::Air) && matches!(self.look(p, u, G, d + v), B::Grass | B::Gravel | B::Walk | B::Dirt | B::Paver))) {
             for i in 1..=4 {
                 for k in 0..=i {
                     self.put(p, a + i, G - k, d, if k == i { B::Stair } else { B::Air });
@@ -769,6 +835,7 @@ impl City {
         }
         if pitched {
             self.roof(p, (w, d), G + h + 1, Top::Gable, B::Metal, wall);
+            self.eave_ladder(p, (4, w - 2), d, G + h + 1);
         } else if kind == Kind::Factory && w >= 13 && self.r.chance(0.6) {
             // Пилообразная крыша цеха: пологий скат и отвесное окно на север.
             for u in 0..w / 6 * 6 {

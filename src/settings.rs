@@ -1,7 +1,8 @@
-//! Экран настроек, один для главного меню и паузы: звук и графика.
-//! Громкости живут здесь и хранятся в `settings.txt` в папке игры, графика — в `quality`.
+//! Экран настроек, один для главного меню и паузы: звук, управление и графика.
+//! Громкости и управление живут здесь и хранятся в `settings.txt` в папке игры, графика — в `quality`.
 use crate::{
     keeper::Head,
+    keys::Keys,
     lobby::Lobby,
     quality::{Opt, Quality},
     ui::*,
@@ -48,15 +49,72 @@ impl Group {
     }
 }
 
+/// Ручка управления.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Knob {
+    /// Скорость поворота мышью и пальцем: на одном компьютере играют и так, и так.
+    Mouse,
+    Finger,
+    /// Взгляд вверх и вниз наоборот.
+    Invert,
+    /// Подсказки первых минут.
+    Hints,
+}
+const KNOBS: [Knob; 4] = [Knob::Mouse, Knob::Finger, Knob::Invert, Knob::Hints];
+/// Обычная скорость поворота и её края, проценты.
+const USUAL: i32 = 100;
+const SLOW: i32 = 10;
+const FAST: i32 = 300;
+
+impl Knob {
+    /// Имя строки в файле.
+    fn key(self) -> &'static str {
+        match self {
+            Knob::Mouse => "mouse",
+            Knob::Finger => "finger",
+            Knob::Invert => "invert",
+            Knob::Hints => "hints",
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Knob::Mouse => "Скорость мыши",
+            Knob::Finger => "Скорость поворота",
+            Knob::Invert => "Инверсия взгляда",
+            Knob::Hints => "Подсказки новичку",
+        }
+    }
+    /// Скорость, а не переключатель.
+    fn speed(self) -> bool {
+        matches!(self, Knob::Mouse | Knob::Finger)
+    }
+    fn fit(self, v: i32) -> i32 {
+        if self.speed() { v.clamp(SLOW, FAST) } else { v.clamp(0, 1) }
+    }
+    /// Соседняя ступень. На медленной мыши десять процентов — это много, поэтому внизу шаг мельче.
+    fn step(self, v: i32, by: i32) -> i32 {
+        let size = match v {
+            _ if !self.speed() => 1,
+            _ if v < 50 || v == 50 && by < 0 => 5,
+            _ if v < 200 || v == 200 && by < 0 => 10,
+            _ => 25,
+        };
+        self.fit(v + by * size)
+    }
+}
+
 #[derive(Resource, Clone, PartialEq, Debug)]
 pub struct Settings {
     sound: [i32; GROUPS.len()],
+    knobs: [i32; KNOBS.len()],
+    /// Клавиши на выбор игрока.
+    pub keys: Keys,
     /// Эту ручку только что крутили: звук сыграет образец.
     pub sample: Option<Group>,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sound: [MOST; GROUPS.len()], sample: None }
+        Settings { sound: [MOST; GROUPS.len()], knobs: [USUAL, USUAL, 0, 1], keys: Keys::default(), sample: None }
     }
 }
 
@@ -67,7 +125,7 @@ fn file() -> PathBuf {
 impl Settings {
     /// Для съёмки и замеров: игра идёт сама, слушать её некому.
     pub fn silent() -> Self {
-        Settings { sound: [0; GROUPS.len()], sample: None }
+        Settings { sound: [0; GROUPS.len()], ..default() }
     }
     pub fn load() -> Self {
         std::fs::read_to_string(file()).map(|t| Self::parse(&t)).unwrap_or_default()
@@ -76,14 +134,23 @@ impl Settings {
     fn parse(text: &str) -> Self {
         let mut s = Self::default();
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
-            if let (Some(g), Ok(v)) = (GROUPS.iter().position(|g| g.key() == k.trim()), v.trim().parse::<i32>()) {
+            let (k, v) = (k.trim(), v.trim());
+            if let Some(k) = k.strip_prefix("key.") {
+                s.keys.read(k, v);
+            }
+            let Ok(v) = v.parse::<i32>() else { continue };
+            if let Some(g) = GROUPS.iter().position(|g| g.key() == k) {
                 s.sound[g] = v.clamp(0, MOST);
+            } else if let Some(n) = KNOBS.into_iter().find(|n| n.key() == k) {
+                s.knobs[n as usize] = n.fit(v);
             }
         }
         s
     }
     fn text(&self) -> String {
-        GROUPS.iter().map(|g| format!("{}={}\n", g.key(), self.sound[*g as usize])).collect()
+        let sound = GROUPS.map(|g| (g.key(), self.sound[g as usize]));
+        let knobs = KNOBS.map(|k| (k.key(), self.knobs[k as usize]));
+        sound.iter().chain(&knobs).map(|(k, v)| format!("{k}={v}\n")).collect::<String>() + &self.keys.text()
     }
     fn keep(&self) {
         let path = file();
@@ -103,6 +170,32 @@ impl Settings {
         self.sample = Some(g);
         self.keep();
     }
+    /// Подсказывать ли новичку в первые минуты.
+    pub fn hints(&self) -> bool {
+        self.knobs[Knob::Hints as usize] != 0
+    }
+    /// Во сколько раз менять поворот вбок и вверх. `touch` — смотрят пальцем.
+    pub fn look(&self, touch: bool) -> Vec2 {
+        let v = self.knobs[if touch { Knob::Finger } else { Knob::Mouse } as usize] as f32 / USUAL as f32;
+        Vec2::new(v, if self.knobs[Knob::Invert as usize] != 0 { -v } else { v })
+    }
+    pub fn adjust(&mut self, k: Knob, by: i32) {
+        let v = &mut self.knobs[k as usize];
+        *v = k.step(*v, by);
+        self.keep();
+    }
+    /// Другие клавиши.
+    pub fn rebind(&mut self, to: Keys) {
+        self.keys = to;
+        self.keep();
+    }
+    fn set(&self, k: Knob) -> String {
+        match self.knobs[k as usize] {
+            v if k.speed() => format!("{v}%"),
+            0 => "Нет".into(),
+            _ => "Есть".into(),
+        }
+    }
     fn shown(&self, g: Group) -> String {
         match self.sound[g as usize] {
             0 => "Выкл".into(),
@@ -115,31 +208,40 @@ impl Settings {
 #[derive(Component)]
 enum Value {
     Sound(Group),
+    Knob(Knob),
     Graphic(Opt),
     Mind,
 }
 
-/// Лист вкладки на телефоне: false — звук, true — графика.
+/// Вкладка настроек под пальцами.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tab {
+    #[default]
+    Sound,
+    Hands,
+    Graphic,
+}
+/// Лист вкладки.
 #[derive(Component)]
-struct Leaf(bool);
+struct Leaf(Tab);
 /// Какая вкладка открыта.
 #[derive(Resource, Default)]
-struct Open(bool);
+struct Open(Tab);
 
-/// Содержимое экрана настроек: слева звук, справа графика. Под пальцами это две вкладки.
+/// Содержимое экрана настроек: слева звук и управление, справа графика. Под пальцами это три вкладки.
 pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
     p.spawn(title(f, "НАСТРОЙКИ"));
     if f.touch {
         p.spawn(Node { column_gap: px(48), ..at(360.0, 16.0) }).with_children(|p| {
-            for (t, graphic) in [("Звук", false), ("Графика", true)] {
-                p.spawn(item(f, t, 36.0, Press::Tab(graphic)));
+            for (t, tab) in [("Звук", Tab::Sound), ("Управление", Tab::Hands), ("Графика", Tab::Graphic)] {
+                p.spawn(item(f, t, 36.0, Press::Tab(tab)));
             }
         });
     }
-    let list = |p: &mut ChildSpawnerCommands, graphic: bool, left: f32, head: &str, rows: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
+    let list = |p: &mut ChildSpawnerCommands, tab: Tab, left: f32, head: &str, rows: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
         if f.touch {
             // Запас снизу: на загнутом углу экрана до последней строки не дотянуться.
-            page(p, f, Node { width: px(1344), flex_direction: FlexDirection::Column, row_gap: px(12), ..at(f.left(), f.body()) }, Leaf(graphic), rows);
+            page(p, f, Node { width: px(1344), flex_direction: FlexDirection::Column, row_gap: px(12), ..at(f.left(), f.body()) }, Leaf(tab), rows);
             return;
         }
         // Строки графики должны уместиться на экране без прокрутки.
@@ -152,7 +254,22 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
     let name = |p: &mut ChildSpawnerCommands, width: f32, s: &str| {
         p.spawn(Node { width: px(f.pick(width, 400.0)), flex_shrink: 0.0, ..default() }).with_child((text(f, s, TEXT, DIM), TextLayout::no_wrap()));
     };
-    list(p, false, LEFT, "Звук", &mut |p| {
+    let knobs = |p: &mut ChildSpawnerCommands| {
+        // Мыши у телефона нет, у компьютера нет пальца.
+        for k in KNOBS.into_iter().filter(|k| *k != f.pick(Knob::Finger, Knob::Mouse)) {
+            p.spawn(line()).with_children(|p| {
+                name(p, 220.0, k.name());
+                steps(p, f, Value::Knob(k), f.pick(150.0, 260.0), Press::Knob(k, -1), Press::Knob(k, 1));
+            });
+        }
+    };
+    let head = |p: &mut ChildSpawnerCommands, s: &str| {
+        p.spawn((Node { margin: UiRect::new(Val::ZERO, Val::ZERO, px(26), px(4)), ..default() }, children![stencil(f, s, 32.0, 500, BONE)]));
+    };
+    if f.touch {
+        list(p, Tab::Hands, LEFT, "", &mut |p| knobs(p));
+    }
+    list(p, Tab::Sound, LEFT, "Звук", &mut |p| {
         for g in GROUPS {
             p.spawn(line()).with_children(|p| {
                 name(p, 220.0, g.name());
@@ -161,7 +278,9 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
         }
         // На телефоне модель не запустить.
         if !f.touch {
-            p.spawn((Node { margin: UiRect::new(Val::ZERO, Val::ZERO, px(26), px(4)), ..default() }, children![stencil(f, "Кто думает за зомби", 32.0, 500, BONE)]));
+            head(p, "Управление");
+            knobs(p);
+            head(p, "Кто думает за зомби");
             p.spawn(row(34.0)).with_children(|p| {
                 for (t, h) in [("Игра", Head::Own), ("Своя модель", Head::Local), ("Claude", Head::Claude)] {
                     p.spawn(item(f, t, 30.0, Press::Think(h)));
@@ -171,7 +290,7 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
             p.spawn(Node { max_width: px(520), ..default() }).with_child(text(f, "Выбор действует со следующей партии", 22.0, DIM));
         }
     });
-    list(p, true, 760.0, "Графика", &mut |p| {
+    list(p, Tab::Graphic, 760.0, "Графика", &mut |p| {
         // Окна и его развёртки на телефоне нет.
         for o in Opt::ALL.into_iter().filter(|o| !f.touch || !matches!(o, Opt::Window | Opt::Sync)) {
             p.spawn(line()).with_children(|p| {
@@ -187,8 +306,8 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
 }
 
 fn turn(e: On<Activate>, all: Query<&Press>, mut open: ResMut<Open>) {
-    if let Ok(Press::Tab(graphic)) = all.get(e.entity) {
-        open.0 = *graphic;
+    if let Ok(Press::Tab(tab)) = all.get(e.entity) {
+        open.0 = *tab;
     }
 }
 fn tabs(mut commands: Commands, open: Res<Open>, mut leaves: Query<(&Leaf, &mut Node)>, all: Query<(Entity, &Press, Has<Chosen>)>) {
@@ -217,6 +336,7 @@ fn write(mut commands: Commands, set: Res<Settings>, quality: Res<Quality>, mut 
     for (v, mut t) in &mut all {
         let new = match *v {
             Value::Sound(g) => set.shown(g),
+            Value::Knob(k) => set.set(k),
             Value::Graphic(o) => o.values()[quality.get(o)].into(),
             Value::Mind => l.bypass_change_detection().thinker(),
         };
@@ -242,6 +362,30 @@ mod tests {
         assert_eq!(Settings::parse(&s.text()), s);
         let odd = Settings::parse("sound=700\r\nsound.steps = 30\nчто-то\nsound.air=тихо\nnew.key=5");
         assert_eq!(odd.sound, [100, 30, 100, 100, 100, 100]);
+    }
+
+    /// Ручки управления переживают файл, а испорченное число не уводит их за край.
+    #[test]
+    fn knobs_are_kept() {
+        let mut s = Settings { knobs: [35, 250, 1, 0], ..default() };
+        s.keys.read("light", "KeyE");
+        assert!(s.keys != Keys::default());
+        assert_eq!(Settings::parse(&s.text()), s);
+        assert!(!s.hints() && Settings::default().hints());
+        assert_eq!((s.look(false), s.look(true)), (Vec2::new(0.35, -0.35), Vec2::new(2.5, -2.5)));
+        s = Settings::parse("mouse=0\nfinger=9000\ninvert=7\nhints=-3");
+        assert_eq!(s.knobs, [SLOW, FAST, 1, 0]);
+    }
+
+    /// Ступени скорости одни и те же вверх и вниз, до самых краёв.
+    #[test]
+    fn speed_steps_both_ways() {
+        let walk = |by: i32, from: i32| std::iter::successors(Some(from), |v| Some(Knob::Mouse.step(*v, by)).filter(|n| n != v)).collect::<Vec<_>>();
+        let (up, mut down) = (walk(1, SLOW), walk(-1, FAST));
+        down.reverse();
+        assert_eq!(up, down);
+        assert!(up.contains(&USUAL) && up.last() == Some(&FAST));
+        assert_eq!([Knob::Hints.step(1, 1), Knob::Hints.step(1, -1), Knob::Hints.step(0, -1)], [1, 0, 0]);
     }
 
     #[test]
