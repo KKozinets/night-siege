@@ -33,7 +33,12 @@ impl Horde {
                 for p in 0..packs {
                     let part = &floor[floor.len() * p / packs..floor.len() * (p + 1) / packs];
                     let size = all * (p + 1) / packs - all * p / packs;
-                    let spots: Vec<u32> = (0..PER.min(part.len())).map(|_| part[env.rng.range(0, part.len() as i32) as usize].2).collect();
+                    // Место, которое уже занято соседом, сдвигается на следующее: двое в одной клетке не стоят.
+                    let mut spots: Vec<u32> = vec![];
+                    for _ in 0..PER.min(part.len()) {
+                        let k = env.rng.range(0, part.len() as i32) as usize;
+                        spots.extend((0..part.len()).map(|d| part[(k + d) % part.len()].2).find(|n| !spots.contains(n)));
+                    }
                     let g = self.groups.len();
                     for b in 0..size {
                         let n = spots[b % spots.len()];

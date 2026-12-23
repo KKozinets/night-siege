@@ -312,3 +312,43 @@ fn siege_closes_every_way_out() {
         assert!(held.iter().all(|h| *h), "сид {seed}, дом {}: выходы {edge:?}, закрыты {held:?}", house + 1);
     }
 }
+
+/// Стаи у осаждённого дома не сбиваются в кучу: тела стоят порознь и с разных сторон.
+#[test]
+fn packs_do_not_clump_at_a_house() {
+    let (mut all, mut stacked) = (0, 0);
+    for seed in [2, 5, 7, 12] {
+        let mut g = game(seed, [12.5, 40.0, 12.5]);
+        g.lived = 3600.0;
+        // Новые стаи здесь ни при чём: за пропущенный час они пришли бы все разом.
+        g.rules.horde.growth.most = 0;
+        let mut m = Mind::new(&g);
+        let near = |i: usize| g.horde.bodies.iter().filter(|b| m.know.sites[i].gap(b.p) < 90.0).count();
+        let house = (0..m.know.sites.len()).filter(|&i| m.know.sites[i].floors > 1).max_by_key(|&i| (near(i), i)).expect("жилой дом");
+        let (at, r) = (m.know.sites[house].mid(), m.know.sites[house].r);
+        let mut sides = [0; 4];
+        for n in 0..30 * 150 {
+            if n % 600 == 0 {
+                g.events.push(sight([at[0] as i32, G + 1, at[2] as i32]));
+            }
+            g.players[0].p = [12.5, 40.0, 12.5];
+            g.step(DT, &[]);
+            m.tick(&mut g);
+            // Сначала сходятся, смотрим на вставших.
+            if n < 30 * 90 || n % 150 != 0 {
+                continue;
+            }
+            let on: Vec<V3> = g.horde.bodies.iter().filter(|b| b.alive() && m.know.sites[house].gap(b.p) < 12.0).map(|b| b.p).collect();
+            all += on.len();
+            stacked += on.iter().enumerate().filter(|(a, p)| on.iter().enumerate().any(|(b, q)| *a != b && dist(**p, *q) < 0.45)).count();
+            for p in &on {
+                for (s, out) in [p[0] < r.x0 as f32, p[0] > r.x1 as f32, p[2] < r.z0 as f32, p[2] > r.z1 as f32].into_iter().enumerate() {
+                    sides[s] += usize::from(out);
+                }
+            }
+        }
+        println!("сид {seed}, дом {}: с четырёх сторон {sides:?}, у дома {all}, друг в друге {stacked}", house + 1);
+        assert!(sides.iter().filter(|s| **s > 0).count() >= 3, "сид {seed}: дом {} обступили не со всех сторон: {sides:?}", house + 1);
+    }
+    assert!(all > 200 && stacked * 50 < all, "тела стоят друг в друге: {stacked} из {all}");
+}
