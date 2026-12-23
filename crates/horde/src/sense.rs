@@ -107,7 +107,7 @@ impl Horde {
                         b.saw = Some(hp);
                     }
                     b.aware = (b.aware + rate * k).clamp(0.0, 1.3);
-                    if sees && b.aware > 0.35 && b.mode == Mode::Duty {
+                    if sees && b.aware > body::GUESS && b.mode == Mode::Duty {
                         b.turn = yaw_to(p, hp);
                         b.rest = b.rest.max(0.8);
                     }

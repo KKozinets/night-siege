@@ -262,7 +262,9 @@ impl City {
     /// Карниз убирают, щель закладывают той же стеной.
     pub(crate) fn ledges(&mut self) {
         const SAFE: i32 = 2 * FLOOR + 1;
-        let opens = |w: &World, c: Cell| inside(c) && (!w.get(c).solid() || matches!(w.get(c), B::Door | B::Locked | B::Boards | B::Glass));
+        // Крыша застеклённого балкона длиннее обрывка карниза.
+        const MANY: usize = 24;
+        let opens = |w: &World, c: Cell| inside(c) && (!w.get(c).solid() || matches!(w.get(c), B::Door | B::Locked | B::Boards | B::Planks | B::Glass));
         let fits = |w: &World, c: Cell| opens(w, c) && opens(w, [c[0], c[1] + 1, c[2]]);
         for r in self.places.iter().map(|p| p.r).collect::<Vec<_>>() {
             for (x, z) in (r.x0 - 2..=r.x1 + 2).flat_map(|x| (r.z0 - 2..=r.z1 + 2).map(move |z| (x, z))) {
@@ -275,11 +277,11 @@ impl City {
                     }
                     let mut all = vec![[x, y, z]];
                     let mut k = 0;
-                    while k < all.len() && all.len() <= 8 {
+                    while k < all.len() && all.len() <= MANY {
                         let c = all[k];
                         k += 1;
                         if w.rung(c) {
-                            all.resize(9, c);
+                            all.resize(MANY + 1, c);
                             break;
                         }
                         for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -294,7 +296,7 @@ impl City {
                             }
                         }
                     }
-                    if all.len() <= 8 && hangs {
+                    if all.len() <= MANY && hangs {
                         self.w.put(x, y - 1, z, B::Air);
                     } else if all.len() <= 8 && !walls.is_empty() {
                         self.w.put(x, y, z, walls[0]);

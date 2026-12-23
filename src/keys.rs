@@ -358,7 +358,7 @@ impl Rebind {
             return false;
         };
         (self.want, self.mute) = (None, true);
-        self.said = set.assign(a, b).map_or(String::new(), |o| format!("{name} теперь здесь, а «{}» на {}", o.name(), set.name(o)));
+        self.said = set.assign(a, b).map_or(String::new(), |o| format!("«{}» теперь на {name}, «{}» на {}", a.name(), o.name(), set.name(o)));
         true
     }
 }
@@ -520,7 +520,7 @@ mod tests {
         let mut d = Desk::default();
         d.rebind(Light, Key(KeyCode::KeyE));
         assert_eq!([Light, Use].map(|a| d.set.name(a)), ["E", "F"]);
-        assert_eq!(d.r.said, "E теперь здесь, а «Открыть, взять» на F");
+        assert_eq!(d.r.said, "«Фонарик» теперь на E, «Открыть, взять» на F");
         d.rebind(Strike, Key(KeyCode::KeyE));
         assert_eq!([Light, Strike].map(|a| d.set.name(a)), ["ЛКМ", "E"]);
         d.rebind(Strike, Key(KeyCode::KeyH));

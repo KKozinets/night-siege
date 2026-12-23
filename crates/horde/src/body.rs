@@ -19,6 +19,8 @@ pub(crate) const STEADY: f32 = 0.9;
 const CLAWS: usize = 2;
 /// Раз в столько секунд тело, проверяющее место, идёт дальше.
 const SNOOP: f32 = 4.0;
+/// С такой уверенности тело без дела поворачивается туда, где ему кого-то видно.
+pub(crate) const GUESS: f32 = 0.35;
 /// Так близко к упавшему тело стоит и ждёт тех, кто придёт его поднять.
 const BESIDE: f32 = 6.0;
 /// Дольше этого тело погони не ждёт, пока освободится клетка впереди: протискивается мимо.
@@ -289,7 +291,8 @@ impl Horde {
                 if b.path.is_empty() && b.want.is_none() {
                     b.rest -= dt;
                     // При обыске в комнате осматриваются кругом.
-                    let search = matches!(self.groups[b.group].task, Task::Search { .. });
+                    // Почудилось что-то — оборачиваются туда и всматриваются (`turn` ставит зрение), а не крутятся дальше.
+                    let search = matches!(self.groups[b.group].task, Task::Search { .. }) && b.aware <= GUESS;
                     b.yaw = if search { (b.yaw + dt * AROUND) % std::f32::consts::TAU } else { turn_to(b.yaw, b.turn, dt * 2.5) };
                     if b.rest <= 0.0 {
                         self.duty(env, i);
@@ -468,7 +471,11 @@ impl Horde {
         let g = self.bodies[i].group;
         let p = self.bodies[i].p;
         // Найденные убитые мест не занимают: их выход закроет следующий.
-        let id = self.bodies[..i].iter().filter(|b| b.group == g && (b.alive() || b.missed)).count();
+        // Две стаи, посланные вместе окружить один дом, делят места между собой, а не встают по двое на одно.
+        let mine = &self.groups[g];
+        let twin: Vec<bool> = self.groups.iter().enumerate().map(|(k, o)| k == g || matches!((&o.task, &mine.task), (Task::Surround, Task::Surround)) && o.place.is_some() && o.place == mine.place).collect();
+        let id = self.bodies[..i].iter().filter(|b| twin[b.group] && (b.alive() || b.missed)).count();
+        let size = self.bodies.iter().filter(|b| b.group == g && (b.alive() || b.missed)).count();
         let spots = self.groups[g].spots.clone();
         if spots.is_empty() {
             self.bodies[i].rest = 3.0;
@@ -499,7 +506,7 @@ impl Horde {
             Task::Ambush | Task::Surround => {
                 // У кольца первыми в списке выходы дома: их закрывают раньше, чем встают вокруг.
                 let ring = matches!(self.groups[g].task, Task::Surround);
-                let s = if ring { spots[id % spots.len()] } else { spots[id * spots.len() / PER.max(id + 1) % spots.len()] };
+                let s = if ring { spots[id % spots.len()] } else { spots[id * spots.len() / PER.max(size) % spots.len()] };
                 let c = env.nav.cells[s as usize];
                 let place = self.groups[g].place.map(|k| env.city.places[k].r);
                 let look = match place {
