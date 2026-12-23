@@ -15,7 +15,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".Game" android:exported="false" android:launchMode="singleTask" android:screenOrientation="sensorLandscape" android:windowSoftInputMode="stateHidden|adjustNothing" android:resizeableActivity="false"
+        <activity android:name=".Game" android:exported="false" android:launchMode="singleTask" android:screenOrientation="sensorLandscape" android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" android:resizeableActivity="false"
             android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenLayout|screenSize|smallestScreenSize|uiMode|density|locale|layoutDirection|fontScale">
             <meta-data android:name="android.app.lib_name" android:value="night_siege" />
         </activity>

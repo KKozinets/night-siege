@@ -53,6 +53,8 @@ public class Game extends NativeActivity {
             lock.acquire();
         }
         super.onCreate(state);
+        // NativeActivity затирает режим из манифеста, и клавиатура открывается сразу: Keys для системы — поле ввода в фокусе.
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         // Вырез камеры: где он сейчас, меняется с поворотом телефона.
         getWindow().getDecorView().setOnApplyWindowInsetsListener((v, i) -> {
             DisplayCutout c = i.getDisplayCutout();
