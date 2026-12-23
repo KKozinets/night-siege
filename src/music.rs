@@ -97,7 +97,7 @@ impl Tool {
                             for h in 1..=8 {
                                 let o = odd[j * 8 + h];
                                 let breath = 0.7 + 0.3 * (TAU * o[2] * t + o[1]).sin();
-                                v += (TAU * (at * h as f32 + o[0]).fract()).sin() * breath / (h as f32).powf(1.45);
+                                v += (TAU * (at * h as f32 + o[0]).fract()).sin() * breath / (h as f32).powf(1.15);
                             }
                         }
                         (v + mid * 0.18) * gate
@@ -123,7 +123,7 @@ impl Tool {
                     Tool::Drum => {
                         // Кожа: тон падает; второй тон выше слышен и в телефоне.
                         let at = 47.0 * t + 34.0 / 24.0 * (1.0 - (-t * 24.0).exp());
-                        let skin = (TAU * at).sin() * (-t * 5.0).exp() + 0.45 * (TAU * at * 2.31).sin() * (-t * 9.0).exp();
+                        let skin = (TAU * at).sin() * (-t * 5.0).exp() + 0.7 * (TAU * at * 2.31).sin() * (-t * 8.0).exp();
                         (skin + low * 5.0 * (-t * 30.0).exp()) * (t * 500.0).min(1.0) * ((1.0 - p) * 6.0).min(1.0)
                     }
                     Tool::Rim => {
@@ -337,8 +337,10 @@ impl Player {
         }
         self.phrase -= 1;
         let c = CHORDS[self.chord];
-        self.hit(Layer::Calm, Tool::Bow, c[0], 0.42, 0.0, 6.0);
-        self.hit(Layer::Calm, Tool::Bow, c[1] + 12, 0.2, -0.6, 5.4);
+        // Самый низ слышен только в наушниках, поэтому тот же бас звучит и октавой выше.
+        self.hit(Layer::Calm, Tool::Bow, c[0], 0.17, 0.0, 6.0);
+        self.hit(Layer::Calm, Tool::Bow, c[0] + 12, 0.22, 0.25, 6.0);
+        self.hit(Layer::Calm, Tool::Bow, c[1] + 12, 0.17, -0.6, 5.4);
         let top = c[2 + self.r.range(0, 2) as usize];
         self.hit(Layer::Calm, Tool::Bow, top + 12, 0.13, 0.6, 4.6);
         self.hit(Layer::Chase, Tool::Horn, c[0], 0.42, 0.0, 0.0);
@@ -455,7 +457,7 @@ impl Memory {
 }
 
 #[derive(Resource)]
-struct Stage {
+struct Concert {
     tuning: Option<Task<Kit>>,
     wish: Arc<Wish>,
     seed: u64,
@@ -466,16 +468,16 @@ struct Orchestra;
 /// Инструменты записываются в стороне: старт игры их не ждёт.
 fn tune(mut commands: Commands) {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs());
-    commands.insert_resource(Stage { tuning: Some(AsyncComputeTaskPool::get().spawn(async { Kit::new() })), wish: default(), seed });
+    commands.insert_resource(Concert { tuning: Some(AsyncComputeTaskPool::get().spawn(async { Kit::new() })), wish: default(), seed });
 }
-fn start(mut commands: Commands, mut stage: ResMut<Stage>, mut scores: ResMut<Assets<Score>>) {
-    let Some(kit) = stage.tuning.as_mut().and_then(check_ready) else { return };
-    stage.tuning = None;
-    let score = Score { kit: Arc::new(kit), wish: stage.wish.clone(), seed: stage.seed };
+fn start(mut commands: Commands, mut concert: ResMut<Concert>, mut scores: ResMut<Assets<Score>>) {
+    let Some(kit) = concert.tuning.as_mut().and_then(check_ready) else { return };
+    concert.tuning = None;
+    let score = Score { kit: Arc::new(kit), wish: concert.wish.clone(), seed: concert.seed };
     commands.spawn((Orchestra, AudioPlayer(scores.add(score)), PlaybackSettings { volume: Volume::SILENT, ..PlaybackSettings::ONCE }));
 }
 
-fn conduct(stage: Res<Stage>, phase: Res<State<Phase>>, s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, real: Res<Time<Real>>, game: Res<Time<Virtual>>, all: Query<&mut AudioSink, With<Orchestra>>, mut memory: Local<Memory>) {
+fn conduct(concert: Res<Concert>, phase: Res<State<Phase>>, s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, real: Res<Time<Real>>, game: Res<Time<Virtual>>, all: Query<&mut AudioSink, With<Orchestra>>, mut memory: Local<Memory>) {
     let live = s.filter(|_| *phase.get() == Phase::Play && !game.is_paused());
     let heat = match &live {
         Some(s) if s.now().summary.is_none() => memory.feel(danger(s.now(), eye.translation), real.delta_secs()),
@@ -487,8 +489,8 @@ fn conduct(stage: Res<Stage>, phase: Res<State<Phase>>, s: Option<Res<Session>>,
             CALM
         }
     };
-    stage.wish.heat.store(heat.to_bits(), Relaxed);
-    stage.wish.steady.store(live.is_none() as u32, Relaxed);
+    concert.wish.heat.store(heat.to_bits(), Relaxed);
+    concert.wish.steady.store(live.is_none() as u32, Relaxed);
     let volume = LEVEL * set.volume(Group::Music);
     for mut sink in all {
         sink.set_volume(Volume::Linear(volume));
@@ -500,7 +502,7 @@ fn conduct(stage: Res<Stage>, phase: Res<State<Phase>>, s: Option<Res<Session>>,
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_audio_source::<Score>().add_systems(Startup, tune).add_systems(Update, (start.run_if(|s: Res<Stage>| s.tuning.is_some()), conduct));
+    app.add_audio_source::<Score>().add_systems(Startup, tune).add_systems(Update, (start.run_if(|s: Res<Concert>| s.tuning.is_some()), conduct));
 }
 
 #[cfg(test)]

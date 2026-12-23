@@ -48,6 +48,12 @@ impl Room {
     /// Большой зал, в котором звучит музыка.
     pub const HALL: Self = Room { size: 11.0, secs: 2.6, wet: 0.5 };
 
+    /// Помещение с известными свойствами: послушать образцы.
+    #[cfg(test)]
+    pub const fn like(size: f32, secs: f32, wet: f32) -> Self {
+        Room { size, secs, wet }
+    }
+
     /// Что вокруг точки: по шести сторонам и восьми углам смотрим, далеко ли до стены и из чего она.
     pub fn around(w: &World, at: Vec3) -> Self {
         let (mut path, mut soak) = (0.0, 0.0);
@@ -255,6 +261,34 @@ mod tests {
         let mut w = World::empty();
         (0..30).for_each(|x| (0..30).for_each(|z| w.put(x, 9, z, B::Asphalt)));
         assert_eq!(Room::around(&w, MID), Room::OPEN);
+    }
+
+    /// Настоящий город: на улице сухо, под крышей слышно помещение, и помещения звучат по-разному.
+    #[test]
+    fn city_rooms_differ() {
+        let w = citygen::City::new(3).w;
+        let mut r = world::Rng::new(1);
+        let (mut street, mut inside) = (vec![], vec![]);
+        while street.len() < 300 || inside.len() < 300 {
+            let c = [r.range(40, world::NX - 40), r.range(world::G + 1, world::G + 16), r.range(40, world::NZ - 40)];
+            let (floor, here) = (w.get([c[0], c[1] - 1, c[2]]), w.get(c));
+            let at = Vec3::new(c[0] as f32 + 0.5, c[1] as f32 + 1.0, c[2] as f32 + 0.5);
+            if here != B::Air || !floor.solid() {
+                continue;
+            }
+            let roof = w.ray(at.into(), [0.0, 1.0, 0.0], 5.0, |b| !b.clear()).is_some();
+            if roof && (floor.floor() || floor == B::Concrete) {
+                inside.push(Room::around(&w, at));
+            } else if !roof && matches!(floor, B::Asphalt | B::Walk | B::Grass) {
+                street.push(Room::around(&w, at));
+            }
+        }
+        let share = |v: &[Room], f: &dyn Fn(&Room) -> bool| v.iter().filter(|r| f(r)).count() as f32 / v.len() as f32;
+        let mut secs: Vec<f32> = inside.iter().map(|r| r.secs).collect();
+        secs.sort_by(f32::total_cmp);
+        assert!(share(&street, &|r| r.wet == 0.0) > 0.9);
+        assert!(share(&inside, &|r| r.wet > 0.0) > 0.5);
+        assert!(secs[285] > secs[75] + 0.3, "{secs:?}");
     }
 
     /// Отзвук стихает за своё время, не разгоняется и кончается без щелчка.

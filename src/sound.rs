@@ -984,7 +984,11 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::echo::{Wall, wav};
+    use bevy::audio::Decodable;
+    use crate::{
+        echo::{Wall, wav},
+        session::Stage,
+    };
 
     /// Каждый звук слышен, не обрывается щелчком и правильно упакован.
     #[test]
@@ -1014,6 +1018,16 @@ mod tests {
                 std::fs::write(format!("{dir}/{k:?}{take}.wav"), wav(&even(synth(k, take)), 1)).expect("папка для звуков");
             }
         }
+        // Одни и те же шаги, удар в дверь и слова на улице, в квартире, на лестнице и за стеной.
+        let mut walk = vec![0.0; RATE as usize * 9];
+        let mut put = |at: f32, gain: f32, s: Vec<f32>| s.iter().zip(&mut walk[(at * RATE as f32) as usize..]).for_each(|(v, w)| *w += v * gain);
+        (0..6).for_each(|i| put(i as f32 * 0.48, 0.35, even(synth(Kind::Step, i % TAKES))));
+        put(3.2, 0.7, even(synth(Kind::Pound, 1)));
+        put(4.6, 0.8, even(voice::speak("Он на втором этаже. Поднимаемся.", 7)));
+        for (name, wall, room) in [("street", None, Room::OPEN), ("flat", None, Room::like(2.6, 0.55, 0.2)), ("stairs", None, Room::like(2.8, 1.5, 0.45)), ("wall", Some(1100.0), Room::like(2.6, 0.55, 0.2))] {
+            let s: Vec<f32> = Clip { s: pack(&walk), wall, room }.decoder().collect();
+            std::fs::write(format!("{dir}/scene-{name}.wav"), wav(&s, 1)).expect("папка для звуков");
+        }
     }
 
     /// Доля силы звука ниже 380 Гц.
@@ -1042,6 +1056,44 @@ mod tests {
         assert_eq!(lines.iter().map(|l| l.id).collect::<Vec<_>>(), [2, 5, 0]);
         assert!(lines[0].wait == 0.0 && lines[0].gain > lines[1].gain);
         assert!(mouths(&all[3..4], Vec3::ZERO).is_empty());
+    }
+
+    /// Вся цепочка в настоящей партии: улей сказал, строка пришла в журнал, голос звучит из ближайшего тела и идёт за ним.
+    #[test]
+    fn the_hive_is_heard_from_a_body() {
+        use bevy::state::app::StatesPlugin;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::audio::AudioPlugin::default(), StatesPlugin, plugin, crate::music::plugin)).insert_state(Phase::Loading).add_message::<AppLifecycle>();
+        let mut s = Session::here(sim::Setup::new(3, &sim::Rules::standard())).expect("город");
+        s.stage(&Stage { body: Some(5.0), say: Some("старые слова".into()), ..default() });
+        let eye = Vec3::from(s.now().people[0].p) + Vec3::Y * 1.6;
+        app.insert_resource(s).insert_resource(Settings::default()).insert_resource(News::default());
+        app.world_mut().spawn((Eye, Transform::from_translation(eye), SpatialListener::new(0.3)));
+        app.update();
+        app.insert_state(Phase::Play);
+        fn turn(app: &mut App, until: impl Fn(&[Vec3]) -> bool) -> Vec<Vec3> {
+            let mut now = vec![];
+            for _ in 0..400 {
+                app.update();
+                now = app.world_mut().query_filtered::<&Transform, With<Mouth>>().iter(app.world()).map(|t| t.translation).collect();
+                if until(&now) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            now
+        }
+        // Что сказано до начала, не повторяется.
+        assert!(turn(&mut app, |m| !m.is_empty()).is_empty());
+        app.world_mut().resource_mut::<Session>().step(0.05, default());
+        app.world_mut().resource_mut::<Session>().stage(&Stage { say: Some("Мы тебя видим.".into()), ..default() });
+        let heard = turn(&mut app, |m| !m.is_empty());
+        let body = |app: &App, k: usize| Vec3::from(app.world().resource::<Session>().now().bodies[k].p) + LIPS;
+        assert!(heard.iter().any(|m| m.distance(body(&app, 0)) < 0.1), "{heard:?} {}", body(&app, 0));
+        // Тело отошло, и голос с ним.
+        app.world_mut().resource_mut::<Session>().stage(&Stage { body: Some(9.0), ..default() });
+        let heard = turn(&mut app, |_| true);
+        assert!(heard.iter().any(|m| m.distance(body(&app, 0)) < 0.1), "{heard:?} {}", body(&app, 0));
     }
 
     /// Удары в соседнем доме не слышны, в своём подъезде слышны.

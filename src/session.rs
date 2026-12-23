@@ -220,6 +220,8 @@ pub struct Stage {
     pub end: bool,
     /// Ещё трое: рядом, поодаль и далеко без сил.
     pub mates: bool,
+    /// Улей говорит эти слова.
+    pub say: Option<String>,
 }
 
 /// Откуда берётся партия.
@@ -481,6 +483,9 @@ impl Session {
         if s.sleep {
             g.players[0].asleep = Some(sim::Sleep { t: 0.0, faint: true, rest: 1.0 });
             g.players[0].tired = 99.0;
+        }
+        if let Some(v) = &s.say {
+            crate::keeper::speak(g, v);
         }
         if s.end {
             g.harm(0, 1000.0, sim::Cause::Thirst);

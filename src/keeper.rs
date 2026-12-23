@@ -146,7 +146,7 @@ pub fn words(line: &str) -> Option<&str> {
 }
 
 /// Слова улья слышит тот, рядом с кем стоит тело.
-fn speak(g: &mut Game, v: &str) {
+pub fn speak(g: &mut Game, v: &str) {
     for k in 0..g.players.len() {
         let me = g.players[k].p;
         let near = |p: world::V3| (0..3).map(|i| (p[i] - me[i]).powi(2)).sum::<f32>() < EARSHOT * EARSHOT;
