@@ -25,7 +25,7 @@ impl Game {
     pub fn outside(&self) -> f32 {
         let c = &self.rules.needs.cold;
         // Теплее всего в 15 часов.
-        c.mean + c.swing * math::cos((self.clock - 15.0) / 24.0 * std::f32::consts::TAU)
+        c.mean + c.swing * math::cos((self.clock - 15.0) / 24.0 * std::f32::consts::TAU) - self.rules.weather.soak.chill * self.weather.air.rain
     }
     pub fn roofed(&self, c: Cell) -> bool {
         (c[1] + 2..(c[1] + 7).min(NY)).any(|y| self.c.w.get([c[0], y, c[2]]).solid())
@@ -41,6 +41,7 @@ impl Game {
     pub(crate) fn wither(&mut self, k: usize, dt: f32) {
         let n = self.rules.needs.clone();
         let feels = self.feels(k);
+        let (rain, soak) = (self.rained_on(k), self.rules.weather.soak.clone());
         let hurt = &self.rules.health;
         let (feverish, sick) = (self.players[k].health.germ > 50.0, self.players[k].health.illness > hurt.illness_bad);
         let me = &mut self.players[k];
@@ -59,7 +60,14 @@ impl Game {
             None => me.tired = (me.tired + dt * n.sleep.tire).min(100.0),
         }
         // Температура тела медленно идёт к той, что держит одежда и место.
-        me.soaked = if me.wet { 1.0 } else { (me.soaked - dt / n.cold.dry).max(0.0) };
+        let drenched = soak.most * rain;
+        me.soaked = if me.wet {
+            1.0
+        } else if me.soaked < drenched {
+            (me.soaked + dt / soak.secs * rain).min(drenched)
+        } else {
+            (me.soaked - dt / n.cold.dry).max(drenched)
+        };
         let want = 36.6 - (n.cold.comfort - feels).max(0.0) * n.cold.chill;
         me.heat += (want - me.heat) * (dt / n.cold.slow).min(1.0);
         let heat = me.heat;
