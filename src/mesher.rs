@@ -1080,6 +1080,28 @@ pub(crate) mod tests {
         assert_eq!(Light::new(&r).of(&r, [8, 42, 8]).0, 0);
     }
 
+    /// Простой набор: вдали окно сплошное и комнаты за ним нет, поодаль нет только мебели вдали от окна.
+    #[test]
+    fn lite_hides_what_is_behind_windows() {
+        // Комната 3..13 на 3..25 с окном в торце, у окна и в глубине по столу.
+        let r = region(|c| {
+            let inside = (4..12).contains(&c[0]) && (4..24).contains(&c[2]) && (41..44).contains(&c[1]);
+            let shell = (3..13).contains(&c[0]) && (3..25).contains(&c[2]) && (40..45).contains(&c[1]);
+            if [[6, 42, 3], [7, 42, 3]].contains(&c) { B::Glass } else if [[7, 41, 6], [7, 41, 22]].contains(&c) { B::Table } else if shell && !inside { B::Brick } else { B::Air }
+        });
+        let count = |detail: Detail, rich: bool| {
+            let m = &build(&r, detail, Trim::None, rich)[1];
+            let of = |b: &Buf, l: L| b.tint.chunks(4).filter(|t| t[0][3] == l as u8).count();
+            (of(&m.clear, L::Glass), of(&m.solid, L::Glass), of(&m.solid, L::WoodD))
+        };
+        // Два стекла рядом сливаются в одну грань, и она смотрит только наружу.
+        assert_eq!(count(Detail::Far, false), (0, 1, 0));
+        let (near, _, all) = count(Detail::Fine, false);
+        let (glass, _, some) = count(Detail::Mid, false);
+        assert!(near == 4 && glass == 4 && some > 0 && some < all, "{near} {glass} {some} {all}");
+        assert_eq!(count(Detail::Fine, true).2, all);
+    }
+
     /// Отделка одного места одинакова, из какого бы столба её ни строили: на стыке ничего не двоится и не пропадает.
     /// Два столба сдвинуты на полстолба, сравниваются детали, лежащие в общей части.
     #[test]
