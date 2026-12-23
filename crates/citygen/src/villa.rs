@@ -223,9 +223,18 @@ impl City {
                 }
             }
         }
+        // Перекрытие под крышей: у каждой части своё, над верхним этажом. Без него между стеной и скатом видно небо.
+        for u in 0..w {
+            for v in 0..d {
+                let Some(f) = (0..floors).rev().find(|&f| foot(f, u, v)) else { continue };
+                let rim = (-1..=1).any(|a| (-1..=1).any(|b| !foot(f, u + a, v + b)));
+                self.put(p, u, y0 + f * FLOOR + 3, v, if rim { look.wall } else { B::Floor });
+            }
+        }
+        // На чердак поднимаются только там, где под коньком можно выпрямиться.
+        let attic = hall.is_some() && matches!(main_top, Top::Gable | Top::Mansard) && main.d() >= 9 && !look.soft;
         if let Some(h) = hall {
             let v = self.rise_at(main);
-            let attic = matches!(main_top, Top::Gable | Top::Mansard) && main.d() >= 9 && !look.soft;
             for f in 0..if attic { floors } else { floors - 1 } {
                 (h.x0..=h.x1 - 2).for_each(|u| self.flight(p, y0 + f * FLOOR, (u, v), (0, 1)));
             }
@@ -249,7 +258,7 @@ impl City {
             self.cap(p, &parts, y0 + n * FLOOR, (look.tiles, look.wall), n < floors, &|u, v| foot(n, u, v));
         }
         let top = y0 + floors * FLOOR;
-        if stairs && !look.soft {
+        if attic {
             for _ in 0..2 {
                 self.loft(p, main, top, Rect::new(hu - 1, main.z0, hu + hw, main.z1), Kind::Village);
             }
