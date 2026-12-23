@@ -2,7 +2,7 @@
 use std::path::Path;
 
 /// Эти группы берут по имени предмета, звука или сложности из data/*.ron.
-const DATA: [&str; 7] = ["item", "item.take", "about", "noise", "stray", "mode", "grate"];
+const DATA: [&str; 6] = ["item", "item.take", "about", "noise", "stray", "mode"];
 
 fn sources(dir: &Path, out: &mut String) {
     for f in std::fs::read_dir(dir).expect("папка с кодом").flatten().map(|f| f.path()) {

@@ -301,8 +301,6 @@ pub struct BoardRules {
 #[derive(Deserialize, Clone, Debug)]
 pub struct BarRule {
     pub tool: Item,
-    /// Из lang/, группа `grate`.
-    #[serde(skip)]
     pub how: String,
     pub secs: f32,
     pub noise: f32,
@@ -730,10 +728,7 @@ impl Rules {
         let items: Items = get(&read, "items.ron")?;
         let weapons: Weapons = get(&read, "weapons.ron")?;
         let bombs: Bombs = get(&read, "bombs.ron")?;
-        let mut needs: Needs = get(&read, "needs.ron")?;
-        for b in &mut needs.bars {
-            b.how = word("grate", format!("{:?}", b.tool))?;
-        }
+        let needs: Needs = get(&read, "needs.ron")?;
         let health: HealthRules = get(&read, "health.ron")?;
         if health.bite.parts.is_empty() {
             return Err("health.ron: bite.parts пуст".into());
