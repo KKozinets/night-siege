@@ -331,7 +331,9 @@ impl City {
                         continue;
                     }
                     let Some(at) = self.pit(c, 2, kind) else { continue };
-                    self.leaf(i, Some(at), Some(at), if kind == Kind::Village { Tale::Hatch } else { Tale::Vault }, Facts::default(), told);
+                    let shop = ["супермаркет", "продукты", "хозтовары", "крытый рынок", "рынок", "заправка"].iter().any(|n| self.places[i].name.starts_with(n));
+                    let tale = if kind == Kind::Village { Tale::Hatch } else if shop { Tale::Store } else { Tale::Vault };
+                    self.leaf(i, Some(at), Some(at), tale, Facts::default(), told);
                     return;
                 }
             }
