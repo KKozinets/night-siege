@@ -428,7 +428,7 @@ fn draw(g: Res<Guide>, s: Option<Res<Session>>, screen: Res<Screen>, (f, set, ic
     let Some(n) = now else { return };
     let names = n.what.names(f.touch, &set.keys);
     // У кнопки под пальцы вместо названия её знак.
-    let mark = Some(n.what.button()).filter(|_| f.touch).and_then(crate::touch::mark);
+    let mark = f.touch.then(|| n.what.button()).and_then(crate::touch::mark);
     for (Mark(solid), mut node, mut image) in &mut marks {
         show(&mut node, mark.is_some());
         if let Some(new) = mark.map(|g| if *solid { icons.fill(g) } else { icons.base(g) }).filter(|new| *new != image.image) {

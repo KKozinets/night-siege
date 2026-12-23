@@ -1,12 +1,11 @@
-"""Собирает assets/steps/*.wav из настоящих записей шагов. Откуда записи и на каких условиях, написано в assets/steps/ЛИЦЕНЗИИ.txt.
+"""Собирает assets/steps/*.wav из настоящих записей в tools/steps/src.
+Откуда записи и на каких условиях, написано в assets/steps/ЛИЦЕНЗИИ.txt.
 
-    python tools/steps/steps.py ПАПКА
+    python tools/steps/steps.py
 
-В папке лежат распакованные пакеты Ubuntu 24.04 cdogs-sdl-data, crossfire-client и minetest-data (dpkg-deb -x пакет ПАПКА).
 Нужны numpy, scipy и ffmpeg.
 """
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -14,10 +13,7 @@ from scipy import signal
 
 RATE = 32000
 HERE = Path(__file__).resolve().parents[2] / "assets" / "steps"
-SRC = Path(sys.argv[1])
-CDOGS = SRC / "usr/share/games/cdogs-sdl/sounds/footsteps"
-CROSS = SRC / "usr/share/games/crossfire-client/sounds"
-MINE = SRC / "usr/share/games/minetest/games/minetest_game/mods/default/sounds"
+SRC = Path(__file__).resolve().parent / "src"
 dice = np.random.default_rng(7)
 
 
@@ -37,8 +33,8 @@ def cut(x, low=None, high=None):
 
 
 def level(x):
-    """Громкость по самым громким 60 мс."""
-    n = int(0.06 * RATE)
+    """Громкость самого громкого места, 30 мс."""
+    n = int(0.03 * RATE)
     return np.sqrt(np.convolve(x**2, np.ones(n) / n).max()) + 1e-9
 
 
@@ -48,14 +44,17 @@ def trim(x):
     return x[max(0, on - 64) :]
 
 
-def soften(x, rise, over):
-    """Пятка касается мягко: нарастание за rise секунд, а всё, что громче доли over от пика, прижато к перекату."""
-    n = int(0.004 * RATE)
-    env = np.sqrt(np.convolve(x**2, np.hanning(n) / np.hanning(n).sum(), "same")) + 1e-9
-    x = x * np.minimum(1, (over * env.max() / env) ** 0.3)
-    k = int(rise * RATE)
+def touch(x, hold, tau):
+    """Оставить само касание: через hold секунд звук быстро гаснет, а шорох и комната в записи уходят.
+    Длинный шумный хвост за каждым шагом слышится как толпа, идущая в ногу."""
+    t = np.arange(len(x)) / RATE
+    x = x * np.where(t < hold, 1, np.exp(-(t - hold) / tau))
+    n = int(0.006 * RATE)
+    env = np.sqrt(np.convolve(x**2, np.ones(n) / n, "same")) + 1e-9
+    x = x * np.minimum(1, (env / (0.35 * env.max())) ** 0.9)
+    k = int(0.002 * RATE)
     x[:k] *= 0.5 - 0.5 * np.cos(np.linspace(0, np.pi, k))
-    return x
+    return x[: int((hold + tau * 5) * RATE)]
 
 
 def bend(x, k):
@@ -64,18 +63,12 @@ def bend(x, k):
 
 
 def mix(*parts):
-    """Слои (звук, громкость, опоздание в секундах)."""
+    """Слои (звук, сила от пика, опоздание в секундах)."""
     out = np.zeros(max(len(x) + int(late * RATE) for x, _, late in parts))
     for x, gain, late in parts:
         i = int(late * RATE)
-        out[i : i + len(x)] += x / level(x) * gain
+        out[i : i + len(x)] += x / np.abs(x).max() * gain
     return out
-
-
-def done(x, secs):
-    x = trim(x)[: int(secs * RATE)]
-    x[-int(0.05 * RATE) :] *= np.linspace(1, 0, min(len(x), int(0.05 * RATE))) ** 2
-    return x
 
 
 def ulaw(x):
@@ -96,29 +89,41 @@ def save(name, takes):
         (HERE / f"{name}{i}.wav").write_bytes(head + b"fact" + (4).to_bytes(4, "little") + len(b).to_bytes(4, "little") + b"data" + len(b).to_bytes(4, "little") + b)
 
 
-pack = lambda where, mask: [read(f) for f in sorted(where.glob(mask))]
-shoe = [trim(x) for x in pack(CROSS, "step_lth*.ogg")]
-grit = pack(CDOGS / "gravel", "*.ogg")
-metal = pack(MINE, "default_metal_footstep*.ogg")
-sand = pack(MINE, "default_sand_footstep*.ogg")
-leaf = pack(MINE, "default_dig_snappy.ogg")
-TAKES = 6
+def pool(mask):
+    return [trim(read(f)) for f in sorted(SRC.glob(mask))]
 
 
-def step(i, rise=0.004, over=0.45, high=4500, shelf=0.68):
-    """Шаг в обуви: пятка, носок, шорох кожи. Низ убавлен: с ним пятка стучит, как кулак в дверь."""
-    x = cut(shoe[i % len(shoe)], 150, high)
-    x = x - shelf * cut(x[:-1600], None, 380)
-    return bend(soften(x, rise, over), dice.uniform(0.92, 1.08))
+shoe, grit, metal, sand, leaf = map(pool, ("step_cloth*", "gravel*", "default_metal*", "default_sand*", "default_dig_snappy*"))
+
+
+def step(i, low=140, high=3500):
+    """Лёгкая обувь: сухое касание пятки, за ним тихий носок. Этот шаг выбрал автор игры, остальные сделаны из него."""
+    return bend(touch(cut(shoe[i % len(shoe)], low, high), 0.028, 0.03), 0.95 if i < len(shoe) else 1.05)
+
+
+def under(layer, i, low, high, hold=0.03, tau=0.018):
+    """Что хрустит или звенит под подошвой: так же коротко, как сам шаг."""
+    return bend(touch(cut(layer[i * 3 % len(layer)], low, high), hold, tau), dice.uniform(0.93, 1.07))
 
 
 HERE.mkdir(parents=True, exist_ok=True)
-some = lambda pool, i: bend(pool[i * 3 % len(pool)], dice.uniform(0.93, 1.07))
-save("hard", [done(mix((step(i), 1.0, 0), (cut(some(grit, i), 500, 5000), 0.24, 0.02)), 0.26) for i in range(TAKES)])
-save("grass", [done(mix((soften(cut(some(sand, i), 220, 3200), 0.025, 0.5), 0.8, 0), (step(i, 0.02, 0.35, 1500), 0.7, 0), (soften(cut(some(leaf, i), 900, 7500), 0.02, 0.5), 0.35, 0.02)), 0.3) for i in range(TAKES)])
-save("gravel", [done(mix((soften(cut(some(grit, i), 180, 7000), 0.012, 0.5), 1.0, 0.01), (step(i), 0.4, 0)), 0.28) for i in range(TAKES)])
-# Доска под подошвой гудит вокруг пятисот герц и глотает верха.
-hum = lambda x: x + 0.45 * signal.sosfilt(signal.butter(1, (430, 620), "band", fs=RATE, output="sos"), x)
-save("wood", [done(hum(step(i, high=2400, shelf=0.75)), 0.28) for i in range(TAKES)])
-save("metal", [done(mix((step(i, high=3000), 1.0, 0), (soften(cut(some(metal, i), 250, 2600), 0.008, 0.4), 0.55, 0)), 0.28) for i in range(TAKES)])
-save("drag", [done(soften(cut(mix((some(sand, i), 1.0, 0), (step(i, 0.03, 0.35, 1800), 0.8, 0.05)), 150, 2600), 0.04, 0.6), 0.32) for i in range(TAKES)])
+EIGHT = range(8)
+# Доска под подошвой чуть гудит вокруг пятисот герц.
+hum = lambda x: x + 0.8 * signal.sosfilt(signal.butter(1, (430, 620), "band", fs=RATE, output="sos"), x)
+save("hard", [step(i) for i in EIGHT])
+save("wood", [hum(step(i, 150, 2200)) for i in EIGHT])
+save("grass", [mix((step(i, 150, 1100), 0.7, 0), (under(sand, i, 400, 3000, 0.045, 0.03), 0.35, 0.004), (under(leaf, i, 1200, 7000, 0.04, 0.025), 0.22, 0.02)) for i in EIGHT])
+save("gravel", [mix((step(i, 150, 2500), 0.7, 0), (under(grit, i, 500, 6000, 0.05, 0.03), 0.5, 0.008)) for i in EIGHT])
+save("metal", [mix((step(i, 150, 2500), 0.9, 0), (under(metal, i, 350, 2600, 0.02, 0.03), 0.35, 0)) for i in EIGHT])
+
+
+def drag(i):
+    """Зомби ног не поднимает: долгое ровное шарканье без удара, с шагом человека его не спутать."""
+    x = cut(bend(sand[i % len(sand)], dice.uniform(0.62, 0.8)), 180, 1900)[: int(0.34 * RATE)]
+    n = int(0.05 * RATE)
+    env = np.sqrt(np.convolve(x**2, np.ones(n) / n, "same"))
+    x = x / (env + 0.05 * env.max()) ** 0.8
+    return x * np.sin(np.linspace(0, np.pi, len(x))) ** 0.7
+
+
+save("drag", [drag(i) for i in range(6)])
