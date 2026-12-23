@@ -430,6 +430,79 @@ pub fn hash(c: Cell) -> u32 {
     (h ^ (h >> 15)).wrapping_mul(0x27D4_EB2F) >> 8
 }
 
+/// Соседи по линии из клеток: забору, побелке. По диагонали — только где угол не занят.
+pub fn chain(c: Cell, get: &impl Fn(Cell) -> B, on: fn(B) -> bool) -> Vec<Cell> {
+    let on = |x: i32, z: i32| on(get(add(c, [x, 0, z])));
+    (0..9).map(|k| [k % 3 - 1, k / 3 - 1]).filter(|&[x, z]| (x, z) != (0, 0) && on(x, z) && (x == 0 || z == 0 || !on(x, 0) && !on(0, z))).map(|[x, z]| add(c, [x, 0, z])).collect()
+}
+/// Точка линии в клетке, от её угла. Лесенка и дуга из клеток выпрямляются в плавную линию,
+/// длинные прямые, углы между ними и развилки стоят посередине клеток.
+pub fn bend(c: Cell, get: &impl Fn(Cell) -> B, on: fn(B) -> bool) -> [f32; 2] {
+    const REACH: usize = 3;
+    // Прямая сторона площадки длиннее любой прямой части дуги.
+    const SIDE: i32 = 5;
+    let run = |d: Cell| (1..SIDE).take_while(|n| on(get([c[0] + d[0] * n, c[1], c[2] + d[2] * n]))).count() as i32;
+    if [[1, 0, 0], [0, 0, 1]].iter().any(|d| run(*d) + run([-d[0], 0, -d[2]]) + 1 >= SIDE) {
+        return [0.5; 2];
+    }
+    let &[a, b] = &chain(c, get, on)[..] else { return [0.5; 2] };
+    // Идём по линии в обе стороны, пока она не ветвится.
+    let walk = |from: Cell| {
+        let (mut path, mut last) = (vec![from], c);
+        while path.len() < REACH {
+            let now = path[path.len() - 1];
+            let next: Vec<Cell> = chain(now, get, on).into_iter().filter(|n| *n != last).collect();
+            let [n] = next[..] else { break };
+            last = now;
+            path.push(n);
+        }
+        path
+    };
+    let (p, q) = (walk(a), walk(b));
+    let n = p.len().min(q.len());
+    let (mut sum, mut all) = ([0.0; 2], (n + 1) as f32);
+    for i in 0..n {
+        let w = (n - i) as f32;
+        for m in [p[i], q[i]] {
+            sum = [sum[0] + (m[0] - c[0]) as f32 * w, sum[1] + (m[2] - c[2]) as f32 * w];
+        }
+        all += 2.0 * w;
+    }
+    sum.map(|v| 0.5 + v / all)
+}
+/// Забор любого вида.
+pub fn fencing(b: B) -> bool {
+    b.rail() || b == B::Profile
+}
+/// Забор, который идёт лесенкой: плоскости от точки в клетке к серединам до соседних и столб. None — забор прямой.
+fn slanting(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Option<Shape> {
+    if TURNS.iter().any(|d| full(get(add(c, *d)))) {
+        return None;
+    }
+    let near = chain(c, get, fencing);
+    let p = bend(c, get, fencing);
+    let ends: Vec<[f32; 2]> = near.iter().map(|n| {
+        let q = if TURNS.iter().any(|d| full(get(add(*n, *d)))) { [0.5; 2] } else { bend(*n, get, fencing) };
+        [((n[0] - c[0]) as f32 + q[0] + p[0]) / 2.0, ((n[2] - c[2]) as f32 + q[1] + p[1]) / 2.0]
+    }).collect();
+    let straight = |n: &Cell, e: &[f32; 2]| (n[0] == c[0] || n[2] == c[2]) && (e[0] - 0.5).abs().min((e[1] - 0.5).abs()) < 1e-3;
+    if p == [0.5; 2] && near.iter().zip(&ends).all(|(n, e)| straight(n, e)) {
+        return None;
+    }
+    let (layer, post) = match b {
+        B::Iron => (L::Iron, L::Metal),
+        B::Picket => (L::Picket, L::WoodD),
+        B::Profile => (L::Profile, L::Metal),
+        _ => (L::Fence, L::Metal),
+    };
+    let mut s = Shape::default();
+    s.sheets.extend(ends.iter().map(|e| Sheet { a: p, b: *e, y: [0.0, 1.0], layer }));
+    if (c[0] + c[2]) & 1 == 0 || near.len() != 2 {
+        s.pieces.push(brick([p[0] - 0.05, 0.0, p[1] - 0.05], [p[0] + 0.05, 1.0, p[1] + 0.05], post));
+    }
+    Some(s)
+}
+
 /// Куда смотрит мебель: спиной к стене, лицом в комнату.
 pub fn facing(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
     let score = |k: usize| {
@@ -579,6 +652,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
                 put([0.0, y, z], [1.0, y + 0.27, z + 0.06], L::Board);
             }
         }
+        B::Fence | B::Iron | B::Picket | B::Profile if let Some(line) = slanting(b, c, get) => s = line,
         B::Fence | B::Iron | B::Picket => {
             let layer = match b {
                 B::Iron => L::Iron,

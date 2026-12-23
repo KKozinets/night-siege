@@ -91,7 +91,7 @@ fn corner(get: &impl Fn(Cell) -> B, c: Cell, sx: i32, sz: i32) -> Corner {
         // Дорога равняется только на дорогу: кромка тротуара над берегом остаётся на месте.
         let list: Vec<i32> = hard.iter().filter(|h| h.1 == Soil::Road).map(|h| h.0).collect();
         let h = list.iter().sum::<i32>() as f32 / list.len() as f32;
-        return if h == 0.0 && list.iter().all(|s| *s == 0) || h.abs() > 1.0 { flat } else { Corner { h, lean: lean(v) } };
+        return if list.iter().all(|s| *s == 0) { flat } else { Corner { h, lean: lean(v) } };
     }
     if !hard.is_empty() {
         // К плите выше себя поднимается только песок у воды: у крыльца и цоколя земля лежит ровно.
@@ -99,7 +99,7 @@ fn corner(get: &impl Fn(Cell) -> B, c: Cell, sx: i32, sz: i32) -> Corner {
             return flat;
         }
         let h = hard.iter().map(|h| h.0).sum::<i32>() as f32 / hard.len() as f32;
-        return if h.abs() > 1.0 { flat } else { Corner { h, lean: lean(v) } };
+        return Corner { h, lean: lean(v) };
     }
     for j in 0..4usize {
         for i in 0..4usize {
@@ -118,7 +118,7 @@ fn corner(get: &impl Fn(Cell) -> B, c: Cell, sx: i32, sz: i32) -> Corner {
     const D: [f32; 4] = [-0.25, -0.25, 0.25, 0.25];
     let sum = |a: &[f32; 4], b: &[f32; 4]| (0..16).map(|k| v[k / 4][k % 4] as f32 * a[k % 4] * b[k / 4]).sum::<f32>();
     let h = sum(&W, &W);
-    if h.abs() > 1.0 { flat } else { Corner { h, lean: [sum(&D, &W), sum(&W, &D)] } }
+    Corner { h, lean: [sum(&D, &W), sum(&W, &D)] }
 }
 
 /// Верх земли под точкой: клетка не ниже чем на `deep` блоков под ногами.
@@ -162,7 +162,7 @@ mod tests {
             let at = |x: f32| {
                 let c = [x.floor() as i32, 20 + (x.floor() as i32).div_euclid(run), 3];
                 let up = lift(&get, [x, c[1] as f32 + 1.0, 3.4]);
-                assert!(up.abs() <= 1.0);
+                assert!(up.abs() <= 1.2);
                 c[1] as f32 + 1.0 + up
             };
             let mut last = at(0.01);
@@ -171,6 +171,25 @@ mod tests {
                 assert!(now >= last - 1e-4 && now - last < 0.05 * 2.0 / run as f32 + 1e-3, "ступень {run}: {last} -> {now}");
                 last = now;
             }
+        }
+    }
+
+    /// Угол, у которого сошлись три высоты, все четыре клетки видят одинаково.
+    #[test]
+    fn corners_agree() {
+        let mut rng = Rng::new(3);
+        for _ in 0..300 {
+            let bumps: Vec<i32> = (0..64).map(|_| rng.range(0, 2)).collect();
+            // Высота растёт к углу, соседние столбцы отличаются не больше чем на ступень.
+            let high = |x: i32, z: i32| 20 + (x + z).div_euclid(3) + bumps[(x.rem_euclid(8) + z.rem_euclid(8) * 8) as usize] * i32::from((x + z).rem_euclid(3) == 1) * i32::from(x % 2 == 0);
+            let get = |[x, y, z]: Cell| if y <= high(x, z) { B::Grass } else { B::Air };
+            let around = [[3, 3], [4, 3], [4, 4], [3, 4]];
+            let at = around.map(|[x, z]| high(x, z));
+            if (0..4).any(|k| (at[k] - at[(k + 1) % 4]).abs() > 1) {
+                continue;
+            }
+            let h: [f32; 4] = std::array::from_fn(|k| at[k] as f32 + corners(&get, [around[k][0], at[k], around[k][1]])[(k + 2) % 4].h);
+            assert!(h.iter().all(|v| (v - h[0]).abs() < 1e-4), "{at:?} {h:?}");
         }
     }
 

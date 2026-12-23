@@ -40,6 +40,14 @@ pub enum Kind {
     Hood,
     /// Куча обломков.
     Heap,
+    /// Стриженый куст: покатый верх и скруглённые углы.
+    Bush,
+    /// Мостки над водой: настил на сваях.
+    Deck,
+    /// Угол дома со снятой фаской.
+    Bevel,
+    /// Край моста, который идёт наискосок.
+    Brink,
     /// Окно в скате.
     Hatch,
     /// Перила балкона.
@@ -56,7 +64,7 @@ impl Kind {
         matches!(self, Kind::Slope | Kind::SlopeOnWall)
     }
     pub fn shelf(self) -> bool {
-        matches!(self, Kind::Slab | Kind::Base | Kind::Cornice | Kind::Hood | Kind::Heap)
+        matches!(self, Kind::Slab | Kind::Base | Kind::Cornice | Kind::Hood | Kind::Heap | Kind::Bush | Kind::Deck)
     }
 }
 
@@ -75,6 +83,8 @@ pub struct Shell {
     domes: Vec<(Cell, bool)>,
     /// Клетки земли с наклоном: высоты четырёх углов.
     land: HashMap<Cell, [Corner; 4]>,
+    /// Пустые клетки, куда заходит край моста.
+    over: Vec<Cell>,
 }
 
 pub(crate) fn up(c: Cell, n: i32) -> Cell {
@@ -439,9 +449,65 @@ impl Bite {
     }
 }
 
+/// Выступающий угол кромки у клетки: вершина в её координатах, стороны, длина обеих и ступенька ли это.
+struct Nook {
+    p: [f32; 2],
+    s: Cell,
+    e: Cell,
+    /// Сколько клеток от этой до угла.
+    k: i32,
+    la: i32,
+    lb: i32,
+    zig: bool,
+}
+/// Углы кромки, которая идёт вдоль стороны s клетки c. is — лежит ли клетка по эту сторону кромки или по ту.
+fn nooks(c: Cell, s: Cell, is: &dyn Fn(Cell, bool) -> bool) -> Vec<Nook> {
+    let mut out = vec![];
+    for e in across(s) {
+        let back = [-e[0], 0, -e[2]];
+        let Some(k) = (1..=EASE).find(|&k| !(is(far(c, e, k), true) && is(add(far(c, e, k), s), false))) else { continue };
+        // Угол выпуклый: дальше с трёх сторон чужое. Сам угол виден с двух сторон, берём его один раз.
+        let last = far(c, e, k - 1);
+        if !is(add(last, e), false) || !is(add(add(last, e), s), false) || k == 1 && s[0] == 0 {
+            continue;
+        }
+        let run = |to: Cell, out: Cell| (1..12).find(|&n| !(is(far(last, to, n), true) && is(add(far(last, to, n), out), false))).unwrap_or(12);
+        let inside = [-s[0], 0, -s[2]];
+        let (la, lb) = (run(back, s), run(inside, e));
+        // Короткая сторона ступени: на другом её конце кромка поворачивает обратно.
+        let zig = |n: i32, to: Cell, out: Cell| n == 1 && is(add(last, to), true) && is(add(add(last, to), out), true);
+        let zig = zig(la, back, s) || zig(lb, inside, e);
+        let p = [0, 2].map(|i| 0.5 + (last[i] - c[i]) as f32 + (e[i] + s[i]) as f32 * 0.5);
+        out.push(Nook { p, s, e, k, la, lb, zig });
+    }
+    out
+}
+impl Nook {
+    /// Срез ступени: прямая через середины соседних ступеней. None — до этой клетки он не дошёл.
+    fn cut(&self, by: B) -> Option<Bite> {
+        let leg = |n: i32| (n as f32 / 2.0).min(EASE as f32);
+        let (ta, tb, p) = (leg(self.la), leg(self.lb), self.p);
+        let to = |d: Cell, t: f32| [p[0] - d[0] as f32 * t, p[1] - d[2] as f32 * t];
+        (ta > (self.k - 1) as f32).then(|| Bite { p, a: to(self.e, ta), b: to(self.s, tb), by })
+    }
+    /// Дуга вместо настоящего угла, не шире most.
+    fn arc(&self, most: f32, by: B) -> Vec<Bite> {
+        let round = (self.la.min(self.lb) as f32 / 2.0).min(most);
+        if round < 0.7 {
+            return vec![];
+        }
+        let n = if round > 1.0 { 4 } else { 2 };
+        let (p, s, e) = (self.p, self.s, self.e);
+        let at = |k: i32| {
+            let (u, v) = (k as f32 / n as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+            [0, 2].map(|i| p[i / 2] + round * (s[i] as f32 * (v - 1.0) + e[i] as f32 * (u - 1.0)))
+        };
+        (0..n).map(|k| Bite { p, a: at(k), b: at(k + 1), by }).filter(|b| SQUARE.iter().any(|q| b.side(*q) > 1e-3)).collect()
+    }
+}
+
 /// Срезы, которые проходят через клетку. Кромка улицы под углом идёт ступенями: один блок вбок на несколько вдоль.
-/// Прямая через середины ступеней срезает каждый выступающий угол. Настоящие углы, где обе стороны длинные, остаются.
-/// Углы улиц и площадок скругляются.
+/// Прямая через середины ступеней срезает каждый выступающий угол. Углы улиц и площадок скругляются.
 fn bites(r: &Region, c: Cell) -> Vec<Bite> {
     let mut out = vec![];
     let Some(own) = cover(r, c) else { return out };
@@ -449,44 +515,41 @@ fn bites(r: &Region, c: Cell) -> Vec<Bite> {
         let Some(by) = seen(r, add(c, s)).filter(|b| *b != own && !blends(own, *b)) else { continue };
         let line = rank(own).max(rank(by));
         // Лежит ли клетка по ту же сторону кромки, что и покрытие b.
-        let is = |c: Cell, b: B| seen(r, c).is_some_and(|x| (rank(x) >= line) == (rank(b) >= line));
-        for e in across(s) {
-            let back = [-e[0], 0, -e[2]];
-            let Some(k) = (1..=EASE).find(|&k| !(is(far(c, e, k), own) && is(add(far(c, e, k), s), by))) else { continue };
-            // Угол выпуклый: дальше с трёх сторон чужое покрытие. Сам угол виден с двух сторон, берём его один раз.
-            let last = far(c, e, k - 1);
-            if !is(add(last, e), by) || !is(add(add(last, e), s), by) || k == 1 && s[0] == 0 {
-                continue;
-            }
-            let run = |to: Cell, out: Cell| (1..12).find(|&n| !(is(far(last, to, n), own) && is(add(far(last, to, n), out), by))).unwrap_or(12);
-            let inside = [-s[0], 0, -s[2]];
-            let (la, lb) = (run(back, s), run(inside, e));
-            // Короткая сторона ступени: на другом её конце кромка поворачивает обратно.
-            let zig = |n: i32, to: Cell, out: Cell| n == 1 && is(add(last, to), own) && is(add(add(last, to), out), own);
-            let p = [0, 2].map(|i| 0.5 + (last[i] - c[i]) as f32 + (e[i] + s[i]) as f32 * 0.5);
-            if !zig(la, back, s) && !zig(lb, inside, e) {
-                // Настоящий угол: дуга из нескольких отрезков, у перекрёстка широкая.
+        let is = |c: Cell, mine: bool| seen(r, c).is_some_and(|x| (rank(x) >= line) == (rank(if mine { own } else { by }) >= line));
+        for n in nooks(c, s, &is) {
+            if n.zig {
+                out.extend(n.cut(by));
+            } else {
+                // У перекрёстка дуга широкая.
                 let most = if [own, by].iter().any(|b| matches!(b, B::Granite | B::Concrete)) { 0.0 } else if own == B::Asphalt || by == B::Asphalt { 3.0 } else { 1.0 };
-                let round = (la.min(lb) as f32 / 2.0).min(most);
-                if round < 0.7 {
-                    continue;
-                }
-                let n = if round > 1.0 { 4 } else { 2 };
-                let at = |k: i32| {
-                    let (u, v) = (k as f32 / n as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
-                    [0, 2].map(|i| p[i / 2] + round * (s[i] as f32 * (v - 1.0) + e[i] as f32 * (u - 1.0)))
-                };
-                let chords = (0..n).map(|k| Bite { p, a: at(k), b: at(k + 1), by });
-                out.extend(chords.filter(|b| SQUARE.iter().any(|q| b.side(*q) > 1e-3)));
-                continue;
-            }
-            let leg = |n: i32| (n as f32 / 2.0).min(EASE as f32);
-            let (ta, tb) = (leg(la), leg(lb));
-            // Дальний конец среза в эту клетку мог и не дойти.
-            if ta > (k - 1) as f32 {
-                out.push(Bite { p, a: [p[0] - e[0] as f32 * ta, p[1] - e[2] as f32 * ta], b: [p[0] - s[0] as f32 * tb, p[1] - s[2] as f32 * tb], by });
+                out.extend(n.arc(most, by));
             }
         }
+    }
+    out
+}
+
+/// Край моста с перилами: по одну сторону настил, по другую вода или пустота.
+fn span(r: &Region, c: Cell) -> Option<bool> {
+    if cover(r, c).is_some() {
+        Some(true)
+    } else {
+        (r.get(c) == B::Air && !full(r.get(up(c, -1)))).then_some(false)
+    }
+}
+/// Срезы края моста в клетке настила или в пустой клетке рядом с ним. Перила стоят на самом краю,
+/// поэтому за них не ступить, хотя настил и заходит на полклетки в пустоту.
+fn brink(r: &Region, c: Cell) -> Vec<Bite> {
+    let Some(own) = span(r, c) else { return vec![] };
+    let railed = |c: Cell| fencing(r.get(up(c, 1))) && !full(r.get(up(c, -1)));
+    let mut out = vec![];
+    for s in SIDES.map(|d| DIRS[d]) {
+        let n = add(c, s);
+        if span(r, n) != Some(!own) || !railed(if own { c } else { n }) {
+            continue;
+        }
+        let by = if own { B::Air } else { r.get(n) };
+        out.extend(nooks(c, s, &|c, mine| span(r, c) == Some(mine == own)).iter().filter(|n| n.zig).filter_map(|n| n.cut(by)));
     }
     out
 }
@@ -525,6 +588,22 @@ fn surface(h: &[Corner; 4], q: [f32; 2]) -> (f32, V3) {
     (sum(&|c| c.h), unit([-sum(&|c| c.lean[0]), 1.0, -sum(&|c| c.lean[1])]))
 }
 
+/// Фаска на углу дома, доли блока.
+const CUT: i32 = 8;
+/// Выступающий угол стены из панели, кирпича или бетона: две стороны, между которыми снята фаска.
+/// У оштукатуренных углов русты, у деревянных доски, у столбов и проёмов угол остаётся.
+fn beveled(r: &Region, c: Cell) -> Option<(usize, usize)> {
+    if !matches!(r.get(c), B::Panel | B::PanelB | B::PanelT | B::Brick | B::BrickY | B::BrickW | B::Clinker) || !full(r.get(up(c, 1))) || !full(r.get(up(c, -1))) {
+        return None;
+    }
+    let wall = |d: usize| (1..3).all(|n| full(r.get(far(c, DIRS[d], n))));
+    let open = |d: usize| (1..4).all(|n| !full(r.get(far(c, DIRS[d], n)))) && !shaped(r.get(add(c, DIRS[d])));
+    let side = |a: usize| [a, a ^ 1].into_iter().find(|&d| open(d) && wall(d ^ 1));
+    let (a, b) = (side(0)?, side(4)?);
+    // Косо за углом тоже улица, а не соседний дом впритык.
+    (!full(r.get(add(add(c, DIRS[a]), DIRS[b]))) && indoors(add(c, DIRS[a]), &|c| r.get(c)).is_none()).then_some((a, b))
+}
+
 /// Обломки у пролома: щебень кучей поверх земли, а не насыпь.
 fn rubble(r: &Region, c: Cell) -> bool {
     r.get(c) == B::Gravel && !full(r.get(up(c, 1))) && full(r.get(up(c, -1))) && SIDES.iter().filter(|d| full(r.get(add(c, DIRS[**d])))).count() < 2 && SIDES.iter().all(|d| r.get(add(c, DIRS[*d])) != B::Gravel)
@@ -555,9 +634,10 @@ fn dash(r: &Region, c: Cell) -> Option<Vec<Cell>> {
 impl Shell {
     /// Без особых клеток: одни кубы.
     pub fn empty(r: &Region) -> Self {
-        Shell { x: r.x, z: r.z, kind: vec![Kind::Plain; (W * W * NY) as usize], list: vec![], roof: HashMap::new(), domes: vec![], land: HashMap::new() }
+        Shell { x: r.x, z: r.z, kind: vec![Kind::Plain; (W * W * NY) as usize], list: vec![], roof: HashMap::new(), domes: vec![], land: HashMap::new(), over: vec![] }
     }
-    pub fn new(r: &Region) -> Self {
+    /// bevel — снимать ли фаски с углов домов: это видно только вблизи.
+    pub fn new(r: &Region, bevel: bool) -> Self {
         let mut k = Shell::empty(r);
         for z in r.z - 1..=r.z + S {
             for x in r.x - 1..=r.x + S {
@@ -573,13 +653,21 @@ impl Shell {
                         Kind::Plain
                     } else if rubble(r, c) {
                         Kind::Heap
+                    } else if b == B::Hedge {
+                        Kind::Bush
+                    } else if b == B::WoodD && r.get(up(c, -1)) == B::Water && !full(r.get(up(c, 1))) {
+                        Kind::Deck
+                    } else if bevel && beveled(r, c).is_some() {
+                        Kind::Bevel
                     } else if cover(r, c).is_some() {
                         let tilt = slant(r, c);
                         let bent = tilt.is_some();
                         if let Some(h) = tilt {
                             k.land.insert(c, h);
                         }
-                        if bent || mixed(r, c).is_some() || !bites(r, c).is_empty() {
+                        if fencing(r.get(up(c, 1))) && !full(r.get(up(c, -1))) && !brink(r, c).is_empty() {
+                            Kind::Brink
+                        } else if bent || mixed(r, c).is_some() || !bites(r, c).is_empty() {
                             Kind::Edge
                         } else if b == B::Chalk || b == B::Mark && dash(r, c).is_some() {
                             Kind::Paint
@@ -611,6 +699,17 @@ impl Shell {
                     if (r.x..r.x + S).contains(&x) && (r.z..r.z + S).contains(&z) {
                         k.domes.push(([x, y, z], onion));
                     }
+                }
+            }
+        }
+        for i in 0..k.list.len() {
+            if k.of(k.list[i]) != Kind::Brink {
+                continue;
+            }
+            for d in 0..9 {
+                let c = add(k.list[i], [d % 3 - 1, 0, d / 3 - 1]);
+                if r.get(c) == B::Air && !k.over.contains(&c) && !brink(r, c).is_empty() {
+                    k.over.push(c);
                 }
             }
         }
@@ -647,7 +746,7 @@ impl Shell {
     /// Блок в клетке целиком рисует рельеф.
     pub fn carved(&self, c: Cell) -> bool {
         let k = self.of(c);
-        k.slope() || k.shelf() || matches!(k, Kind::Hatch | Kind::Rail | Kind::Dome)
+        k.slope() || k.shelf() || matches!(k, Kind::Hatch | Kind::Rail | Kind::Dome | Kind::Bevel | Kind::Brink)
     }
     /// Видна ли сквозь клетку грань соседа, которая смотрит на неё стороной dir.
     pub fn open(&self, c: Cell, dir: usize) -> bool {
@@ -1074,6 +1173,166 @@ fn plate(x: &Ctx, c: Cell, out: &mut Out) {
     }
 }
 
+/// Край моста наискосок: верх без срезанных углов или с добавкой от соседа и стенка вдоль среза.
+fn verge(x: &Ctx, c: Cell, out: &mut Out) {
+    let own = x.get(c);
+    let top = |q: [f32; 2]| [c[0] as f32 + q[0], (c[1] + 1) as f32, c[2] as f32 + q[1]];
+    let (g, side) = (x.glow(up(c, 1)), x.glow(up(c, -1)));
+    let g = if own == B::Air { x.glow(c) } else { g };
+    let mut lay = |poly: &[[f32; 2]], b: B| {
+        let l = carpet(x.r, c, b);
+        for i in (1..poly.len().saturating_sub(1)).step_by(2) {
+            out.facing([poly[0], poly[i], poly[i + 1], poly[(i + 2).min(poly.len() - 1)]].map(top), [0.0, 1.0, 0.0], l, g, 255);
+        }
+        // Стенки: по срезу и по сторонам клетки, за которыми пусто.
+        for i in 0..poly.len() {
+            let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+            let mid = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
+            let n = [q[1] - p[1], p[0] - q[0]];
+            if n[0].abs() + n[1].abs() < 1e-3 {
+                continue;
+            }
+            let rim = SIDES.into_iter().find(|&d| {
+                let at = if d / 2 == 0 { mid[0] } else { mid[1] };
+                (at - if d.is_multiple_of(2) { 1.0 } else { 0.0 }).abs() < 1e-3
+            });
+            if rim.is_some_and(|d| own == B::Air || full(x.get(add(c, DIRS[d])))) {
+                continue;
+            }
+            // Наружу от середины куска.
+            let heart = poly.iter().fold([0.0; 2], |a, p| [a[0] + p[0] / poly.len() as f32, a[1] + p[1] / poly.len() as f32]);
+            let away = if (mid[0] - heart[0]) * n[0] + (mid[1] - heart[1]) * n[1] > 0.0 { n } else { n.map(|v| -v) };
+            let low = |p: V3| [p[0], p[1] - 1.0, p[2]];
+            let l = face(b, if n[0].abs() > n[1].abs() { 0 } else { 4 }, c, &|c| x.r.get(c));
+            out.facing([top(p), top(q), low(top(q)), low(top(p))], [away[0], 0.0, away[1]], l, side, 225);
+        }
+    };
+    let mut rest = SQUARE.to_vec();
+    for b in &brink(x.r, c) {
+        if own == B::Air {
+            lay(&clip(&rest, b, true), b.by);
+        }
+        rest = clip(&rest, b, false);
+    }
+    if own != B::Air {
+        lay(&rest, own);
+    }
+}
+
+/// Угол дома: две укороченные стороны и фаска между ними. Свет в вершинах тот же, что у соседних граней.
+fn bevel(x: &Ctx, c: Cell, out: &mut Out) {
+    let Some((a, b)) = beveled(x.r, c) else { return };
+    let o = c.map(|v| v as f32);
+    let cut = CUT as f32 / Q as f32;
+    let one = |d: usize| if d.is_multiple_of(2) { 1.0 } else { 0.0 };
+    // Точка на стороне dir: вдоль стены от угла и по высоте.
+    let spot = |dir: usize, other: usize, t: f32, y: f32| -> V3 {
+        let mut p = o;
+        p[dir / 2] += one(dir);
+        p[other / 2] += one(other) + if other.is_multiple_of(2) { -t } else { t };
+        p[1] += y;
+        p
+    };
+    let light = |dir: usize, other: usize, t: f32, y: f32| {
+        let l = crate::mesher::pane_light(x.r, x.l, c, dir);
+        // Углы ключа: вдоль горизонтали стены и вверх.
+        let u = if other.is_multiple_of(2) { 1.0 - t } else { t };
+        let w = [(1.0 - u) * (1.0 - y), u * (1.0 - y), u * y, (1.0 - u) * y];
+        std::array::from_fn(|i| (0..4).map(|k| l[k][i] as f32 * w[k]).sum::<f32>().round() as u8)
+    };
+    let mut lay = |p: [V3; 4], t: [[u8; 3]; 4], n: V3, layer: L| {
+        let e = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+        let ok = e[0] * n[0] + e[1] * n[1] + e[2] * n[2] > 0.0;
+        if ok { out.quad(p, layer, false, t) } else { out.quad([p[1], p[0], p[3], p[2]], layer, false, [t[1], t[0], t[3], t[2]]) }
+    };
+    for (d, e) in [(a, b), (b, a)] {
+        let q = [(cut, 0.0), (1.0, 0.0), (1.0, 1.0), (cut, 1.0)];
+        lay(q.map(|(t, y)| spot(d, e, t, y)), q.map(|(t, y)| light(d, e, t, y)), DIRS[d].map(|v| v as f32), x.layer(c, d));
+    }
+    let (n, m) = (DIRS[a], DIRS[b]);
+    let p = [spot(a, b, cut, 0.0), spot(b, a, cut, 0.0), spot(b, a, cut, 1.0), spot(a, b, cut, 1.0)];
+    lay(p, [light(a, b, cut, 0.0), light(b, a, cut, 0.0), light(b, a, cut, 1.0), light(a, b, cut, 1.0)], [(n[0] + m[0]) as f32, 0.0, (n[2] + m[2]) as f32], x.layer(c, a));
+    // Там, где угол над или под клеткой целый, срез закрыт треугольником.
+    let g = x.glow(add(c, DIRS[a]));
+    for (d, y, layer) in [(1, 1.0, L::Concrete), (-1, 0.0, L::Concrete)] {
+        if beveled(x.r, up(c, d)).is_none() {
+            let y = if y == 0.0 && c[1] == G + 1 { 26.0 / Q as f32 } else { y };
+            let tip = spot(a, b, 0.0, y);
+            out.facing([spot(a, b, cut, y), tip, spot(b, a, cut, y), spot(b, a, cut, y)], [0.0, -d as f32, 0.0], layer, g, 200);
+        }
+    }
+}
+
+/// Стриженый куст: стенки чуть наклонены, верх покатый, углы скруглены. Соседние кусты сходятся в ряд.
+fn bush(x: &Ctx, c: Cell, out: &mut Out) {
+    let same = |d: usize| {
+        let n = add(c, DIRS[d]);
+        x.get(n) == B::Hedge || full(x.get(n)) && !x.k.carved(n)
+    };
+    let free = SIDES.map(|d| !same(d));
+    let g = SIDES.iter().filter(|d| !same(**d)).map(|d| x.glow(add(c, DIRS[*d]))).chain([x.glow(up(c, 1))]).fold([0, 0], |a, b| [a[0].max(b[0]), a[1].max(b[1])]);
+    let roof = full(x.get(up(c, 1)));
+    // Высота, отступ открытых сторон, затенение.
+    let rows: &[(f32, f32, u8)] = if roof { &[(0.0, 0.03, 150), (1.0, 0.03, 220)] } else { &[(0.0, 0.03, 150), (0.62, 0.05, 220), (0.88, 0.14, 240), (1.0, 0.32, 255)] };
+    // Восемь точек по кругу: углы открытых сторон срезаны.
+    let ring = |(y, inset, _): (f32, f32, u8)| -> [V3; 8] {
+        let lo = [if free[1] { inset } else { 0.0 }, if free[3] { inset } else { 0.0 }];
+        let hi = [1.0 - if free[0] { inset } else { 0.0 }, 1.0 - if free[2] { inset } else { 0.0 }];
+        let cut = |a: bool, b: bool| if a && b { 0.17 } else { 0.0 };
+        let (q, w, e, r) = (cut(free[1], free[3]), cut(free[0], free[3]), cut(free[0], free[2]), cut(free[1], free[2]));
+        [[lo[0] + q, lo[1]], [hi[0] - w, lo[1]], [hi[0], lo[1] + w], [hi[0], hi[1] - e], [hi[0] - e, hi[1]], [lo[0] + r, hi[1]], [lo[0], hi[1] - r], [lo[0], lo[1] + q]].map(|p| [c[0] as f32 + p[0], c[1] as f32 + y, c[2] as f32 + p[1]])
+    };
+    let mid = [c[0] as f32 + 0.5, c[1] as f32 + 0.3, c[2] as f32 + 0.5];
+    for w in rows.windows(2) {
+        let (a, b) = (ring(w[0]), ring(w[1]));
+        for k in 0..8 {
+            let e = (k + 1) % 8;
+            // Стенки к соседнему кусту нет.
+            let inner = |f: [bool; 4]| (k == 0 && !f[3]) || (k == 2 && !f[0]) || (k == 4 && !f[2]) || (k == 6 && !f[1]);
+            let flat = (0..3).all(|i| (a[k][i] - a[e][i]).abs() < 1e-4);
+            if inner(free) || flat {
+                continue;
+            }
+            let p = [a[k], a[e], b[e], b[k]];
+            let n = sub(std::array::from_fn(|i| p.iter().map(|p| p[i]).sum::<f32>() / 4.0), mid);
+            let ok = {
+                let d = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+                d[0] * n[0] + d[1] * n[1] + d[2] * n[2] > 0.0
+            };
+            let (lo, hi) = ([g[0], g[1], w[0].2], [g[0], g[1], w[1].2]);
+            if ok { out.quad(p, L::Hedge, false, [lo, lo, hi, hi]) } else { out.quad([p[1], p[0], p[3], p[2]], L::Hedge, false, [lo, lo, hi, hi]) }
+        }
+    }
+    if !roof {
+        let t = ring(rows[rows.len() - 1]);
+        for k in [1, 3, 5] {
+            out.facing([t[0], t[k], t[k + 1], t[(k + 2).min(7)]], [0.0, 1.0, 0.0], L::Hedge, g, 255);
+        }
+    }
+}
+
+/// Мостки: доски настила в ладонь толщиной, по краям балка и сваи до дна.
+fn deck(x: &Ctx, c: Cell, out: &mut Out) {
+    let base = c.map(|v| v * Q);
+    let (above, below) = (x.glow(up(c, 1)), x.glow(up(c, -1)));
+    out.side(2, 0, base, base.map(|v| v + Q), x.layer(c, 2), above, 255);
+    out.side(3, 0, [base[0], base[1] + 54, base[2]], base.map(|v| v + Q), L::WoodD, below, 150);
+    for dir in SIDES.into_iter().filter(|d| !full(x.get(add(c, DIRS[*d])))) {
+        let (n, axis) = (dir / 2, 2 - dir / 2);
+        let g = x.glow(add(c, DIRS[dir]));
+        out.side(dir, axis, [base[0], base[1] + 54, base[2]], base.map(|v| v + Q), L::WoodD, g, 235);
+        let (mut lo, mut hi) = ([base[0], base[1] + 38, base[2]], [base[0] + Q, base[1] + 54, base[2] + Q]);
+        if dir.is_multiple_of(2) { (lo[n], hi[n]) = (hi[n] - 14, hi[n] - 5) } else { (lo[n], hi[n]) = (lo[n] + 5, lo[n] + 14) }
+        out.bar(lo, hi, axis, L::WoodD, g, &[2]);
+        if c[axis].rem_euclid(3) == 0 {
+            let foot = (1..8).find(|n| full(x.get(up(c, -n)))).unwrap_or(8);
+            (lo[axis], hi[axis]) = (base[axis] + 26, base[axis] + 38);
+            (lo[1], hi[1]) = ((c[1] - foot + 1) * Q - 32, base[1] + 54);
+            out.bar(lo, hi, 1, L::WoodD, g, &[2, 3]);
+        }
+    }
+}
+
 /// Куча обломков: три пояса, которые сходятся кверху, у каждой свои неровности.
 fn heap(x: &Ctx, c: Cell, out: &mut Out) {
     const N: usize = 8;
@@ -1319,54 +1578,19 @@ fn paint(x: &Ctx, c: Cell, out: &mut Out) {
     out.m.solid.quad(p.map(|p| sub(p, o)), [0.0, 1.0, 0.0], uv, [[g[0], g[1], 255, L::MarkX as u8]; 4]);
 }
 
-/// Соседи по линии на газоне. По диагонали — только где угол не занят.
-fn along(r: &Region, c: Cell) -> Vec<Cell> {
-    let on = |x: i32, z: i32| r.get(add(c, [x, 0, z])) == B::Chalk;
-    (0..9).map(|k| [k % 3 - 1, k / 3 - 1]).filter(|&[x, z]| (x, z) != (0, 0) && on(x, z) && (x == 0 || z == 0 || !on(x, 0) && !on(0, z))).map(|[x, z]| add(c, [x, 0, z])).collect()
-}
-/// Точка линии в клетке: дуга из клеток выпрямляется в плавную, прямые линии, углы и перекрёстки стоят на месте.
-fn stroke(r: &Region, c: Cell) -> [f32; 2] {
-    const REACH: usize = 3;
-    // Прямая сторона площадки длиннее любой прямой части дуги.
-    const SIDE: i32 = 5;
-    let mid = |c: Cell| [c[0] as f32 + 0.5, c[2] as f32 + 0.5];
-    let own = mid(c);
-    let run = |d: Cell| (1..SIDE).take_while(|n| r.get(far(c, d, *n)) == B::Chalk).count() as i32;
-    if [[1, 0, 0], [0, 0, 1]].iter().any(|d| run(*d) + run([-d[0], 0, -d[2]]) + 1 >= SIDE) {
-        return own;
-    }
-    let &[a, b] = &along(r, c)[..] else { return own };
-    // Идём по линии в обе стороны, пока она не ветвится.
-    let walk = |from: Cell| {
-        let (mut path, mut last) = (vec![from], c);
-        while path.len() < REACH {
-            let now = path[path.len() - 1];
-            let next: Vec<Cell> = along(r, now).into_iter().filter(|n| *n != last).collect();
-            let [n] = next[..] else { break };
-            last = now;
-            path.push(n);
-        }
-        path
-    };
-    let (p, q) = (walk(a), walk(b));
-    let n = p.len().min(q.len());
-    let (mut sum, mut all) = (own.map(|v| v * (n + 1) as f32), (n + 1) as f32);
-    for i in 0..n {
-        let w = (n - i) as f32;
-        for m in [mid(p[i]), mid(q[i])] {
-            sum = [sum[0] + m[0] * w, sum[1] + m[1] * w];
-        }
-        all += 2.0 * w;
-    }
-    sum.map(|v| v / all)
-}
 /// Линия на газоне: побелка от точки в этой клетке к точкам соседних. Каждый отрезок рисует одна клетка из двух.
 fn chalk(x: &Ctx, c: Cell, out: &mut Out) {
     const HALF: f32 = 0.07;
     let g = x.glow(up(c, 1));
-    let a = stroke(x.r, c);
-    for (i, n) in along(x.r, c).into_iter().enumerate().filter(|(_, n)| *n > c) {
-        let b = stroke(x.r, n);
+    let on = |b: B| b == B::Chalk;
+    let get = |c: Cell| x.r.get(c);
+    let point = |c: Cell| {
+        let p = bend(c, &get, on);
+        [c[0] as f32 + p[0], c[2] as f32 + p[1]]
+    };
+    let a = point(c);
+    for (i, n) in chain(c, &get, on).into_iter().enumerate().filter(|(_, n)| *n > c) {
+        let b = point(n);
         let d = [b[0] - a[0], b[1] - a[1]];
         let len = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-3);
         let d = d.map(|v| v / len);
@@ -1442,6 +1666,12 @@ fn kerb(x: &Ctx, c: Cell, out: &mut Out) {
         for d in [dir, dir ^ 1, 2] {
             out.side(d, axis, lo, hi, L::Kerb, g, if d == 2 { 255 } else { 205 });
         }
+        // Там, где дальше идёт срез, у камня виден торец.
+        for (d, cut) in [(axis * 2, b < 1.0), (axis * 2 + 1, a > 0.0)] {
+            if cut {
+                out.side(d, dir / 2, lo, hi, L::Kerb, g, 205);
+            }
+        }
     }
     for q in &cuts {
         // Камень лежит на той стороне среза, где не едут.
@@ -1476,6 +1706,9 @@ fn kerb(x: &Ctx, c: Cell, out: &mut Out) {
             n = n.map(|v| -v);
         }
         let v = |p: [f32; 2], w: i32, h: i32| {
+            // Внутренний край камня длиннее: на повороте он достаёт до следующего камня.
+            let past = if w > 0 { 0.06 * if p == a { -1.0 } else { 1.0 } / len } else { 0.0 };
+            let p = [p[0] + (b[0] - a[0]) * past, p[1] + (b[1] - a[1]) * past];
             let w = w as f32 / Q as f32;
             [c[0] as f32 + p[0] + n[0] * w, (c[1] + 1) as f32 + h as f32 / Q as f32 + x.k.lift(c, p[0], p[1]), c[2] as f32 + p[1] + n[1] * w]
         };
@@ -1497,6 +1730,10 @@ pub fn build(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, ric
             Kind::Slope | Kind::SlopeOnWall => slope(&x, c, &mut out),
             Kind::Slab | Kind::Base | Kind::Cornice | Kind::Hood => plate(&x, c, &mut out),
             Kind::Heap => heap(&x, c, &mut out),
+            Kind::Bush => bush(&x, c, &mut out),
+            Kind::Deck => deck(&x, c, &mut out),
+            Kind::Bevel => bevel(&x, c, &mut out),
+            Kind::Brink => verge(&x, c, &mut out),
             Kind::Hatch => hatchway(&x, c, &mut out),
             Kind::Rail => railing(&x, c, &mut out),
             Kind::Edge => ground(&x, c, &mut out),
@@ -1507,6 +1744,9 @@ pub fn build(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, ric
         } else if k.of(c) == Kind::Paint || k.of(c) == Kind::Edge && r.get(c) == B::Mark {
             paint(&x, c, &mut out);
         }
+    }
+    for &c in k.over.iter().filter(|c| here(**c)) {
+        verge(&x, c, &mut out);
     }
     for &(c, onion) in k.domes.iter().filter(|d| here(d.0)) {
         lathe(&x, c, onion, &mut out);
@@ -1617,7 +1857,7 @@ mod tests {
     /// Скат один к одному — плоскость: конёк и свес на своих местах, края соседних клеток совпадают.
     #[test]
     fn slope_is_flat() {
-        let k = Shell::new(&house(|i| i, true));
+        let k = Shell::new(&house(|i| i, true), false);
         assert!(!k.roof.is_empty());
         for (c, h) in &k.roof {
             for (dir, own, twin) in [(0, [2, 5, 8], [0, 3, 6]), (4, [6, 7, 8], [0, 1, 2])] {
@@ -1636,10 +1876,10 @@ mod tests {
         let mut seen = 0;
         for (x, z) in [(256, 416), (384, 544), (736, 416), (672, 320), (384, 576), (288, 224)] {
             let r = Region::cut(&w, x, z);
-            let a = Shell::new(&r);
+            let a = Shell::new(&r, true);
             for (dx, dz) in [(S, 0), (0, S)] {
                 let q = Region::cut(&w, x + dx, z + dz);
-                let b = Shell::new(&q);
+                let b = Shell::new(&q, true);
                 for &c in a.list.iter().chain(&b.list).filter(|c| a.near(**c) && b.near(**c)) {
                     seen += 1;
                     assert_eq!(a.of(c), b.of(c), "{c:?}");
@@ -1711,7 +1951,7 @@ mod tests {
                 B::Air
             }
         });
-        let k = Shell::new(&r);
+        let k = Shell::new(&r, true);
         assert_eq!(k.of([8, 12, 12]), Kind::Plain);
         assert_eq!(k.of([15, 12, 11]), Kind::Slab);
     }
@@ -1731,7 +1971,7 @@ mod tests {
             [16..=29, y, z] if y == 13 + (z - 10).min(22 - z) && (10..=22).contains(&z) => B::Roof,
             _ => B::Air,
         });
-        let k = Shell::new(&r);
+        let k = Shell::new(&r, true);
         assert_eq!([k.of([7, G, 5]), k.of([10, 11, 19]), k.of([4, 9, 19])], [Kind::Paint, Kind::Hood, Kind::Heap]);
         assert_eq!(cover(&r, [7, G, 5]), Some(B::Grass));
         assert!((12..21).all(|z| !k.of([22, 12, z]).slope() && k.of([22, 13 + (z - 10).min(22 - z), z]).slope()));

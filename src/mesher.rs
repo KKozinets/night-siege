@@ -455,6 +455,13 @@ pub(crate) fn lid(r: &Region, l: &Light, f: Cell, fine: bool) -> [[u8; 3]; 4] {
     std::array::from_fn(|k| [sky[k], lamp[k], ao[k] * 85])
 }
 
+/// Свет боковой грани клетки в углах по порядку ключа: 00, 10, 11, 01, по горизонтали и вверх.
+pub(crate) fn pane_light(r: &Region, l: &Light, c: Cell, dir: usize) -> [[u8; 3]; 4] {
+    let (_, ua, va) = axes(dir);
+    let (sky, lamp, ao) = corners(r, l, add(c, DIRS[dir]), ua, va);
+    std::array::from_fn(|k| [sky[k], lamp[k], ao[k] * 85])
+}
+
 /// Слитые грани чанка. Вдали свет на грани ровный и ступенчатый: так сливается втрое больше.
 /// `shut` — окна, которые рисуются сплошными кубами стекла, пустой список — таких нет.
 pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, detail: Detail, shut: &[bool], mut out: impl FnMut(Face)) {
@@ -1069,7 +1076,7 @@ fn finish(r: &Region, l: &Light, rooms: &Rooms, level: usize, trim: Trim, m: &mu
 /// Все сетки столба чанков снизу вверх. rich — с мелкой отделкой домов.
 pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; LEVELS] {
     let (fine, lite) = (detail.fine(), !rich);
-    let k = Shell::new(r);
+    let k = Shell::new(r, rich && fine);
     let shut = if lite && !fine { windows(r) } else { vec![] };
     let mut l = Light::shut(r, &shut);
     l.lend(r, &k);
@@ -1310,7 +1317,7 @@ pub(crate) mod tests {
         let half = S / 2;
         let parts = |x: i32, z: i32, inner: [i32; 2]| {
             let r = Region::cut(&w, x, z);
-            let (k, mut l, rooms) = (Shell::new(&r), Light::new(&r), Rooms::new(&r));
+            let (k, mut l, rooms) = (Shell::new(&r, true), Light::new(&r), Rooms::new(&r));
             l.lend(&r, &k);
             // Площадь деталей по клеткам, слоям и наклону. У края общей части отступ: широкое окно целиком рисует столб, где оно началось. Полосы сливаются в пределах чанка, поэтому сами грани не сравнить.
             let mut set = std::collections::BTreeMap::<(bool, u8, [i32; 3], Cell), f32>::new();
@@ -1426,7 +1433,7 @@ pub(crate) mod tests {
                 for _ in 0..3 {
                     let mut t = vec![std::time::Instant::now()];
                     let mut lap = || t.push(std::time::Instant::now());
-                    let k = Shell::new(&r);
+                    let k = Shell::new(&r, true);
                     lap();
                     let mut l = Light::new(&r);
                     l.lend(&r, &k);
