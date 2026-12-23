@@ -483,10 +483,11 @@ impl Shop {
 }
 
 /// Все куски машины в клетках от угла `Auto::at`.
+#[cfg(test)]
 pub fn car(a: &Auto, lod: Lod) -> Vec<Quad> {
     trunk(a, a.state == State::TrunkOpen, lod)
 }
-/// То же, но багажник открыт или закрыт независимо от состояния машины: обыскать можно и сгоревшую.
+/// Все куски машины в клетках от угла `Auto::at`. Багажник открыт или закрыт независимо от состояния машины: обыскать можно и сгоревшую.
 pub fn trunk(a: &Auto, up: bool, lod: Lod) -> Vec<Quad> {
     if a.model == Model::Bus {
         return bus(a, lod);
