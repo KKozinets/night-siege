@@ -7,11 +7,12 @@ mod store;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::BuildHasherDefault;
+use std::sync::Arc;
 
 pub const NX: i32 = 1024;
 pub const NZ: i32 = 1024;
-pub const NY: i32 = 72;
-/// Верхний твёрдый слой улиц: ходят по G + 1.
+pub const NY: i32 = 80;
+/// Верхний твёрдый слой улиц на ровном месте: ходят по G + 1. На холме улицы выше, см. `World::level`.
 pub const G: i32 = 8;
 /// Высота этажа вместе с перекрытием.
 pub const FLOOR: i32 = 4;
@@ -221,6 +222,8 @@ impl Rng {
 #[derive(Clone)]
 pub struct World {
     b: store::Store,
+    /// На сколько клеток земля столбца поднята над G. Пусто — нигде не поднята. В партии не меняется.
+    rise: Arc<Vec<u8>>,
     /// Изменённые блоки: графика забирает их и перестраивает куски мира.
     pub dirty: Vec<Cell>,
     /// Клетки, которые изменились после постройки города. Сохранение и сеть передают только их.
@@ -230,6 +233,19 @@ pub struct World {
 impl World {
     pub fn get(&self, c: Cell) -> B {
         if inside(c) { self.b.get(c) } else if c[1] >= NY { B::Air } else { B::Concrete }
+    }
+    /// Высота улицы в этом столбце: верхний твёрдый слой, на котором стоят дома, вместо постоянной G.
+    /// Под зданием и вокруг него на клетку она одна. За городом всегда G, и на лесных холмах тоже.
+    pub fn level(&self, x: i32, z: i32) -> i32 {
+        G + if inside([x, 0, z]) { self.rise.get((z * NX + x) as usize).map_or(0, |r| *r as i32) } else { 0 }
+    }
+    /// Этаж клетки: 0 — первый, меньше — подвал.
+    pub fn story(&self, c: Cell) -> i32 {
+        (c[1] - self.level(c[0], c[2]) - 1).div_euclid(FLOOR)
+    }
+    /// Для генератора: сколько клеток под каждым столбцом насыпано, по порядку z, x.
+    pub fn raise(&mut self, rise: Vec<u8>) {
+        self.rise = Arc::new(rise);
     }
     /// Для генератора. В партии блоки меняет только `set`: он помнит изменения.
     pub fn put(&mut self, x: i32, y: i32, z: i32, b: B) {
@@ -593,7 +609,7 @@ impl Digest {
 impl World {
     /// Пустой мир, только воздух.
     pub fn empty() -> Self {
-        World { b: store::Store::empty(), dirty: vec![], edits: Set::default() }
+        World { b: store::Store::empty(), rise: Arc::default(), dirty: vec![], edits: Set::default() }
     }
     /// Все непустые блоки с их местом.
     pub fn digest(&self, d: &mut Digest) {
