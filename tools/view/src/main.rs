@@ -122,7 +122,7 @@ fn render(w: &World, cols: &Cols, tex: &Tex, at: [f32; 5], mark: bool) -> Out {
                                 let lod = (zz * SIDE as f32 / fl / ALL[l as usize].span()).log2();
                                 let tx = tex.get(l, uv[0], uv[1], lod);
                                 if pass == 0 && tx[3] < 0.5 { continue }
-                                if area > 0.0 { rear[k] = (zz, l); continue }
+                                if area > 0.0 { rear[k] = (zz, l); if std::env::var("FACE").is_ok() && x == W2 / 2 && y % 20 == 0 { println!("изнанка {:?} глубина {zz:.2} углы {:.2?}", ALL[l as usize], [0, 1, 2].map(|i| { let p = b.pos[t[i] as usize]; [p[0] + o[0], p[1] + o[1], p[2] + o[2]] })) } continue }
                                 let n = b.normal[t[0] as usize];
                                 let wn = unit(cross(sub(b.pos[t[1] as usize], b.pos[t[0] as usize]), sub(b.pos[t[2] as usize], b.pos[t[0] as usize])));
                                 let paint = [tx[0], tx[1], tx[2]];
