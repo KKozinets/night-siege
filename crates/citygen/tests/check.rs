@@ -24,6 +24,28 @@ fn everything_is_reachable_on_seeds_1_to_20() {
     });
 }
 
+/// P-03: небольшой и большой города тоже целые, и в каждом есть всё, без чего партии нет.
+#[test]
+fn every_size_is_whole() {
+    std::thread::scope(|s| {
+        for size in [Size::Small, Size::Large] {
+            s.spawn(move || {
+                for seed in 1..=4 {
+                    let c = City::sized(seed, size);
+                    let r = check(&c, &Nav::new(&c.w));
+                    assert!(r.ok(), "{size:?}, сид {seed}:\n{r}");
+                    for kind in [Kind::Hospital, Kind::Police, Kind::Army, Kind::Station, Kind::Market, Kind::School] {
+                        assert!(c.places.iter().any(|p| p.kind == kind), "{size:?}, сид {seed}: нет {kind:?}");
+                    }
+                    assert!(c.bridges.len() >= 3 && c.gates.len() == 4, "{size:?}, сид {seed}: мостов {}", c.bridges.len());
+                    let edge = (0..NX).filter(|&x| (0..NZ).step_by(7).any(|z| c.quarter(x, z).is_some())).fold((NX, 0), |m, x| (m.0.min(x), m.1.max(x)));
+                    assert!(edge.0 >= size.lo() && edge.1 <= size.hi() && edge.1 - edge.0 > size.side() * 3 / 4, "{size:?}, сид {seed}: {edge:?}");
+                }
+            });
+        }
+    });
+}
+
 #[test]
 fn check_sees_broken_city() {
     let mut c = City::new(1);
