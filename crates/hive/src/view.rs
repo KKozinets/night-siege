@@ -18,6 +18,8 @@ pub struct View<'a> {
     pub taken: Vec<bool>,
     /// Какой долей стай командует встроенный разум: улей набирает силу со временем (P-01).
     pub share: f32,
+    /// Где люди готовят побег: машина или самолёт. Улей стережёт это место, когда заметит, что там кто-то был.
+    pub prize: Option<Cell>,
 }
 
 /// Стая глазами улья.
@@ -35,7 +37,7 @@ impl<'a> View<'a> {
     pub fn new(g: &'a Game) -> Self {
         let growth = &g.rules.horde.growth;
         let share = growth.mind + (1.0 - growth.mind) * growth.power(g.lived);
-        View { share, c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
+        View { share, prize: g.prize(), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
     }
 
     /// Все стаи, в которых кто-то есть. Молчащее тело улей числит там, где оно было.
