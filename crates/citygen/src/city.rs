@@ -664,6 +664,12 @@ impl City {
         if flats.is_empty() {
             flats = (0..self.places.len()).filter(|&i| self.places[i].floors >= 2).collect();
         }
+        // Рядом с участком полиции или больницей партию не начинают: у старта их не заселяют, и оружие досталось бы даром.
+        let gap = |a: Rect, b: Rect| (a.x0 - b.x1).max(b.x0 - a.x1).max(a.z0 - b.z1).max(b.z0 - a.z1);
+        let calm: Vec<usize> = flats.iter().copied().filter(|&i| self.places.iter().all(|p| !matches!(p.kind, Kind::Police | Kind::Hospital | Kind::Army) || gap(p.r, self.places[i].r) > 44)).collect();
+        if !calm.is_empty() {
+            flats = calm;
+        }
         // Выгоревший этаж не подходит: пола там нет.
         let mut spots = vec![];
         while spots.is_empty() {

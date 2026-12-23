@@ -248,7 +248,7 @@ impl City {
             let r = self.at_spot(l, (u, v), (5, 5));
             self.shed(r, l.face, B::BrickW, Kind::Yard);
         }
-        for _ in 0..4 {
+        for _ in 0..2 {
             if let Some((u, v)) = self.spot(l, (3, 3), (2, l.d)) {
                 let (x, z) = l.p.at(u + 1, v + 1);
                 if !self.by_door(x, G + 1, z, 3) {

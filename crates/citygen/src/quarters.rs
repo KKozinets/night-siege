@@ -785,7 +785,9 @@ impl City {
                 Size { w: if left - w < 16 { left.min(hi + 2) } else { w }, deep: vec![r.range(deep.0, deep.1), 24.min(deep.0), 20, 18], back: 0 }
             })
         };
-        self.along(b, 7, 0, size, |c, r, face| {
+        // Широкий участок у косой улицы терпит больший уступ.
+        let slack = if self.rich == 2 { 11 } else { 7 };
+        self.along(b, slack, 0, size, |c, r, face| {
             let street = c.street(r, face);
             c.homestead(r, face, &street);
             0
