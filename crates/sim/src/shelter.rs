@@ -103,7 +103,8 @@ impl Game {
         self.boards.remove(&at);
         self.horde.traces.leave(Clue::Boards, at, self.time);
         if self.c.w.get(at) == B::Boards {
-            self.c.w.set_door(at, B::Door);
+            // В воротах и проломе у самолёта двери нет.
+            self.c.w.set_door(at, if self.c.field.gap(at).is_some() { B::Air } else { B::Door });
         } else {
             let whole = self.windows.get(&at).copied().unwrap_or(false);
             for c in self.panes(at) {

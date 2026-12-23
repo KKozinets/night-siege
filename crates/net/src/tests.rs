@@ -342,7 +342,7 @@ fn cheaters() {
             n += f.last.is_some() as u32;
             let welcome = f.link.is_some();
             for m in f.poll(body) {
-                if let Msg::Load { seed } = m {
+                if let Msg::Load { seed, .. } = m {
                     let hash = if right { cs_hash(seed) } else { 1 };
                     f.link.as_mut().unwrap().push(&Ask::Built { seed, hash });
                 }
@@ -596,6 +596,18 @@ fn solo_in_memory() {
     cs[0].pause(false);
     wait(&mut cs, "после паузы идёт", |cs| cs[0].view().time > t + 0.3);
     // Дверь перед лицом: подсказка приходит, E открывает ровно один раз.
+    // Свои шаги слышны по одному: их предсказывает клиент, а сервер хозяину не повторяет. Идём 3,2 блока в секунду, шаг каждые 1,9.
+    cs[0].take_fx();
+    let from = cs[0].view().time;
+    let mut steps = vec![];
+    spin(&mut cs, 6.0, |_| Input { go: [0.0, 1.0], ..Default::default() }, |cs| {
+        let (time, me) = (cs[0].view().time, cs[0].view().me.p);
+        steps.extend(cs[0].take_fx().into_iter().filter(|f| f.0 == Fx::Step && (0..3).all(|i| (f.1[i] - me[i]).abs() < 1.5)).map(|_| time));
+        false
+    });
+    let want = (cs[0].view().time - from) * 3.2 / 1.9;
+    assert!((steps.len() as f32 - want).abs() <= 1.5, "шагов {}, а должно быть {want}: {steps:?}", steps.len());
+    assert!(steps.windows(2).all(|w| w[1] - w[0] > 0.4), "два шага сразу: {steps:?}");
     let door = inside.ask(|g| {
         let me = g.players[0].p;
         let c = cell(me);
@@ -702,7 +714,7 @@ fn creator_chooses_the_party() {
     cs.push(join(&s, "Боря"));
     wait(&mut cs, "двое в лобби", |cs| cs.iter().all(|c| c.members().len() == 2));
     assert_eq!(cs[1].setup().seed, 11, "вошедший сразу видит настройки");
-    let want = sim::Setup { seed: 12, day: 10.0, density: 0.5, difficulty: sim::Difficulty::Hard, aim: sim::Aim::Car };
+    let want = sim::Setup { seed: 12, size: sim::Size::Small, day: 10.0, density: 0.5, difficulty: sim::Difficulty::Hard, aim: sim::Aim::Car };
     assert!(cs[1].choose(want).is_err() && !cs[1].can_choose());
     assert!(cs[0].choose(sim::Setup { density: f32::NAN, ..want }).unwrap_err().contains("Плотность"));
     cs.iter_mut().for_each(|c| c.ready(true));
@@ -1214,8 +1226,8 @@ fn boxes_are_a_secret_of_the_server() {
     let (mut asked, mut started) = (false, false);
     wait(&mut cs, "партия началась", |cs| {
         for m in f.poll(Body::None) {
-            if let Msg::Load { seed } = m {
-                f.link.as_mut().unwrap().push(&Ask::Built { seed, hash: crate::server::city_print(&citygen::City::shared(seed)) });
+            if let Msg::Load { seed, size } = m {
+                f.link.as_mut().unwrap().push(&Ask::Built { seed, hash: crate::server::city_print(&citygen::City::shared(seed, size)) });
             }
             heard += &format!("{m:?}");
         }

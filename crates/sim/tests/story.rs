@@ -1,38 +1,293 @@
-//! Сюжет проходим в каждом городе: места есть, до них дойти, а бот без зомби долетает от первой секунды, пользуясь только вводом игрока.
-//! Все сиды 1–60: `story 1 60 --check` и `story 1 60 --calm` из crates/hive.
-use sim::pilot::{Pilot, Prep};
-use sim::scout::Style;
+//! Побег на самолёте: вещи, полоса, осада и взлёт, одному и вместе.
+use citygen::Need;
 use sim::*;
+use world::*;
 
-#[test]
-fn story_places_exist_and_can_be_reached() {
-    std::thread::scope(|s| {
-        for seed in 1..=6 {
-            s.spawn(move || assert_eq!(survey::survey(&Game::new(seed)), Vec::<String>::new(), "сид {seed}"));
-        }
-    });
+const DT: f32 = 0.05;
+
+fn party(n: usize) -> Game {
+    party_on(5, n)
+}
+/// Партия на n человек без зомби.
+fn party_on(seed: u64, n: usize) -> Game {
+    let mut g = Game::new(seed);
+    (1..n).for_each(|_| { g.join().unwrap(); });
+    g.horde.bodies.clear();
+    g
+}
+/// Поставить человека на клетку и повернуть к точке.
+fn face(g: &mut Game, k: usize, from: V3, to: V3) {
+    let p = &mut g.players[k];
+    p.p = from;
+    p.vy = 0.0;
+    let e = p.eye();
+    let d = [to[0] - e[0], to[1] - e[1], to[2] - e[2]];
+    p.yaw = math::atan2(-d[0], -d[2]);
+    p.pitch = math::atan2(d[1], math::hypot(d[0], d[2]));
+}
+/// Держать E всем, кому велено, secs секунд.
+fn hold(g: &mut Game, who: &[usize], secs: f32) {
+    for _ in 0..(secs / DT).ceil() as usize {
+        let i: Vec<Input> = (0..g.players.len()).map(|k| Input { hold: who.contains(&k), ..Input::idle(&g.players[k]) }).collect();
+        g.step(DT, &i);
+    }
+}
+fn press(g: &mut Game, who: &[usize]) {
+    let i: Vec<Input> = (0..g.players.len()).map(|k| Input { press: who.contains(&k), hold: who.contains(&k), ..Input::idle(&g.players[k]) }).collect();
+    g.step(DT, &i);
+    hold(g, &[], 0.2);
+}
+/// К мотору, лицом к корпусу. side — с какой стороны.
+fn at_plane(g: &mut Game, k: usize) {
+    let s = g.c.field.stand;
+    let (mut from, hull) = (mid(s), g.c.field.hull.iter().copied().filter(|c| c[1] == G + 1).min_by_key(|c| (c[0] - s[0]).abs() + (c[2] - s[2]).abs()).unwrap());
+    // Стоящие рядом не мешают друг другу смотреть.
+    let along = if hull[0] == s[0] { 0 } else { 2 };
+    from[along] += k as f32 * 0.2;
+    from[1] = s[1] as f32;
+    let mut to = mid(hull);
+    to[1] += 0.5;
+    face(g, k, from, to);
+}
+/// К вещи номер i на полосе.
+fn at_junk(g: &mut Game, k: usize, i: usize, side: i32) {
+    let r = g.c.field.junk[i].r;
+    let c = if side > 0 { [r.x1 + 1, G + 1, r.z0] } else { [r.x0 - 1, G + 1, r.z0] };
+    let to = [if side > 0 { r.x1 } else { r.x0 } as f32 + 0.5, G as f32 + 1.5, r.z0 as f32 + 0.5];
+    face(g, k, [c[0] as f32 + 0.5, c[1] as f32, c[2] as f32 + 0.5], to);
+}
+fn give(g: &mut Game, k: usize, i: Item, n: u32) {
+    g.players[k].put(i, n, None);
+}
+/// Самолёт готов и полоса чистая.
+fn ready(g: &mut Game) {
+    let all: Vec<u32> = g.rules.story.needs.iter().map(|n| n.1).collect();
+    g.story.fitted = all;
+    for i in 0..g.c.field.junk.len() {
+        g.story.cleared[i] = true;
+        let r = g.c.field.junk[i].r;
+        (r.x0..=r.x1).for_each(|x| (r.z0..=r.z1).for_each(|z| g.c.w.set([x, G + 1, z], B::Air)));
+    }
+    assert_eq!(g.stage(), Stage::Ready);
 }
 
+/// У каждого с самого начала письмо со списком, а всё нужное лежит на полу и отмечено на карте.
 #[test]
-fn quiet_city_is_left_by_plane() {
-    std::thread::scope(|s| {
-        for (seed, prep) in [(1, Prep::default()), (2, Prep { walls: true, lamps: true, stock: 0.0 })] {
-            s.spawn(move || {
-                let mut g = Game::new(seed);
-                let mut bot = Pilot::new(Style::Bold, prep);
-                while g.end.is_none() && g.time < 1200.0 {
-                    g.horde.bodies.iter_mut().for_each(|b| b.mode = Mode::Dead);
-                    let i = bot.drive(&g, 0, 0.05, &[]);
-                    g.step(0.05, &[i]);
-                    g.events.clear();
-                    g.fx.clear();
-                }
-                assert_eq!(g.end, Some(End::Won), "сид {seed}, {:.0} с, {:?}: {}", g.time, g.stage(), bot.plan());
-                assert_eq!(g.story.flown, [true]);
-                if prep.walls {
-                    assert!(g.story_view().is_some_and(|v| v.walled.iter().all(|w| *w)), "ворота и пролом заложены");
-                }
-            });
+fn everything_is_known_from_the_start() {
+    let g = party(2);
+    for p in &g.players {
+        assert_eq!(p.journal.len(), 1);
+        assert!(p.journal[0].0.contains("Лунин"));
+    }
+    let v = g.story_view().unwrap();
+    assert_eq!(v.stage, Stage::Gather);
+    for (need, have, all) in &v.needs {
+        assert_eq!(*have, 0);
+        let n: u32 = g.c.field.relics.iter().filter(|r| r.need == *need).map(|r| r.n).sum();
+        assert!(n >= *all, "{need:?}: в городе {n}");
+        assert!(v.marks.iter().filter(|m| m.0 == *need).count() >= 2, "{need:?} отмечено меньше двух раз");
+    }
+}
+
+/// Разные люди ставят разные вещи в один и тот же миг: ничего не пропало и не удвоилось.
+#[test]
+fn two_people_fit_things_at_once() {
+    let mut g = party(3);
+    give(&mut g, 0, Item::Magneto, 1);
+    give(&mut g, 1, Item::Battery, 1);
+    give(&mut g, 2, Item::Fuel, 2);
+    (0..3).for_each(|k| at_plane(&mut g, k));
+    press(&mut g, &[0, 1, 2]);
+    assert_eq!(g.story.fitted, [1, 1, 2]);
+    assert!(g.players.iter().all(|p| [Item::Magneto, Item::Battery, Item::Fuel].iter().all(|&i| p.has(i) == 0)));
+    // Двое принесли по две канистры, не хватает одной: лишние остались у людей.
+    give(&mut g, 0, Item::Fuel, 2);
+    give(&mut g, 1, Item::Fuel, 2);
+    press(&mut g, &[0, 1]);
+    assert_eq!(g.story.fitted, [1, 1, 3]);
+    assert_eq!(g.players[0].has(Item::Fuel) + g.players[1].has(Item::Fuel), 3);
+    assert_eq!(g.stage(), Stage::Clear);
+    // Меток на карте больше нет: искать нечего.
+    assert!(g.story_view().unwrap().marks.is_empty());
+}
+
+/// Каждую вещь на полосе убирают руками, вдвоём сразу две; одну и ту же вдвоём не убрать дважды.
+#[test]
+fn runway_is_cleared_piece_by_piece() {
+    let mut g = party(2);
+    let n = g.c.field.junk.len();
+    assert!(n >= 10);
+    let secs = |g: &Game, i: usize| g.rules.story.junk[&g.c.field.junk[i].kind].secs;
+    at_junk(&mut g, 0, 0, 1);
+    at_junk(&mut g, 1, 0, -1);
+    let t = secs(&g, 0);
+    hold(&mut g, &[0, 1], t + 0.2);
+    assert_eq!(g.story.cleared.iter().filter(|c| **c).count(), 1, "вещь убрана один раз");
+    for i in (1..n).step_by(2) {
+        at_junk(&mut g, 0, i, 1);
+        let mut t = secs(&g, i);
+        if i + 1 < n {
+            at_junk(&mut g, 1, i + 1, -1);
+            t = t.max(secs(&g, i + 1));
         }
-    });
+        hold(&mut g, &[], 0.1);
+        hold(&mut g, &[0, 1], t + 0.2);
+    }
+    assert!(g.story.cleared.iter().all(|c| *c), "{:?}", g.story.cleared);
+    let r = g.c.field.junk.iter().map(|j| j.r).collect::<Vec<_>>();
+    assert!(r.iter().all(|r| g.c.w.get([r.x0, G + 1, r.z0]) == B::Air && g.nav.at([r.x0, G + 1, r.z0]).is_some()));
+}
+
+/// Кто нёс вещь и упал, пропал со связи или бросил её — вещь лежит и видна на карте.
+#[test]
+fn carried_things_never_vanish() {
+    for how in 0..3 {
+        let mut g = party(2);
+        g.drops.retain(|d| d.item != Item::Magneto);
+        give(&mut g, 1, Item::Magneto, 1);
+        assert!(g.story_view().unwrap().marks.iter().all(|m| m.0 != Need::Magneto));
+        match how {
+            0 => g.leave(1, true),
+            1 => g.leave(1, false),
+            _ => {
+                g.harm(1, 1000.0, Cause::Horde);
+                hold(&mut g, &[], 200.0);
+            }
+        }
+        let at: Vec<Cell> = g.story_view().unwrap().marks.iter().filter(|m| m.0 == Need::Magneto).map(|m| m.1).collect();
+        assert_eq!(at.len(), 1, "способ {how}: {at:?}");
+        assert!(dist(mid(at[0]), g.players[1].p) < 4.0);
+    }
+}
+
+/// Записку, которую нашёл один, читают все, и второй раз она не приходит.
+#[test]
+fn a_note_is_shared() {
+    let mut g = party(3);
+    let (&at, _) = g.c.notes.iter().min_by_key(|n| *n.0).unwrap();
+    let was: Vec<usize> = g.players.iter().map(|p| p.journal.len()).collect();
+    let stand = [[1, 0], [-1, 0], [0, 1], [0, -1]].into_iter().map(|d| [at[0] + d[0], at[1], at[2] + d[1]]).find(|c| g.nav.at(*c).is_some()).unwrap();
+    face(&mut g, 1, [stand[0] as f32 + 0.5, stand[1] as f32, stand[2] as f32 + 0.5], mid(at));
+    hold(&mut g, &[1], 12.0);
+    let now: Vec<usize> = g.players.iter().map(|p| p.journal.len()).collect();
+    assert_eq!(now, was.iter().map(|n| n + 1).collect::<Vec<_>>());
+    assert!(g.players.iter().all(|p| p.journal.last() == g.players[1].journal.last()));
+}
+
+/// Ворота и пролом закладывают досками; сняли или выломали — снова пустой проём, а не дверь.
+#[test]
+fn gaps_are_boarded() {
+    let mut g = party(1);
+    give(&mut g, 0, Item::Boards, 2);
+    for n in 0..2 {
+        let gap = g.c.field.gaps[n].clone();
+        let (a, b) = (gap[0], gap[gap.len() - 1]);
+        // Встать поперёк проёма в двух клетках.
+        let from = if a[0] == b[0] { [a[0] as f32 + 2.5, a[1] as f32, a[2] as f32 + 0.5] } else { [a[0] as f32 + 0.5, a[1] as f32, a[2] as f32 + 2.5] };
+        face(&mut g, 0, from, mid(a));
+        let mut i = Input::idle(&g.players[0]);
+        i.board = true;
+        g.step(DT, &[i]);
+        let t = g.rules.story.wall.secs;
+        hold(&mut g, &[], t + 0.3);
+        assert!(g.story_view().unwrap().walled[n], "проём {n}: {:?}", g.players[0].log);
+        assert!(gap.iter().all(|c| g.c.w.get(*c) == B::Boards && g.c.w.get([c[0], c[1] + 1, c[2]]) == B::Boards));
+    }
+}
+
+/// Мотор: прогрев, захлёб у винта, повторный запуск и взлёт.
+#[test]
+fn motor_warms_chokes_and_flies() {
+    let mut g = party(2);
+    ready(&mut g);
+    (0..2).for_each(|k| at_plane(&mut g, k));
+    let m = g.rules.story.motor.clone();
+    hold(&mut g, &[0], m.start + 0.2);
+    assert_eq!(g.stage(), Stage::Siege);
+    hold(&mut g, &[], 60.0);
+    let warm = g.story.warm;
+    assert!((warm - 60.0 / m.warm).abs() < 0.02, "{warm}");
+    // Тела у винта глушат мотор: часть прогрева остаётся, и его заводят снова.
+    let spot = g.c.field.stand;
+    let full = Game::new(5).horde.bodies;
+    g.horde.bodies = full.into_iter().take(m.jam).collect();
+    g.horde.raid = None;
+    g.players.iter_mut().for_each(|p| p.slime = 1e6);
+    let had = g.story.warm;
+    let n = g.nav.at(spot).unwrap();
+    for _ in 0..((m.choke + 1.0) / DT) as usize {
+        for i in 0..m.jam {
+            g.horde.put(i, mid(spot), n, 0);
+            g.horde.bodies[i].stun = 1.0;
+        }
+        hold(&mut g, &[], DT);
+    }
+    assert!(!g.story.motor && (g.story.warm - had * m.keep).abs() < 0.03, "{:?}", g.story);
+    g.horde.bodies.clear();
+    (0..2).for_each(|k| at_plane(&mut g, k));
+    hold(&mut g, &[1], m.start + 0.2);
+    assert!(g.story.motor, "заводит любой");
+    g.story.warm = 1.0;
+    assert_eq!(g.stage(), Stage::Board);
+    // Второй далеко: взлететь можно, но дольше, и он останется.
+    let far = mid(g.c.start);
+    g.players[1].p = far;
+    hold(&mut g, &[0], m.fly + 0.5);
+    assert!(g.end.is_none(), "без товарища взлетают не сразу");
+    hold(&mut g, &[], 0.2);
+    hold(&mut g, &[0], m.late + 0.3);
+    assert_eq!(g.end, Some(End::Won));
+    assert_eq!(g.story.flown, [true, false]);
+    let s = g.summary().unwrap();
+    assert_eq!((s.players[0].flown, s.players[1].flown), (true, false));
+}
+
+/// Осада приходит, число зомби не зависит от дня, а приходят по-разному: со второй ступени собираются в стороне.
+#[test]
+fn siege_comes_and_does_not_grow_with_days() {
+    let mut called = vec![];
+    for day in [1, 3, 6] {
+        let mut g = Game::new(5);
+        ready(&mut g);
+        g.day = day;
+        at_plane(&mut g, 0);
+        let start = g.rules.story.motor.start;
+        // Мотор не глохнет, а человек вне игры: смотрим только на улей.
+        g.rules.story.motor.jam = 1000;
+        hold(&mut g, &[0], start + 0.2);
+        assert!(g.horde.raid.is_some());
+        for _ in 0..200 {
+            g.players[0].hp = 100.0;
+            hold(&mut g, &[], 1.0);
+        }
+        let waves = g.horde.raid.as_ref().map(|r| r.waves()).unwrap_or_default();
+        assert_eq!(waves, (4, 4), "день {day}");
+        let near = g.horde.bodies.iter().filter(|b| b.alive() && g.to_plane(b.p) < 60.0).count();
+        assert!(near >= 15, "день {day}: у самолёта {near}");
+        called.push(near);
+    }
+    eprintln!("у самолёта через 200 секунд: {called:?}");
+}
+
+/// Заложенные ворота выламывают, и проём снова пуст.
+#[test]
+fn boards_in_a_gap_fall_to_air() {
+    let mut g = Game::new(5);
+    let c = g.c.field.gaps[1][0];
+    for b in g.c.field.gaps[1].clone() {
+        g.c.w.set_door(b, B::Boards);
+        g.boards.insert(b, 4.0);
+    }
+    let out = g.nav.snap([c[0], c[1], c[2]]).unwrap();
+    let way = g.nav.near[out as usize].into_iter().find(|&n| n != NONE && g.c.w.get(g.nav.cells[n as usize]) == B::Air).unwrap();
+    // Тело с одной стороны, человек с другой.
+    let from = g.nav.cells[way as usize];
+    let to = [2 * c[0] - from[0], c[1], 2 * c[2] - from[2]];
+    g.horde.bodies.truncate(1);
+    g.horde.put(0, mid(from), way, 0);
+    g.players[0].p = [to[0] as f32 + 0.5, to[1] as f32, to[2] as f32 + 0.5];
+    g.players[0].hp = 1e6;
+    hold(&mut g, &[], 30.0);
+    let now: Vec<B> = g.c.field.gaps[1].iter().map(|c| g.c.w.get(*c)).collect();
+    assert!(now.contains(&B::Air) && now.iter().all(|b| matches!(b, B::Air | B::Boards)), "{now:?}");
 }

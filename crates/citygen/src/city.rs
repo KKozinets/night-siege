@@ -134,6 +134,7 @@ pub struct Place {
 #[derive(Clone)]
 pub struct City {
     pub w: World,
+    pub size: Size,
     pub boxes: Vec<(Cell, Kind, Theme)>,
     /// Входные двери квартир: номер.
     pub flats: Map<Cell, u32>,
@@ -223,19 +224,57 @@ impl Pen {
     }
 }
 
-/// Город занимает середину мира, вокруг леса и деревни.
-pub const A: i32 = 192;
-pub const E: i32 = NX - 192;
+/// Размер города. Город занимает середину мира, вокруг леса и деревни; мир у всех размеров один.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub enum Size {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+pub const SIZES: [Size; 3] = [Size::Small, Size::Medium, Size::Large];
+impl Size {
+    /// Сторона города в блоках.
+    pub fn side(self) -> i32 {
+        [512, 640, 768][self as usize]
+    }
+    /// Где город начинается и где кончается, и по x, и по z.
+    pub fn lo(self) -> i32 {
+        C - self.side() / 2
+    }
+    pub fn hi(self) -> i32 {
+        C + self.side() / 2
+    }
+    /// Во сколько раз город шире обычного. Числа генератора заданы для обычного.
+    pub fn scale(self) -> f32 {
+        self.side() as f32 / Size::Medium.side() as f32
+    }
+    /// Длина n обычного города в этом.
+    pub(crate) fn fit(self, n: i32) -> i32 {
+        n * self.side() / Size::Medium.side()
+    }
+    /// Во сколько раз больше обычного площадь, а с ней и число зомби.
+    pub fn share(self) -> f32 {
+        self.scale() * self.scale()
+    }
+    pub fn name(self) -> &'static str {
+        ["Небольшой", "Обычный", "Большой"][self as usize]
+    }
+}
 /// Половина ширины реки.
 pub(crate) const RW: i32 = 10;
 
 impl City {
+    /// Город обычного размера.
     pub fn new(seed: u64) -> Self {
+        City::sized(seed, Size::default())
+    }
+    pub fn sized(seed: u64, size: Size) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], cars: vec![], events: vec![], field: crate::Field::default(), river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], shops: vec![], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
-        let river = River { base: c.r.range(NX * 2 / 5, NX * 3 / 5) as f32, p: [c.r.f() * 6.3, c.r.f() * 6.3] };
-        let bones = Bones::new(&mut c.r, &river);
+        let mut c = City { w, size, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], cars: vec![], events: vec![], field: crate::Field::default(), river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], shops: vec![], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
+        let river = River { base: C as f32 + (c.r.range(NX * 2 / 5, NX * 3 / 5) - C) as f32 * size.scale(), p: [c.r.f() * 6.3, c.r.f() * 6.3] };
+        let bones = Bones::new(&mut c.r, &river, size);
         c.plan.enclose(&bones.ring);
         let (farms, base) = c.ground(&river, &bones);
         c.network(bones);
@@ -267,19 +306,19 @@ impl City {
 
     /// Готовый город партии. Его строят один раз: сервер и клиент одиночной партии живут в одном процессе
     /// и делят его блоки, своё у каждого только то, что изменилось. Заодно второй старт того же города не ждёт.
-    pub fn shared(seed: u64) -> Self {
-        static LAST: Mutex<Option<(u64, City)>> = Mutex::new(None);
+    pub fn shared(seed: u64, size: Size) -> Self {
+        static LAST: Mutex<Option<((u64, Size), City)>> = Mutex::new(None);
         // Замок держится всю стройку: второй ждёт готового города, а не строит такой же рядом.
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((s, c)) = &*last
-            && *s == seed {
+            && *s == (seed, size) {
                 return c.clone();
             }
         // Прошлый город освобождается до стройки нового.
         *last = None;
-        let mut c = City::new(seed);
+        let mut c = City::sized(seed, size);
         c.w.settle();
-        last.insert((seed, c)).1.clone()
+        last.insert(((seed, size), c)).1.clone()
     }
 
     /// Сверка всего, что в городе постоянно, кроме блоков: у них своя (`World::digest`), и они в партии меняются.
@@ -287,12 +326,16 @@ impl City {
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
         // built, busy, shops, sides, rich и parks нужны только стройке, дальше их никто не читает.
-        let City { w: _, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, gates, fittings, cars, events, field, river, shore, built: _, plan, busy: _, shops: _, sides: _, parks: _, core, theme, last: _, r } = self;
+        let City { w: _, size, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, gates, fittings, cars, events, field, river, shore, built: _, plan, busy: _, shops: _, sides: _, parks: _, core, theme, last: _, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
         (boxes, flats, places, blocks, grade, bridges, spans, start, car).hash(d);
         (nests, gates, fittings, cars, events, field, river, shore, core, theme, r.0).hash(d);
         plan.digest(d);
+        // У обычного города сверка прежняя.
+        if *size != Size::default() {
+            size.hash(d);
+        }
     }
 
     pub(crate) fn put(&mut self, p: Pen, u: i32, y: i32, v: i32, b: B) {
@@ -336,6 +379,7 @@ impl City {
 
     /// Рельеф и вода. Возвращает участки деревень вдоль шоссе и место войсковой части.
     fn ground(&mut self, river: &River, bones: &Bones) -> (Vec<Rect>, Base) {
+        let (a, e) = (self.size.lo(), self.size.hi());
         let p: Vec<f32> = (0..12).map(|_| self.r.f() * 6.3).collect();
         self.river = (0..NZ).map(|z| river.x(z as f32) as i32).collect();
         let mut water = vec![false; (NX * NZ) as usize];
@@ -365,7 +409,7 @@ impl City {
         let mut farms: Vec<Rect> = vec![];
         for (k, g) in self.gates.clone().into_iter().enumerate() {
             for side in [-1, 1] {
-                let d = self.r.range(48, 118);
+                let d = self.r.range(48, (a - 74).max(60));
                 let (w, h) = if self.r.chance(0.7) { (self.r.range(58, 90), 46) } else { (30, 24) };
                 let (cx, cz) = match k {
                     0 => (g[0] + side * (w / 2 + 8), d),
@@ -381,7 +425,7 @@ impl City {
         let mut lakes = 0;
         for _ in 0..300 {
             let (x, z, r) = (self.r.range(40, NX - 40), self.r.range(40, NZ - 40), self.r.range(14, 34));
-            let out = x + r + 14 < A || x - r - 14 > E || z + r + 14 < A || z - r - 14 > E;
+            let out = x + r + 14 < a || x - r - 14 > e || z + r + 14 < a || z - r - 14 > e;
             let road = hx.iter().any(|h| (h - x).abs() < r + 16) || hz.iter().any(|h| (h - z).abs() < r + 16);
             let farm = farms.iter().chain(&base.lands()).any(|f| x + r + 8 > f.x0 && x - r - 8 < f.x1 && z + r + 8 > f.z0 && z - r - 8 < f.z1);
             if !out || road || farm || lakes >= 7 {
@@ -405,7 +449,7 @@ impl City {
         let mut flat = vec![false; (NX * NZ) as usize];
         for z in 0..NZ {
             for x in 0..NX {
-                let city = (A - 3..=E + 3).contains(&x) && (A - 3..=E + 3).contains(&z);
+                let city = (a - 3..=e + 3).contains(&x) && (a - 3..=e + 3).contains(&z);
                 let road = (z < C && (x - hx[0]).abs() < 9) || (z > C && (x - hx[1]).abs() < 9) || (x < C && (z - hz[0]).abs() < 9) || (x > C && (z - hz[1]).abs() < 9);
                 flat[at(x, z)] = city || road || water[at(x, z)] || base.near(x, z, 6) || farms.iter().any(|f| x >= f.x0 - 3 && x <= f.x1 + 3 && z >= f.z0 - 3 && z <= f.z1 + 3) || x < 6 || z < 6 || x > NX - 7 || z > NZ - 7;
             }
@@ -447,7 +491,7 @@ impl City {
         for (k, g) in self.gates.clone().into_iter().enumerate() {
             // До самой объездной.
             let step = |s: i32| [(g[0], s), (g[0], NZ - 1 - s), (s, g[2]), (NX - 1 - s, g[2])][k];
-            let len = (0..NX / 2).find(|&s| self.plan.inner(step(s).0, step(s).1)).unwrap_or(A);
+            let len = (0..NX / 2).find(|&s| self.plan.inner(step(s).0, step(s).1)).unwrap_or(a);
             for s in 0..len {
                 for t in -4..=4i32 {
                     let (x, z) = match k {
@@ -485,6 +529,7 @@ impl City {
 
     /// Всё за чертой города: деревни, поля, лес, избушки, войсковая часть.
     fn country(&mut self, farms: &[Rect], base: &Base) {
+        let (a, e) = (self.size.lo(), self.size.hi());
         let names = ["Ольховка", "Берёзовка", "Сосновка", "Заречье", "Малинино", "Лисьи Горки", "Дубрава", "Тихий Хутор"];
         // Одна деревня из четырёх — дачный посёлок побогаче, ещё в одной почти никого не осталось.
         let shift = self.r.range(0, 4) as usize;
@@ -519,7 +564,7 @@ impl City {
                             continue;
                         }
                         let t = self.ground_at(x, z);
-                        if self.w.get([x, t, z]) == B::Grass && self.w.get([x, t + 1, z]) == B::Air && (!(A - 4..=E + 4).contains(&x) || !(A - 4..=E + 4).contains(&z)) {
+                        if self.w.get([x, t, z]) == B::Grass && self.w.get([x, t + 1, z]) == B::Air && (!(a - 4..=e + 4).contains(&x) || !(a - 4..=e + 4).contains(&z)) {
                             self.w.put(x, t, z, B::Dirt);
                             if x % 2 == 0 && self.r.chance(0.8) {
                                 self.w.put(x, t + 1, z, B::Crop);
@@ -538,7 +583,7 @@ impl City {
             let (x, z) = (self.r.range(12, NX - 26), self.r.range(12, NZ - 26));
             let r = Rect::new(x, z, x + self.r.range(8, 11), z + self.r.range(8, 10));
             let near = Rect::new(r.x0 - 3, r.z0 - 3, r.x1 + 3, r.z1 + 3);
-            if (x > A - 16 && x < E + 4 && z > A - 16 && z < E + 4) || !self.free(near) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| base.near(x, z, 8))) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| self.w.get([x, G, z]) != B::Grass)) {
+            if (x > a - 16 && x < e + 4 && z > a - 16 && z < e + 4) || !self.free(near) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| base.near(x, z, 8))) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| self.w.get([x, G, z]) != B::Grass)) {
                 continue;
             }
             huts += 1;
@@ -740,7 +785,8 @@ impl City {
         let rim = spread_from(&out, 30);
         let mut best = (0, None);
         for _ in 0..9000 {
-            let (x, z) = (self.r.range(A + 5, E - 9), self.r.range(A + 5, E - 9));
+            let (lo, hi) = (self.size.lo() + 5, self.size.hi() - 9);
+            let (x, z) = (self.r.range(lo, hi), self.r.range(lo, hi));
             let d = (x - s[0]).abs() + (z - s[2]).abs();
             if rim[(z * NX + x) as usize] > 24 || rim[(z * NX + x) as usize] == 0 || self.wet(x, z, 10) || (x < self.river[z as usize]) == side || !matches!(self.w.get([x, G, z]), B::Asphalt | B::Mark) {
                 continue;
@@ -782,7 +828,8 @@ impl City {
     }
     /// Ближайший квартал не дальше 24 клеток: на улице это тот, вдоль которого она идёт. За городом None.
     fn beside(&self, x: i32, z: i32) -> Option<usize> {
-        if !(A - 6..=E + 6).contains(&x) || !(A - 6..=E + 6).contains(&z) {
+        let near = self.size.lo() - 6..=self.size.hi() + 6;
+        if !near.contains(&x) || !near.contains(&z) {
             return None;
         }
         (0..=24).find_map(|r: i32| (-r..=r).flat_map(|k| [(k, -r), (k, r), (-r, k), (r, k)]).map(|(a, b)| self.plan.zone(x + a, z + b)).find(|q| *q != NOWHERE)).map(|q| q as usize)
@@ -823,4 +870,4 @@ pub(crate) fn spread_from(on: &[bool], max: u8) -> Vec<u8> {
 }
 
 /// Середина мира.
-pub(crate) const C: i32 = NX / 2;
+pub const C: i32 = NX / 2;

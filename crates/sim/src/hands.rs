@@ -120,7 +120,7 @@ impl Game {
         let t = self.target(k);
         if i.board {
             self.board_up(k);
-            if self.players[k].act.is_some_and(|a| a.job.auto()) {
+            if self.players[k].act.is_some_and(|a| matches!(a.job, Job::Board | Job::Wall(_))) {
                 return;
             }
         }
@@ -167,7 +167,7 @@ impl Game {
                         let item = self.rules.car[n].0;
                         self.players[k].take(item, self.time);
                         self.parts[n] += 1;
-                        self.horde.traces.car_work = true;
+                        self.horde.traces.work = Some(self.c.car);
                         let p = self.players[k].p;
                         self.fx.push((Fx::Loot, p));
                         let name = self.rules.item(item).name.to_lowercase();

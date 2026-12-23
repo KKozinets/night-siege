@@ -11,7 +11,7 @@ pub(crate) enum News {
     Door(Cell),
     Box(Cell),
     Clue(Clue, Cell),
-    Car,
+    Work(Cell),
     /// Номер мёртвого тела.
     Corpse(usize),
 }
@@ -73,7 +73,7 @@ impl Horde {
                     marks.retain(|m| m.kind != kind || m.at != c && (kind != Clue::Blood || m.t > t || dist(mid(m.at), mid(c)) > TRAIL));
                     env.events.push(Event::Trace { g, at: c, what: kind.name().into() });
                 }
-                News::Car => env.events.push(Event::Trace { g, at: env.city.car, what: "машина, которую кто-то чинит".into() }),
+                News::Work(at) => env.events.push(Event::Trace { g, at, what: if at == env.city.car { "машина, которую кто-то чинит" } else { "самолёт, который кто-то готовит к вылету" }.into() }),
                 News::Corpse(i) => {
                     let b = &mut self.bodies[i];
                     if b.missed {

@@ -3,6 +3,7 @@
 use hive::Mind;
 use sim::Aim;
 use hive::play::{Outcome, Play};
+use sim::Aim;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
