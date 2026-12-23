@@ -113,7 +113,7 @@ pub struct Knowledge {
     pub habits: Habits,
     /// Доля необысканного по стаям на прошлом шаге: здание и остаток.
     left: Vec<Option<(usize, f32)>>,
-    t: f32,
+    pub(crate) t: f32,
 }
 
 fn slot(x: i32, z: i32) -> usize {

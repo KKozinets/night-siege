@@ -107,6 +107,17 @@ fn searched_house_is_empty_and_remembered() {
     assert_eq!(k.searched[i], Some(3.0));
 }
 
+/// Память старой партии не подошла: улей начинает заново и не застревает на прожитых часах.
+#[test]
+fn new_mind_joins_an_old_party() {
+    let mut g = game(3, [12.5, 40.0, 12.5]);
+    g.time = 200_000.0;
+    let mut m = Mind::new(&g);
+    let t = std::time::Instant::now();
+    m.tick(&mut g);
+    assert!(t.elapsed().as_secs_f32() < 2.0, "первая мысль заняла {:?}", t.elapsed());
+}
+
 /// U-10: дом, где видели человека, окружают и обыскивают, ближний мост закрывают.
 #[test]
 fn house_with_a_human_is_surrounded_and_searched() {

@@ -85,8 +85,11 @@ pub struct Mind {
 impl Mind {
     /// Только встроенный разум.
     pub fn new(g: &Game) -> Self {
+        let mut know = Knowledge::new(&g.c, &g.nav);
+        // В старой партии прошлое неизвестно: догонять все прожитые секунды незачем.
+        know.t = (g.time - 60.0).max(0.0).floor();
         Mind {
-            know: Knowledge::new(&g.c, &g.nav),
+            know,
             builtin: Builtin::default(),
             line: None,
             thought: String::new(),
