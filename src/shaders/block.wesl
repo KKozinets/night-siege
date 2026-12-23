@@ -23,8 +23,10 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> special: vec4<f32>;
 /// Первый слой, который качается (трава стеблями), дёрн, тротуар, первый уличный слой стен.
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> more: vec4<f32>;
-/// x: 0 — без пятен, потёков и зерна, для слабых видеокарт. y, z: светящиеся слои, пламя и слизь. w — насколько мокро на улице.
+/// x: 0 — без пятен, потёков и зерна, для слабых видеокарт. y, z: светящиеся слои, пламя и слизь.
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> rich: vec4<f32>;
+/// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом.
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var<uniform> air: vec4<f32>;
 
 fn hash(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
@@ -119,7 +121,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         color = vec4(color.rgb * paint.a, 1.0);
     }
     // Дождь темнит всё, что смотрит вверх под открытым небом.
-    color = vec4(color.rgb * (1.0 - 0.3 * rich.w * smoothstep(0.75, 0.95, sky) * step(0.5, n.y)), color.a);
+    color = vec4(color.rgb * (1.0 - 0.3 * air.x * smoothstep(0.75, 0.95, sky) * step(0.5, n.y)), color.a);
     let lamp = in.color.g * 255.0 / 240.0;
     // Те же свет неба, углы и свечи, что в полном шейдере ниже.
     let corner = 0.28 + 0.72 * in.color.b;
@@ -196,23 +198,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // Лужи и мокрый асфальт в низинах.
             let low = noise(p * 0.23 + 11.0) * 0.62 + noise(p * 0.9) * 0.28 + noise(p * 3.1) * 0.10;
             // В дождь мокрое всё, а луж больше.
-            let wet = max(smoothstep(0.62, 0.74, low), rich.w) * open;
-            let brim = 0.755 - 0.17 * rich.w;
+            let wet = max(smoothstep(0.62, 0.74, low), air.x) * open;
+            let brim = 0.755 - 0.17 * air.x;
             let pool = smoothstep(brim, brim + 0.01, low) * open;
             c *= 1.0 - 0.45 * wet;
             rough = mix(mix(rough, 0.55, wet), 0.07, pool);
             slope *= 1.0 - pool;
-            pbr.specular_occlusion *= (1.0 - pool * (1.0 - 0.25 * smoothstep(0.03, 0.45, abs(pbr.V.y)))) * (1.0 - 0.5 * rich.w);
+            pbr.specular_occlusion *= (1.0 - pool * (1.0 - 0.25 * smoothstep(0.03, 0.45, abs(pbr.V.y)))) * (1.0 - 0.8 * air.y * max(wet, pool));
         }
     }
     if water {
-        // Под тучами вода тёмная.
-        c *= 1.0 - 0.55 * rich.w;
-        pbr.specular_occlusion *= 1.0 - 0.6 * rich.w;
+        // Без солнца вода тёмная: небо в ней отражается один раз, ниже, а рассеянный свет второго блика не даёт.
+        c *= 1.0 - 0.6 * air.y;
+        pbr.specular_occlusion *= 1.0 - air.y;
     }
-    if rich.w > 0.0 && !water && !glass && !(street && rich.x > 0.5) && n.y > 0.5 {
+    if air.x > 0.0 && !water && !glass && !(street && rich.x > 0.5) && n.y > 0.5 {
         // Мокрые крыши, земля и трава темнее.
-        let wet = rich.w * smoothstep(0.75, 0.95, sky);
+        let wet = air.x * smoothstep(0.75, 0.95, sky);
         c *= 1.0 - 0.3 * wet;
         rough = mix(rough, 0.6, wet * 0.7);
     }
@@ -247,7 +249,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let up = reflect(-pbr.V, pbr.N);
         let cloud = 0.75 + 0.5 * noise(vec3(up.xz / (abs(up.y) + 0.25) * 2.0 + p.xz * 0.05, 1.0));
         let shine = clamp(edge * select(0.42, 0.85, mirror) + 0.05, 0.0, 1.0) * smoothstep(0.4, 1.0, sky) * cloud * select(0.15 + 0.85 * smoothstep(0.03, 0.4, up.y), 1.0, mirror);
-        pbr.material.emissive += vec4(fog.base_color.rgb * shine * select(0.2, 1.0 - 0.45 * rich.w, mirror), 0.0);
+        pbr.material.emissive += vec4(fog.base_color.rgb * shine * select(0.2, 1.0 - 0.4 * air.y, mirror), 0.0);
         if mirror {
             pbr.material.base_color.a = max(pbr.material.base_color.a, shine);
         }
