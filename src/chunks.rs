@@ -5,7 +5,7 @@ use crate::{
     decor::{Trim, tier},
     look::Looks,
     quality::Quality,
-    mesher::{Buf, Detail, LEVELS, PAD, Region, S, build},
+    mesher::{Buf, Detail, LEVELS, PAD, Region, S, build, home_of},
     session::Session,
 };
 use bevy::{
@@ -18,7 +18,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use std::time::Instant;
-use world::{NX, NZ};
+use world::{B, NX, NZ};
 
 /// Сколько столбов чанков ставить за кадр: больше — заметны рывки.
 const PER_FRAME: usize = 6;
@@ -29,8 +29,8 @@ const QUADS_PER_FRAME: usize = 60_000;
 const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
 
 type Key = (i32, i32);
-/// Видов сеток в чанке: сплошное, дырявое, прозрачное, трава.
-const KINDS: usize = 4;
+/// Видов сеток в чанке: сплошное, дырявое, прозрачное, трава, вода.
+const KINDS: usize = 5;
 type Ready = [[Option<(Mesh, Aabb)>; KINDS]; LEVELS];
 
 /// Столб чанков: сущности по высоте и виду сетки.
@@ -124,8 +124,8 @@ fn mesh(b: Buf) -> Option<(Mesh, Aabb)> {
 fn compute(r: Region, detail: Detail, trim: Trim, rich: bool) -> (Ready, Built) {
     let t = Instant::now();
     let m = build(&r, detail, trim, rich);
-    let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads()).sum();
-    let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear), mesh(m.grass)]);
+    let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads() + m.water.quads()).sum();
+    let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear), mesh(m.grass), mesh(m.water)]);
     (ready, Built { secs: t.elapsed().as_secs_f32(), quads })
 }
 
@@ -144,9 +144,12 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
                 commands.entity(e).insert((m, aabb));
                 continue;
             }
-            let look = [&looks.solid, &looks.cut, &looks.clear, &looks.cut][kind].clone();
             let at = Transform::from_xyz((key.0 * S) as f32, (level as i32 * S) as f32, (key.1 * S) as f32);
-            let mut e = commands.spawn((m, aabb, MeshMaterial3d(look), at));
+            let mut e = commands.spawn((m, aabb, at));
+            match [&looks.solid, &looks.cut, &looks.clear, &looks.cut].get(kind) {
+                Some(look) => e.insert(MeshMaterial3d((*look).clone())),
+                None => e.insert(MeshMaterial3d(looks.water.clone())),
+            };
             if kind >= 2 {
                 e.insert(NotShadowCaster);
             }
@@ -186,6 +189,17 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     // Блок мог измениться, пока столб собирается: тогда он соберётся ещё раз.
     for d in session.take_dirty() {
         c.stale.extend(touched(d[0], d[2]).filter(|k| c.done.contains_key(k) || c.jobs.iter().any(|j| j.key == *k)));
+    }
+    // Обысканный ящик света не меняет: перестраиваем один его столб. Машина рисуется в столбе своего угла.
+    let marked = session.take_restocked();
+    if !marked.is_empty() && !(c.done.is_empty() && c.jobs.is_empty()) {
+        let city = session.city();
+        for b in marked {
+            let k = home_of(if city.w.get(b) == B::Trunk { city.cars.iter().find(|a| a.has(b)).map_or(b, |a| a.at) } else { b });
+            if c.done.contains_key(&k) || c.jobs.iter().any(|j| j.key == k) {
+                c.stale.insert(k);
+            }
+        }
     }
     // Далёкое убираем с запасом в чанк, чтобы на границе не строить туда-сюда.
     let gone: Vec<Key> = c.done.keys().filter(|k| far(k) > (reach + 1).pow(2)).copied().collect();
@@ -243,7 +257,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     want.sort_unstable();
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
-        let r = Region::cut(session.world(), key.0 * S, key.1 * S).with(&session.city().cars);
+        let r = Region::cut(session.world(), key.0 * S, key.1 * S).with(&session.city().cars).marked(session.marks());
         let (detail, trim, rich) = (detail(&key, d, NEAR), trim(&key, d, NEAR), quality.trim());
         c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r, detail, trim, rich) }), ready: None });
     }

@@ -26,6 +26,9 @@ struct Truth {
     day: u32,
     edits: BTreeMap<Cell, B>,
     opened: Set<Cell>,
+    /// Обысканные, где что-то осталось, и вынесенные до игроков.
+    kept: Set<Cell>,
+    bare: Set<Cell>,
     parts: Vec<u32>,
     drops: Vec<sim::Drop>,
     traps: Vec<Trap>,
@@ -91,6 +94,8 @@ fn truth(g: &Game, n: u32) -> Truth {
         day: g.day,
         edits: g.c.w.edits.iter().map(|c| (*c, g.c.w.get(*c))).collect(),
         opened: g.opened.clone(),
+        kept: g.opened.iter().filter(|c| g.kept(**c)).copied().collect(),
+        bare: g.c.boxes.iter().map(|b| b.0).filter(|c| g.bare(*c)).collect(),
         parts: g.parts.clone(),
         drops: g.drops.clone(),
         traps: g.traps.iter().map(|t| Trap { t: 0.0, ..*t }).collect(),
@@ -119,9 +124,11 @@ fn hosting(s: &Arc<Shared>, a: &Args, port: u16, file: Option<Vec<u8>>) -> Hosti
     let (rules, plain) = (Rules::standard(), a.plain);
     let mut setup = Setup::new(a.seed, &rules);
     let memory: Arc<Mutex<Option<Vec<u8>>>> = Arc::default();
+    // Когда записали в прошлый раз: загруженную партию сразу писать снова незачем.
+    let mut saved = 0.0;
     let resume = file.map(|b| {
         let meta = save::meta(&b).expect("сохранение читается");
-        setup = meta.setup;
+        (setup, saved) = (meta.setup, meta.lived);
         let memory = memory.clone();
         let open = move |r: Rules| {
             let (g, _, blocks) = unpack(&b, r).map_err(|e| e.to_string())?;
@@ -150,7 +157,7 @@ fn hosting(s: &Arc<Shared>, a: &Args, port: u16, file: Option<Vec<u8>>) -> Hosti
             }
         })
     });
-    let (shared, mut saved) = (s.clone(), 0.0);
+    let shared = s.clone();
     let keep: Keep = Box::new(move |g, seats, stop| {
         if g.lived < saved {
             saved = 0.0;
@@ -176,6 +183,9 @@ fn differ(c: &Client, t: &Truth) -> Vec<String> {
         }
     };
     say(v.opened != t.opened, "обысканные ящики");
+    say(v.kept != t.kept, "остатки в ящиках");
+    // Список приходит один раз; обысканный ящик вынесенным уже не считается.
+    say(v.bare.iter().filter(|c| !v.opened.contains(*c)).copied().collect::<Set<Cell>>() != t.bare, "вынесенные ящики");
     say(v.parts != t.parts, "детали машины");
     say(v.drops != t.drops, "вещи на земле");
     say(v.traps != t.traps, "ловушки");
@@ -400,7 +410,7 @@ pub fn run(a: &Args) -> Result<u32, String> {
             }
             let game = lock(&s.truth).as_ref().map_or(String::new(), |t| format!("день {}, живых тел {} из {}, правок {}, на земле {}{}", t.day, t.bodies.iter().filter(|b| b.1).count(), t.bodies.len(), t.edits.len(), t.drops.len(), if t.asleep { ", все спят" } else { "" }));
             println!("[{:4.1} мин] {game}, {:?}", t0.elapsed().as_secs_f32() / 60.0, *lock(&s.score));
-            println!("    сервер: тик {:.2} мс, худший {:.0}, дольше 10 мс {}, дольше 33 мс {} из {}; память {mem:.0} МБ", sv.tick_avg.as_secs_f32() * 1e3, sv.tick_max.as_secs_f32() * 1e3, sv.heavy, sv.late, sv.ticks);
+            println!("    сервер: тик {:.2} мс, худший {:.0}, дольше 10 мс {}, дольше 33 мс {} из {}; запись партии до {:.0} мс; память {mem:.0} МБ", sv.tick_avg.as_secs_f32() * 1e3, sv.tick_max.as_secs_f32() * 1e3, sv.heavy, sv.late, sv.ticks, lock(&s.saving).0.as_secs_f32() * 1e3);
             for (k, x) in st.iter().enumerate() {
                 let kbit = |a: u64, b: u64| a.saturating_sub(b) as f32 * 8.0 / 1000.0 / 60.0;
                 println!("    игрок {k}: {}, hp {:.0}, тел {}, приём {:.0} кбит/с (пик {:.0}), отдача {:.0}, поправок {} из {}, сверок {}, ошибок {}, возвращений {} (до {:.1} с), долгих кадров {}", x.phase, x.hp, x.bodies, kbit(x.traffic.got, old[k].got), x.peak as f32 * 8.0 / 1000.0, kbit(x.traffic.sent, old[k].sent), x.traffic.fixes.saturating_sub(old[k].fixes), x.traffic.checks.saturating_sub(old[k].checks), x.looks, x.bad.len(), x.backs, x.longest, x.slow);

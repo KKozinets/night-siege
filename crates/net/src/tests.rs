@@ -31,7 +31,7 @@ impl Inside {
             })
         });
         let setup = sim::Setup::new(seed, &Rules::standard());
-        Hosting { name: name.into(), setup, same_city: true, port: Some(0), mind: Some(mind), ..Default::default() }
+        Hosting { name: name.into(), setup, same_city: true, secret: Some(0), port: Some(0), mind: Some(mind), ..Default::default() }
     }
     /// Без ожидания: партия может ещё не идти.
     fn later(&self, f: impl FnOnce(&mut Game) + Send + 'static) {
@@ -340,7 +340,7 @@ fn cheaters() {
             n += f.last.is_some() as u32;
             let welcome = f.link.is_some();
             for m in f.poll(body) {
-                if let Msg::Load { seed } = m {
+                if let Msg::Load { seed, .. } = m {
                     let hash = if right { cs_hash(seed) } else { 1 };
                     f.link.as_mut().unwrap().push(&Ask::Built { seed, hash });
                 }
@@ -469,6 +469,8 @@ fn crowd_fits_the_wire() {
             }
             groups.append(&mut horde.groups);
         }
+        // Жильцы людных мест приходят сверх уличных стай, и от города к городу их число разное.
+        bodies.truncate(2240);
         (g.horde.bodies, g.horde.groups) = (bodies, groups);
     });
     // Каждый тик тела расставляются по кругам от 12 до 140 блоков и идут по ним.
@@ -592,6 +594,18 @@ fn solo_in_memory() {
     cs[0].pause(false);
     wait(&mut cs, "после паузы идёт", |cs| cs[0].view().time > t + 0.3);
     // Дверь перед лицом: подсказка приходит, E открывает ровно один раз.
+    // Свои шаги слышны по одному: их предсказывает клиент, а сервер хозяину не повторяет. Идём 3,2 блока в секунду, шаг каждые 1,9.
+    cs[0].take_fx();
+    let from = cs[0].view().time;
+    let mut steps = vec![];
+    spin(&mut cs, 6.0, |_| Input { go: [0.0, 1.0], ..Default::default() }, |cs| {
+        let (time, me) = (cs[0].view().time, cs[0].view().me.p);
+        steps.extend(cs[0].take_fx().into_iter().filter(|f| f.0 == Fx::Step && (0..3).all(|i| (f.1[i] - me[i]).abs() < 1.5)).map(|_| time));
+        false
+    });
+    let want = (cs[0].view().time - from) * 3.2 / 1.9;
+    assert!((steps.len() as f32 - want).abs() <= 1.5, "шагов {}, а должно быть {want}: {steps:?}", steps.len());
+    assert!(steps.windows(2).all(|w| w[1] - w[0] > 0.4), "два шага сразу: {steps:?}");
     let door = inside.ask(|g| {
         let me = g.players[0].p;
         let c = cell(me);
@@ -698,7 +712,7 @@ fn creator_chooses_the_party() {
     cs.push(join(&s, "Боря"));
     wait(&mut cs, "двое в лобби", |cs| cs.iter().all(|c| c.members().len() == 2));
     assert_eq!(cs[1].setup().seed, 11, "вошедший сразу видит настройки");
-    let want = sim::Setup { seed: 12, day: 10.0, density: 0.5, difficulty: sim::Difficulty::Hard, escape: true };
+    let want = sim::Setup { seed: 12, size: sim::Size::Small, day: 10.0, density: 0.5, difficulty: sim::Difficulty::Hard, escape: true };
     assert!(cs[1].choose(want).is_err() && !cs[1].can_choose());
     assert!(cs[0].choose(sim::Setup { density: f32::NAN, ..want }).unwrap_err().contains("Плотность"));
     cs.iter_mut().for_each(|c| c.ready(true));
@@ -1192,4 +1206,145 @@ fn party_survives_a_dropped_connection() {
     cut.store(false, Ordering::Relaxed);
     wait(&mut cs, "Боря вернулся", |cs| cs[1].phase() == Phase::Playing && cs[1].view().time > 0.0 && cs[1].view().me.up());
     assert!(cs[0].view().summary.is_none());
+}
+
+/// Содержимое ящиков решает сервер (M-08): по сиду его не вычислить, а приходит оно только тому, кто обыскал.
+#[test]
+fn boxes_are_a_secret_of_the_server() {
+    use sim::Item;
+    let inside = Inside::default();
+    let s = Server::start(Hosting { secret: None, ..inside.hosting("тайник", 8) }).unwrap();
+    let mut cs = vec![join(&s, "Аня")];
+    wait(&mut cs, "создатель в лобби", |cs| cs[0].phase() == Phase::Lobby);
+    // Второй игрок записывает всё, что ему прислали.
+    let mut f = Fake::new(&s);
+    let mut heard = String::new();
+    f.hello(GEN);
+    cs[0].ready(true);
+    let (mut asked, mut started) = (false, false);
+    wait(&mut cs, "партия началась", |cs| {
+        for m in f.poll(Body::None) {
+            if let Msg::Load { seed, size } = m {
+                f.link.as_mut().unwrap().push(&Ask::Built { seed, hash: crate::server::city_print(&citygen::City::shared(seed, size)) });
+            }
+            heard += &format!("{m:?}");
+        }
+        if let Some(l) = f.link.as_mut().filter(|_| !asked) {
+            l.push(&Ask::Ready(true));
+            asked = true;
+        }
+        if !started && cs[0].members().len() == 2 && cs[0].can_start() {
+            cs[0].start();
+            started = true;
+        }
+        cs[0].phase() == Phase::Playing && f.last.is_some()
+    });
+
+    let guess = Game::new(8).loot;
+    let real = inside.ask(|g| g.loot.clone());
+    let same = real.iter().filter(|(c, v)| guess[*c] == **v).count();
+    assert_eq!(real.len(), guess.len(), "ящики стоят на тех же местах");
+    let full = real.values().filter(|v| !v.is_empty()).count();
+    let hit = real.iter().filter(|(c, v)| !v.is_empty() && guess[*c] == **v).count();
+    println!("ящиков {}, совпало {same}, из {full} непустых угадано {hit}", real.len());
+    assert!(hit * 4 < full, "по сиду угадано {hit} из {full} непустых ящиков");
+
+    // Аня встаёт перед ящиком, где лежит магнитола.
+    let k = cs[0].view().k;
+    let look = inside.ask(move |g| {
+        g.horde.bodies.clear();
+        let boxes: Vec<Cell> = g.c.boxes.iter().map(|b| b.0).collect();
+        for at in boxes {
+            for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let c = [at[0] + x, at[1], at[2] + z];
+                if !g.c.w.stand(c) || g.c.notes.contains_key(&at) {
+                    continue;
+                }
+                g.players[k].p = mid(c);
+                let (e, m) = (g.players[k].eye(), mid(at));
+                let v = [m[0] - e[0], m[1] + 0.4 - e[1], m[2] - e[2]];
+                (g.players[k].yaw, g.players[k].pitch) = (math::atan2(-v[0], -v[2]), math::atan2(v[1], math::hypot(v[0], v[2])));
+                if g.target(k).is_some_and(|t| t.0 == at) {
+                    g.loot.insert(at, vec![Item::Boombox]);
+                    return Input { yaw: g.players[k].yaw, pitch: g.players[k].pitch, ..Default::default() };
+                }
+            }
+        }
+        panic!("ни к одному ящику не подойти");
+    });
+    let name = cs[0].rules().item(Item::Boombox).name.to_lowercase();
+    let told = |s: &str| s.contains("Boombox") || s.to_lowercase().contains(&name);
+    spin(&mut cs, 1.0, |_| look, |cs| {
+        heard += &format!("{:?}", f.poll(Body::None));
+        assert!(!cs[0].view().hint.as_deref().is_some_and(told), "подсказка выдала закрытый ящик: {:?}", cs[0].view().hint);
+        false
+    });
+    assert!(cs[0].view().hint.as_deref().is_some_and(|h| h.contains("обыскать")), "{:?}", cs[0].view().hint);
+    let done = spin(&mut cs, WAIT, |_| Input { hold: true, ..look }, |cs| {
+        heard += &format!("{:?}", f.poll(Body::None));
+        cs[0].view().me.has(Item::Boombox) == 1
+    });
+    assert!(done, "Аня нашла магнитолу");
+    spin(&mut cs, 0.5, still, |_| {
+        heard += &format!("{:?}", f.poll(Body::None));
+        false
+    });
+    assert!(heard.contains("Opened([") && !told(&heard), "второй игрок знает, что ящик обыскан, но не что в нём было");
+}
+
+/// Вынесенные, обысканные и обысканные не до конца ящики одинаковы у всех, у опоздавшего и после загрузки.
+#[test]
+fn searched_boxes_look_the_same_to_all() {
+    type Seen = [Vec<Cell>; 3];
+    fn sorted(l: impl Iterator<Item = Cell>) -> Vec<Cell> {
+        let mut v: Vec<Cell> = l.collect();
+        v.sort_unstable();
+        v
+    }
+    fn truth(g: &mut Game) -> Seen {
+        let all = || g.c.boxes.iter().map(|b| b.0);
+        [sorted(all().filter(|c| g.bare(*c))), sorted(all().filter(|c| g.opened.contains(c))), sorted(all().filter(|c| g.kept(*c)))]
+    }
+    fn seen(c: &Client) -> Seen {
+        let v = c.view();
+        // Вынесенный ящик, который потом обыскали, рисуется обысканным.
+        [sorted(v.bare.iter().filter(|c| !v.opened.contains(*c)).copied()), sorted(v.opened.iter().copied()), sorted(v.kept.iter().copied())]
+    }
+    let (inside, file) = (Inside::default(), File::default());
+    let host = Client::host("Кот", Hosting { keep: keep(&file), ..inside.hosting("первая", 5) }).unwrap().known_as(7);
+    let port = host.server_port().unwrap();
+    let mut cs = vec![host];
+    wait(&mut cs, "создатель вошёл", |cs| cs[0].phase() == Phase::Lobby);
+    cs.push(guest(port, "Аня", 11));
+    wait(&mut cs, "гость вошёл", |cs| cs[0].members().len() == 2);
+    begin(&mut cs);
+    let start = inside.ask(|g| {
+        g.horde.bodies.clear();
+        truth(g)
+    });
+    assert!(start[0].len() > 1000 && start[1].is_empty() && start[2].is_empty());
+    wait(&mut cs, "вынесенные видны", |cs| cs.iter().all(|c| seen(c) == start));
+    // Один ящик обыскали до дна, из другого взяли не всё, третий был пуст с самого начала.
+    let after = inside.ask(|g| {
+        let mut full: Vec<Cell> = g.loot.iter().filter(|l| l.1.len() > 1).map(|l| *l.0).collect();
+        full.sort_unstable();
+        let bare = *g.loot.keys().filter(|c| g.bare(**c)).min().unwrap();
+        g.loot.get_mut(&full[0]).unwrap().clear();
+        g.opened.extend([full[0], full[1], bare]);
+        truth(g)
+    });
+    assert_eq!((after[0].len() + 1, after[1].len(), after[2].len()), (start[0].len(), 3, 1));
+    wait(&mut cs, "обысканные видны", |cs| cs.iter().all(|c| seen(c) == after));
+    cs.remove(0);
+    wait(&mut cs, "гость узнал", |cs| all_in(cs, Phase::Lost(Why::Closed)));
+    drop(cs);
+
+    let host = Client::host("Кот", resume(&inside, &file, 0)).unwrap().known_as(7);
+    let port = host.server_port().unwrap();
+    let mut cs = vec![host];
+    wait(&mut cs, "создатель вошёл", |cs| cs[0].phase() == Phase::Lobby && cs[0].members().len() == 2);
+    cs.push(guest(port, "Аня", 11));
+    wait(&mut cs, "гость вернулся", |cs| cs[0].members()[1].here);
+    begin(&mut cs);
+    wait(&mut cs, "после загрузки всё так же", |cs| cs.iter().all(|c| seen(c) == after));
 }

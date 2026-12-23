@@ -66,6 +66,9 @@ pub struct Hosting {
     pub setup: sim::Setup,
     /// Следующая партия в том же городе. Иначе после конца партии сид новый.
     pub same_city: bool,
+    /// Чем раскладка вещей и тел отличается от той, что клиент может посчитать из сида. None — у каждой партии своя случайная.
+    /// Клиентам не отправлять. Some нужен проверкам, которым важна одна и та же раскладка.
+    pub secret: Option<u64>,
     pub rules: Rules,
     /// None — порт из общего списка, по которому лобби находят; Some(0) — любой свободный.
     pub port: Option<u16>,
@@ -79,7 +82,7 @@ impl Default for Hosting {
     /// Обычные настройки в случайном городе.
     fn default() -> Self {
         let rules = Rules::standard();
-        Hosting { name: String::new(), setup: sim::Setup::new(random(), &rules), same_city: false, rules, port: None, mind: None, resume: None, keep: None }
+        Hosting { name: String::new(), setup: sim::Setup::new(random(), &rules), same_city: false, secret: None, rules, port: None, mind: None, resume: None, keep: None }
     }
 }
 
@@ -309,6 +312,9 @@ struct Party {
     hash: u64,
     tick: u32,
     opened: Set<u32>,
+    /// Вынесенные до игроков и обысканные не до конца, как в `Msg::Bare` и `Msg::Kept`.
+    bare: Vec<u8>,
+    kept: Vec<u32>,
     parts: Vec<u32>,
     mind: Option<Mind>,
     /// Фаза шага и место тел в прошлом тике: ноги идут, а тело стоит — ломает преграду.
@@ -478,7 +484,7 @@ impl Host {
             let mut c = Conn::new(from, h.nonce, now);
             c.link.push(&Msg::Setup(self.hosting.setup));
             if let Stage::Play(Party { seed, .. }) | Stage::Building { seed, .. } = &self.stage {
-                c.link.push(&Msg::Load { seed: *seed });
+                c.link.push(&Msg::Load { seed: *seed, size: self.hosting.setup.size });
             }
             s.conn = Some(c);
             self.roster();
@@ -700,6 +706,7 @@ impl Host {
         let (setup, rules) = (self.hosting.setup, self.hosting.rules.clone());
         let seed = setup.seed;
         let resume = self.hosting.resume.clone();
+        let secret = self.hosting.secret.unwrap_or_else(random);
         let job = std::thread::spawn(move || {
             let g = match resume {
                 Some(r) => {
@@ -709,7 +716,7 @@ impl Host {
                     }
                     g
                 }
-                None => Game::start(setup, rules)?,
+                None => Game::start_secret(setup, rules, secret)?,
             };
             let hash = print(g.origin.blocks, g.origin.city);
             Ok((g, hash))
@@ -718,7 +725,7 @@ impl Host {
         for s in &mut self.slots {
             s.built = None;
             if let Some(c) = &mut s.conn {
-                c.link.push(&Msg::Load { seed });
+                c.link.push(&Msg::Load { seed, size: setup.size });
             }
         }
         self.roster();
@@ -779,7 +786,7 @@ impl Host {
         // Первый игрок уже есть, новые встают рядом с тем, кто играет.
         while game.players.len() < self.slots.len() && game.join().is_some() {}
         let mind = self.hosting.mind.as_mut().map(|m| m(&game));
-        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
+        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), bare: bare(&game), kept: vec![], parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
         for k in 0..self.slots.len() {
             enter(&mut party, &mut self.slots, k);
         }
@@ -943,6 +950,10 @@ pub fn city_print(c: &City) -> u64 {
     print(blocks.value(), city.value())
 }
 
+fn bare(g: &Game) -> Vec<u8> {
+    g.c.boxes.chunks(8).map(|l| l.iter().enumerate().fold(0, |b, (i, x)| b | u8::from(g.bare(x.0)) << i)).collect()
+}
+
 /// Впускает игрока k в партию: номер, имена и всё, что изменилось с её начала.
 fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     let names = slots.iter().map(|s| s.name.clone()).collect();
@@ -959,6 +970,8 @@ fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     for part in opened.chunks(MAX_BLOCKS) {
         l.push(&Msg::Opened(part.to_vec()));
     }
+    l.push(&Msg::Bare(p.bare.clone()));
+    l.push(&Msg::Kept(p.kept.clone()));
     l.push(&Msg::Parts(p.parts.clone()));
     for (t, s) in log {
         l.push(&Msg::Say(t, s));
@@ -982,6 +995,14 @@ impl Party {
             let new: Vec<u32> = g.opened.iter().map(|c| idx(*c) as u32).filter(|c| !self.opened.contains(c)).collect();
             self.opened.extend(&new);
             common.extend(new.chunks(MAX_BLOCKS).map(|b| Msg::Opened(b.to_vec())));
+        }
+        // Остаток бывает только в обысканных, а их за партию сотни.
+        let mut kept: Vec<u32> = g.opened.iter().filter(|c| g.kept(**c)).map(|c| idx(*c) as u32).collect();
+        kept.sort_unstable();
+        kept.truncate(MAX_BLOCKS);
+        if kept != self.kept {
+            self.kept.clone_from(&kept);
+            common.push(Msg::Kept(kept));
         }
         if g.parts != self.parts {
             self.parts.clone_from(&g.parts);
@@ -1066,6 +1087,7 @@ impl Party {
             day: g.day,
             sun: g.sun(),
             visible: g.visible(k),
+            air: air(g.weather.air),
             me: Me::new(me),
             mates: g.players.iter().enumerate().filter(|m| m.0 != k).map(|(n, p)| MateState::new(n, p, here.get(n) == Some(&true))).collect(),
             bottles: near(g.bottles.iter().map(|b| (b.p, b.v, b.item)), me.p),
@@ -1155,5 +1177,5 @@ fn ghoul(i: usize, b: &Ghoul, breaking: bool) -> BodyState {
         Mode::Look { .. } => 1,
         _ => 0,
     };
-    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed }
+    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed, lame: b.limps() }
 }

@@ -339,6 +339,7 @@ impl City {
                 }
             }
         }
+        let (door, had) = (u, self.boxes.len());
         let mut keep = vec![(u, area.z0)];
         for q in more {
             // Подсобка: дверь сквозь общую стену.
@@ -369,7 +370,35 @@ impl City {
             }
         }
         let rm = Room::new(area, keep);
-        if area.w() * area.d() >= 34 && self.r.chance(0.6) { self.shelves(p, y, rm, Kind::Shop) } else { self.parlour(p, y, rm) }
+        use crate::signs::{Shop, Trade};
+        let (x, z) = p.at(u, 0);
+        let trade = if area.w() * area.d() >= 34 && self.r.chance(0.6) {
+            self.shelves(p, y, rm, Kind::Shop);
+            self.apart(x, z, |c| c.r.pick(&[Trade::Food, Trade::Food, Trade::Food, Trade::Tools, Trade::Clothes]))
+        } else {
+            match self.parlour(p, y, rm) {
+                0 | 1 => self.apart(x, z, |c| c.r.pick(&[Trade::Cafe, Trade::Cafe, Trade::Bar])),
+                2 => Trade::Drugs,
+                _ => Trade::Hair,
+            }
+        };
+        // На полках то, что обещает вывеска.
+        for k in had..self.boxes.len() {
+            let (c, kind, theme) = &mut self.boxes[k];
+            match trade {
+                Trade::Tools => *kind = Kind::Garage,
+                Trade::Bar => *theme = Theme::Drunk,
+                Trade::Drugs => *kind = Kind::Mall,
+                Trade::Clothes => {
+                    *kind = Kind::Mall;
+                    if self.w.get(*c) == B::Shelf {
+                        self.w.put(c[0], c[1], c[2], B::Wardrobe);
+                    }
+                }
+                Trade::Food | Trade::Cafe | Trade::Hair => {}
+            }
+        }
+        self.shops.push(Shop { p, y, span: (area.x0, area.x1), door, trade });
     }
 
     /// Балкон квартиры, если он положен этому дому и этажу.

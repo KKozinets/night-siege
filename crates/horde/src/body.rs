@@ -1,11 +1,16 @@
 //! Одно тело: как оно ходит, ломает двери, бьёт и что делает без приказа.
 use crate::*;
+use path::ledge;
 use ring::{LANE, NEAR, REACH, Spot, settle};
 
 /// После удара тело собирается с силами: в эту щель человек бьёт в ответ или вырывается.
 const AGAIN: f32 = 0.7;
 /// Скорость на приставной и пожарной лестнице. Человек лезет со скоростью 2.8.
 const CLIMB: f32 = 1.6;
+/// Скорость через подоконник и низкий забор: тело опирается руками и переваливается.
+const OVER: f32 = 1.3;
+/// Насколько медленнее идёт тело с перебитой ногой.
+const LIMP: f32 = 0.6;
 /// Как быстро тело поворачивается, осматривая комнату, радиан в секунду.
 const AROUND: f32 = 3.0;
 /// Столько секунд после оглушения новый удар ранит, но не сбивает.
@@ -14,6 +19,8 @@ pub(crate) const STEADY: f32 = 0.9;
 const CLAWS: usize = 2;
 /// Раз в столько секунд тело, проверяющее место, идёт дальше.
 const SNOOP: f32 = 4.0;
+/// С такой уверенности тело без дела поворачивается туда, где ему кого-то видно.
+pub(crate) const GUESS: f32 = 0.35;
 /// Так близко к упавшему тело стоит и ждёт тех, кто придёт его поднять.
 const BESIDE: f32 = 6.0;
 /// Дольше этого тело погони не ждёт, пока освободится клетка впереди: протискивается мимо.
@@ -55,6 +62,8 @@ pub struct Body {
     /// Больше нуля — оглушено столько секунд; меньше — сколько прошло с тех пор.
     pub stun: f32,
     pub hit: f32,
+    /// Насколько перебита нога: 0 — цела, 1 — волочится.
+    pub lame: f32,
     /// Секунд до следующего замаха после удара.
     recover: f32,
     /// Фаза шага для анимации.
@@ -71,7 +80,9 @@ pub struct Body {
     pub(crate) off: [f32; 2],
     pub(crate) turn: f32,
     /// Своя скорость: одни волочат ноги, другие идут бодрее.
-    pace: f32,
+    pub(crate) pace: f32,
+    /// Бежит туда, где громко шумели.
+    pub(crate) rush: bool,
     /// В какую сторону тело обходит человека в этой погоне. None — идёт прямо.
     flank: Option<Side>,
     /// Место у цели погони. Считается заново каждый шаг.
@@ -97,6 +108,7 @@ impl Body {
             missed: false,
             stun: -STEADY,
             hit: 0.0,
+            lame: 0.0,
             recover: 0.0,
             walk: r.f() * 6.0,
             speed: 0.0,
@@ -110,6 +122,7 @@ impl Body {
             off: [r.f() * 0.5 - 0.25, r.f() * 0.5 - 0.25],
             turn: r.f() * 6.28,
             pace: 0.86 + r.f() * 0.26,
+            rush: false,
             flank: None,
             spot: None,
         }
@@ -121,9 +134,14 @@ impl Body {
     pub fn alive(&self) -> bool {
         self.mode != Mode::Dead
     }
+    /// Хромает так, что это видно.
+    pub fn limps(&self) -> bool {
+        self.lame > 0.15
+    }
     /// Пойти проверить место и осмотреться там t секунд.
     pub(crate) fn check(&mut self, at: u32, t: f32, lost: bool) {
         self.mode = Mode::Look { at, t, lost };
+        self.rush = false;
         self.path.clear();
         self.want = Some(at);
     }
@@ -186,6 +204,8 @@ impl Horde {
         }
         b.stun = (b.stun - dt).max(-STEADY);
         let pace = &env.tune.pace;
+        let kind = env.tune.breeds.of(b.breed);
+        let legs = 1.0 - LIMP * b.lame;
         let run = match b.mode {
             Mode::Chase => {
                 let Some(k) = b.target else { return };
@@ -269,13 +289,14 @@ impl Horde {
                     }
                     return;
                 }
-                if lost { pace.seek } else { pace.look }
+                if lost || b.rush { pace.seek } else { pace.look }
             }
             Mode::Duty => {
                 if b.path.is_empty() && b.want.is_none() {
                     b.rest -= dt;
                     // При обыске в комнате осматриваются кругом.
-                    let search = matches!(self.groups[b.group].task, Task::Search { .. });
+                    // Почудилось что-то — оборачиваются туда и всматриваются (`turn` ставит зрение), а не крутятся дальше.
+                    let search = matches!(self.groups[b.group].task, Task::Search { .. }) && b.aware <= GUESS;
                     b.yaw = if search { (b.yaw + dt * AROUND) % std::f32::consts::TAU } else { turn_to(b.yaw, b.turn, dt * 2.5) };
                     if b.rest <= 0.0 {
                         self.duty(env, i);
@@ -286,7 +307,7 @@ impl Horde {
                 if matches!(g.task, Task::Rest) || g.arrived && matches!(g.task, Task::Guard | Task::Go) { pace.roam } else { pace.march }
             }
             Mode::Dead => return,
-        } * b.pace;
+        } * b.pace * legs * if b.mode == Mode::Duty || matches!(b.mode, Mode::Look { lost: false, .. }) { kind.speed.min(1.0) } else { kind.speed };
         let b = &self.bodies[i];
         if b.path.is_empty() {
             let (a, Some(w)) = (b.node, b.want) else { return };
@@ -333,7 +354,7 @@ impl Horde {
             b.walk += dt * 6.0;
             let hp = env.boards.entry(c).or_insert(if block == B::Glass { 2.0 } else { 16.0 });
             let old = *hp;
-            *hp -= dt * 2.2;
+            *hp -= dt * 2.2 * kind.force;
             if *hp <= 0.0 {
                 env.boards.remove(&c);
                 if matches!(block, B::Planks | B::Glass) {
@@ -372,8 +393,9 @@ impl Horde {
         let h = env.nav.cells[self.bodies[i].node as usize];
         if (h[0], h[2]) == (c[0], c[2]) && h[1] != c[1] {
             let b = &mut self.bodies[i];
-            let s = CLIMB * dt;
-            (b.speed, b.walk) = (CLIMB, b.walk + s * 2.4);
+            let up = CLIMB * legs * kind.speed.min(1.0);
+            let s = up * dt;
+            (b.speed, b.walk) = (up, b.walk + s * 2.4);
             for (k, to) in [(0, c[0] as f32 + 0.5), (2, c[2] as f32 + 0.5)] {
                 b.p[k] += (to - b.p[k]).clamp(-s, s);
             }
@@ -402,6 +424,10 @@ impl Horde {
         let to = [c[0] as f32 + 0.5 + b.off[0] * k, c[1] as f32, c[2] as f32 + 0.5 + b.off[1] * k];
         let v = [to[0] - b.p[0], to[2] - b.p[2]];
         let l = (v[0] * v[0] + v[1] * v[1]).sqrt();
+        // Из-за одного тела на подоконнике ждут и остальные: у окна человек выигрывает время.
+        let h = env.nav.cells[b.node as usize];
+        let way = [c[0] - h[0], c[2] - h[2]];
+        let run = if h[1] != c[1] && (ledge(&env.city.w, c, way) || ledge(&env.city.w, h, way)) { run.min(OVER * legs) } else { run };
         let s = run * dt;
         b.speed = run;
         b.walk += s * 2.4;
@@ -451,7 +477,11 @@ impl Horde {
         let g = self.bodies[i].group;
         let p = self.bodies[i].p;
         // Найденные убитые мест не занимают: их выход закроет следующий.
-        let id = self.bodies[..i].iter().filter(|b| b.group == g && (b.alive() || b.missed)).count();
+        // Две стаи, посланные вместе окружить один дом, делят места между собой, а не встают по двое на одно.
+        let mine = &self.groups[g];
+        let twin: Vec<bool> = self.groups.iter().enumerate().map(|(k, o)| k == g || matches!((&o.task, &mine.task), (Task::Surround, Task::Surround)) && o.place.is_some() && o.place == mine.place).collect();
+        let id = self.bodies[..i].iter().filter(|b| twin[b.group] && (b.alive() || b.missed)).count();
+        let size = self.bodies.iter().filter(|b| b.group == g && (b.alive() || b.missed)).count();
         let spots = self.groups[g].spots.clone();
         if spots.is_empty() {
             self.bodies[i].rest = 3.0;
@@ -482,7 +512,7 @@ impl Horde {
             Task::Ambush | Task::Surround => {
                 // У кольца первыми в списке выходы дома: их закрывают раньше, чем встают вокруг.
                 let ring = matches!(self.groups[g].task, Task::Surround);
-                let s = if ring { spots[id % spots.len()] } else { spots[id * spots.len() / PER.max(id + 1) % spots.len()] };
+                let s = if ring { spots[id % spots.len()] } else { spots[id * spots.len() / PER.max(size) % spots.len()] };
                 let c = env.nav.cells[s as usize];
                 let place = self.groups[g].place.map(|k| env.city.places[k].r);
                 let look = match place {

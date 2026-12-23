@@ -76,6 +76,8 @@ fn runner_outruns_walker_does_not() {
         let back = [c[0] as f32 + 0.5 + math::sin(yaw) * 4.0, c[1] as f32, c[2] as f32 + 0.5 + math::cos(yaw) * 4.0];
         let n = g.nav.snap(cell(back)).unwrap();
         g.horde.put(0, mid(g.nav.cells[n as usize]), n, 0);
+        // Речь об обычном теле: раненое отстаёт и от идущего.
+        g.horde.bodies[0].breed = Breed::Plain;
         run(&mut g, 9.0, Input { yaw, go: [0.0, 1.0], run: go, ..Default::default() });
         (dist(g.horde.bodies[0].p, g.players[0].p), g.horde.bodies[0].mode == Mode::Chase)
     };
@@ -183,6 +185,18 @@ fn low_perch_is_not_safe() {
     assert!(g.players[0].hp < 100.0, "тело стоит под забором и не бьёт: человек {:?}, тело {:?} {:?} замах {}", g.players[0].p, b.p, b.mode, b.hit);
 }
 
+/// Все связи графа путей двусторонние. Поле шагов считают от человека, а тела идут по нему к человеку: со связью в одну сторону
+/// погоня вставала у подножия пожарной лестницы, а человек висел над ней сутками.
+#[test]
+fn every_step_has_a_way_back() {
+    for seed in [3, 8] {
+        let g = Game::new(seed);
+        let near = |n: u32| g.nav.near[n as usize].into_iter().filter(|m| *m != NONE);
+        let odd = (0..g.nav.cells.len() as u32).find_map(|n| near(n).find(|&m| !near(m).any(|k| k == n)).map(|m| (g.nav.cells[n as usize], g.nav.cells[m as usize])));
+        assert_eq!(odd, None, "сид {seed}: туда можно, обратно нельзя");
+    }
+}
+
 /// Крыша с пожарной лестницей — передышка, а не убежище: стая видела, куда человек полез, поднимается следом и достаёт.
 #[test]
 fn roof_is_not_safe() {
@@ -269,7 +283,7 @@ fn uniforms_are_tougher() {
     let in_station: Vec<Breed> = g.horde.bodies.iter().filter(|b| g.horde.groups[b.group].place == Some(station)).map(|b| b.breed).collect();
     assert!(in_station.len() >= 6 && in_station.iter().all(|b| *b == Breed::Police));
     let street = g.horde.bodies.iter().filter(|b| !g.horde.groups[b.group].lair);
-    let armed = street.clone().filter(|b| b.breed != Breed::Plain).count();
+    let armed = street.clone().filter(|b| matches!(b.breed, Breed::Police | Breed::Soldier)).count();
     assert!(armed * 5 < street.count(), "на улицах слишком много военных: {armed}");
 }
 
@@ -309,6 +323,62 @@ fn crowd_makes_a_ring() {
     println!("сторон из восьми и доля стоящих друг в друге: {all:?}");
     assert!(all.iter().filter(|a| a.0 >= 6).count() >= 5, "подошли с одной стороны: {all:?}");
     assert!(all.iter().filter(|a| a.1 < 0.25).count() >= 5, "стоят друг в друге: {all:?}");
+}
+
+/// Человек в комнате с одной запертой дверью: толпа ломает вход, входит друг за другом и расходится по комнате.
+#[test]
+fn crowd_comes_through_a_door_one_by_one() {
+    let (mut all, mut stacked) = (0, 0);
+    for seed in [3, 5, 6] {
+        let mut g = Game::new(seed);
+        // Комната на первом этаже с единственной дверью не у самого человека.
+        let (n, door) = (0..g.nav.cells.len() as u32).step_by(7).find_map(|n| {
+            let c = g.nav.cells[n as usize];
+            if c[1] != G + 1 || c[0] < 300 || c[2] < 300 || g.c.w.get(c) != B::Air || !g.main(n) || !g.roofed(c) {
+                return None;
+            }
+            let (mut room, mut doors, mut k) = (vec![n], std::collections::BTreeSet::new(), 0);
+            while k < room.len() && room.len() <= 40 {
+                for m in g.nav.near[room[k] as usize].into_iter().filter(|m| *m != NONE) {
+                    if g.c.w.get(g.nav.cells[m as usize]) != B::Air {
+                        doors.insert(m);
+                    } else if !room.contains(&m) {
+                        room.push(m);
+                    }
+                }
+                k += 1;
+            }
+            let door = g.nav.cells[*doors.first()? as usize];
+            ((14..=40).contains(&room.len()) && doors.len() == 1 && g.c.w.get(door) == B::Door && dist(mid(door), mid(c)) > 3.0).then_some((n, door))
+        }).expect("комната с одной дверью");
+        let me = mid(g.nav.cells[n as usize]);
+        let far = g.nav.field(n, 40);
+        let from: Vec<u32> = (0..far.len() as u32).filter(|&m| (15..40).contains(&far[m as usize]) && g.main(m)).step_by(3).take(14).collect();
+        assert_eq!(from.len(), 14);
+        g.c.w.set_door(door, B::Locked);
+        (g.players[0].p, g.players[0].asleep) = (me, None);
+        g.horde.bodies.truncate(from.len());
+        for (k, &m) in from.iter().enumerate() {
+            g.horde.put(k, mid(g.nav.cells[m as usize]), m, 0);
+        }
+        for _ in 0..160 {
+            let i = Input::idle(&g.players[0]);
+            for _ in 0..8 {
+                // Погоня знает, где он, сколько бы ни ломала дверь.
+                g.horde.bodies.iter_mut().for_each(|b| (b.sees, b.since) = (true, 0.0));
+                g.step(DT, &[i]);
+                g.players[0].hp = 100.0;
+                g.players[0].health = Health::default();
+            }
+            let on: Vec<V3> = g.horde.bodies.iter().map(|b| b.p).filter(|p| dist(*p, me) < 12.0).collect();
+            all += on.len();
+            stacked += on.iter().enumerate().filter(|(a, p)| on.iter().enumerate().any(|(b, q)| *a != b && dist(**p, *q) < 0.45)).count();
+        }
+        let near = g.horde.bodies.iter().filter(|b| dist(b.p, me) < 7.0).count();
+        println!("сид {seed}: у человека {near} из 14, у дома {all}, друг в друге {stacked}");
+        assert!(near >= 10, "сид {seed}: внутрь прошли только {near}");
+    }
+    assert!(stacked * 10 < all, "в дверях стоят друг в друге: {stacked} из {all}");
 }
 
 /// Частыми слабыми ударами нельзя держать тело оглушённым: между ними оно успевает ударить.

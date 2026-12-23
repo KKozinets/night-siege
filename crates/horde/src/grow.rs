@@ -11,7 +11,7 @@ impl Horde {
         if (lived / every as f64) as u32 <= self.grown || lived as u64 == (lived - dt as f64).max(0.0) as u64 {
             return;
         }
-        if self.bodies.iter().filter(|b| b.alive()).count() + PER > t.most {
+        if self.bodies.iter().filter(|b| b.alive()).count() + PER > (t.most as f32 * env.city.size.share()) as usize {
             // Место в городе кончилось: убитых заменит следующая стая, долг не копится.
             self.grown += 1;
             return;
@@ -25,7 +25,9 @@ impl Horde {
             let p = mid(env.nav.cells[n as usize]);
             humans.iter().filter(|h| h.alive).all(|h| dist(h.p, p) >= t.near && ![1.6, 0.8].iter().any(|y| env.city.w.sees(h.eye, [p[0], p[1] + y, p[2]])))
         };
-        let at = (0..doors.len()).filter_map(|k| env.nav.snap(doors[(from + k) % doors.len()])).filter(|&n| env.links[n as usize] != FAR).find(|&n| Self::ground(env, n, &Task::Rest).into_iter().all(hidden));
+        // Прошлая стая могла ещё не разойтись: на неё новую не ставят.
+        let full: Set<u32> = self.bodies.iter().filter(|b| b.alive()).map(|b| b.node).collect();
+        let at = (0..doors.len()).filter_map(|k| env.nav.snap(doors[(from + k) % doors.len()])).filter(|&n| env.links[n as usize] != FAR).find(|&n| Self::ground(env, n, &Task::Rest).into_iter().all(|n| hidden(n) && !full.contains(&n)));
         if let Some(at) = at {
             self.grown += 1;
             self.pack(env, at, Task::Rest, PER);

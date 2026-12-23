@@ -6,13 +6,18 @@ use crate::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) enum News {
     /// Шум слышали несколько тел: у них один номер, доходит первая весть.
-    Noise { id: u32, what: String, quiet: bool, at: Cell, near: bool, err: f32 },
+    /// all — такой громкий, что на него сходится вся округа.
+    Noise { id: u32, what: String, quiet: bool, at: Cell, near: bool, err: f32, all: bool },
     Door(Cell),
     Box(Cell),
+    Clue(Clue, Cell),
     Car,
     /// Номер мёртвого тела.
     Corpse(usize),
 }
+
+/// Пятна крови ближе этого к найденному и старше его уже не нужны.
+const TRAIL: f32 = 8.0;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Note {
@@ -42,11 +47,15 @@ impl Horde {
             let Note { body, news, .. } = self.notes.remove(k);
             let g = self.bodies[body].group;
             match news {
-                News::Noise { id, what, quiet, at, near, err } => {
+                News::Noise { id, what, quiet, at, near, err, all } => {
                     self.notes.retain(|n| !matches!(n.news, News::Noise { id: o, .. } if o == id));
                     env.events.push(Event::Noise { what, quiet, at, g, near, err });
-                    if !quiet {
-                        self.rush(env, at);
+                    let Reflex { bodies, radius } = env.tune.reflex;
+                    let act = &env.tune.hearing.act;
+                    if all {
+                        self.rush(env, at, act.gather.most, act.district);
+                    } else if !quiet {
+                        self.rush(env, at, bodies, radius);
                     }
                 }
                 News::Door(c) => {
@@ -57,6 +66,13 @@ impl Horde {
                     self.traces.boxes.retain(|d| *d != c);
                     env.events.push(Event::Trace { g, at: c, what: "выпотрошенный ящик".into() });
                 }
+                News::Clue(kind, c) => {
+                    let marks = &mut self.traces.marks;
+                    let t = marks.iter().find(|m| m.kind == kind && m.at == c).map_or(env.time, |m| m.t);
+                    // Кровь ведёт к человеку: старые пятна рядом больше ничего не скажут, свежие зовут дальше.
+                    marks.retain(|m| m.kind != kind || m.at != c && (kind != Clue::Blood || m.t > t || dist(mid(m.at), mid(c)) > TRAIL));
+                    env.events.push(Event::Trace { g, at: c, what: kind.name().into() });
+                }
                 News::Car => env.events.push(Event::Trace { g, at: env.city.car, what: "машина, которую кто-то чинит".into() }),
                 News::Corpse(i) => {
                     let b = &mut self.bodies[i];
@@ -64,16 +80,15 @@ impl Horde {
                         b.missed = false;
                         let (at, age) = (cell(b.p), env.time - b.since);
                         env.events.push(Event::Corpse { g, at, age });
-                        self.rush(env, at);
+                        self.rush(env, at, env.tune.reflex.bodies, env.tune.reflex.radius);
                     }
                 }
             }
         }
     }
 
-    /// Рефлекс стаи: ближайшие свободные тела идут проверить место. Засада с места не сходит.
-    fn rush(&mut self, env: &Env, at: Cell) {
-        let Reflex { bodies, radius } = env.tune.reflex;
+    /// Рефлекс стаи: ближайшие свободные тела, не дальше radius, идут проверить место, пока там не станет bodies. Засада с места не сходит.
+    fn rush(&mut self, env: &Env, at: Cell, bodies: usize, radius: f32) {
         let p = mid(at);
         let there = |b: &Body| matches!(b.mode, Mode::Look { at, .. } if dist(mid(env.nav.cells[at as usize]), p) < 16.0);
         let need = bodies.saturating_sub(self.bodies.iter().filter(|b| b.alive() && there(b)).count());

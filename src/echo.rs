@@ -5,7 +5,7 @@ use bevy::{
     prelude::*,
 };
 use std::{num::NonZero, sync::Arc, time::Duration};
-use world::{B, World};
+use world::{B, Rng, World};
 
 /// Отсчётов в секунду у всех звуков игры.
 pub const RATE: u32 = 32_000;
@@ -14,7 +14,7 @@ const TRAVEL: f32 = 1.0 / 343.0;
 /// Дальше этого стен не ищем: такой отзвук уже не комната.
 const REACH: f32 = 26.0;
 /// Слабее этого эхо не слышно, и считать его незачем.
-const FAINT: f32 = 0.1;
+const FAINT: f32 = 0.08;
 /// Линий задержки. Меньше восьми слышны как звон трубы.
 const LINES: usize = 8;
 
@@ -32,11 +32,11 @@ pub struct Room {
 /// Какую долю звука забирает поверхность.
 fn soaks(b: B) -> f32 {
     match b {
-        B::Concrete | B::Panel | B::PanelB | B::PanelT | B::Tile | B::Granite | B::Metal | B::Profile | B::Brick | B::BrickY | B::BrickW | B::Glass | B::CarBody | B::Locker | B::Stair | B::Walk | B::Asphalt | B::Paver => 0.05,
+        B::Concrete | B::Panel | B::PanelB | B::PanelT | B::Tile | B::Granite | B::Metal | B::Profile | B::Brick | B::BrickY | B::BrickW | B::Glass | B::Grate | B::CarBody | B::Locker | B::Stair | B::Walk | B::Asphalt | B::Paver => 0.05,
         B::Stucco | B::StuccoG | B::StuccoR | B::StuccoB | B::StuccoY | B::Clinker | B::Siding | B::Lino | B::Bath | B::Stove | B::Sink | B::Fridge => 0.09,
         B::Wood | B::WoodD | B::Floor | B::Parquet | B::Door | B::Locked | B::Boards | B::Planks | B::Log | B::Table => 0.16,
         B::Wallpaper => 0.22,
-        B::Carpet | B::Cloth | B::Bed | B::Sofa | B::Snow | B::Grass | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Crop | B::Slime => 0.6,
+        B::Carpet | B::Cloth | B::Bed | B::Sofa | B::Snow | B::Grass | B::Chalk | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Crop | B::Slime => 0.6,
         // Мебель, полки, ящики: рассеивают и глушат.
         _ => 0.3,
     }
@@ -62,7 +62,7 @@ impl Room {
         let sides = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
         for d in corners.chain(sides) {
             // Сквозь стекло видно, но звук от него отскакивает.
-            match w.ray(at.into(), d.into(), REACH, |b| !b.clear() || b == B::Glass) {
+            match w.ray(at.into(), d.into(), REACH, |b| !b.clear() || matches!(b, B::Glass | B::Grate)) {
                 Some((c, _, far)) => {
                     path += far;
                     soak += soaks(w.get(c));
@@ -76,12 +76,13 @@ impl Room {
         }
         let (size, soak) = ((path / 14.0 * 1.2).clamp(1.2, 16.0), soak / 14.0);
         let secs = (0.04 * size / soak).min(3.2);
-        let wet = 0.62 * (1.0 - soak).powi(4) * (secs / 0.9).min(1.0).sqrt();
+        let wet = 0.48 * (1.0 - soak).powi(4) * (secs / 0.9).min(1.0).sqrt();
         if wet < FAINT { Self::OPEN } else { Room { size, secs, wet } }
     }
 }
 
-/// Отзвук: восемь линий задержки, выход каждой расходится по всем остальным.
+/// Отзвук: восемь линий задержки, выход каждой расходится по всем остальным. Прежде чем попасть в линию, звук
+/// дробится на вразброс стоящие отражения: иначе он возвращается одинаковыми щелчками и звенит, как жесть.
 pub struct Hall {
     line: [Vec<f32>; LINES],
     at: [usize; LINES],
@@ -90,29 +91,57 @@ pub struct Hall {
     low: [f32; LINES],
     dark: f32,
     feed: f32,
+    /// Недавний звук и первые отражения каждой линии: сколько отсчётов назад и с какой силой.
+    past: [f32; PAST],
+    now: usize,
+    first: [[(usize, f32); FIRST]; LINES],
+    /// Стена никогда не возвращает верха целиком.
+    soft: Wall,
 }
+/// Отражений на линию и за сколько секунд они все приходят.
+const FIRST: usize = 8;
+const SPREAD: f32 = 0.035;
+/// Степень двойки больше `SPREAD` секунд.
+const PAST: usize = 2048;
+/// Выше этого стены почти не отражают, герц.
+const BRIGHT: f32 = 3200.0;
+
 impl Hall {
     pub fn new(r: Room) -> Self {
-        let base = (r.size * TRAVEL * 1.4).clamp(0.009, 0.045) * RATE as f32;
-        let len: [usize; LINES] = [1.0, 1.127, 1.273, 1.409, 1.571, 1.733, 1.891, 2.069].map(|k| (base * k) as usize | 1);
-        let keep = len.map(|n| 10f32.powf(-3.0 * n as f32 / (r.secs.max(0.05) * RATE as f32)));
+        let rate = RATE as f32;
+        let mut dice = Rng::new(3);
+        let base = (r.size * TRAVEL * 1.6).clamp(0.028, 0.05) * rate;
+        // Длины неровные: у ровного ряда повторы складываются в тон.
+        let len: [usize; LINES] = std::array::from_fn(|i| (base * 2.4f32.powf(i as f32 / (LINES - 1) as f32) * (0.95 + 0.1 * dice.f())) as usize | 1);
+        let fall = |n: usize| 10f32.powf(-3.0 * n as f32 / (r.secs.max(0.05) * rate));
+        let keep = len.map(fall);
+        let first = std::array::from_fn(|_| {
+            std::array::from_fn(|j| {
+                let back = ((j as f32 + dice.f()) / FIRST as f32 * SPREAD * rate) as usize;
+                (back, fall(back) * if dice.chance(0.5) { 1.0 } else { -1.0 } / (FIRST as f32).sqrt())
+            })
+        });
         // Долгий отзвук копит больше силы: вход убавлен настолько, чтобы громкость задавал только `wet`.
         let mean = keep.iter().sum::<f32>() / LINES as f32;
         // Верха стихают примерно вдвое быстрее.
         let dark = (-20.0 * mean.log10() * 0.27).clamp(0.05, 0.5);
-        Hall { line: len.map(|n| vec![0.0; n]), at: [0; LINES], keep, low: [0.0; LINES], dark, feed: r.wet * (1.0 - mean * mean).sqrt() }
+        Hall { line: len.map(|n| vec![0.0; n]), at: [0; LINES], keep, low: [0.0; LINES], dark, feed: r.wet * (1.0 - mean * mean).sqrt(), past: [0.0; PAST], now: 0, first, soft: Wall::new(BRIGHT) }
     }
     /// Отзвук слева и справа.
     pub fn step(&mut self, x: f32) -> [f32; 2] {
-        let mut out = [0.0; LINES];
+        self.now = (self.now + 1) % PAST;
+        self.past[self.now] = self.soft.step(x) * self.feed;
         for i in 0..LINES {
             self.low[i] += (self.line[i][self.at[i]] * self.keep[i] - self.low[i]) * (1.0 - self.dark);
         }
-        out.copy_from_slice(&self.low);
+        let mut out = self.low;
         let spread = out.iter().sum::<f32>() * 2.0 / LINES as f32;
         for i in 0..LINES {
-            self.line[i][self.at[i]] = out[i] - spread + x * self.feed;
+            let hit = self.first[i].iter().map(|(back, gain)| self.past[(self.now + PAST - back) % PAST] * gain).sum::<f32>();
+            self.line[i][self.at[i]] = out[i] - spread + hit;
             self.at[i] = (self.at[i] + 1) % self.line[i].len();
+            // Первые отражения слышны сразу, не дожидаясь своей линии.
+            out[i] += hit * 0.7;
         }
         [out[0] - out[2] + out[4] - out[6], out[1] - out[3] + out[5] - out[7]]
     }
@@ -304,6 +333,26 @@ mod tests {
                 assert!(late > 0.0, "{size} {secs}");
                 assert!(s.iter().all(|v| v.abs() <= 1.2) && s.last().unwrap().abs() < 1e-3, "{size} {secs}");
             }
+        }
+    }
+
+    /// Отзвук не звенит: после щелчка возвращается россыпь отражений, а не десяток одинаковых щелчков,
+    /// и ни на каком сдвиге хвост не повторяет сам себя.
+    #[test]
+    fn echo_does_not_ring() {
+        for (size, secs) in [(2.6, 0.55), (2.8, 1.5), (9.0, 2.0)] {
+            let mut hall = Hall::new(Room { size, secs, wet: 0.5 });
+            let s: Vec<f32> = (0..RATE as usize * 3 / 20).map(|i| hall.step(if i == 0 { 1.0 } else { 0.0 }).iter().sum()).collect();
+            let mut early: Vec<f32> = s[..RATE as usize / 20].iter().map(|v| v * v).collect();
+            early.sort_by(|a, b| b.total_cmp(a));
+            let spikes = early[..16].iter().sum::<f32>() / early.iter().sum::<f32>();
+            assert!(spikes < 0.35, "{size}: в шестнадцати щелчках {spikes}");
+            // Громкость хвоста выровнена, чтобы сравнивать начало с концом.
+            let level: Vec<f32> = s.windows(640).map(|w| (w.iter().map(|v| v * v).sum::<f32>() / 640.0).sqrt() + 1e-9).collect();
+            let flat: Vec<f32> = s[320..].iter().zip(&level).map(|(v, l)| v / l).collect();
+            let own: f32 = flat.iter().map(|v| v * v).sum();
+            let same = (96..1920).map(|d| (flat.iter().zip(&flat[d..]).map(|(a, b)| a * b).sum::<f32>() / own).abs()).fold(0.0, f32::max);
+            assert!(same < 0.22, "{size}: повтор {same}");
         }
     }
 

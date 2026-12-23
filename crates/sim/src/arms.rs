@@ -91,7 +91,10 @@ impl Game {
             self.players[k].kills += 1;
         } else if zone == Zone::Leg {
             let b = &mut self.horde.bodies[i];
-            b.stun = b.stun.max(z.leg_stun);
+            let kind = self.rules.horde.breeds.of(b.breed);
+            b.stun = b.stun.max(z.leg_stun * kind.daze);
+            let k = damage * z.leg / kind.hp * z.leg_lame;
+            self.horde.maim(i, k);
         }
         s.dead
     }
@@ -168,6 +171,7 @@ impl Game {
             self.launch(k, w, round, 1.0, spread);
         } else {
             self.fx.push((Fx::Shot, p));
+            self.horde.traces.leave(Clue::Shells, cell(p), self.time);
             let spec = self.rules.rounds[round as usize].clone().expect("патрон описан в weapons.ron");
             for _ in 0..spec.pellets {
                 let d = self.scatter(d, spread + spec.spread);

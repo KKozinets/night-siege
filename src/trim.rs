@@ -307,7 +307,7 @@ fn window(x: &Ctx, c: Cell, out: &mut Out) {
     let (w, h) = (q.w * Q, q.h * Q);
     let g = x.glow(c);
     // Переплёт: бруски на стыках стёкол, видны и из комнаты.
-    let glass = |a: i32, y: i32| x.get(up(far(c, e, a), y)) == B::Glass;
+    let glass = |a: i32, y: i32| x.get(up(far(c, e, a), y)) != B::Planks;
     let dir = (2 - q.axis) * 2;
     for a in 1..q.w {
         if (0..q.h).all(|y| glass(a - 1, y) && glass(a, y)) {

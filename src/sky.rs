@@ -1,7 +1,8 @@
 //! Небо, солнце, луна и туман по часам партии.
-use crate::{Phase, mesher::S, player::Eye, quality::Quality, session::Session};
+use crate::{Phase, mesher::S, player::Eye, quality::Quality, session::Session, weather::{Gloom, Painted}};
 use bevy::{
     asset::embedded_asset,
+    camera::Exposure,
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, FogVolume, NotShadowCaster, NotShadowReceiver, VolumetricFog, VolumetricLight},
     prelude::*,
     render::render_resource::{AsBindGroup, ShaderType},
@@ -9,13 +10,31 @@ use bevy::{
 };
 use std::f32::consts::PI;
 
-#[derive(Clone, Copy, Default, ShaderType)]
-struct SkyParams {
+/// То же, что `Sky` в `shaders/heaven.wesl`.
+#[derive(Clone, Copy, Default, Debug, ShaderType)]
+pub struct SkyParams {
     zenith: Vec4,
     horizon: Vec4,
     sun: Vec4,
     moon: Vec4,
     glow: Vec4,
+    /// Тучи, туман, дождь.
+    pub air: Vec4,
+}
+impl SkyParams {
+    /// Разницы на глаз нет.
+    pub fn near(&self, b: &SkyParams) -> bool {
+        let all = |s: &SkyParams| [s.zenith, s.horizon, s.sun, s.moon, s.glow, s.air];
+        all(self).into_iter().zip(all(b)).all(|(a, b)| (a - b).abs().cmple(Vec4::splat(0.0015) + b.abs() * 0.004).all())
+    }
+}
+
+/// Небо этого кадра для тех, кто его отражает.
+#[derive(Resource, Default)]
+pub struct Heaven {
+    pub sky: SkyParams,
+    /// Свет на ровной земле под открытым небом, в тех же единицах, что цвета неба.
+    pub light: Vec3,
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
@@ -114,12 +133,14 @@ fn shadows(quality: Res<Quality>, mut map: ResMut<DirectionalLightShadowMap>, mu
 fn update(
     session: Res<Session>,
     quality: Res<Quality>,
+    air: Res<Gloom>,
     mut dome: Single<(&Dome, &mut Transform, &mut Visibility), Without<Beam>>,
     mut beam: Single<(&mut DirectionalLight, &mut Transform), With<Beam>>,
     mut eye: Single<(&GlobalTransform, &mut DistanceFog, Option<&mut VolumetricFog>), With<Eye>>,
     mut haze: Single<(&mut Transform, &mut FogVolume), (With<Haze>, Without<Beam>, Without<Dome>)>,
     mut mats: ResMut<Assets<SkyMaterial>>,
     mut ambient: ResMut<GlobalAmbientLight>,
+    mut heaven: ResMut<Heaven>,
 ) {
     let h = hour(session.now().clock);
     // Общая светлота: и солнце над горизонтом, и заря.
@@ -130,16 +151,29 @@ fn update(
     let edge = mix(night_edge, mix(Vec3::new(0.62, 0.34, 0.22), Vec3::new(0.55, 0.61, 0.66), h.day * (1.0 - h.dusk * 0.6)), light.max(h.dusk * 0.7));
     let glow = mix(Vec3::new(1.0, 0.42, 0.14), Vec3::new(1.0, 0.92, 0.76), h.day * (1.0 - h.dusk));
 
+    // Тучи серые и закрывают солнце, в тумане небо не отличить от дали.
+    let gray = |v: Vec3| Vec3::splat(v.dot(Vec3::new(0.25, 0.6, 0.15))) * Vec3::new(0.95, 1.0, 1.07);
+    let edge = mix(edge, gray(edge) * 0.62, air.cloud * 0.9);
+    let edge = mix(edge, gray(edge) * 0.92, air.fog) + Vec3::new(0.5, 0.56, 0.7) * air.flash * 0.36;
+    let zenith = mix(mix(zenith, edge * 0.8, air.cloud * 0.85), edge, air.fog);
+    let hidden = air.cloud.max(air.fog);
+    let sunlit = 1.0 - 0.9 * hidden;
+
     let (dome, at, seen) = &mut *dome;
     at.translation = eye.0.translation();
     **seen = Visibility::Visible;
+    heaven.sky = SkyParams { zenith: zenith.extend(if quality.rich() { 5.0 } else { 3.0 }), horizon: edge.extend(1.0), sun: h.sun.extend(h.day.max(h.dusk * 0.8) * (1.0 - hidden)), moon: h.moon.extend(h.night * (1.0 - hidden)), glow: glow.extend((1.0 - light * 1.4).max(0.0) * (1.0 - hidden)), air: Vec4::new(air.cloud, air.fog, 0.0, 0.0) };
     if let Some(mut m) = mats.get_mut(&dome.0) {
         m.last = !quality.rich();
-        m.p = SkyParams { zenith: zenith.extend(if quality.rich() { 5.0 } else { 3.0 }), horizon: edge.extend(1.0), sun: h.sun.extend(h.day.max(h.dusk * 0.8)), moon: h.moon.extend(h.night), glow: glow.extend((1.0 - light * 1.4).max(0.0)) };
+        m.p = heaven.sky;
     }
 
     let (beam, dir) = &mut *beam;
     let (to, lux, color) = if h.day > 0.0 { (h.sun, 15_500.0 * h.day, mix(glow, Vec3::ONE, 0.12)) } else { (h.moon, 120.0 * h.night, Vec3::new(0.62, 0.74, 1.0)) };
+    let (to, lux, color) = (to, lux * sunlit, mix(color, Vec3::new(0.86, 0.93, 1.0), if h.day > 0.0 { hidden } else { 0.0 }));
+    // Молния на миг светит со своей стороны, если она ярче того, что есть.
+    let bolt = 6_500.0 * air.flash;
+    let (to, lux, color) = if bolt > lux.max(300.0) { (air.from, bolt, Vec3::new(0.78, 0.86, 1.0)) } else { (to, lux, color) };
     dir.look_to(-to, Vec3::Y);
     beam.illuminance = lux;
     beam.color = Color::linear_rgb(color.x, color.y, color.z);
@@ -150,12 +184,15 @@ fn update(
     let sky = mix(sky, Vec3::splat(bright), 0.4);
     ambient.color = Color::linear_rgb(sky.x / bright, sky.y / bright, sky.z / bright);
     // Ночью глаз привыкает: силуэты видно и без фонарика.
-    ambient.brightness = 30.0 + 1750.0 * light;
+    ambient.brightness = 30.0 + 1750.0 * light * (1.0 - 0.2 * hidden) + 650.0 * air.flash;
+
+    // Доля рассеянного света та же, что в шейдерах блоков и воды.
+    heaven.light = (Vec3::new(color.x, color.y, color.z) * lux * to.y.max(0.0) / PI + Vec3::new(sky.x, sky.y, sky.z) / bright * ambient.brightness * 0.46) * Exposure::default().exposure();
 
     let reach = (quality.reach() * S) as f32;
     // Пыль в воздухе: гуще на заре, ночью её освещает только луна.
     haze.0.translation = eye.0.translation().with_y(33.0);
-    haze.1.density_factor = 0.008 + 0.02 * h.dusk;
+    haze.1.density_factor = (0.008 + 0.02 * h.dusk) * (1.0 - hidden);
     haze.1.light_tint = Color::WHITE;
     haze.1.light_intensity = 0.5;
     if let Some(v) = &mut eye.2 {
@@ -163,15 +200,18 @@ fn update(
     }
     let fog = &mut eye.1;
     // У солнца дымка светлее и теплее.
-    fog.directional_light_color = Color::linear_rgba(glow.x, glow.y, glow.z, 0.35 * h.day.max(h.dusk * 0.8));
+    fog.directional_light_color = Color::linear_rgba(glow.x, glow.y, glow.z, 0.35 * h.day.max(h.dusk * 0.8) * (1.0 - hidden));
     fog.directional_light_exponent = 14.0;
     fog.color = Color::linear_rgb(edge.x, edge.y, edge.z);
-    fog.falloff = FogFalloff::Linear { start: reach * (0.10 + 0.14 * light), end: reach * (0.62 + 0.36 * light) };
+    let (start, end) = (reach * (0.10 + 0.14 * light), reach * (0.62 + 0.36 * light));
+    // Дождь съедает даль, туман оставляет ближний двор: примерно столько же видят и тела.
+    let (start, end) = (start * (1.0 - 0.8 * air.rain), end + (end.min(110.0) - end) * air.rain);
+    fog.falloff = FogFalloff::Linear { start: start * (1.0 - air.fog), end: end + (end.min(34.0) - end) * air.fog.powf(0.5) };
 }
 
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/sky.wesl");
-    app.add_plugins(MaterialPlugin::<SkyMaterial>::default()).add_systems(Startup, setup).add_systems(Update, shadows).add_systems(Update, update.after(crate::player::camera).run_if(in_state(Phase::Play)));
+    app.init_resource::<Heaven>().add_plugins(MaterialPlugin::<SkyMaterial>::default()).add_systems(Startup, setup).add_systems(Update, shadows).add_systems(Update, update.in_set(Painted).after(crate::player::camera).run_if(in_state(Phase::Play)));
 }
 
 #[cfg(test)]

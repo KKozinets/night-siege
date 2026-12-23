@@ -121,7 +121,7 @@ struct Desk {
 
 /// Строка о городе и времени: ею подписано сохранение в списке. В сетевой партии ещё и с кем играли.
 pub fn label(m: &Meta) -> String {
-    let city = format!("Город № {}, день {}", m.setup.seed, m.day);
+    let city = format!("Город {}, день {}", crate::menu::city(&m.setup), m.day);
     // Создатель в списке первый, и это он сам.
     let mates: Vec<&str> = m.seats.iter().skip(1).map(|s| s.name.as_str()).collect();
     if mates.is_empty() { city } else { format!("{city}, с вами {}", mates.join(", ")) }
@@ -268,7 +268,8 @@ fn describe(head: Head, m: &Mind, trouble: Option<&str>) -> String {
     } else if m.turns.0 == 0 {
         format!("{who} думает над первым ходом")
     } else {
-        format!("Улей ведёт {}, последний ответ за {:.0} с", if head == Head::Local { "ваша модель" } else { "Claude" }, m.took.max(1.0))
+        let cost = if head == Head::Claude { format!(". Партия стоила примерно ${}", format!("{:.2}", m.spend().usd).replace('.', ",")) } else { String::new() };
+        format!("Улей ведёт {}, последний ответ за {:.0} с{cost}", if head == Head::Local { "ваша модель" } else { "Claude" }, m.took.max(1.0))
     }
 }
 

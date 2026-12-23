@@ -73,9 +73,7 @@ impl Scout {
             .collect()
     }
 
-    /// Дорога от человека до клетки, шаги с конца. Связи графа бывают в одну сторону (сойти с лестницы на стене можно не везде,
-    /// где можно на неё встать), поэтому дорога идёт по тем же шагам, какими `around` дошёл, а не спускается по числам обратно:
-    /// иначе она обрывается на полпути, и бот идёт к её началу напрямик через край крыши.
+    /// Дорога от человека до клетки, шаги с конца: по тем же клеткам, какими `around` дошёл.
     fn trail(from: &[u32], to: u32) -> Vec<u32> {
         let mut v = vec![to];
         while let Some(&m) = v.last().map(|n| &from[*n as usize])
@@ -161,10 +159,12 @@ impl Scout {
         let clear = |v: &[u32]| v.iter().rev().take(40).all(|n| seen.iter().all(|s| dist(s.1, mid(g.nav.cells[*n as usize])) > self.margin));
         if self.night(g) || self.calm > g.time || me.tired > 80.0 {
             self.goal = Some(Goal::Hide);
-            if g.roofed(cell(me.p)) {
+            // На лестнице не уснуть: усталый провисел бы на ней до смерти.
+            let den = |c: Cell| g.roofed(c) && !g.c.w.rung(c);
+            if den(cell(me.p)) {
                 return;
             }
-            let roof = (0..g.nav.cells.len()).filter(|n| field[*n] < 150 && g.roofed(g.nav.cells[*n]) && g.c.place_at(g.nav.cells[*n]).is_some()).min_by_key(|n| (field[*n], *n));
+            let roof = (0..g.nav.cells.len()).filter(|n| field[*n] < 150 && den(g.nav.cells[*n]) && g.c.place_at(g.nav.cells[*n]).is_some()).min_by_key(|n| (field[*n], *n));
             if let Some(n) = roof {
                 self.path = Self::trail(from, n as u32);
             }
@@ -212,7 +212,7 @@ impl Scout {
             let (reach, (field, from)) = if wide { (400.0, &*far.insert(Self::around(g, here, 700, &[]))) } else { (130.0, &near) };
             let mut list: Vec<(i32, Cell, u32)> = vec![];
             for (c, kind, _) in &g.c.boxes {
-                if g.opened.contains(c) || self.bad.get(c).is_some_and(|t| *t > g.time) || dist(mid(*c), me.p) > reach {
+                if g.opened.contains(c) || g.bare(*c) || self.bad.get(c).is_some_and(|t| *t > g.time) || dist(mid(*c), me.p) > reach {
                     continue;
                 }
                 if self.style == Style::Careful && Self::risky(*kind) {
@@ -426,6 +426,8 @@ impl Scout {
                 look(&mut i, to);
                 // Взгляд решает, вверх или вниз; полный шаг вперёд снял бы с лестницы там, где за ней нет стены.
                 i.go = [0.0, 0.12];
+                // Нижняя перекладина выше пола: до неё подпрыгивает.
+                i.jump = me.ground && t[1] > me.p[1];
                 self.stuck += dt;
                 return i;
             }
@@ -529,10 +531,7 @@ mod tests {
     fn trail_never_skips() {
         let g = Game::new(4);
         let near = |n: u32| g.nav.near[n as usize].into_iter().filter(|m| *m != NONE);
-        // Клетки, откуда уйти можно, а вернуться тем же шагом нельзя.
-        let odd: Vec<u32> = (0..g.nav.cells.len() as u32).filter(|&n| near(n).any(|m| !near(m).any(|k| k == n))).collect();
-        assert!(!odd.is_empty(), "связей в одну сторону в городе нет, проверять нечего");
-        for &here in odd.iter().step_by((odd.len() / 40).max(1)) {
+        for here in (0..g.nav.cells.len() as u32).step_by(g.nav.cells.len() / 40) {
             let (field, from) = Scout::around(&g, here, 60, &[]);
             for to in (0..field.len() as u32).filter(|n| (1..FAR).contains(&field[*n as usize])).step_by(97) {
                 let v = Scout::trail(&from, to);

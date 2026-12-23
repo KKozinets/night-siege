@@ -6,7 +6,7 @@ use crate::server::{Hosting, Server, Stats, UDP, city_print};
 use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
-use sim::{Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
+use sim::{Air, Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Size, Summary, Trap, foresee};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
@@ -103,6 +103,7 @@ pub struct BodyView {
     /// Ломает преграду.
     pub breaking: bool,
     pub breed: Breed,
+    pub lame: bool,
 }
 
 /// Брошенная вещь или стрела в полёте.
@@ -141,11 +142,18 @@ pub struct View {
     pub sun: f32,
     /// Насколько свой игрок заметен улью, как `Game::visible`.
     pub visible: f32,
+    /// Тучи, дождь и туман, от 0 до 1.
+    pub air: Air,
     pub hint: Option<String>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
     /// Обысканные ящики.
     pub opened: Set<Cell>,
+    /// Вынесенные до игроков и обысканные, где что-то осталось.
+    pub bare: Set<Cell>,
+    pub kept: Set<Cell>,
+    /// Растёт, когда меняется любой из трёх списков.
+    pub stock: u32,
     /// Детали в машине по порядку `Rules::car`.
     pub parts: Vec<u32>,
 }
@@ -167,9 +175,13 @@ impl View {
             day: 1,
             sun: 1.0,
             visible: 1.0,
+            air: Air::default(),
             hint: None,
             summary: None,
             opened: Set::default(),
+            bare: Set::default(),
+            kept: Set::default(),
+            stock: 0,
             parts: vec![],
         }
     }
@@ -226,9 +238,10 @@ struct Ghost {
     view: BodyView,
 }
 
-/// Построенный мир и его сид.
+/// Построенный мир, его сид и размер.
 struct Built {
     seed: u64,
+    size: Size,
     hash: u64,
     city: Box<City>,
 }
@@ -699,18 +712,18 @@ impl Client {
                 }
             }
             Msg::Setup(s) => self.setup = s,
-            Msg::Load { seed } => {
+            Msg::Load { seed, size } => {
                 if self.phase != Phase::Returning {
                     self.set(Phase::Building, now);
                 }
-                if self.built.as_ref().is_some_and(|b| b.seed == seed) {
+                if self.built.as_ref().is_some_and(|b| (b.seed, b.size) == (seed, size)) {
                     // Вернулись в ту же партию: мир уже есть, сервер пришлёт все изменения заново.
                     self.built_ask(seed);
                 } else if self.job.as_ref().is_none_or(|j| j.0 != seed) {
                     self.built = None;
                     let work = move || {
-                        let city = Box::new(City::shared(seed));
-                        Built { seed, hash: city_print(&city), city }
+                        let city = Box::new(City::shared(seed, size));
+                        Built { seed, size, hash: city_print(&city), city }
                     };
                     self.job = Some((seed, std::thread::spawn(work)));
                 }
@@ -727,7 +740,8 @@ impl Client {
                 self.rules = self.base.clone();
                 self.rules.tune(&self.setup);
                 let me = Player::new([0.0; 3], &self.rules);
-                *v = View::new(k as usize, me.clone());
+                let stock = v.stock + 1;
+                *v = View { stock, ..View::new(k as usize, me.clone()) };
                 self.pred = me;
                 v.others = names.into_iter().enumerate().filter(|n| n.0 != v.k).map(|(k, name)| Mate { k, name, here: true, player: Player::new([0.0; 3], &self.rules) }).collect();
                 self.mates = v.others.iter().map(|_| Track::new()).collect();
@@ -753,7 +767,19 @@ impl Client {
                     }
                 }
             }
-            Msg::Opened(list) => v.opened.extend(list.into_iter().filter_map(place)),
+            Msg::Opened(list) => {
+                v.opened.extend(list.into_iter().filter_map(place));
+                v.stock += 1;
+            }
+            Msg::Bare(bits) => {
+                let boxes = self.built.iter().flat_map(|b| &b.city.boxes);
+                v.bare = boxes.enumerate().filter(|(i, _)| bits.get(i / 8).is_some_and(|b| b >> (i % 8) & 1 == 1)).map(|b| b.1.0).collect();
+                v.stock += 1;
+            }
+            Msg::Kept(list) => {
+                v.kept = list.into_iter().filter_map(place).collect();
+                v.stock += 1;
+            }
             Msg::Parts(p) => v.parts = p,
             Msg::Bag { bag, weapon, toss } => {
                 self.pred.bag = [0; ITEMS];
@@ -846,7 +872,7 @@ impl Client {
         *shift += if miss.abs() > 0.5 { miss } else { miss * 0.05 };
         self.lead += (s.lead as f32 - self.lead) * 0.05;
         let v = &mut self.view;
-        (v.time, v.lived, v.clock, v.day, v.sun, v.visible) = (s.time, s.lived, s.clock, s.day, s.sun, s.visible);
+        (v.time, v.lived, v.clock, v.day, v.sun, v.visible, v.air) = (s.time, s.lived, s.clock, s.day, s.sun, s.visible, s.weather());
         self.flights = [s.bottles.clone(), s.shafts.clone()];
         for m in &s.mates {
             if let Some(k) = self.view.others.iter().position(|o| o.k == m.k as usize) {
@@ -956,7 +982,7 @@ impl Drop for Client {
 }
 
 fn ghost(b: &BodyState) -> BodyView {
-    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed }
+    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed, lame: b.lame }
 }
 
 fn mix(a: V3, b: V3, k: f32) -> V3 {

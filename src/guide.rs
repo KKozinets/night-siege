@@ -645,7 +645,7 @@ mod tests {
     fn game_still_says_so() {
         let mut g = sim::Game::new(1);
         // Встать вплотную с каждой стороны от блока и смотреть на него.
-        let mut at = |want: &[B]| {
+        let mut at = |want: &[B], says: &str| {
             let s = g.c.start;
             let near = |r: i32| (-r..=r).flat_map(move |x| (-r..=r).map(move |z| [s[0] + x, s[1], s[2] + z]));
             for c in near(40).filter(|c| want.contains(&g.c.w.get(*c))).collect::<Vec<_>>() {
@@ -656,7 +656,7 @@ mod tests {
                     }
                     // Вперёд — это минус синус и минус косинус поворота.
                     (g.players[0].p, g.players[0].yaw, g.players[0].pitch) = (world::mid(p), (dx as f32).atan2(dz as f32), -0.5);
-                    if let Some(h) = g.hint(0).filter(|_| g.target(0).is_some_and(|t| want.contains(&t.1))) {
+                    if let Some(h) = g.hint(0).filter(|h| h.contains(says) && g.target(0).is_some_and(|t| want.contains(&t.1))) {
                         return Some((h, c));
                     }
                 }
@@ -664,8 +664,9 @@ mod tests {
             None
         };
         let boxes = [B::Fridge, B::Cabinet, B::Wardrobe, B::Shelf];
-        assert!(at(&boxes).is_some_and(|h| h.0.contains(RUMMAGE)));
-        let (h, c) = at(&[B::Door]).unwrap();
+        // Первый ящик мог быть вынесен: ищем нетронутый.
+        assert!(at(&boxes, RUMMAGE).is_some());
+        let (h, c) = at(&[B::Door], "").unwrap();
         assert!(h.starts_with(SHUT) && h.contains(NAIL), "{h}");
         g.c.w.set_door(c, B::DoorOpen);
         assert!(g.hint(0).unwrap().starts_with(OPEN));
@@ -675,7 +676,7 @@ mod tests {
         let left = door(&g.c.w, &own);
         assert!(left.is_some_and(|d| d[0] == c[0] && d[2] == c[2]), "{left:?}");
         // Зомби в шаге перед человеком: спиной, лицом и в погоне.
-        let mut b = crate::session::Walker { id: 0, p: [p.p[0] - p.yaw.sin() * 0.8, p.p[1], p.p[2] - p.yaw.cos() * 0.8], yaw: p.yaw, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, dead: false, breed: sim::Breed::Plain, searching: false };
+        let mut b = crate::session::Walker { id: 0, p: [p.p[0] - p.yaw.sin() * 0.8, p.p[1], p.p[2] - p.yaw.cos() * 0.8], yaw: p.yaw, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, dead: false, breed: sim::Breed::Plain, lame: false, searching: false };
         let mut look = |yaw: f32, hunting: bool| {
             (b.yaw, b.hunting) = (yaw, hunting);
             let a = around(&g.c.w, &View { bodies: vec![b], ..default() }, &own, left);
