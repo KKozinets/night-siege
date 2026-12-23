@@ -651,7 +651,7 @@ fn mates(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
             }
             Some(Member { name, ready, .. }) => {
                 p.spawn(stencil(f, name.clone(), 32.0, 400, BONE));
-                let note = if k == s.host { "создатель" } else if *ready { "готов к выходу" } else { "собирается" };
+                let note = if k == s.host { "создатель" } else if *ready { "готов" } else { "ещё не готов" };
                 p.spawn(text(f, if k == s.me { format!("это вы, {note}") } else { note.into() }, TEXT, if *ready { BONE } else { DIM }));
             }
             None => {

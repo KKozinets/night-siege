@@ -4,31 +4,39 @@
 //! Порядок: `roads` чертит плоский план, `city` кладёт рельеф и окрестности, `quarters` застраивает кварталы,
 //! `section` строит многоэтажные дома, `villa` частные, `roofs` крыши, `houses` остальное и отделку, `rooms` чертит и обставляет квартиры,
 //! `forms` — дома непривычной формы, `sights` и `landmarks` ставят приметные места и занимают дворы,
+//! `civic` ставит вокзал, банк и другие особенные здания (чертежи в `station`, `trade` и `rare`),
 //! `autos` расставляет брошенные машины, `army` строит за городом войсковую часть, `parks` разбивает парки и ставит всё, что вдоль улиц, `stories` раздаёт домам истории,
-//! `entries` добавляет домам вторые входы по счёту из `exits`, `check` проверяет, что до всего можно добраться.
+//! `entries` добавляет домам вторые входы по счёту из `exits`, `halls` ставит мебель в пустые холлы и коридоры, `check` проверяет, что до всего можно добраться.
 mod army;
 mod autos;
 mod check;
 mod city;
+mod civic;
 mod entries;
 mod exits;
 mod forms;
+mod halls;
 mod houses;
 mod landmarks;
 mod parks;
 mod quarters;
+mod rare;
 mod roads;
 mod roofs;
 mod rooms;
 mod section;
 mod sights;
+mod station;
 mod stories;
+mod tales;
+mod trade;
 mod villa;
 
 pub use army::UNIT;
 pub use autos::*;
 pub use check::*;
 pub use city::*;
+pub use civic::Civic;
 pub use exits::*;
 pub use roads::{Bridge, Road, Streets, WAYS, Way, streets};
 

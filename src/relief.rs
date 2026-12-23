@@ -40,7 +40,7 @@ pub enum Kind {
     Edge,
     /// Кровля купола или шатра: их рисует крест на вершине.
     Dome,
-    /// Краска разметки: рисуется полосой поверх асфальта.
+    /// Краска разметки: рисуется полосой поверх асфальта или газона.
     Paint,
 }
 impl Kind {
@@ -365,10 +365,11 @@ fn dome(r: &Region, c: Cell) -> Option<(bool, Vec<Cell>)> {
 
 // ---------- Земля ----------
 
-/// Покрытие, у которого есть кромка. Разметка — тот же асфальт.
+/// Покрытие, у которого есть кромка. Разметка — тот же асфальт или газон.
 fn cover(r: &Region, c: Cell) -> Option<B> {
     let own = match r.get(c) {
         B::Mark => B::Asphalt,
+        B::Chalk => B::Grass,
         b @ (B::Asphalt | B::Walk | B::Paver | B::Granite | B::Grass | B::Dirt | B::Gravel | B::Sand | B::Moss | B::Snow) => b,
         _ => return None,
     };
@@ -498,7 +499,7 @@ impl Shell {
                     } else if cover(r, c).is_some() {
                         if !bites(r, c).is_empty() {
                             Kind::Edge
-                        } else if b == B::Mark && dash(r, c).is_some() {
+                        } else if b == B::Chalk || b == B::Mark && dash(r, c).is_some() {
                             Kind::Paint
                         } else {
                             Kind::Plain
@@ -578,7 +579,7 @@ impl Shell {
     pub fn split(&self, c: Cell) -> bool {
         self.of(c) == Kind::Edge
     }
-    /// Под полосой разметки обычный асфальт.
+    /// Под полосой разметки обычный асфальт или газон.
     pub fn painted(&self, c: Cell) -> bool {
         self.of(c) == Kind::Paint
     }
@@ -616,6 +617,8 @@ pub(crate) struct Out<'a> {
     strips: Vec<Strip>,
     /// Угол чанка.
     o: Cell,
+    /// Стекло непрозрачное, без тонких поручней: так простой набор рисует то, что вдали.
+    solid: bool,
 }
 
 pub(crate) fn sub(a: V3, b: V3) -> V3 {
@@ -655,7 +658,7 @@ impl Out<'_> {
         let o = self.o.map(|v| v as f32);
         let buf: &mut Buf = match layer {
             L::Fence => &mut self.m.cut,
-            L::Glass => &mut self.m.clear,
+            L::Glass if !self.solid => &mut self.m.clear,
             _ => &mut self.m.solid,
         };
         buf.quad(p.map(|p| sub(p, o)), n, uv, tint.map(|t| [t[0], t[1], t[2], layer as u8]));
@@ -867,10 +870,13 @@ fn slope(x: &Ctx, c: Cell, out: &mut Out) {
             }
         };
         if next.is_none() {
-            // Доска по краю чуть ниже кровли.
-            let drop = if wall { 0 } else { 4 };
+            // Доска по краю вровень с подшивкой: ниже неё сквозь изнанку доски было бы видно небо.
             let l = if wall && x.get(up(c, -1)) == b { tile } else { fascia(b) };
-            band(own.map(|v| (v - THICK - drop).max(0)), own, l, 230);
+            band(own.map(|v| (v - THICK).max(0)), own, l, 230);
+        }
+        if wall && next.is_none() && solid(front) {
+            // Кровля веранды у стены выше подоконника: из окна второго этажа виден её торец, а не пустота под ней.
+            band([Q; 3], own.map(|v| (v - THICK).max(Q)), x.layer(c, 2), 215);
         }
         if wall && !solid(front) && next.is_none_or(|n| x.k.of(n.1) != Kind::SlopeOnWall) {
             band([0; 3], own.map(|v| (v - THICK).max(0)), x.layer(up(c, -1), dir), 215);
@@ -990,6 +996,9 @@ fn railing(x: &Ctx, c: Cell, out: &mut Out) {
         let q = [v(lo[axis], base[1]), v(hi[axis], base[1]), v(hi[axis], hi[1]), v(lo[axis], hi[1])];
         out.plain(q, L::Fence, g, 255);
         out.plain([q[1], q[0], q[3], q[2]], L::Fence, g, 255);
+        if out.solid {
+            continue;
+        }
         out.bar([lo[0], hi[1] - 3, lo[2]], [hi[0], hi[1] + 2, hi[2]], axis, L::Tin, g, &[]);
     }
 }
@@ -1050,6 +1059,32 @@ fn paint(x: &Ctx, c: Cell, out: &mut Out) {
     // Краска на слое разметки лежит посередине текстуры.
     let uv = [[0.0, 0.59], [reach * 2.0, 0.59], [reach * 2.0, 0.41], [0.0, 0.41]];
     out.m.solid.quad(p.map(|p| sub(p, o)), [0.0, 1.0, 0.0], uv, [[g[0], g[1], 255, L::MarkX as u8]; 4]);
+}
+
+/// Линия на газоне: побелка от середины клетки к соседним клеткам линии. По диагонали — только где угол не занят.
+fn chalk(x: &Ctx, c: Cell, out: &mut Out) {
+    const HALF: f32 = 0.07;
+    let on = |d: [i32; 2]| x.get(add(c, [d[0], 0, d[1]])) == B::Chalk;
+    let g = x.glow(up(c, 1));
+    let mid = [c[0] as f32 + 0.5, c[2] as f32 + 0.5];
+    for (i, d) in [[1, 0], [0, 1], [1, 1], [1, -1]].into_iter().enumerate() {
+        let to = |s: i32| {
+            let e = [d[0] * s, d[1] * s];
+            on(e) && (i < 2 || !on([e[0], 0]) && !on([0, e[1]]))
+        };
+        let (a, b) = (to(-1), to(1));
+        if !a && !b {
+            continue;
+        }
+        let len = ((d[0] * d[0] + d[1] * d[1]) as f32).sqrt();
+        let dir = d.map(|v| v as f32 / len);
+        // Концы заходят за середину на полширины: углы получаются целыми.
+        let (lo, hi) = (if a { -len / 2.0 } else { -HALF }, if b { len / 2.0 } else { HALF });
+        // Каждое направление на миллиметр выше прошлого: на перекрестье краска не мерцает.
+        let y = (c[1] + 1) as f32 + 0.012 + i as f32 * 0.001;
+        let v = |t: f32, w: f32| [mid[0] + dir[0] * t - dir[1] * w, y, mid[1] + dir[1] * t + dir[0] * w];
+        out.facing([v(lo, HALF), v(hi, HALF), v(hi, -HALF), v(lo, -HALF)], [0.0, 1.0, 0.0], L::Ceiling, g, 255);
+    }
 }
 
 /// Бордюр по краю проезжей части: вдоль прямых улиц и по срезу на косых.
@@ -1128,8 +1163,8 @@ fn kerb(x: &Ctx, c: Cell, out: &mut Out) {
 /// Рельеф одного чанка. rich — с мелкими деталями: на слабом наборе остаются только скаты, плиты и кромки.
 pub fn build(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, rich: bool, m: &mut ChunkMesh) {
     let y0 = level as i32 * S;
-    let x = Ctx { r, l, k, fine: detail >= Detail::Fine };
-    let mut out = Out { m, strips: vec![], o: [r.x, y0, r.z] };
+    let x = Ctx { r, l, k, fine: detail.fine() };
+    let mut out = Out { m, strips: vec![], o: [r.x, y0, r.z], solid: !rich && !x.fine };
     let here = |c: Cell| (r.x..r.x + S).contains(&c[0]) && (r.z..r.z + S).contains(&c[2]) && (y0..y0 + S).contains(&c[1]);
     for &c in k.list.iter().filter(|c| here(**c)) {
         match k.of(c) {
@@ -1140,7 +1175,9 @@ pub fn build(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, ric
             Kind::Edge => ground(&x, c, &mut out),
             Kind::Paint | Kind::Dome | Kind::Plain => {}
         }
-        if k.of(c) == Kind::Paint || k.of(c) == Kind::Edge && r.get(c) == B::Mark {
+        if r.get(c) == B::Chalk {
+            chalk(&x, c, &mut out);
+        } else if k.of(c) == Kind::Paint || k.of(c) == Kind::Edge && r.get(c) == B::Mark {
             paint(&x, c, &mut out);
         }
     }
