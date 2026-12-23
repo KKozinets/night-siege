@@ -12,9 +12,11 @@ use crate::{
     shapes::{Ink, Solid, Stuff, model, solid},
 };
 use bevy::{
+    camera::Hdr,
     core_pipeline::tonemapping::Tonemapping,
     light::NotShadowCaster,
     mesh::MeshTag,
+    post_process::bloom::Bloom,
     prelude::*,
     render::view::ColorGrading,
 };
@@ -162,9 +164,11 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, skin: Res<Mod
         .spawn((
             Eye,
             Camera3d::default(),
+            Hdr,
             Projection::Perspective(PerspectiveProjection { near: 0.04, far: 1200.0, ..default() }),
             Tonemapping::TonyMcMapface,
-            // Остальное ставит `quality`: свечение, сглаживание, затенение углов, лучи, угол обзора.
+            Bloom { intensity: 0.09, ..Bloom::NATURAL },
+            // Остальное ставит `quality`: сглаживание, затенение углов, лучи, угол обзора.
             Msaa::Off,
             ColorGrading::default(),
             DistanceFog::default(),
@@ -197,9 +201,8 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMu
     **eye = if now.down { Transform::from_translation(Vec3::from(now.p) + Vec3::Y * 0.35).with_rotation(Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch * 0.3, 1.2)) } else { Transform::from_translation(p + side).with_rotation(look) };
 }
 
-fn torch(s: Res<Session>, quality: Res<Quality>, mut light: Single<&mut SpotLight, With<Torch>>) {
+fn torch(s: Res<Session>, mut light: Single<&mut SpotLight, With<Torch>>) {
     let me = &s.now().people[s.me()];
-    light.shadow_maps_enabled = quality.shadows().is_some();
     light.intensity = if me.light && !me.down && me.fallen.is_none() { 1_900_000.0 } else { 0.0 };
 }
 

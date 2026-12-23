@@ -5,15 +5,6 @@ import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::{fog, globals},
 };
-@if(PLAIN) import bevy_pbr::render::{
-    clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
-    mesh_view_bindings::{view, lights, clustered_lights},
-    mesh_view_types::{DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE},
-    pbr_lighting::getDistanceAttenuation,
-    pbr_bindings::material,
-    pbr_types::pbr_input_new,
-    shadows::{fetch_directional_shadow, fetch_spot_shadow},
-};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var colors: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var colors_sampler: sampler;
@@ -23,7 +14,7 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> special: vec4<f32>;
 /// Первый слой, который качается (трава стеблями), дёрн, тротуар, первый уличный слой стен.
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> more: vec4<f32>;
-/// x: 0 — без пятен, потёков и зерна, для слабых видеокарт. y, z: светящиеся слои, пламя и слизь.
+/// x: 0 — без пятен, потёков и зерна, для слабых видеокарт.
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> rich: vec4<f32>;
 
 fn hash(p: vec3<f32>) -> f32 {
@@ -53,87 +44,6 @@ fn tilt(n: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
     return normalize(n + cross(vec3(0.0, 1.0, 0.0), n) * d.x - vec3(0.0, d.y, 0.0));
 }
 
-@if(PLAIN)
-/// Весь прямой свет в точке, без бликов: солнце, лампы и фонарики. sky — сколько неба видно, под крышу солнце не попадает.
-fn direct(p: vec4<f32>, n: vec3<f32>, at: vec2<f32>, sky: f32) -> vec3<f32> {
-    var sum = vec3(0.0);
-    let z = dot(vec4(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), p);
-    for (var i = 0u; i < lights.n_directional_lights; i++) {
-        let k = dot(n, lights.directional_lights[i].direction_to_light);
-        if k > 0.0 {
-            var open = smoothstep(0.55, 0.95, sky);
-            if (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u && open > 0.0 {
-                open = fetch_directional_shadow(i, p, n, z, at);
-            }
-            sum += lights.directional_lights[i].color.rgb * k * open;
-        }
-    }
-    let list = unpack_clusterable_object_index_ranges(view_fragment_cluster_index(at, z, false));
-    for (var i = list.first_point_light_index_offset; i < list.first_rect_light_index_offset; i++) {
-        let id = get_clusterable_object_id(i);
-        let to = clustered_lights.data[id].position_radius.xyz - p.xyz;
-        let far = dot(to, to);
-        let dir = to * inverseSqrt(max(far, 0.0001));
-        var k = max(dot(n, dir), 0.0) * getDistanceAttenuation(far, clustered_lights.data[id].color_inverse_square_range.w);
-        let flags = clustered_lights.data[id].flags;
-        if i >= list.first_spot_light_index_offset {
-            let cone = clustered_lights.data[id].light_custom_data;
-            var axis = vec3(cone.x, sqrt(max(0.0, 1.0 - cone.x * cone.x - cone.y * cone.y)), cone.y);
-            if (flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u {
-                axis.y = -axis.y;
-            }
-            let edge = saturate(dot(-axis, dir) * cone.z + cone.w);
-            k *= edge * edge;
-            if k > 0.0 && (flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
-                k *= fetch_spot_shadow(id, p, n, clustered_lights.data[id].shadow_map_near_z, at);
-            }
-        }
-        sum += clustered_lights.data[id].color_inverse_square_range.rgb * k;
-    }
-    return sum / 3.14159265;
-}
-
-@if(PLAIN)
-/// Простые текстуры: одна выборка, свет без бликов и рельефа. Тени и углы держатся на свете вершин.
-@fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    let layer = round(in.color.a * 255.0);
-    let water = abs(layer - special.x) < 0.5;
-    var uv = in.uv;
-    if water {
-        uv += vec2(globals.time * 0.012, globals.time * 0.008);
-    }
-    var pbr = pbr_input_new();
-    pbr.material.flags = material.flags;
-    pbr.world_position = in.world_position;
-    pbr.frag_coord = in.position;
-    let color = alpha_discard(material.flags, material.alpha_cutoff, textureSample(colors, colors_sampler, uv, i32(layer)));
-    let n = normalize(select(-in.world_normal, in.world_normal, is_front));
-    let sky = in.color.r * 255.0 / 240.0;
-    let lamp = in.color.g * 255.0 / 240.0;
-    // Те же свет неба, углы и свечи, что в полном шейдере ниже.
-    let corner = 0.28 + 0.72 * in.color.b;
-    let used = mix(1.75, 1.0, smoothstep(0.35, 0.95, sky));
-    let hue = mix(vec3(0.76, 0.66, 0.55), vec3(1.0, 1.02, 1.06), 0.5 + 0.5 * n.y);
-    let open = max((sky * sky * 0.55 + sky * 0.45) * corner * hue * used, vec3(0.03));
-    let warm = vec3(1.0, 0.52, 0.2) * lamp * lamp * 0.9 * corner;
-    let glow = select(0.0, 3.0, abs(layer - rich.y) < 0.5) + select(0.0, 0.35, abs(layer - rich.z) < 0.5);
-    // 0.46 — столько рассеянного света отдаёт шершавая поверхность в стандартном материале.
-    let light = (direct(in.world_position, n, in.position.xy, sky) + lights.ambient_color.rgb * open * 0.46) * view.exposure;
-    var c = vec4(color.rgb * (light + warm + glow), color.a);
-    if water || (abs(layer - special.y) < 0.5 && color.a < 0.7) {
-        // Стекло и вода отражают небо, под острым углом сильнее.
-        let v = normalize(view.world_position.xyz - in.world_position.xyz);
-        let edge = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-        let shine = (edge * 0.85 + 0.05) * smoothstep(0.4, 1.0, sky);
-        c = vec4(c.rgb + fog.base_color.rgb * shine, max(c.a, shine));
-    }
-    var out: FragmentOutput;
-    out.color = main_pass_post_lighting_processing(pbr, c);
-    return out;
-}
-
-@if(!PLAIN)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, is_front);
