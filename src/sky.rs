@@ -16,16 +16,26 @@ struct SkyParams {
     sun: Vec4,
     moon: Vec4,
     glow: Vec4,
+    air: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 struct SkyMaterial {
     #[uniform(0)]
     p: SkyParams,
+    /// Рисовать после домов: закрытое ими небо не считается.
+    last: bool,
 }
 impl Material for SkyMaterial {
     fn fragment_shader() -> ShaderRef {
         "embedded://night_siege/shaders/sky.wesl".into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        if self.last { AlphaMode::Blend } else { AlphaMode::Opaque }
+    }
+    // Среди прозрачного небо самое дальнее: стёкла и вода ложатся поверх него.
+    fn depth_bias(&self) -> f32 {
+        if self.last { -1.0e5 } else { 0.0 }
     }
 }
 
@@ -69,7 +79,7 @@ fn mix(a: Vec3, b: Vec3, t: f32) -> Vec3 {
 }
 
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<SkyMaterial>>) {
-    let look = mats.add(SkyMaterial { p: default() });
+    let look = mats.add(SkyMaterial { p: default(), last: false });
     commands.spawn((
         Dome(look.clone()),
         Mesh3d(meshes.add(Sphere::new(900.0).mesh().ico(3).expect("сфера неба"))),
@@ -134,7 +144,8 @@ fn update(
     at.translation = eye.0.translation();
     **seen = Visibility::Visible;
     if let Some(mut m) = mats.get_mut(&dome.0) {
-        m.p = SkyParams { zenith: zenith.extend(air.cloud), horizon: edge.extend(air.fog), sun: h.sun.extend(h.day.max(h.dusk * 0.8) * (1.0 - hidden)), moon: h.moon.extend(h.night * (1.0 - hidden)), glow: glow.extend((1.0 - light * 1.4).max(0.0) * (1.0 - hidden)) };
+        m.last = !quality.rich();
+        m.p = SkyParams { zenith: zenith.extend(if quality.rich() { 5.0 } else { 3.0 }), horizon: edge.extend(1.0), sun: h.sun.extend(h.day.max(h.dusk * 0.8) * (1.0 - hidden)), moon: h.moon.extend(h.night * (1.0 - hidden)), glow: glow.extend((1.0 - light * 1.4).max(0.0) * (1.0 - hidden)), air: Vec4::new(air.cloud, air.fog, 0.0, 0.0) };
     }
 
     let (beam, dir) = &mut *beam;

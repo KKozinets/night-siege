@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use world::*;
 
 const TICK: Duration = Duration::from_nanos(1_000_000_000 / HZ as u64);
+const BUDGET: Duration = Duration::from_millis(10);
 /// Сколько ждать постройку мира у самого медленного.
 const BUILD: Duration = Duration::from_secs(180);
 /// Тиков ввода про запас. Лишние старые тики без нажатий пропускаются, чтобы управление не отставало.
@@ -89,6 +90,9 @@ pub struct Stats {
     /// Время тика целиком: приём, шаг игры, рассылка.
     pub tick_avg: Duration,
     pub tick_max: Duration,
+    /// Тиков дольше бюджета в 10 мс (T-02) и дольше самого тика: на таких все видят рывок.
+    pub heavy: u32,
+    pub late: u32,
     /// Из него шаг игры с разумом улья, остальное — сеть.
     pub step_avg: Duration,
     /// Байт отправлено и принято по местам игроков, с заголовками UDP и IP.
@@ -910,6 +914,8 @@ impl Host {
             let (s, spent) = (&mut self.stats, now.elapsed());
             s.ticks += 1;
             s.tick_max = s.tick_max.max(spent);
+            s.heavy += (spent > BUDGET) as u32;
+            s.late += (spent > TICK) as u32;
             s.tick_avg = (s.tick_avg * (s.ticks - 1) + spent) / s.ticks;
         }
         self.stats.players = self.slots.iter().filter(|s| s.here()).count() as u8;

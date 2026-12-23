@@ -3884,6 +3884,7 @@ name = "net"
 version = "0.1.0"
 dependencies = [
  "citygen",
+ "hive",
  "horde",
  "if-addrs",
  "postcard",

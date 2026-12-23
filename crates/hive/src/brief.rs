@@ -78,7 +78,7 @@ pub fn briefing(c: &City, people: usize, escape: bool) -> String {
     }
     s += "\nГде человек ищет еду, воду, бинты и оружие (номер, что это, квадрат, этажей):";
     // Войсковая часть стоит в списке последней: называем её первой, чтобы она не выпала из шестидесяти.
-    let goods = |army: bool| c.places.iter().enumerate().filter(move |(_, p)| if army { p.kind == Kind::Army } else { matches!(p.kind, Kind::Hospital | Kind::Market | Kind::Shop | Kind::Police | Kind::Gas) });
+    let goods = |army: bool| c.places.iter().enumerate().filter(move |(_, p)| if army { p.kind == Kind::Army } else { matches!(p.kind, Kind::Hospital | Kind::Market | Kind::Shop | Kind::Police | Kind::Gas | Kind::Mall | Kind::Station | Kind::Bank | Kind::Service | Kind::Grain) });
     for (i, _) in goods(true).chain(goods(false)).take(60) {
         s += &format!("\n{}", house(c, i));
     }
