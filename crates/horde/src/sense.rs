@@ -237,9 +237,9 @@ impl Horde {
         }
     }
 
-    /// Во сколько раз дальше обычного слышит тело: засада прислушивается, слепое живёт слухом, а улей со временем учится.
+    /// Во сколько раз дальше обычного слышит тело: засада прислушивается, слепое живёт слухом, остальные одинаково с первого дня.
     fn ears(&self, env: &Env, b: &Body) -> f32 {
-        (if matches!(self.groups[b.group].task, Task::Ambush) { 1.4 } else { 1.0 }) * (1.0 + self.sharp) * env.tune.breeds.of(b.breed).ears
+        (if matches!(self.groups[b.group].task, Task::Ambush) { 1.4 } else { 1.0 }) * env.tune.breeds.of(b.breed).ears
     }
 
     /// Шум радиуса r. До каждого тела он доходит через двери, стены и перекрытия (`Echo`), и от того, что осталось,

@@ -11,7 +11,7 @@ fn quiet() -> Game {
     let mut g = Game::new(5);
     g.horde.bodies.clear();
     // И новые стаи не приходят: за трое суток они нашли бы человека раньше болезни.
-    g.rules.horde.growth.most = 0;
+    g.rules.horde.growth.every = f32::INFINITY;
     g
 }
 fn run(g: &mut Game, secs: f32, i: Input) {

@@ -1,18 +1,17 @@
-//! Рост улья (P-01): со временем приходят новые стаи и обостряется слух.
+//! Пополнение улья (P-01): взамен убитых приходят новые стаи. Больше, чем в начале партии, тел не становится: со временем улей берёт умом.
 use crate::*;
 
 impl Horde {
     /// Вызывать каждый шаг. lived — прожитые секунды партии, groups — сколько стай было в её начале.
     pub fn grow(&mut self, env: &mut Env, humans: &[Human], lived: f64, groups: usize, dt: f32) {
         let t = &env.tune.growth;
-        self.sharp = t.hearing * t.power(lived);
         let every = t.every * GROUPS as f32 / groups.max(1) as f32;
         // Место ищется раз в секунду: если люди стоят у всех гнёзд, стая подождёт.
         if (lived / every as f64) as u32 <= self.grown || lived as u64 == (lived - dt as f64).max(0.0) as u64 {
             return;
         }
-        if self.bodies.iter().filter(|b| b.alive()).count() + PER > (t.most as f32 * env.city.size.share()) as usize {
-            // Место в городе кончилось: убитых заменит следующая стая, долг не копится.
+        if self.bodies.iter().filter(|b| b.alive()).count() + PER > self.first as usize {
+            // Все на месте. Долг не копится: убитых заменит следующая стая.
             self.grown += 1;
             return;
         }
