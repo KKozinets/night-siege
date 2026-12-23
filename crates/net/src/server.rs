@@ -316,6 +316,7 @@ struct Party {
     bare: Vec<u8>,
     kept: Vec<u32>,
     parts: Vec<u32>,
+    story: Option<sim::StoryView>,
     mind: Option<Mind>,
     /// Фаза шага и место тел в прошлом тике: ноги идут, а тело стоит — ломает преграду.
     walk: Vec<(f32, V3)>,
@@ -788,7 +789,7 @@ impl Host {
         // Первый игрок уже есть, новые встают рядом с тем, кто играет.
         while game.players.len() < self.slots.len() && game.join().is_some() {}
         let mind = self.hosting.mind.as_mut().map(|m| m(&game));
-        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), bare: bare(&game), kept: vec![], parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, flight: None, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
+        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), bare: bare(&game), kept: vec![], parts: game.parts.clone(), story: game.story_view(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, flight: None, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
         for k in 0..self.slots.len() {
             enter(&mut party, &mut self.slots, k);
         }
@@ -975,6 +976,7 @@ fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     l.push(&Msg::Bare(p.bare.clone()));
     l.push(&Msg::Kept(p.kept.clone()));
     l.push(&Msg::Parts(p.parts.clone()));
+    l.push(&Msg::Story(p.story.clone()));
     for (t, s) in log {
         l.push(&Msg::Say(t, s));
     }
@@ -1020,6 +1022,11 @@ impl Party {
                 self.flight = Some((f.t, asked));
                 common.push(Msg::Takeoff(f));
             }
+        }
+        let story = g.story_view();
+        if story != self.story {
+            self.story.clone_from(&story);
+            common.push(Msg::Story(story));
         }
         if let Some(s) = g.summary().filter(|_| !self.ended) {
             self.ended = true;

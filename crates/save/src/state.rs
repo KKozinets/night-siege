@@ -2,7 +2,7 @@
 use crate::{Error, layout};
 use horde::{Event, Flow, Horde};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use sim::{Bottle, Drop, End, Fire, Takeoff, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Stray, Trap, Weather};
+use sim::{Bottle, Drop, End, Fire, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Story, Stray, Takeoff, Trap, Weather};
 use std::collections::BTreeMap;
 use std::hash::Hasher;
 use world::*;
@@ -103,6 +103,7 @@ pub(crate) struct State<'a> {
     rng: Ref<'a, Rng>,
     stray: Ref<'a, Stray>,
     weather: Ref<'a, Weather>,
+    story: Ref<'a, Story>,
     /// Изменённые блоки города.
     blocks: Vec<(Cell, B)>,
     nav: NavPatch,
@@ -161,6 +162,7 @@ impl<'a> State<'a> {
             rng,
             stray,
             weather,
+            story,
         } = g;
         Ok(State {
             gen_version: citygen::GEN,
@@ -191,6 +193,7 @@ impl<'a> State<'a> {
             rng: Ref::Live(rng),
             stray: Ref::Live(stray),
             weather: Ref::Live(weather),
+            story: Ref::Live(story),
             blocks: sorted(c.w.edits.iter().map(|&k| (k, c.w.get(k)))),
             nav: nav.patch(),
             links: links[nav.base()..].to_vec(),
@@ -275,6 +278,7 @@ impl<'a> State<'a> {
             rng: self.rng.own(),
             stray,
             weather: self.weather.own(),
+            story: self.story.own(),
         };
         Ok((game, same_rules))
     }

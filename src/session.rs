@@ -156,6 +156,8 @@ pub struct View {
     /// Горящие места.
     pub fires: Vec<V3>,
     pub me: Me,
+    /// Побег на самолёте: этап, вещи, полоса. None в других режимах.
+    pub story: Option<sim::StoryView>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
     /// Самолёт взлетел: идёт финальная сцена, см. `finale`.
@@ -562,7 +564,7 @@ impl Session {
         }
         if let Some(t) = s.film {
             // Рядом стоит самолёт или нет, снимку всё равно: летят все, кроме последнего из четверых.
-            g.depart(|k, _| k < 3);
+            g.depart(&[true, true, true, false]);
             g.flight.iter_mut().for_each(|f| f.t = t);
         }
         if s.end {
@@ -810,6 +812,7 @@ fn view(g: &Game) -> View {
         fires: g.fires.iter().map(|f| f.p).collect(),
         drops: g.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: me(p, &g.rules, g.time, g.visible(0), g.hint(0)),
+        story: g.story_view(),
         summary: g.summary(),
         flight: g.flight,
     }
@@ -844,6 +847,7 @@ fn net_view(c: &Client) -> View {
         fires: v.fires.iter().map(|f| f.p).collect(),
         drops: v.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: own,
+        story: v.story.clone(),
         summary: v.summary.clone(),
         flight: v.flight,
     }
@@ -852,6 +856,31 @@ fn net_view(c: &Client) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Обыскали ящик: он один просится на перестройку и выглядит обысканным, вынесенные видны с начала.
+    #[test]
+    fn searched_box_is_redrawn_alone() {
+        let mut s = Session::here(Setup::new(3, &Rules::standard())).unwrap();
+        let look = |s: &Session, c: Cell| s.marks().get(&home_of(c)).and_then(|l| l.iter().find(|m| m.0 == c)).map_or(Mark::Shut, |m| m.1);
+        let Source::Here(g) = &s.from else { unreachable!() };
+        let bare = g.c.boxes.iter().map(|b| b.0).find(|c| g.bare(*c)).unwrap();
+        let mut full: Vec<Cell> = g.loot.iter().filter(|l| !l.1.is_empty()).map(|l| *l.0).collect();
+        full.sort_unstable();
+        assert_eq!((look(&s, bare), look(&s, full[0])), (Mark::Bare, Mark::Shut));
+        s.take_restocked();
+        for (n, take) in [(0, false), (1, true)] {
+            let Source::Here(g) = &mut s.from else { unreachable!() };
+            g.opened.insert(full[n]);
+            if take {
+                g.loot.get_mut(&full[n]).unwrap().clear();
+            }
+            s.restock();
+            assert_eq!(s.take_restocked(), [full[n]]);
+            assert_eq!(look(&s, full[n]), if take { Mark::Empty } else { Mark::Kept });
+        }
+        s.restock();
+        assert!(s.take_restocked().is_empty());
+    }
     use sim::ITEMS;
 
     fn man() -> (Player, Rules) {

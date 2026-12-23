@@ -3,6 +3,7 @@
 //! Числа баланса лежат в data/*.ron (см. `rules`).
 mod arms;
 mod away;
+mod bars;
 mod bombs;
 pub mod bot;
 mod deeds;
@@ -18,6 +19,7 @@ mod revive;
 pub mod rules;
 pub mod scout;
 mod shelter;
+mod story;
 mod stray;
 mod weather;
 
@@ -28,10 +30,11 @@ pub use deeds::foresee;
 pub use flight::{BAR, BARS, SKIP, STAY, Seat, Takeoff};
 pub use health::{Cause, Health, Hurt, Part, Wound};
 pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
-pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
+pub use mode::{AIMS, Aim, DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
+pub use story::{Stage, Story, StoryView, item_of};
 pub use stray::Stray;
 pub use weather::{Air, Sky, Weather, open_sky, sheds};
 
@@ -87,7 +90,7 @@ impl Input {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum End {
-    /// Уехали из города (только в режиме «Побег»).
+    /// Выбрались из города: улетели или уехали.
     Won,
     /// Схвачены все.
     Taken,
@@ -143,6 +146,8 @@ pub struct Game {
     /// Город, который шумит сам.
     pub stray: Stray,
     pub weather: Weather,
+    /// Побег на самолёте.
+    pub story: Story,
 }
 
 impl Game {
@@ -192,6 +197,7 @@ impl Game {
             stray: Stray::new(setup.seed, &rules),
             rng: Rng::new(setup.seed ^ 0xBEE ^ secret),
             weather: Weather::new(setup.seed, &rules),
+            story: Story::default(),
             setup,
             origin: Origin::default(),
             rules,
@@ -201,6 +207,7 @@ impl Game {
         g.links = g.nav.field(g.nav.snap(g.c.start).unwrap_or(0), FAR - 1);
         g.origin = Origin::new(&g.c, &g.links);
         g.fill();
+        g.story_begin();
         g.horde.night = 1.0 - g.sun();
         g.hive(|h, env| h.populate(env, start, setup.groups()));
         g.join().expect("первый игрок");
@@ -224,6 +231,7 @@ impl Game {
             mid(self.nav.cells[spots[k % spots.len()] as usize])
         };
         self.players.push(Player { yaw: self.open_side(p), ..Player::new(p, &self.rules) });
+        self.read_letter(k);
         self.horde.join();
         self.say(k, self.goal().to_string());
         Some(k)
@@ -331,6 +339,7 @@ impl Game {
         self.shafts_fly(dt);
         self.burn(dt);
         self.traps_step(dt);
+        self.story_step(dt);
         self.stray_step(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();

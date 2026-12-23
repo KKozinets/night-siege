@@ -53,8 +53,8 @@ impl Takeoff {
 
 impl Game {
     /// Самолёт пошёл. Кто не на борту и жив, остаётся.
-    pub fn depart(&mut self, aboard: impl Fn(usize, &Player) -> bool) {
-        let who: Vec<Seat> = self.players.iter().enumerate().map(|(k, p)| if p.down { Seat::Dead } else if aboard(k, p) { Seat::Aboard } else { Seat::Stayed }).collect();
+    pub fn depart(&mut self, aboard: &[bool]) {
+        let who: Vec<Seat> = self.players.iter().zip(aboard).map(|(p, on)| if p.down { Seat::Dead } else if *on { Seat::Aboard } else { Seat::Stayed }).collect();
         self.flight = Some(Takeoff::new(&who));
     }
 
