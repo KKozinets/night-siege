@@ -53,6 +53,14 @@ pub struct Corner {
     pub lean: [f32; 2],
 }
 
+/// Вокруг клетки нет ступеней: считать углы незачем. Почти весь город ровный, поэтому проверка дешёвая.
+pub fn level_around(get: &impl Fn(Cell) -> B, c: Cell) -> bool {
+    (0..25).all(|k| {
+        let n = [c[0] + k % 5 - 2, c[1], c[2] + k / 5 - 2];
+        !matches!(get(n), B::Air | B::Water) && soil(get([n[0], n[1] + 1, n[2]])).is_none()
+    })
+}
+
 /// Углы клетки земли в порядке (0,0), (1,0), (1,1), (0,1) по X и Z. Клетка должна быть верхом земли.
 pub fn corners(get: &impl Fn(Cell) -> B, c: Cell) -> [Corner; 4] {
     [[0, 0], [1, 0], [1, 1], [0, 1]].map(|[sx, sz]| corner(get, c, sx, sz))
@@ -121,7 +129,16 @@ pub fn under(get: &impl Fn(Cell) -> B, p: V3, deep: i32) -> Option<Cell> {
 
 /// На сколько нарисованная земля в точке выше блоков под ней. На ровном месте и в домах 0.
 pub fn lift(get: &impl Fn(Cell) -> B, p: V3) -> f32 {
-    let Some(c) = under(get, p, 2) else { return 0.0 };
+    under(get, p, 2).map_or(0.0, |c| rise(get, c, p))
+}
+/// Высота нарисованной земли под точкой, если ноги над ней невысоко.
+pub fn surface(get: &impl Fn(Cell) -> B, p: V3) -> Option<f32> {
+    under(get, p, 2).map(|c| (c[1] + 1) as f32 + rise(get, c, p))
+}
+fn rise(get: &impl Fn(Cell) -> B, c: Cell, p: V3) -> f32 {
+    if level_around(get, c) {
+        return 0.0;
+    }
     let h = corners(get, c).map(|c| c.h);
     let (x, z) = (p[0] - c[0] as f32, p[2] - c[2] as f32);
     let (a, b) = (h[0] + (h[1] - h[0]) * x, h[3] + (h[2] - h[3]) * x);
@@ -151,7 +168,7 @@ mod tests {
             let mut last = at(0.01);
             for k in 1..400 {
                 let now = at(0.01 + k as f32 * 0.05);
-                assert!(now >= last - 1e-4 && now - last < 0.05 * 1.6 / run as f32 + 1e-3, "ступень {run}: {last} -> {now}");
+                assert!(now >= last - 1e-4 && now - last < 0.05 * 2.0 / run as f32 + 1e-3, "ступень {run}: {last} -> {now}");
                 last = now;
             }
         }

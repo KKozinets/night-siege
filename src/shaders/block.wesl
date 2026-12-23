@@ -56,7 +56,8 @@ fn ground(uv: vec2<f32>, layer: i32, p: vec3<f32>) -> Ground {
     let own = p.xz / select(4.0, 2.0, (code & 1) != 0);
     let by = p.xz / select(4.0, 2.0, (code & 2) != 0);
     let n = noise(vec3(p.x * 1.1, 0.0, p.z * 1.1)) * 0.65 + noise(vec3(p.x * 4.3, 0.0, p.z * 4.3)) * 0.35;
-    let v = uv.y + (n - 0.5) * 1.1;
+    // По обе стороны границы шум сдвигает её в одну и ту же сторону.
+    let v = uv.y + (n - 0.5) * select(-1.1, 1.1, layer < (code >> 2u));
     let k = smoothstep(0.42, 0.58, v);
     if k > 0.5 {
         return Ground(code >> 2u, layer, by, own, 1.0 - k);

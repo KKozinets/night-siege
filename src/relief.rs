@@ -384,6 +384,8 @@ fn cover(r: &Region, c: Cell) -> Option<B> {
     let own = match r.get(c) {
         B::Mark => B::Asphalt,
         B::Chalk => B::Grass,
+        // Бетон — покрытие только рядом с дорогой: разделительная полоса и край моста.
+        B::Concrete if SIDES.iter().any(|d| matches!(r.get(add(c, DIRS[*d])), B::Asphalt | B::Mark | B::Walk)) => B::Concrete,
         b @ (B::Asphalt | B::Walk | B::Paver | B::Granite | B::Grass | B::Dirt | B::Gravel | B::Sand | B::Moss | B::Snow) => b,
         _ => return None,
     };
@@ -398,11 +400,11 @@ fn seen(r: &Region, c: Cell) -> Option<B> {
 /// Порядок покрытий от середины улицы к газону. Кромка двух покрытий делит все на «до» и «после»: бортовая полоса
 /// в одну плитку срезается с обеих сторон, хотя за ней сразу третье покрытие. Все грунты по одну сторону.
 fn rank(b: B) -> usize {
-    [B::Asphalt, B::Walk, B::Paver, B::Granite].iter().position(|x| *x == b).unwrap_or(4)
+    [B::Asphalt, B::Walk, B::Paver, B::Granite, B::Concrete].iter().position(|x| *x == b).unwrap_or(5)
 }
 /// Граница этих покрытий неровная, без кромки: трава и земля, крошащийся край асфальта у гравия.
 fn blends(a: B, b: B) -> bool {
-    let earth = |b: B| rank(b) == 4;
+    let earth = |b: B| rank(b) == 5;
     let worn = |a: B, b: B| a == B::Asphalt && earth(b) && b != B::Grass;
     a != b && (earth(a) && earth(b) || worn(a, b) || worn(b, a))
 }
@@ -464,7 +466,7 @@ fn bites(r: &Region, c: Cell) -> Vec<Bite> {
             let p = [0, 2].map(|i| 0.5 + (last[i] - c[i]) as f32 + (e[i] + s[i]) as f32 * 0.5);
             if !zig(la, back, s) && !zig(lb, inside, e) {
                 // Настоящий угол: дуга из нескольких отрезков, у перекрёстка широкая.
-                let most = if own == B::Granite || by == B::Granite { 0.0 } else if own == B::Asphalt || by == B::Asphalt { 3.0 } else { 1.0 };
+                let most = if [own, by].iter().any(|b| matches!(b, B::Granite | B::Concrete)) { 0.0 } else if own == B::Asphalt || by == B::Asphalt { 3.0 } else { 1.0 };
                 let round = (la.min(lb) as f32 / 2.0).min(most);
                 if round < 0.7 {
                     continue;
@@ -510,12 +512,7 @@ fn clip(poly: &[[f32; 2]], bite: &Bite, cut: bool) -> Vec<[f32; 2]> {
 /// Высоты углов земли, если клетка не ровная.
 fn slant(r: &Region, c: Cell) -> Option<[Corner; 4]> {
     let get = |c: Cell| r.get(c);
-    // Почти везде земля ровная: столбцы вокруг проверяются дёшево, и считать нечего.
-    let step = (0..25).any(|k| {
-        let n = add(c, [k % 5 - 2, 0, k / 5 - 2]);
-        !full(get(n)) || ground::soil(get(up(n, 1))).is_some()
-    });
-    if !step || !ground::top(&get, c) {
+    if ground::level_around(&get, c) || !ground::top(&get, c) {
         return None;
     }
     let h = ground::corners(&get, c);
@@ -692,7 +689,7 @@ impl Shell {
     }
     /// Место внутри клетки земли отошло другому покрытию: трава там не растёт.
     pub fn lost(&self, r: &Region, c: Cell, x: f32, z: f32) -> bool {
-        self.split(c) && (bites(r, c).iter().any(|b| b.side([x, z]) > -0.1) || self.flooded(r, c) || mixed(r, c).is_some_and(|(_, w)| patchy([c[0] as f32 + x, c[2] as f32 + z], share(&w, [x, z])) > 0.42))
+        self.split(c) && (bites(r, c).iter().any(|b| b.side([x, z]) > -0.1) || self.flooded(r, c) || mixed(r, c).is_some_and(|(by, w)| patchy([c[0] as f32 + x, c[2] as f32 + z], share(&w, [x, z]), carpet(r, c, r.get(c)) < carpet(r, c, by)) > 0.42))
     }
     /// Клетки, которым свет одалживают соседи: сами они для света глухие.
     pub fn borrowers(&self) -> impl Iterator<Item = Cell> + '_ {
@@ -1150,7 +1147,7 @@ fn share(w: &[f32; 4], q: [f32; 2]) -> f32 {
     edge * (w[0] * (1.0 - x) * (1.0 - z) + w[1] * x * (1.0 - z) + w[2] * x * z + w[3] * (1.0 - x) * z)
 }
 /// Та же неровная граница, что рисует block.wesl: больше половины — второй грунт. Нужна, чтобы трава росла только на траве.
-fn patchy(p: [f32; 2], w: f32) -> f32 {
+fn patchy(p: [f32; 2], w: f32, first: bool) -> f32 {
     let hash = |x: f32, z: f32| {
         let q = [x, 0.0, z].map(|v| (v * 0.1031).rem_euclid(1.0));
         let d = q[0] * (q[2] + 31.32) + q[1] * (q[1] + 31.32) + q[2] * (q[0] + 31.32);
@@ -1163,7 +1160,11 @@ fn patchy(p: [f32; 2], w: f32) -> f32 {
         let (a, b) = (hash(i, k) * (1.0 - s) + hash(i + 1.0, k) * s, hash(i, k + 1.0) * (1.0 - s) + hash(i + 1.0, k + 1.0) * s);
         a * (1.0 - t) + b * t
     };
-    w + (noise(p[0] * 1.1, p[1] * 1.1) * 0.65 + noise(p[0] * 4.3, p[1] * 4.3) * 0.35 - 0.5) * ROUGH
+    w + (noise(p[0] * 1.1, p[1] * 1.1) * 0.65 + noise(p[0] * 4.3, p[1] * 4.3) * 0.35 - 0.5) * if first { ROUGH } else { -ROUGH }
+}
+/// Слой верха покрытия. Разметка ложится поверх обычного асфальта.
+fn carpet(r: &Region, c: Cell, b: B) -> L {
+    if b == B::Mark { L::Asphalt } else { face(b, 2, c, &|c| r.get(c)) }
 }
 /// Насколько рвётся граница грунтов. То же число в block.wesl.
 const ROUGH: f32 = 1.1;
@@ -1204,10 +1205,7 @@ fn ground(x: &Ctx, c: Cell, out: &mut Out) {
         let v = |i: usize| (0..4).map(|k| light[k][i] as f32 * w[k]).sum::<f32>().round() as u8;
         [v(0), v(1), v(2), l as u8]
     };
-    let layer = |b: B| match b {
-        B::Mark => L::Asphalt,
-        b => face(b, 2, c, &|c| x.r.get(c)),
-    };
+    let layer = |b: B| carpet(x.r, c, b);
     let two = mixed(x.r, c);
     let mut lay = |t: [[f32; 2]; 4], b: B| {
         let l = layer(b);
@@ -1329,8 +1327,14 @@ fn along(r: &Region, c: Cell) -> Vec<Cell> {
 /// Точка линии в клетке: дуга из клеток выпрямляется в плавную, прямые линии, углы и перекрёстки стоят на месте.
 fn stroke(r: &Region, c: Cell) -> [f32; 2] {
     const REACH: usize = 3;
+    // Прямая сторона площадки длиннее любой прямой части дуги.
+    const SIDE: i32 = 5;
     let mid = |c: Cell| [c[0] as f32 + 0.5, c[2] as f32 + 0.5];
     let own = mid(c);
+    let run = |d: Cell| (1..SIDE).take_while(|n| r.get(far(c, d, *n)) == B::Chalk).count() as i32;
+    if [[1, 0, 0], [0, 0, 1]].iter().any(|d| run(*d) + run([-d[0], 0, -d[2]]) + 1 >= SIDE) {
+        return own;
+    }
     let &[a, b] = &along(r, c)[..] else { return own };
     // Идём по линии в обе стороны, пока она не ветвится.
     let walk = |from: Cell| {
@@ -1346,13 +1350,6 @@ fn stroke(r: &Region, c: Cell) -> [f32; 2] {
     };
     let (p, q) = (walk(a), walk(b));
     let n = p.len().min(q.len());
-    // Угол поля: обе стороны прямые и сходятся под прямым углом.
-    let way = |v: &[Cell]| [v[0][0] - c[0], v[0][2] - c[2]];
-    let straight = |v: &[Cell]| v.iter().enumerate().all(|(i, k)| *k == far(c, [v[0][0] - c[0], 0, v[0][2] - c[2]], i as i32 + 1));
-    let (d, e) = (way(&p), way(&q));
-    if d[0] * e[0] + d[1] * e[1] == 0 && d[0] * d[1] == 0 && straight(&p) && straight(&q) && n == REACH {
-        return own;
-    }
     let (mut sum, mut all) = (own.map(|v| v * (n + 1) as f32), (n + 1) as f32);
     for i in 0..n {
         let w = (n - i) as f32;

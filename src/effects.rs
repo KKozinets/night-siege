@@ -229,6 +229,7 @@ fn react(mut commands: Commands, s: Res<Session>, news: Res<News>, mut k: ResMut
             Fx::Blast => p + Vec3::Y * 0.5,
             _ => p,
         };
+        let at = if own && f == Fx::Shot { at } else { at + Vec3::Y * s.rise(p.into()) };
         for b in bursts(f) {
             let n = b.n.min(free);
             free -= n;
@@ -283,7 +284,7 @@ fn burn(mut commands: Commands, s: Res<Session>, time: Res<Time>, mut k: ResMut<
     let mut free = CROWD.saturating_sub(motes.iter().len());
     let mut old = lights.iter_mut();
     for &p in &v.fires {
-        let p = Vec3::from(p);
+        let p = Vec3::from(p) + Vec3::Y * s.rise(p);
         for b in [&SPARK, &REEK] {
             let n = ((b.n as f32 * dt + k.r.f()) as usize).min(free);
             free -= n;
