@@ -340,7 +340,7 @@ fn cheaters() {
             n += f.last.is_some() as u32;
             let welcome = f.link.is_some();
             for m in f.poll(body) {
-                if let Msg::Load { seed } = m {
+                if let Msg::Load { seed, .. } = m {
                     let hash = if right { cs_hash(seed) } else { 1 };
                     f.link.as_mut().unwrap().push(&Ask::Built { seed, hash });
                 }
@@ -712,7 +712,7 @@ fn creator_chooses_the_party() {
     cs.push(join(&s, "Боря"));
     wait(&mut cs, "двое в лобби", |cs| cs.iter().all(|c| c.members().len() == 2));
     assert_eq!(cs[1].setup().seed, 11, "вошедший сразу видит настройки");
-    let want = sim::Setup { seed: 12, day: 10.0, density: 0.5, difficulty: sim::Difficulty::Hard, escape: true };
+    let want = sim::Setup { seed: 12, size: sim::Size::Small, day: 10.0, density: 0.5, difficulty: sim::Difficulty::Hard, escape: true };
     assert!(cs[1].choose(want).is_err() && !cs[1].can_choose());
     assert!(cs[0].choose(sim::Setup { density: f32::NAN, ..want }).unwrap_err().contains("Плотность"));
     cs.iter_mut().for_each(|c| c.ready(true));
@@ -1224,8 +1224,8 @@ fn boxes_are_a_secret_of_the_server() {
     let (mut asked, mut started) = (false, false);
     wait(&mut cs, "партия началась", |cs| {
         for m in f.poll(Body::None) {
-            if let Msg::Load { seed } = m {
-                f.link.as_mut().unwrap().push(&Ask::Built { seed, hash: crate::server::city_print(&citygen::City::shared(seed)) });
+            if let Msg::Load { seed, size } = m {
+                f.link.as_mut().unwrap().push(&Ask::Built { seed, hash: crate::server::city_print(&citygen::City::shared(seed, size)) });
             }
             heard += &format!("{m:?}");
         }

@@ -53,6 +53,7 @@ impl City {
     /// Ищет место у одного из шоссе, как можно ближе к нему. Если деревни заняли всё, лишняя деревня уступает.
     pub(crate) fn army_site(&self, water: &[bool], farms: &mut Vec<Rect>) -> Base {
         let mut r = Rng::new(self.r.0 ^ 0x41872);
+        let (lo, hi) = (self.size.lo() - 14, self.size.hi() + 14);
         for strict in [true, false] {
             for off in [16, 20, 26, 34, 44, 56, 70, 86] {
                 let mut can = vec![];
@@ -64,7 +65,7 @@ impl City {
                             let g = if k < 2 { g[0] } else { g[2] };
                             let (a, b) = if side < 0 { (g - off - D + 1, g - off) } else { (g + off, g + off + D - 1) };
                             let (q, face) = if k < 2 { (Rect::new(a, s, b, s + W - 1), if side < 0 { 3 } else { 2 }) } else { (Rect::new(s, a, s + W - 1, b), if side < 0 { 1 } else { 0 }) };
-                            let town = q.x1 > A - 14 && q.x0 < E + 14 && q.z1 > A - 14 && q.z0 < E + 14;
+                            let town = q.x1 > lo && q.x0 < hi && q.z1 > lo && q.z0 < hi;
                             // Своя половина шоссе: напротив ворот должна быть именно эта дорога.
                             let mine = if k % 2 == 0 { s + W < C } else { s > C };
                             if town || !mine || q.x0 < 14 || q.z0 < 14 || q.x1 > NX - 15 || q.z1 > NZ - 15 {
