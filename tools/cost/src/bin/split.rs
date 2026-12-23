@@ -27,7 +27,7 @@ use decor::Trim;
 fn main() {
     let w = citygen::City::shared(3).w;
     for (name, x, z) in [("центр", 648, 498), ("жилой", 398, 734), ("окраина", 226, 600)] {
-        for detail in [Detail::Far, Detail::Mid, Detail::Fine] {
+        for detail in [Detail::Far, Detail::Trees, Detail::Mid, Detail::Fine] {
             let mut by: std::collections::BTreeMap<(usize, String), (usize, usize, usize)> = Default::default();
             let mut all = 0;
             for dx in -3..=3 { for dz in -3..=3 {

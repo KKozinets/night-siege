@@ -222,12 +222,20 @@ pub enum Detail {
     /// Без мебели в комнатах, свет ступенями, листва кубами.
     #[default]
     Far,
+    /// Дома как `Far`, но деревья ещё ветками: кубы листвы за тридцать метров бросаются в глаза.
+    Trees,
     /// Как `Fine`, но без мебели в глубине тёмных комнат: для слабых видеокарт.
     Mid,
     /// Вся мебель, плавный свет, круглые стволы и ветки.
     Fine,
     /// И трава стеблями.
     Lush,
+}
+impl Detail {
+    /// Плавный свет и всё, что внутри домов.
+    pub fn fine(self) -> bool {
+        self >= Detail::Mid
+    }
 }
 
 /// Сетки одного чанка: непрозрачное, дырявое (листва, решётки), прозрачное (стекло, вода), трава.
@@ -413,9 +421,10 @@ pub(crate) fn lid(r: &Region, l: &Light, f: Cell, fine: bool) -> [[u8; 3]; 4] {
     std::array::from_fn(|k| [sky[k], lamp[k], ao[k] * 85])
 }
 
-/// Слитые грани чанка. Вдали (`fine` = false) свет на грани ровный и ступенчатый: так сливается втрое больше.
+/// Слитые грани чанка. Вдали свет на грани ровный и ступенчатый: так сливается втрое больше.
 /// `shut` — окна, которые рисуются сплошными кубами стекла, пустой список — таких нет.
-pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, fine: bool, shut: &[bool], mut out: impl FnMut(Face)) {
+pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, detail: Detail, shut: &[bool], mut out: impl FnMut(Face)) {
+    let (fine, trees) = (detail.fine(), detail > Detail::Far);
     let dull = |c: Cell| !shut.is_empty() && Light::index(r, c).is_some_and(|i| shut[i]);
     let y0 = level as i32 * S;
     let high = (NY - y0).min(S);
@@ -435,12 +444,12 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, fine
                     let b = r.get(c);
                     // Вблизи листву и стволы рисуют ветки и круглые столбы.
                     let window = dull(c);
-                    if !(full(b) || leafy(b) || b == B::Water || window) || fine && (leafy(b) || thin(r, c)) || k.carved(c) || dir == 2 && k.split(c) {
+                    if !(full(b) || leafy(b) || b == B::Water || window) || trees && (leafy(b) || thin(r, c)) || k.carved(c) || dir == 2 && k.split(c) {
                         continue;
                     }
                     let f = [c[0] + DIRS[dir][0], c[1] + DIRS[dir][1], c[2] + DIRS[dir][2]];
                     // Дно мира никто не видит.
-                    if f[1] < 0 || dull(f) || !visible(b, r.get(f)) && !(fine && thin(r, f)) && !k.open(f, dir) {
+                    if f[1] < 0 || dull(f) || !visible(b, r.get(f)) && !(trees && thin(r, f)) && !k.open(f, dir) {
                         continue;
                     }
                     // Глубину комнат и подвалы издалека не видно, а граней там больше, чем на улице.
@@ -536,7 +545,7 @@ fn mix(q: &[[f32; 3]; 8], p: V3, layer: L) -> [u8; 4] {
 /// Формы одного чанка: мебель, двери, стёкла, лестницы. `lite` — простой набор: вдали без тонких брусков.
 /// `shut` — окна, уже нарисованные гранями.
 fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: Trim, lite: bool, shut: &[bool], m: &mut ChunkMesh) {
-    let fine = detail > Detail::Far;
+    let fine = detail.fine();
     let y0 = level as i32 * S;
     let get = |c: Cell| r.get(c);
     for z in r.z..r.z + S {
@@ -899,7 +908,7 @@ fn finish(r: &Region, l: &Light, rooms: &Rooms, level: usize, trim: Trim, m: &mu
 
 /// Все сетки столба чанков снизу вверх. rich — с мелкой отделкой домов.
 pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; LEVELS] {
-    let (fine, lite) = (detail > Detail::Far, !rich);
+    let (fine, lite) = (detail.fine(), !rich);
     let k = Shell::new(r);
     let shut = if lite && !fine { windows(r) } else { vec![] };
     let mut l = Light::shut(r, &shut);
@@ -907,11 +916,11 @@ pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; 
     let rooms = Rooms::new(r);
     std::array::from_fn(|level| {
         let mut m = ChunkMesh::default();
-        faces(r, &l, &k, &rooms, level, fine, &shut, |f| emit(&mut m, f));
+        faces(r, &l, &k, &rooms, level, detail, &shut, |f| emit(&mut m, f));
         shapes(r, &l, &k, level, detail, trim, lite, &shut, &mut m);
         autos(r, &l, level, if !fine { Lod::Far } else if rich { Lod::Full } else { Lod::Plain }, &mut m);
         relief::build(r, &l, &k, level, detail, rich, &mut m);
-        if fine {
+        if detail > Detail::Far {
             plants(r, &l, &k, level, detail == Detail::Lush, lite, &mut m);
         }
         if trim != Trim::None {
@@ -939,7 +948,7 @@ pub(crate) mod tests {
     fn list(r: &Region, level: usize) -> Vec<Face> {
         let l = Light::new(r);
         let mut v = vec![];
-        faces(r, &l, &Shell::empty(r), &Rooms::new(r), level, true, &[], |f| v.push(f));
+        faces(r, &l, &Shell::empty(r), &Rooms::new(r), level, Detail::Fine, &[], |f| v.push(f));
         v
     }
     /// Единичные грани: сторона, клетка в осях грани, слой.
@@ -1223,7 +1232,7 @@ pub(crate) mod tests {
                     let rooms = Rooms::new(&r);
                     lap();
                     let mut m: [ChunkMesh; LEVELS] = Default::default();
-                    (0..LEVELS).for_each(|v| faces(&r, &l, &k, &rooms, v, true, &[], |f| emit(&mut m[v], f)));
+                    (0..LEVELS).for_each(|v| faces(&r, &l, &k, &rooms, v, Detail::Fine, &[], |f| emit(&mut m[v], f)));
                     lap();
                     (0..LEVELS).for_each(|v| shapes(&r, &l, &k, v, Detail::Fine, Trim::Full(2), false, &[], &mut m[v]));
                     lap();

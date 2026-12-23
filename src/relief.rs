@@ -1133,7 +1133,7 @@ fn kerb(x: &Ctx, c: Cell, out: &mut Out) {
 /// Рельеф одного чанка. rich — с мелкими деталями: на слабом наборе остаются только скаты, плиты и кромки.
 pub fn build(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, rich: bool, m: &mut ChunkMesh) {
     let y0 = level as i32 * S;
-    let x = Ctx { r, l, k, fine: detail > Detail::Far };
+    let x = Ctx { r, l, k, fine: detail.fine() };
     let mut out = Out { m, strips: vec![], o: [r.x, y0, r.z], solid: !rich && !x.fine };
     let here = |c: Cell| (r.x..r.x + S).contains(&c[0]) && (r.z..r.z + S).contains(&c[2]) && (y0..y0 + S).contains(&c[1]);
     for &c in k.list.iter().filter(|c| here(**c)) {

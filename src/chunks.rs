@@ -82,6 +82,8 @@ impl Chunks {
 const NEAR: f32 = 12.0;
 /// Отошли на столько дальше — лишнее убираем, м.
 const SLACK: f32 = 6.0;
+/// Квадрат расстояния в чанках, до которого деревья остаются ветками, а не кубами.
+const TREES: i32 = 4;
 /// Расстояние по земле до столба чанков.
 fn gap(p: [f32; 3], k: Key) -> f32 {
     let side = |v: f32, k: i32| ((k * S) as f32 - v).max(v - ((k + 1) * S) as f32).max(0.0);
@@ -201,6 +203,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         _ if lush.is_some_and(|g| d <= g * g) => Detail::Lush,
         true if quality.rich() || gap(me, *k) < room => Detail::Fine,
         true => Detail::Mid,
+        false if d <= TREES => Detail::Trees,
         false => Detail::Far,
     };
     // Мелочи в комнатах видны только вблизи и на своём этаже с соседними.
