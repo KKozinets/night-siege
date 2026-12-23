@@ -41,7 +41,7 @@ impl City {
         }
     }
     /// Стена внутри дома от a до b в три блока. Наружную не трогает.
-    fn inner_wall(&mut self, p: Pen, y: i32, a: (i32, i32), b: (i32, i32)) {
+    pub(crate) fn inner_wall(&mut self, p: Pen, y: i32, a: (i32, i32), b: (i32, i32)) {
         for u in a.0..=b.0 {
             for v in a.1..=b.1 {
                 (0..3).for_each(|h| self.put(p, u, y + h, v, B::Wallpaper));
@@ -50,7 +50,7 @@ impl City {
     }
     /// Подвал одним помещением: ящики и полки вдоль стен. Марш туда начинается с at и идёт вверх в сторону d,
     /// solid — клетки под шахтой лифта, там глухой бетон.
-    fn vault(&mut self, p: Pen, r: Rect, (at, d): ((i32, i32), (i32, i32)), solid: Option<Rect>) {
+    pub(crate) fn vault(&mut self, p: Pen, r: Rect, (at, d): ((i32, i32), (i32, i32)), solid: Option<Rect>) {
         let y = G - 3;
         for u in r.x0..=r.x1 {
             for v in r.z0..=r.z1 {
@@ -88,7 +88,7 @@ impl City {
         }
     }
     /// Будка над выходом на крышу: стены по краю прямоугольника, крыша, дверь.
-    fn booth(&mut self, p: Pen, y: i32, a: (i32, i32), b: (i32, i32), door: (i32, i32), wall: B) {
+    pub(crate) fn booth(&mut self, p: Pen, y: i32, a: (i32, i32), b: (i32, i32), door: (i32, i32), wall: B) {
         for u in a.0..=b.0 {
             for v in a.1..=b.1 {
                 if u == a.0 || u == b.0 || v == a.1 || v == b.1 {
