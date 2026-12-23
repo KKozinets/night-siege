@@ -230,7 +230,7 @@ impl Horde {
                     }
                     let k = at.saturating_add(toll(w, nav, n));
                     // Через дом дошли раньше, а в обход вышло короче: шаги пересчитываются.
-                    if g.flow.get(n as usize).is_some_and(|&v| v > k) {
+                    if g.flow.get(n as usize).is_some_and(|&v| v > k) && leads(nav, n, c) {
                         g.flow[n as usize] = k;
                         g.wave.push_back(n);
                     }
