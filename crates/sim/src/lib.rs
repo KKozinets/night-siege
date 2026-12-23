@@ -29,7 +29,7 @@ pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
-pub use weather::{Air, Sky, Weather, open_sky};
+pub use weather::{Air, Sky, Weather, open_sky, sheds};
 
 use citygen::City;
 use horde::{Env, Human};

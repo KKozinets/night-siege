@@ -14,7 +14,7 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> special: vec4<f32>;
 /// Первый слой, который качается (трава стеблями), дёрн, тротуар, первый уличный слой стен.
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> more: vec4<f32>;
-/// x: 0 — без пятен, потёков и зерна, для слабых видеокарт.
+/// x: 0 — без пятен, потёков и зерна, для слабых видеокарт. y — насколько мокро на улице после дождя.
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> rich: vec4<f32>;
 
 fn hash(p: vec3<f32>) -> f32 {
@@ -95,13 +95,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         } else if street && n.y > 0.5 {
             // Лужи и мокрый асфальт в низинах.
             let low = noise(p * 0.23 + 11.0) * 0.62 + noise(p * 0.9) * 0.28 + noise(p * 3.1) * 0.10;
-            let wet = smoothstep(0.62, 0.74, low) * open;
-            let pool = smoothstep(0.755, 0.765, low) * open;
+            // В дождь мокрое всё, а луж больше.
+            let wet = max(smoothstep(0.62, 0.74, low), rich.y) * open;
+            let brim = 0.755 - 0.17 * rich.y;
+            let pool = smoothstep(brim, brim + 0.01, low) * open;
             c *= 1.0 - 0.45 * wet;
             rough = mix(mix(rough, 0.55, wet), 0.07, pool);
             slope *= 1.0 - pool;
             pbr.specular_occlusion *= 1.0 - pool * (1.0 - 0.25 * smoothstep(0.03, 0.45, abs(pbr.V.y)));
         }
+    }
+    if rich.y > 0.0 && !water && !glass && !(street && rich.x > 0.5) && n.y > 0.5 {
+        // Мокрые крыши, земля и трава темнее.
+        let wet = rich.y * smoothstep(0.75, 0.95, sky);
+        c *= 1.0 - 0.3 * wet;
+        rough = mix(rough, 0.6, wet * 0.7);
     }
     pbr.material.base_color = alpha_discard(pbr.material.flags, pbr.material.alpha_cutoff, vec4(c, color.a));
     pbr.material.perceptual_roughness = clamp(rough, 0.06, 1.0);

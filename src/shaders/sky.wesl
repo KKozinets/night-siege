@@ -5,7 +5,9 @@ import bevy_pbr::render::{
 };
 
 struct Sky {
+    /// Цвет, w — сколько неба закрыли тучи.
     zenith: vec4<f32>,
+    /// Цвет, w — туман.
     horizon: vec4<f32>,
     /// Направление на солнце и на луну, w — яркость.
     sun: vec4<f32>,
@@ -70,9 +72,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Рваные облака, снизу подсвечены солнцем.
     if d.y > 0.02 {
         let p = d.xz / (d.y + 0.12) * 1.3 + vec2(globals.time * 0.004, 0.0);
-        let k = smoothstep(0.48, 0.72, clouds(p)) * smoothstep(0.02, 0.22, d.y);
+        let k = smoothstep(0.48 - 0.5 * sky.zenith.w, 0.72 - 0.3 * sky.zenith.w, clouds(p)) * smoothstep(0.02, 0.22, d.y) * (1.0 - sky.horizon.w);
         let lit = mix(sky.horizon.rgb * 0.9, sky.horizon.rgb * 1.25 + sky.glow.rgb * 0.12 * sky.sun.w, smoothstep(0.75, 0.5, clouds(p + sky.sun.xz * 0.15)));
-        c = mix(c, lit, k * 0.8);
+        // Дождевая туча темнее и ровнее летнего облака.
+        let heavy = mix(sky.zenith.rgb * 0.72, sky.horizon.rgb * 0.95, smoothstep(0.35, 0.7, clouds(p * 0.6 + 4.0)));
+        c = mix(c, mix(lit, heavy, sky.zenith.w), k * mix(0.8, 1.0, sky.zenith.w));
     }
     return vec4(c, 1.0);
 }

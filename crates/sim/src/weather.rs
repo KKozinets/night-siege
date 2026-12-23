@@ -37,12 +37,13 @@ pub struct Weather {
     pub rng: Rng,
 }
 
-/// Над клеткой ничего нет до самого неба: туда попадает дождь. Решётки и столбы его не держат.
+/// Блок держит дождь. Решётки и столбы не держат.
+pub fn sheds(b: B) -> bool {
+    !b.clear() || matches!(b, B::Glass | B::CarGlass)
+}
+/// Над клеткой ничего нет до самого неба: туда попадает дождь.
 pub fn open_sky(w: &World, c: Cell) -> bool {
-    (c[1] + 1..NY).all(|y| {
-        let b = w.get([c[0], y, c[2]]);
-        b.clear() && !matches!(b, B::Glass | B::CarGlass)
-    })
+    (c[1] + 1..NY).all(|y| !sheds(w.get([c[0], y, c[2]])))
 }
 
 fn toward(v: &mut f32, to: f32, by: f32) {

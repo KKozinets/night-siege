@@ -15,7 +15,7 @@ use sim::Item;
 use std::{cell::Cell, f32::consts::TAU};
 use world::{B, Fx, Rng, World, cell};
 
-const RATE: u32 = 32_000;
+pub const RATE: u32 = 32_000;
 
 /// Вариантов каждого звука. Один и тот же отсчёт подряд слышится как стук.
 const TAKES: usize = 4;
@@ -112,6 +112,8 @@ impl Kind {
             Fx::Pop => Kind::Pop,
             Fx::Trap => Kind::Trap,
             Fx::Alarm => Kind::Alarm,
+            // Гром звучит в weather.rs, `play` его пропускает.
+            Fx::Thunder => Kind::Blast,
         }
     }
     /// Громкость и расстояние в блоках, до которого звук слышно в полную силу. Дальше гаснет с квадратом.
@@ -540,7 +542,7 @@ fn even(mut s: Vec<f32>) -> Vec<f32> {
     s
 }
 /// Тот же звук из-за стены: верха не проходят, поэтому он и тише.
-fn dull(s: &[f32]) -> Vec<f32> {
+pub fn dull(s: &[f32]) -> Vec<f32> {
     let k = (TAU * 380.0 / RATE as f32).min(1.0);
     let (mut a, mut b) = (0.0, 0.0);
     s.iter()
@@ -553,7 +555,7 @@ fn dull(s: &[f32]) -> Vec<f32> {
 }
 
 /// Одноканальный wav, 16 бит.
-fn wav(s: &[f32]) -> Vec<u8> {
+pub fn wav(s: &[f32]) -> Vec<u8> {
     let len = s.len() as u32 * 2;
     let mut b = Vec::with_capacity(44 + len as usize);
     b.extend(b"RIFF");
@@ -751,7 +753,7 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
     let (view, eye) = (s.now(), eye.translation);
     let me = view.people[s.me()];
     let alive = || view.bodies.iter().filter(|b| !b.dead);
-    for &(f, q) in &news.0 {
+    for &(f, q) in news.0.iter().filter(|f| f.0 != Fx::Thunder) {
         let p = Vec3::from(q);
         // Что именно звенит, видно по ловушке на этом месте.
         let what = view.traps.iter().find(|t| Vec3::from(t.1).distance_squared(p) < 0.01).map(|t| t.0);
