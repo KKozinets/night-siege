@@ -1,4 +1,4 @@
-//! Обстановка, которую нельзя обыскать: кресла, пианино, печи, велосипеды, кассы, станки. Блоки `B::Armchair`…`B::Planter`.
+//! Обстановка, которую нельзя обыскать: кресла, пианино, печи, велосипеды, кассы, станки. Блоки `B::Armchair`…`B::Gondola`.
 //!
 //! Предмет чертится спиной к стене z = 0, лицом к z = 1. Вещи в две клетки длиной (`B::Piano`, `B::Bike`…) рисует левая
 //! клетка, высокие — нижняя. Издали то же самое показывают один-два бруска из `far`.
@@ -84,6 +84,7 @@ pub fn draw(k: &mut Kit, b: B, c: Cell, get: &impl Fn(Cell) -> B, set: u32, own:
         B::Rocker => rocker(k, own),
         B::PingPong => ping_pong(k),
         B::Planter => planter(k, own),
+        B::Gondola => gondola(k, c, get, own),
         _ => {}
     }
 }
@@ -479,7 +480,7 @@ fn bear(k: &mut Kit, [x, y, z]: V3, size: f32, h: u32) {
 fn toys(k: &mut Kit, h: u32) {
     // Ящик с игрушками, кубики на полу, медведь или машинка.
     let paint = Ink::Flat([YELLOW, SKY, RED, MINT][h as usize & 3]);
-    pit(k, [0.12, 0.03, 0.10], [0.70, 0.34, 0.46], Ink::Flat(CREAM));
+    pit(k, [0.103, 0.03, 0.083], [0.717, 0.34, 0.477], Ink::Flat(CREAM));
     k.slab([0.10, 0.0, 0.08], [0.72, 0.34, 0.48], paint, TOP | DOWN);
     k.lathe(0.28, 0.26, &[(0.0, 0.20), (0.08, 0.24), (0.105, 0.32), (0.08, 0.40), (0.0, 0.43)], 10, Ink::Flat(RED));
     k.slab([0.44, 0.22, 0.16], [0.60, 0.40, 0.32], Ink::Flat(GREEN), DOWN);
@@ -494,7 +495,7 @@ fn toys(k: &mut Kit, h: u32) {
         // Грузовик.
         k.slab([0.78, 0.06, 0.18], [0.96, 0.10, 0.62], Ink::Flat(DARK), 0);
         k.slab([0.78, 0.10, 0.47], [0.96, 0.25, 0.62], Ink::Flat(RED), DOWN);
-        pit(k, [0.79, 0.11, 0.19], [0.95, 0.20, 0.44], Ink::Flat(YELLOW));
+        pit(k, [0.783, 0.11, 0.183], [0.957, 0.20, 0.447], Ink::Flat(YELLOW));
         k.slab([0.78, 0.10, 0.18], [0.96, 0.20, 0.45], Ink::Flat(YELLOW), DOWN | TOP);
         for z in [0.26, 0.54] {
             k.rod([0.77, 0.055, z], [0.97, 0.055, z], 0.05, 8, Ink::Flat(BLACK));
@@ -537,14 +538,14 @@ fn hearth(k: &mut Kit, h: u32) {
     k.slab([0.0, 0.0, 0.0], [0.17, 1.04, 0.34], stone, DOWN | BACK);
     k.slab([0.83, 0.0, 0.0], [1.0, 1.04, 0.34], stone, DOWN | BACK);
     k.slab([0.17, 0.72, 0.0], [0.83, 1.04, 0.34], stone, BACK | LEFT | RIGHT);
-    nook(k, [0.17, 0.05, 0.03], [0.83, 0.72, 0.34], Ink::Flat(DARK));
+    nook(k, [0.173, 0.05, 0.03], [0.827, 0.717, 0.337], Ink::Flat(BLACK));
     k.soft([-0.03, 1.04, 0.0], [1.03, 1.10, 0.42], 0.012, if h & 1 == 0 { Ink::Side(L::WoodD) } else { Ink::Flat(MILK) }, BACK);
     k.slab([0.02, 0.0, 0.34], [0.98, 0.05, 0.62], Ink::Tex(L::Granite), DOWN);
     // Решётка и обгоревшие поленья.
     for x in [0.30, 0.50, 0.70] {
-        k.rod([x, 0.05, 0.30], [x, 0.26, 0.31], 0.010, 5, Ink::Flat(IRON));
+        k.rod([x, 0.05, 0.30], [x, 0.26, 0.31], 0.010, 5, Ink::Flat(BLACK));
     }
-    k.rod([0.26, 0.20, 0.305], [0.74, 0.20, 0.305], 0.010, 5, Ink::Flat(IRON));
+    k.rod([0.26, 0.20, 0.305], [0.74, 0.20, 0.305], 0.010, 5, Ink::Flat(BLACK));
     k.rod([0.26, 0.10, 0.16], [0.72, 0.12, 0.20], 0.045, 7, Ink::Tex(L::Burnt));
     k.rod([0.30, 0.19, 0.20], [0.70, 0.17, 0.14], 0.04, 7, Ink::Tex(L::Bark));
     stuff(k, 11, [0.20, 1.10, 0.20], h >> 4);
@@ -557,7 +558,7 @@ fn kiln(k: &mut Kit, h: u32) {
     let form = h % 3;
     if form == 2 {
         // Буржуйка: железная печка на ножках, труба до потолка.
-        let iron = Ink::Flat(IRON);
+        let iron = Ink::Flat(BLACK);
         k.soft([0.22, 0.18, 0.18], [0.78, 0.74, 0.76], 0.012, iron, 0);
         k.slab([0.18, 0.74, 0.14], [0.82, 0.77, 0.80], Ink::Flat(BLACK), 0);
         legs(k, [0.26, 0.74], [0.22, 0.72], 0.18, 0.02, iron);
@@ -578,10 +579,10 @@ fn kiln(k: &mut Kit, h: u32) {
     k.slab([0.10, 2.88, 0.02], [0.90, 3.0, 0.76], skin, DOWN | BACK | TOP);
     k.soft([0.02, 0.0, 0.0], [0.98, 0.14, 0.84], 0.012, Ink::Flat(if form == 0 { MILK } else { BRICK }), DOWN | BACK);
     for (y0, y1) in [(0.20, 0.32), (0.42, 0.72)] {
-        k.slab([0.34, y0, 0.80], [0.66, y1, 0.82], Ink::Flat(IRON), BACK);
+        k.slab([0.34, y0, 0.80], [0.66, y1, 0.82], Ink::Flat(BLACK), BACK);
         k.slab([0.60, (y0 + y1) / 2.0 - 0.02, 0.82], [0.63, (y0 + y1) / 2.0 + 0.02, 0.845], Ink::Flat(BRASS), BACK);
     }
-    k.slab([0.44, 2.10, 0.80], [0.56, 2.18, 0.812], Ink::Flat(IRON), BACK);
+    k.slab([0.44, 2.10, 0.80], [0.56, 2.18, 0.812], Ink::Flat(BLACK), BACK);
     // Железный лист от искр на полу.
     k.slab([0.12, 0.0, 0.80], [0.88, 0.008, 1.0], Ink::Tex(L::Tin), DOWN | BACK);
 }
@@ -743,7 +744,7 @@ fn clock(k: &mut Kit, h: u32) {
 fn sewing(k: &mut Kit, h: u32) {
     // Ножная машина: чугунная станина, столешница, машинка, отрез ткани.
     k.soft([0.04, 0.72, 0.10], [0.96, 0.76, 0.62], 0.011, Ink::Side(L::VeneerD), 0);
-    let iron = Ink::Flat(IRON);
+    let iron = Ink::Flat(BLACK);
     for x in [0.12, 0.88] {
         k.rod([x, 0.0, 0.16], [x, 0.72, 0.30], 0.014, 5, iron);
         k.rod([x, 0.0, 0.56], [x, 0.72, 0.42], 0.014, 5, iron);
@@ -897,7 +898,7 @@ fn laundry(k: &mut Kit, h: u32) {
 
 fn boiler(k: &mut Kit, h: u32) {
     // Водонагреватель висит над полом, под ним трубы, ведро и швабра.
-    k.lathe(0.5, 0.27, &[(0.0, 0.98), (0.18, 1.0), (0.225, 1.05), (0.225, 1.72), (0.18, 1.78), (0.0, 1.80)], 16, Ink::Tex(L::Enamel));
+    k.lathe(0.5, 0.27, &[(0.0, 0.98), (0.18, 1.0), (0.225, 1.05), (0.225, 1.72), (0.18, 1.78), (0.0, 1.80)], 16, Ink::Flat(WHITE));
     disc_z(k, [0.5, 1.14, 0.497], 0.035, Ink::Flat(BLACK));
     for x in [0.42, 0.58] {
         k.rod([x, 0.0, 0.10], [x, 1.02, 0.18], 0.014, 6, Ink::Flat(if x < 0.5 { CHROME } else { TIN }));
@@ -1085,10 +1086,47 @@ fn gurney(k: &mut Kit, h: u32) {
     }
 }
 
+/// Стеллаж посреди зала: две стороны полок у общей спинки, у крайних торец. Стоит вдоль своего ряда.
+fn gondola(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, h: u32) {
+    let rack = |d: Cell| matches!(get(add(c, d)), B::Gondola | B::Shelf);
+    k.turn = usize::from((rack([0, 0, 1]) || rack([0, 0, -1])) && !(rack([1, 0, 0]) || rack([-1, 0, 0])));
+    let right = TURNS[(k.turn + 1) % 4];
+    let ends = [get(add(c, right.map(|v| -v))) != B::Gondola, get(add(c, right)) != B::Gondola];
+    let (steel, board) = (Ink::Flat(WHITE), Ink::Flat(GREY));
+    k.slab([0.0, 0.0, 0.10], [1.0, 0.14, 0.90], steel, DOWN | if ends[0] { 0 } else { LEFT } | if ends[1] { 0 } else { RIGHT });
+    k.slab([0.0, 0.14, 0.485], [1.0, 1.42, 0.515], board, DOWN | if ends[0] { 0 } else { LEFT } | if ends[1] { 0 } else { RIGHT });
+    for (i, y) in [0.50, 0.86, 1.20].into_iter().enumerate() {
+        let d = 0.36 - i as f32 * 0.05;
+        // Часть полок сорвана.
+        for (s, a, b) in [(0, 0.485 - d, 0.485), (1, 0.515, 0.515 + d)] {
+            let g = hash(c, 60 + i as u32 * 2 + s);
+            if g % 6 == 0 {
+                continue;
+            }
+            k.slab([0.0, y, a], [1.0, y + 0.03, b], steel, LEFT | RIGHT | if s == 0 { FRONT } else { BACK });
+            if g % 5 == 1 {
+                // Забытая мелочь: пачка или банка.
+                let (x, z) = (0.15 + (g >> 4 & 7) as f32 * 0.08, (a + b) / 2.0);
+                if g >> 8 & 1 == 0 {
+                    k.slab([x, y + 0.03, z - 0.06], [x + 0.13, y + 0.21, z + 0.05], Ink::Flat([RED, YELLOW, SKY, GREEN][(g >> 9) as usize & 3]), DOWN);
+                } else {
+                    k.lathe(x + 0.06, z, &[(0.045, y + 0.03), (0.045, y + 0.14), (0.0, y + 0.14)], 8, Ink::Flat(TIN));
+                }
+            }
+        }
+    }
+    for (on, x) in [(ends[0], 0.0), (true, 0.985)] {
+        if on {
+            k.slab([x, 0.14, 0.46], [x + 0.015, 1.46, 0.54], Ink::Flat(DARK), DOWN);
+        }
+    }
+    let _ = h;
+}
+
 // ---------- Цеха и гаражи ----------
 
 fn barrel(k: &mut Kit, h: u32) {
-    let ink = Ink::Flat([BLUE, RED, OLIVE, IRON, MUSTARD][h as usize % 5]);
+    let ink = Ink::Flat([BLUE, RED, OLIVE, BRICK, MUSTARD][h as usize % 5]);
     k.lathe(0.5, 0.5, &[(0.29, 0.0), (0.30, 0.02), (0.29, 0.28), (0.305, 0.30), (0.29, 0.32), (0.29, 0.58), (0.305, 0.60), (0.29, 0.62), (0.29, 0.86), (0.305, 0.88), (0.28, 0.88), (0.28, 0.86), (0.0, 0.86)], 16, ink);
     k.lathe(0.64, 0.5, &[(0.035, 0.86), (0.035, 0.885), (0.0, 0.885)], 8, Ink::Flat(TIN));
     k.lathe(0.40, 0.42, &[(0.02, 0.86), (0.02, 0.88), (0.0, 0.88)], 6, Ink::Flat(TIN));
@@ -1129,14 +1167,14 @@ fn lathe(k: &mut Kit, h: u32) {
         k.rod([0.40, 0.98, 0.42], [0.72, 0.98, 0.42], 0.03, 8, Ink::Flat(TIN));
         k.soft([0.72, 0.74, 0.30], [0.94, 1.04, 0.54], 0.012, paint, DOWN);
         hoop(k, [0.96, 0.96, 0.42], 0.07, 0.010, 10, 0, Ink::Flat(CHROME));
-        k.slab([0.48, 0.74, 0.30], [0.62, 0.86, 0.66], Ink::Flat(IRON), DOWN);
+        k.slab([0.48, 0.74, 0.30], [0.62, 0.86, 0.66], Ink::Flat(BLACK), DOWN);
         for (x, c) in [(0.09, RED), (0.17, GREEN)] {
             k.slab([x, 1.02, 0.62], [x + 0.045, 1.065, 0.64], Ink::Flat(c), BACK);
         }
     } else {
         k.soft([0.20, 0.0, 0.10], [0.80, 0.08, 0.84], 0.012, paint, DOWN);
         k.rod([0.5, 0.08, 0.26], [0.5, 1.70, 0.26], 0.05, 10, Ink::Flat(CHROME));
-        k.soft([0.24, 0.72, 0.32], [0.76, 0.77, 0.82], 0.011, Ink::Flat(IRON), 0);
+        k.soft([0.24, 0.72, 0.32], [0.76, 0.77, 0.82], 0.011, Ink::Flat(BLACK), 0);
         k.soft([0.36, 1.26, 0.12], [0.64, 1.62, 0.74], 0.025, paint, 0);
         k.rod([0.5, 1.02, 0.60], [0.5, 1.26, 0.60], 0.025, 8, Ink::Flat(CHROME));
         k.cone([0.5, 0.86, 0.60], [0.5, 1.02, 0.60], 0.006, 0.012, 6, Ink::Flat(TIN));
@@ -1152,7 +1190,8 @@ fn tyres(k: &mut Kit, h: u32) {
         let g = h >> (i * 3 + 2);
         let (x, z) = (0.5 + (g & 3) as f32 * 0.012, 0.5 + (g >> 2 & 3) as f32 * 0.012);
         k.lathe(x, z, &[(0.20, y + 0.03), (0.25, y), (0.32, y + 0.02), (0.34, y + 0.06), (0.34, y + 0.14), (0.32, y + 0.18), (0.25, y + 0.20), (0.20, y + 0.17)], 16, Ink::Flat(RUBBER));
-        k.lathe(x, z, &[(0.20, y + 0.17), (0.20, y + 0.03)], 12, Ink::Flat(BLACK));
+        let ring = |y: f32| -> Vec<V3> { (0..=12).map(|i| { let (s, c) = (i as f32 / 12.0 * TAU).sin_cos(); [x + c * 0.20, y, z + s * 0.20] }).collect() };
+        k.skin(&[ring(y + 0.03), ring(y + 0.17)], Out::Into([x, y + 0.1, z]), Ink::Flat(BLACK));
     }
 }
 fn cylinders(k: &mut Kit, h: u32) {
@@ -1162,8 +1201,8 @@ fn cylinders(k: &mut Kit, h: u32) {
         k.lathe(x, 0.34, &[(0.055, 1.32), (0.055, 1.44), (0.0, 1.45)], 8, Ink::Flat(BRASS));
         k.lathe(x, 0.34, &[(0.153, 0.80), (0.153, 0.90)], 14, Ink::Flat(WHITE));
     }
-    k.slab([0.06, 0.66, 0.10], [0.94, 0.70, 0.14], Ink::Flat(IRON), BACK);
-    k.slab([0.06, 0.66, 0.50], [0.94, 0.68, 0.51], Ink::Flat(IRON), 0);
+    k.slab([0.06, 0.66, 0.10], [0.94, 0.70, 0.14], Ink::Flat(BLACK), BACK);
+    k.slab([0.06, 0.66, 0.50], [0.94, 0.68, 0.51], Ink::Flat(BLACK), 0);
 }
 
 // ---------- Улица ----------
@@ -1192,7 +1231,7 @@ fn booth(k: &mut Kit, h: u32) {
     }
 }
 fn postbox(k: &mut Kit) {
-    k.slab([0.44, 0.0, 0.40], [0.56, 0.62, 0.50], Ink::Flat(IRON), DOWN);
+    k.slab([0.44, 0.0, 0.40], [0.56, 0.62, 0.50], Ink::Flat(BLACK), DOWN);
     k.soft([0.24, 0.62, 0.28], [0.76, 1.22, 0.66], 0.03, Ink::Flat(BLUE), 0);
     k.soft([0.21, 1.20, 0.25], [0.79, 1.28, 0.72], 0.03, Ink::Flat(BLUE), 0);
     k.slab([0.32, 1.06, 0.66], [0.68, 1.10, 0.68], Ink::Flat(BLACK), BACK);
@@ -1210,7 +1249,7 @@ fn dumpster(k: &mut Kit, h: u32) {
         let j = (i + 1) % 4;
         let out = [(c(1, i)[0] + c(1, j)[0]) / 2.0 - 0.5, 0.0, (c(1, i)[2] + c(1, j)[2]) / 2.0 - 0.5];
         k.flat([c(0, i), c(0, j), c(1, j), c(1, i)], out, ink);
-        k.flat([c(0, i), c(0, j), c(1, j), c(1, i)], out.map(|v| -v), Ink::Flat(IRON));
+        k.flat([c(0, i), c(0, j), c(1, j), c(1, i)], out.map(|v| -v), Ink::Flat(BLACK));
         k.rod(c(1, i), c(1, j), 0.025, 6, ink);
     }
     // Мусор до половины.
@@ -1232,7 +1271,7 @@ fn dumpster(k: &mut Kit, h: u32) {
 }
 fn rocker(k: &mut Kit, h: u32) {
     // Пружинная качалка: конь или машинка.
-    k.lathe(0.5, 0.5, &[(0.16, 0.0), (0.16, 0.03), (0.0, 0.03)], 12, Ink::Flat(IRON));
+    k.lathe(0.5, 0.5, &[(0.16, 0.0), (0.16, 0.03), (0.0, 0.03)], 12, Ink::Flat(BLACK));
     for i in 0..12 {
         let at = |i: usize| { let (s, c) = (i as f32 / 4.0 * TAU).sin_cos(); [0.5 + c * 0.07, 0.03 + i as f32 * 0.024, 0.5 + s * 0.07] };
         k.rod(at(i), at(i + 1), 0.012, 4, Ink::Flat(BLACK));
@@ -1240,7 +1279,7 @@ fn rocker(k: &mut Kit, h: u32) {
     let (a, b) = [(RED, YELLOW), (BLUE, WHITE), (GREEN, YELLOW)][h as usize % 3];
     for x in [0.38, 0.59] {
         k.soft([x, 0.32, 0.16], [x + 0.03, 0.66, 0.84], 0.011, Ink::Flat(a), 0);
-        k.soft([x, 0.62, 0.66], [x + 0.03, 0.96, 0.92], 0.011, Ink::Flat(b), 0);
+        k.soft([x - 0.004, 0.60, 0.66], [x + 0.034, 0.96, 0.92], 0.011, Ink::Flat(b), 0);
     }
     k.soft([0.36, 0.56, 0.26], [0.64, 0.60, 0.62], 0.012, Ink::Flat(b), 0);
     k.rod([0.26, 0.80, 0.74], [0.74, 0.80, 0.74], 0.014, 6, Ink::Flat(BLACK));
@@ -1255,7 +1294,7 @@ fn ping_pong(k: &mut Kit) {
     for x in [0.30, 1.54] {
         k.slab([x, 0.0, 0.18], [x + 0.16, 0.70, 0.82], Ink::Tex(L::Concrete), TOP | DOWN);
     }
-    k.slab([0.99, 0.76, 0.02], [1.01, 0.90, 0.98], Ink::Flat(IRON), DOWN);
+    k.slab([0.99, 0.76, 0.02], [1.01, 0.90, 0.98], Ink::Flat(BLACK), DOWN);
 }
 fn planter(k: &mut Kit, h: u32) {
     k.lathe(0.5, 0.5, &[(0.26, 0.0), (0.24, 0.06), (0.34, 0.40), (0.38, 0.42), (0.38, 0.48), (0.33, 0.48)], 14, Ink::Tex(L::Concrete));
@@ -1327,14 +1366,18 @@ pub fn far(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Vec<Piece> {
         B::Dumpster => vec![p([0.05, 0.08, 0.08], [0.95, 0.94, 0.92], L::CarB)],
         B::Rocker => vec![p([0.36, 0.30, 0.16], [0.64, 0.66, 0.84], L::CarA)],
         B::PingPong => vec![p([0.0, 0.68, 0.04], [1.0, 0.76, 0.96], L::Concrete)],
+        B::Gondola => {
+            let z = matches!(get(add(c, [0, 0, 1])), B::Gondola | B::Shelf) || matches!(get(add(c, [0, 0, -1])), B::Gondola | B::Shelf);
+            vec![Piece { lo: [0.0, 0.0, 0.14], hi: [1.0, 1.0, 0.86], faces: [L::Metal; 6] }.turn(usize::from(z))]
+        }
         _ => vec![],
     }
 }
 
 /// Все вещи отсюда: для проверок и снимков.
-pub const ALL: [B; 44] = [
+pub const ALL: [B; 45] = [
     B::Armchair, B::Desk, B::Nightstand, B::Washer, B::Piano, B::Plant, B::Torchere, B::Hanger, B::Crib, B::Toys, B::Vanity, B::Hearth, B::Kiln, B::Bike, B::Trainer, B::Aquarium, B::Clock, B::Sewing, B::Ironing, B::Bags, B::Easel, B::Guitar, B::Laundry, B::Boiler,
-    B::Till, B::Freezer, B::Vending, B::Cooler, B::Copier, B::Drip, B::Wheelchair, B::Divider, B::Gurney, B::Barrel, B::Sacks, B::Lathe, B::Tyres, B::Cylinders, B::Booth, B::Postbox, B::Dumpster, B::Rocker, B::PingPong, B::Planter,
+    B::Till, B::Freezer, B::Vending, B::Cooler, B::Copier, B::Drip, B::Wheelchair, B::Divider, B::Gurney, B::Barrel, B::Sacks, B::Lathe, B::Tyres, B::Cylinders, B::Booth, B::Postbox, B::Dumpster, B::Rocker, B::PingPong, B::Planter, B::Gondola,
 ];
 
 #[cfg(test)]

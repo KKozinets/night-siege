@@ -905,5 +905,6 @@ impl City {
         if w > 4 {
             self.loot(p, w - 2, G + 1, d - 2, B::Shelf, kind);
         }
+        self.fill_shed(p, Rect::new(1, 1, w - 2, d - 2), kind, (w / 2, 1));
     }
 }

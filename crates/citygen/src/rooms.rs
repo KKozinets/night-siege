@@ -47,7 +47,7 @@ impl Room {
 
 /// Чем живут хозяева: пол, набор мебели, порядок.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Taste {
+pub(crate) enum Taste {
     /// Стенка, ковёр, сервант.
     Soviet,
     Modern,
@@ -95,7 +95,7 @@ fn step(s: (i32, i32), d: (i32, i32)) -> (i32, i32) {
     (s.0 + d.0, s.1 + d.1)
 }
 fn tall(b: B) -> bool {
-    matches!(b, B::Fridge | B::Wardrobe | B::Shelf)
+    b.high() || matches!(b, B::Fridge | B::Wardrobe | B::Shelf)
 }
 
 /// Делит n клеток на комнаты со стенами между ними: начало и конец каждой. Короче least не бывает, длиннее most — если иначе никак.
@@ -371,6 +371,7 @@ impl City {
         for rm in rooms {
             self.fill(p, y, rm, taste, kind);
         }
+        self.settle_in(p, y, rooms, taste, kind);
     }
 
     // ---------- Планировка ----------
@@ -932,7 +933,7 @@ impl City {
     }
 
     /// Можно ли занять клетки: комната остаётся проходимой, у ящиков остаётся подход.
-    fn fits(&self, p: Pen, y: i32, rm: &Room, spots: &[(i32, i32)], b: B) -> bool {
+    pub(crate) fn fits(&self, p: Pen, y: i32, rm: &Room, spots: &[(i32, i32)], b: B) -> bool {
         let r = rm.r;
         let air = |s: (i32, i32)| rm.has(s) && self.look(p, s.0, y, s.1) == B::Air && self.indoor(p, y, s);
         if !spots.iter().all(|&s| air(s) && !rm.keep.contains(&s) && (!tall(b) || self.look(p, s.0, y + 1, s.1) == B::Air)) {
@@ -987,7 +988,7 @@ impl City {
             b => b.loot() && shut(n),
         })
     }
-    fn set(&mut self, p: Pen, y: i32, s: (i32, i32), b: B, kind: Kind) {
+    pub(crate) fn set(&mut self, p: Pen, y: i32, s: (i32, i32), b: B, kind: Kind) {
         self.put(p, s.0, y, s.1, b);
         if tall(b) {
             self.put(p, s.0, y + 1, s.1, b);
@@ -998,12 +999,12 @@ impl City {
         }
     }
     /// Клетки вдоль стен комнаты.
-    fn rim(rm: &Room) -> Vec<(i32, i32)> {
+    pub(crate) fn rim(rm: &Room) -> Vec<(i32, i32)> {
         let r = rm.r;
         (r.x0..=r.x1).flat_map(|u| (r.z0..=r.z1).map(move |v| (u, v))).filter(|s| s.0 == r.x0 || s.0 == r.x1 || s.1 == r.z0 || s.1 == r.z1).collect()
     }
     /// За клеткой окно: высокая мебель его закроет.
-    fn window(&self, p: Pen, y: i32, s: (i32, i32)) -> bool {
+    pub(crate) fn window(&self, p: Pen, y: i32, s: (i32, i32)) -> bool {
         SIDES.iter().any(|&d| self.look(p, s.0 + d.0, y + 1, s.1 + d.1) == B::Glass)
     }
 
@@ -1040,7 +1041,7 @@ impl City {
         self.first(p, y, rm, b, can)
     }
     /// Первое подходящее место из списка в случайном порядке. Вплотную к такой же вещи не ставит: они срослись бы в одну.
-    fn first<const N: usize>(&mut self, p: Pen, y: i32, rm: &Room, b: B, mut can: Vec<[(i32, i32); N]>) -> bool {
+    pub(crate) fn first<const N: usize>(&mut self, p: Pen, y: i32, rm: &Room, b: B, mut can: Vec<[(i32, i32); N]>) -> bool {
         while !can.is_empty() {
             let i = self.r.range(0, can.len() as i32) as usize;
             let spots = can.swap_remove(i);
@@ -1284,6 +1285,7 @@ impl City {
                 }
             },
         }
+        self.fit_out(p, y, &rm, kind);
     }
 
     /// Торговый зал или склад: ряды полок вдоль или поперёк.
@@ -1303,10 +1305,11 @@ impl City {
                 if self.r.chance(0.24) {
                     self.loot(p, u, y, v, if kind == Kind::Factory { B::Crate } else { B::Shelf }, kind);
                 } else if kind != Kind::Factory || self.r.chance(0.35) {
-                    self.put(p, u, y, v, B::Wood);
+                    self.put(p, u, y, v, Self::leftover(kind, (u, v)));
                 }
             }
         }
+        self.fit_out(p, y, &rm, kind);
     }
     /// Кафе, парикмахерская, аптека: небольшое помещение на первом этаже. Возвращает, что вышло: 0 и 1 кафе, 2 аптека, 3 парикмахерская.
     pub(crate) fn parlour(&mut self, p: Pen, y: i32, rm: Room) -> i32 {
@@ -1344,6 +1347,7 @@ impl City {
                 }
             }
         }
+        self.fit_out(p, y, &rm, kind);
         what
     }
 }

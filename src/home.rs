@@ -111,7 +111,7 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
         B::Table => table(&mut k, c, get, kind, set, own),
         B::Chair => {
             // Лицом к столу, если он рядом, иначе спиной к стене.
-            k.turn = (0..4).find(|&k| get(add(c, TURNS[k])) == B::Table).unwrap_or_else(|| facing(c, get));
+            k.turn = (0..4).find(|&k| matches!(get(add(c, TURNS[k])), B::Table | B::Desk | B::Piano)).unwrap_or_else(|| facing(c, get));
             // Стулья отодвинуты кто как.
             k.at = [((own >> 4 & 7) as f32 - 3.5) * 0.02, 0.0, ((own >> 7 & 7) as f32 - 3.5) * 0.02];
             chair(&mut k, kind, set);

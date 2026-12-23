@@ -960,7 +960,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         }
         B::Chair => {
             // Лицом к столу, если он рядом, иначе спиной к стене.
-            let k = (0..4).find(|&k| get(add(c, TURNS[k])) == B::Table).unwrap_or_else(|| facing(c, get));
+            let k = (0..4).find(|&k| matches!(get(add(c, TURNS[k])), B::Table | B::Desk | B::Piano)).unwrap_or_else(|| facing(c, get));
             s.pieces.push(brick([0.26, 0.42, 0.26], [0.74, 0.48, 0.74], L::WoodD).turn(k));
             s.pieces.push(brick([0.28, 0.72, 0.26], [0.72, 0.94, 0.3], L::WoodD).turn(k));
             for (x, z, h) in [(0.27, 0.26, 0.94), (0.68, 0.26, 0.94), (0.27, 0.68, 0.42), (0.68, 0.68, 0.42)] {

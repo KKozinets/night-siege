@@ -204,12 +204,14 @@ pub enum B {
     Rocker,
     PingPong,
     Planter,
+    /// Пустой торговый стеллаж: соседние складываются в ряд.
+    Gondola,
 }
 
 impl B {
     /// Обстановка без ящиков: из `pieces.rs`.
     pub fn thing(self) -> bool {
-        (B::Armchair as u8..=B::Planter as u8).contains(&(self as u8))
+        (B::Armchair as u8..=B::Gondola as u8).contains(&(self as u8))
     }
     /// Вещь в две клетки высотой.
     pub fn high(self) -> bool {
