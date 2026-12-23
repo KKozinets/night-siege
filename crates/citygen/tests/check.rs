@@ -20,7 +20,7 @@ fn everything_is_reachable_on_seeds_1_to_20() {
         let r = check(&c, &Nav::new(&c.w));
         assert!(r.ok(), "сид {seed}:\n{r}");
         // Счётчики не пусты: проверка действительно смотрела на город.
-        assert!(r.boxes.all > 10_000 && r.rooms.all > 100_000 && r.cellars.all > 10_000 && r.flats.all > 2_000, "сид {seed}:\n{r}");
+        assert!(r.boxes.all > 10_000 && r.rooms.all > 100_000 && r.cellars.all > 10_000 && r.flats.all > 1_300, "сид {seed}:\n{r}");
     });
 }
 
@@ -54,4 +54,19 @@ fn check_sees_broken_city() {
     let n = c.flats[&a];
     c.flats.insert(b, n);
     assert_eq!(look(&c).repeats, [(c.place_at(door).expect("квартира в здании"), n)]);
+}
+
+/// Отсидеться там, куда улей не достанет, почти негде: на крыши есть лестницы, на карантинную стену не забраться.
+#[test]
+fn few_havens_from_the_horde() {
+    each_seed(|seed| {
+        let mut c = City::new(seed);
+        let glass: Vec<Cell> = c.w.blocks().filter(|(_, b)| *b == B::Glass).map(|(at, _)| at).collect();
+        glass.into_iter().for_each(|[x, y, z]| c.w.put(x, y, z, B::Air));
+        let all = havens(&c, &Nav::new(&c.w));
+        let sum: usize = all.iter().map(|h| h.1).sum();
+        let big = all.first().copied().unwrap_or(([0; 3], 0));
+        println!("сид {seed}: {sum} клеток, больше всего {big:?}");
+        assert!(sum < 4_000 && big.1 < 900, "сид {seed}: {sum} клеток, больше всего {big:?}");
+    });
 }

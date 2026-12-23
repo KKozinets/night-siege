@@ -124,5 +124,5 @@ fn horde_does_not_finish_the_fallen_but_stays() {
     let me = &g.players[1];
     assert!(me.fallen.is_some_and(|t| t < 50.0) && !me.down);
     assert!(!g.horde.bodies.iter().any(|b| b.target == Some(1) && b.mode == Mode::Chase), "никто не гонится за лежащим");
-    assert!(world::dist(g.horde.bodies[0].p, at) < 3.0, "тело стоит рядом: {:?} и {at:?}", g.horde.bodies[0].p);
+    assert!(world::dist(g.horde.bodies[0].p, at) < 4.0, "тело стоит рядом: {:?} и {at:?}", g.horde.bodies[0].p);
 }

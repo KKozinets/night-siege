@@ -80,6 +80,11 @@ impl Game {
             Zone::Head => z.head,
             Zone::Torso => 1.0,
             Zone::Leg => z.leg,
+        } * match zone {
+            // Каска и бронежилет.
+            Zone::Head => self.rules.horde.breeds.of(b.breed).head,
+            Zone::Torso => self.rules.horde.breeds.of(b.breed).torso,
+            Zone::Leg => 1.0,
         } * if unaware && stealth > 0.0 { z.back } else { 1.0 };
         let s = self.hive(|h, env| h.strike(i, damage * mul, sure, env));
         if s.dead {
@@ -197,7 +202,7 @@ impl Game {
     /// Пуля летит мгновенно: бьёт стёкла на пути, взрывает баллоны, попадает в тело или в стену.
     fn bullet(&mut self, k: usize, o: V3, d: V3, damage: f32, near: f32, reach: f32) {
         for _ in 0..4 {
-            let wall = self.c.w.ray(o, d, reach, |b| b.solid() && b != B::Fence);
+            let wall = self.c.w.ray(o, d, reach, |b| b.solid() && !b.rail());
             let far = wall.map_or(reach, |w| w.2);
             let body = self.trace(o, d, far);
             if let Some(n) = self.tank_on_ray(o, d, body.map_or(far, |b| b.0)) {
@@ -229,14 +234,20 @@ impl Game {
             if !b.alive() {
                 continue;
             }
-            let v: V3 = [b.p[0] - o[0], b.p[1] + 1.1 - o[1], b.p[2] - o[2]];
-            let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
-            let miss = (v.iter().map(|x| x * x).sum::<f32>() - along * along).max(0.0).sqrt();
-            if along > 0.0 && along < w.reach && miss < w.aim && best.is_none_or(|x| along < x.0) {
-                best = Some((along, i, Zone::at(o[1] + d[1] * along - b.p[1])));
+            // Тело достают в любом месте от голеней до головы: со ступеньки выше грудь дальше, чем голова.
+            for h in [1.1, 1.6, 0.6] {
+                let v: V3 = [b.p[0] - o[0], b.p[1] + h - o[1], b.p[2] - o[2]];
+                let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+                let miss = (v.iter().map(|x| x * x).sum::<f32>() - along * along).max(0.0).sqrt();
+                if along > 0.0 && along < w.reach && miss < w.aim {
+                    if best.is_none_or(|x| along < x.0) {
+                        best = Some((along, i, Zone::at(o[1] + d[1] * along - b.p[1])));
+                    }
+                    break;
+                }
             }
         }
-        let wall = self.c.w.ray(o, d, w.reach, |b| b.solid() && b != B::Fence);
+        let wall = self.c.w.ray(o, d, w.reach, |b| b.solid() && !b.rail());
         if let Some((_, i, zone)) = best.filter(|b| wall.is_none_or(|w| w.2 > b.0 - 0.4)) {
             let at = self.horde.bodies[i].p;
             self.wound_body(k, i, w.damage * force, zone, w.stealth, true);
@@ -301,7 +312,8 @@ impl Game {
         }
         let Some(r) = round else { return };
         // Другой патрон: старые возвращаются в сумку.
-        let (old, back) = (t.round.replace(r), if t.round == Some(r) { 0 } else { std::mem::take(&mut t.load) });
+        let back = if t.round == Some(r) { 0 } else { std::mem::take(&mut t.load) };
+        let old = t.round.replace(r);
         let free = w.mag - t.load;
         if back > 0
             && let Some(o) = old
@@ -384,7 +396,7 @@ impl Game {
             s.v[1] -= 9.8 * dt;
             let l = (s.v[0] * s.v[0] + s.v[1] * s.v[1] + s.v[2] * s.v[2]).sqrt();
             let d = s.v.map(|x| x / l);
-            let wall = self.c.w.ray(s.p, d, l * dt, |b| b.solid() && b != B::Fence);
+            let wall = self.c.w.ray(s.p, d, l * dt, |b| b.solid() && !b.rail());
             let far = wall.map_or(l * dt, |w| w.2);
             let odds = self.rules.arrow_break.clone();
             if let Some((_, i, zone)) = self.trace(s.p, d, far) {

@@ -72,12 +72,15 @@ fn rest(i: Option<Item>) -> Transform {
 }
 
 const SKIN: Ink = Ink::new([0.46, 0.265, 0.18], Stuff::Flesh);
+const GLOVE: Ink = Ink::new([0.034, 0.030, 0.026], Stuff::Cloth);
 const SLEEVE: Ink = Ink::new([0.060, 0.068, 0.045], Stuff::Cloth);
 /// Рука, которая держит рукоять в точке at. s: −1 левая, 1 правая; fingers — куда смотрят костяшки, thumb — где большой палец,
 /// elbow — направление от запястья к локтю. Всё в осях оружия.
 fn arm(s: f32, at: Vec3, fingers: Vec3, thumb: Vec3, elbow: Vec3, curl: f32) -> Solid {
     let mut l = Lumps::new(3.0 + s);
     figure::hand(&mut l, s, SKIN, curl, false);
+    // Перчатка без пальцев.
+    l.dye([0.0, -0.272, 0.002], [0.05, 0.053, 0.053], GLOVE);
     let thumb = (thumb - fingers * thumb.dot(fingers)).normalize();
     let turn = Quat::from_mat3(&Mat3::from_cols(fingers.cross(thumb), -fingers, -thumb));
     // Рукоять лежит у основания пальцев.
@@ -87,8 +90,9 @@ fn arm(s: f32, at: Vec3, fingers: Vec3, thumb: Vec3, elbow: Vec3, curl: f32) -> 
     let p = |k: f32| (wrist + elbow.normalize() * k).to_array();
     let mut l = Lumps::new(9.0 + s);
     l.fold = 0.004;
-    l.rod(p(-0.005), p(0.06), 0.0255, 0.029, 0.0, SKIN);
-    l.rod(p(0.03), p(0.05), 0.036, 0.038, 0.006, SLEEVE);
+    l.rod(p(-0.012), p(0.06), 0.0275, 0.03, 0.0, GLOVE);
+    // Подвёрнутая манжета.
+    l.rod(p(0.034), p(0.058), 0.0385, 0.041, 0.002, SLEEVE.dim(0.8));
     l.rod(p(0.045), p(0.46), 0.035, 0.056, 0.01, SLEEVE);
     all.add(&l.mesh(0.0085));
     all
@@ -152,8 +156,8 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, skin: Res<Mod
         .spawn((
             Torch,
             SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 42.0, radius: 0.02, inner_angle: 0.08, outer_angle: 0.54, shadow_maps_enabled: true, shadow_depth_bias: 0.03, ..default() },
-            // В левой руке: правая с оружием не попадает в луч и не слепит.
-            Transform::from_xyz(-0.24, -0.16, 0.05),
+            // На левом плече: руки и оружие остаются под лучом и не слепят.
+            Transform::from_xyz(-0.26, 0.04, 0.05),
         ))
         .id();
     commands
@@ -197,8 +201,10 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMu
     **eye = if now.down { Transform::from_translation(Vec3::from(now.p) + Vec3::Y * 0.35).with_rotation(Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch * 0.3, 1.2)) } else { Transform::from_translation(p + side).with_rotation(look) };
 }
 
-fn torch(s: Res<Session>, mut light: Single<&mut SpotLight, With<Torch>>) {
+fn torch(s: Res<Session>, quality: Res<crate::quality::Quality>, mut light: Single<&mut SpotLight, With<Torch>>) {
     let me = &s.now().people[s.me()];
+    // Выключенные тени — это и тень от фонарика.
+    light.shadow_maps_enabled = quality.shadows().is_some();
     light.intensity = if me.light && !me.down && me.fallen.is_none() { 1_900_000.0 } else { 0.0 };
 }
 

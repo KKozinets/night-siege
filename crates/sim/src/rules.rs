@@ -448,6 +448,13 @@ pub struct Spread {
     pub places: Vec<Kind>,
     pub count: usize,
 }
+/// Вещь, которая найдётся в каждом таком здании, если там не нашлось никакого ствола.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Duty {
+    pub item: Item,
+    pub block: B,
+    pub places: Vec<Kind>,
+}
 #[derive(Deserialize, Clone, Debug)]
 pub struct KeySpot {
     pub block: B,
@@ -462,6 +469,7 @@ pub struct Loot {
     pub robbed: f32,
     pub pick: Chance,
     pub spread: Vec<Spread>,
+    pub duty: Duty,
     pub key: KeySpot,
     pub start: Vec<Item>,
 }

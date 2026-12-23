@@ -1,0 +1,10 @@
+[package]
+name = "cost"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+world = { path = "../../crates/world" }
+citygen = { path = "../../crates/citygen" }
+[profile.release]
+debug = false
+[workspace]

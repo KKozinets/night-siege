@@ -25,6 +25,8 @@ const QUEUE: usize = 4;
 const LOST: i8 = 8;
 /// Тело не изменилось и отправлено столько раз — дальше раз в секунду.
 const REPEATS: u8 = 3;
+/// На сколько блоков дальше SIGHT шлют тело, которое клиент уже видит. Клиент показывает до SIGHT + 10.
+const EDGE: f32 = 8.0;
 /// Удары и выстрелы засчитываются по телам, какими их видел игрок. Задержка сети больше этой не прощается (M-05), тиков.
 const REWIND: f64 = 6.0;
 /// Сколько прошлых мест тел помнить, тиков: REWIND и самая долгая задержка показа.
@@ -135,6 +137,7 @@ impl Server {
             slots: vec![],
             stage: Stage::Lobby,
             paused: false,
+            dozed: false,
             alone: now,
             nets: vec![],
             called: None,
@@ -312,6 +315,11 @@ struct Party {
     ended: bool,
     seats: Vec<Seat>,
 }
+/// Своя программа шлёт пакеты не реже десяти раз в секунду. Дольше этого молчит только свёрнутая.
+const HUSH: Duration = Duration::from_secs(1);
+/// Столько тиков партия считается только что начатой.
+const FRESH: u32 = 2 * crate::HZ;
+
 enum Stage {
     Lobby,
     Building { job: Option<JoinHandle<Result<Built, String>>>, game: Option<Box<Built>>, seed: u64, since: Instant },
@@ -328,6 +336,8 @@ struct Host {
     slots: Vec<Slot>,
     stage: Stage,
     paused: bool,
+    /// Игрок в этой же программе молчит: окно свёрнуто или телефон заблокирован. Одиночная партия его ждёт.
+    dozed: bool,
     /// Когда последний раз кто-то был на связи.
     alone: Instant,
     nets: Vec<std::net::Ipv4Addr>,
@@ -499,8 +509,13 @@ impl Host {
             c.moves(*first, *seen, list);
         }
         // Просьба может закрыть соединение, поэтому оно каждый раз берётся заново.
-        while let Some(a) = self.slots[k].conn.as_mut().map_or(Ok(None), |c| c.link.read::<Ask>(MAX_ASK))? {
+        while let Some(a) = self.slots.get_mut(k).and_then(|s| s.conn.as_mut()).map_or(Ok(None), |c| c.link.read::<Ask>(MAX_ASK))? {
+            let again = matches!(a, Ask::Again);
             self.ask(k, a, now);
+            if again {
+                // Места пересчитаны, под этим номером может быть уже другой игрок.
+                break;
+            }
         }
         Ok(())
     }
@@ -544,7 +559,9 @@ impl Host {
                 self.reset();
             }
             Ask::Pause(on) => {
-                if on && !self.paused && self.slots.len() == 1 {
+                // Партию, которую только что открыли, записывать незачем.
+                let played = matches!(&self.stage, Stage::Play(p) if p.tick > FRESH);
+                if on && !self.paused && self.slots.len() == 1 && played {
                     self.keep();
                 }
                 self.paused = on;
@@ -770,6 +787,13 @@ impl Host {
     // Партия
 
     fn play(&mut self) {
+        let away = |c: &Conn| self.local && c.from.0 == 0 && c.link.seen.elapsed() > HUSH;
+        let quiet = self.slots.len() == 1 && self.slots[0].conn.as_ref().is_some_and(away);
+        if quiet && !self.dozed && matches!(&self.stage, Stage::Play(p) if p.tick > FRESH) {
+            // Свёрнутую игру система может закрыть без предупреждения.
+            self.keep();
+        }
+        self.dozed = quiet;
         let Stage::Play(p) = &mut self.stage else { return };
         p.tick += 1;
         // Кто не на связи, того в городе нет.
@@ -783,7 +807,7 @@ impl Host {
         let inputs: Vec<Input> = self.slots.iter_mut().zip(&p.game.players).map(|(s, me)| s.conn.as_mut().filter(|c| c.live).map_or_else(|| Input::idle(me), |c| c.input())).collect();
         let alone = !self.slots.iter().any(Slot::live);
         let t0 = Instant::now();
-        if !alone && !(self.paused && self.slots.len() == 1) {
+        if !alone && !quiet && !(self.paused && self.slots.len() == 1) {
             // Время на экране каждого, сколько тиков назад: по нему бьют его руки.
             let ago: Vec<f64> = self.slots.iter().map(|s| s.conn.as_ref().map_or(0.0, |c| (p.tick as f64 - 1.0 - c.done as f64 - c.behind).clamp(0.0, REWIND))).collect();
             let (past, mut now) = (&p.past, Vec::<(usize, V3)>::new());
@@ -917,7 +941,8 @@ fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     let log = slots[k].log.clone();
     let Some(c) = &mut slots[k].conn else { return };
     let l = &mut c.link;
-    l.push(&Msg::Begin { k: k as u8, names });
+    let me = &p.game.players[k];
+    l.push(&Msg::Begin { k: k as u8, names, look: [me.yaw, me.pitch] });
     let blocks: Vec<(u32, u8)> = p.game.c.w.edits.iter().map(|c| (idx(*c) as u32, p.game.c.w.get(*c) as u8)).collect();
     for part in blocks.chunks(MAX_BLOCKS) {
         l.push(&Msg::Blocks(part.to_vec()));
@@ -1055,7 +1080,8 @@ impl Party {
         let mut due: Vec<(f32, usize, [u8; BODY])> = vec![];
         for (i, b) in all.iter().enumerate().take(MAX_BODIES) {
             let d = dist(b.p, me);
-            if d > SIGHT {
+            // Уже показанное тело уходит с запасом: на самой границе оно то пропадало бы, то прыгало на новое место.
+            if d > if sent[i].tick > 0 { SIGHT + EDGE } else { SIGHT } {
                 sent[i].tick = 0;
                 continue;
             }
@@ -1121,5 +1147,5 @@ fn ghoul(i: usize, b: &Ghoul, breaking: bool) -> BodyState {
         Mode::Look { .. } => 1,
         _ => 0,
     };
-    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking }
+    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed }
 }

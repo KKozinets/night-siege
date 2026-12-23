@@ -95,7 +95,7 @@ pub(crate) enum Part {
     Square,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Plan {
     pub roads: Vec<Road>,
     pub part: Vec<Part>,
@@ -120,7 +120,7 @@ const QUAY: f32 = 8.5;
 fn at(x: i32, z: i32) -> usize {
     (z * NX + x) as usize
 }
-fn gap(a: [f32; 2], b: [f32; 2]) -> f32 {
+pub(crate) fn gap(a: [f32; 2], b: [f32; 2]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
 /// Расстояние от точки до отрезка и доля пути вдоль него (может выйти за 0..1).

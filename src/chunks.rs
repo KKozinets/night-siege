@@ -2,6 +2,7 @@
 //! Сетки собираются в фоне, в главном потоке только снимается копия блоков и ставятся готовые сетки.
 use crate::{
     Phase,
+    decor::{Trim, tier},
     look::Looks,
     quality::Quality,
     mesher::{Buf, Detail, LEVELS, PAD, Region, S, build},
@@ -19,10 +20,10 @@ use bevy::{
 use std::time::Instant;
 use world::{NX, NZ};
 
-/// До скольких чанков строить со всей мебелью и плавным светом. Дальше сетки проще.
-const FINE: i32 = 4;
 /// Сколько столбов чанков ставить за кадр: больше — заметны рывки.
 const PER_FRAME: usize = 6;
+/// И сколько граней: квартал с мебелью весит как десяток пустых, по нескольку таких за кадр видеокарта не проглотит.
+const QUADS_PER_FRAME: usize = 60_000;
 
 /// Слой и свет в вершине по байту вместо чисел с плавающей точкой: сетки города втрое легче.
 const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
@@ -37,11 +38,13 @@ type Ready = [[Option<(Mesh, Aabb)>; KINDS]; LEVELS];
 struct Column {
     parts: [[Option<Entity>; KINDS]; LEVELS],
     detail: Detail,
+    trim: Trim,
 }
 
 struct Job {
     key: Key,
     detail: Detail,
+    trim: Trim,
     task: Task<(Ready, Built)>,
 }
 /// Цена одного столба: время сборки и число граней.
@@ -73,6 +76,25 @@ impl Chunks {
     }
 }
 
+/// С какого расстояния до столба видно мелочи в его комнатах, м.
+const NEAR: f32 = 12.0;
+/// Расстояние по земле до столба чанков.
+fn gap(p: [f32; 3], k: Key) -> f32 {
+    let side = |v: f32, k: i32| ((k * S) as f32 - v).max(v - ((k + 1) * S) as f32).max(0.0);
+    side(p[0], k.0).hypot(side(p[2], k.1))
+}
+/// Годится ли собранная отделка: now — какая нужна здесь, back — какая ещё терпима, y — высота игрока.
+fn fits(got: Trim, now: Trim, back: Trim, y: f32) -> bool {
+    match (got, now) {
+        // Этаж меняем, когда с него сошли совсем, а не на каждой ступеньке у перекрытия.
+        (Trim::Full(t), Trim::Full(_)) => (-1.5..5.5).contains(&(y - (t * world::FLOOR + 1) as f32)),
+        (Trim::Full(_), _) => matches!(back, Trim::Full(_)),
+        (_, Trim::Full(_)) => false,
+        (Trim::Big, Trim::None) => back != Trim::None,
+        _ => got == now,
+    }
+}
+
 /// Столбы, которые меняются вместе с блоком: свет расходится на `PAD` клеток.
 fn touched(x: i32, z: i32) -> impl Iterator<Item = Key> {
     let span = |v: i32| (v - PAD).div_euclid(S)..=(v + PAD).div_euclid(S);
@@ -93,9 +115,9 @@ fn mesh(b: Buf) -> Option<(Mesh, Aabb)> {
     Some((m, Aabb::from_min_max(lo, hi)))
 }
 
-fn compute(r: Region, detail: Detail) -> (Ready, Built) {
+fn compute(r: Region, detail: Detail, trim: Trim, rich: bool) -> (Ready, Built) {
     let t = Instant::now();
-    let m = build(&r, detail);
+    let m = build(&r, detail, trim, rich);
     let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads()).sum();
     let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear), mesh(m.grass)]);
     (ready, Built { secs: t.elapsed().as_secs_f32(), quads })
@@ -130,16 +152,17 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
 fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>) {
     let (c, reach) = (&mut *chunks, quality.reach());
     // Готовое: ставим по нескольку столбов за кадр.
-    let mut placed = 0;
+    let (mut placed, mut quads) = (0, 0);
     c.jobs.retain_mut(|j| {
-        if placed >= PER_FRAME {
+        if placed >= PER_FRAME || quads >= QUADS_PER_FRAME {
             return true;
         }
         let Some((ready, b)) = check_ready(&mut j.task) else { return true };
         let col = c.done.entry(j.key).or_default();
-        col.detail = j.detail;
+        (col.detail, col.trim) = (j.detail, j.trim);
         place(&mut commands, &mut meshes, &looks, col, j.key, ready);
         placed += 1;
+        quads += b.quads;
         c.built += 1;
         c.secs += b.secs;
         c.worst = c.worst.max(b.secs);
@@ -165,11 +188,21 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
 
     // Квадрат расстояния до столба решает, насколько он подробный.
     let lush = quality.grass();
-    let detail = |d: i32| if lush.is_some_and(|g| d <= g * g) { Detail::Lush } else if d <= FINE.pow(2) { Detail::Fine } else { Detail::Far };
+    let fine = quality.fine().pow(2);
+    let detail = |d: i32| if lush.is_some_and(|g| d <= g * g) { Detail::Lush } else if d <= fine { Detail::Fine } else { Detail::Far };
+    // Мелочи в комнатах видны только вблизи и на своём этаже с соседними.
+    let level = tier(me[1] as i32);
+    let trim = |k: &Key, d: i32, room: f32| match (gap(me, *k) < room, quality.rich()) {
+        (true, true) => Trim::Full(level),
+        (false, true) if d <= fine => Trim::Big,
+        (true, false) => Trim::Big,
+        _ => Trim::None,
+    };
     // Подошли ближе — нужны подробности, отошли с запасом — лишние убираем.
     for (k, col) in &c.done {
         let d = far(k);
-        if col.detail < detail(d) || col.detail > detail(((d as f32).sqrt() - 1.0).max(0.0).powi(2) as i32) {
+        let back = ((d as f32).sqrt() - 1.0).max(0.0).powi(2) as i32;
+        if col.detail < detail(d) || col.detail > detail(back) || !fits(col.trim, trim(k, d, NEAR), trim(k, back, NEAR + 6.0), me[1]) {
             c.stale.insert(*k);
         }
     }
@@ -194,9 +227,9 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     want.sort_unstable();
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
-        let r = Region::cut(session.world(), key.0 * S, key.1 * S);
-        let detail = detail(d);
-        c.jobs.push(Job { key, detail, task: pool.spawn(async move { compute(r, detail) }) });
+        let r = Region::cut(session.world(), key.0 * S, key.1 * S).with(&session.city().cars);
+        let (detail, trim, rich) = (detail(d), trim(&key, d, NEAR), quality.trim());
+        c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r, detail, trim, rich) }) });
     }
 }
 
@@ -222,5 +255,15 @@ mod tests {
         assert_eq!(touched(16, 16).collect::<Vec<_>>(), [(0, 0)]);
         assert_eq!(touched(31, 16).collect::<Vec<_>>(), [(0, 0), (1, 0)]);
         assert_eq!(touched(32, 32).count(), 4);
+    }
+
+    /// На лестнице у перекрытия отделка не перестраивается туда-сюда.
+    #[test]
+    fn trim_keeps_on_stairs() {
+        let full = |t| Trim::Full(t);
+        assert!(fits(full(2), full(2), full(2), 9.0) && fits(full(2), full(3), full(3), 13.4) && !fits(full(2), full(3), full(3), 15.0));
+        assert!(fits(full(2), Trim::Big, full(2), 9.0) && !fits(full(2), Trim::Big, Trim::Big, 9.0));
+        assert!(!fits(Trim::None, Trim::Big, Trim::Big, 9.0) && !fits(Trim::Big, full(2), full(2), 9.0) && fits(Trim::Big, Trim::Big, Trim::Big, 9.0));
+        assert!(gap([40.0, 9.0, 10.0], (0, 0)) == 8.0 && gap([10.0, 9.0, 10.0], (0, 0)) == 0.0);
     }
 }

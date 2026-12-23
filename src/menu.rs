@@ -1,5 +1,5 @@
 //! Главное меню, создание партии (город, сутки, улей, сложность, режим, P-03) и экран загрузки.
-use crate::{Phase, keeper::{label, latest}, lobby::{Lobby, save_name}, ui::*};
+use crate::{Phase, keeper::{ago, label, saves}, lobby::{Lobby, save_name}, ui::*};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
@@ -19,13 +19,38 @@ pub struct Menu {
     pub setup: Setup,
     /// Почему партия не началась.
     pub error: Option<String>,
+    /// Что игра изменила сама и почему.
+    pub warning: Option<String>,
     pub page: Page,
+    /// Сохранения, новые сверху, и то, которое просят удалить.
+    pub saves: Vec<save::Slot>,
+    doomed: Option<usize>,
     rules: Rules,
 }
 impl Menu {
     pub fn new(seed: u64) -> Self {
         let rules = Rules::standard();
-        Menu { setup: Setup::new(seed, &rules), error: None, page: Page::Home, rules }
+        Menu { setup: Setup::new(seed, &rules), error: None, warning: None, page: Page::Home, saves: vec![], doomed: None, rules }
+    }
+    /// Последнее сохранение, которое открывается: партии по сети или на одного.
+    pub fn latest(&self, lan: bool) -> Option<(String, save::Meta)> {
+        self.saves.iter().find_map(|s| s.meta.as_ref().ok().filter(|m| lan != m.seats.is_empty()).map(|m| (s.slot.clone(), m.clone())))
+    }
+    /// Первое нажатие спрашивает, второе удаляет.
+    pub fn erase(&mut self, k: usize) {
+        if self.doomed != Some(k) {
+            self.doomed = Some(k);
+            return;
+        }
+        self.doomed = None;
+        if k < self.saves.len() {
+            match save::Shelf::default().remove(&self.saves[k].slot) {
+                Ok(()) => {
+                    self.saves.remove(k);
+                }
+                Err(e) => self.error = Some(e.to_string()),
+            }
+        }
     }
     /// Другой город.
     pub fn shuffle(&mut self) {
@@ -38,7 +63,7 @@ impl Menu {
         self.setup.density = shift(&CROWDS, self.setup.density, d).clamp(self.rules.modes.density.min, self.rules.modes.density.max);
     }
     /// Цифра в конец номера города; None стирает последнюю.
-    fn type_in(&mut self, d: Option<u64>) {
+    pub fn type_in(&mut self, d: Option<u64>) {
         let s = self.setup.seed;
         self.setup.seed = match d {
             None => s / 10,
@@ -65,6 +90,8 @@ pub enum Page {
     #[default]
     Home,
     New,
+    /// Все сохранённые партии.
+    Saves,
     Help,
     Settings,
     /// Поиск лобби.
@@ -77,6 +104,11 @@ pub enum Page {
 struct Root;
 #[derive(Component)]
 struct Wait;
+#[derive(Component)]
+struct Saved;
+/// Пункты главной страницы: зависят от сохранений.
+#[derive(Component)]
+struct Doors;
 #[derive(Component, Clone, Copy)]
 enum Label {
     Seed,
@@ -85,6 +117,7 @@ enum Label {
     About,
     Goal,
     Error,
+    Warning,
 }
 /// Размытый снимок города под меню: пока партии нет, показать нечего.
 #[derive(Resource)]
@@ -96,41 +129,92 @@ impl FromWorld for Back {
     }
 }
 
-pub fn open(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Back>, l: Res<Lobby>) {
+pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, back: Res<Back>, l: Res<Lobby>) {
+    (menu.saves, menu.doomed) = (saves(), None);
     commands.spawn((Root, full(), ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }, GlobalZIndex(10))).with_children(|p| {
-        p.spawn((Page::Home, full())).with_children(|p| {
-            p.spawn(at(LEFT, TOP - 4.0)).with_child(stencil(&f, "NIGHT SIEGE", 110.0, 600, BONE));
-            p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
-                if let Some((_, m)) = latest(false) {
-                    p.spawn(row(28.0)).with_children(|p| {
-                        p.spawn(item(&f, "Продолжить", ITEM, Press::Load(false)));
-                        p.spawn(text(&f, label(&m), TEXT, DIM));
-                    });
-                }
-                p.spawn(item(&f, "Новая партия", ITEM, Press::Page(Page::New)));
-                p.spawn(item(&f, "Игра по сети", ITEM, Press::Page(Page::Net)));
-                p.spawn(item(&f, "Управление", ITEM, Press::Page(Page::Help)));
-                p.spawn(item(&f, "Настройки", ITEM, Press::Page(Page::Settings)));
-                p.spawn(item(&f, "Выйти", ITEM, Press::Quit));
+        p.spawn((Page::Home, Inset, full())).with_children(|p| {
+            p.spawn(at(f.left(), f.pick(TOP - 4.0, 24.0))).with_child(stencil(&f, "NIGHT SIEGE", f.pick(110.0, 84.0), 600, BONE));
+            p.spawn(Node { max_width: px(900), ..at(f.left(), f.pick(TOP + 150.0, 140.0)) }).with_child((Label::Warning, text(&f, "", TEXT, BONE)));
+            // Под пальцы пункты выше, и седьмой в один столбец не встаёт.
+            let tall = f.pick(auto(), px(4.0 * TAP + 24.0));
+            p.spawn((Doors, Node { height: tall, flex_wrap: f.pick(FlexWrap::NoWrap, FlexWrap::Wrap), align_content: AlignContent::FlexStart, column_gap: px(96), row_gap: px(f.pick(26.0, 8.0)), ..low(&f) }));
+        });
+        p.spawn((Page::Saves, Inset, full())).with_children(|p| {
+            p.spawn(title(&f, "СОХРАНЕНИЯ"));
+            p.spawn((Saved, Scroll, Node { width: px(f.pick(1500.0, 1344.0)), height: px(f.pick(700.0, 520.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(24.0, 8.0)), overflow: Overflow::scroll_y(), ..at(f.left(), f.body()) }));
+            p.spawn(low(&f)).with_children(|p| {
+                p.spawn((Label::Error, text(&f, "", TEXT, ALARM)));
+                escape(p, &f, "Назад");
             });
         });
-        p.spawn((Page::Help, full())).with_children(|p| crate::screens::help(p, &f));
-        p.spawn((Page::Settings, full())).with_children(|p| crate::settings::sheet(p, &f));
-        p.spawn((Page::Net, full())).with_children(|p| crate::lobby::search(p, &f, &l));
-        p.spawn((Page::Lobby, full())).with_children(|p| crate::lobby::gathering(p, &f, &menu));
-        p.spawn((Page::New, full())).with_children(|p| {
+        p.spawn((Page::Help, Inset, full())).with_children(|p| crate::screens::help(p, &f));
+        p.spawn((Page::Settings, Inset, full())).with_children(|p| crate::settings::sheet(p, &f));
+        p.spawn((Page::Net, Inset, full())).with_children(|p| crate::lobby::search(p, &f, &l));
+        p.spawn((Page::Lobby, Inset, full())).with_children(|p| crate::lobby::gathering(p, &f, &menu));
+        p.spawn((Page::New, Inset, full())).with_children(|p| {
             p.spawn(title(&f, "НОВАЯ ПАРТИЯ"));
-            p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(34), ..at(LEFT, BODY) }).with_children(|p| fields(p, &f, &menu));
-            p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..default() }).with_children(|p| {
+            page(p, &f, Node { width: f.pick(auto(), px(1000)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(34.0, 8.0)), ..at(f.left(), f.body()) }, (), |p| fields(p, &f, &menu));
+            // Список под пальцами идёт до низа, поэтому «Начать» стоит справа от него.
+            let node = if f.touch { Node { left: auto(), right: px(48), max_width: px(330), align_items: AlignItems::FlexEnd, ..low(&f) } } else { low(&f) };
+            p.spawn(node).with_children(|p| {
                 p.spawn((Label::Error, text(&f, "", TEXT, ALARM)));
                 p.spawn(item(&f, "Начать", ITEM, Press::Start));
-                p.spawn(row(16.0)).with_children(|p| {
-                    p.spawn(key(&f, "Esc", DIM));
-                    p.spawn(text(&f, "Назад", TEXT, DIM));
-                });
+                escape(p, &f, "Назад");
             });
         });
     });
+}
+
+/// Столбец пунктов в левом нижнем углу страницы.
+pub fn low(f: &Fonts) -> Node {
+    Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(26.0, 8.0)), position_type: PositionType::Absolute, left: px(f.left()), bottom: px(f.pick(TOP, 24.0)), ..default() }
+}
+
+/// Главная страница и список сохранений: собираются заново, когда одно удалили или спросили об удалении.
+#[allow(clippy::type_complexity)]
+fn list(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, all: Query<Entity, With<Saved>>, doors: Query<Entity, With<Doors>>, fresh: Query<(), Added<Saved>>, mut was: Local<(Vec<String>, Option<usize>)>) {
+    let now = (menu.saves.iter().map(|s| s.slot.clone()).collect(), menu.doomed);
+    if *was == now && fresh.is_empty() {
+        return;
+    }
+    *was = now;
+    for e in &doors {
+        commands.entity(e).despawn_children().with_children(|p| {
+            if let Some((_, m)) = menu.latest(false) {
+                p.spawn(row(28.0)).with_children(|p| {
+                    p.spawn(item(&f, "Продолжить", ITEM, Press::Load(false)));
+                    p.spawn(text(&f, label(&m), TEXT, DIM));
+                });
+            }
+            p.spawn(item(&f, "Новая партия", ITEM, Press::Page(Page::New)));
+            if !menu.saves.is_empty() {
+                p.spawn(item(&f, "Сохранения", ITEM, Press::Page(Page::Saves)));
+            }
+            p.spawn(item(&f, "Игра по сети", ITEM, Press::Page(Page::Net)));
+            p.spawn(item(&f, "Управление", ITEM, Press::Page(Page::Help)));
+            p.spawn(item(&f, "Настройки", ITEM, Press::Page(Page::Settings)));
+            p.spawn(item(&f, "Выйти", ITEM, Press::Quit));
+        });
+    }
+    for e in &all {
+        commands.entity(e).despawn_children().with_children(|p| {
+            if menu.saves.is_empty() {
+                p.spawn(text(&f, "Сохранений нет", TEXT, BONE));
+            }
+            for (k, s) in menu.saves.iter().enumerate() {
+                p.spawn(Node { flex_shrink: 0.0, min_height: f.pick(auto(), px(TAP)), ..row(36.0) }).with_children(|p| {
+                    let mut e = p.spawn(Node { width: px(f.pick(760.0, 700.0)), flex_shrink: 0.0, overflow: Overflow::clip(), ..default() });
+                    match &s.meta {
+                        Ok(m) => e.with_child(item(&f, label(m), 32.0, Press::Open(k))),
+                        // Такое не открыть: вместо города причина.
+                        Err(e2) => e.with_child(text(&f, e2.to_string(), TEXT, DIM)),
+                    };
+                    p.spawn(Node { width: px(330), flex_shrink: 0.0, ..default() }).with_child(text(&f, ago(s.at), TEXT, DIM));
+                    p.spawn(item(&f, if menu.doomed == Some(k) { "Точно удалить" } else { "Удалить" }, 28.0, Press::Erase(k)));
+                });
+            }
+        });
+    }
 }
 
 /// Настройки партии: слева название, справа значение и то, чем его меняют.
@@ -138,7 +222,7 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     const SIZE: f32 = 32.0;
     let line = |p: &mut ChildSpawnerCommands, name: &str, fill: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
         p.spawn(Node { align_items: AlignItems::FlexStart, ..row(0.0) }).with_children(|p| {
-            p.spawn(Node { width: px(260), flex_shrink: 0.0, padding: UiRect::top(px(4)), ..default() }).with_child(text(f, name, TEXT, DIM));
+            p.spawn(Node { width: px(f.pick(260.0, 230.0)), flex_shrink: 0.0, padding: UiRect::top(px(f.pick(4.0, 26.0))), ..default() }).with_child(text(f, name, TEXT, DIM));
             fill(p);
         });
     };
@@ -152,14 +236,14 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     line(p, "Режим", &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             choice(p, &[("Выжить", Press::Escape(false)), ("Побег", Press::Escape(true))]);
-            p.spawn((Label::Goal, text(f, "", TEXT, DIM)));
+            p.spawn(Node { max_width: px(f.pick(620.0, 540.0)), ..default() }).with_child((Label::Goal, text(f, "", TEXT, DIM)));
         });
     });
     line(p, "Сложность", &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             let names = DIFFICULTIES.map(|d| (menu.rules.modes.level(d).name.as_str(), Press::Level(d)));
             choice(p, &names);
-            p.spawn((Label::About, text(f, "", TEXT, DIM)));
+            p.spawn(Node { max_width: f.pick(auto(), px(540)), ..default() }).with_child((Label::About, text(f, "", TEXT, DIM)));
         });
     });
     line(p, "Сутки длятся", &mut |p| steps(p, f, Label::Day, 150.0, Press::Day(-1), Press::Day(1)));
@@ -170,7 +254,10 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
                 p.spawn((Label::Seed, stencil(f, "", SIZE, 400, BONE)));
                 p.spawn(item(f, "Другой", SIZE, Press::Seed));
             });
-            p.spawn(text(f, "Номер можно набрать цифрами. С одним номером город тот же", TEXT, DIM));
+            if f.touch {
+                digits(p, f, false);
+            }
+            p.spawn(text(f, if f.touch { "С одним номером город тот же" } else { "Номер можно набрать цифрами. С одним номером город тот же" }, TEXT, DIM));
         });
     });
 }
@@ -188,12 +275,15 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
             Label::About => menu.about(),
             Label::Goal => menu.rules.modes.goal(s.escape).into(),
             Label::Error => menu.error.clone().unwrap_or_default(),
+            Label::Warning => menu.warning.clone().unwrap_or_default(),
         }));
     }
     for (e, p, was) in &choices {
         let on = match *p {
             Press::Level(d) => d == s.difficulty,
             Press::Escape(v) => v == s.escape,
+            // Разум отмечает экран настроек: он бывает и на паузе.
+            Press::Think(_) | Press::Tab(_) => continue,
             _ => false,
         };
         if on && !was {
@@ -212,7 +302,7 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut l: ResMut<L
         }
         // Из лобби — назад к поиску, оттуда — в начало.
         menu.page = if menu.page == Page::Lobby { Page::Net } else { Page::Home };
-        menu.error = None;
+        (menu.error, menu.doomed) = (None, None);
         if l.client.is_some() {
             l.leave();
         }
@@ -236,10 +326,19 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut l: ResMut<L
 }
 
 fn waiting(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, back: Res<Back>) {
-    commands.spawn((Wait, full(), ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }, GlobalZIndex(10))).with_children(|p| {
-        p.spawn(title(&f, format!("ГОРОД № {}", menu.setup.seed)));
-        p.spawn(at(LEFT, BODY)).with_child(text(&f, "Строятся дома, раскладываются вещи", TEXT, BONE));
+    commands.spawn((Wait, full(), waiting_sheet(&back), GlobalZIndex(10))).with_children(|p| {
+        p.spawn((Inset, full())).with_children(|p| {
+            waiting_text(p, &f, menu.setup.seed);
+            p.spawn(low(&f)).with_children(|p| escape(p, &f, "Отменить"));
+        });
     });
+}
+pub fn waiting_sheet(back: &Back) -> impl Bundle + use<> {
+    ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }
+}
+pub fn waiting_text(p: &mut ChildSpawnerCommands, f: &Fonts, seed: u64) {
+    p.spawn(title(f, format!("ГОРОД № {seed}")));
+    p.spawn(at(f.left(), f.body())).with_child(text(f, "Строятся дома, раскладываются вещи", TEXT, BONE));
 }
 fn close<T: Component>(mut commands: Commands, all: Query<Entity, With<T>>) {
     all.iter().for_each(|e| commands.entity(e).despawn());
@@ -251,7 +350,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(OnExit(Phase::Menu), close::<Root>)
         .add_systems(OnEnter(Phase::Loading), waiting)
         .add_systems(OnExit(Phase::Loading), close::<Wait>)
-        .add_systems(Update, (keys, write).run_if(in_state(Phase::Menu)));
+        .add_systems(Update, (keys, write, list).run_if(in_state(Phase::Menu)));
 }
 
 #[cfg(test)]

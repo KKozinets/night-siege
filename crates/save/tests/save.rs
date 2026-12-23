@@ -71,7 +71,7 @@ fn same_after_load(mut g: Game, mut team: Team, what: &str) {
     let file = bytes(&g);
     let mut l = load(&file);
     assert_eq!(l.digest(), g.digest(), "{what}: сверка после загрузки");
-    assert!(l.c.w.b == g.c.w.b, "{what}: блоки города");
+    assert!(l.c.w.same(&g.c.w), "{what}: блоки города");
     assert!(l.nav.cells == g.nav.cells && l.nav.near == g.nav.near && l.links == g.links, "{what}: граф путей");
     assert!(bytes(&l) == file, "{what}: повторное сохранение загруженной партии отличается");
     for n in 0..900 {

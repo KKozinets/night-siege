@@ -23,6 +23,12 @@ enum S {
 
 const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
 
+/// Из этого складывают наружные стены, перегородки внутри оклеены обоями.
+fn outer_wall(b: B) -> bool {
+    use B::*;
+    matches!(b, Panel | PanelB | PanelT | Brick | BrickY | BrickW | Clinker | Stucco | StuccoG | StuccoR | StuccoB | StuccoY | Siding | Granite | Concrete)
+}
+
 impl City {
     pub(crate) fn stories(&mut self) {
         self.bridges_between();
@@ -50,8 +56,12 @@ impl City {
                 Kind::Village => vec![self.r.pick(&[S::Hatch, S::Hatch, S::Well, S::Hunter, S::Survivor, S::Garden, S::Cult])],
                 Kind::Hospital => vec![S::Quarantine, S::Shelter],
                 Kind::Police => vec![S::Armory],
-                Kind::School => vec![S::Shelter, S::Nest],
+                // Школы забиты с начала беды; театр, бассейн и библиотека — у каждого своя судьба.
+                Kind::School if ["школа", "институт", "техникум", "детский сад"].iter().any(|s| self.places[i].name.starts_with(s)) => vec![S::Shelter, S::Nest],
+                Kind::School => vec![self.r.pick(&[S::Shelter, S::Shelter, S::Hatch, S::Nest])],
                 Kind::Factory | Kind::Garage => vec![S::Workshop],
+                // Записки части пишет army.
+                Kind::Army => vec![],
                 _ => vec![S::Hatch],
             };
             // Пожар первым: он уничтожает на этаже ящики, а с ними и чужие записки.
@@ -60,6 +70,7 @@ impl City {
                 self.tell(i, s);
             }
             if k == Kind::Flat {
+                self.breach(i);
                 self.roof_things(i);
             }
         }
@@ -69,16 +80,21 @@ impl City {
     fn floor_cells(&self, i: usize, f: i32) -> Vec<Cell> {
         let r = self.places[i].r;
         let y = G + 1 + f * FLOOR;
-        let mut v = vec![];
+        let (mut v, mut up) = (vec![], vec![]);
         for x in r.x0 + 1..r.x1 {
             for z in r.z0 + 1..r.z1 {
                 let c = [x, y, z];
                 if self.w.get(c) == B::Air && self.w.stand(c) && self.w.get([x, y - 1, z]) != B::Stair {
                     v.push(c);
                 }
+                // Дом на цоколе: пол на блок выше.
+                let c = [x, y + 1, z];
+                if self.w.get(c) == B::Air && self.w.stand(c) && self.w.get([x, y, z]).floor() {
+                    up.push(c);
+                }
             }
         }
-        v
+        if up.is_empty() { v } else { up }
     }
     /// Клетку можно занять, не перегородив проход.
     pub(crate) fn spare(&self, c: Cell) -> bool {
@@ -92,7 +108,10 @@ impl City {
             let n = [c[0] + x, c[1], c[2] + z];
             self.w.get(n).loot() && !RING.iter().step_by(2).any(|(a, b)| (*a, *b) != (-x, -z) && self.w.stand([n[0] + a, n[1], n[2] + b]))
         });
-        !doors && !shut && turns == 2 && (0..8).step_by(2).any(|k| !open[k]) && (0..8).step_by(2).any(|k| open[k])
+        // Последняя клетка перед ванной или кроватью: за ящиком до них не добраться.
+        let side = |k: usize| self.w.get([c[0] + RING[k].0, c[1], c[2] + RING[k].1]);
+        let last = (0..8).step_by(2).filter(|&k| open[k]).count() < 2 && (0..8).step_by(2).any(|k| matches!(side(k), B::Bath | B::Bed));
+        !doors && !shut && !last && turns == 2 && (0..8).step_by(2).any(|k| !open[k]) && (0..8).step_by(2).any(|k| open[k])
     }
     fn put_box(&mut self, c: Cell, b: B, kind: Kind, theme: Theme) {
         self.w.put(c[0], c[1], c[2], b);
@@ -121,7 +140,7 @@ impl City {
         out
     }
     /// Кладёт записку в случайный ящик здания, но не в сам тайник.
-    fn note(&mut self, i: usize, not: Option<Cell>, text: String, about: Option<Cell>) {
+    pub(crate) fn note(&mut self, i: usize, not: Option<Cell>, text: String, about: Option<Cell>) {
         let r = self.places[i].r;
         let can: Vec<Cell> = self.boxes.iter().map(|b| b.0).filter(|c| r.has(c[0], c[2]) && Some(*c) != not && !self.notes.contains_key(c)).collect();
         if !can.is_empty() {
@@ -147,7 +166,7 @@ impl City {
                     let n = [c[0] + x, c[1], c[2] + z];
                     if self.w.get(n) == B::Stair || self.flats.contains_key(&n) && n != door {
                         hall = true;
-                    } else if self.w.stand(n) && seen.insert(n) && seen.len() < 160 {
+                    } else if self.w.stand(n) && seen.insert(n) && seen.len() < 420 {
                         q.push(n);
                     }
                 }
@@ -204,7 +223,7 @@ impl City {
                         self.put_box([c[0], c[1], c[2] - 1], B::Crate, kind, Theme::Stash);
                         self.w.put(c[0] + 1, c[1], c[2] + 2, B::Candle);
                         let at = [c[0], c[1], c[2] - 1];
-                        self.note(i, Some(at), format!("«Мы на крыше, {name}. По пожарной лестнице они не лезут. Есть палатка и еда. Стучи три раза».",), Some(at));
+                        self.note(i, Some(at), format!("«Мы на крыше, {name}. По пожарной лестнице они лезут по одному. Есть палатка и еда. Стучи три раза».",), Some(at));
                         return;
                     }
                 }
@@ -349,7 +368,7 @@ impl City {
                 }
             }
         }
-        for y in G - 4..=G {
+        for y in G - 4..c[1] {
             self.w.put(c[0], y, c[2], B::Ladder);
         }
         let at = [c[0] + (gap + 1) * side, G - 4, c[2]];
@@ -367,12 +386,20 @@ impl City {
                 for h in 0..3 {
                     let c = [x, y + h, z];
                     let b = self.w.get(c);
+                    // Наружная стена бывает и внутри прямоугольника: у террас, дворов-колодцев и выступов.
+                    let edge = edge || outer_wall(b);
                     let new = match b {
+                        // Окно лестничной площадки начинается этажом ниже: без верхнего стекла в него можно свалиться.
+                        B::Glass if h == 0 => b,
                         B::Glass => B::Air,
-                        B::Air | B::Stair | B::Ladder | B::Fence => b,
+                        B::Air | B::Stair | B::Tile | B::Ladder | B::Fence | B::Log | B::Leaves => b,
                         // Железная дверь на балкон уцелела, комнатные сгорели.
                         B::Door | B::DoorOpen | B::Locked => if edge { b } else { B::Air },
-                        _ if edge => if self.r.chance(0.5) { B::Burnt } else { b },
+                        // Огонь вырывался из окон: над проёмом стена чёрная, в простенках закопчена пятнами.
+                        _ if edge => {
+                            let hole = h == 2 && self.w.get([x, y + 1, z]) == B::Air;
+                            if self.r.chance(if hole { 0.95 } else { [0.04, 0.12, 0.25][h as usize] }) { B::Burnt } else { b }
+                        }
                         B::Wallpaper => if h > 0 && self.r.chance(0.3) { B::Air } else { B::Burnt },
                         b if b.loot() => B::Air,
                         _ => if self.r.chance(0.6) { B::Air } else { B::Burnt },
@@ -450,11 +477,48 @@ impl City {
         }
     }
 
+    /// Проломы между соседними квартирами: мародёры не ломали двери, а шли сквозь стены.
+    fn breach(&mut self, i: usize) {
+        let floors = self.places[i].floors;
+        if floors < 3 || !self.r.chance(0.45) {
+            return;
+        }
+        for _ in 0..self.r.range(1, 2 + floors / 3) {
+            let f = self.r.range(1, floors);
+            let y = G + 1 + f * FLOOR;
+            let r = self.places[i].r;
+            let mut can = vec![];
+            for x in r.x0 + 2..r.x1 - 1 {
+                for z in r.z0 + 2..r.z1 - 1 {
+                    if (0..3).any(|h| self.w.get([x, y + h, z]) != B::Wallpaper) {
+                        continue;
+                    }
+                    for (a, b) in [(1, 0), (0, 1)] {
+                        let sides = [[x + a, y, z + b], [x - a, y, z - b]];
+                        let ends = [[x + b, y, z + a], [x - b, y, z - a]];
+                        let solid = ends.iter().all(|&c| self.w.get(c) == B::Wallpaper);
+                        if solid && sides.iter().all(|&c| self.w.stand(c) && self.w.get(c) == B::Air && !self.by_door(c[0], y, c[2], 1)) {
+                            can.push([x, y, z]);
+                        }
+                    }
+                }
+            }
+            if can.is_empty() {
+                continue;
+            }
+            let c = self.r.pick(&can);
+            for h in 0..2 {
+                self.w.put(c[0], y + h, c[2], B::Air);
+            }
+        }
+    }
+
     /// Баки, антенны, будки: крыши не должны быть пустыми.
     fn roof_things(&mut self, i: usize) {
         let floors = self.places[i].floors;
         let mut cells = self.floor_cells(i, floors);
-        cells.retain(|c| self.w.get([c[0], c[1] - 1, c[2]]) == B::Roof);
+        // Под открытым небом: в будке над лестницей антенна перегородит выход.
+        cells.retain(|c| self.w.get([c[0], c[1] - 1, c[2]]) == B::Roof && (1..5).all(|y| self.w.get([c[0], c[1] + y, c[2]]) == B::Air));
         if cells.len() < 25 {
             return;
         }

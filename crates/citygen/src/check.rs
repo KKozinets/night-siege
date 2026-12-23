@@ -239,7 +239,7 @@ impl<'a> Walker<'a> {
                 let (o, g) = ([o[0], o[1] + h, o[2]], [t[0] as f32 + 0.5, t[1] as f32 + 0.5, t[2] as f32 + 0.5]);
                 let l = dist(o, g).max(1e-3);
                 let d = std::array::from_fn(|i| (g[i] - o[i]) / l);
-                self.w.ray(o, d, HAND, |b| !matches!(b, B::Air | B::Water | B::Crop)).is_some_and(|hit| hit.0 == t)
+                self.w.ray(o, d, HAND, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers)).is_some_and(|hit| hit.0 == t)
             })
         })
     }
@@ -283,6 +283,41 @@ fn crown(w: &World, c: Cell) -> bool {
     leaf([c[0], c[1] - 1, c[2]]) || SIDES.iter().any(|(x, z)| (0..=2).any(|y| leaf([c[0] + x, c[1] + y, c[2] + z])))
 }
 
+/// Места, куда человек залезет, а тела улья не достанут: крыши без лестницы, уступы. Клетка и сколько там места.
+/// Окна считаются выбитыми, если их убрать из мира и графа до вызова: человек сам открывает этим путём дорогу телам.
+pub fn havens(c: &City, nav: &Nav) -> Vec<(Cell, usize)> {
+    let w = &c.w;
+    let man = Walker::new(w, c.start);
+    let hive = nav.snap(c.start).map_or(vec![FAR; nav.cells.len()], |n| nav.field(n, FAR - 1));
+    // Рука тела достаёт на соседнюю клетку и на два блока вверх.
+    let near = |c: Cell| (-1..=1).any(|x| (-1..=1).any(|z| (-2..=1).any(|y| nav.at([c[0] + x, c[1] + y, c[2] + z]).is_some_and(|n| hive[n as usize] != FAR))));
+    let free: Set<Cell> = man.order.iter().map(|&i| cell_of(i as usize)).filter(|&c| w.get([c[0], c[1] - 1, c[2]]).solid() && w.get(c) != B::Water && !crown(w, c) && !near(c)).collect();
+    let mut left = free.clone();
+    let mut out = vec![];
+    let mut all: Vec<Cell> = free.iter().copied().collect();
+    all.sort_unstable();
+    for c in all {
+        if !left.remove(&c) {
+            continue;
+        }
+        let (mut q, mut n) = (vec![c], 0);
+        while let Some(c) = q.pop() {
+            n += 1;
+            for (x, z) in SIDES {
+                for y in -1..=1 {
+                    let m = [c[0] + x, c[1] + y, c[2] + z];
+                    if left.remove(&m) {
+                        q.push(m);
+                    }
+                }
+            }
+        }
+        out.push((c, n));
+    }
+    out.sort_by_key(|h| std::cmp::Reverse(h.1));
+    out
+}
+
 /// Проверка готового города. nav — граф тел этого же мира.
 pub fn check(c: &City, nav: &Nav) -> Report {
     let w = &c.w;
@@ -316,9 +351,8 @@ pub fn check(c: &City, nav: &Nav) -> Report {
         }
     }
     let lost: Set<Cell> = r.boxes.lost.iter().map(|m| m.at).collect();
-    for (i, b) in w.b.iter().enumerate() {
+    for (at, b) in w.blocks() {
         if b.loot() {
-            let at = cell_of(i);
             // Высокая мебель занимает две клетки, вещи в нижней.
             if !known.contains(&at) && !known.contains(&[at[0], at[1] - 1, at[2]]) && !c.at_car(at) {
                 r.orphans.push(at);
@@ -330,7 +364,13 @@ pub fn check(c: &City, nav: &Nav) -> Report {
     for (i, &at) in nav.cells.iter().enumerate() {
         let p = place(at);
         let low = at[1] <= G - 2;
-        let room = p.is_some_and(|p| at[1] > G && (at[1] - G - 1) % FLOOR == 0 && (at[1] - G - 1) / FLOOR < c.places[p].floors);
+        // Частный дом бывает на цоколе: пол в нём на блок выше.
+        let story = (at[1] - G - 1) % FLOOR == 0 || (at[1] - G - 1) % FLOOR == 1 && w.get([at[0], at[1] - 1, at[2]]).floor();
+        let room = p.is_some_and(|p| at[1] > G && story && (at[1] - G - 1) / FLOOR < c.places[p].floors)
+            // Без потолка это не комната, а крыша или карниз соседнего дома.
+            && (at[1] + 2..NY).any(|y| w.get([at[0], y, at[2]]) != B::Air)
+            // И козырёк крыльца под свесом тоже.
+            && (w.get([at[0], at[1] - 1, at[2]]) != B::Metal || w.get([at[0], at[1] - 2, at[2]]) != B::Air);
         if !low && !room {
             continue;
         }

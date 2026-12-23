@@ -21,10 +21,12 @@ pub struct Shelf {
 }
 
 /// Строка в списке сохранений.
-#[derive(Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Slot {
     /// Имя ячейки для `read`, `write` и `remove`.
     pub slot: String,
+    /// Когда записан файл, секунды с начала 1970 года: у повреждённого сохранения другого времени нет.
+    pub at: u64,
     /// Описание или причина, почему сохранение не открыть.
     pub meta: Result<Meta, Error>,
 }
@@ -49,6 +51,11 @@ pub fn now() -> u64 {
 
 fn io(e: std::io::Error) -> Error {
     Error::Io(e.to_string())
+}
+
+/// Файл не прочитать, поможет прошлая запись. Партию из другой версии игры она не спасёт.
+fn spare(e: &Error) -> bool {
+    matches!(e, Error::Broken(_) | Error::Foreign | Error::Io(_))
 }
 
 /// Записать файл целиком или никак: выключение компьютера посреди записи не портит старый. old — куда скопировать прошлую запись.
@@ -96,7 +103,10 @@ impl Shelf {
     pub fn write(&self, slot: &str, g: &Game, name: &str, seats: &[Seat], blocks: &Blocks) -> Result<(), Error> {
         let meta = Meta { seats: seats.to_vec(), ..Meta::new(g, name, now()) };
         let data = pack(g, &meta, blocks)?;
-        write_whole(&self.path(slot, EXT)?, &data, Some(&self.path(slot, OLD)?))
+        let (path, old) = (self.path(slot, EXT)?, self.path(slot, OLD)?);
+        // Испорченный файл не должен лечь поверх целой прошлой записи: до конца этой она единственная.
+        let whole = fs::read(&path).is_ok_and(|b| crate::meta(&b).is_ok());
+        write_whole(&path, &data, whole.then_some(old.as_path()))
     }
 
     pub fn read(&self, slot: &str, rules: Rules) -> Result<Loaded, Error> {
@@ -105,10 +115,7 @@ impl Shelf {
             let (game, meta, blocks) = unpack(&data, rules)?;
             Ok(Loaded { game, meta, blocks, older })
         };
-        open(EXT, rules.clone(), false).or_else(|e| match e {
-            Error::Broken(_) | Error::Foreign | Error::Io(_) => open(OLD, rules, true).map_err(|_| e),
-            e => Err(e),
-        })
+        open(EXT, rules.clone(), false).or_else(|e| if spare(&e) { open(OLD, rules, true).map_err(|_| e) } else { Err(e) })
     }
 
     /// Все сохранения, новые сверху; те, что не открыть, — в конце.
@@ -120,13 +127,19 @@ impl Shelf {
         };
         let mut all = vec![];
         for f in dir {
-            let path = f.map_err(io)?.path();
+            let f = f.map_err(io)?;
+            let path = f.path();
             if path.extension().is_some_and(|e| e == EXT) {
                 let slot = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                all.push(Slot { slot, meta: fs::read(&path).map_err(io).and_then(|b| meta(&b)) });
+                let at = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                let about = |p: &Path| fs::read(p).map_err(io).and_then(|b| meta(&b));
+                // Испорченную запись при открытии заменит прошлая, поэтому и описание берётся из неё.
+                let meta = about(&path).or_else(|e| if spare(&e) { about(&path.with_extension(OLD)).map_err(|_| e) } else { Err(e) });
+                // Время записи внутри файла вернее: дата файла меняется при копировании.
+                all.push(Slot { slot, at: meta.as_ref().map_or(at, |m| m.at), meta });
             }
         }
-        all.sort_by_key(|s| (std::cmp::Reverse(s.meta.as_ref().map_or(0, |m| m.at)), s.slot.clone()));
+        all.sort_by_key(|s| (s.meta.is_err(), std::cmp::Reverse(s.at), s.slot.clone()));
         Ok(all)
     }
 

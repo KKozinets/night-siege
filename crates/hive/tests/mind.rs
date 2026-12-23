@@ -107,10 +107,23 @@ fn searched_house_is_empty_and_remembered() {
     assert_eq!(k.searched[i], Some(3.0));
 }
 
+/// Память старой партии не подошла: улей начинает заново и не застревает на прожитых часах.
+#[test]
+fn new_mind_joins_an_old_party() {
+    let mut g = game(3, [12.5, 40.0, 12.5]);
+    g.time = 200_000.0;
+    let mut m = Mind::new(&g);
+    let t = std::time::Instant::now();
+    m.tick(&mut g);
+    assert!(t.elapsed().as_secs_f32() < 2.0, "первая мысль заняла {:?}", t.elapsed());
+}
+
 /// U-10: дом, где видели человека, окружают и обыскивают, ближний мост закрывают.
 #[test]
 fn house_with_a_human_is_surrounded_and_searched() {
     let mut g = game(3, [12.5, 40.0, 12.5]);
+    // Улей в полной силе: в первые сутки рядом с домом может не быть послушной стаи.
+    g.lived = 12_000.0;
     let mut m = Mind::new(&g);
     m.tick(&mut g);
     let house = m.know.sites.iter().position(|s| s.floors > 2 && s.r.x0 > 300 && s.r.z0 > 300).expect("дом в городе");
@@ -121,6 +134,70 @@ fn house_with_a_human_is_surrounded_and_searched() {
     m.tick(&mut g);
     let has = |what: &str| m.orders.iter().any(|o| o.contains(&format!("{what} здание {}", house + 1)));
     assert!(has("окружить") && has("обыскать"), "{:?}", m.orders);
+}
+
+/// U-11: дважды шумели впустую — на третий шум улей не ломится в дом, а ждёт у соседних.
+#[test]
+fn hive_stops_falling_for_decoys() {
+    let mut g = game(3, [12.5, 40.0, 12.5]);
+    // Улей в полной силе: в первые сутки рядом с домом может не быть послушной стаи.
+    g.lived = 12_000.0;
+    let mut m = Mind::new(&g);
+    m.tick(&mut g);
+    let house = m.know.sites.iter().position(|s| s.floors > 2 && s.r.x0 > 300 && s.r.z0 > 300).expect("дом в городе");
+    let at = cell(m.know.sites[house].mid());
+    let noise = || Event::Noise { what: "звон".into(), g: 0, at, near: true, quiet: false, err: 1.0 };
+    let ring = format!("окружить здание {}", house + 1);
+    for n in 0..3 {
+        g.time += 100.0;
+        g.events.push(noise());
+        m.tick(&mut g);
+        let rings = m.orders.iter().any(|o| o.contains(&ring));
+        assert_eq!(m.know.habits.fooled(), n == 2, "шум {n}");
+        assert!(rings == (n < 2) || n == 1, "шум {n}: {:?}", m.orders);
+        g.time += 5.0;
+        g.events.push(Event::Done { g: 0, what: String::new(), search: true, place: Some(house) });
+        m.tick(&mut g);
+    }
+    // Нашли у места шума — улей снова верит ушам.
+    g.time += 100.0;
+    g.events.push(noise());
+    g.events.push(sight(at));
+    m.tick(&mut g);
+    assert_eq!(m.know.habits.empty, 2);
+}
+
+/// Из дома в дом ходят подвалами и по крышам, и улей об этих проходах знает.
+#[test]
+fn passages_join_neighbours() {
+    let g = Game::new(3);
+    let k = Knowledge::new(&g.c, &g.nav);
+    let all: Vec<_> = k.links.iter().enumerate().flat_map(|(i, l)| l.iter().map(move |p| (i, p.0, p.1))).collect();
+    println!("проходов {}, подвалами {}", all.len(), all.iter().filter(|p| p.2[1] < G).count());
+    assert!(!all.is_empty());
+    for (a, b, c) in all {
+        assert!(a != b && k.sites[b].r.has(c[0], c[2]) && k.sites[a].gap(mid(c)) < 14.0, "проход из {a} в {b} у {c:?}");
+    }
+}
+
+/// Тела говорят о том, что улей знает, и не повторяют одно и то же.
+#[test]
+fn hive_speaks_when_it_sees() {
+    let mut g = game(3, [12.5, 40.0, 12.5]);
+    let mut m = Mind::new(&g);
+    m.tick(&mut g);
+    assert!(m.voice.take().is_none(), "говорит, когда сказать нечего");
+    let house = m.know.sites.iter().position(|s| s.floors > 2).expect("дом");
+    let mut c = cell(m.know.sites[house].mid());
+    c[1] += FLOOR;
+    g.time += 30.0;
+    g.events.push(sight(c));
+    m.tick(&mut g);
+    assert!(m.voice.take().is_some_and(|v| v.contains("втором")));
+    g.time += 10.0;
+    g.events.push(sight(c));
+    m.tick(&mut g);
+    assert!(m.voice.take().is_none(), "повторяется");
 }
 
 /// В тишине стая получает дело надолго: приказы не перебивают друг друга.
@@ -200,4 +277,38 @@ fn saved_mind_goes_on_the_same() {
     assert!(whole(&a.g, &b) == whole(&g, &m), "партии одинаковы, а сохранения разные");
     assert!(Mind::restore(&g, None, &[1, 2, 3]).is_err());
     assert!(Mind::restore(&Game::new(11), None, &blocks["hive"]).is_err(), "память от другого города");
+}
+
+/// Осада: человека видели в доме — стаи окружают его и соседний, куда ведёт подвал или крыша, и ищут внутри. Через две с половиной минуты у каждого выхода кто-то побывал,
+/// в том числе у спуска в подвал и у пожарной лестницы.
+#[test]
+fn siege_closes_every_way_out() {
+    for seed in [2, 3, 5, 7] {
+        let mut g = game(seed, [12.5, 40.0, 12.5]);
+        // Улей в полной силе: командует всеми стаями.
+        g.lived = 3600.0;
+        let mut m = Mind::new(&g);
+        let near = |i: usize| g.horde.bodies.iter().filter(|b| m.know.sites[i].gap(b.p) < 90.0).count();
+        let house = (0..m.know.sites.len()).filter(|&i| m.know.sites[i].floors > 1 && !m.know.links[i].is_empty()).max_by_key(|&i| (near(i), i)).expect("дом с проходом к соседу");
+        let edge = ways(&g.c, &g.nav, m.know.sites[house].r);
+        let at = cell(m.know.sites[house].mid());
+        let (mut orders, mut held) = (std::collections::BTreeSet::new(), vec![false; edge.len()]);
+        for n in 0..30 * 150 {
+            // Из окна его видят снова и снова.
+            if n % 600 == 0 {
+                g.events.push(sight([at[0], G + 1, at[2]]));
+            }
+            g.players[0].p = [12.5, 40.0, 12.5];
+            g.step(DT, &[]);
+            m.tick(&mut g);
+            orders.extend(m.orders.iter().cloned());
+            for (e, h) in edge.iter().zip(&mut held) {
+                *h |= g.horde.bodies.iter().any(|b| b.alive() && dist(b.p, mid(g.nav.cells[e.post as usize])) < 5.0);
+            }
+        }
+        let has = |what: &str, i: usize| orders.iter().any(|o| o.contains(&format!("{what} здание {}", i + 1)));
+        assert!(has("окружить", house) && has("обыскать", house), "сид {seed}, дом {}: {orders:?}", house + 1);
+        assert!(m.know.links[house].iter().any(|l| has("окружить", l.0)), "сид {seed}, дом {}: соседа не закрыли, {orders:?}", house + 1);
+        assert!(held.iter().all(|h| *h), "сид {seed}, дом {}: выходы {edge:?}, закрыты {held:?}", house + 1);
+    }
 }
