@@ -17,10 +17,20 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+# Кэш пишет только main, а читают все ветки: иначе проверки вытесняют друг друга из общих 10 ГБ,
+# а с ними и ключ подписи APK (files.yml).
 jobs:
+  # Тесты разложены на три машины: одна гонит их друг за другом больше десяти минут. Новый крейт сам попадает в «остальное».
   logic:
-    name: Логика и тесты
+    name: Логика и тесты, ${{ matrix.part }}
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: город, packages: "-p citygen" }
+          - { part: партия, packages: "-p sim" }
+          - { part: остальное, packages: "--workspace --exclude night-siege --exclude citygen --exclude sim" }
     steps:
       - uses: actions/checkout@v4
       # Та же версия, что в rust-toolchain.toml.
@@ -31,13 +41,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: logic
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 'остальное' }}
       - name: Clippy
+        if: matrix.part == 'остальное'
         run: cargo clippy --release --workspace --exclude night-siege --all-targets -- -D warnings
       # Тесты в release: город из 75 млн блоков в отладочной сборке строится долго.
       # Хеш мира на сидах 1–20 сравнивается с эталоном.
       - name: Тесты
         if: ${{ !cancelled() }}
-        run: cargo test --release --workspace --exclude night-siege --no-fail-fast
+        run: cargo test --release ${{ matrix.packages }} --no-fail-fast
 
   # На Linux: та же партия должна идти на другой системе, и сборка здесь быстрее.
   party:
@@ -53,6 +65,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: party
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Недоделанное не прячем в комментариях (Q-01).
       - name: Нет заглушек
         run: |
@@ -111,7 +124,8 @@ jobs:
           toolchain: "1.97.1"
       - uses: Swatinem/rust-cache@v2
         with:
-          key: client
+          key: client-thin
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Сборка
         run: cargo build --profile dist -p night-siege
         env:
@@ -142,6 +156,7 @@ jobs:
         with:
           key: client-tests
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Тесты
         run: cargo test --release --locked -p night-siege --features dev,trace
         env:
