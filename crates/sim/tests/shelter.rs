@@ -124,6 +124,8 @@ fn siege(h: &mut House, max: f32) -> Option<f32> {
     let mut ids: Vec<usize> = (0..g.horde.bodies.len()).collect();
     let o = mid(h.outside);
     ids.sort_by(|a, b| dist(g.horde.bodies[*a].p, o).total_cmp(&dist(g.horde.bodies[*b].p, o)));
+    // Тяжёлое тело ломает быстрее, раненое медленнее: доску меряем обычными.
+    ids[..8].iter().for_each(|i| g.horde.bodies[*i].breed = Breed::Plain);
     let t0 = g.time;
     let mut came = None;
     while g.time - t0 < max {
