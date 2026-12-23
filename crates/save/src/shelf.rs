@@ -1,5 +1,6 @@
 //! Папка сохранений: запись без риска потерять старое, список, загрузка.
 use crate::{Blocks, Error, Meta, Seat, meta, pack, unpack};
+use lang::t;
 use sim::{Game, Rules};
 use std::fs;
 use std::io::Write;
@@ -89,7 +90,7 @@ impl Shelf {
     fn path(&self, slot: &str, ext: &str) -> Result<PathBuf, Error> {
         // Имя ячейки приходит и из сети: наружу из папки оно выводить не должно.
         if slot.is_empty() || !slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-            return Err(Error::Io(format!("недопустимое имя ячейки «{slot}»")));
+            return Err(Error::Io(t!("save.fail.bad_slot", slot)));
         }
         Ok(self.dir.join(slot).with_extension(ext))
     }

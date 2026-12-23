@@ -450,11 +450,9 @@ mod tests {
     /// Слова встроенного разума произносятся с верным ударением: каждое есть в списке, несёт ё или односложное.
     #[test]
     fn own_phrases_have_known_stress() {
-        let code = include_str!("../crates/hive/src/builtin.rs");
-        let body = code.split("fn speak(").nth(1).and_then(|s| s.split("fn give(").next()).expect("фразы улья");
         let known: Vec<String> = STRESS.split_whitespace().map(str::to_lowercase).collect();
         let mut n = 0;
-        for phrase in body.split('"').skip(1).step_by(2) {
+        for phrase in lang::list!("voice").keys().map(|k| k.base()) {
             for w in phrase.to_lowercase().split(|c: char| !c.is_alphabetic()).filter(|w| w.chars().filter(|c| vowel(*c)).count() > 1) {
                 n += 1;
                 assert!(w.contains('ё') || known.iter().any(|k| k == w) || WEAK.contains(&w), "нет ударения: {w}");

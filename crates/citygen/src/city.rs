@@ -5,6 +5,7 @@ use crate::autos::Auto;
 use crate::houses::*;
 use crate::roads::*;
 use crate::villa::Villa;
+use lang::{Key, base, key, list, t};
 use std::{hash::Hash, sync::Mutex};
 use world::*;
 
@@ -73,7 +74,11 @@ pub enum District {
 }
 impl District {
     pub fn name(self) -> &'static str {
-        ["Центр", "Старый город", "Панельный район", "Частный сектор", "Промзона", "Парк", "Деревня"][self as usize]
+        const NAMES: [Key; 7] = [
+            key!("district.center"), key!("district.old"), key!("district.panel"), key!("district.village"),
+            key!("district.industry"), key!("district.park"), key!("district.hamlet"),
+        ];
+        NAMES[self as usize].text()
     }
 }
 
@@ -482,7 +487,7 @@ impl City {
 
     /// Всё за чертой города: деревни, поля, лес, избушки, войсковая часть.
     fn country(&mut self, farms: &[Rect], base: &Base) {
-        let names = ["Ольховка", "Берёзовка", "Сосновка", "Заречье", "Малинино", "Лисьи Горки", "Дубрава", "Тихий Хутор"];
+        let names = list!("street.village");
         // Одна деревня из четырёх — дачный посёлок побогаче, ещё в одной почти никого не осталось.
         let shift = self.r.range(0, 4) as usize;
         for (i, f) in farms.iter().enumerate() {
@@ -500,10 +505,10 @@ impl City {
                     }
                 }
                 let m = (f.z0 + f.z1) / 2;
-                self.lots(Rect::new(f.x0, f.z0, f.x1, m - 2), 1, names[i % 8]);
-                self.lots(Rect::new(f.x0, m + 2, f.x1, f.z1), 0, names[i % 8]);
+                self.lots(Rect::new(f.x0, f.z0, f.x1, m - 2), 1, names.key(i % 8).base());
+                self.lots(Rect::new(f.x0, m + 2, f.x1, f.z1), 0, names.key(i % 8).base());
             } else {
-                self.lots(Rect::new(f.x0, f.z0, f.x0 + 17, f.z1), 0, names[i % 8]);
+                self.lots(Rect::new(f.x0, f.z0, f.x0 + 17, f.z1), 0, names.key(i % 8).base());
             }
         }
         self.rich = 1;
@@ -542,7 +547,7 @@ impl City {
             let wall = self.r.pick(&[B::Wood, B::WoodD]);
             let face = self.r.range(0, 4) as u8;
             self.cottage(r, face, wall);
-            self.name(r, Kind::Village, 1, "избушка в лесу", "опушка");
+            self.name(r, Kind::Village, 1, base!("place.hut"), base!("street.forest_edge"));
         }
         self.army(base);
         // Лес начинается сразу за объездной: густота меняется пятнами, на холмах ели.
@@ -597,7 +602,7 @@ impl City {
 
     pub(crate) fn name(&mut self, r: Rect, kind: Kind, floors: i32, what: &str, street: &str) {
         // Номер допишет number_houses, когда на улице появятся все дома.
-        self.places.push(Place { r, kind, floors, name: format!("{what}, {street}") });
+        self.places.push(Place { r, kind, floors, name: crate::names::plain(what, street) });
     }
 
     /// Ряд участков; face говорит, куда выходят калитки.
@@ -649,10 +654,10 @@ impl City {
         let r = p.rect((u0, v0), (u0 + w - 1, v0 + d - 1));
         let (floors, door, car) = self.villa(r, face, style);
         let what = match style {
-            Villa::Log => "деревянный дом",
-            Villa::Brick => "дом",
-            Villa::Manor => "коттедж",
-            Villa::Dacha => "дача",
+            Villa::Log => base!("place.log_house"),
+            Villa::Brick => base!("place.house"),
+            Villa::Manor => base!("place.cottage"),
+            Villa::Dacha => base!("place.dacha"),
         };
         self.name(r, Kind::Village, floors, what, street);
         // Калитка напротив крыльца, ворота напротив гаража.
@@ -762,7 +767,7 @@ impl City {
     }
     pub fn district(&self, x: i32, z: i32) -> &'static str {
         if self.wet(x, z, 3) {
-            return "Вода";
+            return t!("district.water");
         }
         // Номер квартала в плане — номер в blocks; деревни идут следом.
         if let Some(q) = self.beside(x, z) {
@@ -772,10 +777,10 @@ impl City {
             return District::Center.name();
         }
         if self.places.iter().any(|p| p.kind == Kind::Army && p.r.has(x, z)) {
-            return "Войсковая часть";
+            return t!("district.army");
         }
         let near = self.blocks.iter().any(|b| b.1 == District::Hamlet && x > b.0.x0 - 8 && x < b.0.x1 + 8 && z > b.0.z0 - 8 && z < b.0.z1 + 8);
-        if near { "Деревня" } else { "Лес" }
+        if near { t!("district.hamlet") } else { t!("district.forest") }
     }
     /// Ближайший квартал не дальше 24 клеток: на улице это тот, вдоль которого она идёт. За городом None.
     fn beside(&self, x: i32, z: i32) -> Option<usize> {

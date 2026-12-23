@@ -5,6 +5,7 @@
 //! которого нет у соседей, поэтому стоящие рядом дома обходят по-разному.
 use crate::city::*;
 use crate::exits::*;
+use lang::base;
 use world::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -67,7 +68,7 @@ impl City {
         let mut had: Vec<(Rect, u32)> = vec![];
         for i in 0..self.places.len() {
             let p = self.places[i].clone();
-            if p.floors < 1 || matches!(p.kind, Kind::Garage | Kind::Gas | Kind::Car) || p.name.starts_with("развалины") {
+            if p.floors < 1 || matches!(p.kind, Kind::Garage | Kind::Gas | Kind::Car) || p.name.starts_with(base!("place.ruins")) {
                 continue;
             }
             let out = Outside::near(&self.w, p.r);

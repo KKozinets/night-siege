@@ -12,6 +12,7 @@
 //! адрес (`addresses`), а ищущий вводит его (`Finder::ask`): вопрос уходит прямо туда.
 use crate::proto::*;
 use crate::wire::{Udp, Wire, only_here};
+use lang::t;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::ops::RangeInclusive;
@@ -111,9 +112,9 @@ impl Finder {
     /// Спрашивать ещё и по этому адресу: найденное там лобби появится в общем списке. Порт не нужен.
     /// Ошибка — готовый текст для экрана.
     pub fn ask(&mut self, address: &str) -> Result<(), String> {
-        let ip: Ipv4Addr = address.trim().parse().map_err(|_| "Адрес — четыре числа через точку, например 192.168.1.5".to_string())?;
+        let ip: Ipv4Addr = address.trim().parse().map_err(|_| t!("net.bad_address").to_string())?;
         if ip.is_unspecified() || ip.is_multicast() {
-            return Err("По этому адресу компьютера быть не может".into());
+            return Err(t!("net.no_address").into());
         }
         if !self.hosts.contains(&ip) {
             self.hosts.push(ip);
@@ -175,7 +176,7 @@ impl Finder {
             _ => (addr, now),
         };
         // Имя пришло из сети: одна строка без управляющих знаков.
-        let name = clean_name(&l.name, "Без имени");
+        let name = clean_name(&l.name, t!("net.no_name"));
         let same = same && l.gen_version == GEN;
         if self.list.len() < 64 {
             self.list.push(Found { id: l.id, name, addr, players: l.players, max: l.max, open: l.open, same_version: same, kept: old.and_then(|o| o.kept), seen: now, heard });

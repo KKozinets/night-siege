@@ -1,6 +1,7 @@
 //! У каждого здания своя история: находка, опасность или новый проход, и записка о нём.
 use crate::city::*;
 use crate::tales::{Facts, Tale, Told, Trace};
+use lang::base;
 use world::*;
 use std::collections::HashSet;
 
@@ -61,7 +62,7 @@ impl City {
                 Kind::Hospital => vec![S::Quarantine, S::Shelter],
                 Kind::Police => vec![S::Armory],
                 // Школы забиты с начала беды; театр, бассейн и библиотека — у каждого своя судьба.
-                Kind::School if ["школа", "институт", "техникум", "детский сад"].iter().any(|s| self.places[i].name.starts_with(s)) => vec![S::Shelter, S::Nest],
+                Kind::School if [base!("place.school"), base!("place.institute"), base!("place.college"), base!("place.nursery")].iter().any(|s| self.places[i].name.starts_with(s)) => vec![S::Shelter, S::Nest],
                 Kind::School => vec![self.r.pick(&[S::Shelter, S::Shelter, S::Hatch, S::Nest])],
                 Kind::Factory | Kind::Garage => vec![S::Workshop],
                 // Записки части пишет army.
@@ -325,7 +326,7 @@ impl City {
                         continue;
                     }
                     let Some(at) = self.pit(c, 2, kind) else { continue };
-                    let shop = ["супермаркет", "продукты", "хозтовары", "крытый рынок", "рынок", "заправка"].iter().any(|n| self.places[i].name.starts_with(n));
+                    let shop = [base!("place.supermarket"), base!("place.food"), base!("place.hardware"), base!("place.indoor_market"), base!("place.market"), base!("place.gas")].iter().any(|n| self.places[i].name.starts_with(n));
                     let tale = if kind == Kind::Village { Tale::Hatch } else if shop { Tale::Store } else { Tale::Vault };
                     self.leaf(i, Some(at), Some(at), tale, Facts::default(), told);
                     return;

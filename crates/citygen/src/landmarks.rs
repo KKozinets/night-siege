@@ -4,6 +4,7 @@ use crate::autos::*;
 use crate::city::*;
 use crate::houses::*;
 use crate::rooms::*;
+use lang::base;
 use world::*;
 
 impl City {
@@ -98,7 +99,7 @@ impl City {
         // Раздевалка у ворот.
         let hut = p.rect((1, mv + 3), (5, mv + 6));
         self.shed(hut, face, B::BrickW, Kind::School);
-        self.sign(lot, face, Kind::Yard, 1, "стадион");
+        self.sign(lot, face, Kind::Yard, 1, base!("place.stadium"));
     }
 
     /// Бассейн: зал с чашей и вышкой, раздевалки за вестибюлем.
@@ -172,7 +173,7 @@ impl City {
         for v in [9, 11, d - 3] {
             self.put(p, 1, y, v, B::Bench);
         }
-        self.sign(lot, face, Kind::School, 1, "бассейн");
+        self.sign(lot, face, Kind::School, 1, base!("place.pool"));
     }
 
     /// Луна-парк: колесо обозрения, карусель, тир и киоски за оградой.
@@ -213,7 +214,7 @@ impl City {
                 }
             }
         }
-        self.sign(lot, face, Kind::Yard, 1, "луна-парк");
+        self.sign(lot, face, Kind::Yard, 1, base!("place.funfair"));
     }
 
     /// Колесо обозрения вдоль фасада: нижняя кабина у земли.
@@ -356,7 +357,7 @@ impl City {
             self.put(p, a + 1, y + k, v0 + 3, B::Ladder);
         }
         self.loot(p, a + 3, y + h + 1, v0 + 3, B::Crate, Kind::Police);
-        self.sign(lot, face, Kind::Garage, 1, "пожарная часть");
+        self.sign(lot, face, Kind::Garage, 1, base!("place.fire_station"));
     }
 
     /// Паркинг: открытые этажи на столбах, широкие подъёмы с двух сторон, на этажах брошенные машины.
@@ -398,7 +399,7 @@ impl City {
                 }
             }
         }
-        self.sign(lot, face, Kind::Garage, floors, "паркинг");
+        self.sign(lot, face, Kind::Garage, floors, base!("place.parking"));
     }
 
     /// Театр: портик с фронтоном, фойе, зал с балконом и сцена.
@@ -493,7 +494,7 @@ impl City {
         self.put(p, 1, y + 2, d - 2, B::Wardrobe);
         self.loot(p, w - 2, y + 1, d - 2, B::Crate, Kind::School);
         self.loot(p, w - 3, y + 1, d - 2, B::Crate, Kind::School);
-        self.sign(lot, face, Kind::School, 2, "театр");
+        self.sign(lot, face, Kind::School, 2, base!("place.theatre"));
     }
 
     /// Телевышка: решётчатая мачта со скобами внутри, две остеклённые площадки, у подножия аппаратная.
@@ -557,7 +558,7 @@ impl City {
         for b in [B::Shelf, B::Table, B::Crate] {
             self.wallside(p, y, &rm, b, Kind::Factory);
         }
-        self.sign(lot, face, Kind::Factory, 1, "телевышка");
+        self.sign(lot, face, Kind::Factory, 1, base!("place.tv_tower"));
     }
 
     /// Гостиница: коридоры с номерами, над входом козырёк на столбах.
@@ -578,7 +579,7 @@ impl City {
         let floors = self.r.range(5, 9);
         self.corridor(lot, face, floors, &look, Kind::Flat);
         self.hotel_porch(p, w / 2, look.trim);
-        self.sign(lot, face, Kind::Flat, floors, "гостиница");
+        self.sign(lot, face, Kind::Flat, floors, base!("place.hotel"));
     }
 
     /// Библиотека: читальный зал в два света, ряды полок, за ним книгохранилище.
@@ -626,7 +627,7 @@ impl City {
                 self.put(p, u + 1, y, 6, B::Chair);
             }
         }
-        self.sign(lot, face, Kind::School, 1, "библиотека");
+        self.sign(lot, face, Kind::School, 1, base!("place.library"));
     }
 
     /// Автовокзал: зал ожидания с кассами, за ним перроны под навесами.
@@ -691,6 +692,6 @@ impl City {
                 }
             }
         }
-        self.sign(lot, face, Kind::Shop, 1, "автовокзал");
+        self.sign(lot, face, Kind::Shop, 1, base!("place.bus_station"));
     }
 }

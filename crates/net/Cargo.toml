@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Сеть: протокол, сервер партии, лобби по локальной сети (кооператив до 4 игроков)."
 
 [dependencies]
+lang.workspace = true
 world.workspace = true
 citygen.workspace = true
 sim.workspace = true

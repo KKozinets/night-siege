@@ -1,6 +1,7 @@
 //! Решётки на окнах первого этажа (B-09). Тела их не выламывают, человек снимает инструментом или взрывом.
 //! Чем, за сколько и с каким шумом — `bars` в data/needs.ron.
 use crate::*;
+use lang::t;
 
 impl Game {
     /// Вся решётка окна, на которую смотрит игрок, начиная с нижнего угла.
@@ -30,8 +31,8 @@ impl Game {
     }
     pub(crate) fn grate_hint(&self, k: usize) -> String {
         match self.grate_tool(k) {
-            Some(b) => format!("Окно за решёткой. Держите E: {}, будет шумно", b.how),
-            None => "Окно за решёткой. Нужна монтировка или кувалда".into(),
+            Some(b) => t!("hint.grate", how = b.how),
+            None => t!("hint.grate_bare").into(),
         }
     }
     pub(crate) fn grate_job(&self, k: usize) -> Option<(Cell, Job, f32)> {

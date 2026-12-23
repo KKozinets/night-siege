@@ -6,6 +6,7 @@ use crate::autos::{Auto, Model, State};
 use crate::city::*;
 use crate::roads::*;
 use crate::tales::{Tale, Told};
+use lang::base;
 use std::collections::{HashMap, HashSet, VecDeque};
 use world::*;
 
@@ -307,7 +308,7 @@ impl City {
             self.loot(p, u0 + 4, G + 1, 7, B::Crate, Kind::Hospital);
             self.put(p, u0 + 4, G + 1, 9, B::Table);
         }
-        self.sign(r, face, Kind::Yard, 1, "полевой госпиталь");
+        self.sign(r, face, Kind::Yard, 1, base!("place.field_hospital"));
         let (x, z) = p.at(6, 4);
         self.events.push((Event::Camp, [x, G + 1, z]));
     }
@@ -324,7 +325,7 @@ impl City {
         let mut can = vec![];
         for i in 0..self.places.len() {
             let p = &self.places[i];
-            if !(4..=10).contains(&p.floors) || !(p.name.starts_with("пятиэтажка") || p.name.starts_with("панельный дом")) || p.r.w().max(p.r.d()) > 24 {
+            if !(4..=10).contains(&p.floors) || !(p.name.starts_with(base!("place.flats_five")) || p.name.starts_with(base!("place.flats_panel"))) || p.r.w().max(p.r.d()) > 24 {
                 continue;
             }
             let r = p.r;
@@ -535,7 +536,7 @@ impl City {
         }
         let p = &mut self.places[i];
         let street = p.name.split_once(", ").map_or(p.name.as_str(), |n| n.1);
-        (p.name, p.kind, p.floors) = (format!("развалины, {street}"), Kind::Yard, 1);
+        (p.name, p.kind, p.floors) = (crate::names::plain(base!("place.ruins"), street), Kind::Yard, 1);
         self.events.push((Event::Ruin, first.unwrap_or([(r.x0 + r.x1) / 2, G + 5, (r.z0 + r.z1) / 2])));
     }
 
@@ -547,11 +548,6 @@ impl City {
         let mut out: Vec<(i32, usize)> = self.places.iter().enumerate().filter(|(_, p)| ok(p)).map(|(i, p)| (gap(&p.r), i)).filter(|n| n.0 <= far).collect();
         out.sort_unstable();
         out.into_iter().map(|n| n.1).collect()
-    }
-    /// Адрес здания без слова, что это: «Садовая 17».
-    pub(crate) fn address(&self, i: usize) -> String {
-        let name = &self.places[i].name;
-        name.split_once(", ").map_or(name.as_str(), |n| n.1).into()
     }
     /// Дом, по которому люди находят место на улице.
     pub(crate) fn beacon(&self, at: Cell) -> Option<usize> {
@@ -571,7 +567,7 @@ impl City {
                 Event::Ruin => (Tale::Ruin, Tale::ByRuin),
             };
             let Some(mark) = self.beacon(at) else { continue };
-            let words = vec![("адрес", self.address(mark))];
+            let words = vec![("address", self.address(mark))];
             if self.boxes.iter().any(|b| b.0 == at) && !self.notes.contains_key(&at) {
                 self.notes.insert(at, (String::new(), Some(at)));
                 told.push((at, here, words.clone()));

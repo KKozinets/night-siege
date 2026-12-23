@@ -11,6 +11,7 @@ mod records;
 mod shelf;
 mod state;
 
+use lang::t;
 pub use layout::layout;
 pub use record::{Recorder, Replay, Verdict};
 pub use records::{Entry, Place, Records, TOP};
@@ -39,13 +40,13 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Error::Foreign => write!(f, "Это не сохранение Night Siege"),
-            Error::Version => write!(f, "Сохранение от другой версии игры, открыть его нельзя"),
-            Error::Broken(_) => write!(f, "Файл сохранения повреждён"),
-            Error::Rules => write!(f, "Запись сделана с другими данными игры (data/*.ron), повторить её нельзя"),
-            Error::City => write!(f, "Партия из другой версии игры, продолжить её нельзя"),
-            Error::Unknown(what) => write!(f, "Партия не сохранена: изменилось то, чего сохранение не знает ({what})"),
-            Error::Io(e) => write!(f, "Не удалось открыть или записать файл: {e}"),
+            Error::Foreign => f.write_str(t!("save.fail.foreign")),
+            Error::Version => f.write_str(t!("save.fail.version")),
+            Error::Broken(_) => f.write_str(t!("save.fail.broken")),
+            Error::Rules => f.write_str(t!("save.fail.rules")),
+            Error::City => f.write_str(t!("save.fail.city")),
+            Error::Unknown(what) => f.write_str(&t!("save.fail.unknown", what)),
+            Error::Io(e) => f.write_str(&t!("save.fail.io", e)),
         }
     }
 }

@@ -7,6 +7,7 @@
 //! Правила для новых надписей (Q-10): кто-то писал это на стене второпях, одному человеку или соседям. Обещать можно только то, что в городе
 //! правда есть. Каждая надпись встречается в городе один раз.
 use crate::city::*;
+use lang::{Key, List, base, key, list};
 use world::*;
 
 /// Чем торгует магазин на первом этаже.
@@ -24,98 +25,60 @@ pub enum Trade {
 }
 
 /// Что пишут на вывесках. Номер строки лежит в `Fitting::Shop`.
-pub const SHOPS: [(Trade, &str); 21] = [
-    (Trade::Food, "ПРОДУКТЫ"),
-    (Trade::Food, "ГАСТРОНОМ"),
-    (Trade::Food, "БАКАЛЕЯ"),
-    (Trade::Food, "УНИВЕРСАМ"),
-    (Trade::Tools, "ХОЗТОВАРЫ"),
-    (Trade::Tools, "ИНСТРУМЕНТ"),
-    (Trade::Tools, "СТРОЙТОВАРЫ"),
-    (Trade::Clothes, "ОДЕЖДА"),
-    (Trade::Clothes, "КУРТКИ И СУМКИ"),
-    (Trade::Cafe, "КАФЕ"),
-    (Trade::Cafe, "СТОЛОВАЯ"),
-    (Trade::Cafe, "ПЕЛЬМЕННАЯ"),
-    (Trade::Cafe, "ЧЕБУРЕЧНАЯ"),
-    (Trade::Cafe, "БЛИННАЯ"),
-    (Trade::Cafe, "КУЛИНАРИЯ"),
-    (Trade::Bar, "РЮМОЧНАЯ"),
-    (Trade::Bar, "ПИВНАЯ"),
-    (Trade::Drugs, "АПТЕКА"),
-    (Trade::Drugs, "АПТЕКА 24 ЧАСА"),
-    (Trade::Hair, "ПАРИКМАХЕРСКАЯ"),
-    (Trade::Hair, "СТРИЖКА"),
+pub const SHOPS: [(Trade, Key); 21] = [
+    (Trade::Food, key!("sign.food")),
+    (Trade::Food, key!("sign.deli")),
+    (Trade::Food, key!("sign.grocery")),
+    (Trade::Food, key!("sign.mart")),
+    (Trade::Tools, key!("sign.hardware")),
+    (Trade::Tools, key!("sign.tools")),
+    (Trade::Tools, key!("sign.builder")),
+    (Trade::Clothes, key!("sign.clothes")),
+    (Trade::Clothes, key!("sign.jackets")),
+    (Trade::Cafe, key!("sign.cafe")),
+    (Trade::Cafe, key!("sign.canteen")),
+    (Trade::Cafe, key!("sign.dumplings")),
+    (Trade::Cafe, key!("sign.pasties")),
+    (Trade::Cafe, key!("sign.pancakes")),
+    (Trade::Cafe, key!("sign.cookery")),
+    (Trade::Bar, key!("sign.shots")),
+    (Trade::Bar, key!("sign.beer")),
+    (Trade::Drugs, key!("sign.drugs")),
+    (Trade::Drugs, key!("sign.drugs_24")),
+    (Trade::Hair, key!("sign.hair")),
+    (Trade::Hair, key!("sign.haircut")),
 ];
 
 /// Здания, на которых написано, что это такое: начало названия места и надпись. У зданий из `Civic` доски свои.
-const TITLES: [(&str, &str); 23] = [
-    ("больница", "БОЛЬНИЦА"),
-    ("поликлиника", "ПОЛИКЛИНИКА"),
-    ("полиция", "ПОЛИЦИЯ"),
-    ("опорный пункт полиции", "ОПОРНЫЙ ПУНКТ ПОЛИЦИИ"),
-    ("школа", "ШКОЛА"),
-    ("детский сад", "ДЕТСКИЙ САД"),
-    ("техникум", "ТЕХНИКУМ"),
-    ("институт", "ИНСТИТУТ"),
-    ("супермаркет", "СУПЕРМАРКЕТ"),
-    ("продукты", "ПРОДУКТЫ"),
-    ("хозтовары", "ХОЗТОВАРЫ"),
-    ("крытый рынок", "РЫНОК"),
-    ("заправка", "АЗС"),
-    ("гостиница", "ГОСТИНИЦА"),
-    ("кинотеатр", "КИНОТЕАТР"),
-    ("театр", "ТЕАТР"),
-    ("библиотека", "БИБЛИОТЕКА"),
-    ("бассейн", "БАССЕЙН"),
-    ("пожарная часть", "ПОЖАРНАЯ ЧАСТЬ"),
-    ("автовокзал", "АВТОВОКЗАЛ"),
-    ("ратуша", "РАТУША"),
-    ("общежитие", "ОБЩЕЖИТИЕ"),
-    ("котельная", "КОТЕЛЬНАЯ"),
+const TITLES: [(Key, Key); 23] = [
+    (key!("place.hospital"), key!("sign.title.hospital")),
+    (key!("place.clinic"), key!("sign.title.clinic")),
+    (key!("place.police"), key!("sign.title.police")),
+    (key!("place.police_post"), key!("sign.title.police_post")),
+    (key!("place.school"), key!("sign.title.school")),
+    (key!("place.nursery"), key!("sign.title.nursery")),
+    (key!("place.college"), key!("sign.title.college")),
+    (key!("place.institute"), key!("sign.title.institute")),
+    (key!("place.supermarket"), key!("sign.title.supermarket")),
+    (key!("place.food"), key!("sign.title.food")),
+    (key!("place.hardware"), key!("sign.title.hardware")),
+    (key!("place.indoor_market"), key!("sign.title.indoor_market")),
+    (key!("place.gas"), key!("sign.title.gas")),
+    (key!("place.hotel"), key!("sign.title.hotel")),
+    (key!("place.cinema"), key!("sign.title.cinema")),
+    (key!("place.theatre"), key!("sign.title.theatre")),
+    (key!("place.library"), key!("sign.title.library")),
+    (key!("place.pool"), key!("sign.title.pool")),
+    (key!("place.fire_station"), key!("sign.title.fire_station")),
+    (key!("place.bus_station"), key!("sign.title.bus_station")),
+    (key!("place.town_hall"), key!("sign.title.town_hall")),
+    (key!("place.dorm"), key!("sign.title.dorm")),
+    (key!("place.boiler"), key!("sign.title.boiler")),
 ];
 
-/// Предупреждения на доме, где есть гнездо. `{эт}` — его этаж.
-const NESTS: [&str; 8] = [
-    "Не ходи!\n{эт} этаж",
-    "Тихо. Они\nна {эт} этаже",
-    "Саша, домой\nнельзя, они на\n{эт} этаже. Мама",
-    "Кто пошёл на\n{эт} этаж, тот\nтам и стоит",
-    "Дети! В этот\nдом не ходить.\n{эт} этаж",
-    "{эт} этаж весь\nв слизи.\nОбходите",
-    "Стоят на\n{эт} этаже. Стёкла\nне бить!",
-    "Мы вышли,\nНикита нет.\n{эт} этаж",
-];
-
-/// Остальное пишут где придётся: что-то ещё до беды, что-то уже после.
-const WALLS: [&str; 26] = [
-    "Оля, мы у бабы\nНины. Ждём до\nпятницы. Папа",
-    "Ира, 9-го был.\n11-го был.\n14-го был",
-    "Звали голосом\nжены.\nНе открывайте",
-    "В больницу не\nсуйтесь. Было\nнас пятеро. Гена",
-    "Автобусов нет,\nя ждал трое\nсуток",
-    "Света, искал\nтебя два дня.\nКостя",
-    "Катя, ключ\nтам же, где\nвсегда",
-    "Битое стекло\nони слышат\nза квартал",
-    "Дядя Вова,\nушли пешком\nк тёте Рае",
-    "Мама, я с Димой.\nНе плачь. Юля",
-    "Говорит хором?\nЭто уже\nне сосед",
-    "Кто взял мою\nтележку? Мне\nотца везти",
-    "Марат, собаку\nя забрал. Лёня",
-    "Полиция не едет.\nЗвоним с пяти\nутра",
-    "Рита, я тебя\nвидел. Ты\nне обернулась",
-    "Под окнами\nмашины\nне ставить!",
-    "Борисыч,\nверни лестницу",
-    "Наш двор 3:1\nкирпичные",
-    "Паша, отдай\nвелик!",
-    "Пропал рыжий\nкот. Персик,\nкв. 14",
-    "Юля, выходи\nза меня!",
-    "Кто спилил\nкачели?",
-    "Куплю гараж.\nСпросить Гурама",
-    "Тут курит\n8 «Б»",
-    "Выгул собак\nза домом!",
-    "Тимоха + Лиза",
-];
+/// Предупреждения на доме, где есть гнездо, и всё, что пишут где придётся.
+const NESTS: List = list!("scrawl.nest");
+const WALLS: List = list!("scrawl.wall");
 
 /// С какой строки `WALLS` начинаются дворовые дела: их пишут только у жилых домов.
 const YARD: usize = 15;
@@ -167,20 +130,19 @@ fn wall(b: B) -> bool {
     crate::stories::outer_wall(b) || matches!(b, B::Wood | B::WoodD | B::Log | B::Metal)
 }
 /// Сколько клеток занимает надпись на вывеске в одну клетку высотой.
-fn room(text: &str) -> i32 {
-    (text.chars().count() as f32 * 0.31 + 0.7).ceil() as i32
+fn room(text: Key) -> i32 {
+    (text.base().chars().count() as f32 * 0.31 + 0.7).ceil() as i32
 }
 
 impl Place {
     /// Улица и номер. None, если адреса у места нет.
     pub fn address(&self) -> Option<(&str, &str)> {
-        let (street, no) = self.name.split_once(", ")?.1.rsplit_once(' ')?;
-        no.starts_with(|c: char| c.is_ascii_digit()).then_some((street, no))
+        crate::names::house(self.name.split_once(", ")?.1)
     }
     /// Что написано на здании.
-    fn title(&self) -> Option<&'static str> {
+    pub fn title(&self) -> Option<Key> {
         let what = self.name.split_once(", ").map_or(&self.name[..], |n| n.0);
-        TITLES.iter().find(|t| t.0 == what).map(|t| t.1)
+        TITLES.iter().find(|t| t.0.base() == what).map(|t| t.1)
     }
 }
 
@@ -188,11 +150,11 @@ impl City {
     /// Надпись на вывеске или на стене; у таблички — улица и номер, каждые в своей строке.
     pub fn words(&self, f: Fitting) -> Option<String> {
         match f {
-            Fitting::Plate(i) => self.places[i as usize].address().map(|(s, n)| format!("{s}\n{n}")),
-            Fitting::Shop(n, _) => Some(SHOPS[n as usize].1.into()),
-            Fitting::Title(i, ..) => self.places[i as usize].title().map(Into::into),
-            Fitting::Scrawl(n, 0) => Some(WALLS[n as usize].into()),
-            Fitting::Scrawl(n, f) => Some(NESTS[n as usize].replace("{эт}", &f.to_string())),
+            Fitting::Plate(i) => self.places[i as usize].address().map(|(s, n)| format!("{}\n{}", crate::names::street(s), crate::names::number(n))),
+            Fitting::Shop(n, _) => Some(SHOPS[n as usize].1.text().into()),
+            Fitting::Title(i, ..) => self.places[i as usize].title().map(|t| t.text().into()),
+            Fitting::Scrawl(n, 0) => Some(WALLS.key(n as usize).text().into()),
+            Fitting::Scrawl(n, f) => Some(NESTS.key(n as usize).fill(&[("floor", &f)])),
             _ => None,
         }
     }
@@ -414,7 +376,7 @@ impl City {
         // Прямо над стеклом, на эркере или на краю балкона и навеса, если они закрыли стену; потом рядом выше.
         let on = |c: Cell| self.flat(c, dir) || self.w.get(c) == B::Air && self.w.get(off(c, dir, -1)) == B::Cloth;
         let can = [(3, 1), (3, 2), (3, 3), (4, 1), (4, 2)].map(|(y, k)| row(s.y + y, k, &on));
-        let need = |t: &str| (room(t) as f32 * 0.72).ceil() as i32;
+        let need = |t: Key| (room(t) as f32 * 0.72).ceil() as i32;
         let names: Vec<u8> = (0..SHOPS.len()).filter(|&k| SHOPS[k].0 == s.trade).map(|k| k as u8).collect();
         let least = names.iter().map(|k| need(SHOPS[*k as usize].1)).min()?;
         let at = can.iter().flatten().find(|c| c.len >= 5).or_else(|| can.iter().flatten().max_by_key(|c| c.len)).filter(|c| c.len >= least)?;
@@ -424,7 +386,7 @@ impl City {
     }
 
     /// Место для названия над входом: в два ряда, если стена позволяет.
-    fn title_spot(&self, i: usize, text: &str, taken: &Set<Cell>) -> Option<(Span, i32)> {
+    fn title_spot(&self, i: usize, text: Key, taken: &Set<Cell>) -> Option<(Span, i32)> {
         let r = self.places[i].r;
         let mut best: Option<(i32, Span, i32)> = None;
         for (rank, dir) in self.faces(i).into_iter().enumerate() {
@@ -451,7 +413,7 @@ impl City {
     fn plate_spot(&self, i: usize, taken: &Set<Cell>) -> Option<Span> {
         let p = &self.places[i];
         // На избушке в лесу табличке взяться неоткуда.
-        p.address().filter(|a| a.0 != "опушка")?;
+        p.address().filter(|a| a.0 != base!("street.forest_edge"))?;
         let r = p.r;
         let rows = if p.floors > 1 { [G + 4, G + 3, G + 5] } else { [G + 3, G + 4, G + 5] };
         for dir in self.faces(i) {

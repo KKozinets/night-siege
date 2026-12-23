@@ -1,6 +1,6 @@
 //! Раны по частям тела, заражение, отравление, болезнь и чем их лечат. Числа в data/health.ron.
-use lang::t;
 use crate::*;
+use lang::t;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[repr(u8)]
@@ -63,14 +63,14 @@ impl Wound {
     /// Строка для интерфейса: «перелом, левая нога, в шине».
     pub fn label(&self) -> String {
         let state = match self.kind {
-            Hurt::Cut if self.dressed => ", перевязана",
-            Hurt::Cut if self.tied > 0.0 => ", жгут",
-            Hurt::Cut => ", кровит",
-            Hurt::Fracture if self.dressed => ", в шине",
-            Hurt::Burn if self.dressed => ", перевязан",
-            _ => "",
+            Hurt::Cut if self.dressed => t!("injury.dressed"),
+            Hurt::Cut if self.tied > 0.0 => t!("injury.tied"),
+            Hurt::Cut => t!("injury.bleeds"),
+            Hurt::Fracture if self.dressed => t!("injury.splint"),
+            Hurt::Burn if self.dressed => t!("injury.burn_dressed"),
+            _ => return t!("injury.plain", kind = self.kind.name(), part = self.part.name()),
         };
-        format!("{}, {}{state}", self.kind.name(), self.part.name())
+        t!("injury.state", kind = self.kind.name(), part = self.part.name(), state)
     }
 }
 

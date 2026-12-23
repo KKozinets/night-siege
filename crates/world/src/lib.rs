@@ -4,6 +4,7 @@
 pub mod math;
 mod store;
 
+use lang::t;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::BuildHasherDefault;
@@ -158,14 +159,14 @@ impl B {
     }
     pub fn name(self) -> &'static str {
         match self {
-            B::Fridge => "холодильник",
-            B::Cabinet => "шкафчик",
-            B::Wardrobe => "шкаф",
-            B::MedBox => "аптечку",
-            B::Shelf => "полку",
-            B::Crate => "ящик",
-            B::Locker => "железный шкаф",
-            B::Trunk => "багажник",
+            B::Fridge => t!("box.fridge"),
+            B::Cabinet => t!("box.cabinet"),
+            B::Wardrobe => t!("box.wardrobe"),
+            B::MedBox => t!("box.medbox"),
+            B::Shelf => t!("box.shelf"),
+            B::Crate => t!("box.crate"),
+            B::Locker => t!("box.locker"),
+            B::Trunk => t!("box.trunk"),
             _ => "",
         }
     }

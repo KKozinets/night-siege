@@ -6,6 +6,7 @@ description = "Генератор города: улицы, река, район
 
 [dependencies]
 world.workspace = true
+lang.workspace = true
 serde.workspace = true
 
 [lints]

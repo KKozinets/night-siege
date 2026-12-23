@@ -431,10 +431,11 @@ impl Session {
     /// Дом и этаж. None — под открытым небом.
     pub fn building(&self, c: Cell) -> Option<String> {
         let city = self.city();
-        let p = &city.places[city.place_at(c)?];
+        let k = city.place_at(c)?;
+        let p = &city.places[k];
         let floor = (c[1] - G - 1).div_euclid(FLOOR) + 1;
         let floor = if floor > p.floors { t!("floor.roof").into() } else if floor < 1 { t!("floor.cellar").into() } else { t!("floor.nth", n = floor) };
-        Some(format!("{}, {floor}", p.name))
+        Some(format!("{}, {floor}", city.called(k)))
     }
     /// Останавливается ли партия на паузе. По сети остальные продолжают играть.
     pub fn pausable(&self) -> bool {

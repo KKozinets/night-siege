@@ -1,5 +1,6 @@
 //! Стаи и их задания: приказ, движение издалека, донесение о выполнении.
 use crate::*;
+use lang::t;
 use std::collections::VecDeque;
 
 /// Через столько секунд после выполнения приказ забывается, если нового нет.
@@ -17,12 +18,12 @@ pub enum Task {
 impl Task {
     pub fn name(&self) -> &'static str {
         match self {
-            Task::Rest => "ждёт приказа",
-            Task::Go => "идёт",
-            Task::Search { .. } => "обыскивает",
-            Task::Guard => "сторожит",
-            Task::Ambush => "в засаде",
-            Task::Surround => "окружает",
+            Task::Rest => t!("task.rest"),
+            Task::Go => t!("task.go"),
+            Task::Search { .. } => t!("task.search"),
+            Task::Guard => t!("task.guard"),
+            Task::Ambush => t!("task.ambush"),
+            Task::Surround => t!("task.surround"),
         }
     }
 }

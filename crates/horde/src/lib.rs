@@ -19,6 +19,7 @@ mod tuning;
 
 pub use body::{Body, Mode, Side};
 pub use echo::{Act, Acts, Hearing, Marks, Muffle};
+use lang::t;
 pub use pack::{Group, Order, Task};
 pub use path::{around, ledge};
 pub use peek::Whisper;
@@ -119,10 +120,10 @@ pub enum Clue {
 impl Clue {
     pub fn name(self) -> &'static str {
         match self {
-            Clue::Window => "выбитое окно",
-            Clue::Boards => "снятые доски",
-            Clue::Blood => "свежая кровь",
-            Clue::Shells => "стреляные гильзы",
+            Clue::Window => t!("trace.window"),
+            Clue::Boards => t!("trace.boards"),
+            Clue::Blood => t!("trace.blood"),
+            Clue::Shells => t!("trace.shells"),
         }
     }
 }

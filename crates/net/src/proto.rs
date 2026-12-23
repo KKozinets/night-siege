@@ -4,6 +4,7 @@
 //! из сети, недоверенное: длина пакета и сообщений ограничена, числа проверяются здесь, а углы и
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 pub use citygen::GEN;
+use lang::t;
 use serde::{Deserialize, Serialize};
 use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, Summary, Thing, Trap};
 use std::collections::hash_map::RandomState;
@@ -95,19 +96,19 @@ pub enum Why {
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
-            Why::Version => "Разные версии игры. Обновите игру у всех до одной версии",
-            Why::Generator => "Разные версии генератора города. Обновите игру у всех до одной версии",
-            Why::Rules => "У вас другие данные игры (файлы data/*.ron). Поставьте такую же версию, как у создателя",
-            Why::Full => "В лобби нет мест",
-            Why::Started => "Партия уже идёт, новых игроков в неё не берут",
-            Why::World => "Город построился не таким, как у создателя партии. Проверьте, что версия игры у всех одна",
-            Why::Slow => "Город строился слишком долго. Закройте лишние программы и войдите в лобби ещё раз",
-            Why::Closed => "Создатель закрыл партию",
-            Why::Silent => "Сервер не отвечает. Проверьте сеть и разрешение в брандмауэре Windows",
-            Why::Broken => "Пришли повреждённые данные, связь прервана. Войдите ещё раз",
-            Why::Left => "Вы вышли из партии",
-            Why::Crashed => "Партия остановилась из-за ошибки. Создатель может продолжить её с последнего сохранения",
-            Why::Start => "Город не построился, партия не началась. Выберите другой номер города",
+            Why::Version => t!("net.why.version"),
+            Why::Generator => t!("net.why.generator"),
+            Why::Rules => t!("net.why.rules"),
+            Why::Full => t!("net.why.full"),
+            Why::Started => t!("net.why.started"),
+            Why::World => t!("net.why.world"),
+            Why::Slow => t!("net.why.slow"),
+            Why::Closed => t!("net.why.closed"),
+            Why::Silent => t!("net.why.silent"),
+            Why::Broken => t!("net.why.broken"),
+            Why::Left => t!("net.why.left"),
+            Why::Crashed => t!("net.why.crashed"),
+            Why::Start => t!("net.why.start"),
         })
     }
 }

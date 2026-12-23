@@ -7,6 +7,7 @@ use crate::city::*;
 use crate::events::Event;
 use crate::roads::Bridge;
 use crate::tales::{self, Tale, Told, Trace, Words};
+use lang::{base, list, t};
 use std::collections::HashSet;
 use world::*;
 
@@ -35,11 +36,11 @@ impl City {
         type Make = fn(&mut City, usize, &mut Told) -> bool;
         let flat = |p: &Place| p.kind == Kind::Flat;
         let tall = |p: &Place| p.kind == Kind::Flat && p.floors >= 5;
-        let home = |p: &Place| matches!(p.kind, Kind::Flat | Kind::Village) && !p.name.starts_with("избушка");
-        let house = |p: &Place| p.kind == Kind::Village && !p.name.starts_with("избушка");
-        let hut = |p: &Place| p.name.starts_with("избушка");
+        let home = |p: &Place| matches!(p.kind, Kind::Flat | Kind::Village) && !p.name.starts_with(base!("place.hut"));
+        let house = |p: &Place| p.kind == Kind::Village && !p.name.starts_with(base!("place.hut"));
+        let hut = |p: &Place| p.name.starts_with(base!("place.hut"));
         let shop = |p: &Place| p.kind == Kind::Market;
-        let class = |p: &Place| ["школа", "техникум", "детский сад"].iter().any(|s| p.name.starts_with(s));
+        let class = |p: &Place| [base!("place.school"), base!("place.college"), base!("place.nursery")].iter().any(|s| p.name.starts_with(s));
         type Fits<'a> = &'a dyn Fn(&Place) -> bool;
         let list: [(Make, i32, Fits); 16] = [
             (City::watch, 5, &tall),
@@ -110,7 +111,7 @@ impl City {
             if !whole || used.contains(&i) {
                 continue;
             }
-            let words = vec![("эт", ((at[1] - G - 1) / FLOOR + 1).to_string()), ("адрес", self.address(j))];
+            let words = vec![("floor", ((at[1] - G - 1) / FLOOR + 1).to_string()), ("address", self.address(j))];
             if self.page(i, None, at, tale, words, told) {
                 used.insert(i);
                 left -= 1;
@@ -145,7 +146,7 @@ impl City {
             let near = |c: Cell| [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(a, b)| set.contains(&[c[0] + a, c[1], c[2] + b]));
             let taken = self.boxes.iter().any(|b| matches!(b.2, Theme::Stash) && near(b.0)) || self.nests.iter().any(|c| set.contains(c));
             if !taken && cells.len() >= 12 {
-                return Some(Home { cells, words: vec![("кв", n.to_string()), ("эт", ((door[1] - G - 1) / FLOOR + 1).to_string())] });
+                return Some(Home { cells, words: vec![("flat", n.to_string()), ("floor", ((door[1] - G - 1) / FLOOR + 1).to_string())] });
             }
         }
         None
@@ -258,7 +259,7 @@ impl City {
         for (a, b) in [(1, 0), (-1, 0)] {
             self.w.put(mast[0] + a, mast[1] + 6, mast[2] + b, B::Fence);
         }
-        words.push(("адрес", self.address(mark)));
+        words.push(("address", self.address(mark)));
         self.page(i, None, at, if what == Event::Camp { Tale::RadioCamp } else { Tale::RadioPost }, words, told)
     }
     /// Клетки плоской крыши под открытым небом, вокруг которых тоже пусто.
@@ -300,28 +301,28 @@ impl City {
     fn moved(&mut self, i: usize, told: &mut Told) -> bool {
         let Some(j) = self.other(i, (30, 220), &|p| p.kind == Kind::Flat) else { return false };
         let Some((at, mut words)) = self.furnish(j, 0, &[STASH, FOOD, BED]) else { return false };
-        words.push(("адрес", self.address(j)));
+        words.push(("address", self.address(j)));
         self.page(i, None, at, Tale::Moved, words, told)
     }
     fn dacha(&mut self, i: usize, told: &mut Told) -> bool {
         let out = |r: &Rect| r.x1 < A || r.x0 > E || r.z1 < A || r.z0 > E;
-        let Some(j) = self.other(i, (40, 700), &|p| p.kind == Kind::Village && out(&p.r) && !p.name.starts_with("избушка")) else { return false };
+        let Some(j) = self.other(i, (40, 700), &|p| p.kind == Kind::Village && out(&p.r) && !p.name.starts_with(base!("place.hut"))) else { return false };
         let Some(at) = self.stock(j, &[STASH, FOOD]) else { return false };
-        let words = vec![("адрес", self.address(j))];
+        let words = vec![("address", self.address(j))];
         self.page(i, None, at, Tale::Dacha, words, told)
     }
     fn depot(&mut self, i: usize, told: &mut Told) -> bool {
-        let Some(j) = self.other(i, (10, 500), &|p| p.name.starts_with("гаражи")) else { return false };
+        let Some(j) = self.other(i, (10, 500), &|p| p.name.starts_with(base!("place.garages"))) else { return false };
         let Some(at) = self.stock(j, &[FOOD, FOOD, STASH]) else { return false };
-        let words = vec![("адрес", self.address(j))];
+        let words = vec![("address", self.address(j))];
         self.page(i, None, at, Tale::Depot, words, told)
     }
     fn lesson(&mut self, i: usize, told: &mut Told) -> bool {
-        let Some(j) = self.places.iter().position(|p| p.name.starts_with("библиотека")) else { return false };
+        let Some(j) = self.places.iter().position(|p| p.name.starts_with(base!("place.library"))) else { return false };
         // Библиотека одна: второй школе своих коек там не ставят, пишет другой человек о том же месте.
         let had = told.iter().find(|t| t.1 == Tale::Lesson).and_then(|t| self.notes.get(&t.0)).and_then(|n| n.1);
         let Some(at) = had.or_else(|| self.stock(j, &[FOOD, BED, BED, BED, CANDLE])) else { return false };
-        let words = vec![("адрес", self.address(j))];
+        let words = vec![("address", self.address(j))];
         self.page(i, None, at, Tale::Lesson, words, told)
     }
     /// Дом с гнездом, который видно из окна.
@@ -338,7 +339,7 @@ impl City {
             return false;
         }
         let (nest, j) = self.r.pick(&near);
-        let words = vec![("адрес", self.address(j)), ("эт", ((nest[1] - G - 1) / FLOOR + 1).to_string())];
+        let words = vec![("address", self.address(j)), ("floor", ((nest[1] - G - 1) / FLOOR + 1).to_string())];
         self.page(i, None, nest, Tale::Watch, words, told)
     }
     /// Один мост рухнул, до другого подсказывают дорогу.
@@ -355,7 +356,7 @@ impl City {
         if a == b {
             return false;
         }
-        let words = vec![("рухнул", self.address(a)), ("цел", self.address(b))];
+        let words = vec![("fell", self.address(a)), ("whole", self.address(b))];
         self.page(i, None, whole, Tale::Crossing, words, told)
     }
 
@@ -368,13 +369,13 @@ impl City {
         let list: Vec<Auto> = self.cars.iter().copied().filter(|a| a.at[1] == G + 1 && near(a) && a.state != State::Burnt).collect();
         for a in list {
             let what = match a.model {
-                Model::Sedan | Model::Limo => "седан",
-                Model::Hatch => "хэтчбек",
-                Model::Wagon => "универсал",
-                Model::Jeep => "джип",
-                Model::Van => "фургон",
-                Model::Pickup => "пикап",
-                Model::Minibus => "микроавтобус",
+                Model::Sedan | Model::Limo => t!("car.body.sedan"),
+                Model::Hatch => t!("car.body.hatch"),
+                Model::Wagon => t!("car.body.wagon"),
+                Model::Jeep => t!("car.body.jeep"),
+                Model::Van => t!("car.body.van"),
+                Model::Pickup => t!("car.body.pickup"),
+                Model::Minibus => t!("car.body.minibus"),
                 _ => continue,
             };
             let at = a.cell(0, 0, 0);
@@ -384,8 +385,8 @@ impl City {
             if twins > 1 || self.notes.contains_key(&at) {
                 continue;
             }
-            let paint = ["красный", "синий", "серебристый", "зелёный", "белый", "чёрный", "бежевый", "жёлтый"][a.paint as usize % 8];
-            if self.page(i, Some(at), at, Tale::Trunk, vec![("машина", format!("{paint} {what}"))], told) {
+            let paint = list!("car.paint").key(a.paint as usize % 8).text();
+            if self.page(i, Some(at), at, Tale::Trunk, vec![("car", t!("car.full", paint, body = what))], told) {
                 self.boxes[k].2 = Theme::Stash;
                 return true;
             }
@@ -426,7 +427,7 @@ impl City {
         if self.stock(i, &[(B::Locker, Theme::Stash), BED]).is_none() {
             return false;
         }
-        let words = vec![("адрес", self.address(mark))];
+        let words = vec![("address", self.address(mark))];
         self.page(i, None, post, Tale::Deserter, words, told)
     }
 }

@@ -3,7 +3,7 @@
 //! Отвечает снимок: карта знаний в ту секунду, когда ушло донесение, и план города, каким он был до партии.
 //! Самой игры здесь нет, поэтому и настоящему месту человека взяться неоткуда (U-02). По той же причине выходы и дороги
 //! берутся из нетронутого города: заколоченная дверь или выбитое окно выдали бы дом, который тела ещё не видели.
-use lang::t;
+use lang::{key, t};
 use crate::brief::{house, square};
 use crate::know::{Contact, Heard, Knowledge, Mark, RUN, flat};
 use crate::link::{Limit, Usage};
@@ -223,7 +223,7 @@ impl Desk {
 
     fn houses(&self, q: &str) -> Result<String, String> {
         let (name, at, _) = target(q, &self.town.bridges, |_| None).map_err(|_| t!("ask.bad_square", q))?;
-        if !name.starts_with("квадрат") {
+        if !name.starts_with(key!("order.square", at).head()) {
             return Err(t!("ask.bad_square", q));
         }
         let q = square(at[0], at[2]);

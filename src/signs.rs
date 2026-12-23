@@ -15,6 +15,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
 };
 use citygen::{City, Fitting, SHOPS, Trade};
+use lang::{Key, key, t};
 use swash::{
     FontRef,
     scale::{Render, ScaleContext, Source},
@@ -64,16 +65,16 @@ fn shop_paint(t: Trade, n: u8) -> (Rgb, Rgb) {
         (Trade::Hair, _) => (CREAM, BLUE),
     }
 }
-fn title_paint(text: &str) -> (Rgb, Rgb) {
-    match text {
-        "БОЛЬНИЦА" | "ПОЛИКЛИНИКА" => (CREAM, RED),
-        "ПОЛИЦИЯ" | "ОПОРНЫЙ ПУНКТ ПОЛИЦИИ" => (BLUE, CREAM),
-        "ПОЖАРНАЯ ЧАСТЬ" | "СУПЕРМАРКЕТ" | "ПРОДУКТЫ" => (RED, CREAM),
-        "ХОЗТОВАРЫ" | "АЗС" => (YELLOW, DARK),
-        "ТЕАТР" | "БИБЛИОТЕКА" | "РАТУША" => (WHEAT, RUST),
-        "ГОСТИНИЦА" | "КИНОТЕАТР" | "РЫНОК" => (BROWN, WHEAT),
-        _ => (SLATE, CREAM),
-    }
+fn title_paint(sign: Key) -> (Rgb, Rgb) {
+    const LOOKS: [(&[Key], (Rgb, Rgb)); 6] = [
+        (&[key!("sign.title.hospital"), key!("sign.title.clinic")], (CREAM, RED)),
+        (&[key!("sign.title.police"), key!("sign.title.police_post")], (BLUE, CREAM)),
+        (&[key!("sign.title.fire_station"), key!("sign.title.supermarket"), key!("sign.title.food")], (RED, CREAM)),
+        (&[key!("sign.title.hardware"), key!("sign.title.gas")], (YELLOW, DARK)),
+        (&[key!("sign.title.theatre"), key!("sign.title.library"), key!("sign.title.town_hall")], (WHEAT, RUST)),
+        (&[key!("sign.title.hotel"), key!("sign.title.cinema"), key!("sign.title.indoor_market")], (BROWN, WHEAT)),
+    ];
+    LOOKS.iter().find(|l| l.0.contains(&sign)).map_or((SLATE, CREAM), |l| l.1)
 }
 
 // ---------- Картинка ----------
@@ -212,7 +213,7 @@ fn lines(street: &str, town: bool) -> Vec<(String, bool)> {
     match street.split_once(' ') {
         Some((a, b)) if low(a) => vec![(a.into(), false), (b.into(), true)],
         Some(_) => street.rsplit_once(' ').map_or(vec![], |(a, b)| vec![(a.into(), true), (b.into(), false)]),
-        None if town => vec![("улица".into(), false), (street.into(), true)],
+        None if town => vec![(t!("street.plain").into(), false), (street.into(), true)],
         None => vec![(street.into(), true)],
     }
 }
@@ -242,7 +243,7 @@ impl Prints {
         let words = |f: fn(&Fitting) -> bool| city.fittings.iter().map(|f| f.0).filter(f).filter_map(|f| Some((f, city.words(f)?))).collect::<Vec<_>>();
         for (_, w) in words(|f| matches!(f, Fitting::Plate(_))) {
             let Some((street, no)) = w.split_once('\n') else { continue };
-            s.street(&mut p, street, city.roads().iter().any(|r| r.name == street));
+            s.street(&mut p, street, city.roads().iter().any(|r| citygen::street(&r.name) == street));
             s.number(&mut p, no);
         }
         for (f, w) in words(|f| matches!(f, Fitting::Shop(..))) {
@@ -250,8 +251,8 @@ impl Prints {
             s.sign(&mut p, w, (long, 1), shop_paint(SHOPS[n as usize].0, n));
         }
         for (f, w) in words(|f| matches!(f, Fitting::Title(..))) {
-            let Fitting::Title(_, long, high) = f else { continue };
-            let paint = title_paint(&w);
+            let Fitting::Title(i, long, high) = f else { continue };
+            let Some(paint) = city.places[i as usize].title().map(title_paint) else { continue };
             s.sign(&mut p, w, (long, high), paint);
         }
         for (_, w) in words(|f| matches!(f, Fitting::Scrawl(..))) {

@@ -5,6 +5,7 @@
 //! кольцо. Потом каждый большой кусок между ними делится улицами поперёк своей длинной стороны, пока кварталы не станут
 //! такими, как положено району; в частном секторе внутрь квартала заходят тупики. Поэтому решётки нигде нет.
 use crate::city::*;
+use lang::{Key, List, base, key, list};
 use std::hash::Hash;
 use world::*;
 
@@ -464,48 +465,38 @@ impl Shape {
 
 /// Имена улиц: каждая своё, по виду улицы.
 pub(crate) struct Names {
-    avenues: Vec<&'static str>,
-    streets: Vec<&'static str>,
-    lanes: Vec<&'static str>,
+    avenues: Vec<Key>,
+    streets: Vec<Key>,
+    lanes: Vec<Key>,
     given: usize,
 }
-const AVENUES: [&str; 8] = ["проспект Мира", "проспект Ленина", "проспект Победы", "Московский проспект", "Заводской проспект", "проспект Строителей", "Октябрьский проспект", "проспект Космонавтов"];
-const STREETS: [&str; 40] = [
-    "Садовая", "Речная", "Заводская", "Школьная", "Лесная", "Мельничная", "Северная", "Кирпичная", "Полевая", "Вокзальная", "Озёрная", "Солнечная", "Южная", "Почтовая", "Тихая", "Базарная", "Парковая", "Весенняя",
-    "Цветочная", "Рабочая", "Новая", "Старая", "Зелёная", "Морская", "Горная", "Луговая", "Пушкина", "Гагарина", "Кирова", "Чехова", "Гоголя", "Чкалова", "Больничная", "Соборная", "Кузнечная", "Ткацкая", "Крайняя", "Рябиновая",
-    "Восточная", "Западная",
-];
-const LANES: [&str; 28] = [
-    "Глухой", "Банный", "Гончарный", "Сиреневый", "Кривой", "Колодезный", "Вишнёвый", "Малый", "Аптечный", "Почтовый", "Песчаный", "Овражный", "Казачий", "Зимний", "Яблоневый", "Каретный", "Дровяной", "Соляной", "Хлебный", "Столярный",
-    "Рыбный", "Мостовой", "Грачёвый", "Тенистый", "Ольховый", "Косой", "Дальний", "Певчий",
-];
 impl Names {
     pub fn new(r: &mut Rng) -> Self {
-        let mut mix = |v: &[&'static str]| {
-            let mut v = v.to_vec();
+        let mut mix = |v: List| {
+            let mut v: Vec<Key> = v.keys().collect();
             for i in (1..v.len()).rev() {
                 let j = r.range(0, i as i32 + 1) as usize;
                 v.swap(i, j);
             }
             v
         };
-        Names { avenues: mix(&AVENUES), streets: mix(&STREETS), lanes: mix(&LANES), given: 0 }
+        Names { avenues: mix(list!("street.avenue")), streets: mix(list!("street.name")), lanes: mix(list!("street.lane")), given: 0 }
     }
     pub fn next(&mut self, way: Way) -> String {
         match way {
-            Way::Avenue => self.avenues.pop().unwrap_or("проспект Энтузиастов").into(),
-            Way::Lane | Way::Dirt => self.lane(if way == Way::Lane { "переулок" } else { "проезд" }),
-            _ => self.streets.pop().map_or_else(|| self.lane("вал"), |s| s.into()),
+            Way::Avenue => self.avenues.pop().unwrap_or(key!("street.spare")).base().into(),
+            Way::Lane | Way::Dirt => self.lane(if way == Way::Lane { base!("street.kind.lane") } else { base!("street.kind.drive") }),
+            _ => self.streets.pop().map_or_else(|| self.lane(base!("street.kind.rampart")), |s| s.base().into()),
         }
     }
     pub fn blind(&mut self) -> String {
-        self.lane("тупик")
+        self.lane(base!("street.kind.blind"))
     }
     /// Прилагательные идут по кругу; со второго круга улицы с номером, как в настоящих городах.
     fn lane(&mut self, what: &str) -> String {
         let (k, n) = (self.given % self.lanes.len(), self.given / self.lanes.len());
         self.given += 1;
-        if n == 0 { format!("{} {what}", self.lanes[k]) } else { format!("{}-й {} {what}", n + 1, self.lanes[k]) }
+        crate::names::lane(self.lanes[k], what, n)
     }
 }
 
@@ -711,7 +702,7 @@ pub fn streets(c: &City) -> Streets {
         s.length += road.len();
         s.ways[road.way as usize] += road.len();
         s.bent += (road.main && road.len() > 200.0 && road.bend() >= 8.0) as usize;
-        s.blind += road.name.contains("тупик") as usize;
+        s.blind += road.name.contains(base!("street.kind.blind")) as usize;
         // Направление меряется отрезками по десятку блоков, чтобы не ловить дрожь линии.
         for k in (0..road.line.len() - 1).step_by(8) {
             let (a, b) = (road.line[k], road.line[(k + 8).min(road.line.len() - 1)]);

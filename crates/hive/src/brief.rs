@@ -23,14 +23,14 @@ pub(crate) fn compass(d: [f32; 2]) -> &'static str {
 pub fn spot(c: &City, at: Cell) -> String {
     let sq = square(at[0], at[2]);
     match c.place_at(at) {
-        Some(k) => t!("spot.inside", sq, n = k + 1, name = c.places[k].name, floor = (at[1] - G - 1).max(0) / FLOOR + 1),
+        Some(k) => t!("spot.inside", sq, n = k + 1, name = c.called(k), floor = (at[1] - G - 1).max(0) / FLOOR + 1),
         None => t!("spot.outside", sq, x = at[0], z = at[2]),
     }
 }
 /// Здание одной строкой: номер, название, квадрат, этажи.
 pub(crate) fn house(c: &City, i: usize) -> String {
     let p = &c.places[i];
-    t!("spot.house", n = i + 1, name = p.name, square = square((p.r.x0 + p.r.x1) / 2, (p.r.z0 + p.r.z1) / 2), floors = p.floors)
+    t!("spot.house", n = i + 1, name = c.called(i), square = square((p.r.x0 + p.r.x1) / 2, (p.r.z0 + p.r.z1) / 2), floors = p.floors)
 }
 
 /// Постоянная часть запроса. people — сколько людей в партии, escape — режим «Побег».

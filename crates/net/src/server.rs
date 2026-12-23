@@ -5,6 +5,7 @@ use crate::proto::*;
 use crate::wire::{Pipe, Udp, Wire};
 use crate::{DT, HZ, SIGHT, find};
 use citygen::City;
+use lang::{Key, key, t};
 use save::Seat;
 use sim::{Body as Ghoul, Drop as Lying, Fire, Game, Input, Item, MAX_PLAYERS, Mode, Rules, Thing, Trap};
 use std::collections::VecDeque;
@@ -473,7 +474,7 @@ impl Host {
             return Err(Why::Rules);
         }
         let lobby = matches!(self.stage, Stage::Lobby);
-        let mut name = clean_name(&h.name, "Игрок");
+        let mut name = clean_name(&h.name, t!("net.player"));
         if let Some(k) = self.slots.iter().position(|s| Some(s.token) == h.token).or_else(|| self.own_seat(from, h.id, &name)) {
             if lobby {
                 self.slots[k].name = self.free_name(name, Some(k));
@@ -554,7 +555,7 @@ impl Host {
                     Stage::Play(p) if p.seed == s && p.hash == hash => {
                         self.slots[k].built = Some(hash);
                         enter(p, &mut self.slots, k);
-                        self.tell(k, "снова с вами");
+                        self.tell(k, key!("net.back", name));
                     }
                     Stage::Play(p) if p.seed == s => return self.leave(k, Some(Why::World)),
                     // Ответ на отменённый старт.
@@ -599,9 +600,9 @@ impl Host {
     }
 
     /// Сообщение остальным об игроке k.
-    fn tell(&mut self, k: usize, what: &str) {
+    fn tell(&mut self, k: usize, what: Key) {
         let Stage::Play(p) = &self.stage else { return };
-        let m = Msg::Say(p.game.time, format!("{} {what}", self.slots[k].name));
+        let m = Msg::Say(p.game.time, what.fill(&[("name", &self.slots[k].name)]));
         for (n, s) in self.slots.iter_mut().enumerate() {
             if let Some(c) = s.conn.as_mut().filter(|c| n != k && c.live) {
                 c.link.push(&m);
@@ -626,7 +627,7 @@ impl Host {
         }
         if matches!(self.stage, Stage::Play(_)) {
             self.slots[k].built = None;
-            self.tell(k, "не на связи");
+            self.tell(k, key!("net.away", name));
         } else if k < self.saved() {
             (self.slots[k].ready, self.slots[k].built) = (false, None);
         } else {
@@ -712,7 +713,7 @@ impl Host {
                 Some(r) => {
                     let g = (r.open)(rules)?;
                     if g.players.len() != r.seats.len().max(1) {
-                        return Err("В сохранении другое число игроков".into());
+                        return Err(t!("net.seats").into());
                     }
                     g
                 }
@@ -748,7 +749,7 @@ impl Host {
                     match job.take().map(|j| j.join()) {
                         Some(Ok(Ok(b))) => *game = Some(Box::new(b)),
                         Some(Ok(Err(why))) => return self.cancel(why),
-                        _ => return self.cancel("Не удалось построить город".into()),
+                        _ => return self.cancel(t!("net.city_failed").into()),
                     }
                 }
                 let late = now.saturating_duration_since(*since) > BUILD;
@@ -762,8 +763,7 @@ impl Host {
                 if let Some(k) = bad {
                     let (name, why) = (self.slots[k].name.clone(), if self.slots[k].built.is_some() { Why::World } else { Why::Slow });
                     self.leave(k, Some(why));
-                    let text = if why == Why::World { "город построился другим, версии игры различаются" } else { "город строится слишком долго" };
-                    return self.cancel(format!("{name}: {text}"));
+                    return self.cancel(if why == Why::World { t!("net.city_other", name) } else { t!("net.city_slow", name) });
                 }
                 if hash.is_some() && self.slots.iter().filter(|s| s.here()).all(|s| s.built.is_some()) {
                     self.begin();
@@ -888,7 +888,7 @@ impl Host {
         })
     }
     fn title(&self) -> String {
-        let host = self.slots.get(self.host()).map_or("Свободное лобби".into(), |s| format!("Лобби: {}", s.name));
+        let host = self.slots.get(self.host()).map_or(t!("net.free").into(), |s| t!("net.lobby", name = s.name));
         clean_name(&self.hosting.name, &host)
     }
 

@@ -132,7 +132,7 @@ pub fn fill(text: &str, with: &[(&str, &dyn Display)]) -> String {
     out + rest
 }
 
-/// Все тексты одной группы: `[группа]` в файле языка.
+/// Все тексты одной группы: `[группа]` в файле языка вместе с `[группа.подгруппа]`.
 #[derive(Clone, Copy, Debug)]
 pub struct List {
     from: u16,
@@ -191,7 +191,7 @@ const fn less(a: &str, b: &str) -> bool {
 const fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && !less(a, b) && !less(b, a)
 }
-/// Ключ лежит прямо в группе: `группа.имя`.
+/// Ключ лежит в группе или её подгруппе: `группа.имя`.
 const fn within(key: &str, group: &str) -> bool {
     let (k, g) = (key.as_bytes(), group.as_bytes());
     if k.len() <= g.len() || k[g.len()] != b'.' {

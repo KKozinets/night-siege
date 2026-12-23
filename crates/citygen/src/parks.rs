@@ -3,6 +3,7 @@ use crate::autos::{Auto, Model, State};
 use crate::city::*;
 use crate::events::Event;
 use crate::roads::*;
+use lang::base;
 use world::*;
 
 /// Как разбит парк.
@@ -111,12 +112,12 @@ impl City {
                     let (u, v) = [(5, 5), (-5, 5), (5, -5), (-5, -5)][k];
                     self.lantern(x0 + u, z0 + v, 4);
                 }
-                self.landmark(b, "сквер");
+                self.landmark(b, base!("place.garden"));
                 14
             }
             Pond => {
                 self.pond(b, x0, z0);
-                self.landmark(b, "парк с прудом");
+                self.landmark(b, base!("place.park_pond"));
                 36
             }
             Grove => {
@@ -125,7 +126,7 @@ impl City {
                         self.w.put(x0 + u, G + 1, z0 + v, B::Bench);
                     }
                 }
-                self.landmark(b, "роща");
+                self.landmark(b, base!("place.grove"));
                 85
             }
             Memorial => {
@@ -149,12 +150,12 @@ impl City {
                         }
                     }
                 }
-                self.landmark(b, "мемориал");
+                self.landmark(b, base!("place.memorial"));
                 12
             }
             Stage => {
                 self.bandstand(x0, z0);
-                self.landmark(b, "парк со сценой");
+                self.landmark(b, base!("place.park_stage"));
                 34
             }
         }

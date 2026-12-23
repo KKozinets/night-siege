@@ -2195,6 +2195,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 name = "citygen"
 version = "0.1.0"
 dependencies = [
+ "lang",
  "serde",
  "world",
 ]
@@ -3162,6 +3163,7 @@ name = "horde"
 version = "0.1.0"
 dependencies = [
  "citygen",
+ "lang",
  "serde",
  "world",
 ]
@@ -3900,6 +3902,7 @@ dependencies = [
  "hive",
  "horde",
  "if-addrs",
+ "lang",
  "postcard",
  "save",
  "serde",
@@ -5050,6 +5053,7 @@ version = "0.1.0"
 dependencies = [
  "citygen",
  "horde",
+ "lang",
  "postcard",
  "ron",
  "serde",
@@ -6715,6 +6719,7 @@ dependencies = [
 name = "world"
 version = "0.1.0"
 dependencies = [
+ "lang",
  "libm",
  "serde",
 ]

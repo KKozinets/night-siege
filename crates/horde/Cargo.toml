@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Тела улья: стаи, задания, зрение, слух, погоня, следы. Без стратегии: её даёт hive."
 
 [dependencies]
+lang.workspace = true
 world.workspace = true
 citygen.workspace = true
 serde.workspace = true

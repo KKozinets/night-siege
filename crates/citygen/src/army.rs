@@ -5,6 +5,7 @@
 use crate::city::*;
 use crate::houses::*;
 use crate::rooms::*;
+use lang::{Key, key, t};
 use world::*;
 
 /// Номер части: он на вывеске, в записках и в имени места.
@@ -17,7 +18,7 @@ const GATE: (i32, i32) = (33, 36);
 const HOLE: (i32, i32) = (42, 44);
 const WICKET: i32 = 39;
 /// Шоссе по номеру ворот карантинной стены: какое оно, «на ... шоссе».
-const WAYS: [&str; 4] = ["Северном", "Южном", "Западном", "Восточном"];
+const WAYS: [Key; 4] = [key!("note.north"), key!("note.south"), key!("note.west"), key!("note.east")];
 
 /// Место под часть, выбранное до того, как лягут озёра и холмы.
 pub(crate) struct Base {
@@ -125,7 +126,7 @@ impl City {
         // Табличка на заборе слева от ворот, посередине плиты.
         let (x, z) = p.at(27, -1);
         self.fittings.push((Fitting::Sign, [x, G + 1, z], toward(p, (0, -1))));
-        self.places.push(Place { r: b.r, kind: Kind::Army, floors: 2, name: format!("войсковая часть {UNIT}") });
+        self.places.push(Place { r: b.r, kind: Kind::Army, floors: 2, name: crate::names::unit() });
         self.r = main;
     }
 
@@ -586,14 +587,14 @@ impl City {
         let p = b.p;
         let at = |u: i32, v: i32| { let (x, z) = p.at(u, v); [x, G + 1, z] };
         let (gate, hole, safe) = (at(35, 1), at(43, 51), at(52, 48));
-        let (way, side) = (WAYS[b.way], if b.right { "справа" } else { "слева" });
+        let (way, side) = (WAYS[b.way].text(), if b.right { t!("note.right") } else { t!("note.left") });
         let safe = self.boxes.iter().map(|x| x.0).filter(|c| p.rect((51, 46), (59, 49)).has(c[0], c[2]) && self.w.get(*c) == B::Locker).min().unwrap_or(safe);
         let list: [((i32, i32), (i32, i32), String, Option<Cell>); 5] = [
-            ((38, 0), (44, 4), "Журнал КПП: «05:40. Выпустил два «Урала» с семьями офицеров, за старшего майор Горюнов. Обратно не приехали. 11:15. У ворот человек сорок из города, просят оружие. Не открыл. 13:00. Упала плита за контейнерами, лезут оттуда. Рядовой Сафин».".into(), Some(hole)),
-            ((6, 6), (28, 17), "«Товарищ полковник, ключ от оружейной не у Лизуна, а у меня. Я запер обе двери, когда второй взвод перестал откликаться. В шкафах всё по описи, четыре автомата не сданы. Меня укусили в 16:20, так что ломайте замок сами. Старший лейтенант Дёмин».".into(), Some(safe)),
-            ((42, 26), (57, 35), "«Девочки, из бака не пейте и не варите: после обеда слёг весь первый взвод. Тушёнка в кладовке закрытая, её можно. Я ушла домой пешком, дверь на кухне не запирается. Зина».".into(), None),
-            ((6, 42), (33, 51), "«Света, в три ночи нас подняли и раздали по рожку. К утру половина роты лежала с температурой, капитан велел привязывать их к койкам. Я сплю на вышке в дальнем углу: лестница одна, и мне слышно, когда по ней лезут. Паша».".into(), None),
-            ((42, 6), (64, 20), "«Жека, БТР мёртвый, аккумуляторы сняли, я зря провозился час. Стучать по железу не вздумай, из казармы сразу выходят. Я пошёл к оружейной через контейнеры. Если услышишь выстрелы, уходи без меня. Серый».".into(), None),
+            ((38, 0), (44, 4), t!("note.army_gate").into(), Some(hole)),
+            ((6, 6), (28, 17), t!("note.army_arms").into(), Some(safe)),
+            ((42, 26), (57, 35), t!("note.army_water").into(), None),
+            ((6, 42), (33, 51), t!("note.army_barracks").into(), None),
+            ((42, 6), (64, 20), t!("note.army_yard").into(), None),
         ];
         for (a, z, text, about) in list {
             let r = p.rect(a, z);
@@ -610,10 +611,10 @@ impl City {
             (!list.is_empty()).then(|| c.r.pick(&list))
         };
         if let Some(i) = find(self, &|p| p.kind == Kind::Police && p.floors > 1) {
-            self.note(i, None, format!("Дежурный по отделу Рыков: «Звонил прапорщик Лизун из войсковой части {UNIT}. Оружия полный склад, а держать его некому, просит людей. Послал Гену на «буханке», он не вернулся. Это на {way} шоссе, {side} от дороги, если ехать из города»."), Some(gate));
+            self.note(i, None, t!("note.army_police", unit = UNIT, way, side), Some(gate));
         }
         if let Some(i) = find(self, &|p| p.kind == Kind::Flat && p.floors >= 4) {
-            self.note(i, None, format!("«Мам, я у Лёхи. Он принёс из части ящик тушёнки и говорит, что ворота там открыты. Это {side} от дороги на {way} шоссе, издалека видно вышки. Мы сходим ещё раз и вернёмся к обеду. Дяде Толе не говори. Костя»."), Some(gate));
+            self.note(i, None, t!("note.army_flat", side, way), Some(gate));
         }
         self.r = main;
     }

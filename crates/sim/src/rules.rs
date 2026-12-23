@@ -2,6 +2,7 @@
 //! Файлы встроены в программу при сборке; `Rules::load` читает их из папки, чтобы подбирать баланс без пересборки.
 use crate::{DIFFICULTIES, Difficulty, HOUR, Hurt, Item, Part, Setup, Sky};
 use citygen::{Kind, Theme};
+use lang::t;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -10,6 +11,8 @@ use world::{B, Fx};
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct ItemSpec {
+    /// Из lang/, группа `item`.
+    #[serde(skip)]
     pub name: String,
     #[serde(default = "one")]
     pub pack: u32,
@@ -298,6 +301,8 @@ pub struct BoardRules {
 #[derive(Deserialize, Clone, Debug)]
 pub struct BarRule {
     pub tool: Item,
+    /// Из lang/, группа `grate`.
+    #[serde(skip)]
     pub how: String,
     pub secs: f32,
     pub noise: f32,
@@ -426,6 +431,8 @@ pub const SOUNDS: [Sound; 25] = [Sound::Steps, Sound::Stomp, Sound::Fall, Sound:
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct SoundSpec {
+    /// Из lang/, группа `noise`.
+    #[serde(skip)]
     pub label: String,
     pub radius: f32,
     #[serde(default)]
@@ -525,6 +532,7 @@ pub enum Nook {
 /// Шум самого города: смысл чисел описан в data/stray.ron.
 #[derive(Deserialize, Clone, Debug)]
 pub struct StrayKind {
+    /// В файле — имя в группе `stray` из lang/, после чтения сам текст.
     pub label: String,
     pub radius: f32,
     pub at: Nook,
@@ -611,6 +619,8 @@ pub struct Scale {
 /// Уровень сложности: множители к числам из остальных файлов.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Level {
+    /// Из lang/, группа `mode`.
+    #[serde(skip)]
     pub name: String,
     pub bite: f32,
     pub needs: f32,
@@ -620,8 +630,7 @@ pub struct Level {
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Modes {
-    goal: String,
-    goal_escape: String,
+
     pub day: Scale,
     pub density: Scale,
     levels: HashMap<Difficulty, Level>,
@@ -629,7 +638,7 @@ pub struct Modes {
 impl Modes {
     /// Цель партии словами.
     pub fn goal(&self, escape: bool) -> &str {
-        if escape { &self.goal_escape } else { &self.goal }
+        if escape { t!("mode.goal_escape") } else { t!("mode.goal") }
     }
     pub fn level(&self, d: Difficulty) -> &Level {
         &self.levels[&d]
@@ -691,6 +700,12 @@ const FILES: [(&str, &str); 13] = [
     ("weather.ron", include_str!("../data/weather.ron")),
 ];
 
+/// Слово для строки данных на языке игрока.
+fn word(group: &str, name: impl std::fmt::Display) -> Result<String, String> {
+    let key = format!("{group}.{name}");
+    lang::Key::find(&key).map(|k| k.text().into()).ok_or(format!("в lang/ru нет ключа {key}"))
+}
+
 impl Rules {
     /// Данные, встроенные при сборке. Их проверяют тесты, поэтому здесь ошибки не бывает.
     pub fn standard() -> Self {
@@ -715,7 +730,10 @@ impl Rules {
         let items: Items = get(&read, "items.ron")?;
         let weapons: Weapons = get(&read, "weapons.ron")?;
         let bombs: Bombs = get(&read, "bombs.ron")?;
-        let needs: Needs = get(&read, "needs.ron")?;
+        let mut needs: Needs = get(&read, "needs.ron")?;
+        for b in &mut needs.bars {
+            b.how = word("grate", format!("{:?}", b.tool))?;
+        }
         let health: HealthRules = get(&read, "health.ron")?;
         if health.bite.parts.is_empty() {
             return Err("health.ron: bite.parts пуст".into());
@@ -724,11 +742,17 @@ impl Rules {
         let loot: Loot = get(&read, "loot.ron")?;
         let sight: Sight = get(&read, "sight.ron")?;
         let horde: horde::Tuning = horde::Tuning { hearing: get(&read, "hearing.ron")?, ..get(&read, "horde.ron")? };
-        let stray: StrayRules = get(&read, "stray.ron")?;
+        let mut stray: StrayRules = get(&read, "stray.ron")?;
+        for k in &mut stray.kinds {
+            k.label = word("stray", &k.label)?;
+        }
         if stray.kinds.is_empty() {
             return Err("stray.ron: kinds пуст".into());
         }
-        let modes: Modes = get(&read, "modes.ron")?;
+        let mut modes: Modes = get(&read, "modes.ron")?;
+        for (d, l) in &mut modes.levels {
+            l.name = word("mode", format!("{d:?}"))?;
+        }
         let weather: WeatherRules = get(&read, "weather.ron")?;
         if let Some(d) = DIFFICULTIES.iter().find(|d| !modes.levels.contains_key(d)) {
             return Err(format!("modes.ron: нет уровня сложности {d:?}"));
@@ -737,11 +761,12 @@ impl Rules {
         all("items.ron", items.items.len())?;
         let mut by_item = vec![];
         for i in crate::ALL_ITEMS {
-            by_item.push(items.items[&i].clone());
+            by_item.push(ItemSpec { name: word("item", format!("{i:?}"))?, ..items.items[&i].clone() });
         }
         let mut list = vec![];
         for s in SOUNDS {
-            list.push(sounds.get(&s).cloned().ok_or(format!("noise.ron: нет звука {s:?}"))?);
+            let spec = sounds.get(&s).cloned().ok_or(format!("noise.ron: нет звука {s:?}"))?;
+            list.push(SoundSpec { label: word("noise", format!("{s:?}"))?, ..spec });
         }
         if weapons.locks.last().is_none_or(|l| l.tool.is_some()) {
             return Err("weapons.ron: последний способ открыть замок должен обходиться без инструмента".into());

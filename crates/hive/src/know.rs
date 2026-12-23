@@ -4,6 +4,7 @@
 //! не быстрее бега человека (через реку только по мостам или вплавь, медленно), тают там, где смотрят тела и где
 //! прошёл обыск, и стягиваются к месту, откуда пришла весть. Настоящего положения людей здесь нет: на вход идут
 //! только события и собственные тела (`View`). Всё считается по игровому времени и одинаково на любой машине.
+use lang::t;
 use crate::habits::{Habits, passages};
 use crate::view::View;
 use citygen::{City, Kind, Rect};
@@ -276,7 +277,7 @@ impl Knowledge {
             // Громкий звук мог быть и приманкой, поэтому верят ему не до конца.
             Event::Noise { quiet, at, err, .. } => {
                 if !quiet {
-                    mark(*at, "шум");
+                    mark(*at, t!("trace.noise"));
                     if let Some(site) = self.site_at(*at).filter(|_| *err <= SURE) {
                         let h = Heard { t, site, at: *at };
                         self.heard = Some(h);
@@ -294,11 +295,11 @@ impl Knowledge {
                 self.hint(t, *at, 60.0, 0.5);
             }
             Event::Silent { at, .. } => {
-                mark(*at, "здесь убили тело");
+                mark(*at, t!("trace.killed"));
                 self.hint(t, *at, 12.0, 0.9);
             }
             Event::Corpse { at, age, .. } => {
-                mark(*at, "труп нашего тела");
+                mark(*at, t!("trace.corpse"));
                 self.hint(t, *at, (age * 3.0).clamp(12.0, 150.0), if *age < 40.0 { 0.85 } else { 0.5 });
             }
             Event::Done { search: true, place: Some(p), g, .. } if floors.get(*g).copied().flatten().is_none() => {

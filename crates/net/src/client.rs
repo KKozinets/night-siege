@@ -6,6 +6,7 @@ use crate::server::{Hosting, Server, Stats, UDP, city_print};
 use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
+use lang::t;
 use sim::{Air, Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Summary, Trap, foresee};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -344,7 +345,7 @@ impl Client {
             wire,
             server: None,
             solo: false,
-            name: clean_name(name, "Игрок"),
+            name: clean_name(name, t!("net.player")),
             nonce: random(),
             id: random(),
             setup: Setup::new(0, &rules),
@@ -430,7 +431,7 @@ impl Client {
     /// Границы — в `rules().modes`, другой город — другой `seed`. Ошибка — готовый текст для экрана.
     pub fn choose(&mut self, setup: Setup) -> Result<(), String> {
         if !self.can_choose() {
-            return Err("Настройки меняет создатель, пока новая партия не началась".into());
+            return Err(t!("net.host_only").into());
         }
         setup.check(&self.base)?;
         if setup != self.setup {

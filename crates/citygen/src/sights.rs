@@ -3,6 +3,7 @@
 use crate::city::*;
 use crate::roads::*;
 use crate::rooms::*;
+use lang::base;
 use world::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -80,7 +81,7 @@ impl City {
             Sight::Boiler => {
                 let hall = p.rect((0, 0), (w - 6, d - 1));
                 self.hall(hall, face, 7, B::Brick, Kind::Factory);
-                self.sign(hall, face, Kind::Factory, 1, "котельная");
+                self.sign(hall, face, Kind::Factory, 1, base!("place.boiler"));
                 // Труба с поясами.
                 let h = self.r.range(24, 34);
                 for y in 1..h {
@@ -205,7 +206,7 @@ impl City {
         self.loot(p, u0 + 1, y, 23, B::Cabinet, Kind::Yard);
         self.loot(p, u1 - 1, y, 23, B::Crate, Kind::Yard);
         self.loot(p, mu + 1, y + 12, 4, B::Crate, Kind::Yard);
-        self.sign(lot, face, Kind::Yard, 1, "церковь");
+        self.sign(lot, face, Kind::Yard, 1, base!("place.church"));
     }
     fn way_through(&mut self, p: Pen, u: i32, y: i32, v: i32) {
         self.put(p, u, y, v, B::Air);
@@ -263,7 +264,7 @@ impl City {
             }
         }
         self.loot(p, w - 2, y, d - 2, B::Crate, Kind::School);
-        self.sign(lot, face, Kind::School, 1, "кинотеатр");
+        self.sign(lot, face, Kind::School, 1, base!("place.cinema"));
     }
 
     /// Рынок под открытым небом: ряды прилавков с навесами.
@@ -299,7 +300,7 @@ impl City {
                 u += 5;
             }
         }
-        self.sign(lot, face, Kind::Market, 1, "рынок");
+        self.sign(lot, face, Kind::Market, 1, base!("place.market"));
     }
 
     /// Недострой: перекрытия на колоннах, стены сложены не везде, рядом кран и вагончик.
@@ -377,7 +378,7 @@ impl City {
         (1..5).for_each(|k| self.put(p, w - 5, top - k, 11, B::Fence));
         self.shed(p.rect((2, d - 6), (7, d - 3)), face, B::Metal, Kind::Factory);
         let r = p.rect((9, 5), (9 + bw - 1, 5 + bd - 1));
-        self.sign(r, face, Kind::Factory, floors, "стройка");
+        self.sign(r, face, Kind::Factory, floors, base!("place.building_site"));
     }
 
     fn water_tower(&mut self, p: Pen, lot: Rect, face: u8) {
@@ -406,7 +407,7 @@ impl City {
         self.put(p, 5, G + h + 2, 6, B::Candle);
         self.put(p, 1, G + h + 3, 4, B::Glass);
         self.put(p, 7, G + h + 3, 4, B::Glass);
-        self.sign(lot, face, Kind::Yard, 1, "водонапорная башня");
+        self.sign(lot, face, Kind::Yard, 1, base!("place.water_tower"));
     }
 
     fn graves(&mut self, p: Pen, (w, d): (i32, i32)) {

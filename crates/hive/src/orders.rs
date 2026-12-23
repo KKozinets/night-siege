@@ -3,6 +3,7 @@
 use crate::brief::SQ;
 use citygen::{City, Rect};
 use horde::{Task, around};
+use lang::{Key, key, t};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sim::Game;
@@ -23,18 +24,18 @@ pub enum Act {
     Merge,
 }
 /// Имена дел в ответе разума и по-русски для журнала.
-const ACTS: [(Act, &str, &str); 7] = [
-    (Act::Go, "go", "идти"),
-    (Act::Search, "search", "обыскать"),
-    (Act::Guard, "guard", "сторожить"),
-    (Act::Ambush, "ambush", "засада"),
-    (Act::Surround, "surround", "окружить"),
-    (Act::Split, "split", "разделить"),
-    (Act::Merge, "merge", "слить"),
+const ACTS: [(Act, &str, Key); 7] = [
+    (Act::Go, "go", key!("order.act.go")),
+    (Act::Search, "search", key!("order.act.search")),
+    (Act::Guard, "guard", key!("order.act.guard")),
+    (Act::Ambush, "ambush", key!("order.act.ambush")),
+    (Act::Surround, "surround", key!("order.act.surround")),
+    (Act::Split, "split", key!("order.act.split")),
+    (Act::Merge, "merge", key!("order.act.merge")),
 ];
 impl Act {
     pub fn name(self) -> &'static str {
-        ACTS.iter().find(|a| a.0 == self).map_or("", |a| a.2)
+        ACTS.iter().find(|a| a.0 == self).map_or("", |a| a.2.text())
     }
 }
 
@@ -61,15 +62,15 @@ impl Order {
             place: Option<String>,
             floor: Option<i64>,
         }
-        let r = Raw::deserialize(v).map_err(|e| format!("приказ не понят: {e}"))?;
+        let r = Raw::deserialize(v).map_err(|e| t!("order.bad_order", e))?;
         // Регистр букв в перечислении модель иногда меняет.
         let act = r.act.trim().to_lowercase();
-        let act = ACTS.iter().find(|a| a.1 == act).map(|a| a.0).ok_or(format!("дело «{act}» не понято"))?;
+        let act = ACTS.iter().find(|a| a.1 == act).map(|a| a.0).ok_or(t!("order.bad_act", act))?;
         Ok(Order { pack: r.pack, act, place: r.place.unwrap_or_default(), floor: r.floor })
     }
     pub fn text(&self) -> String {
-        let floor = self.floor.map(|f| format!(", этаж {f}")).unwrap_or_default();
-        format!("стая {} {} {}{floor}", self.pack, self.act.name(), self.place)
+        let floor = self.floor.map(|f| t!("order.floor", f)).unwrap_or_default();
+        t!("order.sent_as", pack = self.pack, act = self.act.name(), place = self.place, floor)
     }
 }
 
@@ -91,7 +92,7 @@ impl Reply {
             voice: String,
             orders: Vec<Value>,
         }
-        let r: Raw = serde_json::from_str(text.trim()).map_err(|e| format!("ответ не по схеме: {e}"))?;
+        let r: Raw = serde_json::from_str(text.trim()).map_err(|e| t!("order.bad_answer", e))?;
         let cut = |s: String, n: usize| s.trim().chars().take(n).collect::<String>();
         Ok(Reply {
             thought: cut(r.thought, 600),
@@ -108,23 +109,23 @@ pub fn schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "thought": text("Коротко: где человек вероятнее всего, почему и что делаю"),
-            "notes": text("Всё, что надо помнить дальше. Заменяет прошлые заметки"),
+            "thought": text(t!("schema.thought")),
+            "notes": text(t!("schema.notes")),
             "orders": {
                 "type": "array",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "pack": { "type": "integer", "description": "Номер стаи" },
+                        "pack": { "type": "integer", "description": t!("schema.pack") },
                         "act": { "type": "string", "enum": ACTS.iter().map(|a| a.1).collect::<Vec<_>>() },
-                        "place": text("Здание 12, квадрат C4, мост M2, точка 130,210; для merge номер стаи; для split пустая строка"),
-                        "floor": { "type": ["integer", "null"], "description": "Этаж для search или null" }
+                        "place": text(t!("schema.place")),
+                        "floor": { "type": ["integer", "null"], "description": t!("schema.floor") }
                     },
                     "required": ["pack", "act", "place", "floor"],
                     "additionalProperties": false
                 }
             },
-            "voice": text("Фраза, которую скажут тела рядом с человеком, или пустая строка")
+            "voice": text(t!("schema.voice"))
         },
         "required": ["thought", "notes", "orders", "voice"],
         "additionalProperties": false
@@ -139,43 +140,43 @@ pub(crate) fn latin(at: &str) -> String {
 pub(crate) fn target(at: &str, bridges: &[Cell], house: impl Fn(usize) -> Option<Rect>) -> Result<(String, Cell, Option<usize>), String> {
     let at = latin(at);
     if let Some(b) = at.strip_prefix('M').and_then(|n| n.trim().parse::<usize>().ok()) {
-        return Ok((format!("мост M{b}"), *b.checked_sub(1).and_then(|b| bridges.get(b)).ok_or("такого моста нет")?, None));
+        return Ok((t!("order.bridge", n = b), *b.checked_sub(1).and_then(|b| bridges.get(b)).ok_or(t!("order.no_bridge"))?, None));
     }
     if let Some((x, z)) = at.split_once(',') {
-        let f = |s: &str| s.trim().parse::<i32>().map_err(|_| "точка не понята");
+        let f = |s: &str| s.trim().parse::<i32>().map_err(|_| t!("order.bad_point"));
         let (x, z) = (f(x)?, f(z)?);
         if !inside([x, G + 1, z]) {
-            return Err("точка за краем карты".into());
+            return Err(t!("order.off_map").into());
         }
-        return Ok((format!("точка {x},{z}"), [x, G + 1, z], None));
+        return Ok((t!("order.point", x, z), [x, G + 1, z], None));
     }
     if let Ok(n) = at.parse::<usize>() {
-        let r = n.checked_sub(1).and_then(house).ok_or("такого здания нет")?;
-        return Ok((format!("здание {n}"), [(r.x0 + r.x1) / 2, G + 1, (r.z0 + r.z1) / 2], Some(n - 1)));
+        let r = n.checked_sub(1).and_then(house).ok_or(t!("order.no_house"))?;
+        return Ok((t!("order.house", n), [(r.x0 + r.x1) / 2, G + 1, (r.z0 + r.z1) / 2], Some(n - 1)));
     }
     match at.as_bytes() {
-        &[a @ b'A'..=b'H', n @ b'1'..=b'8'] => Ok((format!("квадрат {at}"), [(a - b'A') as i32 * SQ + SQ / 2, G + 1, (n - b'1') as i32 * SQ + SQ / 2], None)),
-        _ => Err(format!("место «{at}» не понято")),
+        &[a @ b'A'..=b'H', n @ b'1'..=b'8'] => Ok((t!("order.square", at), [(a - b'A') as i32 * SQ + SQ / 2, G + 1, (n - b'1') as i32 * SQ + SQ / 2], None)),
+        _ => Err(t!("order.bad_place", at)),
     }
 }
 
 /// Проверить приказ, понять место, превратить в задание.
 pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
-    let k = usize::try_from(o.pack - 1).ok().filter(|&k| k < g.horde.groups.len() && g.horde.felt(k) > 0).ok_or("такой стаи нет")?;
+    let k = usize::try_from(o.pack - 1).ok().filter(|&k| k < g.horde.groups.len() && g.horde.felt(k) > 0).ok_or(t!("order.no_pack"))?;
     if o.act == Act::Split {
         if g.horde.felt(k) < 2 {
-            return Err("делить некого".into());
+            return Err(t!("order.split_none").into());
         }
         let new = g.horde.split(k);
-        return Ok(format!("стая {} разделилась, новая стая {}", k + 1, new + 1));
+        return Ok(t!("order.split", pack = k + 1, new = new + 1));
     }
     if o.act == Act::Merge {
-        let to = o.place.trim().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&t| t < g.horde.groups.len() && t != k && g.horde.felt(t) > 0).ok_or("не к кому присоединять")?;
+        let to = o.place.trim().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&t| t < g.horde.groups.len() && t != k && g.horde.felt(t) > 0).ok_or(t!("order.merge_none"))?;
         g.horde.merge(k, to);
-        return Ok(format!("стая {} влилась в {}", k + 1, to + 1));
+        return Ok(t!("order.merged", pack = k + 1, to = to + 1));
     }
     let (label, center, place) = target(&o.place, &g.c.bridges, |n| g.c.places.get(n).map(|p| p.r))?;
-    let node = reach(g, center).ok_or("туда не дойти")?;
+    let node = reach(g, center).ok_or(t!("order.no_way"))?;
     let ring = |g: &Game, gap: i32| -> Vec<u32> {
         let Some(p) = place.map(|p| g.c.places[p].r) else { return vec![] };
         let (x0, z0, x1, z1) = (p.x0 - gap, p.z0 - gap, p.x1 + gap, p.z1 + gap);
@@ -193,7 +194,7 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
                 left = rooms(g, place, center, None);
             }
             if left.is_empty() {
-                return Err("там нечего обыскивать".into());
+                return Err(t!("order.no_search").into());
             }
             let r = ring(g, 2);
             (Task::Search { total: left.len(), left }, if r.is_empty() { around(&g.nav, node, 24, 4) } else { r })
@@ -214,8 +215,8 @@ pub(crate) fn command(g: &mut Game, o: &Order) -> Result<String, String> {
         }
         Act::Go | Act::Split | Act::Merge => (Task::Go, around(&g.nav, node, 24, 3)),
     };
-    let floor = o.floor.map(|f| format!(", этаж {f}")).unwrap_or_default();
-    let say = format!("стая {} {} {label}{floor}", k + 1, o.act.name());
+    let floor = o.floor.map(|f| t!("order.floor", f)).unwrap_or_default();
+    let say = t!("order.sent", pack = k + 1, act = o.act.name(), label, floor);
     g.horde.order(&mut g.rng, k, task, format!("{label}{floor}"), spots, place);
     Ok(say)
 }
@@ -295,24 +296,24 @@ pub fn ways(c: &City, nav: &Nav, r: Rect) -> Vec<Exit> {
             if !(1..4).all(|h| w.get([at[0], at[1] + h, at[2]]) == B::Ladder) {
                 continue;
             }
-            (2, "пожарная лестница")
+            (2, t!("way.ladder"))
         } else if gate(b) {
             // По обе стороны двор: это калитка.
             if nav.near[n as usize].iter().all(|m| *m == NONE || out.contains(m)) {
                 continue;
             }
             match b {
-                _ if at[1] <= G => (1, "спуск в подвал"),
-                B::Locked => (3, "запертая дверь"),
-                B::Boards => (3, "заколоченная дверь"),
-                _ => (0, "дверь"),
+                _ if at[1] <= G => (1, t!("way.cellar")),
+                B::Locked => (3, t!("way.locked")),
+                B::Boards => (3, t!("way.boards")),
+                _ => (0, t!("way.door")),
             }
         } else if from[1] <= G {
-            (1, "спуск в подвал")
+            (1, t!("way.cellar"))
         } else if from[1] > at[1] && r.has(from[0], from[2]) {
-            (1, "выбитое окно")
+            (1, t!("way.window"))
         } else {
-            (0, "пролом")
+            (0, t!("way.hole"))
         };
         all.push((rank, at, o, what));
     }

@@ -36,6 +36,7 @@ pub use weather::{Air, Sky, Weather, open_sky, sheds};
 
 use citygen::City;
 use horde::{Env, Human};
+use lang::t;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use world::*;
@@ -334,7 +335,7 @@ impl Game {
         let bite = self.rules.level.bite;
         for (k, d) in hits {
             self.bitten(k, d * bite);
-            self.wake(k, "Вас ударили во сне");
+            self.wake(k, t!("say.hit_asleep"));
         }
         self.hear_horde(from);
         let Game { horde, events, nav, .. } = self;

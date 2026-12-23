@@ -286,7 +286,7 @@ pub fn streets(c: &City) -> Vec<Street> {
                 sum += (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]);
                 sum
             }));
-            Street { name: r.name.clone(), main: r.main, way: way.collect(), line: r.line.clone() }
+            Street { name: citygen::street(&r.name), main: r.main, way: way.collect(), line: r.line.clone() }
         })
         .collect();
     v.sort_by(|a, b| b.main.cmp(&a.main).then(b.long().total_cmp(&a.long())));

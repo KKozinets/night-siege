@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Сохранение и загрузка партии, рекорды, запись и повтор."
 
 [dependencies]
+lang.workspace = true
 world.workspace = true
 citygen.workspace = true
 horde.workspace = true
