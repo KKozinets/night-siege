@@ -246,7 +246,10 @@ impl City {
 
         // Крыши: сначала низкие части, их скаты упираются в стены высоких.
         for n in 1..=floors {
-            let mut parts: Vec<Part> = vols.iter().filter(|v| v.floors == n).map(|v| Part::new(if v.top == Top::Across && !v.car && v.r.z0 < main.z0 && n == floors { Rect::new(v.r.x0, v.r.z0, v.r.x1, (main.z0 + main.z1) / 2) } else { v.r }, v.top, look.soft)).collect();
+            // Крыло той же высоты тянется до конька главной части: чердак у них общий.
+            let mid = (main.z0 + main.z1) / 2;
+            let reach = |v: &Vol| if v.top != Top::Across || v.car || n < floors { v.r } else if v.r.z0 < main.z0 { Rect::new(v.r.x0, v.r.z0, v.r.x1, mid) } else if v.r.z1 > main.z1 { Rect::new(v.r.x0, mid, v.r.x1, v.r.z1) } else { v.r };
+            let mut parts: Vec<Part> = vols.iter().filter(|v| v.floors == n).map(|v| Part::new(reach(v), v.top, look.soft)).collect();
             if n == floors && main_top != Top::Hip && main.d() >= 10 {
                 for k in 0..self.r.range(0, 1 + main.w() / 6) {
                     let u = main.x0 + 3 + k * 5 + self.r.range(0, 2);
@@ -263,6 +266,7 @@ impl City {
                 self.loft(p, main, top, Rect::new(hu - 1, main.z0, hu + hw, main.z1), Kind::Village);
             }
         }
+        self.attics(p, (w, d), top, look.wall, &|u, v| foot(floors - 1, u, v));
         // Труба над серединой дома.
         if self.r.chance(0.7) {
             let (u, v) = (self.r.range(main.x1 - 5, main.x1 - 2), (main.z0 + main.z1) / 2 + 1);

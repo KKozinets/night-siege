@@ -491,6 +491,7 @@ impl City {
             }
             self.cap(p, &parts, y, (look.tiles, look.wall), false, &|_, _| false);
             self.skylights(p, b, y, look.tiles);
+            self.attics(p, (w, d), y, look.wall, &|u, v| b.has(u, v));
             self.loft(p, b, y, s, place);
             return;
         }
