@@ -587,3 +587,72 @@ fn fenced_base_is_stormed_from_several_sides() {
     let hot = run(3, true);
     assert!(hot.0.iter().filter(|x| x.0 >= 2).count() >= 2, "погоня идёт одним проходом: {:?}", hot.0);
 }
+
+/// Спящий рядом с засадой ни в чём не участвует: не просыпается, когда стая бросается, и роли ему не дают.
+#[test]
+fn sleepers_stay_out_of_it() {
+    let mut s = Stage::new(&[&HOUSE], true, Crafts::ALL);
+    let gates = s.gates();
+    let doors: Vec<u32> = gates.iter().map(|g| g.at).collect();
+    let from = s.at(6, 1, 0);
+    let g = s.pack(from, 7);
+    // Один из стаи спит: так бывает, пока тело не разошлось с соседями по дому.
+    let n = s.at(10, 6, 0);
+    let mut b = Body::new(s.pos(n), g, n, &mut s.rng).of(Breed::Plain, &s.tune);
+    b.asleep = true;
+    s.h.bodies.push(b);
+    assert_eq!((s.h.count(g), s.h.felt(g)), (8, 7), "спящего числят в стае");
+    s.storm(g);
+    assert!(s.h.bodies[7].part == Role::Free, "спящий получил дело");
+    let spots = lurk(&s.city.w, &s.nav, s.at(6, 4, 0), &doors, 24);
+    s.order(g, Task::Ambush, spots, Some(Plan::Lurk { watch: doors[0] }));
+    for _ in 0..(20.0 / DT) as usize {
+        s.step();
+    }
+    s.go(s.pos(s.at(4, 5, 0)));
+    let mut t = 0.0;
+    while s.h.hunted() < 5 && t < 15.0 {
+        s.step();
+        t += DT;
+    }
+    assert!(s.h.hunted() >= 5 && s.h.bodies[7].asleep && s.h.bodies[7].mode == Mode::Duty, "бросились {}, спящий {:?}", s.h.hunted(), s.h.bodies[7].mode);
+}
+
+/// Приступом к самолёту командует разум: проигрывая, стая не отходит, а свет рвёт и тот, кто этому не учился.
+#[test]
+fn rush_has_no_way_back() {
+    let run = |rush: bool| {
+        let mut s = Stage::new(&[&["###", "#.#", "###"]], true, if rush { Crafts::NONE } else { Crafts::level(4) });
+        s.h.rush = rush;
+        let at = [X + 60, G + 1, X + 20];
+        s.city.w.put(at[0], at[1], at[2], B::Metal);
+        s.nav = Nav::new(&s.city.w);
+        s.go([X as f32 + 60.5, G as f32 + 1.0, X as f32 + 17.5]);
+        s.h.light_up(&s.nav, &s.links, at, 4.0);
+        s.pack(s.nav.at([X + 60, G + 1, X + 24]).expect("двор"), 6);
+        s.chase();
+        for _ in 0..(12.0 / DT) as usize {
+            s.sure();
+            s.step();
+        }
+        s.h.lamps.is_empty()
+    };
+    assert!(run(true) && run(false));
+    let mut s = Stage::new(&[&HOUSE], true, Crafts::ALL);
+    s.h.rush = true;
+    s.go([HOME as f32 + 6.5, G as f32 + 1.0, HOME as f32 - 10.5]);
+    s.pack(s.nav.at([HOME + 6, G + 1, HOME - 22]).expect("двор"), 8);
+    s.chase();
+    for i in 0..4 {
+        for _ in 0..20 {
+            s.sure();
+            s.step();
+        }
+        s.kill(i);
+    }
+    for _ in 0..(20.0 / DT) as usize {
+        s.sure();
+        s.step();
+    }
+    assert!(!s.events.iter().any(|e| matches!(e, Event::Fled { .. })), "отошли, пока мотор греется");
+}

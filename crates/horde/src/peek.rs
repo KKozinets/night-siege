@@ -25,7 +25,7 @@ impl Horde {
     pub fn routes(&self) -> usize {
         let field = |f: &Vec<u16>| f.capacity() * 2;
         let packs: usize = self.groups.iter().map(|g| field(&g.flow) + g.wave.capacity() * 4).sum();
-        packs + self.chase.iter().map(|c| field(&c.field) + c.sides.iter().map(|s| field(&s.field)).sum::<usize>()).sum::<usize>()
+        packs + self.chase.iter().map(|c| field(&c.field) + field(&c.back.field) + c.sides.iter().map(|s| field(&s.field)).sum::<usize>()).sum::<usize>()
     }
 
     /// Дорога тела i по порядку: шаги, которые оно уже выбрало, и, если `whole`, всё, что осталось до цели.
