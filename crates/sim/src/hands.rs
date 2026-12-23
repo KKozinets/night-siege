@@ -3,9 +3,10 @@ use crate::*;
 
 impl Game {
     /// Блок, на который смотрит игрок, в пределах руки.
+    /// Лестницу рука не замечает: из шахты с лестницей иначе не открыть ни одной двери, взгляд упирается в свою же клетку.
     pub fn target(&self, k: usize) -> Option<(Cell, B)> {
         let me = &self.players[k];
-        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers))?;
+        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers | B::Ladder))?;
         Some((c, self.c.w.get(c)))
     }
     pub fn at_car(&self, c: Cell) -> bool {
@@ -37,11 +38,11 @@ impl Game {
         }
         if let Some(n) = self.looking_at_drop(k) {
             let d = &self.drops[n];
-            let name = self.label(d.item, d.thing.as_ref());
+            let name = crate::item::whom(&self.label(d.item, d.thing.as_ref()));
             return Some(if d.n > 1 { format!("E: взять {name}, {}", d.n) } else { format!("E: взять {name}") });
         }
         if let Some(n) = self.looking_at_trap(k) {
-            return Some(format!("E: снять: {}", r.item(self.traps[n].item).name.to_lowercase()));
+            return Some(format!("E: снять {}", crate::item::whom(&r.item(self.traps[n].item).name.to_lowercase())));
         }
         if let Some((c, b)) = self.target(k) {
             if self.at_car(c) {
@@ -49,7 +50,7 @@ impl Game {
                     return Some("Мотор разбит, машина не поедет".into());
                 }
                 if let Some(n) = self.part_to_fit(k) {
-                    return Some(format!("E: поставить: {}", r.item(r.car[n].0).name.to_lowercase()));
+                    return Some(format!("E: поставить {}", crate::item::whom(&r.item(r.car[n].0).name.to_lowercase())));
                 }
                 let lack: Vec<String> = r.car.iter().enumerate().filter(|(n, need)| self.parts[*n] < need.1).map(|(n, need)| format!("{} ({} из {})", r.item(need.0).name.to_lowercase(), self.parts[n], need.1)).collect();
                 return Some(if lack.is_empty() { "Держите E: завести. Услышит весь квартал".into() } else { format!("Машине нужны: {}", lack.join(", ")) });

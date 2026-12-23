@@ -1,6 +1,7 @@
 //! Карта города на клавише M и метки товарищей поверх мира: кто где, даже за домами и за краем экрана.
 use crate::{
     Phase, icons,
+    keys::{Action, cap},
     player::{Eye, camera},
     plan::{self, Label, SIDE, Street},
     quality::Quality,
@@ -171,9 +172,12 @@ fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
                     p.spawn(text(&f, "Двумя пальцами: крупнее, мельче. Одним: двигать", 25.0, DIM));
                     return;
                 }
-                for (k, what) in [("Колесо", "Крупнее, мельче"), ("ЛКМ", "Держать: двигать карту"), ("M", "Закрыть")] {
+                for (k, what) in [(Some("Колесо"), "Крупнее, мельче"), (Some("ЛКМ"), "Держать: двигать карту"), (None, "Закрыть")] {
                     p.spawn(row(14.0)).with_children(|p| {
-                        p.spawn(Node { width: px(92), justify_content: JustifyContent::FlexEnd, ..default() }).with_child(key(&f, k, DIM));
+                        p.spawn(Node { width: px(92), justify_content: JustifyContent::FlexEnd, ..default() }).with_children(|p| match k {
+                            Some(k) => _ = p.spawn(key(&f, k, DIM)),
+                            None => _ = p.spawn(cap(&f, Action::Map, DIM)),
+                        });
                         p.spawn(text(&f, what, 25.0, DIM));
                     });
                 }
@@ -218,10 +222,10 @@ fn leave(mut town: Single<&mut ImageNode, With<Town>>, mut all: Query<&mut Visib
     all.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
 }
 
-/// M открывает и закрывает карту. Мёртвый тоже может посмотреть, где остальные.
-fn open(keys: Res<ButtonInput<KeyCode>>, f: Res<Fonts>, s: Res<Session>, mut screen: ResMut<Screen>, mut look: ResMut<Look>, mut was: Local<Screen>) {
+/// Клавиша карты открывает её и закрывает. Мёртвый тоже может посмотреть, где остальные.
+fn open(acts: Res<ButtonInput<Action>>, f: Res<Fonts>, s: Res<Session>, mut screen: ResMut<Screen>, mut look: ResMut<Look>, mut was: Local<Screen>) {
     let v = s.now();
-    if keys.just_pressed(KeyCode::KeyM) && v.summary.is_none() && !v.me.asleep {
+    if acts.just_pressed(Action::Map) && v.summary.is_none() && !v.me.asleep {
         *screen = match *screen {
             Screen::Map => Screen::Game,
             Screen::Game | Screen::Bag | Screen::Journal => Screen::Map,

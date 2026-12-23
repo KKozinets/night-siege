@@ -812,6 +812,8 @@ impl Host {
         let alone = !self.slots.iter().any(Slot::live);
         let t0 = Instant::now();
         if !alone && !quiet && !(self.paused && self.slots.len() == 1) {
+            #[cfg(feature = "trace")]
+            let _span = tracing::info_span!("шаг партии").entered();
             // Время на экране каждого, сколько тиков назад: по нему бьют его руки.
             let ago: Vec<f64> = self.slots.iter().map(|s| s.conn.as_ref().map_or(0.0, |c| (p.tick as f64 - 1.0 - c.done as f64 - c.behind).clamp(0.0, REWIND))).collect();
             let (past, mut now) = (&p.past, Vec::<(usize, V3)>::new());

@@ -6,6 +6,7 @@ use crate::{
     Menu, Phase,
     hud::Cell,
     input::{Controls, DIGITS},
+    keys::Action,
     menu::Page,
     session::Session,
     shot::Shots,
@@ -26,14 +27,13 @@ use bevy::{
 use std::path::PathBuf;
 
 /// Как кнопка на экране называется вместо клавиши.
-pub fn name(key: &str) -> &str {
-    match key {
-        "E" => "Действие",
-        "B" => "Доска",
-        "R" => "Заряд",
-        "Tab" => "Сумка",
-        "ЛКМ" => "Удар",
-        k => k,
+pub fn name(a: Action) -> &'static str {
+    match a {
+        Action::Use => "Действие",
+        Action::Board => "Доска",
+        Action::Reload => "Заряд",
+        Action::Strike => "Удар",
+        a => a.name(),
     }
 }
 /// Слова партии, где названа клавиша: под пальцы там кнопка.
@@ -573,7 +573,7 @@ pub fn plugin(on: bool, left: f32) -> impl Fn(&mut App) {
         if app.world().get_resource::<Shots>().is_none() {
             // Касания превращаются в мышь здесь, иначе каждое нажатие считалось бы дважды.
             app.insert_resource(PointerInputSettings { is_touch_enabled: false, is_mouse_enabled: true })
-                .add_systems(PreUpdate, (read.after(InputSystems).before(crate::capture), lean.after(crate::input::gather).before(crate::lobby::play)));
+                .add_systems(PreUpdate, (read.after(InputSystems).before(crate::keys::listen), lean.after(crate::input::gather).before(crate::lobby::play)));
         }
     }
 }

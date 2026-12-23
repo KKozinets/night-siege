@@ -311,7 +311,8 @@ impl Rooms {
             return TURNS.iter().any(|d| self.style(r, add(foot, *d)).is_some()).then_some(L::Ceiling);
         }
         if dir == 3 {
-            return None;
+            // Перемычка над аркой и окном раздачи.
+            return (b == B::Wallpaper).then_some(L::Ceiling);
         }
         let tower = |b: B| matches!(b, B::Wood | B::WoodD) && full(r.get([c[0], y + 2, c[2]])) && full(r.get([c[0], y, c[2]]));
         if !(facade(b) || matches!(b, B::Wallpaper | B::Concrete) || tower(b)) {
@@ -591,6 +592,14 @@ fn style(kind: Use, key: u32, n: u32, log: bool, old: bool) -> Style {
     }
 }
 
+/// Рядом окно раздачи в перегородке: стол в стене, над ним просвет. Так видно, что это столовая, а не класс.
+fn serving(r: &Region, c: Cell) -> bool {
+    (0..4).any(|k| {
+        let w = behind(c, k);
+        r.get(w) == B::Table && r.get(up(w, 1)) == B::Air && r.get(up(w, 2)) == B::Wallpaper
+    })
+}
+
 /// Комната, которую видно целиком: её стены, назначение и вещи на стенах решаются по всем её клеткам сразу.
 fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
     let count = |f: &dyn Fn(B) -> bool| cells.iter().filter(|c| f(r.get(**c))).count();
@@ -616,7 +625,7 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
     } else if of(B::Bed) >= MANY {
         Use::Barrack
     } else if tiles {
-        if of(B::Bed) > 0 { Use::Ward } else if of(B::Table) > 2 && of(B::Fridge) == 0 { Use::Class } else { Use::Public }
+        if of(B::Bed) > 0 { Use::Ward } else if of(B::Table) > 2 && of(B::Fridge) == 0 && !cells.iter().any(|c| serving(r, *c)) { Use::Class } else { Use::Public }
     } else if of(B::WoodD) > 0 || of(B::Crate) > 1 && of(B::Bed) == 0 || of(B::Crate) == 1 && of(B::Table) == 1 && furnished == 2 {
         Use::Bare
     } else if of(B::Bed) > 0 {
@@ -988,6 +997,10 @@ fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, end
             let g = x + e * LAYER;
             k.flat([[g, lo, glass], [g, lo, 0.0], [g, hi, 0.0], [g, hi, glass]], [e, 0.0, 0.0], lime);
             k.sheet([x.min(g), lo], [x.max(g), hi], 0.0, lime);
+            if near {
+                // Окно бывает шире комнаты: сквозь соседнее стекло видно откос с тыла.
+                k.flat([[x, lo, glass], [x, lo, 0.0], [x, hi, 0.0], [x, hi, glass]], [-e, 0.0, 0.0], lime);
+            }
         }
     }
     k.flat([[0.0, hi - LAYER, glass], [w, hi - LAYER, glass], [w, hi - LAYER, 0.0], [0.0, hi - LAYER, 0.0]], [0.0, -1.0, 0.0], lime);

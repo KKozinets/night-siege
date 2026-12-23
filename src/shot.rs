@@ -6,7 +6,7 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
@@ -14,6 +14,7 @@ use crate::{
     Phase, Quit,
     bodies::Parade,
     chunks::Chunks,
+    guide::{Guide, Lesson},
     hud::Hud,
     input::Controls,
     measure::Meter,
@@ -52,6 +53,8 @@ pub struct Shot {
     go: f32,
     /// Быстрые клавиши на виду.
     row: bool,
+    /// Подсказка новичку на экране.
+    guide: Option<Lesson>,
     /// Вещь под курсором в сумке.
     point: Option<Item>,
     /// Снять страницу главного меню, а не партию.
@@ -181,6 +184,10 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,
             "--row" => s.row = true,
+            "--guide" => {
+                let v = value()?;
+                s.guide = Some(Lesson::named(&v).ok_or(format!("--guide: нет подсказки {v}"))?);
+            }
             "--help" => s.screen = Screen::Help,
             "--settings" => s.screen = Screen::Settings,
             "--menu" => {
@@ -237,7 +244,7 @@ fn run(
     mut s: ResMut<Session>,
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
-    (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
+    (mut hud, mut guide, mut point, mut bare): (ResMut<Hud>, ResMut<Guide>, ResMut<Point>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
     (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
@@ -260,6 +267,7 @@ fn run(
         if shot.row {
             hud.row();
         }
+        guide.pose(shot.guide);
         point.item = shot.point;
         (parade.0, moves.still) = (shot.parade, shot.swing);
         let me = s.now().people[s.me()];

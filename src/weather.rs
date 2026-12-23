@@ -1,6 +1,7 @@
 //! Дождь, гроза и туман на экране и на слух. Погоду ведёт партия, здесь её только показывают.
 use crate::{
     Phase,
+    echo::{Clip, RATE, Room, Wall, pack},
     effects::News,
     look::{BlockMaterial, Looks},
     player::Eye,
@@ -8,7 +9,6 @@ use crate::{
     session::Session,
     settings::{Group, Settings},
     shot::Shots,
-    sound::{RATE, dull, wav},
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -84,7 +84,7 @@ struct Patter {
     now: f32,
 }
 #[derive(Resource)]
-struct Peals([[Handle<AudioSource>; 2]; 3]);
+struct Peals([[Handle<Clip>; 2]; 3]);
 
 /// Верх самого высокого блока в столбце, который останавливает каплю.
 fn floor(w: &World, x: i32, z: i32) -> f32 {
@@ -92,7 +92,7 @@ fn floor(w: &World, x: i32, z: i32) -> f32 {
     (0..NY as usize).rev().find(|y| sim::sheds(col[*y]) || col[*y] == B::Water).map_or(0.0, |y| y as f32 + 1.0)
 }
 
-fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut sounds: ResMut<Assets<AudioSource>>) {
+fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut clips: ResMut<Assets<Clip>>) {
     let most = DROPS[1];
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; most * 4])
@@ -102,15 +102,15 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     let look = StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, fog_enabled: false, ..default() };
     commands.spawn((Shower { drops: vec![], r: Rng::new(8) }, Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.add(look)), Transform::default(), Visibility::Hidden, NoFrustumCulling, NotShadowCaster, NotShadowReceiver));
 
-    let mut add = |s: &[f32]| sounds.add(AudioSource { bytes: wav(s).into() });
+    let mut add = |s: &[f32]| clips.add(Clip { s: pack(s), wall: None, room: Room::OPEN });
     let hiss = patter();
     for inside in [false, true] {
-        let s = if inside { add(&loudest(dull(&hiss))) } else { add(&hiss) };
+        let s = if inside { add(&behind(&hiss)) } else { add(&hiss) };
         commands.spawn((Patter { inside, now: 0.0 }, AudioPlayer(s), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::SILENT, ..default() }));
     }
     commands.insert_resource(Peals([0, 1, 2].map(|k| {
         let s = thunder(k);
-        [add(&s), add(&loudest(dull(&s)))]
+        [add(&s), add(&behind(&s))]
     })));
 }
 
@@ -118,6 +118,11 @@ fn loudest(mut s: Vec<f32>) -> Vec<f32> {
     let peak = s.iter().fold(1e-6f32, |a, v| a.max(v.abs()));
     s.iter_mut().for_each(|v| *v *= 0.9 / peak);
     s
+}
+/// То же из-под крыши: одни низы, зато громкость прежняя.
+fn behind(s: &[f32]) -> Vec<f32> {
+    let mut w = Wall::new(420.0);
+    loudest(s.iter().map(|v| w.step(*v)).collect())
 }
 /// Сглаживание: пропускает то, что ниже частоты f.
 fn low(was: &mut f32, v: f32, f: f32) -> f32 {
