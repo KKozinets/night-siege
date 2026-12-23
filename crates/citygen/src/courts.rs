@@ -97,15 +97,15 @@ impl City {
                         self.put(p, a, y + k, 1, B::Post);
                         self.put(p, b, y + k, 1, B::Post);
                     }
-                    (a..=b).for_each(|u| self.put(p, u, y + h, 1, B::Metal));
+                    (a..=b).for_each(|u| self.put(p, u, y + h, 1, B::Crossbar));
                 }
                 for u in [1, 3] {
                     for v in [3, 4] {
                         self.put(p, u, y, v, B::Post);
+                        self.put(p, u, y + 1, v, B::Crossbar);
                     }
                 }
                 (0..3).for_each(|k| self.put(p, 8, y + k, 1, B::Ladder));
-                self.put(p, 8, y + 3, 1, B::Metal);
                 self.put(p, 6, y, 4, B::Tyres);
                 self.put(p, 8, y, 4, B::Bench);
             }
@@ -124,7 +124,7 @@ impl City {
                     for v in 0..4 {
                         let (x, z) = (u == 0 || u == 3, v == 0 || v == 3);
                         if x && z {
-                            (0..3).for_each(|k| self.put(p, u, y + k, v, B::WoodD));
+                            (0..3).for_each(|k| self.put(p, u, y + k, v, B::Post));
                         }
                         self.put(p, u, y + 3, v, B::WoodD);
                         for k in 0..2 {
@@ -214,7 +214,7 @@ impl City {
                     for v in 1..4 {
                         let post = u != 5 && v != 2;
                         if post {
-                            (0..5).for_each(|k| self.put(p, u, y + k, v, B::WoodD));
+                            (0..5).for_each(|k| self.put(p, u, y + k, v, B::Post));
                         }
                         self.put(p, u, y + 2, v, B::Wood);
                         self.put(p, u, y + 5, v, paint);
@@ -234,7 +234,7 @@ impl City {
                 ground(self, all, B::Paver);
                 for u in (0..w).step_by(7) {
                     for v in [0, d - 1] {
-                        (0..3).for_each(|k| self.put(p, u, y + k, v, B::WoodD));
+                        (0..3).for_each(|k| self.put(p, u, y + k, v, B::Post));
                     }
                 }
                 for u in 0..w {

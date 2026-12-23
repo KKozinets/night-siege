@@ -206,12 +206,14 @@ pub enum B {
     Planter,
     /// Пустой торговый стеллаж: соседние складываются в ряд.
     Gondola,
+    /// Перекладина турника.
+    Crossbar,
 }
 
 impl B {
     /// Обстановка без ящиков: из `pieces.rs`.
     pub fn thing(self) -> bool {
-        (B::Armchair as u8..=B::Gondola as u8).contains(&(self as u8))
+        (B::Armchair as u8..=B::Crossbar as u8).contains(&(self as u8))
     }
     /// Вещь в две клетки высотой.
     pub fn high(self) -> bool {
@@ -228,7 +230,7 @@ impl B {
     /// Сквозь блок видно.
     pub fn clear(self) -> bool {
         matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers | B::SteelOpen | B::Mat | B::Remains | B::Puddle | B::Sash | B::Rope | B::Grate)
-            || matches!(self, B::Torchere | B::Crib | B::Toys | B::Bike | B::Trainer | B::Ironing | B::Bags | B::Easel | B::Guitar | B::Laundry | B::Drip | B::Wheelchair | B::Rocker | B::PingPong)
+            || matches!(self, B::Torchere | B::Crib | B::Toys | B::Bike | B::Trainer | B::Ironing | B::Bags | B::Easel | B::Guitar | B::Laundry | B::Drip | B::Wheelchair | B::Rocker | B::PingPong | B::Crossbar)
     }
     /// Решётчатый забор: сквозь него видно, стреляют и достают руками.
     pub fn rail(self) -> bool {

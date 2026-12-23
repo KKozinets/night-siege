@@ -1,4 +1,4 @@
-//! Обстановка, которую нельзя обыскать: кресла, пианино, печи, велосипеды, кассы, станки. Блоки `B::Armchair`…`B::Gondola`.
+//! Обстановка, которую нельзя обыскать: кресла, пианино, печи, велосипеды, кассы, станки. Блоки `B::Armchair`…`B::Crossbar`.
 //!
 //! Предмет чертится спиной к стене z = 0, лицом к z = 1. Вещи в две клетки длиной (`B::Piano`, `B::Bike`…) рисует левая
 //! клетка, высокие — нижняя. Издали то же самое показывают один-два бруска из `far`.
@@ -35,6 +35,9 @@ pub fn draw(k: &mut Kit, b: B, c: Cell, get: &impl Fn(Cell) -> B, set: u32, own:
         }
     } else {
         k.turn = facing(c, get);
+    }
+    if b == B::Crossbar {
+        k.turn = usize::from(!matches!(get(add(c, [1, 0, 0])), B::Crossbar) && !matches!(get(add(c, [-1, 0, 0])), B::Crossbar));
     }
     let wood = Ink::Tex([L::VeneerD, L::Veneer, L::WoodD][set as usize % 3]);
     let side = Ink::Side([L::VeneerD, L::Veneer, L::WoodD][set as usize % 3]);
@@ -85,6 +88,7 @@ pub fn draw(k: &mut Kit, b: B, c: Cell, get: &impl Fn(Cell) -> B, set: u32, own:
         B::PingPong => ping_pong(k),
         B::Planter => planter(k, own),
         B::Gondola => gondola(k, c, get, own),
+        B::Crossbar => crossbar(k, get(add(c, [0, -1, 0])) == B::Post),
         _ => {}
     }
 }
@@ -1211,7 +1215,7 @@ fn booth(k: &mut Kit, h: u32) {
     k.soft([0.08, 1.02, 0.08], [0.13, 1.92, 0.62], 0.012, paint, 0);
     k.soft([0.87, 1.02, 0.08], [0.92, 1.92, 0.62], 0.012, paint, 0);
     k.soft([0.08, 1.88, 0.08], [0.92, 1.95, 0.66], 0.012, paint, 0);
-    k.slab([0.13, 1.02, 0.10], [0.87, 1.88, 0.14], paint, 0);
+    k.slab([0.13, 1.02, 0.06], [0.87, 1.88, 0.12], paint, 0);
     k.soft([0.30, 1.16, 0.22], [0.70, 1.66, 0.36], 0.012, Ink::Flat(CHROME), BACK);
     for i in 0..12 {
         let (x, y) = (0.47 + (i % 3) as f32 * 0.06, 1.26 + (i / 3) as f32 * 0.05);
@@ -1224,6 +1228,13 @@ fn booth(k: &mut Kit, h: u32) {
         // Трубка висит на шнуре.
         k.rod([0.34, 1.26, 0.36], [0.30, 0.74, 0.40], 0.007, 4, Ink::Flat(CHROME));
         k.soft([0.265, 0.50, 0.38], [0.335, 0.76, 0.43], 0.012, Ink::Flat(BLACK), 0);
+    }
+}
+/// Труба на полный шаг, над стойкой короткий хомут.
+fn crossbar(k: &mut Kit, post: bool) {
+    k.rod([0.0, 0.10, 0.5], [1.0, 0.10, 0.5], 0.025, 8, Ink::Flat(TIN));
+    if post {
+        k.soft([0.44, 0.0, 0.44], [0.56, 0.15, 0.56], 0.012, Ink::Flat(DARK), 0);
     }
 }
 fn postbox(k: &mut Kit) {
@@ -1314,7 +1325,7 @@ pub fn far(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Vec<Piece> {
     let low = add(c, [0, -1, 0]);
     let top = b.high() && get(low) == b;
     let base = if top { low } else { c };
-    let turn = if wide(b) { laid(c, b, get).map_or_else(|| facing(c, get), |l| l.0) } else { facing(base, get) };
+    let turn = if b == B::Crossbar { 0 } else if wide(b) { laid(c, b, get).map_or_else(|| facing(c, get), |l| l.0) } else { facing(base, get) };
     let p = |lo: V3, hi: V3, l: L| Piece { lo, hi, faces: [l; 6] }.turn(turn);
     // Нижняя и верхняя половины высокой вещи — свои бруски.
     let tall = |x: [f32; 2], z: [f32; 2], h: f32, l: L| vec![p([x[0], 0.0, z[0]], [x[1], if top { h - 1.0 } else { 1.0 }, z[1]], l)];
@@ -1358,6 +1369,10 @@ pub fn far(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Vec<Piece> {
         B::Tyres => vec![p([0.18, 0.0, 0.18], [0.82, 0.62, 0.82], L::Tire)],
         B::Cylinders => vec![p([0.15, 0.0, 0.20], [0.85, 1.0, 0.48], L::CarA)],
         B::Booth => vec![if top { p([0.08, 0.02, 0.08], [0.92, 0.95, 0.62], L::CarA) } else { p([0.42, 0.0, 0.10], [0.58, 1.0, 0.22], L::Metal) }],
+        B::Crossbar => {
+            let z = [[0, 0, 1], [0, 0, -1]].iter().any(|d| get(add(c, *d)) == B::Crossbar);
+            vec![if z { p([0.47, 0.07, 0.0], [0.53, 0.13, 1.0], L::Metal) } else { p([0.0, 0.07, 0.47], [1.0, 0.13, 0.53], L::Metal) }]
+        }
         B::Postbox => vec![p([0.24, 0.55, 0.28], [0.76, 1.0, 0.68], L::CarB)],
         B::Dumpster => vec![p([0.05, 0.08, 0.08], [0.95, 0.94, 0.92], L::CarB)],
         B::Rocker => vec![p([0.36, 0.30, 0.16], [0.64, 0.66, 0.84], L::CarA)],
@@ -1372,9 +1387,9 @@ pub fn far(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Vec<Piece> {
 
 /// Все вещи отсюда: для проверок и снимков.
 #[allow(dead_code)]
-pub const ALL: [B; 45] = [
+pub const ALL: [B; 46] = [
     B::Armchair, B::Desk, B::Nightstand, B::Washer, B::Piano, B::Plant, B::Torchere, B::Hanger, B::Crib, B::Toys, B::Vanity, B::Hearth, B::Kiln, B::Bike, B::Trainer, B::Aquarium, B::Clock, B::Sewing, B::Ironing, B::Bags, B::Easel, B::Guitar, B::Laundry, B::Boiler,
-    B::Till, B::Freezer, B::Vending, B::Cooler, B::Copier, B::Drip, B::Wheelchair, B::Divider, B::Gurney, B::Barrel, B::Sacks, B::Lathe, B::Tyres, B::Cylinders, B::Booth, B::Postbox, B::Dumpster, B::Rocker, B::PingPong, B::Planter, B::Gondola,
+    B::Till, B::Freezer, B::Vending, B::Cooler, B::Copier, B::Drip, B::Wheelchair, B::Divider, B::Gurney, B::Barrel, B::Sacks, B::Lathe, B::Tyres, B::Cylinders, B::Booth, B::Postbox, B::Dumpster, B::Rocker, B::PingPong, B::Planter, B::Gondola, B::Crossbar,
 ];
 
 #[cfg(test)]
