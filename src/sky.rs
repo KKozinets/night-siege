@@ -135,7 +135,7 @@ fn update(
     // Тучи серые и закрывают солнце, в тумане небо не отличить от дали.
     let gray = |v: Vec3| Vec3::splat(v.dot(Vec3::new(0.25, 0.6, 0.15))) * Vec3::new(0.95, 1.0, 1.07);
     let edge = mix(edge, gray(edge) * 0.62, air.cloud * 0.9);
-    let edge = mix(edge, gray(edge) * 0.92, air.fog) + Vec3::new(0.5, 0.56, 0.7) * air.flash * 0.5;
+    let edge = mix(edge, gray(edge) * 0.92, air.fog) + Vec3::new(0.5, 0.56, 0.7) * air.flash * 0.36;
     let zenith = mix(mix(zenith, edge * 0.8, air.cloud * 0.85), edge, air.fog);
     let hidden = air.cloud.max(air.fog);
     let sunlit = 1.0 - 0.9 * hidden;
@@ -152,7 +152,7 @@ fn update(
     let (to, lux, color) = if h.day > 0.0 { (h.sun, 15_500.0 * h.day, mix(glow, Vec3::ONE, 0.12)) } else { (h.moon, 120.0 * h.night, Vec3::new(0.62, 0.74, 1.0)) };
     let (to, lux, color) = (to, lux * sunlit, mix(color, Vec3::new(0.86, 0.93, 1.0), if h.day > 0.0 { hidden } else { 0.0 }));
     // Молния на миг светит со своей стороны, если она ярче того, что есть.
-    let bolt = 9_000.0 * air.flash;
+    let bolt = 6_500.0 * air.flash;
     let (to, lux, color) = if bolt > lux.max(300.0) { (air.from, bolt, Vec3::new(0.78, 0.86, 1.0)) } else { (to, lux, color) };
     dir.look_to(-to, Vec3::Y);
     beam.illuminance = lux;
@@ -164,7 +164,7 @@ fn update(
     let sky = mix(sky, Vec3::splat(bright), 0.4);
     ambient.color = Color::linear_rgb(sky.x / bright, sky.y / bright, sky.z / bright);
     // Ночью глаз привыкает: силуэты видно и без фонарика.
-    ambient.brightness = 30.0 + 1750.0 * light * (1.0 - 0.2 * hidden) + 900.0 * air.flash;
+    ambient.brightness = 30.0 + 1750.0 * light * (1.0 - 0.2 * hidden) + 650.0 * air.flash;
 
     let reach = (quality.reach() * S) as f32;
     // Пыль в воздухе: гуще на заре, ночью её освещает только луна.

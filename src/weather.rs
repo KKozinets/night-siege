@@ -41,7 +41,7 @@ pub struct Gloom {
 }
 
 /// Сколько капель вокруг игрока в ливень: на слабых настройках и на прочих.
-const DROPS: [usize; 2] = [220, 800];
+const DROPS: [usize; 2] = [240, 1000];
 /// Дальше стольких метров капель нет: там дождь виден туманом.
 const REACH: [f32; 2] = [9.0, 15.0];
 /// Скорость падения и снос ветром, м/с.
@@ -185,7 +185,8 @@ fn follow(mut commands: Commands, s: Res<Session>, news: Res<News>, time: Res<Ti
             }
         }
     }
-    g.since += dt;
+    // Снимок застаёт молнию в самом начале.
+    g.since = if still.is_none() { g.since + dt } else if air.cloud > 0.0 { g.since } else { 9.0 };
     for &(_, at) in news.0.iter().filter(|f| f.0 == Fx::Thunder) {
         let way = Vec3::from(at) - eye.translation;
         let d = way.length();
@@ -214,7 +215,7 @@ fn rain(s: Res<Session>, g: Res<Gloom>, q: Res<Quality>, time: Res<Time>, eye: S
     let Shower { drops, r } = &mut **shower;
     let place = |r: &mut Rng, y: f32| {
         // Ближе к глазам гуще: дальние капли тоньше точки экрана.
-        let (a, d) = (r.f() * TAU, 0.5 + r.f().powf(0.7) * reach);
+        let (a, d) = (r.f() * TAU, 1.3 + r.f().powf(0.7) * reach);
         let p = Vec3::new(me.x + a.cos() * d, y, me.z + a.sin() * d);
         Drop { p, floor: floor(w, p.x.floor() as i32, p.z.floor() as i32), long: 0.35 + r.f() * 0.4, splash: -1.0 }
     };
@@ -249,13 +250,14 @@ fn rain(s: Res<Session>, g: Res<Gloom>, q: Res<Quality>, time: Res<Time>, eye: S
         let p = d.p - me;
         if d.splash > 0.0 {
             let k = 1.0 - d.splash / SPLASH;
-            let e = 0.02 + 0.05 * k;
+            let e = 0.03 + 0.07 * k;
             // Капля, залетевшая под крышу вместе с ветром, не видна.
             return ([p + Vec3::new(-e, 0.0, -e), p + Vec3::new(e, 0.0, -e), p + Vec3::new(-e, 0.0, e), p + Vec3::new(e, 0.0, e)], [0.8 * (1.0 - k); 2]);
         }
-        let side = slant.cross(p).normalize_or(Vec3::X) * (0.0035 + p.length() * 0.0006);
+        let side = slant.cross(p).normalize_or(Vec3::X) * (0.004 + p.length() * 0.0008);
         let tail = p - slant * d.long;
-        ([p - side, p + side, tail - side, tail + side], [1.0, 0.0])
+        // Перед самыми глазами капля была бы полосой в полэкрана.
+        ([p - side, p + side, tail - side, tail + side], [((p.length() - 0.7) / 1.2).clamp(0.0, 1.0), 0.0])
     });
     let mut points = vec![[0.0f32; 3]; DROPS[1] * 4];
     let mut colors = vec![[0.0f32; 4]; DROPS[1] * 4];
@@ -270,8 +272,8 @@ fn rain(s: Res<Session>, g: Res<Gloom>, q: Res<Quality>, time: Res<Time>, eye: S
     // Капля светится небом; ночью её видно в луче фонарика и при молнии.
     let lamp = if s.now().people[s.me()].light { 0.05 } else { 0.0 };
     if let Some(mut m) = mats.get_mut(&look.0) {
-        let c = eye.1.color.to_linear().to_vec3() * 1.25 + 0.006 + lamp + g.flash * 0.5;
-        m.base_color = Color::linear_rgba(c.x, c.y, c.z, 0.42);
+        let c = eye.1.color.to_linear().to_vec3() * 1.45 + 0.008 + lamp + g.flash * 0.5;
+        m.base_color = Color::linear_rgba(c.x, c.y, c.z, 0.5);
     }
 }
 
