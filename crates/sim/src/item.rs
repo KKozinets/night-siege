@@ -171,6 +171,22 @@ pub(crate) fn found(i: Item, r: &Rules, rng: &mut Rng) -> Option<Thing> {
     Some(t)
 }
 
+/// «Взять что»: у женского рода меняются прилагательное и первое существительное, остальное как в названии.
+pub(crate) fn whom(name: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    let mut words = name.split(' ');
+    for w in words.by_ref() {
+        if let Some(s) = w.strip_suffix("ая") {
+            out.push(format!("{s}ую"));
+            continue;
+        }
+        out.push(w.strip_suffix('а').map(|s| format!("{s}у")).or_else(|| w.strip_suffix('я').map(|s| format!("{s}ю"))).unwrap_or_else(|| w.into()));
+        break;
+    }
+    out.extend(words.map(Into::into));
+    out.join(" ")
+}
+
 impl Game {
     /// Название вещи в сумке с пометкой, если она испорчена.
     pub fn label(&self, i: Item, t: Option<&Thing>) -> String {
@@ -240,7 +256,7 @@ impl Game {
         let d = self.drops[n];
         let got = d.n.min(self.players[k].fits(d.item, &self.rules));
         if got == 0 {
-            self.say(k, "Не влезает");
+            self.say(k, "Не влезает, в сумке нет места");
             return;
         }
         self.players[k].put(d.item, got, d.thing);
