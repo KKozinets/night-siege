@@ -411,7 +411,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             let lines = if f.touch { Node { left: px(36), top: px(212), align_items: AlignItems::FlexStart, ..column(10.0) } } else { Node { width: percent(100), bottom: px(176), align_items: AlignItems::Center, ..column(10.0) } };
             root.spawn(Node { position_type: PositionType::Absolute, ..lines }).with_children(|p| {
                 for k in 0..LINES {
-                    p.spawn((Label::Line(k), text(&f, "", 27.0, BONE), TextLayout::justify(f.pick(Justify::Center, Justify::Left)), Node { max_width: px(f.pick(900.0, 380.0)), padding: UiRect::axes(px(14), px(4)), ..default() }, BackgroundColor::default(), shade()));
+                    p.spawn((Label::Line(k), text(&f, "", 27.0, BONE), TextLayout::justify(f.pick(Justify::Center, Justify::Left)), Node { max_width: px(f.pick(1100.0, 380.0)), padding: UiRect::axes(px(14), px(4)), ..default() }, BackgroundColor::default(), shade()));
                 }
                 p.spawn(Node { margin: UiRect::top(px(8)), ..row(34.0) }).with_children(|p| {
                     for k in 0..PICKS {

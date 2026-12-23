@@ -295,14 +295,13 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
         if !f.touch {
             head(p, "Управление");
             knobs(p);
-            head(p, "Кто думает за зомби");
+            head(p, "Кто думает за зомби со следующей партии");
             p.spawn(row(34.0)).with_children(|p| {
                 for (t, h) in [("Игра", Head::Own), ("Своя модель", Head::Local), ("Claude", Head::Claude)] {
                     p.spawn(item(f, t, 30.0, Press::Think(h)));
                 }
             });
             p.spawn(Node { max_width: px(520), ..default() }).with_child((Value::Mind, text(f, "", 22.0, DIM)));
-            p.spawn(Node { max_width: px(520), ..default() }).with_child(text(f, "Выбор действует со следующей партии", 22.0, DIM));
         }
     });
     list(p, Tab::Graphic, 760.0, "Графика", &mut |p| {

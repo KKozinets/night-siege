@@ -417,7 +417,13 @@ fn way(s: Res<Session>, escape: Res<Escape>, screen: Res<Screen>, f: Res<Fonts>,
     let Mark { at, out, .. } = mark(eye.rotation.inverse() * (to - eye.translation), window.size() / scale.0, (quality.fov() / 2.0).tan());
     (tag.0.left, tag.0.top) = (px(at.x.round()), px(at.y.round()));
     tag.1.set_if_neq(UiTransform::from_translation(Val2::percent(-50, if out { -50 } else { -100 })));
-    far.set_if_neq(Text(format!("{:.0} м", (to - eye.translation).length())));
+    // За краем экрана стрелка говорит, в какую сторону повернуться.
+    let left = (to - eye.translation).length();
+    far.set_if_neq(Text(match (out, at.x < window.width() / scale.0 / 2.0) {
+        (false, _) => format!("{left:.0} м"),
+        (_, true) => format!("‹ {left:.0} м"),
+        (_, false) => format!("{left:.0} м ›"),
+    }));
 }
 
 pub fn plugin(app: &mut App) {

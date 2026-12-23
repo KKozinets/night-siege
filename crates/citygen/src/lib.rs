@@ -36,6 +36,7 @@ mod rare;
 mod roads;
 mod roofs;
 mod rooms;
+mod scenes;
 mod section;
 mod sights;
 mod signs;
@@ -55,9 +56,10 @@ pub use events::Event;
 pub use exits::*;
 pub use field::*;
 pub use locks::{Hiding, Locked};
+pub use scenes::{SCENES, Scene};
 pub use signs::{SHOPS, Trade};
 pub use roads::{Bridge, Road, Streets, WAYS, Way, streets};
 
 /// Версия генератора города. Поднимай, когда меняются эталоны в crates/citygen/tests/world.rs: тогда игрок
 /// со старой сборкой и старое сохранение получат понятный отказ сразу, а не после постройки мира.
-pub const GEN: u32 = 5;
+pub const GEN: u32 = 6;

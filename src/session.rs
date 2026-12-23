@@ -293,6 +293,12 @@ impl Session {
         s.restock();
         Ok(s)
     }
+    /// Рядом с человеком нечего открыть и взять, в какой бы комнате он ни начал.
+    #[cfg(test)]
+    pub fn bare(mut self) -> Self {
+        self.now.me.hint = None;
+        self
+    }
     /// Пересчитать, как выглядят ящики, если что-то обыскали.
     fn restock(&mut self) {
         let stock = match &self.from {

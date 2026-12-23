@@ -10,7 +10,7 @@ fn at_grate() -> (Game, Cell, Input) {
     let (c, d) = {
         let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
         let near = |c: Cell| g.horde.bodies.iter().any(|b| world::dist(b.p, mid(c)) < 45.0);
-        g.c.w.blocks().filter(|(c, b)| *b == B::Grate && c[1] == G + 2 && !near(*c)).find_map(|(c, _)| {
+        g.c.w.blocks().filter(|(c, b)| *b == B::Grate && c[1] == G + 2 && !near(*c) && !g.unlatched(*c)).find_map(|(c, _)| {
             dirs.into_iter().find(|(x, z)| {
                 let free = |s: i32, y: i32| g.c.w.get([c[0] + x * s, y, c[2] + z * s]) == B::Air;
                 let stand = [c[0] + x, G + 1, c[2] + z];

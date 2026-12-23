@@ -643,7 +643,7 @@ fn trainer(k: &mut Kit, h: u32) {
         k.rod([0.24, 0.30, 0.26], [0.76, 0.30, 0.26], 0.02, 6, dark);
         k.rod([0.0, 1.0, 0.29], [1.0, 1.0, 0.29], 0.013, 7, Ink::Flat(CHROME));
         for x in [0.04, 0.09, 0.87, 0.92] {
-            let r = if x < 0.05 || x > 0.9 { 0.13 } else { 0.18 };
+            let r = if !(0.05..=0.9).contains(&x) { 0.13 } else { 0.18 };
             k.rod([x, 1.0, 0.29], [x + 0.04, 1.0, 0.29], r, 12, Ink::Flat(BLACK));
             for (at, s) in [(x, -1.0), (x + 0.04, 1.0)] {
                 let ring = |i: usize| { let (q, c) = (i as f32 / 12.0 * TAU).sin_cos(); [at, 1.0 + q * r, 0.29 + c * r] };
@@ -847,7 +847,7 @@ fn easel(k: &mut Kit, h: u32) {
     let q = |x: f32, y: f32, d: f32| [x, y, 0.60 - (y - 0.75) * 0.22 + d];
     let c = [[0.20, 0.75], [0.80, 0.75], [0.80, 1.42], [0.20, 1.42]];
     k.flat(c.map(|p| q(p[0], p[1], -0.02)), [0.0, 0.0, -1.0], Ink::Flat(CARD));
-    k.put(c.map(|p| q(p[0], p[1], 0.0)), [[0.0, 0.21, 0.98]; 4], if h % 3 == 0 { Ink::Flat(MILK) } else { Ink::Art([0, 1, 2, 4, 6][h as usize % 5]) });
+    k.put(c.map(|p| q(p[0], p[1], 0.0)), [[0.0, 0.21, 0.98]; 4], if h.is_multiple_of(3) { Ink::Flat(MILK) } else { Ink::Art([0, 1, 2, 4, 6][h as usize % 5]) });
     for i in 0..4 {
         k.lathe(0.30 + i as f32 * 0.12, 0.61, &[(0.018, 0.75), (0.018, 0.79)], 6, Ink::Flat([RED, YELLOW, BLUE, GREEN][i]));
     }
@@ -1074,7 +1074,7 @@ fn gurney(k: &mut Kit, h: u32) {
     k.slab([0.12, 0.60, 0.17], [1.88, 0.65, 0.75], Ink::Flat(GREY), 0);
     k.soft([0.13, 0.65, 0.18], [1.87, 0.74, 0.74], 0.025, Ink::Flat(TEAL), DOWN);
     pillow(k, [0.34, 0.74, 0.46], [0.17, 0.09, 0.20], 0.0);
-    if h % 3 != 0 {
+    if !h.is_multiple_of(3) {
         // Скомканная простыня, на некоторых бурое пятно.
         let rows: Vec<Vec<V3>> = (0..=5).map(|i| (0..=5).map(|j| {
             let (u, v) = (i as f32 / 5.0, j as f32 / 5.0);
@@ -1101,7 +1101,7 @@ fn gondola(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, h: u32) {
         // Часть полок сорвана.
         for (s, a, b) in [(0, 0.485 - d, 0.485), (1, 0.515, 0.515 + d)] {
             let g = hash(c, 60 + i as u32 * 2 + s);
-            if g % 6 == 0 {
+            if g.is_multiple_of(6) {
                 continue;
             }
             k.slab([0.0, y, a], [1.0, y + 0.03, b], steel, LEFT | RIGHT | if s == 0 { FRONT } else { BACK });

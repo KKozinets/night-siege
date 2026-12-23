@@ -306,6 +306,7 @@ impl City {
         c.apart(1, 0, City::locks);
         c.relics(&base);
         c.tops();
+        c.scenes();
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();

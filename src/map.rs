@@ -179,7 +179,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
             p.spawn(title(&f, "КАРТА"));
             page(p, &f, Node { width: px(f.pick(RIGHT - LEFT - 60.0, 420.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(28.0, 14.0)), ..at(f.left(), f.body()) }, People, |_| {});
             // Под пальцы столбец людей листают до низа, а слова стоят справа от карты, под «Закрыть».
-            let words = if f.touch { Node { right: px(24), top: px(124), width: px(200), ..default() } } else { Node { left: px(f.left()), bottom: px(TOP), ..column(14.0) } };
+            let words = if f.touch { Node { right: px(24), top: px(124), width: px(200), ..column(14.0) } } else { Node { left: px(f.left()), bottom: px(TOP), ..column(14.0) } };
             p.spawn(Node { position_type: PositionType::Absolute, ..words }).with_children(|p| {
                 p.spawn((crate::marks::Legend, Node { flex_wrap: FlexWrap::Wrap, row_gap: px(f.pick(12.0, 8.0)), ..row(10.0) }));
                 if f.touch {

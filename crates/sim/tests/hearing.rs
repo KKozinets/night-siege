@@ -155,7 +155,11 @@ fn step(g: &mut Game) {
 }
 /// Тело на просторной улице; остальные мертвы, кроме первых keep.
 fn street(g: &mut Game, keep: usize) -> V3 {
-    let clear = |p: V3| (-12..=12).all(|x| (0..30).all(|y| g.c.w.get([p[0] as i32 + x, p[1] as i32 + y, p[2] as i32]) == B::Air));
+    // Вокруг свободно, и по всей полосе можно пройти: в кювете или за забором тело до места не доберётся.
+    let clear = |p: V3| (-12..=12).all(|x| {
+        let c = [p[0] as i32 + x, p[1] as i32, p[2] as i32];
+        g.nav.at(c).is_some() && (0..30).all(|y| g.c.w.get([c[0], c[1] + y, c[2]]) == B::Air)
+    });
     let k = g.horde.bodies.iter().position(|b| b.p[1] < (G + 2) as f32 && clear(b.p)).expect("тело на улице");
     g.horde.bodies.swap(0, k);
     g.horde.bodies.iter_mut().skip(keep).for_each(|b| b.mode = Mode::Dead);
@@ -287,8 +291,8 @@ fn a_human_leaves_traces() {
 /// N-04: без людей город шумит сам, ночью чаще, и улей ходит это проверять. Одинаково на любой машине.
 #[test]
 fn the_city_makes_noise_and_the_hive_goes_to_check() {
-    let play = |clock: f32| {
-        let mut g = Game::new(3);
+    let play = |seed: u64, clock: f32| {
+        let mut g = Game::new(seed);
         // Втрое чаще, чем в игре: за пять минут видно то же, что за четверть часа.
         g.rules.stray.every /= 3.0;
         let (mut heard, mut went) = (0, 0);
@@ -302,10 +306,16 @@ fn the_city_makes_noise_and_the_hive_goes_to_check() {
         }
         (heard, went, g.pulse().value())
     };
-    let [night, again, day] = std::thread::scope(|s| [1.0, 1.0, 12.0].map(|h| s.spawn(move || play(h))).map(|t| t.join().expect("партия")));
-    println!("вестей о шуме ночью {}, днём {}; проверяли сразу {} и {}", night.0, day.0, night.1, day.1);
-    assert_eq!(night, again, "две одинаковые партии разошлись");
-    assert!(night.0 > day.0 && day.0 > 0 && night.1 >= 2);
+    // За пять минут в одном городе днём может нашуметь больше, поэтому сравнивают несколько.
+    let all = std::thread::scope(|s| {
+        let run = |seed: u64, h: f32| s.spawn(move || play(seed, h));
+        [(3, 1.0), (3, 1.0), (4, 1.0), (5, 1.0), (3, 12.0), (4, 12.0), (5, 12.0)].map(|(k, h)| run(k, h)).map(|t| t.join().expect("партия"))
+    });
+    assert_eq!(all[0], all[1], "две одинаковые партии разошлись");
+    let sum = |v: &[(usize, usize, u64)]| v.iter().map(|n| n.0).sum::<usize>();
+    let (night, day) = (sum(&all[1..4]), sum(&all[4..]));
+    println!("вестей о шуме ночью {night}, днём {day}");
+    assert!(night > day && day > 0 && all[1..4].iter().all(|n| n.1 >= 2), "{all:?}");
 }
 
 /// Каждому шуму из stray.ron в городе находится место, и видов не меньше десяти.

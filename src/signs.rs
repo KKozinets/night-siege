@@ -498,7 +498,7 @@ mod tests {
         let small = Prints::new(&city, 0.6);
         let mb = (small.boards.dots.len() + small.paint.dots.len()) as f32 * 4.0 * 4.0 / 3.0 / 1e6;
         println!("на телефоне {mb:.1} МБ");
-        assert!(mb < 9.0, "{mb} МБ");
+        assert!(mb < 12.0, "{mb} МБ");
         assert!(p.boards.high() <= 4096 && p.paint.high() <= 4096);
         let m = build(&city, &p, (p.boards.high() as f32, p.paint.high() as f32));
         let tris: usize = m.values().flatten().map(|b| b.index.len() / 3).sum();

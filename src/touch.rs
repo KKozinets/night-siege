@@ -766,7 +766,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((bevy::state::app::StatesPlugin, InputPlugin)).insert_state(Phase::Play).init_resource::<Screen>().init_resource::<Hands>().init_resource::<UiScale>().init_resource::<Time<Real>>();
         app.add_message::<WindowEvent>().add_message::<CursorMoved>().add_systems(PreUpdate, read.after(InputSystems));
-        app.insert_resource(Session::here(sim::Setup::new(3, &sim::Rules::standard())).expect("город"));
+        app.insert_resource(Session::here(sim::Setup::new(3, &sim::Rules::standard())).expect("город").bare());
         let window = app.world_mut().spawn(Window { resolution: (1600, 720).into(), ..default() }).id();
         let spot = |label: &str| Vec2::new(1000.0 + 200.0 * PADS.iter().position(|p| p.label == label).unwrap() as f32, 400.0);
         for (k, p) in PADS.iter().enumerate().take(3) {

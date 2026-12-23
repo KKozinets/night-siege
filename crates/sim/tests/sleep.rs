@@ -98,11 +98,16 @@ fn nobody_jumps_or_pops_up() {
 /// Один спящий в трёх клетках от человека, других тел в городе нет.
 fn bed(seed: u64) -> (Game, usize) {
     let mut g = city(seed, 0);
-    let me = g.players[0].p;
-    let n = g.nav.snap(cell(me)).unwrap();
-    let near = horde::around(&g.nav, n, 900, 1).into_iter().find(|&m| {
-        let p = mid(g.nav.cells[m as usize]);
-        (3.0..4.0).contains(&dist(p, me)) && g.c.w.sees([p[0], p[1] + 1.6, p[2]], g.players[0].eye())
+    // Начальная комната бывает тесной: тогда встаём в соседнюю, откуда видно место в трёх клетках.
+    let n = g.nav.snap(cell(g.players[0].p)).unwrap();
+    let all = horde::around(&g.nav, n, 900, 1);
+    let near = all.iter().find_map(|&at| {
+        g.players[0].p = mid(g.nav.cells[at as usize]);
+        let (me, eye) = (g.players[0].p, g.players[0].eye());
+        horde::around(&g.nav, at, 120, 1).into_iter().find(|&m| {
+            let p = mid(g.nav.cells[m as usize]);
+            (3.0..4.0).contains(&dist(p, me)) && g.c.w.sees([p[0], p[1] + 1.6, p[2]], eye)
+        })
     }).expect("место в трёх клетках");
     // Остальные тела убраны, один спящий ждёт рядом.
     g.horde.bodies.clear();

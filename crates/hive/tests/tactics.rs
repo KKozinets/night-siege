@@ -138,28 +138,33 @@ fn plans_come_with_the_craft() {
 /// Сохранение посреди штурма и засады, при горящем генераторе: загруженная партия идёт так же.
 #[test]
 fn plans_survive_loading() {
-    let (mut g, k) = quiet(3, 2, Crafts::ALL);
-    let house = g.c.places.iter().position(|p| p.kind == Kind::Flat).expect("дом");
-    let door = gates(&g.c, &g.nav, &g.links, house)[0].post;
-    for (&k, act) in k.iter().zip([Act::Search, Act::Ambush]) {
-        stand(&mut g, k, door);
-        command(&mut g, &Order::new(k, act, format!("{}", house + 1))).expect("приказ принят");
-    }
-    (g.day, g.story.lamps) = (6, 500.0);
-    for _ in 0..60 {
-        step(&mut g);
-    }
-    assert!(k.iter().all(|&k| g.horde.groups[k].plan.is_some()) && g.horde.lamps.len() == 1, "планов нет");
-    let file = save::pack(&g, &save::Meta::new(&g, "", 0), &save::Blocks::default()).expect("записано");
-    let (mut l, ..) = save::unpack(&file, Rules::standard()).expect("прочитано");
-    let sum = |g: &Game| {
-        let mut d = Digest::default();
-        g.horde.digest(&mut d);
-        d.value()
-    };
-    for n in 0..1200 {
-        step(&mut g);
-        step(&mut l);
-        assert_eq!(sum(&g), sum(&l), "разошлись через {n} шагов");
-    }
+    // Много разных домов: в одном всё могло сойтись случайно.
+    each(&[0, 5, 11, 23, 37, 50], |n| {
+        let (mut g, k) = quiet(3, 2, Crafts::ALL);
+        let house = (0..g.c.places.len()).filter(|&p| g.c.places[p].kind == Kind::Flat).nth(n as usize).expect("дом");
+        let door = gates(&g.c, &g.nav, &g.links, house)[0].post;
+        for (&k, act) in k.iter().zip([Act::Search, Act::Ambush]) {
+            stand(&mut g, k, door);
+            command(&mut g, &Order::new(k, act, format!("{}", house + 1))).expect("приказ принят");
+        }
+        (g.day, g.story.lamps) = (6, 500.0);
+        for _ in 0..60 {
+            step(&mut g);
+        }
+        assert!(k.iter().all(|&k| g.horde.groups[k].plan.is_some()) && g.horde.lamps.len() == 1, "планов нет");
+        let file = save::pack(&g, &save::Meta::new(&g, "", 0), &save::Blocks::default()).expect("записано");
+        let (mut l, ..) = save::unpack(&file, Rules::standard()).expect("прочитано");
+        // Правила берутся не из файла, а здесь сроки изменены.
+        l.rules = g.rules.clone();
+        let sum = |g: &Game| {
+            let mut d = Digest::default();
+            g.horde.digest(&mut d);
+            d.value()
+        };
+        for n in 0..1200 {
+            step(&mut g);
+            step(&mut l);
+            assert_eq!(sum(&g), sum(&l), "дом {house}: разошлись через {n} шагов");
+        }
+    });
 }
