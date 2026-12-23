@@ -64,6 +64,8 @@ pub struct Scout {
     errand: Option<Errand>,
     /// Поручение только что дали или сменили.
     fresh: bool,
+    /// Откуда до поручения уже не дотянулся: встанет в другом месте.
+    tried: Vec<u32>,
     /// Когда за ним гнались в последний раз.
     chased: f32,
     /// Сколько раз подряд до поручения не нашлось дороги.
@@ -75,13 +77,14 @@ const LOOK: u16 = 220;
 
 impl Scout {
     pub fn new(style: Style) -> Self {
-        Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 }, errand: None, fresh: false, chased: -99.0, lost: 0 }
+        Scout { style, goal: None, path: vec![], bad: Map::default(), think: 0.0, since: 0.0, stuck: 0.0, press: 0.0, calm: 0.0, margin: if style == Style::Careful { 20.0 } else { 12.0 }, errand: None, fresh: false, tried: vec![], chased: -99.0, lost: 0 }
     }
 
     /// Поручить дело. То же самое можно поручать каждый кадр.
     pub fn send(&mut self, e: Option<Errand>) {
         if self.errand != e {
             (self.errand, self.fresh, self.lost) = (e, true, 0);
+            self.tried.clear();
         }
     }
     /// Дошёл до дела и стоит у него.
@@ -172,14 +175,14 @@ impl Scout {
         (f, from)
     }
     /// Откуда дотянуться до дела: ближайшая по шагам клетка, с которой его видно и достаёт рука.
-    pub fn stand(g: &Game, field: &[u16], e: &Errand) -> Option<u32> {
+    fn stand(&self, g: &Game, field: &[u16], e: &Errand) -> Option<u32> {
         let (c, r) = (cell(e.at), e.reach.ceil() as i32);
         let mut best: Option<(u16, u32)> = None;
         for x in -r..=r {
             for z in -r..=r {
                 for y in -4..=2 {
                     let q = [c[0] + x, c[1] + y, c[2] + z];
-                    let Some(n) = g.nav.at(q).filter(|n| field[*n as usize] != FAR) else { continue };
+                    let Some(n) = g.nav.at(q).filter(|n| field[*n as usize] != FAR && !self.tried.contains(n)) else { continue };
                     let eye = [mid(q)[0], mid(q)[1] + 1.62, mid(q)[2]];
                     // Чуть ближе предела: бот встаёт не ровно посередине клетки.
                     if dist(eye, e.at) < e.reach - 0.25 && best.is_none_or(|b| (field[n as usize], n) < b) && Self::open(g, eye, e.at) {
@@ -194,7 +197,9 @@ impl Scout {
     fn open(g: &Game, a: V3, b: V3) -> bool {
         let d = dist(a, b);
         let v = [(b[0] - a[0]) / d, (b[1] - a[1]) / d, (b[2] - a[2]) / d];
-        g.c.w.ray(a, v, d, |b| !b.clear()).is_none_or(|h| h.2 > d - 1.2)
+        // До вещи на полу взгляд должен дойти целиком, у блока хватит его края.
+        let slack = if g.c.w.get(cell(b)).solid() { 1.2 } else { 0.4 };
+        g.c.w.ray(a, v, d, |b| !b.clear()).is_none_or(|h| h.2 > d - slack)
     }
 
     /// Клетка рядом с целью, откуда до неё достать рукой, ближайшая по шагам.
@@ -226,7 +231,7 @@ impl Scout {
         let spots: Vec<V3> = seen.iter().map(|s| s.1).collect();
         for gap in [7.0, 3.5] {
             let (field, from) = Self::across(g, here, &spots, gap);
-            let Some(n) = Self::stand(g, &field, &e) else { continue };
+            let Some(n) = self.stand(g, &field, &e) else { continue };
             let v = Self::trail(&from, n);
             // На каждом шаге погоня должна быть дальше от этого места, чем он сам.
             let ahead = v.iter().rev().take(45).enumerate().all(|(n, c)| {
@@ -285,7 +290,7 @@ impl Scout {
             let gaps: &[f32] = if e.hot { &[1.9, 0.0] } else if self.style == Style::Careful { &[14.0, 8.0, 4.0] } else { &[8.0, 4.0, 1.9] };
             for gap in gaps {
                 let (field, from) = Self::across(g, here, &spots, *gap);
-                if let Some(n) = Self::stand(g, &field, &e) {
+                if let Some(n) = self.stand(g, &field, &e) {
                     (self.goal, self.path, self.lost) = (Some(Goal::Errand), Self::trail(&from, n), 0);
                     return;
                 }
@@ -539,12 +544,12 @@ impl Scout {
         let fleeing = self.goal == Some(Goal::Flee);
         let stale = match self.goal {
             None => true,
+            Some(Goal::Box(_) | Goal::Water(_) | Goal::Hide) if self.fresh && self.errand.is_some_and(|e| self.fit(g, k, &e)) => true,
             Some(Goal::Flee) => self.path.is_empty() || g.time - self.since > if hunted { 6.0 } else { 12.0 },
             Some(Goal::Box(c)) => g.opened.contains(&c) || g.time - self.since > 180.0,
             Some(Goal::Water(_)) => g.time - self.since > 60.0 || (me.has(Item::Bottle) == 0 && me.water > 90.0),
             // Поручение сменилось или силы кончились.
             Some(Goal::Errand) => self.errand.is_none_or(|e| !self.fit(g, k, &e) || self.path.is_empty() && dist(me.eye(), e.at) > e.reach) || g.time - self.since > 180.0,
-            Some(Goal::Box(_) | Goal::Water(_) | Goal::Hide) if self.fresh && self.errand.is_some_and(|e| self.fit(g, k, &e)) => true,
             Some(Goal::Hide) if near < 9.0 => true,
             Some(Goal::Hide) => self.path.is_empty() && !self.night(g) && self.calm <= g.time && me.tired < 80.0,
         } || (hunted && !fleeing);
@@ -555,6 +560,10 @@ impl Scout {
                 && let Some(Goal::Box(c) | Goal::Water(c)) = self.goal
             {
                 self.bad.insert(c, g.time + if blocked { 120.0 } else { 1e9 });
+            }
+            if self.stuck > 3.0 && self.there()
+                && let Some(n) = g.nav.snap(cell(me.p)) {
+                self.tried.push(n);
             }
             // Дело сделано: снова осторожничает.
             if matches!(self.goal, Some(Goal::Box(c)) if g.opened.contains(&c)) {
