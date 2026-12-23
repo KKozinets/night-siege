@@ -252,7 +252,9 @@ pub fn wreck(b: B) -> bool {
 /// Пол под клеткой, если она в помещении: над ней есть потолок, под ней настелен пол.
 pub fn indoors(c: Cell, get: &impl Fn(Cell) -> B) -> Option<B> {
     let roof = (1..=FLOOR).map(|d| get([c[0], c[1] + d, c[2]])).any(|b| b.floor() || wreck(b) || matches!(b, B::Roof | B::RoofR | B::WoodD));
-    let floor = (1..=FLOOR).map(|d| get([c[0], c[1] - d, c[2]])).find(|b| full(*b))?;
+    let below = |c: Cell| (1..=FLOOR).map(|d| get([c[0], c[1] - d, c[2]])).find(|b| full(*b) || *b == B::Ladder);
+    // Над люком с лестницей пол тот же, что рядом.
+    let floor = below(c).filter(|b| *b != B::Ladder).or_else(|| TURNS.iter().filter_map(|d| below(add(c, *d))).find(|b| b.floor()))?;
     // Выгоревший или заросший пол: стены всё равно в обоях, а каких, видно по уцелевшему полу рядом.
     let floor = if wreck(floor) {
         let d = (1..=FLOOR).find(|d| full(get([c[0], c[1] - d, c[2]]))).unwrap_or(1);

@@ -212,6 +212,7 @@ impl City {
         c.climbs();
         c.hatches();
         c.ledges();
+        c.halls();
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();
