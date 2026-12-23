@@ -183,7 +183,7 @@ impl Look {
         use {Balcony as Bc, Panes as P, Skin as S, Top as T};
         let (wall, base, trim) = r.pick(paints(era, rich));
         let panes = r.pick(match era {
-            Era::Khrush | Era::Panel | Era::Tower if rich == 0 => &[P::Small, P::Pair, P::Narrow][..],
+            Era::Khrush | Era::Panel | Era::Tower if rich == 0 => &[P::Pair, P::Narrow, P::Mixed, P::Pair][..],
             Era::Rent => &[P::Pair, P::Narrow, P::Mixed, P::Wide],
             Era::Stalin => &[P::Pair, P::Mixed, P::Narrow],
             Era::Old => &[P::Pair, P::Small, P::Narrow, P::Mixed],

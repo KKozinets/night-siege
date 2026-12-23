@@ -615,7 +615,7 @@ impl City {
             self.trample(b.r, Some(b.id), 0.75);
         }
         // Таунхаусы строят там, где есть кому платить.
-        if self.r.chance([0.04, 0.16, 0.3][self.rich.min(2) as usize]) {
+        if self.r.chance([0.04, 0.16, 0.2][self.rich.min(2) as usize]) {
             self.rows(b);
             return self.junk(b, 5);
         }
@@ -771,7 +771,7 @@ impl City {
     }
 
     fn village(&mut self, b: &Block) {
-        if self.r.chance([0.04, 0.14, 0.18][self.rich.min(2) as usize]) {
+        if self.r.chance([0.04, 0.14, 0.14][self.rich.min(2) as usize]) {
             return self.rows(b);
         }
         if self.rich == 0 {
