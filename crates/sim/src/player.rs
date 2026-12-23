@@ -277,6 +277,12 @@ fn hits(w: &World, me: &Player, p: V3) -> bool {
     (lo[0]..=hi[0]).any(|x| (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| w.get([x, y, z]).solid())))
 }
 
+/// Шаг с верёвки из a в b: остаётся в том же столбце или под ногами будет опора.
+fn footing(w: &World, a: V3, b: V3) -> bool {
+    let (a, b) = (cell(a), cell([b[0], b[1] + 0.1, b[2]]));
+    (a[0], a[2]) == (b[0], b[2]) || (1..=2).any(|d| w.get([b[0], b[1] - d, b[2]]).solid())
+}
+
 /// Есть ли человеку место там, где он стоит или лежит.
 pub(crate) fn fits(w: &World, me: &Player) -> bool {
     !hits(w, me, me.p)
@@ -325,6 +331,8 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
     let eating = me.act.is_some();
     me.moving = len > 0.1 && !busy;
     me.running = me.moving && i.run && can_run && !eating && !me.crouch && !wet && me.stamina > n.stamina.run_min;
+    // За верёвку держатся: с неё сходят на подоконник, балкон или землю, а не в пустоту.
+    let held = !me.ground && [0.5, -0.5].iter().any(|y| w.get(cell([pos[0], pos[1] + y, pos[2]])) == B::Rope);
     let speed = slow * if wet { 1.9 } else if me.prone { 0.8 } else if me.crouch { 1.6 } else if me.running { 5.6 } else { 3.2 };
     let s = &n.stamina;
     let use_up = if me.running { s.run } else if wet { s.swim } else if me.moving { s.walk } else { s.rest };
@@ -338,6 +346,9 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
             let ax = a * 2;
             let mut n = me.p;
             n[ax] += v[a];
+            if held && !footing(w, me.p, n) {
+                continue;
+            }
             if !hits(w, me, n) {
                 me.p = n;
             } else if me.ground || wet {

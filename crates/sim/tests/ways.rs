@@ -407,7 +407,8 @@ fn rope_goes_down_the_wall() {
             for z in p.r.z0..=p.r.z1 {
                 let c = [x, y, z];
                 if g.c.w.stand(c) && g.c.w.get(c) == B::Air && g.nav.at(c).is_some_and(|n| g.main(n)) && g.c.w.get([x, y - 1, z]) == B::Roof {
-                    roofs.extend((0..4).map(|k| (c, k as f32 * std::f32::consts::FRAC_PI_2)));
+                    // Под стеной с этой стороны пусто до самой земли.
+                    roofs.extend((0..4).filter(|k| { let d = [(0, -1), (-1, 0), (0, 1), (1, 0)][*k as usize]; (1..=2).any(|n| (G + 1..=y).all(|y| g.c.w.get([x + d.0 * n, y, z + d.1 * n]) == B::Air)) }).map(|k| (c, k as f32 * std::f32::consts::FRAC_PI_2)));
                 }
             }
         }
@@ -428,7 +429,8 @@ fn rope_goes_down_the_wall() {
     // Перелезть через парапет и вниз.
     g.players[0].hp = 100.0;
     let mut t = 0.0;
-    while cell(g.players[0].p)[1] > low && t < 30.0 {
+    // Последний блок спрыгивают.
+    while cell(g.players[0].p)[1] > low + 1 && t < 30.0 {
         let me = &g.players[0];
         let on = (me.p[0].floor() as i32, me.p[2].floor() as i32) == (line[0][0], line[0][2]);
         let i = if on { Input { yaw, pitch: -1.2, go: [0.0, 1.0], ..Default::default() } } else { let i = look(&g, mid_of([line[0][0], at[1], line[0][2]], 1.6)); Input { pitch: 0.0, go: [0.0, 1.0], jump: g.players[0].ground, ..i } };

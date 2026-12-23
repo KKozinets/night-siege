@@ -6,7 +6,14 @@ impl Game {
     pub fn target(&self, k: usize) -> Option<(Cell, B)> {
         let me = &self.players[k];
         let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, B::grab)?;
-        Some((c, self.c.w.get(c)))
+        let b = self.c.w.get(c);
+        // За распахнутой дверью шкаф, которым её подпёрли: дело в нём, а не в створке.
+        if b.ajar()
+            && let Some((c, _, _)) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| b.grab() && !b.ajar()).filter(|h| self.c.w.get(h.0) == B::Prop)
+        {
+            return Some((c, B::Prop));
+        }
+        Some((c, b))
     }
     pub fn at_car(&self, c: Cell) -> bool {
         let k = self.c.car;
@@ -127,7 +134,8 @@ impl Game {
         }
         if i.board {
             self.board_up(k);
-            if self.players[k].act.is_some_and(|a| a.job == Job::Board) {
+            // Дальше дело идёт само.
+            if self.players[k].act.is_some_and(|a| a.job.auto()) {
                 return;
             }
         }
