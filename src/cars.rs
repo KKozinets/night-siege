@@ -482,13 +482,8 @@ impl Shop {
     }
 }
 
-/// Все куски машины в клетках от угла `Auto::at`.
-#[cfg(test)]
-pub fn car(a: &Auto, lod: Lod) -> Vec<Quad> {
-    trunk(a, a.state == State::TrunkOpen, lod)
-}
-/// Все куски машины в клетках от угла `Auto::at`. Багажник открыт или закрыт независимо от состояния машины: обыскать можно и сгоревшую.
-pub fn trunk(a: &Auto, up: bool, lod: Lod) -> Vec<Quad> {
+/// Все куски машины в клетках от угла `Auto::at`. up — открыт ли багажник: обыскать можно и сгоревшую, поэтому это не из `Auto::state`.
+pub fn car(a: &Auto, up: bool, lod: Lod) -> Vec<Quad> {
     if a.model == Model::Bus {
         return bus(a, lod);
     }
@@ -1007,9 +1002,12 @@ fn crumple(all: &mut [Quad], long: f32, cx: f32, seed: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{car as draw, *};
     use citygen::{MODELS, STATES};
 
+    fn car(a: &Auto, lod: Lod) -> Vec<Quad> {
+        draw(a, a.state == State::TrunkOpen, lod)
+    }
     fn all() -> impl Iterator<Item = Auto> {
         MODELS.into_iter().flat_map(|model| STATES.into_iter().flat_map(move |state| (0..8).map(move |k| Auto { at: [k * 7, 9, k * 13], model, state, paint: k as u8, along: k & 1 == 0, flip: k & 2 == 0, yaw: 0 })))
     }

@@ -32,7 +32,7 @@ pub struct Room {
 /// Какую долю звука забирает поверхность.
 fn soaks(b: B) -> f32 {
     match b {
-        B::Concrete | B::Panel | B::PanelB | B::PanelT | B::Tile | B::Granite | B::Metal | B::Profile | B::Brick | B::BrickY | B::BrickW | B::Glass | B::CarBody | B::Locker | B::Stair | B::Walk | B::Asphalt | B::Paver => 0.05,
+        B::Concrete | B::Panel | B::PanelB | B::PanelT | B::Tile | B::Granite | B::Metal | B::Profile | B::Brick | B::BrickY | B::BrickW | B::Glass | B::Grate | B::CarBody | B::Locker | B::Stair | B::Walk | B::Asphalt | B::Paver => 0.05,
         B::Stucco | B::StuccoG | B::StuccoR | B::StuccoB | B::StuccoY | B::Clinker | B::Siding | B::Lino | B::Bath | B::Stove | B::Sink | B::Fridge => 0.09,
         B::Wood | B::WoodD | B::Floor | B::Parquet | B::Door | B::Locked | B::Boards | B::Planks | B::Log | B::Table => 0.16,
         B::Wallpaper => 0.22,
@@ -62,7 +62,7 @@ impl Room {
         let sides = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
         for d in corners.chain(sides) {
             // Сквозь стекло видно, но звук от него отскакивает.
-            match w.ray(at.into(), d.into(), REACH, |b| !b.clear() || b == B::Glass) {
+            match w.ray(at.into(), d.into(), REACH, |b| !b.clear() || matches!(b, B::Glass | B::Grate)) {
                 Some((c, _, far)) => {
                     path += far;
                     soak += soaks(w.get(c));

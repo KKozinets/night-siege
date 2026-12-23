@@ -99,6 +99,19 @@ fn inner(x: f32, y: f32, wx: f32, wy: f32) -> f32 {
 fn rect(u: f32, v: f32, r: [f32; 4], soft: f32) -> f32 {
     step(r[0] - soft, r[0] + soft, u) * (1.0 - step(r[2] - soft, r[2] + soft, u)) * step(r[1] - soft, r[1] + soft, v) * (1.0 - step(r[3] - soft, r[3] + soft, v))
 }
+/// Рябь на воде, м: много волн под разными углами вокруг одного ветра. Числа волн целые, поэтому края сходятся.
+fn ripples(u: f32, v: f32) -> f32 {
+    let mut h = 0.0;
+    for i in 0..22 {
+        let k = 3.0 * 1.13f32.powi(i);
+        let a = (hash(i, 1, 130) - 0.5) * 2.6 + 1.2;
+        let (x, y) = ((k * a.cos()).round(), (k * a.sin()).round());
+        let s = ((u * x + v * y + hash(i, 2, 130)) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+        // Гребни острее впадин.
+        h += s.powf(1.5) * 0.62 / k.powf(1.15);
+    }
+    h * 0.5
+}
 fn px(c: Rgb, h: f32, r: f32) -> Px {
     Px { c, h, r, a: 1.0, glow: 0.0 }
 }
@@ -547,7 +560,8 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         }
         L::Water => {
             let f = fbm(u, v, 5, 4, 9);
-            let mut p = px(mix(rgb(0x142b28), rgb(0x27433c), f), f * 0.03, 0.08);
+            // Рябь: её наклоны читает water.wesl, цвет слоя идёт на лужи и мелочи.
+            let mut p = px(mix(rgb(0x142b28), rgb(0x27433c), f), ripples(u, v), 0.08);
             // Вода мутная: дно в ней едва видно и только у самого берега.
             p.a = 0.955;
             p
@@ -962,6 +976,17 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             let bar = f.abs() < 0.10 && v > 0.08 || f.abs() < tip || (0.17..0.22).contains(&v) || (0.42..0.46).contains(&v) || (0.86..0.91).contains(&v);
             let mut p = painted(u, v, rgb(0x23262a), 190);
             p.a = f32::from(u8::from(bar || ring));
+            p
+        }
+        L::Grille => {
+            // Сварена из прутка: стойки, две перемычки и ромбы между ними. Повторяется через клетку в обе стороны.
+            let f = (u * 4.0).fract() - 0.5;
+            let rod = f.abs() < 0.075;
+            let tie = (0.05..0.085).contains(&v) || (0.915..0.95).contains(&v);
+            let k = (u * 2.0).fract() - 0.5;
+            let lozenge = ((k.abs() * 2.0 + (v - 0.5).abs() * 2.6) - 0.62).abs() < 0.05;
+            let mut p = painted(u, v, rgb(0x8f8d86), 195);
+            p.a = f32::from(u8::from(rod || tie || lozenge));
             p
         }
         L::Picket => {

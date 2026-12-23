@@ -108,12 +108,20 @@ struct Lamp(usize);
 
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     // Лепка всех нарядов занимает доли секунды, если разложить её по ядрам.
-    let sets: Vec<_> = std::thread::scope(|s| {
-        let jobs: Vec<_> = (0..SETS).map(|k| s.spawn(move || figure::body(k).map(|parts| parts.map(|p| p.mesh())))).collect();
+    // Телефону хватает одного наряда на особый вид: каждый — это лишние мегабайты.
+    let twin = |k: usize| crate::canvas::phone() && (HURT..PEOPLE).contains(&k) && (k - HURT) % 2 == 1;
+    let done: Vec<_> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..SETS).filter(|&k| !twin(k)).map(|k| s.spawn(move || figure::body(k).map(|parts| parts.map(|p| p.mesh())))).collect();
         jobs.into_iter().map(|j| j.join().expect("лепка фигур")).collect()
     });
+    let mut done = done.into_iter();
+    let mut sets: Vec<[[Handle<Mesh>; PARTS]; LODS]> = vec![];
+    for k in 0..SETS {
+        let set = if twin(k) { sets[k - 1].clone() } else { done.next().expect("наряд слеплен").map(|parts| parts.map(|m| meshes.add(m))) };
+        sets.push(set);
+    }
     commands.insert_resource(Wardrobe {
-        sets: sets.into_iter().map(|s| s.map(|parts| parts.map(|m| meshes.add(m)))).collect(),
+        sets,
         pools: [0.0, 1.0, 2.0].map(|k| meshes.add(figure::pool(k).mesh())),
         arms: ALL_ITEMS.iter().map(|i| crate::arms::weapon(*i).map(|b| meshes.add(crate::shapes::model(&b)))).collect(),
     });
@@ -154,7 +162,7 @@ fn gait(b: Breed) -> Gait {
     let plain = Gait { limp: None, hunch: None, tilt: None, roll: 1.0, step: 1.0, wide: 0.0, tall: 1.0, girth: 1.0, neck: 0.0 };
     match b {
         Breed::Plain | Breed::Police | Breed::Soldier => plain,
-        Breed::Hurt => Gait { limp: Some(1.0), hunch: Some(0.52), tilt: Some(0.4), roll: 1.7, step: 0.72, ..plain },
+        Breed::Hurt => Gait { limp: Some(1.0), hunch: Some(0.8), tilt: Some(0.4), roll: 1.7, step: 0.72, ..plain },
         // Держится прямо и на бегу работает руками, как живой.
         Breed::Fresh => Gait { limp: Some(0.0), hunch: Some(0.02), tilt: Some(0.0), roll: 0.4, step: 1.1, ..plain },
         // Идёт вразвалку.
@@ -297,6 +305,9 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
         let thigh = f.stride * (phase.sin() * wide * (1.0 - 0.55 * weak) + 0.10 + 0.18 * run) + f.low * if k == 0 { 1.35 } else { 0.75 } + if p.alive || k != bad { 0.0 } else { 0.42 * f.follow * calm };
         let lift = phase.cos().max(0.0).powf(0.8);
         let bend = 0.07 + 0.05 * hunch + f.stride * (lift * (0.62 + 0.85 * run) * (1.0 - 0.75 * weak) + 0.10 + 0.22 * run) + f.low * if k == 0 { 1.55 } else { 1.75 } + f.jolt * 0.25 + if p.alive || k != bad { 0.0 } else { 0.5 * f.follow * calm };
+        // Больная нога не сгибается и тащится сзади.
+        let drag = (weak - 0.7).max(0.0) / 0.3 * f.stride;
+        let (thigh, bend) = (mix(thigh, thigh * 0.45 - 0.30, drag), mix(bend, 0.12, drag));
         // На лестнице колени по очереди идут вверх, на подоконник закидывают одну ногу.
         let up = (f.rise * CLIMB_TURN + if k == 0 { 0.0 } else { PI }).sin() * 0.5 + 0.5;
         let (thigh, bend) = (mix(thigh, 0.45 + 0.95 * up, f.hang), mix(bend, 0.75 + 0.85 * up, f.hang));
@@ -364,6 +375,12 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
             a = a.slerp(Quat::from_euler(EulerRot::ZXY, s * (0.10 + 0.22 * feel), 0.95 + 0.16 * feel, 0.0), on);
             b += (0.55 - b) * on;
         }
+        if p.breed == Breed::Hurt && !p.alive && k == 0 {
+            // Прижимает руку к боку, хватает только другой.
+            let on = 1.0 - 0.6 * wind.max(strike);
+            a = a.slerp(Quat::from_euler(EulerRot::ZXY, 0.12, 0.42, -0.75), on);
+            b += (1.75 - b) * on;
+        }
         if f.hang > 0.0 {
             // Руки перехватывают ступени: одна вверху, другая у груди.
             let high = (f.rise * CLIMB_TURN + if k == 0 { PI } else { 0.0 }).sin() * 0.5 + 0.5;
@@ -429,7 +446,7 @@ fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform
     let own = if p.alive { gait(Breed::Plain) } else { gait(p.breed) };
     // На лестнице считается высота, а не шаги, и лицо повёрнуто к стене.
     if let Some(to) = p.rung {
-        f.rise = (f.rise + (p.at.y - f.was.y).clamp(-0.5, 0.5)) % TAU;
+        f.rise = if fresh { p.at.y } else { f.rise + (p.at.y - f.was.y).clamp(-0.5, 0.5) } % TAU;
         (p.yaw, p.reach) = (to, false);
     }
     ease(&mut f.hang, f32::from(u8::from(p.rung.is_some() && !p.flat)), 7.0);
@@ -532,10 +549,14 @@ fn rung(w: &world::World, p: Vec3) -> Option<f32> {
 
 /// Тело на подоконнике или уже заносит на него ногу.
 fn over(w: &world::World, p: Vec3, yaw: f32) -> bool {
-    let c = cell(p.into());
-    let on = Vec3::new(p.x, p.y + 0.3, p.z) - Quat::from_rotation_y(yaw) * Vec3::Z * 0.45;
-    let next = cell(on.into());
-    sim::ledge(w, [c[0], (p.y + 0.5).floor() as i32, c[2]]) || sim::ledge(w, [next[0], next[1], next[2]]) || sim::ledge(w, [next[0], next[1] + 1, next[2]])
+    let ahead = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
+    // Лезут поперёк, а смотреть тело может и чуть вбок.
+    let way = if ahead.x.abs() > ahead.z.abs() { [ahead.x.signum() as i32, 0] } else { [0, ahead.z.signum() as i32] };
+    let next = p + ahead * 0.45;
+    [p, next].into_iter().any(|p| {
+        let c = cell(p.into());
+        sim::ledge(w, [c[0], (p.y + 0.5).floor() as i32, c[2]], way) || sim::ledge(w, [c[0], (p.y + 0.3).floor() as i32 + 1, c[2]], way)
+    })
 }
 
 /// Сколько неба видно из места: под открытым небом 1, у окна и двери меньше, в глубине дома почти ничего.
@@ -648,10 +669,26 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
         let me = &now.people[s.me()];
         let turn = Quat::from_rotation_y(me.yaw);
         let does = parade.0 - KINDS;
+        // Окно и лестница настоящие, если они есть в четырнадцати блоках перед глазами: на окне одно тело, на лестнице одно над другим.
+        let w = s.world();
+        let ahead = |k: i32, y: i32| cell((Vec3::from(me.p) + turn * Vec3::new(0.0, 0.0, -k as f32) + Vec3::Y * y as f32).into());
+        let place = match does {
+            3 => (1..14).map(|k| ahead(k, 1)).find(|&c| [[0, 1], [1, 0]].into_iter().any(|d| sim::ledge(w, c, d))),
+            4 => (1..14).map(|k| ahead(k, 2)).find(|&c| w.rung(c)),
+            _ => None,
+        };
         for (k, breed) in BREEDS.into_iter().enumerate() {
             let yaw = me.yaw + if does == 0 { PI + 0.3 } else { PI * 0.72 };
+            let row = Vec3::from(me.p) + turn * Vec3::new((k as f32 - 3.5) * 1.25, if does == 4 { 0.4 } else { 0.0 }, -5.2);
+            let (at, yaw) = match place {
+                Some(c) => (Vec3::new(c[0] as f32 + 0.5, c[1] as f32 + if does == 4 { 2.3 * k as f32 - 1.2 } else { 0.0 }, c[2] as f32 + 0.5), if does == 4 { yaw } else { me.yaw + PI }),
+                None => (row, yaw),
+            };
+            if place.is_some() && if does == 4 { !w.rung(cell(at.into())) } else { k != 4 } {
+                continue;
+            }
             let p = Pose {
-                at: Vec3::from(me.p) + turn * Vec3::new((k as f32 - 3.5) * 1.25, if does == 4 { 0.4 } else { 0.0 }, -5.2),
+                at,
                 yaw,
                 pitch: 0.0,
                 speed: [0.0, 1.15, 2.8, 1.3, 1.6][does as usize % 5] * match breed {
@@ -671,7 +708,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
                 alive: false,
                 breed,
                 lame: false,
-                rung: (does == 4).then_some(yaw),
+                rung: if place.is_some() { rung(w, at) } else { (does == 4).then_some(yaw) },
                 ledge: does == 3,
                 gun: false,
                 armed: false,

@@ -5,6 +5,7 @@
 //! улей отвечает событиями для разума, вспышками для графики и ударами по людям.
 mod body;
 mod crowd;
+mod echo;
 mod grow;
 mod lairs;
 mod news;
@@ -17,6 +18,7 @@ mod sense;
 mod tuning;
 
 pub use body::{Body, Mode, Side};
+pub use echo::{Act, Acts, Hearing, Marks, Muffle};
 pub use pack::{Group, Order, Task};
 pub use path::{around, ledge};
 pub use peek::Whisper;
@@ -24,7 +26,7 @@ pub use save::Flow;
 pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, leads, reach, shut, stroll, yard};
 
-use citygen::{A, City, E};
+use citygen::City;
 use news::{News, Note};
 use serde::{Deserialize, Serialize};
 use world::*;
@@ -103,6 +105,54 @@ impl Default for Sighting {
     }
 }
 
+/// След, по которому видно, что здесь был человек.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Clue {
+    /// Выбитое окно.
+    Window,
+    /// С двери или окна сняли доски.
+    Boards,
+    Blood,
+    /// Стреляные гильзы.
+    Shells,
+}
+impl Clue {
+    pub fn name(self) -> &'static str {
+        match self {
+            Clue::Window => "выбитое окно",
+            Clue::Boards => "снятые доски",
+            Clue::Blood => "свежая кровь",
+            Clue::Shells => "стреляные гильзы",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Mark {
+    pub kind: Clue,
+    pub at: Cell,
+    /// Когда оставлен.
+    pub t: f32,
+}
+
+/// Кровь высыхает и больше никуда не ведёт.
+const DRY: f32 = 600.0;
+/// Больше следов не помнят: самые старые затаптывают.
+const MARKS: usize = 120;
+
+impl Traces {
+    /// Человек оставил след. Рядом с таким же нового не видно, он только освежает старый.
+    pub fn leave(&mut self, kind: Clue, at: Cell, t: f32) {
+        if let Some(m) = self.marks.iter_mut().find(|m| m.kind == kind && dist(mid(m.at), mid(at)) < 3.0) {
+            m.t = t;
+            return;
+        }
+        if self.marks.len() >= MARKS {
+            self.marks.remove(0);
+        }
+        self.marks.push(Mark { kind, at, t });
+    }
+}
+
 /// Следы людей, которые тела ещё не заметили.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Traces {
@@ -110,6 +160,8 @@ pub struct Traces {
     pub doors: Vec<Cell>,
     /// Обысканные ящики.
     pub boxes: Vec<Cell>,
+    /// Что ещё осталось после человека.
+    pub marks: Vec<Mark>,
     /// Кто-то ставит детали в машину.
     pub car_work: bool,
 }
@@ -191,6 +243,9 @@ pub struct Horde {
     /// Рабочая память поиска пути: между шагами в ней ничего нужного нет.
     #[serde(skip)]
     maze: path::Maze,
+    /// Рабочая память звука, такая же.
+    #[serde(skip)]
+    echo: echo::Echo,
     /// Клетка и тело погони, которое в ней стоит или уже шагает в неё. Собирается заново каждый шаг.
     #[serde(skip)]
     held: Map<u32, usize>,
@@ -203,6 +258,7 @@ impl Horde {
     /// Расставляет стаи по городу: часть в гнёздах, остальные по улицам подальше от старта.
     /// groups — сколько стай, обычно `GROUPS`; жильцы больницы и других таких мест сверх них.
     pub fn populate(&mut self, env: &mut Env, start: V3, groups: usize) {
+        let size = env.city.size;
         for g in 0..groups {
             let r = &mut *env.rng;
             let nest = env.city.nests.get(g * 3).filter(|n| g < 12 && dist(mid(**n), start) > 60.0).and_then(|n| env.nav.at(*n)).filter(|&n| env.links[n as usize] != FAR);
@@ -213,7 +269,7 @@ impl Horde {
                     break n;
                 }
                 gap *= 0.9999;
-                let c = if g % 8 == 7 { [r.range(20, NX - 20), G + 1, r.range(20, NZ - 20)] } else { [r.range(A, E), G + 1, r.range(A, E)] };
+                let c = if g % 8 == 7 { [r.range(20, NX - 20), G + 1, r.range(20, NZ - 20)] } else { [r.range(size.lo(), size.hi()), G + 1, r.range(size.lo(), size.hi())] };
                 if let Some(n) = env.nav.at(c).filter(|&n| env.links[n as usize] != FAR)
                     && dist(mid(c), start) > 45.0 && self.groups.iter().all(|o| o.spots.first().is_none_or(|&q| dist(mid(env.nav.cells[q as usize]), mid(c)) > gap.min(40.0))) {
                         break n;
@@ -223,7 +279,7 @@ impl Horde {
             let n = [5, 3, 10, 7, 2, 9, 6, 12][g % 8];
             self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest }, n);
         }
-        self.settle(env, start, groups as f32 / GROUPS as f32);
+        self.settle(env, start, groups as f32 / (GROUPS as f32 * size.share()));
     }
 
     /// Места стаи у клетки at.
@@ -273,8 +329,12 @@ impl Horde {
     pub fn put(&mut self, i: usize, p: V3, node: u32, who: usize) {
         let b = &mut self.bodies[i];
         (b.p, b.node, b.aware, b.saw) = (p, node, 1.0, Some(p));
+        // Средняя скорость: проверка не зависит от того, какое тело попалось.
+        b.pace = 1.0;
         // Только что заметило: иначе тело, которое случайно стоит спиной, теряет человека на первом же шаге.
         (b.sees, b.since) = (true, 0.0);
+        // Кому нужен другой вид, тот ставит его после.
+        b.breed = Breed::Plain;
         b.hunt(i, who, 0.0);
     }
     /// Мёртвое тело рядом с точкой.

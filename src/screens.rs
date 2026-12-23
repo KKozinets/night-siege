@@ -88,7 +88,7 @@ pub fn frame(f: &Fonts) -> Node {
 }
 
 fn setup(mut commands: Commands, f: Res<Fonts>) {
-    let veil = |s: Sheet, z: i32| (s, Inset, full(), BackgroundColor(VEIL), GlobalZIndex(z), Visibility::Hidden);
+    let veil = |s: Sheet, z: i32| (s, Inset, full(), BackgroundColor(VEIL), BorderColor::all(VEIL), GlobalZIndex(z), Visibility::Hidden);
     commands.spawn(veil(Sheet::Bag, 3)).with_children(|p| {
         if f.touch {
             pocket(p, &f);
@@ -731,7 +731,7 @@ fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, v: &View, score
     }
     line("Убито зомби".into(), e.kills.to_string());
     line("Обыскано ящиков".into(), e.searched.to_string());
-    line("Город".into(), format!("№ {}", e.setup.seed));
+    line("Город".into(), crate::menu::city(&e.setup));
     if e.players.len() > 1 {
         for (k, x) in e.players.iter().enumerate() {
             let how = x.cause.map_or("на ногах".into(), |c| c.name().to_string());

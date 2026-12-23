@@ -264,7 +264,7 @@ impl City {
                     let road = |c: &City| (0..4).all(|k| matches!(c.w.get([x + if along { k & 1 } else { k }, G, z + if along { k } else { k & 1 }]), B::Asphalt | B::Mark | B::Walk));
                     if best.is_none_or(|b: (i32, _)| gap < b.0) && road(self) {
                         let flip = self.r.chance(0.5);
-                        let paint = if model != Model::Truck { 4 } else if r.x0 < A || r.x1 > E || r.z0 < A || r.z1 > E { 3 } else { self.colour(model) };
+                        let paint = if model != Model::Truck { 4 } else if r.x0 < self.size.lo() || r.x1 > self.size.hi() || r.z0 < self.size.lo() || r.z1 > self.size.hi() { 3 } else { self.colour(model) };
                         let state = self.r.pick(&[State::Whole, State::Whole, State::DoorOpen, State::TrunkOpen, State::Smashed]);
                         let a = Auto { at: [x, G + 1, z], model, state, paint, along, flip, yaw: 0 };
                         if self.room_for(&a) {

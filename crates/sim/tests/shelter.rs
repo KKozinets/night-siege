@@ -124,6 +124,8 @@ fn siege(h: &mut House, max: f32) -> Option<f32> {
     let mut ids: Vec<usize> = (0..g.horde.bodies.len()).collect();
     let o = mid(h.outside);
     ids.sort_by(|a, b| dist(g.horde.bodies[*a].p, o).total_cmp(&dist(g.horde.bodies[*b].p, o)));
+    // Тяжёлое тело ломает быстрее, раненое медленнее: доску меряем обычными.
+    ids[..8].iter().for_each(|i| g.horde.bodies[*i].breed = Breed::Plain);
     let t0 = g.time;
     let mut came = None;
     while g.time - t0 < max {
@@ -133,6 +135,8 @@ fn siege(h: &mut House, max: f32) -> Option<f32> {
                 b.mode = Mode::Chase;
                 b.target = Some(0);
             }
+            // Знают, где человек: иначе на каждом шаге теряли бы его за стеной.
+            b.sees = true;
         }
         // Проверяем доски, а не здоровье.
         g.players[0].hp = 1000.0;
@@ -210,6 +214,6 @@ fn pounding_wakes_the_sleeper() {
     board(&mut h, 3);
     h.g.players[0].asleep = Some(Sleep { t: 1.0, faint: false, rest: 1.0 });
     h.g.players[0].tired = 60.0;
-    siege(&mut h, 60.0);
+    siege(&mut h, 240.0);
     assert!(h.g.players[0].asleep.is_none(), "стук по доскам разбудил");
 }

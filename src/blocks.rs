@@ -152,6 +152,8 @@ pub enum L {
     Leftover,
     Cold,
     ColdLeft,
+    /// Решётка на окне.
+    Grille,
     // Дальше только то, что качается на ветру: шейдер узнаёт эти слои по номеру. Новые неподвижные слои — выше.
     /// Пучок травы, ветка листьев, ветка хвои.
     Tuft,
@@ -167,7 +169,7 @@ pub const ALL: [L; LAYERS] = {
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
         CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, PaperE, PaperF, PaperG, PaperH, PaperI, PaperJ, DadoG, DadoB, DadoT, TileW, TileB, Lining, LogIn, Plaster, Swatch, Art, SofaB, SofaC, BlanketB, BlanketC, DrapeA, DrapeB, Rug, Veneer, VeneerD, CabinetB, WardrobeB, Carton, Trim, Tin, Kerb,
-        CarE, CarF, CarG, CarH, CarSoot, Livery, Iron, Picket, Profile, Bloom, Hollow, Leftover, Cold, ColdLeft,
+        CarE, CarF, CarG, CarH, CarSoot, Livery, Iron, Picket, Profile, Bloom, Hollow, Leftover, Cold, ColdLeft, Grille,
         Tuft, Sprig, Twig,
     ]
 };
@@ -182,7 +184,7 @@ impl L {
     pub fn span(self) -> f32 {
         use L::*;
         match self {
-            GrassSide | MarkX | MarkZ | Rail | Glass | Fence | Iron | Picket | Profile | Bloom | Ladder | LogEnd | Board | Tuft | Sprig | Twig => 1.0,
+            GrassSide | MarkX | MarkZ | Rail | Glass | Fence | Iron | Picket | Profile | Bloom | Ladder | LogEnd | Board | Grille | Tuft | Sprig | Twig => 1.0,
             Grass | Dirt | Sand | Asphalt | Water | Snow | Moss | Burnt | Slime => 4.0,
             _ => 2.0,
         }
@@ -519,9 +521,9 @@ pub fn wall_along_x(c: Cell, get: &impl Fn(Cell) -> B, same: impl Fn(B) -> bool)
     };
     n([1, 0, 0]) + n([-1, 0, 0]) >= n([0, 0, 1]) + n([0, 0, -1])
 }
-/// Оконный проём: стекло или доски на нём.
+/// Оконный проём: стекло, за решёткой тоже, или доски на нём.
 pub fn pane(b: B) -> bool {
-    matches!(b, B::Glass | B::Planks)
+    matches!(b, B::Glass | B::Grate | B::Planks)
 }
 pub fn is_door(b: B) -> bool {
     matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards)
@@ -635,9 +637,16 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             };
             s.pieces.push(if along { leaf } else { leaf.turn(1) });
         }
-        B::Glass => {
+        B::Glass | B::Grate => {
             let y = [0.0, 1.0];
-            s.sheets.push(if wall_along_x(c, get, pane) { Sheet { a: [0.0, 0.5], b: [1.0, 0.5], y, layer: L::Glass } } else { Sheet { a: [0.5, 0.0], b: [0.5, 1.0], y, layer: L::Glass } });
+            let along = wall_along_x(c, get, pane);
+            let at = |t: f32, layer: L| if along { Sheet { a: [0.0, t], b: [1.0, t], y, layer } } else { Sheet { a: [t, 0.0], b: [t, 1.0], y, layer } };
+            s.sheets.push(at(0.5, L::Glass));
+            if b == B::Grate {
+                // Прутья со стороны улицы: там под стеной нет настеленного пола.
+                let room = |d: i32| get(if along { [c[0], world::G, c[2] + d] } else { [c[0] + d, world::G, c[2]] }).floor();
+                s.sheets.push(at(if room(1) && !room(-1) { 0.06 } else { 0.94 }, L::Grille));
+            }
         }
         B::Planks => {
             // Три доски вразнобой на двух стойках, между ними щели.

@@ -246,9 +246,22 @@ impl Probe {
             marks: k.marks.iter().filter(|m| m.what != "шум").map(|m| (over(mid(m.at)), m.what.clone(), g.time - m.t)).collect(),
             author: m.author.clone(),
             thought: m.thought.clone(),
-            model: [if m.spend().requests > 0 { m.spend().text() } else { String::new() }, m.error.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"),
+            model: [cost(m, g.time), asked(m), m.error.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"),
         }
     }
+}
+
+/// Расход модели за партию и за час такой игры (U-12).
+fn cost(m: &Mind, time: f32) -> String {
+    let s = m.spend();
+    if s.requests == 0 {
+        return String::new();
+    }
+    let hour = s.hour(time).filter(|h| *h > 0.0).map(|h| format!(", за час игры ${h:.2}")).unwrap_or_default();
+    s.text() + &hour
+}
+fn asked(m: &Mind) -> String {
+    if m.questions.is_empty() { String::new() } else { format!("перед ответом спросила: {}", m.questions.join("; ")) }
 }
 
 /// Какой кусок мира на карте: середина и ширина, блоков.
@@ -258,8 +271,8 @@ struct Frame {
     wide: f32,
 }
 impl Frame {
-    fn city() -> Self {
-        Frame { mid: [(citygen::A + citygen::E) as f32 / 2.0; 2], wide: (citygen::E - citygen::A) as f32 + 100.0 }
+    fn city(size: sim::Size) -> Self {
+        Frame { mid: [(size.lo() + size.hi()) as f32 / 2.0; 2], wide: size.side() as f32 + 100.0 }
     }
     fn around(p: [f32; 2]) -> Self {
         // Целые блоки: карта не дрожит, когда человек стоит.
@@ -570,7 +583,7 @@ fn show_scene(
     };
     let me = s.me();
     let at = scene.people.get(me).map_or([0.0; 2], |p| p.at);
-    let f = if *open == Open::City { Frame::city() } else { Frame::around(at) };
+    let f = if *open == Open::City { Frame::city(s.city().size) } else { Frame::around(at) };
     if shown.as_ref().is_some_and(|(old, g)| Arc::ptr_eq(old, &scene) && *g == f) {
         return;
     }
@@ -648,7 +661,7 @@ mod tests {
         let sum: f32 = s.out.iter().sum::<f32>() + s.houses.iter().map(|h| h.chance).sum::<f32>();
         assert!((sum - 1.0).abs() < 0.01, "вероятности одного человека дают {sum}");
         let town = plan::draw(&g.c);
-        for (name, f) in [("город", Frame::city()), ("округа", Frame::around(s.people[0].at))] {
+        for (name, f) in [("город", Frame::city(g.c.size)), ("округа", Frame::around(s.people[0].at))] {
             let px = paint(&town, &s, f);
             assert_eq!(px.len(), SIDE * SIDE * 4);
             if let Ok(to) = std::env::var("HIVE_MAP") {

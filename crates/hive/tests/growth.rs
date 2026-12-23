@@ -52,16 +52,23 @@ fn hearing_sharpens_with_time() {
         g.lived = lived;
         g.step(DT, &[]);
         // Засада и так слышит дальше.
-        g.horde.groups[0].task = horde::Task::Rest;
-        let at = g.horde.bodies[0].p;
+        g.horde.groups.iter_mut().for_each(|g| g.task = horde::Task::Rest);
+        let far = g.rules.sound(Sound::Window).radius * 1.2;
+        // Тело и звон, между которыми только улица: ни стены, ни дома, ни реки.
+        let Game { horde, c, rules, nav, .. } = &mut g;
+        let around = |at: V3| [[far, 0.0], [-far, 0.0], [0.0, far], [0.0, -far]].map(|d| [at[0] + d[0], at[1], at[2] + d[1]]);
+        let (k, to) = (0..horde.bodies.len())
+            .find_map(|k| {
+                let at = horde.bodies[k].p;
+                around(at).into_iter().find(|p| nav.snap(cell(*p)).is_some() && horde.loudness(&c.w, &rules.horde, *p, 100.0, at) > 99.0 - far).map(|p| (k, p))
+            })
+            .expect("рядом есть улица");
+        g.horde.bodies.swap(0, k);
+        // Слепые слышат дальше, свежие реагируют живее: меряем на обычном.
+        g.horde.bodies[0].breed = Breed::Plain;
         for b in &mut g.horde.bodies[1..] {
             b.p = [8.5, 9.0, 8.5];
         }
-        let r = g.rules.sound(Sound::Window).radius;
-        // Звон с той стороны, где есть куда идти: не в стене и не в реке.
-        let far = r * 1.2;
-        let to = [[far, 0.0], [-far, 0.0], [0.0, far], [0.0, -far]].map(|d| [at[0] + d[0], at[1], at[2] + d[1]]);
-        let to = to.into_iter().find(|p| g.nav.snap(cell(*p)).is_some()).expect("рядом есть улица");
         g.sound(to, Sound::Window);
         matches!(g.horde.bodies[0].mode, Mode::Look { .. })
     };
