@@ -104,7 +104,8 @@ fn blow(mut commands: Commands, time: Res<Time>, kit: Res<Kit>, mut new: ResMut<
         }
         let keep = (-p.drag * dt).exp();
         p.v = p.v * keep + Vec3::Y * p.lift * dt;
-        p.at += p.v * dt;
+        let v = p.v;
+        p.at += v * dt;
         // Рождается не сразу полным, тает дольше, чем растёт.
         let solid = p.thin * (part * 9.0).min(1.0) * (1.0 - part).powf(1.4);
         let step = ((solid * STEPS as f32) as usize).min(STEPS - 1);

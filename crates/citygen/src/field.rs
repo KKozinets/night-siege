@@ -153,13 +153,13 @@ impl City {
         let (wall, town) = span(p, b.way());
         let (u0, u1) = (wall.min(town), wall.max(town));
         let mut f = Field { strip: vec![b.strip], apron: vec![b.apron], run: [at(wall, G + 1, (STRIP.0 + STRIP.1) / 2), at(town, G + 1, (STRIP.0 + STRIP.1) / 2)], ..Default::default() };
-        // Полоса из плит, осевая и пороги белой краской, обочины из гравия.
+        // Полоса из асфальта, осевая и пороги белой краской, обочины из гравия.
         for u in u0 - 2..=u1 + 2 {
             for v in STRIP.0 - 2..=STRIP.1 + 2 {
                 let edge = !(STRIP.0..=STRIP.1).contains(&v) || u < u0 || u > u1;
                 let mid = v == (STRIP.0 + STRIP.1) / 2 && (u - u0) % 12 < 7;
                 let start = ((3..8).contains(&(u - u0)) || (3..8).contains(&(u1 - u))) && (v - STRIP.0) % 2 == 1;
-                self.put(p, u, G, v, if edge { B::Gravel } else if mid || start { B::Mark } else { B::Concrete });
+                self.put(p, u, G, v, if edge { B::Gravel } else if mid || start { B::Mark } else { B::Asphalt });
             }
         }
         for u in APRON[0]..=APRON[2] {
@@ -240,7 +240,8 @@ impl City {
             // На ту обочину, что ближе, но не к стоянке: там самолёт выезжает.
             let front = (APRON[0] - 6..=APRON[2] + 6).contains(&u);
             let far = front || 2 * v + across > STRIP.0 + STRIP.1;
-            let to = if far { STRIP.1 + 2 } else { STRIP.0 - 1 - across };
+            // Дальше гравия и низких огней, что стоят на нём.
+            let to = if far { STRIP.1 + 3 } else { STRIP.0 - 2 - across };
             let (a, b) = (p.at(u, v), p.at(u, to));
             for x in r.x0..=r.x1 {
                 for z in r.z0..=r.z1 {

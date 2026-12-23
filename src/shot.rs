@@ -7,6 +7,7 @@
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
 //! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--strip 5.5` (на полосе убрано пять вещей, шестая сдвинута наполовину), `--plane 0..3` (самолёт под чехлом, собран, холодный мотор, прогрет и горят прожекторы), `--wait 60` (кадров на движение перед снимком).
 //! `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
@@ -47,6 +48,8 @@ pub struct Shot {
     parade: u8,
     /// Доля удара от первого лица, на которой снять кадр.
     swing: Option<f32>,
+    /// Сколько кадров дать моделям на движение перед снимком.
+    settle: u32,
     /// Сколько кадров замерить после снимка.
     frames: u32,
     /// С какой скоростью лететь вперёд во время замера, м/с.
@@ -184,6 +187,9 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--go" => s.go = num(value()?)?,
             "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,
+            "--strip" => s.stage.strip = Some(num(value()?)?),
+            "--plane" => s.stage.plane = Some(num(value()?)? as u8),
+            "--wait" => s.settle = num(value()?)? as u32,
             "--row" => s.row = true,
             "--guide" => {
                 let v = value()?;
@@ -296,11 +302,13 @@ fn run(
         q.wait = Some(0);
         return;
     }
-    if n == 8 && !crate::canvas::drawn() {
+    // Пока ждём движения, кадры идут, а партия стоит.
+    let taken = 8 + shot.settle;
+    if n == taken && !crate::canvas::drawn() {
         return;
     }
     q.wait = Some(n + 1);
-    if (11..=11 + shot.frames).contains(&n) {
+    if (taken + 3..=taken + 3 + shot.frames).contains(&n) {
         began.push(std::time::Instant::now());
         meter.note();
         if let (Some([x, y, z, yaw, pitch]), true) = (shot.stage.at, shot.go > 0.0) {
@@ -309,10 +317,10 @@ fn run(
             s.stage(&Stage { at: Some([x - yaw.sin() * way, y, z - yaw.cos() * way, yaw, pitch]), ..default() });
         }
     }
-    if n == 8 {
+    if n == taken {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path));
         q.asked = true;
-    } else if n > 11 + shot.frames && busy.is_empty() {
+    } else if n > taken + 3 + shot.frames && busy.is_empty() {
         let mut ms: Vec<f32> = began.windows(2).map(|w| (w[1] - w[0]).as_secs_f32() * 1000.0).collect();
         began.clear();
         if !ms.is_empty() {

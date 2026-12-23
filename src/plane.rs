@@ -119,7 +119,7 @@ struct Motion {
 // ---------- Краски ----------
 
 const OLIVE: Ink = Ink::new([0.088, 0.107, 0.058], Stuff::Paint).rough(0.7);
-const BELLY: Ink = Ink::new([0.24, 0.32, 0.37], Stuff::Paint).rough(0.7);
+const BELLY: Ink = Ink::new([0.24, 0.32, 0.37], Stuff::Rubber).rough(0.7);
 const DARK: Ink = Ink::new([0.020, 0.021, 0.022], Stuff::Paint).rough(0.8);
 const SEAM: Ink = Ink::new([0.028, 0.032, 0.022], Stuff::Paint).rough(0.85);
 const STEEL: Ink = Ink::new([0.36, 0.37, 0.38], Stuff::Steel);
@@ -130,7 +130,7 @@ const YELLOW: Ink = Ink::new([0.52, 0.34, 0.03], Stuff::Paint);
 const RED: Ink = Ink::new([0.38, 0.03, 0.02], Stuff::Paint);
 const CABIN_LOW: Ink = Ink::new([0.20, 0.26, 0.23], Stuff::Paint).rough(0.8);
 const CABIN_HIGH: Ink = Ink::new([0.42, 0.45, 0.42], Stuff::Paint).rough(0.8);
-const CANVAS: Ink = Ink::new([0.17, 0.155, 0.10], Stuff::Cloth);
+const CANVAS: Ink = Ink::new([0.125, 0.118, 0.075], Stuff::Cloth);
 const LEATHER: Ink = Ink::new([0.085, 0.050, 0.030], Stuff::Rubber).rough(0.55);
 const ROPE: Ink = Ink::new([0.30, 0.25, 0.16], Stuff::Cloth);
 
@@ -325,7 +325,8 @@ impl Wing {
                 let n = 0.9 + 0.12 * noise(p * 2.1);
                 c = Ink { color: BELLY.color.map(|v| v * n), ..BELLY };
             }
-            // На нервюрах краска вытерта.
+            // Полотно, а не железо: сколов на нём нет. На нервюрах краска вытерта.
+            c.stuff = Stuff::Rubber;
             if all[i].1 { c.dim(0.93) } else { c }
         }, |_, _| Cell::Skin);
         for end in [&rows[0], &rows[rows.len() - 1]] {
@@ -335,7 +336,7 @@ impl Wing {
     /// Щель на крыле от x0 до x1 по доле хорды.
     fn slit(&self, s: &mut Solid, x: [f32; 2], c: [f32; 2], top: bool, ink: Ink) {
         let n = ((x[1] - x[0]).abs() / 0.72).ceil().max(1.0) as usize;
-        let rows: Vec<Vec<Vec3>> = (0..=n).map(|i| x[0] + (x[1] - x[0]) * i as f32 / n as f32).map(|x| c.map(|c| self.on(x, c, top, 0.004, 0.0)).to_vec()).collect();
+        let rows: Vec<Vec<Vec3>> = (0..=n).map(|i| x[0] + (x[1] - x[0]) * i as f32 / n as f32).map(|x| c.map(|c| self.on(x, c, top, 0.007, 0.0)).to_vec()).collect();
         skin(s, &rows, false, if top != (x[1] < x[0]) { -1.0 } else { 1.0 }, |_, _, _| ink, |_, _| Cell::Skin);
     }
 }
@@ -808,7 +809,7 @@ fn cover() -> Solid {
     let mut s = Solid::default();
     // Сечения чехла: s, середина, полуширина, полувысота, угловатость. Перед закрыт за винтом.
     let list = [(0.70, 2.15, 0.52, 0.52, 2.0), (0.72, 2.15, 0.74, 0.74, 2.0), (0.95, 2.14, 0.84, 0.85, 2.0), (1.20, 2.13, 0.86, 0.88, 2.0), (1.45, 2.12, 0.85, 0.87, 2.0), (1.70, 2.12, 0.87, 0.89, 2.1), (1.95, 2.12, 0.85, 0.88, 2.1), (2.15, 2.12, 0.84, 0.86, 2.2), (2.45, 2.14, 0.88, 0.88, 2.4), (2.75, 2.18, 0.93, 0.92, 2.6), (3.00, 2.22, 0.99, 0.98, 2.8), (3.20, 2.26, 1.06, 1.10, 2.9), (3.45, 2.26, 1.09, 1.22, 3.0), (3.75, 2.26, 1.10, 1.27, 3.2), (4.02, 2.26, 1.09, 1.27, 3.2), (4.20, 2.26, 1.02, 1.05, 3.2)];
-    let n = 30;
+    let n = 44;
     let strap = |z: f32| [0.95, 1.95, 3.45].iter().any(|s: &f32| (s - z).abs() < 0.02);
     let rows: Vec<Vec<Vec3>> = list
         .iter()
@@ -821,7 +822,7 @@ fn cover() -> Solid {
                     let d = Vec3::new(cos, sin, 0.0);
                     let raw = at(cos.signum() * hw * cos.abs().powf(p), cy + sin.signum() * hh * sin.abs().powf(p), z);
                     // Складки сбегают вниз от верха, у ремней ткань прижата.
-                    let fold = noise(Vec3::new(a * 5.0, z * 2.2, 4.0)) * 0.030 + noise(Vec3::new(a * 11.0, z * 5.0, 9.0)) * 0.014;
+                    let fold = noise(Vec3::new(a * 6.0, z * 1.6, 4.0)) * 0.045 + noise(Vec3::new(a * 12.0, z * 4.0, 9.0)) * 0.022;
                     let slack = 0.035 + 0.035 * (-sin).max(0.0);
                     raw + d * if strap(z) { 0.012 } else { slack + fold }
                 })

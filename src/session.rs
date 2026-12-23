@@ -230,6 +230,10 @@ pub struct Stage {
     pub end: bool,
     /// Ещё трое: рядом, поодаль и далеко без сил.
     pub mates: bool,
+    /// Полоса: сколько вещей с начала списка убрано, дробная часть — насколько сдвинута следующая.
+    pub strip: Option<f32>,
+    /// Самолёт: 0 под чехлом, 1 всё поставлено, 2 холодный мотор, 3 прогрет, горят прожекторы.
+    pub plane: Option<u8>,
     /// Улей говорит эти слова.
     pub say: Option<String>,
 }
@@ -453,6 +457,16 @@ impl Session {
             (w.sky, w.power, w.left) = (sky, 1.0, 1e9);
             let (wet, fog) = (matches!(sky, sim::Sky::Rain | sim::Sky::Storm) as u8 as f32, (sky == sim::Sky::Fog) as u8 as f32);
             w.air = Air { cloud: wet, rain: wet, fog };
+        }
+        if let Some(n) = s.strip {
+            for i in 0..g.story.cleared.len() {
+                let part = (n - i as f32).clamp(0.0, 1.0);
+                (g.story.cleared[i], g.story.hauled[i]) = (part >= 1.0, part);
+            }
+        }
+        if let Some(n) = s.plane {
+            let all: Vec<u32> = g.rules.story.needs.iter().map(|need| if n > 0 { need.1 } else { 0 }).collect();
+            (g.story.fitted, g.story.motor, g.story.warm, g.story.lamps) = (all, n > 1, if n > 2 { 1.0 } else { 0.05 }, if n > 2 { 900.0 } else { 0.0 });
         }
         let p = &mut g.players[0];
         if let Some([x, y, z, yaw, pitch]) = s.at {
