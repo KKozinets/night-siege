@@ -41,6 +41,7 @@ edition = "2024"
 world = { path = "crates/world" }
 citygen = { path = "crates/citygen" }
 horde = { path = "crates/horde" }
+lang = { path = "crates/lang" }
 sim = { path = "crates/sim" }
 hive = { path = "crates/hive" }
 net = { path = "crates/net" }

@@ -1,0 +1,8 @@
+[package]
+name = "lang"
+version.workspace = true
+edition.workspace = true
+description = "Тексты игры на всех языках: файлы папки lang/ зашиты в программу, ключи проверяются при сборке."
+
+[lints]
+workspace = true
