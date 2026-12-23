@@ -31,6 +31,7 @@ mod stories;
 mod tales;
 mod trade;
 mod villa;
+mod tales;
 
 pub use army::UNIT;
 pub use autos::*;
