@@ -223,9 +223,18 @@ impl City {
                 }
             }
         }
+        // Перекрытие под крышей: у каждой части своё, над верхним этажом. Без него между стеной и скатом видно небо.
+        for u in 0..w {
+            for v in 0..d {
+                let Some(f) = (0..floors).rev().find(|&f| foot(f, u, v)) else { continue };
+                let rim = (-1..=1).any(|a| (-1..=1).any(|b| !foot(f, u + a, v + b)));
+                self.put(p, u, y0 + f * FLOOR + 3, v, if rim { look.wall } else { B::Floor });
+            }
+        }
+        // На чердак поднимаются только там, где под коньком можно выпрямиться.
+        let attic = hall.is_some() && matches!(main_top, Top::Gable | Top::Mansard) && main.d() >= 9 && !look.soft;
         if let Some(h) = hall {
             let v = self.rise_at(main);
-            let attic = matches!(main_top, Top::Gable | Top::Mansard) && main.d() >= 9 && !look.soft;
             for f in 0..if attic { floors } else { floors - 1 } {
                 (h.x0..=h.x1 - 2).for_each(|u| self.flight(p, y0 + f * FLOOR, (u, v), (0, 1)));
             }
@@ -237,7 +246,10 @@ impl City {
 
         // Крыши: сначала низкие части, их скаты упираются в стены высоких.
         for n in 1..=floors {
-            let mut parts: Vec<Part> = vols.iter().filter(|v| v.floors == n).map(|v| Part::new(if v.top == Top::Across && !v.car && v.r.z0 < main.z0 && n == floors { Rect::new(v.r.x0, v.r.z0, v.r.x1, (main.z0 + main.z1) / 2) } else { v.r }, v.top, look.soft)).collect();
+            // Крыло той же высоты тянется до конька главной части: чердак у них общий.
+            let mid = (main.z0 + main.z1) / 2;
+            let reach = |v: &Vol| if v.top != Top::Across || v.car || n < floors { v.r } else if v.r.z0 < main.z0 { Rect::new(v.r.x0, v.r.z0, v.r.x1, mid) } else if v.r.z1 > main.z1 { Rect::new(v.r.x0, mid, v.r.x1, v.r.z1) } else { v.r };
+            let mut parts: Vec<Part> = vols.iter().filter(|v| v.floors == n).map(|v| Part::new(reach(v), v.top, look.soft)).collect();
             if n == floors && main_top != Top::Hip && main.d() >= 10 {
                 for k in 0..self.r.range(0, 1 + main.w() / 6) {
                     let u = main.x0 + 3 + k * 5 + self.r.range(0, 2);
@@ -249,11 +261,12 @@ impl City {
             self.cap(p, &parts, y0 + n * FLOOR, (look.tiles, look.wall), n < floors, &|u, v| foot(n, u, v));
         }
         let top = y0 + floors * FLOOR;
-        if stairs && !look.soft {
+        if attic {
             for _ in 0..2 {
                 self.loft(p, main, top, Rect::new(hu - 1, main.z0, hu + hw, main.z1), Kind::Village);
             }
         }
+        self.attics(p, (w, d), top, look.wall, &|u, v| foot(floors - 1, u, v));
         // Труба над серединой дома.
         if self.r.chance(0.7) {
             let (u, v) = (self.r.range(main.x1 - 5, main.x1 - 2), (main.z0 + main.z1) / 2 + 1);
