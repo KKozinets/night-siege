@@ -407,7 +407,7 @@ pub(crate) fn build(x: &Ctx, y0: i32, out: &mut Out) {
                     rooftop(x, c, out);
                     eave(x, c, out);
                 }
-                let Some(s) = x.style(c) else { continue };
+                let Some(s) = x.wall(c) else { continue };
                 let bare = SIDES.map(|d| !full(x.get(add(c, DIRS[d]))));
                 if bare == [false; 4] {
                     continue;
