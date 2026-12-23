@@ -117,19 +117,23 @@ impl City {
         let wing = |c: &mut City, n: i32| c.r.range((n - 9 - 9).max(6), (n - 9 - 6).min(9) + 1);
         let (u0, v0) = (wing(self, w), wing(self, d));
         let (u1, v1) = (u0 + 8, v0 + 8);
-        self.mass(p, (w, d), floors, look, false, |u, v| (u0..=u1).contains(&u) || (v0..=v1).contains(&v));
+        // Переднее и заднее крыло бывают шире холла, каждое по-своему: иначе во всех башнях города одна и та же квартира.
+        // У бокового крыла остаётся хотя бы три клетки, где видно, что дом стоит крестом.
+        let [near, far] = [(); 2].map(|_| [u0, w - 1 - u1].map(|n| self.r.range(0, (n - 2).min(4))));
+        let (near, far) = ((u0 - near[0], u1 + near[1]), (u0 - far[0], u1 + far[1]));
+        self.mass(p, (w, d), floors, look, false, |u, v| (v0..=v1).contains(&v) || if v < v0 { near.0 <= u && u <= near.1 } else { far.0 <= u && u <= far.1 });
         let pier = |along: bool, k: i32| !look.panes.at(k, if along { w } else { d });
         let (cu, cv) = (u0 + 4, v0 + 4);
         for f in 0..floors {
             let y = G + 1 + f * FLOOR;
-            for (a, b) in [((u0 + 1, v0), (u1 - 1, v0)), ((u0 + 1, v1), (u1 - 1, v1)), ((u0, v0 + 1), (u0, v1 - 1)), ((u1, v0 + 1), (u1, v1 - 1))] {
+            for (a, b) in [((near.0 + 1, v0), (near.1 - 1, v0)), ((far.0 + 1, v1), (far.1 - 1, v1)), ((u0, v0 + 1), (u0, v1 - 1)), ((u1, v0 + 1), (u1, v1 - 1))] {
                 self.inner_wall(p, y, a, b);
             }
             // У боковых стен холла марши: дверь только у площадок.
             let ends = [v0 + 1, v0 + 2, v0 + 6, v0 + 7];
             let arms = [
-                (Rect::new(u0 + 1, 1, u1 - 1, v0 - 1), (self.r.range(u0 + 2, u1 - 1), v0), (0, -1)),
-                (Rect::new(u0 + 1, v1 + 1, u1 - 1, d - 2), (self.r.range(u0 + 2, u1 - 1), v1), (0, 1)),
+                (Rect::new(near.0 + 1, 1, near.1 - 1, v0 - 1), (self.r.range(u0 + 2, u1 - 1), v0), (0, -1)),
+                (Rect::new(far.0 + 1, v1 + 1, far.1 - 1, d - 2), (self.r.range(u0 + 2, u1 - 1), v1), (0, 1)),
                 (Rect::new(1, v0 + 1, u0 - 1, v1 - 1), (u0, self.r.pick(&ends)), (-1, 0)),
                 (Rect::new(u1 + 1, v0 + 1, w - 2, v1 - 1), (u1, self.r.pick(&ends)), (1, 0)),
             ];
