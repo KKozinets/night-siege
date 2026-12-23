@@ -142,6 +142,11 @@ pub enum L {
     CarH,
     CarSoot,
     Livery,
+    /// Заборы на всю клетку и цветы клумбы.
+    Iron,
+    Picket,
+    Profile,
+    Bloom,
     // Дальше только то, что качается на ветру: шейдер узнаёт эти слои по номеру. Новые неподвижные слои — выше.
     /// Пучок травы, ветка листьев, ветка хвои.
     Tuft,
@@ -157,7 +162,7 @@ pub const ALL: [L; LAYERS] = {
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
         CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, PaperE, PaperF, PaperG, PaperH, PaperI, PaperJ, DadoG, DadoB, DadoT, TileW, TileB, Lining, LogIn, Plaster, Swatch, Art, SofaB, SofaC, BlanketB, BlanketC, DrapeA, DrapeB, Rug, Veneer, VeneerD, CabinetB, WardrobeB, Carton, Trim, Tin, Kerb,
-        CarE, CarF, CarG, CarH, CarSoot, Livery,
+        CarE, CarF, CarG, CarH, CarSoot, Livery, Iron, Picket, Profile, Bloom,
         Tuft, Sprig, Twig,
     ]
 };
@@ -172,7 +177,7 @@ impl L {
     pub fn span(self) -> f32 {
         use L::*;
         match self {
-            GrassSide | MarkX | MarkZ | Rail | Glass | Fence | Ladder | LogEnd | Board | Tuft | Sprig | Twig => 1.0,
+            GrassSide | MarkX | MarkZ | Rail | Glass | Fence | Iron | Picket | Profile | Bloom | Ladder | LogEnd | Board | Tuft | Sprig | Twig => 1.0,
             Grass | Dirt | Sand | Asphalt | Water | Snow | Moss | Burnt | Slime => 4.0,
             _ => 2.0,
         }
@@ -202,7 +207,7 @@ pub fn shaped(b: B) -> bool {
 }
 /// Видно ли форму снаружи дома, даже если над ней крыша.
 pub fn outer(b: B) -> bool {
-    is_door(b) || pane(b) || b == B::Fence
+    is_door(b) || pane(b) || b.rail() || b == B::Profile
 }
 /// Проходит ли свет.
 pub fn lets_light(b: B) -> bool {
@@ -505,24 +510,52 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
                 put([0.0, y, z], [1.0, y + 0.27, z + 0.06], L::Board);
             }
         }
-        B::Fence => {
+        B::Fence | B::Iron | B::Picket => {
+            let layer = match b {
+                B::Iron => L::Iron,
+                B::Picket => L::Picket,
+                _ => L::Fence,
+            };
             let link = |d: Cell| {
                 let n = get(add(c, d));
-                n == B::Fence || full(n)
+                n.rail() || n == B::Profile || full(n)
             };
             let y = [0.0, 1.0];
             let n = TURNS.map(link);
             if n[1] || n[3] || !(n[0] || n[2]) {
                 let (a, e) = if n[1] || n[3] { (if n[3] { 0.0 } else { 0.5 }, if n[1] { 1.0 } else { 0.5 }) } else { (0.0, 1.0) };
-                s.sheets.push(Sheet { a: [a, 0.5], b: [e, 0.5], y, layer: L::Fence });
+                s.sheets.push(Sheet { a: [a, 0.5], b: [e, 0.5], y, layer });
             }
             if n[0] || n[2] {
-                s.sheets.push(Sheet { a: [0.5, if n[2] { 0.0 } else { 0.5 }], b: [0.5, if n[0] { 1.0 } else { 0.5 }], y, layer: L::Fence });
+                s.sheets.push(Sheet { a: [0.5, if n[2] { 0.0 } else { 0.5 }], b: [0.5, if n[0] { 1.0 } else { 0.5 }], y, layer });
             }
             // Столб через клетку и на углах.
             if (c[0] + c[2]) & 1 == 0 || (n[0] || n[2]) && (n[1] || n[3]) {
-                s.pieces.push(brick([0.44, 0.0, 0.44], [0.56, 1.0, 0.56], L::Metal));
+                s.pieces.push(brick([0.44, 0.0, 0.44], [0.56, 1.0, 0.56], if b == B::Picket { L::WoodD } else { L::Metal }));
             }
+        }
+        B::Profile => {
+            let link = TURNS.map(|d| {
+                let n = get(add(c, d));
+                n.rail() || n == b || full(n)
+            });
+            let (z, x) = (link[0] || link[2], link[1] || link[3] || !(link[0] || link[2]));
+            if x {
+                s.pieces.push(brick([if link[3] || !z { 0.0 } else { 0.5 }, 0.0, 0.48], [if link[1] || !z { 1.0 } else { 0.5 }, 1.0, 0.52], L::Profile));
+            }
+            if z {
+                s.pieces.push(brick([0.48, 0.0, if link[2] || !x { 0.0 } else { 0.5 }], [0.52, 1.0, if link[0] || !x { 1.0 } else { 0.5 }], L::Profile));
+            }
+            // Труба, на которой держится лист.
+            if (c[0] + c[2]) & 1 == 0 || x && z {
+                s.pieces.push(brick([0.45, 0.0, 0.45], [0.55, 1.0, 0.55], L::Metal));
+            }
+        }
+        B::Flowers => {
+            let j = (hash(c) & 15) as f32 / 100.0;
+            let y = [0.0, 0.42 + j];
+            s.sheets.push(Sheet { a: [0.02 + j, 0.05], b: [0.98, 0.95 - j], y, layer: L::Bloom });
+            s.sheets.push(Sheet { a: [0.02, 0.95 - j], b: [0.98 - j, 0.05], y, layer: L::Bloom });
         }
         B::Ladder => {
             // Висит на стене: спиной к ближайшему целому блоку.

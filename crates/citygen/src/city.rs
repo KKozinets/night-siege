@@ -502,7 +502,7 @@ impl City {
                     continue;
                 }
                 // Нижние ветви ели шире и ниже: у входа и у забора растёт только лиственное.
-                let fence = (-3..=3).any(|a| (-3..=3).any(|b| self.w.get([x + a, t + 1, z + b]) == B::Fence));
+                let fence = (-3..=3).any(|a| (-3..=3).any(|b| matches!(self.w.get([x + a, t + 1, z + b]), B::Fence | B::Iron | B::Picket | B::Profile)));
                 if self.r.chance(0.35 + (t - G) as f32 * 0.04) && !fence && !self.by_door(x, t + 1, z, 5) { self.pine(x, t, z) } else { self.tree_at(x, t, z) }
             }
         }
@@ -578,10 +578,12 @@ impl City {
         self.name(r, Kind::Village, floors, what, street);
         // Калитка напротив крыльца.
         let gate = (0..lw).find(|&u| { let c = p.at(u, 0); if face < 2 { c.0 == door.0 } else { c.1 == door.1 } }).unwrap_or(lw / 2).clamp(2, lw - 3);
+        // По забору достаток виден с улицы: кованый, штакетник или сетка, профлист.
+        let fence = [B::Profile, if self.last == Villa::Dacha { B::Fence } else { B::Picket }, B::Iron][self.rich.min(2) as usize];
         for u in 0..lw {
             for v in 0..ld {
                 if (u == 0 || u == lw - 1 || v == 0 || v == ld - 1) && !(v == 0 && (u - gate).abs() <= 1) {
-                    self.put(p, u, G + 1, v, B::Fence);
+                    self.put(p, u, G + 1, v, fence);
                 }
             }
         }
