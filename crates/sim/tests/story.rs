@@ -256,9 +256,9 @@ fn siege_comes_and_does_not_grow_with_days() {
         g.rules.story.motor.jam = 1000;
         hold(&mut g, &[0], start + 0.2);
         assert!(g.horde.raid.is_some());
-        for _ in 0..200 {
+        for _ in 0..(200.0 / DT) as usize {
             g.players[0].hp = 100.0;
-            hold(&mut g, &[], 1.0);
+            hold(&mut g, &[], DT);
         }
         let waves = g.horde.raid.as_ref().map(|r| r.waves()).unwrap_or_default();
         assert_eq!(waves, (4, 4), "день {day}");
