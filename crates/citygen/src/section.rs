@@ -637,8 +637,9 @@ impl City {
                     k += 1;
                 }
                 let touch: Vec<_> = gate.iter().copied().filter(|(g, _)| SIDES.iter().any(|s| q.contains(&(g.0 + s.0, g.1 + s.1)))).collect();
-                if let Some(&(_, n)) = touch.iter().find(|(g, _)| self.look(p, g.0, y, g.1) == B::Air) {
-                    self.unblock(p, n, y, body);
+                let ways: Vec<(i32, i32)> = touch.iter().filter(|(g, _)| self.look(p, g.0, y, g.1) == B::Air).map(|t| t.1).collect();
+                if !ways.is_empty() {
+                    self.unblock(p, ways, y, body);
                     continue;
                 }
                 match touch.iter().find(|(_, n)| self.look(p, n.0, y + 2, n.1) == B::Air) {
@@ -654,11 +655,11 @@ impl City {
         true
     }
 
-    /// Комната за выступом отрезана от дома мебелью: её убирают, пока не откроется проход. n — клетка комнаты у выступа.
-    fn unblock(&mut self, p: Pen, n: (i32, i32), y: i32, body: &dyn Fn(i32, i32) -> bool) {
+    /// Комната за выступом отрезана от дома мебелью: её убирают, пока не откроется проход. ways — клетки комнаты у выступа.
+    fn unblock(&mut self, p: Pen, ways: Vec<(i32, i32)>, y: i32, body: &dyn Fn(i32, i32) -> bool) {
         for _ in 0..3 {
-            let (mut q, mut k) = (vec![n], 0);
-            while k < q.len() && q.len() <= 5 {
+            let (mut q, mut k) = (ways.clone(), 0);
+            while k < q.len() && q.len() <= 5 + ways.len() {
                 for s in SIDES {
                     let t = (q[k].0 + s.0, q[k].1 + s.1);
                     if body(t.0, t.1) && self.look(p, t.0, y, t.1).pass() && !q.contains(&t) {
@@ -668,7 +669,7 @@ impl City {
                 k += 1;
             }
             let thing = |c: &(i32, i32)| body(c.0, c.1) && !self.look(p, c.0, y, c.1).pass() && self.look(p, c.0, y + 2, c.1) == B::Air;
-            let Some(c) = q.iter().flat_map(|c| SIDES.map(|s| (c.0 + s.0, c.1 + s.1))).find(thing).filter(|_| q.len() <= 5) else { return };
+            let Some(c) = q.iter().flat_map(|c| SIDES.map(|s| (c.0 + s.0, c.1 + s.1))).find(thing).filter(|_| q.len() <= 5 + ways.len()) else { return };
             self.clear_away(p, c.0, y, c.1);
         }
     }

@@ -247,7 +247,7 @@ impl City {
                     let w = &self.w;
                     let hangs = y > G + SAFE + 1 && !w.get([x, y - 1, z]).pass() && w.get([x, y - 2, z]) == B::Air;
                     let walls = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(a, b)| w.get([x + a, y, z + b])).into_iter().filter(|b| crate::entries::masonry(*b) && *b != B::Glass).collect::<Vec<_>>();
-                    if !(hangs || walls.len() >= 3) || !w.stand([x, y, z]) || (y + 2..NY).any(|y| w.get([x, y, z]) != B::Air) {
+                    if !(hangs || walls.len() >= 3) || !w.stand([x, y, z]) || w.rung([x, y, z]) {
                         continue;
                     }
                     let mut all = vec![[x, y, z]];
@@ -255,6 +255,10 @@ impl City {
                     while k < all.len() && all.len() <= 8 {
                         let c = all[k];
                         k += 1;
+                        if w.rung(c) {
+                            all.resize(9, c);
+                            break;
+                        }
                         for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                             let (n, up) = ([c[0] + a, c[1], c[2] + b], [c[0] + a, c[1] + 1, c[2] + b]);
                             let to = if fits(w, n) {
