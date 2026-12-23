@@ -203,10 +203,21 @@ impl Game {
             let spots = horde::around(&self.nav, n, MAX_PLAYERS * 2, 2);
             mid(self.nav.cells[spots[k % spots.len()] as usize])
         };
-        self.players.push(Player::new(p, &self.rules));
+        self.players.push(Player { yaw: self.open_side(p), ..Player::new(p, &self.rules) });
         self.horde.join();
         self.say(k, self.goal().to_string());
         Some(k)
+    }
+
+    /// Куда повернуть того, кто встал в `p`, чтобы перед глазами была комната, а не стена вплотную.
+    fn open_side(&self, p: V3) -> f32 {
+        let eye = [p[0], p[1] + 1.62, p[2]];
+        let far = |yaw: f32| {
+            let (s, c) = world::math::sin_cos(yaw);
+            self.c.w.ray(eye, [-s, 0.0, -c], 9.0, |b| !b.pass()).map_or(9.0, |h| h.2)
+        };
+        let sides = (0..8).map(|k| k as f32 * std::f32::consts::FRAC_PI_4).map(|yaw| (yaw, far(yaw)));
+        sides.reduce(|a, b| if b.1 > a.1 + 0.01 { b } else { a }).map_or(0.0, |s| s.0)
     }
 
     /// Улей в окружении этой партии.

@@ -14,6 +14,9 @@ save.workspace = true
 sim.workspace = true
 world.workspace = true
 
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [lints]
 workspace = true
 
@@ -52,6 +55,13 @@ should_implement_trait = "allow"
 
 [profile.release]
 opt-level = 3
+
+# То, что отдаётся игрокам: файл вдвое меньше, но собирается дольше.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
 
 # Город на 75 млн блоков в отладочной сборке строится минутами: свой код слегка оптимизируем, зависимости полностью.
 [profile.dev]

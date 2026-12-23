@@ -2,6 +2,8 @@
 // Запрет системных sin и atan2 бережёт одинаковый ход партии на разных машинах. Здесь они идут только в картинку
 // и звук и на ход партии не влияют.
 #![allow(clippy::disallowed_methods)]
+// Без чёрного окна рядом с игрой: журнал идёт в файл, см. `logbook`.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
 mod arms;
@@ -18,6 +20,7 @@ mod icons;
 mod input;
 mod keeper;
 mod lobby;
+mod logbook;
 mod look;
 mod map;
 mod menu;
@@ -153,12 +156,19 @@ fn main() -> AppExit {
         }
     };
     let auto = !args.shots.is_empty();
+    if !auto {
+        logbook::watch();
+    }
     // С номером города в командной строке партия начинается сразу, без него — с настроек и случайного города.
     let ready = args.seed.is_some() && !auto || args.shots.first().is_some_and(|s| !s.menu());
     let seed = args.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() % 1_000_000));
     let window = Window { title: "Night Siege".into(), resolution: args.size.into(), present_mode: PresentMode::AutoVsync, ..default() };
     let mut app = App::new();
-    let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() });
+    let mut log = bevy::log::LogPlugin::default();
+    if !auto {
+        log.custom_layer = logbook::layer;
+    }
+    let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(log);
     // Драйверы телефонов заявляют больше, чем выдерживают: просим только то, без чего картинки не будет.
     #[cfg(target_os = "android")]
     let plugins = {
@@ -179,6 +189,7 @@ fn main() -> AppExit {
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     if !auto {
+        app.add_plugins(logbook::plugin);
         app.add_systems(PreUpdate, (capture, input::gather, lobby::play.run_if(in_state(Phase::Play)), lobby::drive.run_if(not(in_state(Phase::Play)))).chain().after(bevy::input::InputSystems));
     }
     app.run()

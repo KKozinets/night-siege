@@ -174,7 +174,7 @@ fn note(on: bool) {
     // Без отметки игра работает так же, только не узнает о вылете.
     _ = if on { std::fs::create_dir_all(save::home()).and_then(|()| std::fs::write(mark(), "")) } else { std::fs::remove_file(mark()) };
 }
-fn recover(mut quality: ResMut<Quality>, mut menu: ResMut<Menu>) {
+pub fn recover(mut quality: ResMut<Quality>, mut menu: ResMut<Menu>) {
     if !mark().exists() {
         return;
     }

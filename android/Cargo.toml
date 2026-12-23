@@ -27,5 +27,6 @@ sim = { path = "../crates/sim" }
 opt-level = 3
 # Символы имён весили бы две трети файла.
 strip = "symbols"
-lto = "thin"
-codegen-units = 4
+# Файл должен быть меньше 30 МБ в APK: столько пропускают мессенджеры и почта.
+lto = "fat"
+codegen-units = 1

@@ -37,7 +37,8 @@ for abi in ${ABIS:-arm64-v8a}; do
     low=${target//-/_} up=$(echo "${target//-/_}" | tr a-z A-Z)
     export "CARGO_TARGET_${up}_LINKER=$bin/$target$api-clang$cmd" "CC_$low=$bin/$target$api-clang$cmd" "CXX_$low=$bin/$target$api-clang++$cmd" "AR_$low=$bin/llvm-ar$exe"
     # Android 15 и новее могут работать со страницами по 16 КБ.
-    export "CARGO_TARGET_${up}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
+    # Адреса внутри библиотеки в сжатой таблице (relr): без этого она на десятки мегабайт больше.
+    export "CARGO_TARGET_${up}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--gc-sections"
     cargo build --release --locked --target "$target"
     so=target/$target/release/libnight_siege.so
     "$bin/llvm-readelf$exe" -d "$so" | grep NEEDED
@@ -49,14 +50,14 @@ done
 "$tools/aapt2$exe" link -I "$jar" --manifest AndroidManifest.xml -o "$work/base.apk" "$work/res.zip"
 javac -nowarn --release 11 -classpath "$jar" -d "$work/classes" java/night/siege/Game.java
 "$tools/d8$bat" --release --min-api $api --lib "$jar" --output "$work/apk" "$work"/classes/night/siege/*.class
-# Библиотеки лежат без сжатия: система читает их прямо из APK.
+# Библиотеки сжаты: APK втрое меньше, а при установке система их распакует.
 "$py" - "$work" <<'PY'
 import os, sys, zipfile
 work = sys.argv[1]
 with zipfile.ZipFile(f"{work}/base.apk", "a") as z:
     z.write(f"{work}/apk/classes.dex", "classes.dex", zipfile.ZIP_DEFLATED)
     for abi in sorted(os.listdir(f"{work}/apk/lib")):
-        z.write(f"{work}/apk/lib/{abi}/libnight_siege.so", f"lib/{abi}/libnight_siege.so", zipfile.ZIP_STORED)
+        z.write(f"{work}/apk/lib/{abi}/libnight_siege.so", f"lib/{abi}/libnight_siege.so", zipfile.ZIP_DEFLATED, compresslevel=9)
 PY
 "$tools/zipalign$exe" -f -P 16 4 "$work/base.apk" "$work/aligned.apk"
 key=$(slash "${NIGHT_SIEGE_KEY:-$HOME/.android/night-siege.keystore}")
