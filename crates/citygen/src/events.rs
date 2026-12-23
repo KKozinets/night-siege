@@ -402,7 +402,7 @@ impl City {
                         // Глухая стена, общая с соседом.
                         y <= high
                     } else if e == 0 {
-                        y <= G + ((high - G) * (4 - t)).max(0) / 4 + rough(t, 0, 3) - 1
+                        y < G + ((high - G) * (4 - t)).max(0) / 4 + rough(t, 0, 3)
                     } else {
                         (G + 2 * FLOOR..=high).contains(&y) && t <= rough(f * 2 + i32::from(first), k / 3, 4) && (slab || b == B::Wallpaper && t == 1)
                     };
