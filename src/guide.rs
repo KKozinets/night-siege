@@ -110,14 +110,14 @@ impl Lesson {
             Walk => "Идите. Осматриваются мышью",
             Run if touch => "Отведите палец дальше, чтобы бежать: шагом от погони не уйти",
             Run => "Бегите: шагом от погони не уйти, а сил хватит ненадолго",
-            Heal => "Остановите кровь, пока она не унесла всё здоровье",
+            Heal => "Остановите кровь: пока она идёт, здоровье уходит",
             Stab => "Бейте в спину, пока вас не заметили: часто хватает одного удара",
             Crouch => "Пригнитесь: зомби заметит вас только вблизи и не услышит шагов",
             Door => "Открывайте дверь пригнувшись, тогда скрип слышно только рядом",
             Search => "Держите, пока круг не замкнётся, иначе обыск начнётся заново",
             Close => "Закройте за собой: открытую дверь зомби заметят и проверят",
             Bag => "Откройте сумку: в ней находки и раны. Время при этом идёт",
-            Board => "Прибейте доску: дверь продержится дольше, но стук услышат рядом",
+            Board => "Прибейте доску: дверь продержится дольше, но стук услышат зомби",
             Lamp => "Включите фонарик. Ночью зомби видят его издалека",
             Drink => "Попейте: пока воды мало, здоровье не восстанавливается",
         }
@@ -384,7 +384,7 @@ struct Words;
 const HIGH: f32 = 72.0;
 const LOWER: f32 = 112.0;
 /// Самая длинная строка.
-const WIDE: f32 = 760.0;
+const WIDE: f32 = 960.0;
 const NARROW: f32 = 470.0;
 
 fn setup(mut commands: Commands, f: Res<Fonts>) {
@@ -654,5 +654,21 @@ mod tests {
         assert!(h.starts_with(SHUT) && h.contains(NAIL), "{h}");
         g.c.w.set_door(c, B::DoorOpen);
         assert!(g.hint(0).unwrap().starts_with(OPEN));
+        // Открытую дверь находим сами, тем же лучом.
+        let p = &g.players[0];
+        let own = Person { p: p.p, yaw: p.yaw, pitch: p.pitch, ..Desk::new().own };
+        let left = door(&g.c.w, &own);
+        assert!(left.is_some_and(|d| d[0] == c[0] && d[2] == c[2]), "{left:?}");
+        // Зомби в шаге перед человеком: спиной, лицом и в погоне.
+        let mut b = crate::session::Walker { id: 0, p: [p.p[0] - p.yaw.sin() * 0.8, p.p[1], p.p[2] - p.yaw.cos() * 0.8], yaw: p.yaw, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, dead: false, breed: sim::Breed::Plain };
+        let mut look = |yaw: f32, hunting: bool| {
+            (b.yaw, b.hunting) = (yaw, hunting);
+            let a = around(&g.c.w, &View { bodies: vec![b], ..default() }, &own, left);
+            assert!(a.door.is_some_and(|d| d < 1.6));
+            (a.chased, a.calm, a.back)
+        };
+        assert_eq!(look(own.yaw, false), (false, true, true));
+        assert_eq!(look(own.yaw + std::f32::consts::PI, false), (false, true, false));
+        assert_eq!(look(own.yaw, true), (true, false, false));
     }
 }
