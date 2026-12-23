@@ -5,7 +5,7 @@ use crate::{
     decor::{Trim, tier},
     look::Looks,
     quality::Quality,
-    mesher::{Buf, Detail, LEVELS, PAD, Region, S, build},
+    mesher::{Buf, Detail, LEVELS, PAD, Region, S, build, home_of},
     session::Session,
 };
 use bevy::{
@@ -18,7 +18,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use std::time::Instant;
-use world::{NX, NZ};
+use world::{B, NX, NZ};
 
 /// Сколько столбов чанков ставить за кадр: больше — заметны рывки.
 const PER_FRAME: usize = 6;
@@ -187,6 +187,17 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     for d in session.take_dirty() {
         c.stale.extend(touched(d[0], d[2]).filter(|k| c.done.contains_key(k) || c.jobs.iter().any(|j| j.key == *k)));
     }
+    // Обысканный ящик света не меняет: перестраиваем один его столб. Машина рисуется в столбе своего угла.
+    let marked = session.take_restocked();
+    if !marked.is_empty() && !(c.done.is_empty() && c.jobs.is_empty()) {
+        let city = session.city();
+        for b in marked {
+            let k = home_of(if city.w.get(b) == B::Trunk { city.cars.iter().find(|a| a.has(b)).map_or(b, |a| a.at) } else { b });
+            if c.done.contains_key(&k) || c.jobs.iter().any(|j| j.key == k) {
+                c.stale.insert(k);
+            }
+        }
+    }
     // Далёкое убираем с запасом в чанк, чтобы на границе не строить туда-сюда.
     let gone: Vec<Key> = c.done.keys().filter(|k| far(k) > (reach + 1).pow(2)).copied().collect();
     for k in gone {
@@ -243,7 +254,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     want.sort_unstable();
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
-        let r = Region::cut(session.world(), key.0 * S, key.1 * S).with(&session.city().cars);
+        let r = Region::cut(session.world(), key.0 * S, key.1 * S).with(&session.city().cars).marked(session.marks());
         let (detail, trim, rich) = (detail(&key, d, NEAR), trim(&key, d, NEAR), quality.trim());
         c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r, detail, trim, rich) }), ready: None });
     }

@@ -350,7 +350,7 @@ impl Rooms {
                     for h in 0..if near { FLOOR } else { 0 } {
                         let b = r.get(up(c, h));
                         if home::redone(b) {
-                            out(up(c, h), home::furnish(b, up(c, h), &get, self.style(r, c).or_else(|| TURNS.iter().find_map(|d| self.style(r, add(c, *d))))));
+                            out(up(c, h), home::furnish(b, up(c, h), &get, self.style(r, c).or_else(|| TURNS.iter().find_map(|d| self.style(r, add(c, *d)))), r.mark(up(c, h))));
                         }
                     }
                     if let Some(s) = self.style(r, c) {

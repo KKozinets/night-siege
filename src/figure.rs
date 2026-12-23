@@ -91,6 +91,8 @@ enum Over {
     Puffer,
     /// Рюкзак выжившего.
     Pack(C),
+    /// Фартук мясника от груди до колен.
+    Apron(C),
 }
 #[derive(Clone, Copy)]
 struct Dress {
@@ -104,17 +106,48 @@ struct Dress {
     slim: f32,
     alive: bool,
     seed: f32,
+    /// Живот: на сколько метров выдаётся вперёд.
+    belly: f32,
+    /// Окровавленная повязка на глазах.
+    blind: bool,
+    /// Правая нога, на которую не наступить.
+    leg: Leg,
+}
+/// Что с правой ногой.
+#[derive(Clone, Copy, PartialEq)]
+enum Leg {
+    Whole,
+    /// Гипс от колена до стопы.
+    Cast,
+    /// Разодрана до кости.
+    Torn,
 }
 
 const fn dress(skin: C, top: C, sleeve: Sleeve, legs: C, shoes: Option<C>, hair: (Hair, C), over: Over, slim: f32, alive: bool, seed: f32) -> Dress {
-    Dress { skin, top, sleeve, legs, shoes, hair, over, slim, alive, seed }
+    Dress { skin, top, sleeve, legs, shoes, hair, over, slim, alive, seed, belly: 0.0, blind: false, leg: Leg::Whole }
+}
+impl Dress {
+    const fn fat(self, belly: f32) -> Self {
+        Dress { belly, ..self }
+    }
+    const fn bound(self) -> Self {
+        Dress { blind: true, ..self }
+    }
+    const fn lame(self, leg: Leg) -> Self {
+        Dress { leg, ..self }
+    }
 }
 
-/// Сколько нарядов у обычных тел; дальше в списке полицейские, военные и люди.
+/// Сколько нарядов у обычных тел; дальше в списке полицейские, военные, особые виды и люди.
 pub const ROT: usize = 13;
 pub const POLICE: usize = ROT;
 pub const SOLDIER: usize = POLICE + 2;
-pub const PEOPLE: usize = SOLDIER + 2;
+pub const HURT: usize = SOLDIER + 2;
+pub const FRESH: usize = HURT + 2;
+pub const HEAVY: usize = FRESH + 2;
+pub const BLIND: usize = HEAVY + 2;
+pub const SHARP: usize = BLIND + 2;
+pub const PEOPLE: usize = SHARP + 2;
 const ALL_DRESS: [Dress; PEOPLE + 4] = [
     // Служащий.
     dress([0.27, 0.29, 0.20], [0.46, 0.45, 0.40], Sleeve::Long, [0.035, 0.036, 0.042], Some([0.03, 0.02, 0.015]), (Hair::Short, [0.03, 0.022, 0.016]), Over::Tie([0.12, 0.012, 0.012]), 1.0, false, 1.0),
@@ -150,6 +183,21 @@ const ALL_DRESS: [Dress; PEOPLE + 4] = [
     dress([0.27, 0.28, 0.20], [0.060, 0.070, 0.038], Sleeve::Long, [0.055, 0.064, 0.036], Some([0.02, 0.018, 0.015]), (Hair::Helmet([0.045, 0.055, 0.03]), [0.03, 0.02, 0.014]), Over::Armor([0.035, 0.042, 0.026]), 1.05, false, 10.0),
     // Солдат из караула: другое лицо, выгоревшая форма.
     dress([0.30, 0.27, 0.20], [0.095, 0.088, 0.055], Sleeve::Long, [0.088, 0.082, 0.052], Some([0.05, 0.036, 0.022]), (Hair::Helmet([0.075, 0.075, 0.045]), [0.05, 0.035, 0.02]), Over::Armor([0.055, 0.056, 0.034]), 1.1, false, 17.0),
+    // Раненые: больной с гипсом и рабочий, которому разодрали ногу.
+    dress([0.30, 0.31, 0.25], [0.36, 0.40, 0.42], Sleeve::Short, [0.30, 0.31, 0.25], None, (Hair::Short, [0.09, 0.08, 0.07]), Over::Gown, 0.92, false, 26.0).lame(Leg::Cast),
+    dress([0.27, 0.27, 0.19], [0.085, 0.075, 0.060], Sleeve::Long, [0.060, 0.058, 0.055], Some([0.04, 0.028, 0.018]), (Hair::Bald, [0.05, 0.04, 0.03]), Over::Nothing, 0.98, false, 27.0).lame(Leg::Torn),
+    // Свежие: кожа ещё живого цвета, одежда целая и яркая.
+    dress([0.46, 0.33, 0.26], [0.56, 0.55, 0.52], Sleeve::Short, [0.045, 0.075, 0.15], Some([0.42, 0.41, 0.39]), (Hair::Short, [0.12, 0.075, 0.035]), Over::Nothing, 0.95, false, 29.0),
+    dress([0.49, 0.36, 0.29], [0.50, 0.17, 0.02], Sleeve::Long, [0.016, 0.017, 0.022], Some([0.40, 0.42, 0.10]), (Hair::Tail, [0.035, 0.022, 0.014]), Over::Stripes([0.50, 0.49, 0.46]), 0.92, false, 33.0),
+    // Тяжёлые: мясник и грузчик.
+    dress([0.29, 0.27, 0.21], [0.33, 0.33, 0.31], Sleeve::Short, [0.040, 0.042, 0.050], Some([0.022, 0.021, 0.02]), (Hair::Bald, [0.03, 0.02, 0.015]), Over::Apron([0.42, 0.39, 0.33]), 1.14, false, 30.0).fat(0.10),
+    dress([0.26, 0.26, 0.19], [0.055, 0.070, 0.100], Sleeve::Long, [0.055, 0.070, 0.100], Some([0.03, 0.022, 0.016]), (Hair::Short, [0.035, 0.025, 0.018]), Over::Nothing, 1.16, false, 31.0).fat(0.085),
+    // Слепые: повязка на глазах видна издалека.
+    dress([0.30, 0.30, 0.24], [0.075, 0.10, 0.085], Sleeve::Long, [0.045, 0.042, 0.038], Some([0.035, 0.03, 0.025]), (Hair::Short, [0.16, 0.15, 0.14]), Over::Nothing, 0.95, false, 34.0).bound(),
+    dress([0.28, 0.29, 0.22], [0.21, 0.17, 0.12], Sleeve::Long, [0.030, 0.034, 0.045], Some([0.05, 0.04, 0.03]), (Hair::Long, [0.045, 0.03, 0.02]), Over::Hood, 0.97, false, 37.0).bound(),
+    // Зоркие: худые, в длинных пальто.
+    dress([0.34, 0.34, 0.30], [0.030, 0.030, 0.034], Sleeve::Long, [0.020, 0.020, 0.024], Some([0.015, 0.014, 0.014]), (Hair::Bald, [0.03, 0.02, 0.015]), Over::Coat([0.026, 0.027, 0.032]), 0.86, false, 38.0),
+    dress([0.33, 0.33, 0.29], [0.12, 0.11, 0.10], Sleeve::Long, [0.030, 0.027, 0.024], Some([0.02, 0.018, 0.016]), (Hair::Bald, [0.03, 0.02, 0.015]), Over::Coat([0.20, 0.155, 0.095]), 0.86, false, 41.0),
     // Люди.
     dress([0.50, 0.29, 0.20], [0.075, 0.085, 0.05], Sleeve::Long, [0.045, 0.05, 0.065], Some([0.045, 0.028, 0.016]), (Hair::Short, [0.045, 0.027, 0.016]), Over::Pack([0.11, 0.085, 0.04]), 1.0, true, 20.0),
     dress([0.45, 0.26, 0.17], [0.12, 0.034, 0.024], Sleeve::Long, [0.055, 0.05, 0.042], Some([0.03, 0.025, 0.02]), (Hair::Cap([0.03, 0.035, 0.03]), [0.02, 0.015, 0.01]), Over::Pack([0.04, 0.05, 0.035]), 1.03, true, 21.0),
@@ -239,6 +287,18 @@ impl Dress {
                 }
             }
         }
+        if self.belly > 0.0 {
+            l.ball([0.0, 0.10, -0.045 - self.belly * 0.45], [0.150 * w, 0.135, 0.075 + self.belly * 0.6], 0.04, top);
+            l.ball([0.0, 0.10, 0.02], [0.165 * w, 0.12, 0.12], 0.04, top);
+        }
+        if let Over::Apron(c) = self.over {
+            // Полотнище спереди до колен, завязано сзади.
+            let cloth = Ink::new(c, Stuff::Rubber).rough(0.6);
+            l.slab([0.0, -0.10, -0.125 - self.belly * 0.65], [0.15 * w, 0.30, 0.012], 0.01, 0.004, cloth).tip(0.16, 0.0, 0.0);
+            l.slab([0.0, 0.055, 0.0], [0.172 * w, 0.012, 0.142 * w], 0.012, 0.004, cloth.dim(0.7));
+            l.dye([0.03, -0.08, -0.2], [0.11, 0.17, 0.09], DRY).rag(0.07);
+            l.dye([-0.04, 0.03, -0.2], [0.06, 0.08, 0.09], BLOOD).rag(0.05);
+        }
         if !self.alive && self.over != Over::Bare {
             l.dye([0.09, 0.05, -0.1], [0.08, 0.11, 0.08], DRY).rag(0.05);
         }
@@ -290,7 +350,20 @@ impl Dress {
                 l.dye_slab([0.0, 0.16, -0.12], [0.004, 0.25, 0.06], top.dim(0.45));
             }
         }
+        if self.belly > 0.0 {
+            // Живот начинается от груди, шея утонула в плечах.
+            l.ball([0.0, 0.035, -0.045 - self.belly * 0.45], [0.150 * w, 0.15, 0.075 + self.belly * 0.6], 0.06, top);
+            l.ball([0.0, 0.31, 0.055], [0.13 * w, 0.075, 0.075], 0.05, top);
+        }
         match self.over {
+            Over::Apron(c) => {
+                let cloth = Ink::new(c, Stuff::Rubber).rough(0.6);
+                l.slab([0.0, 0.13, -0.118 - self.belly * 0.55], [0.115 * w, 0.17, 0.010], 0.01, 0.004, cloth).tip(-0.22, 0.0, 0.0);
+                for s in [-1.0, 1.0] {
+                    l.rod([s * 0.095, 0.27, -0.12], [s * 0.05, 0.39, -0.01], 0.012, 0.012, 0.0, cloth.dim(0.7));
+                }
+                l.dye([0.05, 0.12, -0.17], [0.10, 0.13, 0.08], DRY).rag(0.07);
+            }
             Over::Tie(c) => {
                 let tie = Ink::new(c, Stuff::Cloth);
                 l.slab([0.0, 0.335, -0.082], [0.016, 0.016, 0.014], 0.008, 0.002, tie);
@@ -457,6 +530,26 @@ impl Dress {
             l.ball([0.0, 0.0925, -0.0778], [0.0145, 0.0054, 0.006], 0.005, skin);
         }
         self.hat(l, hair, jaw);
+        if self.blind {
+            // Бинт вокруг головы, узел сзади, на глазах проступила кровь.
+            let band = Ink::new([0.50, 0.48, 0.42], Stuff::Cloth);
+            let ring: [[f32; 3]; 14] = std::array::from_fn(|k| {
+                let a = k as f32 * std::f32::consts::TAU / 14.0;
+                [a.sin() * 0.079 * wide, 0.163 + a.cos() * 0.010, 0.012 + a.cos() * 0.098]
+            });
+            for k in 0..14 {
+                let (a, b) = (ring[k], ring[(k + 1) % 14]);
+                for y in [-0.013, 0.013] {
+                    l.rod([a[0], a[1] + y, a[2]], [b[0], b[1] + y, b[2]], 0.0165, 0.0165, 0.004, band);
+                }
+            }
+            l.ball([0.0, 0.170, 0.122], [0.022, 0.018, 0.016], 0.004, band.dim(0.85));
+            for s in [-1.0, 1.0] {
+                l.rod([s * 0.008, 0.165, 0.128], [s * 0.028, 0.07, 0.125], 0.010, 0.013, 0.003, band.dim(0.85)).rag(0.004);
+                l.dye([s * 0.031, 0.160, -0.095], [0.022, 0.019, 0.03], BLOOD).rag(0.012);
+                l.dye([s * 0.034, 0.115, -0.08], [0.009, 0.045, 0.03], DRY).rag(0.008);
+            }
+        }
     }
 
     fn beard(&self) -> bool {
@@ -609,7 +702,12 @@ impl Dress {
                 l.dye_slab([s * 0.09, -0.2, z], [0.06, 0.4, 0.005], Ink::new(c, Stuff::Cloth));
             }
         }
-        if !self.alive && (self.seed as i32 + s as i32) % 4 == 1 {
+        if self.leg == Leg::Torn && s > 0.0 {
+            // Мясо висит, штанина в крови до пояса.
+            l.cut([0.035, -0.20, -0.06], [0.050, 0.12, 0.045], 0.008, MEAT).rag(0.022);
+            l.rod([0.02, -0.12, -0.035], [0.022, -0.32, -0.035], 0.014, 0.014, 0.0, BONE);
+            l.dye([0.02, -0.24, -0.03], [0.12, 0.23, 0.12], BLOOD).rag(0.06);
+        } else if !self.alive && (self.seed as i32 + s as i32) % 4 == 1 {
             l.cut([s * 0.03, -0.24, -0.07], [0.034, 0.055, 0.03], 0.006, MEAT).rag(0.018);
             l.dye([s * 0.03, -0.3, -0.06], [0.05, 0.1, 0.06], DRY).rag(0.05);
         }
@@ -627,6 +725,21 @@ impl Dress {
         l.rod([0.0, 0.0, 0.0], [0.0, -end - 0.03, 0.008], 0.058 * w, 0.056 * w, 0.02, legs);
         l.chop([0.0, -end - 0.06, 0.0], [0.2, 0.05, 0.2], legs).rag(if self.alive { 0.0 } else { 0.03 });
         l.rod([0.0, -end + 0.02, 0.01], [0.0, -0.42, 0.012], 0.038, 0.031, 0.0, skin);
+        if s > 0.0 {
+            match self.leg {
+                Leg::Whole => {}
+                Leg::Cast => {
+                    let plaster = Ink::new([0.55, 0.54, 0.50], Stuff::Paint).rough(0.95);
+                    l.rod([0.0, 0.01, 0.0], [0.0, -0.40, 0.010], 0.071, 0.062, 0.006, plaster).rag(0.003);
+                    l.rod([0.0, -0.40, 0.012], [0.0, -0.435, -0.055], 0.058, 0.050, 0.02, plaster);
+                    l.dye([0.03, -0.10, -0.05], [0.05, 0.07, 0.05], DRY).rag(0.04);
+                }
+                Leg::Torn => {
+                    l.dye([0.0, -0.16, 0.0], [0.11, 0.24, 0.11], BLOOD).rag(0.08);
+                    l.cut([0.028, -0.15, -0.035], [0.028, 0.07, 0.030], 0.006, MEAT).rag(0.016);
+                }
+            }
+        }
         match self.shoes {
             Some(c) => {
                 let shoe = Ink::new(c, Stuff::Rubber).rough(0.55);

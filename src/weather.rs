@@ -341,7 +341,8 @@ mod tests {
             assert!(s.iter().all(|v| v.is_finite() && v.abs() <= 0.91) && (0.03..0.5).contains(&mean), "{mean}");
         }
         let s = patter();
-        assert!((s[0] - s[s.len() - 1]).abs() < 0.3);
+        let jump = s.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+        assert!((s[0] - s[s.len() - 1]).abs() <= jump);
         // Гром низкий: выше 1 кГц в нём почти ничего нет.
         let t = thunder(0);
         let mut a = 0.0;

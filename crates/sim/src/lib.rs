@@ -19,7 +19,7 @@ pub mod scout;
 mod shelter;
 mod weather;
 
-pub use horde::{Body, Breed, Event, Group, Horde, Mode, Task};
+pub use horde::{BREEDS, Body, Breed, Event, Group, Horde, Mode, Task, ledge};
 pub use arms::{Shaft, Zone};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
@@ -185,6 +185,7 @@ impl Game {
         g.links = g.nav.field(g.nav.snap(g.c.start).unwrap_or(0), FAR - 1);
         g.origin = Origin::new(&g.c, &g.links);
         g.fill();
+        g.horde.night = 1.0 - g.sun();
         g.hive(|h, env| h.populate(env, start, setup.groups()));
         g.join().expect("первый игрок");
         Ok(g)
@@ -309,6 +310,7 @@ impl Game {
         self.traps_step(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
+        self.horde.night = 1.0 - self.sun();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
         let (lived, groups) = (self.lived, self.setup.groups());
         self.hive(|h, env| h.grow(env, &humans, lived, groups, dt));
@@ -352,9 +354,22 @@ impl Game {
             aim: p.aim(),
             slime: p.slime > 0.0,
             loud: p.running || p.swing > 0.0,
+            steps: self.steps(k),
             gun: p.weapon.and_then(|w| self.rules.weapon(w)).is_some_and(|w| w.gun()),
             alive: p.up(),
             lying: p.fallen.is_some() && p.away.is_none(),
+        }
+    }
+
+    /// На сколько клеток слышно, как человек идёт или машет оружием. Стоящего, крадущегося и ползущего не слышно.
+    fn steps(&self, k: usize) -> f32 {
+        let p = &self.players[k];
+        if p.running || p.swing > 0.0 {
+            self.rules.sound(Sound::Stomp).radius
+        } else if p.moving && !p.crouch && !p.prone {
+            self.rules.sound(Sound::Steps).radius
+        } else {
+            0.0
         }
     }
 
