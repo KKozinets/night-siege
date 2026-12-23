@@ -3,7 +3,8 @@ name: Файлы игры
 
 on:
   push:
-    branches: [claude/np-city, "claude/siege-build-*"]
+    # Общей ветки здесь нет нарочно: в неё вливают каждые несколько минут, а минуты GitHub Actions считаются.
+    branches: ["claude/siege-build-*"]
     paths-ignore: ["docs/**", "tools/**", "**.md"]
   workflow_dispatch:
 
