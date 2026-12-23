@@ -28,6 +28,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 [ "$host" = windows-x86_64 ] && work=$(cygpath -m "$work")
 mkdir -p "$work/classes" "$work/apk"
+# Сначала быстрое: ошибка здесь видна сразу, а не после двадцати минут сборки игры.
+javac -nowarn --release 17 -classpath "$jar" -d "$work/classes" java/night/siege/*.java
 for abi in ${ABIS:-arm64-v8a}; do
     case $abi in
         arm64-v8a) target=aarch64-linux-android ;;
@@ -48,7 +50,6 @@ done
 
 "$tools/aapt2$exe" compile --dir res -o "$work/res.zip"
 "$tools/aapt2$exe" link -I "$jar" --manifest AndroidManifest.xml -o "$work/base.apk" "$work/res.zip"
-javac -nowarn --release 11 -classpath "$jar" -d "$work/classes" java/night/siege/Game.java
 "$tools/d8$bat" --release --min-api $api --lib "$jar" --output "$work/apk" "$work"/classes/night/siege/*.class
 # Библиотеки сжаты: APK втрое меньше, а при установке система их распакует.
 "$py" - "$work" <<'PY'

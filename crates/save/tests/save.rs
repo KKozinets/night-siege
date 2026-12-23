@@ -172,6 +172,23 @@ fn weapons_survive_loading() {
     same_after_load(g, team(), "оружие и ловушки");
 }
 
+/// Взрыв вскрыл заложенную кладовую: место, куда раньше было не попасть, помнит и загруженная партия.
+#[test]
+fn breached_cellar_survives_loading() {
+    let mut g = start(3);
+    let door = *g.c.sealed.iter().find(|d| g.c.w.get(**d) == B::Bricked).expect("в городе есть заложенная кладовая");
+    let far = |g: &Game| g.links.iter().filter(|l| **l == FAR).count();
+    let was = far(&g);
+    g.traps.push(Trap { item: Item::GasTank, p: mid(door), by: 0, t: 0.0 });
+    g.fires.push(Fire { p: mid(door), t: 5.0, by: 0 });
+    for _ in 0..60 {
+        g.step(DT, &[Input::default()]);
+    }
+    assert!(g.c.w.get(door) == B::Air && far(&g) < was, "кладку пробило: {:?}", g.c.w.get(door));
+    g.fx.clear();
+    same_after_load(g, team(), "вскрытая кладовая");
+}
+
 #[test]
 fn layout_is_recorded() {
     let now = format!("версия {}\n{}", save::VERSION, save::layout());

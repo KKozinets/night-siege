@@ -314,9 +314,6 @@ impl Game {
                 self.c.w.set(k, B::Air);
             }
         }
-        for _ in self.nav.open(&self.c.w, c) {
-            self.links.push(1);
-        }
-        self.horde.new_paths();
+        self.passage(&[c]);
     }
 }

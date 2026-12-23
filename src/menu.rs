@@ -158,8 +158,8 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, (back
                 // Там же, где на других страницах «Назад».
                 p.spawn(item(&f, "Выйти", 28.0, Press::Quit)).insert(framed(Node { position_type: PositionType::Absolute, right: px(24), top: px(16), width: px(190), height: px(84), ..default() }));
             }
-            // Под пальцы пункты выше, и шестой в один столбец не встаёт.
-            let tall = f.pick(auto(), px(4.0 * TAP + 24.0));
+            // Под пальцы пункты выше, и шестой в один столбец не встаёт. Четыре встают впритык, пара точек — на округление.
+            let tall = f.pick(auto(), px(4.0 * TAP + 26.0));
             p.spawn((Doors, Node { height: tall, flex_wrap: f.pick(FlexWrap::NoWrap, FlexWrap::Wrap), align_content: AlignContent::FlexStart, column_gap: px(96), row_gap: px(f.pick(26.0, 8.0)), ..low(&f) }));
         });
         p.spawn((Page::Saves, Inset, full())).with_children(|p| {

@@ -92,7 +92,8 @@ impl Origin {
     fn fixed(self, c: &City, links: &[u16]) -> Self {
         let (mut city, mut steps) = (Digest::default(), Digest::default());
         c.digest(&mut city);
-        links.iter().for_each(|&l| steps.put(l as u64));
+        // То, что открылось в партии, повторит `relink` при загрузке.
+        links.iter().for_each(|&l| steps.put(if l == crate::ways::LATE { FAR } else { l } as u64));
         Origin { city: city.value(), links: steps.value(), ..self }
     }
 }

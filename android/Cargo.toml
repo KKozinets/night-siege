@@ -33,6 +33,11 @@ save = { path = "../crates/save" }
 swash = "0.2.11"
 sim = { path = "../crates/sim" }
 
+# Драйвер Mali отказывает в исправном пуле дескрипторов (ERROR_FRAGMENTED_POOL), и wgpu 30 на этом роняет игру.
+# В vendor/wgpu-hal та же версия с src/vulkan/descriptor.rs из 31.0.1. Убрать, когда Bevy перейдёт на wgpu 31.
+[patch.crates-io]
+wgpu-hal = { path = "../vendor/wgpu-hal" }
+
 # Отладка и трассировка собираются только на компьютере, но имена их флагов встречаются в общем коде.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("dev", "trace"))'] }

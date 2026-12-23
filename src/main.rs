@@ -210,6 +210,18 @@ fn main() -> AppExit {
         log.custom_layer = logbook::layer;
     }
     let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(log);
+    // Осторожное рисование для Mali и после вылета: его включает android/java/night/siege/Game.java, на компьютере — переменная.
+    // Драйвер Mali падает, когда шейдеры собирают два потока сразу, поэтому фоновый поток один. Список мешей готовит
+    // процессор, а не вычислительный шейдер: этот путь у Bevy для старых видеокарт.
+    let plain = std::env::var_os("NIGHT_SIEGE_PLAIN").is_some();
+    let plugins = if !plain {
+        plugins
+    } else {
+        use bevy::app::{TaskPoolOptions, TaskPoolPlugin};
+        let mut o = TaskPoolOptions::default();
+        o.async_compute.max_threads = 1;
+        plugins.set(TaskPoolPlugin { task_pool_options: o })
+    };
     // Драйверы телефонов заявляют больше, чем выдерживают: просим только то, без чего картинки не будет.
     canvas::AS_PHONE.store(args.phone, std::sync::atomic::Ordering::Relaxed);
     let plugins = if !canvas::phone() {
@@ -222,7 +234,16 @@ fn main() -> AppExit {
         let gpu = WgpuSettings { disabled_features: Some(F::all() - plain), memory_hints: MemoryHints::MemoryUsage, ..default() };
         plugins.set(RenderPlugin { render_creation: RenderCreation::Automatic(Box::new(gpu)), ..default() })
     };
-    app.add_plugins(plugins)
+    app.add_plugins(plugins);
+    if plain {
+        use bevy::render::{RenderApp, RenderStartup, batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport}, init_gpu_resource};
+        let none = || GpuPreprocessingSupport { max_supported_mode: GpuPreprocessingMode::None };
+        let r = app.sub_app_mut(RenderApp);
+        // Bevy смотрит на это дважды: когда заводит системы и когда получает видеокарту, и второй раз решает заново.
+        r.insert_resource(none());
+        r.add_systems(RenderStartup, (move |mut s: ResMut<GpuPreprocessingSupport>| *s = none()).after(init_gpu_resource::<GpuPreprocessingSupport>));
+    }
+    app
         .insert_resource({
             let mut menu = Menu::new(seed);
             menu.setup.size = args.town;
