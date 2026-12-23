@@ -515,7 +515,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
                     }
                 });
                 let ink = |c: Rgb| Color::srgb_u8(c[0] as u8, c[1] as u8, c[2] as u8);
-                p.spawn(Node { flex_wrap: FlexWrap::Wrap, ..row(18.0) }).with_children(|p| {
+                p.spawn(Node { width: px(SIDE as f32), flex_wrap: FlexWrap::Wrap, ..row(18.0) }).with_children(|p| {
                     for (what, c) in [("Где ищут человека", HEAT), ("Идут по приказу", DUTY), ("Проверяют шум", LOOK), ("Гонятся", CHASE), ("Дом обыскан, найден след", DONE), ("Человек и где его видели", HUMAN)] {
                         p.spawn(text(&f, what, 20.0, ink(c)));
                     }
