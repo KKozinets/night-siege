@@ -634,12 +634,12 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: 
                 if b == B::Puddle {
                     // Вода по щиколотку: один лист на клетку, края закрывают стены.
                     let p = ring(2).map(|k| [o[0] + f32::from(u8::from(k == 1 || k == 2)), o[1] + 0.09, o[2] + f32::from(u8::from(k >= 2))]);
-                    // Числа те же, что в `shore`: мелко, до берега далеко, ни волн, ни пены.
+                    // Числа те же, что в `shore`: вода мутная, до берега далеко, ни волн, ни пены.
                     let tint = p.map(|q| {
                         let [sky, lamp, ..] = mix(&light, std::array::from_fn(|i| q[i] - o[i]), L::Water);
                         [sky, lamp, 0, 0]
                     });
-                    m.water.quad(p, [0.0, 1.0, 0.0], [[0.1, 2.0]; 4], tint);
+                    m.water.quad(p, [0.0, 1.0, 0.0], [[0.8, 2.0]; 4], tint);
                 }
             }
         }

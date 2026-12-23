@@ -230,11 +230,14 @@ impl City {
     /// Ставит вещь с ящиком у стены так, чтобы проход остался: почтовые ящики или тело.
     fn stand_by_wall(&mut self, cells: &[Cell], b: B, kind: Kind) -> Option<Cell> {
         let wall = |c: &City, n: Cell| (0..2).all(|h| { let b = c.w.get([n[0], n[1] + h, n[2]]); b.solid() && !b.loot() && !b.pass() && b != B::Glass });
+        // Надписи, таблички и плакаты на стене не заслоняем: самая длинная тянется на несколько клеток.
+        let drawn = |c: Cell| self.fittings.iter().any(|(_, f, _)| (f[0] - c[0]).abs() + (f[2] - c[2]).abs() <= 3 && (0..3).contains(&(f[1] - c[1])));
         let can: Vec<Cell> = cells
             .iter()
             .copied()
             .filter(|&c| {
                 self.w.get(c) == B::Air
+                    && !drawn(c)
                     && self.w.get([c[0], c[1] - 1, c[2]]) != B::Stair
                     && c != self.start
                     && self.spare(c)
