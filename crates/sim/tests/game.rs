@@ -1,5 +1,6 @@
 use sim::bot::{Bot, Drive};
 use sim::*;
+use world::{B, Cell, mid};
 
 #[test]
 fn rules_load() {
@@ -186,4 +187,22 @@ fn needs_follow_the_calendar() {
     let (a, b) = (left(20.0), left(60.0));
     assert!((a.0 - b.0).abs() < 0.2 && (a.1 - b.1).abs() < 0.2 && (a.2 - b.2).abs() < 0.2, "{a:?} {b:?}");
     assert!(a.0 < 60.0 && a.2 > 5.0);
+}
+
+/// В закрытой шахте с лестницей дверь этажа видна с лестницы: взгляд не упирается в саму лестницу.
+#[test]
+fn door_opens_from_the_ladder() {
+    let mut g = Game::new(5);
+    let ladder = |c: Cell| g.c.w.get(c) == B::Ladder && g.c.w.get([c[0], c[1] + 1, c[2]]) == B::Ladder;
+    let (at, side) = g
+        .nav
+        .cells
+        .iter()
+        .filter(|c| ladder(**c))
+        .find_map(|&c| [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().find(|s| [0, 1].iter().all(|y| g.c.w.get([c[0] + s.0, c[1] + y, c[2] + s.1]) == B::Door)).map(|s| (c, s)))
+        .expect("в городе есть дверь к лестнице на стене");
+    g.players[0].p = mid(at);
+    g.players[0].pitch = 0.0;
+    g.players[0].yaw = world::math::atan2(-side.0 as f32, -side.1 as f32);
+    assert_eq!(g.target(0).map(|t| t.1), Some(B::Door), "лестница у {at:?}");
 }
