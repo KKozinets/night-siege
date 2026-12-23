@@ -2,7 +2,7 @@
 //! Всё это живёт на сервере, гостям по сети о разуме не приходит ничего, кроме слов, которые говорят тела (U-13).
 use hive::{Claude, Limit, Local, Mind, Model};
 use net::Hosting;
-use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf};
+use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf, Slot};
 use sim::{End, Game, Mode, Rules, Setup, Summary};
 use std::{
     sync::{Arc, Mutex, MutexGuard},
@@ -72,18 +72,17 @@ impl Brain {
     }
 }
 
-/// Сохранения, которые открываются, новые сверху.
-pub fn saves() -> Vec<(String, Meta)> {
-    Shelf::default().list().unwrap_or_default().into_iter().filter_map(|s| Some((s.slot, s.meta.ok()?))).collect()
+/// Сохранения, новые сверху; те, что не открыть, — в конце: о них игрок должен знать и может их удалить.
+pub fn saves() -> Vec<Slot> {
+    Shelf::default().list().unwrap_or_else(|e| {
+        bevy::log::warn!("сохранения: {e}");
+        vec![]
+    })
 }
-/// Последнее из них: партии по сети или на одного.
-pub fn latest(lan: bool) -> Option<(String, Meta)> {
-    saves().into_iter().find(|s| lan != s.1.seats.is_empty())
-}
-/// Когда сохранено, словами.
-pub fn ago(m: &Meta) -> String {
+/// Когда сохранено, словами. at — секунды с начала 1970 года.
+pub fn ago(at: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    match now.saturating_sub(m.at) / 60 {
+    match now.saturating_sub(at) / 60 {
         0..=1 => "сохранено только что".into(),
         n @ 2..=59 => format!("сохранено {n} мин назад"),
         n @ 60..=2879 => format!("сохранено {} ч назад", n / 60),
@@ -161,7 +160,13 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
             let l = shelf.read(&slot, rules).map_err(|e| e.to_string())?;
             let mut d = lock(&desk);
             d.memory = l.blocks.get(BLOCK).cloned();
-            Ok(l.game)
+            let mut g = l.game;
+            if l.older {
+                for k in 0..g.players.len() {
+                    g.say(k, "Последнее сохранение повреждено, открыто предыдущее");
+                }
+            }
+            Ok(g)
         };
         net::Resume { seats: meta.seats, open: Arc::new(open) }
     });

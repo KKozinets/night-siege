@@ -3,7 +3,7 @@
 use crate::{
     Phase,
     input::Controls,
-    keeper::{self, Brain, Head, Shared, label, latest},
+    keeper::{self, Brain, Head, Shared, label},
     menu::{Menu, Page, fields},
     session::Session,
     ui::*,
@@ -34,6 +34,8 @@ const RIGHT: f32 = 860.0;
 pub struct Lobby {
     pub client: Option<Client>,
     solo: bool,
+    /// Партия открыта из сохранения: если не выйдет, вернуться к списку.
+    loaded: bool,
     finder: Option<Finder>,
     /// Адрес, который ввели, и сколько его ждут.
     asked: Option<(String, f32)>,
@@ -107,7 +109,7 @@ impl Lobby {
     pub fn new() -> Self {
         let name = std::fs::read_to_string(file("name.txt")).ok().or_else(|| std::env::var("USERNAME").ok()).unwrap_or_default();
         let ticket = std::fs::read_to_string(file("ticket.txt")).ok().and_then(|t| t.parse().ok());
-        Lobby { client: None, solo: false, finder: None, asked: None, name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, brain: choice(), probe: default(), shelf: Shelf::default(), report: default() }
+        Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, brain: choice(), probe: default(), shelf: Shelf::default(), report: default() }
     }
     /// Кто будет думать за улей в следующей партии.
     pub fn think(&mut self, h: Head) {
@@ -168,7 +170,7 @@ impl Lobby {
         // Прошлая связь закрывается раньше, чем начнётся новая.
         self.client = None;
         self.client = Some(c.map_err(|e| format!("Не получилось открыть сеть: {e}"))?.known_as(self.id));
-        (self.solo, self.told, self.finder, self.asked) = (solo, None, None, None);
+        (self.solo, self.loaded, self.told, self.finder, self.asked) = (solo, false, None, None, None);
         self.news.clear();
         Ok(())
     }
@@ -181,7 +183,9 @@ impl Lobby {
     pub fn load(&mut self, slot: String, meta: Meta) -> Result<(), String> {
         let lan = !meta.seats.is_empty();
         let hosting = self.hosting(meta.setup, lan, Some((slot, meta)));
-        self.begin(if lan { Client::host(&self.name, hosting) } else { Client::solo(&self.name, hosting) }, !lan)
+        self.begin(if lan { Client::host(&self.name, hosting) } else { Client::solo(&self.name, hosting) }, !lan)?;
+        self.loaded = true;
+        Ok(())
     }
     pub fn host(&mut self, setup: Setup) -> Result<(), String> {
         self.begin(Client::host(&self.name, self.hosting(setup, true, None)), false)
@@ -190,11 +194,17 @@ impl Lobby {
         keeper::hosting(&self.name, setup, &self.brain, lan, load, self.shelf.clone(), &self.report)
     }
     pub fn join(&mut self, addr: SocketAddr) -> Result<(), String> {
+        self.guest();
         self.begin(Client::join(addr, &self.name, Rules::standard()), false)
+    }
+    /// Чужую партию хранит её создатель: слова своего сервера о прошлой партии к ней не относятся.
+    fn guest(&self) {
+        *keeper::lock(&self.report) = default();
     }
     /// На своё место в партии, которая ещё идёт.
     pub fn rejoin(&mut self) -> Result<(), String> {
         let Some(t) = self.ticket.clone() else { return Ok(()) };
+        self.guest();
         self.begin(Client::rejoin(&t, &self.name, Rules::standard()), false)
     }
     /// Уйти самому. Из лобби возвращаться некуда, а в партию, которая без нас идёт дальше, можно попробовать ещё раз.
@@ -265,7 +275,7 @@ pub fn drive(mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, time: Res<Time<Real>>
         net::Phase::Lost(why) => {
             // Почему не началась одиночная партия, сказано в новостях: лобби у неё нет.
             menu.error = Some(if why == net::Why::Start { std::mem::take(&mut l.news) } else { why.to_string() });
-            menu.page = if l.solo { Page::New } else { Page::Net };
+            menu.page = if !l.solo { Page::Net } else if l.loaded { Page::Saves } else { Page::New };
             l.client = None;
             if *phase.get() == Phase::Loading {
                 next.set(Phase::Menu);
@@ -363,6 +373,8 @@ enum Field {
 pub enum Body {
     /// Найденные лобби.
     List,
+    /// Последняя сохранённая партия по сети.
+    Resume,
     /// Игроки в лобби.
     Mates,
     /// Настройки глазами гостя.
@@ -433,12 +445,7 @@ pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
     });
     p.spawn(low()).with_children(|p| {
         p.spawn((Notice, text(f, "", TEXT, ALARM)));
-        if let Some((_, m)) = latest(true) {
-            p.spawn(row(28.0)).with_children(|p| {
-                p.spawn(item(f, "Продолжить партию", ITEM, Press::Load(true)));
-                p.spawn(text(f, label(&m), TEXT, DIM));
-            });
-        }
+        p.spawn((Body::Resume, row(28.0)));
         if l.ticket.is_some() {
             p.spawn(item(f, "Вернуться в прошлую партию", ITEM, Press::Rejoin));
         }
@@ -471,7 +478,8 @@ struct Shown {
     me: usize,
     terms: Option<Setup>,
     start: bool,
-    asked: Option<String>,
+    /// Последняя сохранённая партия по сети.
+    kept: Option<Meta>,
     page: Page,
     /// Экран меню собран заново.
     root: Option<Entity>,
@@ -528,9 +536,12 @@ fn write(
     for mut n in &mut mine {
         show(&mut n, choose);
     }
+    let kept = menu.latest(true).map(|s| s.1);
     for (b, mut n) in &mut terms {
-        if *b == Body::Terms {
-            show(&mut n, !choose);
+        match b {
+            Body::Terms => show(&mut n, !choose),
+            Body::Resume => show(&mut n, kept.is_some()),
+            _ => {}
         }
     }
     let now = Shown {
@@ -541,7 +552,7 @@ fn write(
         me: c.map_or(0, Client::my_index),
         terms: c.map(|c| *c.setup()),
         start: c.is_some_and(Client::can_start),
-        asked: None,
+        kept,
         page: menu.page,
         root: bodies.iter().find(|b| *b.1 == Body::List).map(|b| b.0),
     };
@@ -551,6 +562,12 @@ fn write(
     for (e, b) in &bodies {
         commands.entity(e).despawn_children().with_children(|p| match b {
             Body::List => list(p, &f, &found),
+            Body::Resume => {
+                if let Some(m) = &now.kept {
+                    p.spawn(item(&f, "Продолжить партию", ITEM, Press::Load(true)));
+                    p.spawn(text(&f, label(m), TEXT, DIM));
+                }
+            }
             Body::Title => {
                 let name = now.mates.get(now.host).map_or(String::new(), |m| m.name.to_uppercase());
                 p.spawn(stencil(&f, if name.is_empty() { "ЛОББИ".into() } else { format!("ЛОББИ: {name}") }, 58.0, 600, BONE));
@@ -863,7 +880,7 @@ mod tests {
 
     /// Меню одного компьютера без окна: связь, лобби и загрузка, как в игре.
     fn computer(name: &str, id: u64, shelf: &Shelf) -> App {
-        let l = Lobby { client: None, solo: false, finder: None, asked: None, name: name.into(), id, told: None, news: String::new(), ticket: None, brain: Brain::default(), probe: default(), shelf: shelf.clone(), report: default() };
+        let l = Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, name: name.into(), id, told: None, news: String::new(), ticket: None, brain: Brain::default(), probe: default(), shelf: shelf.clone(), report: default() };
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin)).insert_state(Phase::Menu).insert_resource(l).insert_resource(Menu::new(5)).add_systems(Update, drive);
         app

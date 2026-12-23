@@ -30,6 +30,11 @@ fn shelf_keeps_the_previous_file() {
     let l = s.read(&slot, Rules::standard()).unwrap();
     assert_eq!((l.meta.name.as_str(), l.older), ("Утро", true));
     assert_eq!(s.list().unwrap()[0].meta.as_ref().unwrap().name, "Утро", "в списке та запись, которая откроется");
+    // Партию продолжили и сохранили: битый файл не вытесняет целую прошлую запись.
+    s.write(&slot, &g, "Вечер", &[], &Blocks::new()).unwrap();
+    fs::write(&file, b"").unwrap();
+    assert_eq!(s.read(&slot, Rules::standard()).unwrap().meta.name, "Утро");
+    fs::write(&file, &good[..good.len() / 2]).unwrap();
     // Испорчены обе: открывать нечего, и список это говорит.
     let old = file.with_extension("nsave-old");
     let spare = fs::read(&old).unwrap();

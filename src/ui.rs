@@ -4,7 +4,7 @@ use crate::{
     Menu, Phase, Quit,
     icons::PAD,
     input::Controls,
-    keeper::{Head, latest},
+    keeper::Head,
     lobby::{Lobby, Seek, save_name},
     menu::Page,
     quality::{Opt, Quality},
@@ -307,13 +307,13 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Digit(c, false) => menu.type_in(c.and_then(|c| c.to_digit(10)).map(u64::from)),
         Press::Start => next.set(Phase::Loading),
         Press::Load(lan) => {
-            if let Some(s) = latest(lan) {
+            if let Some(s) = menu.latest(lan) {
                 resume(s, &mut menu, &mut l, &mut next);
             }
         }
         Press::Open(k) => {
-            if let Some(s) = menu.saves.get(k).cloned() {
-                resume(s, &mut menu, &mut l, &mut next);
+            if let Some((slot, m)) = menu.saves.get(k).and_then(|s| Some((s.slot.clone(), s.meta.clone().ok()?))) {
+                resume((slot, m), &mut menu, &mut l, &mut next);
             }
         }
         Press::Erase(k) => menu.erase(k),
