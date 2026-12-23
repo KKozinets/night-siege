@@ -449,6 +449,12 @@ fn drop_and_return() {
     wait(&mut cs, "сервер закрыт", |cs| all_in(cs, Phase::Lost(Why::Closed)));
 }
 
+/// Крупными шагами ходят только те, кого никто не видит.
+#[test]
+fn far_steps_are_out_of_sight() {
+    assert!(Rules::standard().horde.away >= SIGHT + 10.0);
+}
+
 /// 2240 движущихся тел вокруг игрока: трафик в пределах M-04, ближние тела обновляются чаще дальних.
 #[test]
 fn crowd_fits_the_wire() {

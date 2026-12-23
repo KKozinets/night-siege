@@ -18,6 +18,9 @@ pub struct Tuning {
     /// Какой долей стай командует встроенный разум, по дням партии.
     pub minds: Vec<f32>,
     pub lairs: Vec<Lair>,
+    /// Дальше этого от всех людей тела считаются крупными шагами. Должно быть больше, чем видит игрок (`net::SIGHT`).
+    pub away: f32,
+    pub sleep: Sleep,
     pub breeds: Breeds,
     pub doors: Doors,
     /// Слух и следы лежат в своём файле, hearing.ron.
@@ -43,6 +46,15 @@ impl Doors {
             _ => self.wood,
         }
     }
+}
+
+/// Спящие в домах сверх стай и жильцов.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Sleep {
+    /// Сколько их на город при обычной плотности. Больше 8000 не ставят.
+    pub bodies: usize,
+    /// Во сколько раз ближе обычного спящий слышит шаги и шум.
+    pub ears: f32,
 }
 
 /// Место, где с начала партии много тел.

@@ -10,7 +10,7 @@ impl Horde {
         if (lived / every as f64) as u32 <= self.grown || lived as u64 == (lived - dt as f64).max(0.0) as u64 {
             return;
         }
-        if self.bodies.iter().filter(|b| b.alive()).count() + PER > self.first as usize {
+        if self.bodies.iter().filter(|b| b.alive() && !b.asleep).count() + PER > self.first as usize {
             // Все на месте. Долг не копится: убитых заменит следующая стая.
             self.grown += 1;
             return;

@@ -1177,5 +1177,5 @@ fn ghoul(i: usize, b: &Ghoul, breaking: bool) -> BodyState {
         Mode::Look { .. } => 1,
         _ => 0,
     };
-    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed, lame: b.limps() }
+    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed, lame: b.limps(), asleep: b.asleep }
 }

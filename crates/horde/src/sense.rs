@@ -1,4 +1,5 @@
 //! Зрение, погоня, слух и следы: как тела замечают людей.
+use crate::sleep::{LAZY, nearest};
 use crate::*;
 
 /// Столько секунд тело стоит и слушает после шороха.
@@ -8,8 +9,10 @@ const WARY: f32 = 0.2;
 
 impl Horde {
     pub(crate) fn bodies_step(&mut self, env: &mut Env, humans: &[Human], dt: f32, hits: &mut Vec<(usize, f32)>) {
-        self.budget = 70_000;
-        self.roads = 4;
+        self.budget = 14_000;
+        self.roads = 2;
+        // Поля погони за разными людьми считаются в разные шаги: четыре подряд заметны как рывок.
+        let mut fields = 2;
         self.ahead.clear();
         // Поле расстояний до каждого человека, за которым гонятся. Пока его видит хоть одно тело, погоня знает, где он;
         // потом она идёт к месту, где его видели последний раз.
@@ -19,16 +22,17 @@ impl Horde {
             if self.bodies.iter().any(|b| b.mode == Mode::Chase && b.target == Some(k) && b.sees) {
                 self.chase[k].last = Some(h.p);
             }
-            if chased && h.alive && self.chase[k].t <= 0.0
+            if chased && h.alive && self.chase[k].t <= 0.0 && fields > 0
                 && let Some(n) = reach(env.nav, env.links, cell(self.chase[k].last.unwrap_or(h.p))) {
                     let c = &mut self.chase[k];
                     c.t = 0.2;
                     if n != c.at || c.field.is_empty() {
+                        fields -= 1;
                         c.field = hound(&env.city.w, env.nav, n, 90, std::mem::take(&mut c.field));
                         c.at = n;
                     }
                 }
-            self.flanks(env, k, h, chased, dt);
+            self.flanks(env, k, h, chased, dt, &mut fields);
         }
         // Погоня за тем, кого больше нет, кончается.
         for b in &mut self.bodies {
@@ -52,6 +56,18 @@ impl Horde {
             }
             let p = self.bodies[i].p;
             let chase = self.bodies[i].mode == Mode::Chase;
+            // Далеко от всех людей тело живёт теми же правилами, но крупными шагами. Каждый шаг в своей очереди, чтобы работа шла ровно.
+            let b = &mut self.bodies[i];
+            let dt = if !chase && nearest(humans, p) > env.tune.away {
+                b.late += dt;
+                if b.asleep || !(self.tick.wrapping_add(i as u32)).is_multiple_of(LAZY) {
+                    continue;
+                }
+                std::mem::take(&mut b.late)
+            } else {
+                b.late = 0.0;
+                dt
+            };
             // Кто ближе всех; в погоне — за кем гонится.
             let near = match self.bodies[i].target.filter(|_| chase) {
                 Some(k) => Some((dist(p, humans[k].p), k)),
@@ -60,8 +76,10 @@ impl Horde {
             self.bodies[i].since += dt;
             // Зрение: пять раз в секунду и только рядом с людьми. Слепое вместо этого слышит шаги, если между ним и человеком нет стены.
             let kind = env.tune.breeds.of(self.bodies[i].breed);
-            let blind = kind.eyes <= 0.0;
-            let limit = |h: &Human| if blind { (h.steps * kind.ears).max(eyes.touch) } else { h.far.max(eyes.chase) * kind.eyes };
+            let asleep = self.bodies[i].asleep;
+            let blind = kind.eyes <= 0.0 || asleep;
+            let ears = kind.ears * if asleep { env.tune.sleep.ears } else { 1.0 };
+            let limit = |h: &Human| if blind { (h.steps * ears).max(eyes.touch) } else { h.far.max(eyes.chase) * kind.eyes };
             let reach = |h: &Human| if blind || chase { limit(h) } else { h.far * kind.eyes };
             let close = humans.iter().any(|h| h.alive && dist(p, h.p) < limit(h));
             if !close {
@@ -122,6 +140,9 @@ impl Horde {
                     }
                 }
             }
+            if self.bodies[i].asleep {
+                continue;
+            }
             let b = &mut self.bodies[i];
             if let (Mode::Chase, Some(k)) = (b.mode, b.target) {
                 if b.sees && b.stun <= 0.0 {
@@ -150,9 +171,9 @@ impl Horde {
     }
 
     /// Обход: места слева и справа от человека, чуть дальше него, если смотреть от погони. Часть тел идёт к ним, пока остальные идут в лоб.
-    fn flanks(&mut self, env: &Env, k: usize, h: &Human, chased: bool, dt: f32) {
+    fn flanks(&mut self, env: &Env, k: usize, h: &Human, chased: bool, dt: f32, fields: &mut i32) {
         self.chase[k].turn -= dt;
-        if !chased || !h.alive || self.chase[k].turn > 0.0 || self.chase[k].field.is_empty() {
+        if !chased || !h.alive || self.chase[k].turn > 0.0 || *fields <= 0 || self.chase[k].field.is_empty() {
             return;
         }
         self.chase[k].turn = 0.7;
@@ -173,7 +194,10 @@ impl Horde {
             });
             let way = &mut self.chase[k].sides[s];
             match place {
-                Some(n) if n != way.at || way.field.is_empty() => *way = Way { field: hound(&env.city.w, env.nav, n, 60, std::mem::take(&mut way.field)), at: n },
+                Some(n) if n != way.at || way.field.is_empty() => {
+                    *fields -= 1;
+                    *way = Way { field: hound(&env.city.w, env.nav, n, 60, std::mem::take(&mut way.field)), at: n };
+                }
                 Some(_) => {}
                 None => way.field.clear(),
             }
@@ -205,7 +229,7 @@ impl Horde {
             // Кто рядом, бросается помогать: это рефлекс стаи, а не стратегия.
             for i in 0..self.bodies.len() {
                 let b = &self.bodies[i];
-                if b.alive() && b.mode != Mode::Chase && dist(b.p, me) < 16.0 {
+                if b.alive() && !b.asleep && b.mode != Mode::Chase && dist(b.p, me) < 16.0 {
                     self.leave(i);
                     let b = &mut self.bodies[i];
                     b.hunt(i, k, 0.0);
@@ -239,7 +263,7 @@ impl Horde {
 
     /// Во сколько раз дальше обычного слышит тело: засада прислушивается, слепое живёт слухом, остальные одинаково с первого дня.
     fn ears(&self, env: &Env, b: &Body) -> f32 {
-        (if matches!(self.groups[b.group].task, Task::Ambush) { 1.4 } else { 1.0 }) * env.tune.breeds.of(b.breed).ears
+        (if !b.asleep && matches!(self.groups[b.group].task, Task::Ambush) { 1.4 } else { 1.0 }) * env.tune.breeds.of(b.breed).ears * if b.asleep { env.tune.sleep.ears } else { 1.0 }
     }
 
     /// Шум радиуса r. До каждого тела он доходит через двери, стены и перекрытия (`Echo`), и от того, что осталось,
@@ -284,8 +308,8 @@ impl Horde {
                 self.listen(i, k);
             }
         }
-        // Тот, кому только показалось, улью не говорит.
-        let sure: Vec<(f32, f32, usize)> = heard.into_iter().filter(|h| h.1 >= check.from).take(3).collect();
+        // Тот, кому только показалось, улью не говорит. Кто не проснулся, тоже.
+        let sure: Vec<(f32, f32, usize)> = heard.into_iter().filter(|h| h.1 >= check.from && !self.bodies[h.2].asleep).take(3).collect();
         if !sure.is_empty() && (env.time - self.noise_t > 4.0 || r > 20.0) {
             self.noise_t = env.time;
             self.noises += 1;
@@ -327,7 +351,7 @@ impl Horde {
         self.traces.marks.retain(|m| m.kind != Clue::Blood || env.time - m.t < DRY);
         let missed: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].missed).collect();
         for i in (0..self.bodies.len()).filter(|i| (i + tick).is_multiple_of(20)) {
-            if !self.bodies[i].alive() {
+            if !self.bodies[i].alive() || self.bodies[i].asleep {
                 continue;
             }
             let p = self.bodies[i].p;

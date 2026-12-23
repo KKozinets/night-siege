@@ -15,6 +15,7 @@ mod peek;
 mod ring;
 mod save;
 mod sense;
+mod sleep;
 mod tuning;
 
 pub use body::{Body, Mode, Side};
@@ -23,6 +24,7 @@ pub use pack::{Group, Order, Task};
 pub use path::{around, ledge};
 pub use peek::Whisper;
 pub use save::Flow;
+pub use sleep::Sleeper;
 pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, leads, reach, shut, stroll, yard};
 
@@ -219,6 +221,12 @@ pub struct Strike {
 pub struct Horde {
     pub bodies: Vec<Body>,
     pub groups: Vec<Group>,
+    /// Спящие в домах, пока рядом нет людей.
+    pub sleepers: Vec<Sleeper>,
+    /// Стая, в которой числятся спящие тела.
+    dorm: Option<usize>,
+    /// Который это шаг партии.
+    tick: u32,
     /// По номеру игрока.
     pub seen: Vec<Sighting>,
     pub traces: Traces,
@@ -288,7 +296,9 @@ impl Horde {
             self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest }, n);
         }
         self.settle(env, start, groups as f32 / (GROUPS as f32 * size.share()));
+        // Спящих кладут после: стаи замещают убитых, а не их.
         self.first = self.bodies.len() as u32;
+        self.lull(env, start, groups as f32 / GROUPS as f32);
     }
 
     /// Места стаи у клетки at.
@@ -355,9 +365,12 @@ impl Horde {
     /// Возвращает удары по людям: (номер, урон) в порядке ударов.
     pub fn step(&mut self, env: &mut Env, humans: &[Human], dt: f32) -> Vec<(usize, f32)> {
         self.said.clear();
+        self.tick = self.tick.wrapping_add(1);
+        self.stir(env, humans);
         self.roam(env, dt);
         let mut hits = vec![];
         self.bodies_step(env, humans, dt, &mut hits);
+        self.rouse(env);
         self.deliver(env, dt);
         self.close_doors(env, humans, dt);
         hits
@@ -389,6 +402,7 @@ impl Horde {
             b.stun = b.stun.max(0.55 * env.tune.breeds.of(b.breed).daze);
         }
         b.aware = b.aware.max(if quiet { 0.0 } else { 0.8 });
+        b.asleep = false;
         let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);
         env.fx.push((Fx::Hit, at));
         if dead {
@@ -426,7 +440,7 @@ impl Horde {
             for v in [b.yaw, b.hp, b.aware, b.lame] {
                 d.f(v);
             }
-            d.put(b.group as u64);
+            d.put(b.group as u64 | (b.asleep as u64) << 32);
             d.put(match b.mode {
                 Mode::Duty => 1,
                 Mode::Look { at, .. } => 2 + ((at as u64) << 8),
@@ -435,6 +449,7 @@ impl Horde {
             });
         }
         d.put(self.groups.len() as u64);
+        d.put(self.sleepers.len() as u64);
     }
 
     /// Тела закрывают за собой двери, которые открыли сами, если в проёме никого нет.

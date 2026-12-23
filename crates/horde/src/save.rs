@@ -152,7 +152,8 @@ impl Horde {
             let left = if let Task::Search { left, .. } = &g.task { left.iter().all(|&n| cell(n)) } else { true };
             left && g.spots.iter().all(|&n| cell(n)) && g.place.is_none_or(|p| p < city.places.len())
         };
-        let fits = self.seen.len() == humans && self.chase.len() == humans && self.bodies.iter().all(body) && self.groups.iter().all(group);
+        let sleeps = |s: &Sleeper| cell(s.node);
+        let fits = self.sleepers.iter().all(sleeps) && self.dorm.is_none_or(|g| g < self.groups.len()) && self.seen.len() == humans && self.chase.len() == humans && self.bodies.iter().all(body) && self.groups.iter().all(group);
         if fits { Ok(()) } else { Err("улей в файле не подходит к этому городу".into()) }
     }
 }

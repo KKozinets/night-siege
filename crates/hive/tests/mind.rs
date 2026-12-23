@@ -30,6 +30,8 @@ fn sight(at: Cell) -> Event {
 fn hive_does_not_know_where_the_human_is() {
     let play = |at: V3| {
         let mut g = game(4, at);
+        // Вдали от человека тела ходят крупными шагами и оказываются на долю клетки в стороне. Здесь сравнивается разум, поэтому шаг у всех один.
+        g.rules.horde.away = f32::INFINITY;
         let mut m = Mind::new(&g);
         let mut all = vec![];
         for n in 0..1800 {
@@ -322,6 +324,8 @@ fn packs_do_not_clump_at_a_house() {
     for seed in [2, 5, 7, 12] {
         let mut g = game(seed, [12.5, 40.0, 12.5]);
         g.day = 9;
+        // Человек убран на край карты, чтобы не мешал, а тела у дома ходят так, как их видел бы игрок рядом.
+        g.rules.horde.away = f32::INFINITY;
         let mut m = Mind::new(&g);
         let near = |i: usize| g.horde.bodies.iter().filter(|b| m.know.sites[i].gap(b.p) < 90.0).count();
         let house = (0..m.know.sites.len()).filter(|&i| m.know.sites[i].floors > 1).max_by_key(|&i| (near(i), i)).expect("жилой дом");

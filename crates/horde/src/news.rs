@@ -96,7 +96,7 @@ impl Horde {
             .bodies
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.mode == Mode::Duty && !matches!(self.groups[b.group].task, Task::Ambush))
+            .filter(|(_, b)| b.mode == Mode::Duty && !b.asleep && !matches!(self.groups[b.group].task, Task::Ambush))
             .map(|(i, b)| (dist(b.p, p), i))
             .filter(|b| b.0 < radius)
             .collect();
