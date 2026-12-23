@@ -1,7 +1,6 @@
 //! Одно тело: как оно ходит, ломает двери, бьёт и что делает без приказа.
 use crate::*;
 use ring::{LANE, NEAR, REACH, Spot, settle};
-use std::collections::VecDeque;
 
 /// После удара тело собирается с силами: в эту щель человек бьёт в ответ или вырывается.
 const AGAIN: f32 = 0.7;
@@ -296,22 +295,8 @@ impl Horde {
             if far && b.mode == Mode::Duty {
                 // Издалека стая идёт по общему полю шагов до цели приказа.
                 let g = b.group;
-                if self.groups[g].flow.is_empty() {
-                    if self.roads == 0 {
-                        return;
-                    }
-                    self.roads -= 1;
-                    let s = self.groups[g].spots[0];
-                    let mut f = vec![FAR; env.nav.cells.len()];
-                    f[s as usize] = 0;
-                    self.groups[g].flow = f;
-                    (self.groups[g].wave, self.groups[g].done) = (VecDeque::from([s]), 0);
-                }
-                if self.groups[g].flow.get(a as usize).is_none_or(|&v| v == FAR) && !self.groups[g].wave.is_empty() {
-                    self.groups[g].wait = true;
-                    return;
-                }
-                let flow = &self.groups[g].flow;
+                let Some(o) = self.route(env.nav.cells.len(), g, a) else { return };
+                let flow = &self.groups[o].flow;
                 let at = |n: u32| flow.get(n as usize).copied().unwrap_or(FAR);
                 let (mut k, mut p) = (a, vec![]);
                 for _ in 0..14 {
