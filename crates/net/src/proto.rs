@@ -163,13 +163,14 @@ const CRAWL: u16 = 512;
 const SLEEP: u16 = 1024;
 const RELOAD: u16 = 2048;
 const TRIGGER: u16 = 4096;
-const ONCE: u16 = JUMP | PRESS | THROW | BOARD | SLEEP | RELOAD | TRIGGER;
+const SWITCH: u16 = 8192;
+const ONCE: u16 = JUMP | PRESS | THROW | BOARD | SLEEP | RELOAD | TRIGGER | SWITCH;
 
 impl Move {
     pub fn new(i: &Input) -> Self {
         // Без «..»: новое поле ввода не должно молча потеряться.
-        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, crawl, sleep, drop, scrap, reload, trigger } = *i;
-        let keys = [(run, RUN), (crouch, CROUCH), (hold, HOLD), (light, LIGHT), (jump, JUMP), (press, PRESS), (attack, ATTACK), (throw, THROW), (board, BOARD), (crawl, CRAWL), (sleep, SLEEP), (reload, RELOAD), (trigger, TRIGGER)];
+        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, crawl, sleep, drop, scrap, reload, trigger, switch } = *i;
+        let keys = [(run, RUN), (crouch, CROUCH), (hold, HOLD), (light, LIGHT), (jump, JUMP), (press, PRESS), (attack, ATTACK), (throw, THROW), (board, BOARD), (crawl, CRAWL), (sleep, SLEEP), (reload, RELOAD), (trigger, TRIGGER), (switch, SWITCH)];
         let len = math::hypot(go[0], go[1]).max(1.0);
         Move {
             // Приведение NaN к целому даёт 0.
@@ -206,6 +207,7 @@ impl Move {
             scrap: self.scrap.map(|(i, n)| (i, n as u32)),
             reload: on(RELOAD),
             trigger: on(TRIGGER),
+            switch: on(SWITCH),
         }
     }
     /// В этом тике есть одноразовое нажатие: пропускать его нельзя.
@@ -310,7 +312,7 @@ impl Me {
         set_flags(p, self.flags);
         p.kills = self.kills;
         // Подпись действия берётся из правил по номеру.
-        p.act = self.act.filter(|a| inside(a.at) && !matches!(a.job, Job::Lock(n) if n >= r.locks.len()));
+        p.act = self.act.filter(|a| inside(a.at) && !matches!(a.job, Job::Lock(n) if n >= r.ways.list.len()));
         p.asleep = self.asleep;
         p.health.clone_from(&self.health);
         p.fallen = self.fallen;
@@ -689,7 +691,7 @@ mod tests {
     /// Каждое поле ввода и каждый предмет доходят целыми; список предметов протокол не знает.
     #[test]
     fn whole_input_arrives() {
-        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, crawl: true, sleep: true, drop: None, scrap: None, reload: true, trigger: true };
+        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, crawl: true, sleep: true, drop: None, scrap: None, reload: true, trigger: true, switch: true };
         for item in ALL_ITEMS {
             let i = Input { item: Some(item), drop: Some((item, 700)), scrap: Some((item, 65535)), ..all };
             let b = postcard::to_stdvec(&Move::new(&i)).unwrap();

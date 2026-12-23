@@ -457,7 +457,7 @@ fn ways(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
     if l.ticket.is_some() {
         p.spawn(item(f, "Вернуться в прошлую партию", ITEM, Press::Rejoin));
     }
-    p.spawn(item(f, "Создать лобби", ITEM, Press::Host));
+    primary(p, f, "Создать лобби", Press::Host);
 }
 /// То же под пальцы. Поля в верхней половине: нижнюю закрывает клавиатура телефона.
 fn search_by_hand(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
@@ -702,13 +702,13 @@ fn doors(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
         if !gone.is_empty() {
             p.spawn(text(f, format!("Можно начать без них: {}. Вещи и место сохранятся, войти можно и посреди партии", gone.join(", ")), TEXT, DIM));
         }
-        let mut e = p.spawn(item(f, "Начать", ITEM, Press::Go));
+        let mut e = primary(p, f, "Начать", Press::Go);
         if !s.start {
             e.insert(InteractionDisabled);
         }
     } else if let Some(Member { ready, .. }) = s.mates.get(s.me) {
         p.spawn(text(f, if *ready { "Партию начнёт создатель" } else { "Партия начнётся, когда все будут готовы" }, TEXT, DIM));
-        p.spawn(item(f, if *ready { "Не готов" } else { "Готов" }, ITEM, Press::Ready));
+        primary(p, f, if *ready { "Не готов" } else { "Готов" }, Press::Ready);
     }
 }
 

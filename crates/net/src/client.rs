@@ -512,7 +512,7 @@ impl Client {
     /// Блок, на который смотрит игрок, в пределах руки: для рамки вокруг него.
     pub fn target(&self) -> Option<Cell> {
         let me = &self.view.me;
-        self.city()?.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers)).map(|t| t.0)
+        self.city()?.w.ray(me.eye(), me.dir(), 3.0, B::grab).map(|t| t.0)
     }
     pub fn traffic(&self) -> Traffic {
         Traffic { rtt: self.link.as_ref().map_or(0.0, |l| l.rtt), ..self.traffic }

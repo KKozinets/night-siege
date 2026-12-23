@@ -225,6 +225,19 @@ fn handle(p: Px, u: f32, y: f32) -> Px {
     let k = k.max(knob);
     px(mix(p.c, rgb(0xb9b2a0), k), p.h + k * 0.02, p.r + (0.3 - p.r) * k)
 }
+/// Деревянная дверь, закрытая на врезной замок: накладка со скважиной и глазок.
+fn locked(u: f32, y: f32) -> Px {
+    let mut p = handle(door(u, y, rgb(0x6f4424), 60), u, y);
+    let plate = rect(u, y, [0.8, 1.16, 0.92, 1.34], 0.006);
+    let hole = rect(u, y, [0.845, 1.2, 0.875, 1.29], 0.005);
+    p.c = mix(mix(p.c, rgb(0xc9c3b0), plate), rgb(0x100e0c), hole);
+    p.h += plate * 0.015 - hole * 0.03;
+    p.r += (0.3 - p.r) * plate;
+    let eye = ((u - 0.5).powi(2) + (y - 1.5).powi(2)).sqrt();
+    let (ring, glass) = (step(0.03, 0.024, eye), step(0.017, 0.012, eye));
+    p.c = mix(mix(p.c, rgb(0xb9b2a0), ring), rgb(0x100e0c), glass);
+    p
+}
 /// Обитая железом дверь с замком.
 fn iron_door(u: f32, y: f32) -> Px {
     let rust = step(0.6, 0.8, fbm(u, y / 2.0, 5, 4, 71));
@@ -934,8 +947,10 @@ fn paint(l: L, u: f32, v: f32) -> Px {
         }
         L::DoorLow => handle(door(u, 1.0 - v, rgb(0x86552f), 60), u, 1.0 - v),
         L::DoorTop => handle(door(u, 2.0 - v, rgb(0x86552f), 60), u, 2.0 - v),
-        L::LockLow => iron_door(u, 1.0 - v),
-        L::LockTop => iron_door(u, 2.0 - v),
+        L::LockLow => locked(u, 1.0 - v),
+        L::LockTop => locked(u, 2.0 - v),
+        L::SteelLow => iron_door(u, 1.0 - v),
+        L::SteelTop => iron_door(u, 2.0 - v),
         L::PlankLow => planked(u, 1.0 - v),
         L::PlankTop => planked(u, 2.0 - v),
         L::Ladder => {
