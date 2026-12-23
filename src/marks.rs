@@ -2,25 +2,23 @@
 //! различать их по цвету не нужно. Издалека аэродром — одна табличка, вблизи у каждого завала и ворот своя.
 use crate::{
     icons::drawn,
-    list::Rooms,
     map::{Field, Look},
-    quest::{ALL, Quest, State, What},
+    quest::{ALL, Escape, Quest, Spot, State, What},
     session::Session,
     ui::*,
 };
 use bevy::{picking::hover::Hovered, prelude::*, text::Strikethrough, ui_widgets::{Activate, Button}};
-use world::{B, Cell};
+use world::Cell;
 
 /// Силуэт на сетке 48×48: что нарисовано и что вырезано.
 fn shape(w: What) -> (&'static str, &'static str) {
-    const CAN: &str = "M8 14l8-9h9v5h7V5h8v38H8z";
     match w {
         // Подкова магнита.
         What::Magneto => ("M6 5h13v20a5 5 0 0 0 10 0V5h13v20a18 18 0 0 1-36 0z", "M6 13h13v4H6zM29 13h13v4H29z"),
         // Клеммы, плюс и минус.
         What::Battery => ("M4 14h6V8h9v6h10V8h9v6h6v28H4z", "M9 27h11v4H9zM32.5 23h4v4h4v4h-4v4h-4v-4h-4v-4h4z"),
         // Канистра с крестом на боку.
-        What::Fuel => (CAN, "M14 20l3-3 7 8 7-8 3 3-7 8 7 8-3 3-7-8-7 8-3-3 7-8z"),
+        What::Fuel => ("M8 14l8-9h9v5h7V5h8v38H8z", "M14 20l3-3 7 8 7-8 3 3-7 8 7 8-3 3-7-8-7 8-3-3 7-8z"),
         // Два бревна накрест.
         What::Strip => ("M3 13l5-8 37 30-5 8zM40 5l5 8L8 43l-5-8z", ""),
         // Самолёт сверху.
@@ -31,7 +29,6 @@ fn shape(w: What) -> (&'static str, &'static str) {
         What::Breach => ("M3 8h15l-5 11 6 9-6 13H3zM45 8H31l4 9-6 10 5 14h11z", ""),
         // Прожектор и лучи.
         What::Lamps => ("M3 17h9v14H3zM14 15l12-7v32l-12-7zM30 12l15-6v5l-15 5zM30 22h15v5H30zM30 33l15 5v5l-15-6z", ""),
-        What::Spare => (CAN, "M22 19h5v7h7v5h-7v7h-5v-7h-7v-5h7z"),
         // Три патрона.
         What::Armory => ("M5 20c0-7 3-12 5-14 2 2 5 7 5 14v22H5zM19 20c0-7 3-12 5-14 2 2 5 7 5 14v22H19zM33 20c0-7 3-12 5-14 2 2 5 7 5 14v22H33z", "M5 34h10v3H5zM19 34h10v3H19zM33 34h10v3H33z"),
     }
@@ -39,6 +36,8 @@ fn shape(w: What) -> (&'static str, &'static str) {
 const BOX: (&str, &str) = ("M5 5h38v38H5z", "M9 9h30v30H9z");
 const TICK: &str = "M4 25l6-6 9 9L39 7l6 6L19 41z";
 const CROSS: &str = "M5 11l6-6 13 13L37 5l6 6-13 13 13 13-6 6-13-13-13 13-6-6 13-13z";
+/// Тонкий крест: поверх силуэта, чтобы было видно, что зачеркнули.
+const STRIKE: &str = "M1 4l3-3 20 20L44 1l3 3-20 20 20 20-3 3-20-20L4 47l-3-3 20-20z";
 /// Ещё не смотрели: точка на карте.
 const PIN: (&str, &str) = ("M24 45C14 33 8 26 8 18a16 16 0 0 1 32 0c0 8-6 15-16 27z", "M17 18a7 7 0 0 1 14 0a7 7 0 0 1-14 0z");
 
@@ -50,20 +49,21 @@ pub struct Signs {
     check: [Handle<Image>; 2],
     tick: Handle<Image>,
     cross: Handle<Image>,
+    strike: Handle<Image>,
     pin: Handle<Image>,
 }
 impl FromWorld for Signs {
     fn from_world(w: &mut World) -> Self {
         let mut a = w.resource_mut::<Assets<Image>>();
         let mut add = |(add, cut): (&str, &str), solid: bool| a.add(drawn(add, cut, solid));
-        let done = format!("{}{TICK}", "M5 5h38v38H5z");
         Signs {
             base: ALL.map(|w| add(shape(w), false)).into(),
             fill: ALL.map(|w| add(shape(w), true)).into(),
             // В отмеченной клетке вырезана галочка.
-            check: [add(BOX, true), add((&done[..12], "M11 25l5-5 6 6L33 14l5 5L22 36z"), true)],
+            check: [add(BOX, true), add(("M5 5h38v38H5z", "M11 25l5-5 6 6L33 14l5 5L22 36z"), true)],
             tick: add((TICK, ""), true),
             cross: add((CROSS, ""), true),
+            strike: add((STRIKE, ""), true),
             pin: add(PIN, true),
         }
     }
@@ -121,7 +121,7 @@ struct Plate {
 fn label(w: What) -> &'static str {
     match w {
         What::Engine => "Самолёт",
-        What::Strip => "Завал",
+        What::Strip => "Хлам на полосе",
         What::Gate => "Ворота",
         What::Breach => "Пролом",
         What::Lamps => "Прожекторы",
@@ -130,8 +130,18 @@ fn label(w: What) -> &'static str {
     }
 }
 
+/// Подпись места: у вещи этаж и дверь, у остального — что это. Хлам на полосе подписывать незачем.
+fn name(s: &Spot, touch: bool) -> String {
+    match s.what {
+        What::Strip => String::new(),
+        w if w.thing() && s.n > 1 => format!("{} ×{}", s.site.label(touch), s.n),
+        w if w.thing() => s.site.label(touch),
+        w => label(w).into(),
+    }
+}
+
 /// Какие таблички стоят на карте при таком масштабе.
-fn plates(q: &Quest, scale: f32, touch: bool, focus: Option<What>, opened: Option<Cell>, words: &dyn Fn(Cell) -> (String, String, String)) -> Vec<Plate> {
+fn plates(q: &Quest, scale: f32, touch: bool, focus: Option<What>, opened: Option<Cell>, way: &dyn Fn(Cell) -> String) -> Vec<Plate> {
     let near = |c: Cell| (c[0] - q.plane[0]).pow(2) as f32 + (c[2] - q.plane[2]).pow(2) as f32 <= FIELD * FIELD;
     let mut out: Vec<Plate> = vec![];
     let mut add = |at: Cell, row: Row, more: Option<[String; 2]>| {
@@ -150,19 +160,18 @@ fn plates(q: &Quest, scale: f32, touch: bool, focus: Option<What>, opened: Optio
         let left = q.task(What::Strip).map_or(0, |t| t.need - t.set.min(t.need));
         add(q.plane, Row { what: What::Engine, state: State::Open, spare: false, text: "Самолёт".into() }, None);
         if left > 0 {
-            add(q.plane, Row { what: What::Strip, state: State::Open, spare: false, text: format!("Завалов: {left}") }, None);
+            add(q.plane, Row { what: What::Strip, state: State::Open, spare: false, text: format!("Хлама: {left}") }, None);
         }
     }
     for s in &q.spots {
-        if !s.what.thing() && scale < CLOSE && near(s.at) {
+        // Убранного хлама на полосе уже нет.
+        if !s.what.thing() && scale < CLOSE && near(s.at) || s.what == What::Strip && s.state == State::Done {
             continue;
         }
-        let (short, full, way) = words(s.at);
-        let more = (opened == Some(s.at)).then(|| [full, way]);
+        let more = (opened == Some(s.at)).then(|| [s.site.full(), way(s.at)]);
         // Самолёт на месте всегда, отмечать его готовым рано.
         let state = if s.what == What::Engine { State::Open } else { s.state };
-        let text = if !s.what.thing() { label(s.what).into() } else { short };
-        add(s.at, Row { what: s.what, state, spare: s.what.thing() && !q.wanted(s) && state == State::Open, text: if touch && s.what == What::Strip { String::new() } else { text } }, more);
+        add(s.at, Row { what: s.what, state, spare: s.what.thing() && !q.wanted(s) && state == State::Open, text: name(s, touch) }, more);
     }
     out
 }
@@ -186,8 +195,8 @@ fn arrange(all: &[(Vec2, Vec2)], side: f32) -> Vec<Vec2> {
         let inside = |c: Vec2| if seen { c.clamp(Vec2::ZERO, (Vec2::splat(side) - size).max(Vec2::ZERO)) } else { c };
         let free = |c: &Vec2| {
             let r = Rect::from_corners(*c, *c + size);
-            // Поверх чужой точки тоже нельзя.
-            taken.iter().all(|t| t.intersect(r).is_empty()) && all.iter().enumerate().all(|(j, o)| j == k || !r.contains(o.0))
+            // Поверх точек, и своей тоже, нельзя: у края окна табличка иначе закрыла бы место, о котором говорит.
+            taken.iter().all(|t| t.intersect(r).is_empty()) && all.iter().all(|o| !r.contains(o.0))
         };
         let c = spots.map(inside).find(free).unwrap_or(inside(at + Vec2::new(OFF, -size.y / 2.0)));
         taken.push(Rect::from_corners(c, c + size));
@@ -202,7 +211,7 @@ fn sizes(f: &Fonts) -> (f32, f32, f32) {
 }
 fn size(f: &Fonts, p: &Plate) -> Vec2 {
     let (icon, _, tall) = sizes(f);
-    let letter = f.pick(9.6, 12.4);
+    let letter = f.pick(10.6, 13.6);
     let wide = |s: &str| s.chars().count() as f32 * letter;
     let row = p.rows.iter().map(|r| icon + 14.0 + if r.text.is_empty() { 0.0 } else { wide(&r.text) + 10.0 }).fold(0.0, f32::max);
     let more = p.more.as_ref().map_or(0.0, |m| m.iter().map(|s| wide(s) + 20.0).fold(0.0, f32::max));
@@ -225,14 +234,8 @@ pub struct Legend;
 
 /// Собрать таблички, если что-то изменилось.
 #[allow(clippy::too_many_arguments)]
-fn build(mut commands: Commands, s: Res<Session>, look: Res<Look>, (f, signs): (Res<Fonts>, Res<Signs>), rooms: Res<Rooms>, (focus, opened): (Res<Focus>, Res<Opened>), field: Single<Entity, With<Field>>, old: Query<Entity, Or<(With<Tablet>, With<Dot>, With<Lead>, With<Runway>)>>, legend: Query<Entity, With<Legend>>, mut shown: Local<Shown>) {
-    let words = |c: Cell| {
-        let r = rooms.get(c);
-        let house = r.map_or(String::new(), |r| r.house.split(", ").next().unwrap_or_default().to_string());
-        let room = r.map_or(String::new(), |r| if f.touch { r.short() } else { r.room.clone() });
-        (if room.is_empty() { crate::session::capital(&house) } else { room }, r.map_or(String::new(), |r| r.full()), s.way(c))
-    };
-    let now = s.now().quest.as_ref().map(|q| plates(q, look.scale(), f.touch, focus.0, opened.0, &words)).unwrap_or_default();
+fn build(mut commands: Commands, s: Res<Session>, look: Res<Look>, (f, signs): (Res<Fonts>, Res<Signs>), escape: Res<Escape>, (focus, opened): (Res<Focus>, Res<Opened>), field: Single<Entity, With<Field>>, old: Query<Entity, Or<(With<Tablet>, With<Dot>, With<Lead>, With<Runway>)>>, legend: Query<Entity, With<Legend>>, mut shown: Local<Shown>) {
+    let now = escape.now.as_ref().map(|q| plates(q, look.scale(), f.touch, focus.0, opened.0, &|c| s.way(c))).unwrap_or_default();
     if shown.0 != now {
         old.iter().for_each(|e| commands.entity(e).despawn());
         let (icon, letters, tall) = sizes(&f);
@@ -250,11 +253,11 @@ fn build(mut commands: Commands, s: Res<Session>, look: Res<Look>, (f, signs): (
                         let color = if dim { DIM } else { BONE };
                         p.spawn(Node { height: px(tall), padding: UiRect::left(px(7)), ..row(8.0) }).with_children(|p| {
                             p.spawn(picture(icon)).with_children(|p| {
-                                sign(p, &signs, r.what, icon, if dim { DIM.with_alpha(0.55) } else { BONE });
+                                sign(p, &signs, r.what, icon, if dim { DIM.with_alpha(0.75) } else { BONE });
                                 if r.state != State::Open {
                                     // Крест или галочка поверх силуэта, крупнее его.
                                     let out = icon * 0.12;
-                                    p.spawn((Node { position_type: PositionType::Absolute, left: px(-out), top: px(-out), ..picture(icon + 2.0 * out) }, ImageNode::new(signs.state(r.state)).with_color(if r.state == State::Empty { RUST } else { BONE })));
+                                    p.spawn((Node { position_type: PositionType::Absolute, left: px(-out), top: px(-out), ..picture(icon + 2.0 * out) }, ImageNode::new(if r.state == State::Empty { signs.strike.clone() } else { signs.state(r.state) }).with_color(BONE)));
                                 }
                             });
                             if !r.text.is_empty() {
@@ -274,8 +277,10 @@ fn build(mut commands: Commands, s: Res<Session>, look: Res<Look>, (f, signs): (
         shown.0 = now;
         shown.1 = None;
     }
-    // На телефоне под списком из трёх и четырёх человек места нет, а знаки подписаны на самих табличках и в списке.
-    let kinds: Vec<What> = s.now().quest.iter().flat_map(|q| &q.tasks).map(|t| t.what).filter(|w| *w != What::Spare && (!f.touch || w.must())).filter(|_| !f.touch || s.now().people.len() < 3).collect();
+    // Аэродром подписан на самих табличках, а у вещей там этаж и дверь: объяснить надо только их и хлам.
+    // На телефоне под списком из трёх и четырёх человек места нет, там знаки объясняет список побега.
+    let room = !f.touch || s.now().people.len() < 3;
+    let kinds: Vec<What> = ALL.into_iter().filter(|w| room && escape.now.is_some() && (w.thing() || *w == What::Strip)).collect();
     if shown.2.as_ref() != Some(&kinds) {
         for e in &legend {
             commands.entity(e).despawn_related::<Children>().with_children(|p| {
@@ -297,7 +302,7 @@ pub struct Shown(Vec<Plate>, Option<Look>, Option<Vec<What>>);
 /// Поставить таблички, точки, черты и полосу туда, куда смотрит карта.
 #[allow(clippy::type_complexity)]
 fn place(
-    s: Res<Session>,
+    escape: Res<Escape>,
     look: Res<Look>,
     focus: Res<Focus>,
     mut tablets: Query<(&Tablet, &Press, &mut Node, Option<&mut Outline>, Entity), (Without<Dot>, Without<Lead>, Without<Runway>)>,
@@ -306,7 +311,7 @@ fn place(
     mut runway: Query<(&mut Node, &mut UiTransform), With<Runway>>,
     mut commands: Commands,
 ) {
-    let Some(q) = &s.now().quest else { return };
+    let Some(q) = &escape.now else { return };
     let on = |c: Cell| look.place(Vec2::new(c[0] as f32 + 0.5, c[2] as f32 + 0.5));
     let mut all: Vec<(usize, Vec2, Vec2)> = tablets
         .iter()
@@ -329,7 +334,7 @@ fn place(
         if let Some((.., c)) = of(t.0) {
             set(&mut n, c.x, c.y);
         }
-        let want = focus.0.is_some() && q.spots.iter().any(|s| Some(s.what) == focus.0 && matches!(tablets_at(&all, t.0, &on), Some(p) if p.distance(on(s.at)) < 26.0));
+        let want = focus.0.is_some() && q.spots.iter().any(|s| Some(s.what) == focus.0 && of(t.0).is_some_and(|p| p.0.distance(on(s.at)) < 26.0));
         if want && line.is_none() {
             commands.entity(e).insert(Outline::new(px(3), px(0), RUST));
         } else if !want && line.is_some() {
@@ -349,9 +354,6 @@ fn place(
     for (mut n, mut turn) in &mut runway {
         line(&mut n, &mut turn, on(q.runway[0]), on(q.runway[1]), (16.0 * look.scale()).max(8.0));
     }
-}
-fn tablets_at(all: &[(usize, Vec2, Vec2)], k: usize, _: &dyn Fn(Cell) -> Vec2) -> Option<Vec2> {
-    all.iter().find(|a| a.0 == k).map(|a| a.1)
 }
 /// Прямоугольник от точки до точки: узлы поворачиваются вокруг своей середины.
 fn line(n: &mut Mut<Node>, turn: &mut Mut<UiTransform>, a: Vec2, b: Vec2, wide: f32) {
@@ -392,8 +394,11 @@ mod tests {
 
     static CITY: LazyLock<City> = LazyLock::new(|| City::new(1));
 
-    fn words(_: Cell) -> (String, String, String) {
-        ("2 этаж, квартира 14".into(), "Дом, Садовая 12".into(), "340 м на север".into())
+    fn way(_: Cell) -> String {
+        "340 м на север".into()
+    }
+    fn at(far: u8) -> Quest {
+        Quest::new(&CITY, &sample(&CITY, far), 300.0)
     }
 
     /// Силуэты различаются без цвета: у любых двух не совпадает заметная часть сетки.
@@ -414,19 +419,19 @@ mod tests {
     /// На карте есть каждое место из списка; издалека аэродром — одна табличка.
     #[test]
     fn every_place_is_marked() {
-        let q = sample(&CITY, 1);
-        let rows = |scale: f32| plates(&q, scale, false, None, None, &words).into_iter().flat_map(|p| p.rows).collect::<Vec<_>>();
+        let q = at(1);
+        let rows = |scale: f32| plates(&q, scale, false, None, None, &way).into_iter().flat_map(|p| p.rows).collect::<Vec<_>>();
         let near = rows(4.0);
         assert_eq!(near.len(), q.spots.len());
         let far = rows(0.9);
         let things = q.spots.iter().filter(|s| s.what.thing()).count();
         assert_eq!(far.len(), things + 2);
-        assert!(far.iter().any(|r| r.text == "Завалов: 4") && far.iter().filter(|r| r.state == State::Empty).count() == 2);
-        assert!(far.iter().filter(|r| r.what == What::Magneto && r.state == State::Open).all(|r| r.text == "2 этаж, квартира 14" && !r.spare));
+        assert!(far.iter().any(|r| r.text == "Хлама: 16") && far.iter().filter(|r| r.state == State::Empty).count() == 2);
+        assert!(far.iter().filter(|r| r.what == What::Magneto && r.state == State::Open).all(|r| !r.text.is_empty() && !r.spare));
         // Аккумулятор уже нашли: остальные места бледные, но не зачёркнутые.
         assert!(far.iter().any(|r| r.what == What::Battery && r.spare));
         let at = q.spots[0].at;
-        let open = plates(&q, 0.9, true, Some(What::Magneto), Some(at), &words);
+        let open = plates(&q, 0.9, true, Some(What::Magneto), Some(at), &way);
         assert!(open.iter().any(|p| p.at == at && p.more.is_some() && p.marked));
     }
 

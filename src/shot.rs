@@ -4,7 +4,7 @@
 //! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--weather rain|storm|fog`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
 //! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
-//! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
+//! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--letter`, `--list` (письмо и список побега), `--story 1` (сколько уже сделано: 0 начало, 1 поиски, 2 аэродром, 3 мотор греется), `--pick Fuel` (строка списка), `--find Fuel` (показать на карте), `--look` (держать клавишу осмотра), `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
 //! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
@@ -17,10 +17,13 @@ use crate::{
     guide::{Guide, Lesson},
     hud::Hud,
     input::Controls,
+    list::{Pick, Picked},
+    marks::Focus,
     measure::Meter,
     menu::{Menu, Page},
     player::{Eye, Moves},
     quality::{Opt, Quality},
+    quest::What,
     screens::Point,
     session::{Session, Stage},
     ui::Screen,
@@ -57,6 +60,11 @@ pub struct Shot {
     guide: Option<Lesson>,
     /// Вещь под курсором в сумке.
     point: Option<Item>,
+    /// Строка списка и вещь, места которой показывает карта.
+    pick: Option<What>,
+    find: Option<What>,
+    /// Держать клавишу осмотра.
+    look: bool,
     /// Снять страницу главного меню, а не партию.
     page: Option<Page>,
 }
@@ -167,6 +175,15 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--journal" => s.screen = Screen::Journal,
             "--bag" => s.screen = Screen::Bag,
             "--map" => s.screen = Screen::Map,
+            "--pick" | "--find" => {
+                let v = value()?;
+                let w = What::named(&v).ok_or(format!("{k}: нет строки {v}"))?;
+                if k == "--pick" { s.pick = Some(w) } else { s.find = Some(w) }
+            }
+            "--look" => s.look = true,
+            "--letter" => s.screen = Screen::Letter,
+            "--list" => s.screen = Screen::List,
+            "--story" => s.stage.story = Some(value()?.parse::<u8>().ok().filter(|n| *n < 4).ok_or("--story: нужно число от 0 до 3")?),
             "--mates" => s.stage.mates = true,
             "--drops" => s.stage.drops = true,
             "--traps" => s.stage.traps = true,
@@ -245,10 +262,10 @@ fn run(
     mut s: ResMut<Session>,
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
-    (mut hud, mut guide, mut point, mut bare): (ResMut<Hud>, ResMut<Guide>, ResMut<Point>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
+    (mut hud, mut guide, mut point, mut picked, mut focus, mut bare): (ResMut<Hud>, ResMut<Guide>, ResMut<Point>, ResMut<Picked>, ResMut<Focus>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
-    (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
+    (busy, mut parade, mut moves, mut keys): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>, ResMut<ButtonInput<KeyCode>>),
     mut quit: MessageWriter<Quit>,
     mut began: Local<Vec<std::time::Instant>>,
     mut meter: Meter,
@@ -270,6 +287,7 @@ fn run(
         }
         guide.pose(shot.guide);
         point.item = shot.point;
+        (picked.0, focus.0) = (shot.pick.map(Pick::Task), shot.find);
         (parade.0, moves.still) = (shot.parade, shot.swing);
         let me = s.now().people[s.me()];
         info!("снимок {} с места {:?}, yaw {:.2}, pitch {:.2}", shot.path.display(), me.p, me.yaw, me.pitch);
@@ -289,6 +307,7 @@ fn run(
         q.wait = Some(0);
         return;
     };
+    if shot.look { keys.press(KeyCode::KeyQ) } else { keys.release(KeyCode::KeyQ) }
     // Чанки вокруг нового места ставятся в очередь на следующий кадр. Пока их нет, рисовать незачем.
     let ready = q.asked || chunks.settled();
     eye.is_active = ready;

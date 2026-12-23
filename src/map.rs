@@ -5,6 +5,8 @@ use crate::{
     player::{Eye, camera},
     plan::{self, Label, SIDE, Street},
     quality::Quality,
+    marks::Focus,
+    quest::{Escape, Spot},
     session::{Person, Session, View},
     ui::*,
 };
@@ -18,7 +20,7 @@ use bevy::{
 };
 use citygen::{A, E};
 use sim::MAX_PLAYERS;
-use world::{NX, cell};
+use world::{Cell, NX, cell};
 
 /// Сторона окна карты и его место на образце 1920×1080. Под пальцы — сторона и отступ справа, где стоит кнопка «Закрыть».
 const FIELD: f32 = 960.0;
@@ -46,7 +48,7 @@ const HALO: Color = Color::srgba(0.92, 0.885, 0.795, 0.75);
 
 /// Какой кусок мира в окне карты: середина и ширина, блоков.
 #[derive(Resource, Clone, Copy, PartialEq, Debug)]
-struct Look {
+pub struct Look {
     mid: Vec2,
     wide: f32,
     /// Сторона окна карты, точек.
@@ -69,11 +71,20 @@ impl Look {
         Look { wide, side: self.side, mid: self.mid.clamp(Vec2::splat(wide / 2.0), Vec2::splat(NX as f32 - wide / 2.0)) }
     }
     /// Точек на блок.
-    fn scale(&self) -> f32 {
+    pub fn scale(&self) -> f32 {
         self.side / self.wide
     }
+    /// Сторона окна карты, точек.
+    pub fn side(&self) -> f32 {
+        self.side
+    }
+    /// Только эти места, с полем вокруг.
+    fn on(all: impl Iterator<Item = Vec2>, side: f32) -> Self {
+        let (a, b) = all.fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(p), b.max(p)));
+        Look { mid: (a + b) / 2.0, wide: (b - a).max_element() + 3.0 * ROOM, side }.fit()
+    }
     /// Место на окне карты.
-    fn place(&self, p: Vec2) -> Vec2 {
+    pub fn place(&self, p: Vec2) -> Vec2 {
         (p - self.mid) * self.scale() + self.side / 2.0
     }
     /// Крупнее в `k` раз; то, что под курсором, остаётся на месте. `at` — от середины окна, в долях его ширины.
@@ -93,7 +104,7 @@ struct Chart {
 #[derive(Component)]
 struct Sheet;
 #[derive(Component)]
-struct Field;
+pub struct Field;
 /// Картинка города.
 #[derive(Component)]
 struct Town;
@@ -166,8 +177,13 @@ fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
     commands.spawn((Sheet, Inset, full(), BackgroundColor(VEIL), BorderColor::all(VEIL), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
         p.spawn(crate::screens::frame(&f)).with_children(|p| {
             p.spawn(title(&f, "КАРТА"));
-            p.spawn((People, Node { width: px(f.pick(RIGHT - LEFT - 60.0, 420.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(28.0, 14.0)), ..at(f.left(), f.body()) }));
-            p.spawn(Node { position_type: PositionType::Absolute, left: px(f.left()), bottom: px(f.pick(TOP, 24.0)), max_width: f.pick(auto(), px(420)), ..column(14.0) }).with_children(|p| {
+            p.spawn(Node { width: px(f.pick(RIGHT - LEFT - 60.0, 420.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(44.0, 20.0)), ..at(f.left(), f.body()) }).with_children(|p| {
+                p.spawn((People, column(f.pick(28.0, 14.0))));
+                p.spawn((crate::marks::Legend, Node { flex_wrap: FlexWrap::Wrap, row_gap: px(f.pick(12.0, 8.0)), ..row(10.0) }));
+            });
+            // На телефоне слева до самого низа стоят люди, поэтому подсказка справа, под кнопкой «Закрыть».
+            let help = if f.touch { Node { left: auto(), right: px(24), width: px(200), ..at(0.0, 124.0) } } else { Node { position_type: PositionType::Absolute, left: px(f.left()), bottom: px(TOP), ..column(14.0) } };
+            p.spawn(help).with_children(|p| {
                 if f.touch {
                     p.spawn(text(&f, "Двумя пальцами: крупнее, мельче. Одним: двигать", 25.0, DIM));
                     return;
@@ -223,17 +239,25 @@ fn leave(mut town: Single<&mut ImageNode, With<Town>>, mut all: Query<&mut Visib
 }
 
 /// Клавиша карты открывает её и закрывает. Мёртвый тоже может посмотреть, где остальные.
-fn open(acts: Res<ButtonInput<Action>>, f: Res<Fonts>, s: Res<Session>, mut screen: ResMut<Screen>, mut look: ResMut<Look>, mut was: Local<Screen>) {
+fn open(acts: Res<ButtonInput<Action>>, f: Res<Fonts>, s: Res<Session>, (escape, focus): (Res<Escape>, Res<Focus>), mut screen: ResMut<Screen>, mut look: ResMut<Look>, mut was: Local<Screen>) {
     let v = s.now();
     if acts.just_pressed(Action::Map) && v.summary.is_none() && !v.me.asleep {
         *screen = match *screen {
             Screen::Map => Screen::Game,
-            Screen::Game | Screen::Bag | Screen::Journal => Screen::Map,
+            Screen::Game | Screen::Bag | Screen::Journal | Screen::List => Screen::Map,
             other => other,
         };
     }
     if *screen == Screen::Map && *was != Screen::Map {
-        *look = Look::around(v.people.iter().filter(|p| alive(p)).map(flat), f.pick(FIELD, HAND[0]));
+        let side = f.pick(FIELD, HAND[0]);
+        let on = |c: Cell| Vec2::new(c[0] as f32, c[2] as f32);
+        let people = v.people.iter().filter(|p| alive(p)).map(flat);
+        let spots = |of: &dyn Fn(&Spot) -> bool| escape.now.iter().flat_map(|q| &q.spots).filter(|s| of(s)).map(|s| on(s.at)).collect::<Vec<_>>();
+        *look = match focus.0.map(|w| spots(&|s| s.what == w)).filter(|v| !v.is_empty()) {
+            // Просили показать места одной вещи: только они и вы.
+            Some(want) => Look::on(want.into_iter().chain([flat(&v.people[v.k])]), side),
+            None => Look::around(people.chain(spots(&|_| true)).chain(escape.now.iter().flat_map(|q| q.runway).map(on)), side),
+        };
     }
     *was = *screen;
 }
@@ -431,13 +455,13 @@ fn people(mut commands: Commands, s: Res<Session>, chart: Res<Chart>, f: Res<Fon
 
 /// Где на экране метка: место, куда указывает стрелка (0 — вниз, на голову) и за краем ли она.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Mark {
-    at: Vec2,
-    turn: f32,
-    out: bool,
+pub struct Mark {
+    pub at: Vec2,
+    pub turn: f32,
+    pub out: bool,
 }
 /// `p` — точка относительно глаз: вправо, вверх, назад. `size` — экран, `half` — тангенс половины угла обзора по высоте.
-fn mark(p: Vec3, size: Vec2, half: f32) -> Mark {
+pub fn mark(p: Vec3, size: Vec2, half: f32) -> Mark {
     // Поля: снизу знаки, сообщения и быстрые клавиши.
     let (low, high) = (Vec2::new(120.0, 90.0), size - Vec2::new(120.0, 260.0));
     let mid = size / 2.0;
@@ -505,6 +529,10 @@ fn tags(s: Res<Session>, eye: Single<&Transform, With<Eye>>, quality: Res<Qualit
     }
 }
 
+/// Карта этого кадра уже стоит на месте: метки ставят после неё.
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Drawn;
+
 pub fn plugin(app: &mut App) {
     let on_map = |s: Res<Screen>| *s == Screen::Map;
     app.init_resource::<Arrow>()
@@ -513,7 +541,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, setup)
         .add_systems(OnEnter(Phase::Play), enter)
         .add_systems(OnExit(Phase::Play), leave)
-        .add_systems(Update, (open, visible, (steer, town, pins, people).chain().run_if(on_map)).chain().run_if(in_state(Phase::Play)))
+        .add_systems(Update, (open, visible, (steer, town, pins, people).chain().run_if(on_map)).chain().in_set(Drawn).run_if(in_state(Phase::Play)))
         .add_systems(Update, tags.after(camera).run_if(in_state(Phase::Play)));
 }
 

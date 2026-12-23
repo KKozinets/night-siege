@@ -10,8 +10,8 @@ use crate::{
     marks::{Focus, Signs, sign},
     player::{Eye, camera},
     quality::Quality,
-    quest::{ALL, Quest, Room, State, What, letter},
-    session::{Session, capital},
+    quest::{ALL, Escape, Quest, State, What, follow, plural},
+    session::Session,
     shot::Shots,
     ui::*,
 };
@@ -22,8 +22,6 @@ use bevy::{
     ui::{FocusPolicy, VisualBox},
     ui_widgets::{Activate, Button},
 };
-use std::collections::HashMap;
-use world::Cell;
 
 /// Партия моложе стольких секунд только началась: письмо открывается само. Вернувшийся найдёт его в списке.
 const FRESH: f32 = 20.0;
@@ -35,27 +33,11 @@ const NEWS: f32 = 8.0;
 pub enum Pick {
     Letter,
     Task(What),
-    /// Записка по делу, по порядку находок.
-    Note(usize),
 }
 
 /// Выбранная строка. None — ещё не выбирали: открыто то, за что браться сейчас.
 #[derive(Resource, Default)]
 pub struct Picked(pub Option<Pick>);
-
-/// Места словами. Комнату ищут обходом, поэтому каждую один раз за партию.
-#[derive(Resource, Default)]
-pub struct Rooms(HashMap<Cell, Room>);
-impl Rooms {
-    pub fn learn(&mut self, s: &Session, q: &Quest) {
-        for p in &q.spots {
-            self.0.entry(p.at).or_insert_with(|| Room::of(s.city(), p));
-        }
-    }
-    pub fn get(&self, c: Cell) -> Option<&Room> {
-        self.0.get(&c)
-    }
-}
 
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Sheet {
@@ -119,9 +101,9 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     // Строка цели и направление.
     commands.spawn((Inset, full(), FocusPolicy::Pass, Pickable::IGNORE, GlobalZIndex(2))).with_children(|p| {
         let node = Node { position_type: PositionType::Absolute, display: Display::None, ..row(12.0) };
-        // Под пальцы это кнопка, и выглядит она как остальные кнопки поверх игры.
-        let node = if f.touch { Node { left: px(36), top: px(112), max_width: px(400), min_height: px(TAP), padding: UiRect::axes(px(14), px(6)), border: UiRect::all(px(2)), ..node } } else { Node { left: px(64), top: px(44), max_width: px(620), align_items: AlignItems::FlexStart, ..node } };
-        let (line, back) = if f.touch { (BONE.with_alpha(0.45), INK.with_alpha(0.4)) } else { (Color::NONE, Color::NONE) };
+        // Под пальцы это кнопка, и выглядит она как остальные кнопки поверх игры. На компьютере — полоса, как под сообщениями.
+        let node = if f.touch { Node { left: px(36), top: px(112), max_width: px(400), min_height: px(TAP), padding: UiRect::axes(px(14), px(6)), border: UiRect::all(px(2)), ..node } } else { Node { left: px(50), top: px(36), max_width: px(640), padding: UiRect::axes(px(14), px(7)), align_items: AlignItems::FlexStart, ..node } };
+        let (line, back) = if f.touch { (BONE.with_alpha(0.45), INK.with_alpha(0.4)) } else { (Color::NONE, INK.with_alpha(0.45)) };
         p.spawn((Goal, node, BorderColor::all(line), BackgroundColor(back), FocusPolicy::Pass, Pickable::IGNORE)).with_children(|p| {
             if !f.touch {
                 p.spawn((Cap, Node::default())).with_child(cap(&f, Action::List, BONE));
@@ -137,24 +119,25 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     });
 }
 
-/// Новая партия: письмо в руках, пока его не сложат.
-fn enter(mut rooms: ResMut<Rooms>, mut picked: ResMut<Picked>) {
-    (*rooms, *picked) = (Rooms::default(), Picked::default());
+/// Письмо этой партии уже отдали.
+#[derive(Resource, Default)]
+struct Given(bool);
+
+fn enter(mut escape: ResMut<Escape>, mut picked: ResMut<Picked>, mut given: ResMut<Given>) {
+    (*escape, *picked, *given) = default();
 }
 fn leave(mut sheets: Query<&mut Visibility, With<Sheet>>, mut lines: Query<&mut Node, Or<(With<Goal>, With<Way>)>>) {
     sheets.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
     lines.iter_mut().for_each(|mut n| show(&mut n, false));
 }
 
-fn open(acts: Res<ButtonInput<Action>>, s: Res<Session>, mut screen: ResMut<Screen>, mut picked: ResMut<Picked>, mut rooms: ResMut<Rooms>, auto: Option<Res<Shots>>, mut given: Local<Option<u64>>, mut sheets: Query<(&Sheet, &mut Visibility)>) {
+fn open(acts: Res<ButtonInput<Action>>, s: Res<Session>, mut screen: ResMut<Screen>, mut picked: ResMut<Picked>, escape: Res<Escape>, auto: Option<Res<Shots>>, mut given: ResMut<Given>, mut sheets: Query<(&Sheet, &mut Visibility)>) {
     let v = s.now();
     let free = v.summary.is_none() && !v.me.asleep;
-    if let Some(q) = &v.quest {
-        rooms.learn(&s, q);
+    if escape.now.is_some() {
         // Письмо дают один раз за партию, и только в самом её начале.
-        let party = s.party();
-        if *given != Some(party) {
-            *given = Some(party);
+        if !given.0 {
+            given.0 = true;
             if v.time < FRESH && auto.is_none() && *screen == Screen::Game {
                 *screen = Screen::Letter;
             }
@@ -171,7 +154,7 @@ fn open(acts: Res<ButtonInput<Action>>, s: Res<Session>, mut screen: ResMut<Scre
         }
     }
     for (p, mut vis) in &mut sheets {
-        let on = free && v.quest.is_some() && *screen == if *p == Sheet::Letter { Screen::Letter } else { Screen::List };
+        let on = free && escape.now.is_some() && *screen == if *p == Sheet::Letter { Screen::Letter } else { Screen::List };
         vis.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
@@ -197,7 +180,7 @@ struct Entry {
     name: String,
     count: Option<String>,
     done: bool,
-    /// Записка, а не дело: отмечать в ней нечего.
+    /// Письмо, а не дело: отмечать в нём нечего.
     paper: bool,
 }
 #[derive(Clone, PartialEq)]
@@ -205,20 +188,14 @@ enum Left {
     Head(&'static str),
     Entry(Entry),
 }
-fn left(s: &Session, q: &Quest) -> Vec<Left> {
+fn left(q: &Quest) -> Vec<Left> {
     let mut out = vec![];
     let groups: [(&str, fn(What) -> bool); 3] = [("Найти", |w| w.thing()), ("На аэродроме", |w| w.must() && !w.thing()), ("По желанию, поможет в осаду", |w| !w.must())];
     for (head, of) in groups {
         out.push(Left::Head(head));
         out.extend(ALL.into_iter().filter(|w| of(*w)).filter_map(|w| q.task(w)).map(|t| Left::Entry(Entry { pick: Pick::Task(t.what), name: t.what.name().into(), count: t.count(), done: t.done(), paper: false })));
     }
-    out.push(Left::Head("Письмо и записки"));
-    let paper = |pick: Pick, name: String| Left::Entry(Entry { pick, name, count: None, done: false, paper: true });
-    out.push(paper(Pick::Letter, "Письмо Лунина".into()));
-    for (k, n) in q.notes.iter().enumerate() {
-        let by = n.by.map_or("Записка".into(), |b| format!("Записка, нашли: {}", who(s, b)));
-        out.push(paper(Pick::Note(k), by));
-    }
+    out.push(Left::Entry(Entry { pick: Pick::Letter, name: "Письмо Лунина".into(), count: None, done: false, paper: true }));
     out
 }
 
@@ -233,24 +210,19 @@ struct Line {
 }
 #[derive(Clone, PartialEq)]
 enum Page {
-    Paper { text: String, below: Vec<String> },
+    Paper(String),
     Task { what: What, facts: Vec<String>, lines: Vec<Line>, map: bool },
 }
-fn right(s: &Session, q: &Quest, rooms: &Rooms, pick: Pick) -> Page {
+fn right(s: &Session, q: &Quest, pick: Pick) -> Page {
     let me = s.now().people[s.me()].p;
     let what = match pick {
-        Pick::Letter => return Page::Paper { text: letter(s.city(), q), below: vec![] },
-        Pick::Note(k) => {
-            let Some(n) = q.notes.get(k) else { return right(s, q, rooms, Pick::Letter) };
-            let below = [n.at.map(|c| capital(&s.place(c))), n.by.map(|b| format!("Нашли: {}", who(s, b)))];
-            return Page::Paper { text: n.text.clone(), below: below.into_iter().flatten().collect() };
-        }
+        Pick::Letter => return Page::Paper(letter(s)),
         Pick::Task(w) => w,
     };
     let mut facts = vec![];
     if let Some(t) = q.task(what) {
         if !t.hold.is_empty() {
-            let all: Vec<String> = t.hold.iter().map(|(k, n)| if t.need > 1 { format!("{} {n}", who(s, *k)) } else { who(s, *k) }).collect();
+            let all: Vec<String> = t.hold.iter().map(|(k, n)| if t.need > 1 { format!("{} ×{n}", who(s, *k)) } else { who(s, *k) }).collect();
             facts.push(format!("Сейчас несут: {}", all.join(", ")));
         }
         if what.thing() && t.set > 0 {
@@ -258,26 +230,36 @@ fn right(s: &Session, q: &Quest, rooms: &Rooms, pick: Pick) -> Page {
         }
         if !t.by.is_empty() {
             let all: Vec<String> = t.by.iter().map(|k| who(s, *k)).collect();
-            facts.push(format!("{}: {}", if what.thing() { "Поставили" } else { "Сделали" }, all.join(", ")));
+            facts.push(format!("Поставили: {}", all.join(", ")));
+        }
+        if what == What::Strip {
+            facts.push(format!("Убрано {} из {}", t.set, t.need));
         }
     }
     let mut spots: Vec<_> = q.spots.iter().filter(|p| p.what == what).collect();
+    let map = !spots.is_empty();
+    // Хлама на полосе много, и каждый кусок виден на карте: списком он ни к чему.
+    spots.retain(|p| p.what != What::Strip);
     spots.sort_by(|a, b| (a.state != State::Open).cmp(&(b.state != State::Open)).then(crate::quest::flat(me, a.at).total_cmp(&crate::quest::flat(me, b.at))));
     let lines = spots
         .iter()
         .map(|p| {
-            let by = p.by.map(|b| who(s, b));
-            let note = match (p.state, by) {
+            let note = match (p.state, p.by) {
+                (State::Open, _) if p.n > 1 => format!("{} {}, {}", p.n, plural(p.n, ["штука", "штуки", "штук"]), s.way(p.at)),
                 (State::Open, _) => s.way(p.at),
-                (State::Empty, Some(b)) => format!("Пусто, проверили: {b}"),
-                (State::Empty, None) => "Пусто".into(),
-                (State::Done, Some(b)) => format!("{}: {b}", if what.thing() { "Забрали" } else { "Готово" }),
-                (State::Done, None) => if what.thing() { "Забрали" } else { "Готово" }.into(),
+                (State::Empty, Some(b)) => format!("Уже забрали: {}", who(s, b)),
+                (State::Empty, None) => "Уже забрали".into(),
+                (State::Done, _) => "Готово".into(),
             };
-            Line { state: p.state, what, place: rooms.get(p.at).map_or(String::new(), Room::full), note }
+            Line { state: p.state, what, place: p.site.full(), note }
         })
         .collect();
-    Page::Task { what, facts, lines, map: !spots.is_empty() }
+    Page::Task { what, facts, lines, map }
+}
+
+/// Письмо без кавычек, в которых оно стоит среди записок.
+fn letter(s: &Session) -> String {
+    s.city().field.letter.trim_start_matches('«').trim_end_matches('.').trim_end_matches('»').into()
 }
 
 /// Лист бумаги с написанным от руки.
@@ -285,16 +267,16 @@ fn paper(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, s: &str, size: 
     p.spawn((Node { width: percent(100), padding: f.pick(UiRect::axes(px(76), px(56)), UiRect::axes(px(52), px(36))), flex_shrink: 0.0, ..default() }, ImageNode { image: icons.paper.clone(), image_mode: NodeImageMode::Stretch, visual_box: VisualBox::BorderBox, ..default() })).with_child(written(f, s, size));
 }
 
-fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, (f, icons, signs): (Res<Fonts>, Res<Icons>, Res<Signs>), rooms: Res<Rooms>, picked: Res<Picked>, bodies: Query<(Entity, &Body)>, mut shown: Local<(Option<String>, Option<(Vec<Left>, Pick)>, Option<Page>)>) {
+fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, (f, icons, signs): (Res<Fonts>, Res<Icons>, Res<Signs>), (escape, picked): (Res<Escape>, Res<Picked>), bodies: Query<(Entity, &Body)>, mut shown: Local<(Option<String>, Option<(Vec<Left>, Pick)>, Option<Page>)>) {
     let v = s.now();
-    let Some(q) = &v.quest else { return };
+    let Some(q) = &escape.now else { return };
     let mut rebuild = |b: Body, make: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
         for (e, _) in bodies.iter().filter(|x| *x.1 == b) {
             commands.entity(e).despawn_related::<Children>().with_children(|p| make(p));
         }
     };
     if *screen == Screen::Letter {
-        let t = letter(s.city(), q);
+        let t = letter(&s);
         if shown.0.as_ref() != Some(&t) {
             rebuild(Body::Letter, &mut |p| paper(p, &f, &icons, &t, f.pick(38.0, 34.0)));
             shown.0 = Some(t);
@@ -304,8 +286,8 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, (f, icons,
     if *screen != Screen::List {
         return;
     }
-    let pick = picked.0.unwrap_or(Pick::Task(q.next(q.near(v.people[v.k].p)).unwrap_or(What::Engine)));
-    let rows = (left(&s, q), pick);
+    let pick = picked.0.unwrap_or(Pick::Task(q.next(v.k, q.near(v.people[v.k].p))));
+    let rows = (left(q), pick);
     if shown.1.as_ref() != Some(&rows) {
         rebuild(Body::Rows, &mut |p| {
             for (k, l) in rows.0.iter().enumerate() {
@@ -341,13 +323,10 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, (f, icons,
         });
         shown.1 = Some(rows);
     }
-    let now = right(&s, q, &rooms, pick);
+    let now = right(&s, q, pick);
     if shown.2.as_ref() != Some(&now) {
         rebuild(Body::Page, &mut |p| match &now {
-            Page::Paper { text: t, below } => {
-                paper(p, &f, &icons, t, f.pick(34.0, 34.0));
-                below.iter().for_each(|t| _ = p.spawn(text(&f, t.clone(), TEXT, BONE)));
-            }
+            Page::Paper(t) => paper(p, &f, &icons, t, 34.0),
             Page::Task { what, facts, lines, map } => {
                 p.spawn(row(18.0)).with_children(|p| {
                     sign(p, &signs, *what, f.pick(54.0, 54.0), BONE);
@@ -387,7 +366,7 @@ fn goal(
     screen: Res<Screen>,
     f: Res<Fonts>,
     acts: Res<ButtonInput<Action>>,
-    rooms: Res<Rooms>,
+    escape: Res<Escape>,
     time: Res<Time>,
     mut line: Single<&mut Node, With<Goal>>,
     mut key: Query<&mut Node, (With<Cap>, Without<Goal>)>,
@@ -397,11 +376,11 @@ fn goal(
 ) {
     let v = s.now();
     let own = &v.people[s.me()];
-    let q = v.quest.as_ref().filter(|_| *screen == Screen::Game && v.summary.is_none() && !v.me.asleep && !v.me.down && own.fallen.is_none());
+    let q = escape.now.as_ref().filter(|_| *screen == Screen::Game && v.summary.is_none() && !v.me.asleep && !v.me.down && own.fallen.is_none());
     show(&mut line, q.is_some());
     let Some(q) = q else { return };
     let look = acts.pressed(Action::Look) && !f.touch;
-    let now = q.goal(own.p);
+    let now = q.goal(v.k, own.p);
     *news -= time.delta_secs();
     if aim.0.0 != now {
         // Счёт секунд и канистр новостью не считается: меняется дело.
@@ -415,11 +394,11 @@ fn goal(
     aim.1.set_if_neq(TextColor(if bright { BONE } else { BONE.with_alpha(0.62) }));
     key.iter_mut().for_each(|mut n| show(&mut n, *news > 0.0 || look));
     let say = if look {
-        let to = q.target(own.p);
+        let to = q.target(v.k, own.p);
         let what = if to == q.plane { "До самолёта" } else { "Ближайшее место" };
         format!("{what}: {}", s.way(to))
     } else {
-        q.beside(s.city(), own.p).and_then(|p| Some(rooms.get(p.at)?.hint(s.city(), p, own.p))).unwrap_or_default()
+        q.beside(s.city(), own.p).map(|p| p.hint(s.city(), own.p)).unwrap_or_default()
     };
     show(&mut near.2, !say.is_empty());
     if near.0.0 != say {
@@ -428,13 +407,13 @@ fn goal(
 }
 
 /// Пока держат клавишу осмотра, над нужным местом видно, сколько до него; за краем экрана — у края с его стороны.
-fn way(s: Res<Session>, screen: Res<Screen>, f: Res<Fonts>, acts: Res<ButtonInput<Action>>, eye: Single<&Transform, With<Eye>>, quality: Res<Quality>, window: Single<&Window>, scale: Res<UiScale>, mut tag: Single<(&mut Node, &mut UiTransform), With<Way>>, mut far: Single<&mut Text, With<Far>>) {
+fn way(s: Res<Session>, escape: Res<Escape>, screen: Res<Screen>, f: Res<Fonts>, acts: Res<ButtonInput<Action>>, eye: Single<&Transform, With<Eye>>, quality: Res<Quality>, window: Single<&Window>, scale: Res<UiScale>, mut tag: Single<(&mut Node, &mut UiTransform), With<Way>>, mut far: Single<&mut Text, With<Far>>) {
     let v = s.now();
     let on = !f.touch && *screen == Screen::Game && v.summary.is_none() && !v.me.down && !v.me.asleep && acts.pressed(Action::Look);
-    let q = v.quest.as_ref().filter(|_| on);
+    let q = escape.now.as_ref().filter(|_| on);
     show(&mut tag.0, q.is_some());
     let Some(q) = q else { return };
-    let to = Vec3::from(world::mid(q.target(v.people[v.k].p))) + Vec3::Y;
+    let to = Vec3::from(world::mid(q.target(v.k, v.people[v.k].p))) + Vec3::Y;
     let Mark { at, out, .. } = mark(eye.rotation.inverse() * (to - eye.translation), window.size() / scale.0, (quality.fov() / 2.0).tan());
     (tag.0.left, tag.0.top) = (px(at.x.round()), px(at.y.round()));
     tag.1.set_if_neq(UiTransform::from_translation(Val2::percent(-50, if out { -50 } else { -100 })));
@@ -443,11 +422,12 @@ fn way(s: Res<Session>, screen: Res<Screen>, f: Res<Fonts>, acts: Res<ButtonInpu
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Picked>()
-        .init_resource::<Rooms>()
+        .init_resource::<Escape>()
+        .init_resource::<Given>()
         .add_systems(Startup, setup)
         .add_systems(OnEnter(Phase::Play), enter)
         .add_systems(OnExit(Phase::Play), leave)
-        .add_systems(Update, (open, fill, goal).chain().run_if(in_state(Phase::Play)))
+        .add_systems(Update, (follow, open, fill, goal).chain().run_if(in_state(Phase::Play)))
         .add_systems(Update, way.after(camera).run_if(in_state(Phase::Play)))
         .add_observer(press);
 }
