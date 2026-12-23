@@ -10,9 +10,11 @@
 use crate::{player::Eye, shot::Shots};
 use bevy::{
     anti_alias::{smaa::Smaa, taa::TemporalAntiAliasing},
+    camera::Hdr,
     core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass},
     light::VolumetricFog,
     pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel as Ssao},
+    post_process::bloom::Bloom,
     prelude::*,
     render::view::ColorGrading,
     window::{MonitorSelection, PresentMode, WindowMode},
@@ -94,7 +96,7 @@ impl Opt {
     /// Что стоит знать при выборе. Пусто — название говорит само.
     pub fn about(self) -> &'static str {
         match self {
-            Opt::Textures => "Сменятся в следующей партии.",
+            Opt::Textures => "Сменятся в следующей партии. С простыми нет бликов и свечения, зато кадров больше.",
             Opt::Scale => "Меньше — больше кадров. Надписи остаются чёткими.",
             Opt::Sync => "Без неё кадров больше, но картинка рвётся при повороте.",
             _ => "",
@@ -263,6 +265,12 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     (grade.midtones.contrast, grade.highlights.contrast) = (1.02, 1.03);
     let mut e = commands.entity(e);
     e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
+    // Широкий диапазон яркости и свечение — это вдвое больший кадр и десяток проходов. Простому набору яркость сжимает шейдер.
+    if q.rich() {
+        e.insert((Hdr, Bloom { intensity: 0.09, ..Bloom::NATURAL }));
+    } else {
+        e.remove::<(Bloom, Hdr)>();
+    }
     match q.get(Opt::Edges) {
         1 => drop(e.insert(Smaa::default())),
         2 => drop(e.insert(TemporalAntiAliasing::default())),
