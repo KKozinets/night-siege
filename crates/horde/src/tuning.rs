@@ -13,6 +13,16 @@ pub struct Tuning {
     pub pace: Pace,
     pub reflex: Reflex,
     pub growth: Growth,
+    pub lairs: Vec<Lair>,
+}
+
+/// Место, где с начала партии много тел.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Lair {
+    /// Начало названия здания.
+    pub name: String,
+    /// Клеток пола на одно тело.
+    pub room: f32,
 }
 
 /// Клеток в секунду. Человек идёт 3,2 и бежит 5,6: шагом от погони не уйти, бегом можно.

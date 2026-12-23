@@ -36,6 +36,8 @@ pub struct Group {
     pub place: Option<usize>,
     /// Приказ выполнен, разуму сообщено.
     pub arrived: bool,
+    /// Живёт в этом здании с начала партии (`Tuning::lairs`): разум её не трогает.
+    pub lair: bool,
     /// Кто-то из стаи стоит и ждёт, пока до него досчитают дорогу.
     pub(crate) wait: bool,
     /// Секунд до того, как стая без приказа пойдёт дальше.
@@ -52,7 +54,7 @@ pub struct Group {
 }
 impl Group {
     pub fn new(task: Task, what: String, spots: Vec<u32>, place: Option<usize>, arrived: bool) -> Self {
-        Group { task, what, spots, place, arrived, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new(), done: 0 }
+        Group { task, what, spots, place, arrived, lair: false, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new(), done: 0 }
     }
 }
 

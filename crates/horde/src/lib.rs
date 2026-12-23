@@ -6,6 +6,7 @@
 mod body;
 mod crowd;
 mod grow;
+mod lairs;
 mod news;
 mod pack;
 mod path;
@@ -17,7 +18,7 @@ pub use body::{Body, Mode, Side};
 pub use pack::{Group, Order, Task};
 pub use path::around;
 pub use save::Flow;
-pub use tuning::{Eyes, Growth, Pace, Reflex, Tuning};
+pub use tuning::{Eyes, Growth, Lair, Pace, Reflex, Tuning};
 use path::{hound, reach, shut, stroll, yard};
 
 use citygen::{A, City, E};
@@ -188,7 +189,7 @@ pub struct Horde {
 
 impl Horde {
     /// Расставляет стаи по городу: часть в гнёздах, остальные по улицам подальше от старта.
-    /// groups — сколько стай, обычно `GROUPS`.
+    /// groups — сколько стай, обычно `GROUPS`; жильцы больницы и других таких мест сверх них.
     pub fn populate(&mut self, env: &mut Env, start: V3, groups: usize) {
         for g in 0..groups {
             let r = &mut *env.rng;
@@ -210,6 +211,7 @@ impl Horde {
             let n = [5, 3, 10, 7, 2, 9, 6, 12][g % 8];
             self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest }, n);
         }
+        self.settle(env, start, groups as f32 / GROUPS as f32);
     }
 
     /// Новая стая у клетки at.

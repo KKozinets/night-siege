@@ -116,6 +116,8 @@ pub fn report(v: &View, k: &Knowledge, events: &[(f32, Event)], m: &Memory) -> S
             what += &format!(", осталось {}%", left.len() * 100 / (*total).max(1));
         } else if !gr.arrived {
             what += ", ещё в пути";
+        } else if gr.lair {
+            what += ", живёт здесь";
         }
         if p.chase > 0 {
             what = format!("гонится за человеком, {} тел", p.chase);

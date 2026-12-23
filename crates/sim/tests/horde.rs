@@ -216,3 +216,25 @@ fn roof_is_not_safe() {
     }
     panic!("не поднялись: человек на {up}, крыша {top}, тела {:?}", g.horde.bodies.iter().map(|b| (b.p, b.mode)).collect::<Vec<_>>());
 }
+
+/// В больнице тел много с самого начала, без шума они оттуда не уходят, а у места старта жильцов нет.
+#[test]
+fn hospital_is_full_and_stays_so() {
+    for seed in 1..=4 {
+        let mut g = Game::new(seed);
+        let start = g.players[0].p;
+        let of = |g: &Game, name: &str| -> usize {
+            g.horde.bodies.iter().filter(|b| b.alive() && g.c.places.iter().any(|p| p.name.starts_with(name) && p.r.has(cell(b.p)[0], cell(b.p)[2]))).count()
+        };
+        let (was, police) = (of(&g, "больница"), of(&g, "полиция"));
+        println!("сид {seed}: больница {was}, полиция {police}, поликлиники {}, опорные пункты {}, часть {}, стадион {}, вокзал {}, всего тел {}", of(&g, "поликлиника"), of(&g, "опорный пункт"), of(&g, "войсковая часть"), of(&g, "стадион"), of(&g, "автовокзал"), g.horde.bodies.len());
+        assert!((35..=140).contains(&was), "сид {seed}: в больнице {was}");
+        assert!((6..=40).contains(&police), "сид {seed}: в полиции {police}");
+        let groups = &g.horde.groups;
+        assert!(g.horde.bodies.iter().filter(|b| groups[b.group].lair).all(|b| dist(b.p, start) >= 39.0));
+        for _ in 0..20 * 60 {
+            g.step(0.05, &[Input::default()]);
+        }
+        assert!(of(&g, "больница") * 10 >= was * 9, "сид {seed}: через минуту в больнице {} из {was}", of(&g, "больница"));
+    }
+}
