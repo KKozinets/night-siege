@@ -648,7 +648,7 @@ fn autos(r: &Region, l: &Light, level: usize, lod: Lod, m: &mut ChunkMesh) {
     for (a, up) in r.cars.iter().zip(&r.trunks).filter(|(a, _)| mine(a)) {
         // Свет берётся в клетке под каждой вершиной: длинная машина стоит и в тени, и под фонарём.
         let mut lit: Vec<(Cell, [V3; 8])> = vec![];
-        let quads = cars::trunk(a, *up, lod);
+        let quads = cars::car(a, *up, lod);
         m.solid.room(quads.len());
         for q in &quads {
             let tint = std::array::from_fn(|i| {
