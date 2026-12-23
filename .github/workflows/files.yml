@@ -1,0 +1,144 @@
+# Файлы, которые отдаются игрокам: папка с exe для Windows и APK для Android. Лежат внизу страницы запуска, в Artifacts.
+name: Файлы игры
+
+on:
+  push:
+    branches: [claude/np-city, "claude/siege-build-*"]
+    paths-ignore: ["docs/**", "tools/**", "**.md"]
+  workflow_dispatch:
+
+# Сборка идёт полчаса. Начатая доходит до конца, из ждущих остаётся последняя.
+concurrency:
+  group: files-${{ github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      # Та же версия, что в rust-toolchain.toml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Сборка
+        run: cargo build --locked --profile dist -p night-siege
+        env:
+          # Игра не требует установленного Visual C++ на чужом компьютере.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+      - name: Папка с игрой
+        shell: bash
+        run: |
+          mkdir -p "game/Night Siege"
+          cp target/dist/night-siege.exe dist/* "game/Night Siege/"
+          exe="game/Night Siege/night-siege.exe"
+          if grep -aqiE 'vcruntime140|msvcp140' "$exe"; then echo "::error::exe просит Visual C++"; exit 1; fi
+          echo "exe: $(($(stat -c %s "$exe") / 1000000)) МБ, sha256 $(sha256sum "$exe" | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: night-siege-windows
+          path: game
+      # Видеокарты здесь нет, кадры рисует процессор. Проверяется, что игра запускается и доходит до города.
+      - name: Меню и город
+        shell: bash
+        run: |
+          mkdir -p seen
+          cd "game/Night Siege"
+          timeout 900 ./night-siege.exe --seed 2 --quality 0 --size 960x540 --shot ../../seen/menu.png --menu home --shot ../../seen/city.png --hour 12 > ../../seen/shots.log 2>&1 || { tail -50 ../../seen/shots.log; exit 1; }
+          tail -20 ../../seen/shots.log
+          ls -l ../../seen
+        env:
+          # Без окна брандмауэра.
+          NIGHT_SIEGE_LOOPBACK: "1"
+      # Пустой кадр одноцветный. На настоящем сотни цветов.
+      - name: Кадры не пустые
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($name in "menu", "city") {
+            $i = [Drawing.Bitmap]::new((Resolve-Path "seen/$name.png").Path)
+            $seen = @{}
+            for ($x = 0; $x -lt $i.Width; $x += 8) { for ($y = 0; $y -lt $i.Height; $y += 8) { $seen[$i.GetPixel($x, $y).ToArgb()] = 1 } }
+            "$name`: $($i.Width)x$($i.Height), цветов $($seen.Count)" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+            if ($seen.Count -lt 100) { throw "кадр $name пустой" }
+          }
+      # Обычный запуск, как двойным щелчком: полминуты в меню без падения.
+      - name: Обычный запуск
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $p = Start-Process "game/Night Siege/night-siege.exe" -PassThru
+          Start-Sleep 30
+          $dead = $p.HasExited
+          if (-not $dead) { $p.Kill() }
+          Copy-Item "$env:APPDATA/Night Siege/*" seen -Include *.log, *.txt -ErrorAction SilentlyContinue
+          Get-Content seen/game.log -Tail 20 -ErrorAction SilentlyContinue
+          if ($dead) { Write-Error "игра закрылась сама, код $($p.ExitCode)"; exit 1 }
+        env:
+          NIGHT_SIEGE_LOOPBACK: "1"
+      - name: Защитник Windows
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate
+          & $mp -Scan -ScanType 3 -File (Resolve-Path "game/Night Siege").Path -DisableRemediation
+          $code = $LASTEXITCODE
+          "Защитник Windows: код $code (0 — угроз нет)" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          exit $code
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: seen-windows
+          path: seen
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android
+          cache-on-failure: true
+      # Новая версия встаёт поверх старой, только если ключ тот же. Ключ хранится в секрете NIGHT_SIEGE_KEYSTORE (файл в base64).
+      # Нет секрета — у каждой сборки свой отладочный ключ, и старую игру с телефона придётся удалить.
+      - name: Ключ
+        env:
+          KEYSTORE: ${{ secrets.NIGHT_SIEGE_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            mkdir -p ~/.android
+            base64 -d <<< "$KEYSTORE" > ~/.android/night-siege.keystore
+          else
+            echo "APK подписан разовым ключом: поверх старой версии не встанет." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: APK
+        run: ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME} android/build.sh night-siege.apk
+      - name: Размер
+        run: |
+          size=$(stat -c %s night-siege.apk)
+          echo "APK: $((size / 1000000)) МБ, sha256 $(sha256sum night-siege.apk | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$size" -ge 30000000 ]; then echo "::error::APK больше 30 МБ: $size"; exit 1; fi
+      # Без zip вокруг: телефон скачивает сразу APK.
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          path: night-siege.apk
+          archive: false
