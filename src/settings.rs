@@ -170,8 +170,7 @@ impl Settings {
         self.sample = Some(g);
         self.keep();
     }
-    /// Подсказывать ли новичку в первые минуты. Спрашивает `guide`, пока его нет в этой ветке.
-    #[allow(dead_code)]
+    /// Подсказывать ли новичку в первые минуты.
     pub fn hints(&self) -> bool {
         self.knobs[Knob::Hints as usize] != 0
     }

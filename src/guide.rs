@@ -2,8 +2,10 @@
 //! Кто сделал сам, тому не подсказывают. Что уже показано, хранится в `guide.txt` рядом с настройками.
 use crate::{
     Phase,
+    keys::Action,
     player::{LIE, SIT, STAND},
     session::{Me, Person, Session, View, melee},
+    settings::Settings,
     shot::Shots,
     ui::*,
 };
@@ -82,26 +84,34 @@ impl Lesson {
         matches!(self, Run | Heal | Stab | Crouch)
     }
     /// Клавиша, а под пальцы — кнопка или сторона экрана. Названия те же, что на экране управления.
-    fn keys(self, touch: bool) -> &'static [&'static str] {
-        match (self, touch) {
-            (Walk, false) => &["W", "A", "S", "D"],
-            (Run, false) => &["Shift"],
-            (Walk | Run, true) => &["Слева"],
-            (Door | Crouch, false) => &["Ctrl"],
-            (Door | Crouch, true) => &["Сесть"],
-            (Search | Close, false) => &["E"],
-            (Search | Close, true) => &["Действие"],
-            (Stab, false) => &["ЛКМ"],
-            (Stab, true) => &["Удар"],
-            (Bag, false) => &["Tab"],
-            (Bag, true) => &["Сумка"],
-            (Board, false) => &["B"],
-            (Board, true) => &["Доска"],
-            (Lamp, false) => &["F"],
-            (Lamp, true) => &["Фонарь"],
-            // Быстрый ряд на телефоне подписан теми же цифрами.
-            (Drink, _) => &["5"],
-            (Heal, _) => &["6"],
+    /// Клавиши подсказки: какие сейчас выбраны, решает экран «Управление».
+    fn actions(self) -> &'static [Action] {
+        match self {
+            Walk => &[Action::Ahead, Action::Left, Action::Back, Action::Right],
+            Run => &[Action::Run],
+            Door | Crouch => &[Action::Crouch],
+            Search | Close => &[Action::Use],
+            Stab => &[Action::Strike],
+            Bag => &[Action::Bag],
+            Board => &[Action::Board],
+            Lamp => &[Action::Light],
+            Drink => &[Action::Drink],
+            Heal => &[Action::Heal],
+        }
+    }
+    /// Место или кнопка на экране телефона.
+    fn button(self) -> &'static str {
+        match self {
+            Walk | Run => "Слева",
+            Door | Crouch => "Сесть",
+            Search | Close => "Действие",
+            Stab => "Удар",
+            Bag => "Сумка",
+            Board => "Доска",
+            Lamp => "Фонарь",
+            // Быстрый ряд на телефоне подписан обычными цифрами.
+            Drink => "5",
+            Heal => "6",
         }
     }
     fn text(self, touch: bool) -> &'static str {
@@ -209,8 +219,7 @@ impl Guide {
         }
     }
     /// Выключить или включить. Включённые заново начинаются сначала.
-    #[allow(dead_code)] // Зовёт экран настроек из ветки claude/siege-controls.
-    pub fn flip(&mut self) {
+    fn flip(&mut self) {
         self.on = !self.on;
         self.now = None;
         if self.on {
@@ -400,7 +409,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     });
 }
 
-fn draw(g: Res<Guide>, s: Option<Res<Session>>, screen: Res<Screen>, f: Res<Fonts>, mut place: Single<&mut Node, (With<Place>, Without<Key>)>, mut keys: Query<(&Key, &mut Node, &Children), Without<Place>>, mut texts: Query<&mut Text, Without<Words>>, mut words: Single<&mut Text, With<Words>>) {
+fn draw(g: Res<Guide>, set: Res<Settings>, s: Option<Res<Session>>, screen: Res<Screen>, f: Res<Fonts>, mut place: Single<&mut Node, (With<Place>, Without<Key>)>, mut keys: Query<(&Key, &mut Node, &Children), Without<Place>>, mut texts: Query<&mut Text, Without<Words>>, mut words: Single<&mut Text, With<Words>>) {
     // Беда с товарищем написана на том же месте и важнее.
     let clear = s.is_some_and(|s| {
         let v = s.now();
@@ -409,7 +418,7 @@ fn draw(g: Res<Guide>, s: Option<Res<Session>>, screen: Res<Screen>, f: Res<Font
     let now = g.now.filter(|_| clear && g.on && *screen == Screen::Game);
     show(&mut place, now.is_some());
     let Some(n) = now else { return };
-    let names = n.what.keys(f.touch);
+    let names: Vec<&str> = if f.touch { vec![n.what.button()] } else { n.what.actions().iter().map(|a| set.keys.name(*a)).collect() };
     for (k, mut node, kids) in &mut keys {
         let name = names.get(k.0).copied().unwrap_or_default();
         show(&mut node, !name.is_empty());
@@ -432,6 +441,12 @@ fn recall(mut g: ResMut<Guide>, auto: Option<Res<Shots>>) {
         *g = Guide::load();
     }
 }
+/// Выключатель живёт в настройках.
+fn obey(set: Res<Settings>, mut g: ResMut<Guide>) {
+    if set.is_changed() && g.keep && g.on != set.hints() {
+        g.flip();
+    }
+}
 fn leave(mut g: ResMut<Guide>, mut place: Single<&mut Node, With<Place>>) {
     g.now = None;
     show(&mut place, false);
@@ -442,6 +457,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, (setup, recall))
         .add_systems(OnEnter(Phase::Play), enter)
         .add_systems(OnExit(Phase::Play), leave)
+        .add_systems(Update, obey)
         .add_systems(Update, (follow, draw).chain().run_if(in_state(Phase::Play)));
 }
 
@@ -612,11 +628,12 @@ mod tests {
     /// Подсказка называет клавишу или кнопку с экрана управления, помещается в две строки и ничем не кончается, как и остальные надписи.
     #[test]
     fn texts_fit() {
-        let named = |all: &[(&[&str], &str)], k: &str| all.iter().any(|h| h.0.contains(&k));
+        use crate::{input::Hold, touch};
         for l in ALL {
             for touch in [false, true] {
-                let (s, keys) = (l.text(touch), l.keys(touch));
-                assert!(keys.iter().all(|k| if touch { named(&crate::touch::HELP, k) } else { named(&crate::input::HELP, k) }), "{keys:?}");
+                let s = l.text(touch);
+                assert!(touch::HELP.iter().any(|h| h.0.contains(&l.button())), "{}", l.button());
+                assert!(l.actions().iter().all(|a| crate::input::HELP.iter().any(|h| h.0.iter().any(|k| matches!(k, Hold::Own(b) if b == a)))), "{l:?}");
                 // Знак этого шрифта в среднем уже половины его высоты.
                 let (size, wide) = if touch { (28.0, NARROW) } else { (27.0, WIDE) };
                 assert!(s.chars().count() as f32 * size * 0.47 < 2.0 * wide * 0.92, "{s}");
