@@ -86,9 +86,9 @@ pub(crate) fn across(d: Cell) -> [Cell; 2] {
 fn tiles(b: B) -> bool {
     matches!(b, B::RoofR | B::Roof | B::Metal | B::WoodD | B::StuccoB | B::StuccoG)
 }
-/// Верх кровли: над клеткой пусто.
+/// Верх кровли: над клеткой пусто. Пол чердака из того же материала — не кровля: она выше.
 fn top(r: &Region, c: Cell, b: B) -> bool {
-    r.get(c) == b && !full(r.get(up(c, 1)))
+    r.get(c) == b && !full(r.get(up(c, 1))) && !(2..=12).any(|h| r.get(up(c, h)) == b)
 }
 /// На сколько выше или ниже кровля в соседнем столбце. None — её там нет.
 fn step(r: &Region, c: Cell, b: B, d: Cell) -> Option<i32> {
