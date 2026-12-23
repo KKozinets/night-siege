@@ -88,7 +88,7 @@ fn play(seed: u64, a: &Args) -> u32 {
             println!("сид {seed}: партия кончилась на {:.0} с: {:?}", g.time, g.players[0].health.cause);
             break;
         }
-        if n % (SAVE * HZ) == 0 {
+        if n % (SAVE * HZ) == 0 && !a.calm {
             let t = Instant::now();
             let file = bytes(&g, &mind);
             (saving, size) = (saving.max(t.elapsed()), file.len());
@@ -106,7 +106,7 @@ fn play(seed: u64, a: &Args) -> u32 {
         }
         if n % (300 * HZ) == 0 {
             let alive = g.horde.bodies.iter().filter(|b| b.alive()).count();
-            println!("сид {seed}: {:4.0} с, день {} {:04.1} ч, тел {alive} из {}, блоков {}, вещей на земле {}, {:?}, память {:.0} МБ", g.time, g.day, g.clock, g.horde.bodies.len(), g.c.w.edits.len(), g.drops.len(), director.score, memory());
+            println!("сид {seed}: {:4.0} с, день {} {:04.1} ч, тел {alive} из {}, блоков {}, вещей на земле {}, {:?}, дорог стай {}, память {:.0} МБ", g.time, g.day, g.clock, g.horde.bodies.len(), g.c.w.edits.len(), g.drops.len(), director.score, g.horde.flows(&g.c.w, &g.nav).iter().flatten().count(), memory());
         }
     }
     slow.sort_by_key(|s| std::cmp::Reverse(s.0));
@@ -120,6 +120,6 @@ fn play(seed: u64, a: &Args) -> u32 {
 pub fn run(a: &Args) -> u32 {
     std::thread::scope(|s| {
         let all: Vec<_> = (a.seed..a.seed + a.count).map(|seed| s.spawn(move || play(seed, a))).collect();
-        all.into_iter().map(|t| t.join().unwrap_or_else(|_| 1)).sum()
+        all.into_iter().map(|t| t.join().unwrap_or(1)).sum()
     })
 }

@@ -1,9 +1,7 @@
 //! Одно тело: как оно ходит, ломает двери, бьёт и что делает без приказа.
 use crate::*;
-use std::collections::VecDeque;
+use ring::{LANE, NEAR, REACH, Spot, settle};
 
-/// Ближе стольких шагов обходить уже поздно: бросаются все.
-const NEAR: u16 = 8;
 /// После удара тело собирается с силами: в эту щель человек бьёт в ответ или вырывается.
 const AGAIN: f32 = 0.7;
 /// Скорость на приставной и пожарной лестнице. Человек лезет со скоростью 2.8.
@@ -18,6 +16,8 @@ const CLAWS: usize = 2;
 const SNOOP: f32 = 4.0;
 /// Так близко к упавшему тело стоит и ждёт тех, кто придёт его поднять.
 const BESIDE: f32 = 6.0;
+/// Дольше этого тело погони не ждёт, пока освободится клетка впереди: протискивается мимо.
+const PATIENCE: f32 = 2.5;
 
 /// Сторона обхода, если смотреть от погони на человека.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -74,6 +74,9 @@ pub struct Body {
     pace: f32,
     /// В какую сторону тело обходит человека в этой погоне. None — идёт прямо.
     flank: Option<Side>,
+    /// Место у цели погони. Считается заново каждый шаг.
+    #[serde(skip)]
+    pub(crate) spot: Option<Spot>,
 }
 impl Body {
     // 6.28 вместо TAU оставлено намеренно: смена числа меняет все партии на всех сидах.
@@ -108,6 +111,7 @@ impl Body {
             turn: r.f() * 6.28,
             pace: 0.86 + r.f() * 0.26,
             flank: None,
+            spot: None,
         }
     }
     /// Тело этого вида, со своим запасом здоровья.
@@ -158,7 +162,7 @@ impl Horde {
             let p = humans[k].p;
             math::hypot(p[0] - b.p[0], p[2] - b.p[2]) < far && (-1.5..2.3).contains(&(p[1] - b.p[1])) && open(&env.city.w, b.p, p)
         });
-        let ready = reaches(&self.bodies[i], 1.45) && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
+        let ready = reaches(&self.bodies[i], REACH) && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
         let crowded = ready && self.bodies.iter().filter(|b| b.alive() && b.hit > 0.0 && b.target == self.bodies[i].target).count() >= CLAWS;
         let b = &mut self.bodies[i];
         b.speed = 0.0;
@@ -187,39 +191,64 @@ impl Horde {
                 let Some(k) = b.target else { return };
                 let last = self.chase[k].last.unwrap_or(humans[k].p);
                 b.yaw = turn_to(b.yaw, yaw_to(b.p, if b.sees { humans[k].p } else { last }), dt * 9.0);
-                if reaches(b, 1.45) && b.sees {
+                if reaches(b, REACH) && b.sees {
                     if b.recover <= 0.0 && !crowded {
                         b.hit = 0.5;
+                        return;
                     }
-                    return;
+                    // Бить пока нельзя: дотягивается отсюда, но дорогу другим освобождает.
+                    if b.spot.is_none_or(|s| s.cell == b.node) {
+                        settle(b, env.nav.cells[b.node as usize], dt);
+                        return;
+                    }
                 }
                 let c = &self.chase[k];
-                // В обход идут, пока не дошли до своей стороны и пока до человека ещё далеко.
-                if let Some(s) = b.flank {
-                    let side = &c.sides[s as usize];
-                    let here = side.field.get(b.node as usize).copied().unwrap_or(FAR);
-                    let near = c.field.get(b.node as usize).copied().unwrap_or(FAR);
-                    if here <= 2 || near < NEAR || here == FAR || here > near.saturating_add(26) {
-                        b.flank = None;
-                    }
-                }
-                let field = b.flank.map_or(&c.field, |s| &c.sides[s as usize].field);
-                let at = field.get(b.node as usize).copied().unwrap_or(FAR);
-                if at == FAR {
-                    // Человек недосягаем: идёт к месту, где его видели.
-                    // Дороги не нашлось — следующая попытка не сразу: поиск по всему городу дорог.
-                    b.rest -= dt;
-                    if b.path.is_empty() && b.rest <= 0.0 {
-                        b.want = reach(env.nav, env.links, cell(last)).filter(|&n| n != b.node);
+                if let Some(s) = b.spot {
+                    (b.flank, b.want) = (None, None);
+                    if s.cell == b.node {
+                        // Дверь ломают те, кто до неё достаёт, остальные стоят позади.
+                        b.path.clear();
+                        match s.door.filter(|&d| shut(env.city.w.get(env.nav.cells[d as usize]))) {
+                            Some(d) => b.path.push(d),
+                            None => {
+                                settle(b, env.nav.cells[b.node as usize], dt);
+                                return;
+                            }
+                        }
                     }
                 } else {
-                    let near = env.nav.near[b.node as usize];
-                    // Из равных дорог тело каждые несколько клеток берёт то одну, то другую: погоня идёт веером, а не цепочкой.
-                    let next = near.into_iter().filter(|&n| n != NONE).min_by_key(|&n| (field.get(n as usize).copied().unwrap_or(FAR), mark(i, n / 6)));
-                    b.path.clear();
-                    b.want = None;
-                    if let Some(n) = next.filter(|&n| field[n as usize] < at) {
-                        b.path.push(n);
+                    // В обход идут, пока не дошли до своей стороны и пока до человека ещё далеко.
+                    if let Some(s) = b.flank {
+                        let side = &c.sides[s as usize];
+                        let here = side.field.get(b.node as usize).copied().unwrap_or(FAR);
+                        let near = c.field.get(b.node as usize).copied().unwrap_or(FAR);
+                        if here <= 2 || near < NEAR || here == FAR || here > near.saturating_add(26) {
+                            b.flank = None;
+                        }
+                    }
+                    let field = b.flank.map_or(&c.field, |s| &c.sides[s as usize].field);
+                    let at = field.get(b.node as usize).copied().unwrap_or(FAR);
+                    if at == FAR {
+                        // Человек недосягаем: идёт к месту, где его видели.
+                        // Дороги не нашлось — следующая попытка не сразу: поиск по всему городу дорог.
+                        b.rest -= dt;
+                        if b.path.is_empty() && b.rest <= 0.0 {
+                            b.want = reach(env.nav, env.links, cell(last)).filter(|&n| n != b.node);
+                        }
+                    } else {
+                        let near = env.nav.near[b.node as usize];
+                        // Из равных дорог тело каждые несколько клеток берёт то одну, то другую: погоня идёт веером, а не цепочкой.
+                        let next = near.into_iter().filter(|&n| n != NONE).min_by_key(|&n| {
+                            let f = field.get(n as usize).copied().unwrap_or(FAR);
+                            // Занятая клетка хуже свободной, но назад ради свободной не идут.
+                            let held = self.held.get(&n);
+                            (f >= at, held.is_some_and(|&o| o != i), f, held.is_none(), mark(i, n / 6))
+                        });
+                        b.path.clear();
+                        b.want = None;
+                        if let Some(n) = next.filter(|&n| field[n as usize] < at) {
+                            b.path.push(n);
+                        }
                     }
                 }
                 pace.chase
@@ -266,22 +295,8 @@ impl Horde {
             if far && b.mode == Mode::Duty {
                 // Издалека стая идёт по общему полю шагов до цели приказа.
                 let g = b.group;
-                if self.groups[g].flow.is_empty() {
-                    if self.roads == 0 {
-                        return;
-                    }
-                    self.roads -= 1;
-                    let s = self.groups[g].spots[0];
-                    let mut f = vec![FAR; env.nav.cells.len()];
-                    f[s as usize] = 0;
-                    self.groups[g].flow = f;
-                    (self.groups[g].wave, self.groups[g].done) = (VecDeque::from([s]), 0);
-                }
-                if self.groups[g].flow.get(a as usize).is_none_or(|&v| v == FAR) && !self.groups[g].wave.is_empty() {
-                    self.groups[g].wait = true;
-                    return;
-                }
-                let flow = &self.groups[g].flow;
+                let Some(o) = self.route(env.nav.cells.len(), g, a) else { return };
+                let flow = &self.groups[o].flow;
                 let at = |n: u32| flow.get(n as usize).copied().unwrap_or(FAR);
                 let (mut k, mut p) = (a, vec![]);
                 for _ in 0..14 {
@@ -341,6 +356,11 @@ impl Horde {
             }
             return;
         }
+        // Клетку впереди занял другой из погони: ждёт, пока тот пройдёт.
+        if b.mode == Mode::Chase && *self.held.entry(next).or_insert(i) != i && b.rest < PATIENCE {
+            b.rest += dt;
+            return;
+        }
         if block == B::Door {
             env.city.w.set_door(c, B::DoorOpen);
             self.doors.push((c, 1.6));
@@ -360,8 +380,7 @@ impl Horde {
             let dy = c[1] as f32 - b.p[1];
             b.p[1] += dy.clamp(-s, s);
             if dy.abs() <= s {
-                b.node = next;
-                b.path.pop();
+                self.arrive(i, next);
             }
             return;
         }
@@ -379,7 +398,7 @@ impl Horde {
         }
         // На просторе каждый держится своей полосы, в дверях и коридорах — середины.
         let wide = !matches!(block, B::Door | B::DoorOpen) && env.nav.near[next as usize][..4].iter().all(|n| *n != NONE);
-        let k = if matches!(block, B::Door | B::DoorOpen) { 0.0 } else if wide { 1.5 } else { 0.8 };
+        let k = if matches!(block, B::Door | B::DoorOpen) { 0.0 } else if b.spot.is_some() { LANE } else if wide { 1.5 } else { 0.8 };
         let to = [c[0] as f32 + 0.5 + b.off[0] * k, c[1] as f32, c[2] as f32 + 0.5 + b.off[1] * k];
         let v = [to[0] - b.p[0], to[2] - b.p[2]];
         let l = (v[0] * v[0] + v[1] * v[1]).sqrt();
@@ -391,17 +410,30 @@ impl Horde {
         }
         if l <= s.max(0.05) {
             b.p = [to[0], b.p[1], to[2]];
-            b.node = next;
-            b.path.pop();
+            self.arrive(i, next);
         } else {
             b.p[0] += v[0] / l * s;
             b.p[2] += v[1] / l * s;
         }
+        let b = &mut self.bodies[i];
         let dy = to[1] - b.p[1];
         b.p[1] += dy.clamp(-s * 1.6, s * 1.6);
         if b.path.is_empty() {
             b.p[1] = to[1];
         }
+    }
+
+    /// Тело дошло до следующей клетки: прошлую может занять другой.
+    fn arrive(&mut self, i: usize, next: u32) {
+        let b = &mut self.bodies[i];
+        if b.mode == Mode::Chase {
+            if self.held.get(&b.node) == Some(&i) {
+                self.held.remove(&b.node);
+            }
+            b.rest = 0.0;
+        }
+        b.node = next;
+        b.path.pop();
     }
 
     /// Тело отвлекли от обыска: точка, до которой оно не дошло, снова ждёт осмотра. Вызывать до `hunt` и `check`.

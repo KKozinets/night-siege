@@ -40,14 +40,21 @@ impl City {
         self.build(lot);
         let y = G + 1;
         let (mu, mv) = (w / 2, d / 2);
+        // Ворота посередине поля: от штанги до штанги.
+        let goal = ((d - 1) / 2 - 2, d / 2 + 2);
         for u in 0..w {
             for v in 0..d {
                 let gate = (u == 0 || u == w - 1) && (v - mv).abs() < 2 || (v == 0 || v == d - 1) && (u - mu).abs() < 2;
                 let rim = u == 0 || u == w - 1 || v == 0 || v == d - 1;
                 let field = (9..w - 9).contains(&u) && (10..d - 10).contains(&v);
                 let track = (6..w - 6).contains(&u) && (7..d - 7).contains(&v);
-                let line = field && (u == 9 || u == w - 10 || v == 10 || v == d - 11 || u == mu);
-                self.put(p, u, G, v, if line { B::Mark } else if field { B::Grass } else if track { B::StuccoR } else { B::Paver });
+                // Кромка поля, середина, штрафные и круг в центре.
+                let side = (u - 9).min(w - 10 - u);
+                let area = side <= 5 && (goal.0 - 1..=goal.1 + 1).contains(&v) && (side == 5 || v == goal.0 - 1 || v == goal.1 + 1);
+                let (a, b, r) = ((u - mu).abs(), (2 * v - goal.0 - goal.1).abs(), 7 - d % 2);
+                let round = b == r && a <= 1 || b == r - 2 && a == 2 || b <= r - 4 && a == 3;
+                let line = field && (side == 0 || v == 10 || v == d - 11 || u == mu || area || round);
+                self.put(p, u, G, v, if line { B::Chalk } else if field { B::Grass } else if track { B::StuccoR } else { B::Paver });
                 if rim && !gate {
                     self.put(p, u, y, v, B::Fence);
                     self.put(p, u, y + 1, v, B::Fence);
@@ -73,12 +80,12 @@ impl City {
         }
         for (u, s) in [(9, 1), (w - 10, -1)] {
             // Ворота.
-            for v in [mv - 2, mv + 2] {
+            for v in [goal.0, goal.1] {
                 self.pole(p, (u, v), y, y + 2, B::Post);
             }
-            for v in mv - 2..=mv + 2 {
-                self.put(p, u, y + 2, v, B::Metal);
-                self.put(p, u - s, y + 1, v, B::Fence);
+            for v in goal.0..=goal.1 {
+                self.put(p, u, y + 2, v, B::Post);
+                (y..y + 2).for_each(|y| self.put(p, u - s, y, v, B::Fence));
             }
         }
         for (u, v) in [(3, 3), (w - 4, 3), (3, d - 4), (w - 4, d - 4)] {

@@ -687,9 +687,10 @@ impl City {
         if flats.is_empty() {
             flats = (0..self.places.len()).filter(|&i| self.places[i].floors >= 2).collect();
         }
-        // Рядом с участком полиции или больницей партию не начинают: у старта их не заселяют, и оружие досталось бы даром.
-        let gap = |a: Rect, b: Rect| (a.x0 - b.x1).max(b.x0 - a.x1).max(a.z0 - b.z1).max(b.z0 - a.z1);
-        let calm: Vec<usize> = flats.iter().copied().filter(|&i| self.places.iter().all(|p| !matches!(p.kind, Kind::Police | Kind::Hospital | Kind::Army) || gap(p.r, self.places[i].r) > 44)).collect();
+        // И не у людного места: рядом с началом партии жильцов нет, и полиция через дорогу стояла бы пустой.
+        let crowd: Vec<Rect> = self.places.iter().filter(|p| matches!(p.kind, Kind::Hospital | Kind::Police | Kind::Army | Kind::Station | Kind::Mall | Kind::Circus | Kind::Jail)).map(|p| p.r).collect();
+        let gap = |a: &Rect, b: &Rect| ((a.x0 - b.x1).max(b.x0 - a.x1).max(0).pow(2) + (a.z0 - b.z1).max(b.z0 - a.z1).max(0).pow(2)) as f32;
+        let calm: Vec<usize> = flats.iter().copied().filter(|&i| crowd.iter().all(|r| gap(&self.places[i].r, r) > 42.0 * 42.0)).collect();
         if !calm.is_empty() {
             flats = calm;
         }

@@ -51,6 +51,8 @@ pub struct Walker {
     /// Оглушено ударом: сколько ещё секунд.
     pub stun: f32,
     pub hunting: bool,
+    /// Проверяет место: что-то услышало или увидело.
+    pub searching: bool,
     pub dead: bool,
     /// Чью форму носит.
     pub breed: Breed,
@@ -218,6 +220,8 @@ pub struct Stage {
     pub end: bool,
     /// Ещё трое: рядом, поодаль и далеко без сил.
     pub mates: bool,
+    /// Улей говорит эти слова.
+    pub say: Option<String>,
 }
 
 /// Откуда берётся партия.
@@ -480,6 +484,9 @@ impl Session {
             g.players[0].asleep = Some(sim::Sleep { t: 0.0, faint: true, rest: 1.0 });
             g.players[0].tired = 99.0;
         }
+        if let Some(v) = &s.say {
+            crate::keeper::speak(g, v);
+        }
         if s.end {
             g.harm(0, 1000.0, sim::Cause::Thirst);
         }
@@ -717,7 +724,7 @@ fn view(g: &Game) -> View {
             .bodies
             .iter()
             .enumerate()
-            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, dead: !b.alive(), breed: b.breed })
+            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, searching: matches!(b.mode, sim::Mode::Look { .. }), dead: !b.alive(), breed: b.breed })
             .collect(),
         flying: g.bottles.iter().map(|b| Flyer { item: b.item, p: b.p, v: b.v }).chain(g.shafts.iter().map(|s| Flyer { item: s.item, p: s.p, v: s.v })).collect(),
         traps: g.traps.iter().map(|t| (t.item, t.p)).collect(),
@@ -749,7 +756,7 @@ fn net_view(c: &Client) -> View {
         bodies: v
             .bodies
             .iter()
-            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, dead: !b.alive, breed: b.breed })
+            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, searching: b.look, dead: !b.alive, breed: b.breed })
             .collect(),
         flying: v.bottles.iter().chain(&v.shafts).map(|f| Flyer { item: f.item, p: f.p, v: f.v }).collect(),
         traps: v.traps.iter().map(|t| (t.item, t.p)).collect(),

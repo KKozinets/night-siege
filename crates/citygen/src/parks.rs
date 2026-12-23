@@ -1,4 +1,5 @@
 //! Парки разного устройства и то, что стоит вдоль улиц: фонари, урны, лавки, столбы, автобусы, блокпосты.
+use crate::autos::{Auto, Model, State};
 use crate::city::*;
 use crate::roads::*;
 use world::*;
@@ -396,7 +397,7 @@ impl City {
         }
     }
 
-    /// Автобус 4 на 11: внутрь можно войти и отсидеться. Обе двери с одного борта.
+    /// Автобус 4 на 11: внутрь можно войти и отсидеться. Обе двери с правого борта, нос в начале чертежа.
     fn bus(&mut self, r: Rect, along: bool) -> bool {
         for z in r.z0 - 2..=r.z1 + 2 {
             for x in r.x0 - 2..=r.x1 + 2 {
@@ -406,35 +407,26 @@ impl City {
                 }
             }
         }
-        let paint = self.r.pick(&[B::StuccoY, B::StuccoR, B::StuccoB, B::StuccoG]);
+        // Жёлтый, красный, синий или белый.
+        let paint = self.r.pick(&[7, 0, 1, 4]);
         let back = self.r.chance(0.5);
-        let p = Pen::new(r, if along { 2 } else { 0 });
+        // Едет в любую из двух сторон, двери всегда справа по ходу.
+        let p = Pen::new(r, if along { 2 } else { 0 } + u8::from(back));
         for u in 0..11 {
             for v in 0..4 {
-                let (nose, side) = (u == 0 || u == 10, v == 0 || v == 3);
-                let door = v == 0 && (u == 2 || u == 7);
                 self.put(p, u, G, v, B::Lino);
-                for y in 1..3 {
-                    let b = match y {
-                        _ if door => B::Air,
-                        1 if nose || side => paint,
-                        2 if nose && side => paint,
-                        2 if nose || side => B::Glass,
-                        _ => B::Air,
-                    };
-                    self.put(p, u, G + y, v, b);
-                }
-                self.put(p, u, G + 3, v, paint);
             }
         }
+        let a = Auto { at: [r.x0, G + 1, r.z0], model: Model::Bus, state: State::Whole, paint, along, flip: along == back, yaw: 0 };
+        a.cells().for_each(|(c, b)| self.w.put(c[0], c[1], c[2], b));
+        self.cars.push(a);
         self.build(r);
         for u in [3, 4, 5, 6, 8] {
             if self.r.chance(0.85) {
                 self.put(p, u, G + 1, 2, B::Chair);
             }
         }
-        let u = if back { 9 } else { 1 };
-        self.loot(p, u, G + 1, 2, B::Crate, Kind::Car);
+        self.loot(p, 9, G + 1, 2, B::Crate, Kind::Car);
         true
     }
 

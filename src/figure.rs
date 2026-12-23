@@ -703,18 +703,28 @@ pub fn pool(seed: f32) -> Solid {
     s
 }
 
-/// Наряд целиком: части вблизи и вдали.
-pub fn body(set: usize) -> [[Solid; PARTS]; 2] {
+/// Подробностей у фигуры: вблизи, поодаль и вдали.
+pub const LODS: usize = 3;
+/// Наряд целиком: части вблизи, поодаль и вдали.
+pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
     let d = &ALL_DRESS[set];
-    [false, true].map(|far| {
+    [0, 1, 2].map(|lod| {
         ALL.map(|p| {
+            if lod == 2 {
+                // Дальше полусотни метров треугольник такого размера меньше точки экрана.
+                return d.part(p).mesh(match p {
+                    Part::Head | Part::ForeL | Part::ForeR => 0.03,
+                    Part::Pelvis | Part::Chest => 0.05,
+                    _ => 0.04,
+                });
+            }
             let step = match p {
                 Part::Head => 0.0058,
                 Part::ForeL | Part::ForeR => 0.0066,
                 Part::Pelvis | Part::Chest => 0.0098,
                 _ => 0.0092,
             } * if crate::canvas::phone() { 1.35 } else { 1.0 };
-            d.part(p).mesh(if far { step * 2.3 } else { step })
+            d.part(p).mesh(if lod == 1 { step * 2.3 } else { step })
         })
     })
 }
@@ -727,10 +737,13 @@ mod tests {
     #[test]
     fn parts_fit_a_person() {
         for set in 0..SETS {
-            for part in &body(set)[1] {
+            let all = body(set);
+            for part in all[1].iter().chain(&all[2]) {
                 assert!(part.at.len() > 40);
                 assert!(part.at.iter().all(|p| p.abs().max_element() < 0.6));
             }
+            let faces = |lod: usize| all[lod].iter().map(|p| p.index.len() / 3).sum::<usize>();
+            assert!(faces(2) * 3 < faces(1) && faces(1) * 3 < faces(0), "наряд {set}: {} {} {}", faces(0), faces(1), faces(2));
         }
         let foot = body(0)[0][Part::ShinL as usize].at.iter().fold(9.0f32, |a, p| a.min(p.y));
         assert!((HIP - THIGH + foot).abs() < 0.02, "подошва на {}", HIP - THIGH + foot);

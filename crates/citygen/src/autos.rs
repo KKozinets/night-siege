@@ -20,7 +20,10 @@ pub enum Model {
     Minibus,
     Police,
     Ambulance,
+    /// Городской автобус: внутри пусто, двери справа открыты. Ставит его `parks`, у обочины сам не появляется.
+    Bus,
 }
+/// Машины, в которые не войти: у каждой есть багажник.
 pub const MODELS: [Model; 11] = [Model::Sedan, Model::Hatch, Model::Wagon, Model::Jeep, Model::Limo, Model::Van, Model::Pickup, Model::Truck, Model::Minibus, Model::Police, Model::Ambulance];
 
 impl Model {
@@ -35,13 +38,18 @@ impl Model {
             Pickup => &[1, 1, 2, 2, 1],
             Truck => &[3, 3, 3, 3, 3, 2, 2],
             Minibus => &[2, 2, 2, 2, 2, 1],
+            Bus => &[3; 11],
         }
     }
     pub fn long(self) -> i32 {
         self.profile().len() as i32
     }
     pub fn wide(self) -> i32 {
-        if self == Model::Truck { 3 } else { 2 }
+        match self {
+            Model::Truck => 3,
+            Model::Bus => 4,
+            _ => 2,
+        }
     }
     /// Сквозь верх этой колонки видно улицу.
     fn window(self, l: i32) -> bool {
@@ -69,6 +77,9 @@ pub const STATES: [State; 6] = [State::Whole, State::Smashed, State::Stripped, S
 
 /// Краски: красная, синяя, серебристая, зелёная, белая, чёрная, бежевая, жёлтая.
 pub const PAINTS: u8 = 8;
+
+/// Клетки дверей автобуса от кормы: задняя и передняя.
+pub const BUS_DOORS: [i32; 2] = [3, 8];
 
 /// Машина на улице.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -106,12 +117,18 @@ impl Auto {
     pub fn cells(&self) -> impl Iterator<Item = (Cell, B)> + '_ {
         (0..self.model.long()).flat_map(move |l| {
             (0..self.model.wide()).flat_map(move |s| {
-                (0..self.model.profile()[l as usize]).map(move |y| {
-                    let b = if (s, l, y) == (0, 0, 0) { B::Trunk } else if y > 0 && self.model.window(l) { B::CarGlass } else { B::CarBody };
+                (0..self.model.profile()[l as usize]).filter(move |y| self.model != Model::Bus || Self::shell(s, l, *y)).map(move |y| {
+                    let b = if self.model == Model::Bus {
+                        if y == 1 && !(matches!(s, 0 | 3) && matches!(l, 0 | 10)) { B::CarGlass } else { B::CarBody }
+                    } else if (s, l, y) == (0, 0, 0) { B::Trunk } else if y > 0 && self.model.window(l) { B::CarGlass } else { B::CarBody };
                     (self.cell(s, l, y), b)
                 })
             })
         })
+    }
+    /// Стенки и крыша автобуса: без салона и двух дверей справа.
+    fn shell(s: i32, l: i32, y: i32) -> bool {
+        y == 2 || (matches!(s, 0 | 3) || matches!(l, 0 | 10)) && !(s == 0 && BUS_DOORS.contains(&l))
     }
     pub fn has(&self, c: Cell) -> bool {
         let (w, d) = self.size();
@@ -165,7 +182,7 @@ impl City {
             Van => self.r.pick(&[4, 4, 2, 1]),
             Truck => self.r.pick(&[1, 3, 0, 4]),
             Minibus => self.r.pick(&[7, 7, 4]),
-            Police | Ambulance => 4,
+            Police | Ambulance | Bus => 4,
         }
     }
 
@@ -297,6 +314,11 @@ mod tests {
             for a in &c.cars {
                 *seen.entry(format!("{:?}", a.model)).or_insert(0) += 1;
                 assert!(a.cells().all(|(at, b)| c.w.get(at) == b), "сид {seed}: {a:?}");
+                if a.model == Model::Bus {
+                    // В автобус входят с улицы, двери справа по ходу.
+                    assert!(BUS_DOORS.iter().all(|&l| c.w.stand(a.cell(0, l, 0)) && c.w.stand(a.cell(1, l, 0)) && c.w.stand(a.cell(-1, l, 0))), "сид {seed}: {a:?}");
+                    continue;
+                }
                 let t = a.cell(0, 0, 0);
                 assert!(c.at_car(t) || c.boxes.iter().any(|b| b.0 == t));
                 let near = |k: Kind| c.places.iter().any(|p| p.kind == k && a.at[0] > p.r.x0 - 30 && a.at[0] < p.r.x1 + 30 && a.at[2] > p.r.z0 - 30 && a.at[2] < p.r.z1 + 30);
@@ -307,6 +329,6 @@ mod tests {
             assert!(of(Model::Police) > 0 && of(Model::Ambulance) > 0 && of(Model::Truck) > 1, "сид {seed}");
         }
         println!("{seen:?}");
-        assert_eq!(seen.len(), MODELS.len());
+        assert_eq!(seen.len(), MODELS.len() + 1);
     }
 }
