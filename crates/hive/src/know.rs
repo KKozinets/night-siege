@@ -89,6 +89,8 @@ pub struct Heard {
 
 /// Дальше стольких клеток ошибки уже не ясно, в каком доме шумели.
 const SURE: f32 = 7.0;
+/// При такой вероятности встретить человека рядом с шумом улей верит ему наполовину.
+const CITY: f32 = 0.01;
 
 /// Пропущенное при сохранении — постоянная часть: после загрузки она считается по городу заново.
 #[derive(Serialize, Deserialize)]
@@ -248,6 +250,7 @@ impl Knowledge {
                 }
             }
             self.search(v, floors);
+            self.habits.fade(self.t);
         }
     }
 
@@ -280,7 +283,10 @@ impl Knowledge {
                         self.habits.noise(h);
                     }
                 }
-                self.hint(t, *at, err + 12.0, if *quiet { 0.6 } else { 0.8 });
+                // Мог шуметь и сам город. Чем меньше шансов, что человек успел туда дойти, тем меньше веры.
+                let r = err + 12.0;
+                let there = self.fields.iter().map(|f| self.within(f, mid(*at), r + 40.0)).fold(0.0, f32::max);
+                self.hint(t, *at, r, if *quiet { 0.6 } else { 0.8 } * there / (there + CITY));
             }
             // Когда человек оставил след, неизвестно: он мог уйти далеко.
             Event::Trace { at, what, .. } => {
@@ -297,7 +303,7 @@ impl Knowledge {
             }
             Event::Done { search: true, place: Some(p), g, .. } if floors.get(*g).copied().flatten().is_none() => {
                 self.searched[*p] = Some(t);
-                self.habits.checked(*p);
+                self.habits.checked(*p, t);
             }
             Event::Done { .. } => {}
         }

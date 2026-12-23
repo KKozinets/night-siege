@@ -33,6 +33,8 @@ pub struct Gloom {
     pub fog: f32,
     /// Мостовая и крыши намокают быстро, сохнут медленно.
     pub wet: f32,
+    /// Насколько закрыто небо, тучами или туманом.
+    pub gloom: f32,
     /// Отсвет молнии, 0..1, и откуда она светит.
     pub flash: f32,
     pub from: Vec3,
@@ -179,14 +181,16 @@ fn thunder(take: usize) -> Vec<f32> {
 fn follow(mut commands: Commands, s: Res<Session>, news: Res<News>, time: Res<Time>, still: Option<Res<Shots>>, eye: Single<&Transform, With<Eye>>, looks: Option<Res<Looks>>, mut mats: ResMut<Assets<BlockMaterial>>, mut g: ResMut<Gloom>) {
     let (dt, air) = (time.delta_secs(), s.now().air);
     (g.cloud, g.rain, g.fog) = (air.cloud, air.rain, air.fog);
-    let was = g.wet;
+    let was = (g.wet, g.gloom);
+    g.gloom = air.cloud.max(air.fog);
     // На снимке улица сразу такая, какой станет.
     g.wet = if still.is_some() { (air.rain * 2.0).min(1.0) } else if air.rain > 0.0 { (g.wet + dt / 45.0 * air.rain).min(1.0) } else { (g.wet - dt / 240.0).max(0.0) };
-    let step = |v: f32| (v * 24.0).round() / 24.0;
-    if let Some(looks) = looks.filter(|l| step(was) != step(g.wet) || l.is_changed()) {
-        for h in [&looks.solid, &looks.cut] {
+    let step = |v: (f32, f32)| ((v.0 * 24.0).round() / 24.0, (v.1 * 24.0).round() / 24.0);
+    let now = step((g.wet, g.gloom));
+    if let Some(looks) = looks.filter(|l| step(was) != now || l.is_changed()) {
+        for h in [&looks.solid, &looks.cut, &looks.clear] {
             if let Some(mut m) = mats.get_mut(h) {
-                m.extension.wet(step(g.wet));
+                m.extension.weather(now.0, now.1);
             }
         }
     }

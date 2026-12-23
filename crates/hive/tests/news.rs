@@ -44,8 +44,8 @@ fn quiet_kill_stays_unknown_until_the_corpse_is_found() {
     }
     assert!(!g.events.iter().any(|e| matches!(e, Event::Silent { .. } | Event::Corpse { .. })), "никто не видел, а улей знает: {:?}", g.events);
     assert_eq!(g.horde.felt(0), was, "улей считает убитое тело живым");
-    // Приходит другое тело и видит труп.
-    g.horde.bodies[9].mode = Mode::Duty;
+    // Приходит другое тело, зрячее, и видит труп.
+    (g.horde.bodies[9].mode, g.horde.bodies[9].breed) = (Mode::Duty, Breed::Plain);
     g.horde.bodies[9].p = at;
     let t = g.time;
     while !g.events.iter().any(|e| matches!(e, Event::Corpse { .. })) {

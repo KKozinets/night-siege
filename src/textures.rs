@@ -964,6 +964,17 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             p.a = f32::from(u8::from(bar || ring));
             p
         }
+        L::Grille => {
+            // Сварена из прутка: стойки, две перемычки и ромбы между ними. Повторяется через клетку в обе стороны.
+            let f = (u * 4.0).fract() - 0.5;
+            let rod = f.abs() < 0.075;
+            let tie = (0.05..0.085).contains(&v) || (0.915..0.95).contains(&v);
+            let k = (u * 2.0).fract() - 0.5;
+            let lozenge = ((k.abs() * 2.0 + (v - 0.5).abs() * 2.6) - 0.62).abs() < 0.05;
+            let mut p = painted(u, v, rgb(0x8f8d86), 195);
+            p.a = f32::from(u8::from(rod || tie || lozenge));
+            p
+        }
         L::Picket => {
             // Крашеные рейки с острым верхом, сзади две прожилины.
             let k = (u * 6.0) as i32;
