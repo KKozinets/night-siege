@@ -623,7 +623,7 @@ impl Scout {
             // Клетка пути не даётся: подпрыгнуть, а потом бросить эту цель.
             i.jump = self.stuck > 1.6 && self.stuck < 1.8;
             let ahead = g.target(k).map(|t| t.1);
-            if ahead == Some(B::Door) && self.press <= 0.0 {
+            if ahead.is_some_and(B::latched) && self.press <= 0.0 {
                 i.press = true;
                 self.press = 0.4;
             }
@@ -632,7 +632,7 @@ impl Scout {
                 i.attack = me.swing <= 0.0;
             }
             i.jump |= t[1] > me.p[1] + 0.6 && self.stuck > 0.2 && ahead != Some(B::Glass);
-            if matches!(ahead, Some(B::Locked | B::Boards)) {
+            if ahead.is_some_and(|b| b.locked() || matches!(b, B::Boards | B::Prop)) {
                 i.hold = true;
                 i.go = [0.0; 2];
                 self.stuck = 0.0;
@@ -667,7 +667,7 @@ impl Scout {
                     && let Some((c, _)) = Self::door_near(g, k)
                 {
                     look(&mut i, [c[0] as f32 + 0.5, c[1] as f32 + 1.0, c[2] as f32 + 0.5]);
-                    i.board = g.target(k).is_some_and(|t| t.1 == B::Door);
+                    i.board = g.target(k).is_some_and(|t| t.1.latched());
                     self.press = if i.board { 0.5 } else { 0.0 };
                     if i.board {
                         return i;

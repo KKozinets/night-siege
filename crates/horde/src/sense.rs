@@ -357,6 +357,7 @@ impl Horde {
                 Clue::Boards => seen.boards,
                 Clue::Blood => seen.blood,
                 Clue::Shells => seen.shells,
+                Clue::Breach => seen.breach,
             };
             if let Some(m) = self.traces.marks.iter().rev().find(|m| see(m.at, clear(m.kind) * kind.eyes) && !self.sent(|n| matches!(n, News::Clue(k, c) if (*k, *c) == (m.kind, m.at)))) {
                 found.push((News::Clue(m.kind, m.at), m.at));

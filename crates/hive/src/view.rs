@@ -39,12 +39,9 @@ pub struct Pack {
 
 impl<'a> View<'a> {
     pub fn new(g: &'a Game) -> Self {
-        let growth = &g.rules.horde.growth;
-        let share = growth.mind + (1.0 - growth.mind) * growth.power(g.lived);
-        View { share, prize: g.prize(), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
         let minds = &g.rules.horde.minds;
         let share = minds.get(g.day.max(1) as usize - 1).or(minds.last()).copied().unwrap_or(1.0);
-        View { share, skill: g.day.clamp(1, skill::TOP), murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
+        View { share, prize: g.prize(), skill: g.day.clamp(1, skill::TOP), murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
     }
 
     /// Все стаи, в которых кто-то есть. Молчащее тело улей числит там, где оно было.

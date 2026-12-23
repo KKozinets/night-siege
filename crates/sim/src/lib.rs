@@ -13,6 +13,7 @@ mod item;
 mod loot;
 mod mode;
 mod needs;
+mod keys;
 mod player;
 mod revive;
 pub mod pilot;
@@ -22,6 +23,7 @@ mod shelter;
 mod story;
 mod stray;
 pub mod survey;
+mod ways;
 mod weather;
 
 pub use horde::{BREEDS, Body, Breed, Clue, Event, Group, Horde, Mode, Task, ledge};
@@ -35,6 +37,7 @@ pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
 pub use story::{Haul, Stage, Story, StoryView, item_of};
+pub use ways::{By, Gate, relink};
 pub use stray::Stray;
 pub use weather::{Air, Sky, Weather, open_sky, sheds};
 
@@ -81,6 +84,8 @@ pub struct Input {
     pub reload: bool,
     /// Подорвать свои заряды с пульта.
     pub trigger: bool,
+    /// Взяться за дверь другим способом.
+    pub switch: bool,
 }
 impl Input {
     /// Ничего не делать и смотреть туда же, куда смотрел.
@@ -111,6 +116,10 @@ pub struct Game {
     pub loot: Map<Cell, Vec<Item>>,
     /// Обысканные ящики.
     pub opened: Set<Cell>,
+    /// Ключи: ящик или коврик, где они лежат, и нижние клетки дверей, к которым подходят. Знает только сервер.
+    pub keys: Map<Cell, Vec<Cell>>,
+    /// Записки на дверях квартир.
+    pub signs: Map<Cell, String>,
     /// Прочность заколоченных и запертых дверей.
     pub boards: Map<Cell, f32>,
     /// Окна, которые били или заколачивали: нижняя клетка и цело ли стекло под досками.
@@ -174,6 +183,8 @@ impl Game {
             horde: Horde::default(),
             loot: Map::default(),
             opened: Set::default(),
+            keys: Map::default(),
+            signs: Map::default(),
             boards: Map::default(),
             windows: Map::default(),
             bottles: vec![],
@@ -205,6 +216,7 @@ impl Game {
         g.links = g.nav.field(g.nav.snap(g.c.start).unwrap_or(0), FAR - 1);
         g.origin = Origin::new(&g.c, &g.links);
         g.fill();
+        g.hide_keys();
         g.story_begin();
         g.horde.night = 1.0 - g.sun();
         g.hive(|h, env| h.populate(env, start, setup.groups()));

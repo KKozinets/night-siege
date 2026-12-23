@@ -6,7 +6,7 @@ use crate::*;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Job {
     StartCar,
-    /// Номер способа в `rules.locks`.
+    /// Номер способа в `rules.ways.list`.
     Lock(usize),
     Unboard,
     Search,
@@ -35,13 +35,18 @@ pub enum Job {
     /// Включить прожекторы, запустить мотор, взлететь.
     Lamps,
     Ignite,
-    /// Снять решётку с окна.
-    Bars,
+    /// Подпереть дверь шкафом.
+    Prop,
+    /// Спустить верёвку и смотать её.
+    Rope,
+    Coil,
+    /// Посмотреть под ковриком.
+    Mat,
 }
 impl Job {
     /// Идёт само после нажатия, держать кнопку не нужно.
     pub fn auto(self) -> bool {
-        matches!(self, Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board | Job::Wall(_))
+        matches!(self, Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board | Job::Wall(_) | Job::Prop | Job::Rope)
     }
     /// Можно идти шагом, не прерывая: есть и пить на ходу удобно, перевязываться нет.
     pub fn mobile(self, r: &Rules) -> bool {
@@ -51,7 +56,7 @@ impl Job {
     pub fn label(self, r: &Rules) -> &str {
         match self {
             Job::StartCar => "Завожу",
-            Job::Lock(k) => &r.locks[k].how,
+            Job::Lock(k) => &r.ways.list[k].how,
             Job::Unboard => "Снимаю доски",
             Job::Search => "Обыскиваю",
             Job::Smear => "Мажусь слизью",
@@ -68,7 +73,10 @@ impl Job {
             Job::Wall(_) => "Закладываю проём",
             Job::Lamps => "Завожу генератор",
             Job::Ignite => "Запускаю мотор",
-            Job::Bars => "Снимаю решётку",
+            Job::Prop => "Двигаю шкаф",
+            Job::Rope => "Креплю верёвку",
+            Job::Coil => "Сматываю верёвку",
+            Job::Mat => "Смотрю под ковриком",
         }
     }
 }
@@ -140,6 +148,10 @@ pub struct Player {
     pub log: VecDeque<(f32, String)>,
     /// Прочитанные записки и места, о которых в них сказано.
     pub journal: Vec<(String, Option<Cell>)>,
+    /// Двери, от которых есть ключ: нижние клетки.
+    pub keys: Vec<Cell>,
+    /// Способ открывать, который игрок выбрал сам: номер в `rules.ways.list`.
+    pub way: Option<u8>,
     /// Пройдено с прошлого звука шага.
     pub step: f32,
     /// О каких порогах уже предупредили.
@@ -188,6 +200,8 @@ impl Player {
             kills: 0,
             log: VecDeque::new(),
             journal: vec![],
+            keys: vec![],
+            way: None,
             step: 0.0,
             warned: 0,
         }
@@ -289,6 +303,11 @@ pub(crate) fn shove(me: &mut Player, w: &World, by: [f32; 2]) {
         }
     }
 }
+/// Шаг с верёвки из a в b: остаётся в том же столбце или под ногами будет опора.
+fn footing(w: &World, a: V3, b: V3) -> bool {
+    let (a, b) = (cell(a), cell([b[0], b[1] + 0.1, b[2]]));
+    (a[0], a[2]) == (b[0], b[2]) || (1..=2).any(|d| w.get([b[0], b[1] - d, b[2]]).solid())
+}
 
 /// Есть ли человеку место там, где он стоит или лежит.
 pub(crate) fn fits(w: &World, me: &Player) -> bool {
@@ -338,6 +357,8 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
     let eating = me.act.is_some();
     me.moving = len > 0.1 && !busy;
     me.running = me.moving && i.run && can_run && !eating && !me.crouch && !wet && me.stamina > n.stamina.run_min;
+    // За верёвку держатся: с неё сходят на подоконник, балкон или землю, а не в пустоту.
+    let held = !me.ground && [0.5, -0.5].iter().any(|y| w.get(cell([pos[0], pos[1] + y, pos[2]])) == B::Rope);
     let speed = slow * if wet { 1.9 } else if me.prone { 0.8 } else if me.crouch { 1.6 } else if me.running { 5.6 } else { 3.2 };
     let s = &n.stamina;
     let use_up = if me.running { s.run } else if wet { s.swim } else if me.moving { s.walk } else { s.rest };
@@ -351,6 +372,9 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
             let ax = a * 2;
             let mut n = me.p;
             n[ax] += v[a];
+            if held && !footing(w, me.p, n) {
+                continue;
+            }
             if !hits(w, me, n) {
                 me.p = n;
             } else if me.ground || wet {
@@ -373,12 +397,14 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
             // С тяжёлой сумкой шаги слышно дальше.
             let s = if running { Sound::Stomp } else { Sound::Steps };
             if running || !crouch {
-                out.push(Made::Noise(p, s, rules.sound(s).radius * (1.0 + n.load.loud * over)));
+                // И по воде тоже.
+                let splash = if w.get(cell([p[0], p[1] + 0.2, p[2]])) == B::Puddle { rules.ways.splash } else { 1.0 };
+                out.push(Made::Noise(p, s, rules.sound(s).radius * (1.0 + n.load.loud * over) * splash));
             }
         }
     }
     let at = cell([me.p[0], me.p[1] + 0.5, me.p[2]]);
-    let climb = [[0, 0, 0], [0, -1, 0]].iter().any(|o| w.get([at[0] + o[0], at[1] + o[1], at[2] + o[2]]) == B::Ladder);
+    let climb = [[0, 0, 0], [0, -1, 0]].iter().any(|o| w.get([at[0] + o[0], at[1] + o[1], at[2] + o[2]]).grip());
     let head = w.get(cell([me.p[0], me.p[1] + 1.35, me.p[2]])) == B::Water;
     // Через препятствие в два блока перелезает руками (deeds.rs), а не прыжком.
     let vault = i.jump && ledge(me, w, rules, i).is_some();

@@ -33,6 +33,7 @@ pub fn name(a: Action) -> &'static str {
     match a {
         Action::Use => "Действие",
         Action::Board => "Доска",
+        Action::Way => "Способ",
         Action::Reload => "Заряд",
         Action::Strike => "Удар",
         a => a.name(),
@@ -73,7 +74,7 @@ pub const HELP: [(&[&str], &str); 14] = [
     (&["Сесть"], "Хуже видно, шагов не слышно. Ещё раз: встать"),
     (&["Лечь"], "Держать ту же кнопку: ползти, видно хуже всего"),
     (&["Заряд"], "Нажмите на число патронов: перезарядить, убрать осечку"),
-    (&["Доска"], "Прибить доску к двери или окну"),
+    (&["Доска", "Способ"], "Прибить доску. Открыть запертое другим способом"),
     (&["Взрыв"], "Взорвать свои заряды"),
     (&["Внизу"], "Оружие, еда, вода, бинты. Последняя ячейка: бросить бутылку, камень или гранату"),
     (&["Фонарь"], "Видно вам, видно и вас"),
@@ -114,6 +115,8 @@ enum When {
     Always,
     Gun,
     Board,
+    /// Запертое берут не одним способом.
+    Way,
     Charge,
     /// Поверх открытой сумки, записок и карты.
     Sheet,
@@ -126,7 +129,7 @@ enum When {
 impl When {
     /// Кнопки поверх игры, а не открытого экрана.
     fn play(self) -> bool {
-        matches!(self, When::Always | When::Gun | When::Board | When::Charge)
+        matches!(self, When::Always | When::Gun | When::Board | When::Way | When::Charge)
     }
 }
 struct Pad {
@@ -160,13 +163,14 @@ const fn upper(act: Act, label: &'static str, right: f32, width: f32, when: When
     Pad { act, label, at: (right, 16.0), top: true, size: (width, 84.0), when }
 }
 /// Под большим пальцем три кнопки: удар, действие и поза. Редкое — в верхнем ряду, сон и записки — в сумке.
-const PADS: [Pad; 15] = [
+const PADS: [Pad; 16] = [
     pad(Act::Strike, "Удар", 40.0, 124.0, 172.0, When::Always),
     pad(Act::Smart, "Действие", 246.0, 110.0, 128.0, When::Always),
     pad(Act::Pose, "Сесть", 230.0, 246.0, 108.0, When::Always),
     Pad { act: Act::Key(KeyCode::KeyR), label: "Заряд", at: (24.0, 10.0), top: false, size: (212.0, 96.0), when: When::Gun },
     // Эти появляются, только когда для них есть дело.
     pad(Act::Key(KeyCode::KeyB), "Доска", 96.0, 326.0, 108.0, When::Board),
+    pad(Act::Key(KeyCode::KeyX), "Способ", 224.0, 370.0, 108.0, When::Way),
     pad(Act::Key(KeyCode::KeyT), "Взрыв", 352.0, 298.0, 108.0, When::Charge),
     upper(Act::Key(KeyCode::Escape), "Пауза", 20.0, 88.0, When::Always),
     upper(Act::Key(KeyCode::Tab), "Сумка", 116.0, 88.0, When::Always),
@@ -593,7 +597,8 @@ fn draw(
             _ if view.is_some_and(|v| v.me.down) => play && matches!(pad.act, Act::Key(KeyCode::Escape | KeyCode::KeyM)),
             When::Always => play,
             When::Gun => play && view.is_some_and(|v| v.me.ammo.is_some()),
-            When::Board => play && view.is_some_and(|v| v.me.boards && v.me.hint.as_ref().is_some_and(|h| h.contains("B: "))),
+            When::Board => play && view.is_some_and(|v| crate::hud::boarding(&v.me)),
+            When::Way => play && view.is_some_and(|v| v.me.hint.as_ref().is_some_and(|h| h.contains("X: "))),
             When::Charge => play && view.is_some_and(|v| v.traps.iter().any(|t| t.0 == sim::Item::Charge)),
         };
         show(&mut n, on);
@@ -807,7 +812,7 @@ mod tests {
         let r = sim::Rules::standard();
         let all = sim::ALL_ITEMS.map(|i| crate::about::about(i, &r)).into_iter().chain(["Нашли записку. J: читать".into()]);
         for s in all.map(|s| say(&s)) {
-            let keys = s.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "E" | "B" | "R" | "T" | "G" | "J" | "M" | "F" | "Z" | "Tab" | "Esc" | "ЛКМ" | "ПКМ"));
+            let keys = s.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "E" | "B" | "R" | "T" | "X" | "G" | "J" | "M" | "F" | "Z" | "Tab" | "Esc" | "ЛКМ" | "ПКМ"));
             assert!(!keys, "{s}");
         }
     }

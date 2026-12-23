@@ -6,7 +6,6 @@ use world::{B, Cell, mid};
 fn rules_load() {
     let r = Rules::standard();
     assert_eq!(r.items.len(), ITEMS);
-    assert!(r.locks.last().unwrap().tool.is_none());
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
     assert!(Rules::load(&dir).is_ok());
 }
