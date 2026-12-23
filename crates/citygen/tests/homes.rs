@@ -167,3 +167,26 @@ fn parks_are_not_alike() {
         assert!(have >= 3, "сид {seed}: необычных домов {have} вида");
     }
 }
+
+/// Вокзал, торговый центр и ещё четыре здания есть в каждом городе, из остальных сид выбирает три. Входов в каждое не меньше двух.
+#[test]
+fn civic_buildings_depend_on_seed() {
+    let mut sets = std::collections::BTreeSet::new();
+    for seed in 1..=20 {
+        let c = City::new(seed);
+        let all = exits(&c);
+        let have = |k: Civic| c.places.iter().position(|p| p.kind == k.kind());
+        for k in Civic::ALWAYS {
+            assert!(have(k).is_some(), "сид {seed}: нет места «{}»", k.name());
+        }
+        let some: Vec<&str> = Civic::SOME.into_iter().filter(|k| have(*k).is_some()).map(Civic::name).collect();
+        assert_eq!(some.len(), 3, "сид {seed}: {some:?}");
+        sets.insert(some);
+        for k in Civic::ALL {
+            if let Some(i) = have(k) {
+                assert!(all[i].ways() >= 2, "сид {seed}: «{}», входы {:?}", k.name(), all[i]);
+            }
+        }
+    }
+    assert!(sets.len() >= 4, "наборы зданий почти не меняются: {sets:?}");
+}
