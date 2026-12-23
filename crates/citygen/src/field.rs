@@ -148,7 +148,7 @@ fn span(p: Pen, way: usize, size: Size) -> (i32, i32) {
     let along = |u: i32| { let c = p.at(u, 0); if way < 2 { c.1 } else { c.0 } };
     let (zero, step) = (along(0), along(1) - along(0));
     let n = if way < 2 { NZ } else { NX };
-    let u = |s: i32| ((if way % 2 == 0 { s } else { n - 1 - s }) - zero) * step;
+    let u = |s: i32| ((if way.is_multiple_of(2) { s } else { n - 1 - s }) - zero) * step;
     (u(14), u((size.lo() - 18).min(14 + LONG)))
 }
 
@@ -188,10 +188,8 @@ impl City {
                 }
             }
         }
-        for v in [D - 1] {
-            self.door(p, 66, G + 1, v);
-            self.put(p, 66, G + 3, v, B::Concrete);
-        }
+        self.door(p, 66, G + 1, D - 1);
+        self.put(p, 66, G + 3, D - 1, B::Concrete);
         // Самолёт носом к полосе. Мотор и салон в ширину трёх клеток, хвост в одну, нижнее крыло на уровне груди.
         for v in TAIL..=NOSE {
             let side = if v >= TAIL + 5 { 1 } else { 0 };

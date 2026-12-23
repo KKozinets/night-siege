@@ -70,7 +70,7 @@ fn fitted_by_name() {
             }
             g.players[1].p = mid(at);
             g.players[1].p[1] = at[1] as f32;
-            let i = Input { yaw: (x as f32).atan2(z as f32), pitch: -0.45, press: true, ..Default::default() };
+            let i = Input { yaw: world::math::atan2(x as f32, z as f32), pitch: -0.45, press: true, ..Default::default() };
             g.step(DT, &[Input::default(), i]);
             g.story.fitted.contains(&1)
         })

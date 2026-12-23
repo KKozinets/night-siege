@@ -145,6 +145,8 @@ fn still() -> Game {
     let mut g = Game::new(3);
     g.players[0].p = [12.5, 60.0, 12.5];
     g.stray = g.stray.silent();
+    // Человек далеко, но тело ходит обычным шагом, как рядом с ним.
+    g.rules.horde.away = f32::INFINITY;
     g
 }
 fn step(g: &mut Game) {

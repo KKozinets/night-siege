@@ -333,6 +333,8 @@ const HUSH: Duration = Duration::from_secs(1);
 /// Столько тиков партия считается только что начатой.
 const FRESH: u32 = 2 * crate::HZ;
 
+// Стадия на сервер одна, её размер ничего не стоит.
+#[allow(clippy::large_enum_variant)]
 enum Stage {
     Lobby,
     Building { job: Option<JoinHandle<Result<Built, String>>>, game: Option<Box<Built>>, seed: u64, since: Instant },
