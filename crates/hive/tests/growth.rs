@@ -14,12 +14,10 @@ fn live(g: &mut Game, secs: f64) -> usize {
     let near = g.rules.horde.growth.near;
     while g.lived < till {
         let was = g.horde.bodies.len();
-        g.players[0].hp = 1000.0;
-        // Искусанный умер бы от заражения.
-        g.players[0].health = Health::default();
+        // Человек только ждёт: рана или заражение кончили бы партию, и время в ней встало бы.
+        (g.players[0].hp, g.players[0].health) = (1000.0, Health::default());
         g.step(DT, &[]);
-        // После конца партии время стоит, и ждать новых стай можно вечно.
-        assert!(g.end.is_none(), "человек погиб на {:.0} с: {:?}", g.lived, g.players[0].health.cause);
+        assert!(g.end.is_none(), "партия кончилась на {:.0}-й секунде: {:?}", g.lived, g.players[0].health.cause);
         for b in &g.horde.bodies[was..] {
             let me = &g.players[0];
             assert!(dist(b.p, me.p) >= near, "стая появилась в {} клетках", dist(b.p, me.p));
