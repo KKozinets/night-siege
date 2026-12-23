@@ -36,6 +36,8 @@ fn field(at: &[(f32, f32)]) -> Game {
     for (b, (x, z)) in g.horde.bodies.iter_mut().zip(at) {
         b.p = [c[0] as f32 + 0.5 + x, c[1] as f32, c[2] as f32 + 0.5 + z];
         b.stun = 1e6;
+        // Первые тела города бывают и полицейскими: броня сбила бы счёт пуль.
+        (b.breed, b.hp) = (Breed::Plain, g.rules.horde.breeds.plain.hp);
         // Спиной к игроку: он стоит с юга.
         b.yaw = 0.0;
     }

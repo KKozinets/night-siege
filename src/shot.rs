@@ -1,19 +1,20 @@
 //! Проверочный запуск из командной строки: снять кадры с заданных мест и выйти.
 //!
 //! `--seed 1` — номер города. Каждый `--shot путь.png` начинает новый кадр, следующие за ним ключи относятся к нему:
-//! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
+//! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--weather rain|storm|fog`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
 //! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с), `--row` (показать быстрые клавиши), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
     Phase, Quit,
-    bodies::Parade,
+    bodies::{KINDS, Parade},
     chunks::Chunks,
+    guide::{Guide, Lesson},
     hud::Hud,
     input::Controls,
     measure::Meter,
@@ -52,6 +53,8 @@ pub struct Shot {
     go: f32,
     /// Быстрые клавиши на виду.
     row: bool,
+    /// Подсказка новичку на экране.
+    guide: Option<Lesson>,
     /// Вещь под курсором в сумке.
     point: Option<Item>,
     /// Снять страницу главного меню, а не партию.
@@ -146,6 +149,14 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 s.stage.at = Some(v.try_into().map_err(|_| "--at: нужны x,y,z,yaw,pitch".to_string())?);
             }
             "--hour" => s.stage.hour = Some(num(value()?)?),
+            "--weather" => {
+                s.stage.sky = Some(match value()?.as_str() {
+                    "rain" => sim::Sky::Rain,
+                    "storm" => sim::Sky::Storm,
+                    "fog" => sim::Sky::Fog,
+                    v => return Err(format!("--weather: rain, storm или fog, а не {v}")),
+                });
+            }
             "--body" => s.stage.body = Some(num(value()?)?),
             "--steps" => s.steps = num(value()?)? as u32,
             "--kit" => s.stage.kit = true,
@@ -168,11 +179,16 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--parade" => s.parade = 1,
             "--dead" => s.parade = 2,
+            "--kinds" => s.parade = KINDS + value()?.parse::<u8>().ok().filter(|n| *n < 5).ok_or("--kinds: нужно число от 0 до 4")?,
             "--frames" => s.frames = num(value()?)? as u32,
             "--go" => s.go = num(value()?)?,
             "--swing" => s.swing = Some(num(value()?)?),
             "--loot" => s.stage.loot = true,
             "--row" => s.row = true,
+            "--guide" => {
+                let v = value()?;
+                s.guide = Some(Lesson::named(&v).ok_or(format!("--guide: нет подсказки {v}"))?);
+            }
             "--help" => s.screen = Screen::Help,
             "--settings" => s.screen = Screen::Settings,
             "--menu" => {
@@ -229,7 +245,7 @@ fn run(
     mut s: ResMut<Session>,
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
-    (mut hud, mut point, mut bare): (ResMut<Hud>, ResMut<Point>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
+    (mut hud, mut guide, mut point, mut bare): (ResMut<Hud>, ResMut<Guide>, ResMut<Point>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
     chunks: Res<Chunks>,
     mut eye: Single<&mut Camera, With<Eye>>,
     (busy, mut parade, mut moves): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>),
@@ -243,7 +259,7 @@ fn run(
         return;
     };
     let Some(n) = q.wait else {
-        s.stage(&Stage { loot: false, ..shot.stage.clone() });
+        s.stage(&Stage { loot: false, sky: shot.stage.sky.or(Some(sim::Sky::Clear)), ..shot.stage.clone() });
         // То, что дано сразу, новостью не считается, подобранное — считается.
         hud.reset(&s.now().me);
         if shot.stage.loot {
@@ -252,6 +268,7 @@ fn run(
         if shot.row {
             hud.row();
         }
+        guide.pose(shot.guide);
         point.item = shot.point;
         (parade.0, moves.still) = (shot.parade, shot.swing);
         let me = s.now().people[s.me()];
@@ -287,7 +304,8 @@ fn run(
         began.push(std::time::Instant::now());
         meter.note();
         if let (Some([x, y, z, yaw, pitch]), true) = (shot.stage.at, shot.go > 0.0) {
-            let way = shot.go * began[0].elapsed().as_secs_f32();
+            // Путь считаем по кадрам, а не по часам: медленная и быстрая сборка пролетают одни и те же места.
+            let way = shot.go * (began.len() - 1) as f32 / 60.0;
             s.stage(&Stage { at: Some([x - yaw.sin() * way, y, z - yaw.cos() * way, yaw, pitch]), ..default() });
         }
     }
@@ -329,11 +347,11 @@ mod tests {
 
     #[test]
     fn several_shots() {
-        let a = args("--seed 3 --shot a.png --at 1,2,3,-1.5,0.2 --light --shot b.png --hour 23.5 --body 3").unwrap();
+        let a = args("--seed 3 --shot a.png --at 1,2,3,-1.5,0.2 --light --shot b.png --hour 23.5 --weather fog --body 3").unwrap();
         assert_eq!((a.seed, a.shots.len()), (Some(3), 2));
         assert_eq!(a.shots[0].stage.at, Some([1.0, 2.0, 3.0, -1.5, 0.2]));
         assert!(a.shots[0].light && !a.shots[1].light);
-        assert_eq!(a.shots[1].stage.hour, Some(23.5));
+        assert_eq!((a.shots[1].stage.hour, a.shots[1].stage.sky), (Some(23.5), Some(sim::Sky::Fog)));
         let a = args("--size 1920x1080 --shot m.png --menu new --shot b.png --bag --point Bandage --state 36,80,15,90").unwrap();
         assert_eq!((a.size, a.shots[0].menu(), a.shots[1].menu()), ((1920, 1080), true, false));
         assert_eq!((a.shots[1].point, a.shots[1].stage.body_at), (Some(Item::Bandage), Some([36.0, 80.0, 15.0, 90.0])));

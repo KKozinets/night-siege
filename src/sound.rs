@@ -1,21 +1,23 @@
 //! Звуки партии. Каждый собирается кодом при старте: шум, удары и тоны, без чужих файлов.
 use crate::{
     Phase,
+    echo::{Clip, RATE, Room, pack},
     effects::News,
+    keeper,
     player::Eye,
-    session::Session,
+    session::{Session, View, Walker},
     settings::{Group, Settings},
+    voice,
 };
 use bevy::{
-    audio::{AudioSinkPlayback, PlaybackMode, SpatialScale, Volume},
+    audio::{AddAudioSource, AudioSinkPlayback, PlaybackMode, SpatialScale, Volume},
     prelude::*,
+    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
     window::AppLifecycle,
 };
 use sim::Item;
-use std::{cell::Cell, f32::consts::TAU};
+use std::{cell::Cell, f32::consts::TAU, sync::Arc};
 use world::{B, Fx, Rng, World, cell};
-
-const RATE: u32 = 32_000;
 
 /// Вариантов каждого звука. Один и тот же отсчёт подряд слышится как стук.
 const TAKES: usize = 4;
@@ -23,6 +25,8 @@ const TAKES: usize = 4;
 const FAINT: f32 = 0.012;
 /// Во сколько раз тише звук за каждой следующей стеной. Первая ещё и глушит верха.
 const WALL: f32 = 0.55;
+/// Выше этого через стену не проходит, герц.
+const MUFFLED: f32 = 380.0;
 
 /// Все звуки: по одному на событие партии и свои для тел и ветра.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -112,6 +116,8 @@ impl Kind {
             Fx::Pop => Kind::Pop,
             Fx::Trap => Kind::Trap,
             Fx::Alarm => Kind::Alarm,
+            // Гром звучит в weather.rs, `play` его пропускает.
+            Fx::Thunder => Kind::Blast,
         }
     }
     /// Громкость и расстояние в блоках, до которого звук слышно в полную силу. Дальше гаснет с квадратом.
@@ -227,8 +233,8 @@ impl Kind {
 /// По чему ступают.
 fn ground(b: B) -> Kind {
     match b {
-        B::Grass | B::Chalk | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Snow | B::Crop | B::Slime | B::Cloth | B::Gravel | B::Burnt => Kind::Soft,
-        B::Wood | B::WoodD | B::Floor | B::Stair | B::Log | B::Table | B::Planks | B::Boards => Kind::Plank,
+        B::Grass | B::Chalk | B::Dirt | B::Sand | B::Moss | B::Leaves | B::Pine | B::Hedge | B::Snow | B::Crop | B::Slime | B::Cloth | B::Carpet | B::Gravel | B::Burnt => Kind::Soft,
+        B::Wood | B::WoodD | B::Floor | B::Parquet | B::Log | B::Table | B::Planks | B::Boards => Kind::Plank,
         B::Metal | B::Ladder | B::Profile => Kind::Iron,
         B::Water => Kind::Splash,
         _ => Kind::Step,
@@ -336,6 +342,10 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
     let mut r = Rng::new((take * 100 + k as usize) as u64 + 77);
     // Чем варианты отличаются: высота, когда носок догоняет пятку, насколько второй удар слабее.
     let (tune, toe, weak) = (0.88 + r.f() * 0.24, 0.05 + r.f() * 0.035, 0.45 + r.f() * 0.35);
+    // Песчинки под подошвой: свой шум и свои случайные миги.
+    let mut sand = Noise::new((take * 100 + k as usize) as u64 + 503);
+    let grit: Vec<(f32, f32)> = (0..14).map(|_| (r.f(), 0.3 + r.f() * 0.7)).collect();
+    let grains = |t: f32, toe: f32| grit.iter().map(|g| push(t, toe * 0.4 + g.0 * 0.075, 0.0015, 160.0) * g.1).sum::<f32>();
     // Звон осколков: два десятка нот в случайные моменты.
     let bells: Vec<(f32, f32, f32)> = (0..22).map(|_| (r.f().powi(2) * 0.45, 2300.0 + r.f() * 5200.0, 0.3 + r.f() * 0.7)).collect();
     // Рост и глотка у каждого голоса свои: высокий, низкий, сиплый.
@@ -353,11 +363,23 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
             let t = i as f32 / RATE as f32;
             let p = i as f32 / n as f32;
             match k {
-                // Подошва: пятка, потом носок. Низов мало, иначе ходьба звучит как стук в дверь.
-                Kind::Step => z.body(520.0 * tune, 2300.0 * tune) * (push(t, 0.0, 0.004, 42.0) + push(t, toe, 0.006, 36.0) * weak),
-                Kind::Soft => z.body(380.0 * tune, 1300.0 * tune) * (push(t, 0.0, 0.03, 26.0) + push(t, toe, 0.02, 30.0) * weak),
-                Kind::Plank => z.body(330.0 * tune, 1500.0 * tune) * (push(t, 0.0, 0.004, 40.0) + push(t, toe, 0.006, 34.0) * weak) + (TAU * 205.0 * tune * t).sin() * push(t, 0.0, 0.004, 38.0) * 0.25,
-                Kind::Shuffle => z.band(300.0, 2200.0) * (p * TAU * 0.5).sin() * 1.1,
+                // Подошва: мягкий удар пятки, перекат на носок, под ним песок. Шум выше двух килогерц почти весь в песке:
+                // когда его много, шаг дребезжит, как жесть; когда много низов, он стучит, как в дверь.
+                Kind::Step => {
+                    let sole = z.body(260.0 * tune, 900.0 * tune) * (push(t, 0.0, 0.007, 48.0) + push(t, toe, 0.012, 40.0) * weak);
+                    sole + sand.body(900.0, 2600.0) * grains(t, toe) * 0.12
+                }
+                Kind::Soft => {
+                    let sole = z.body(260.0 * tune, 820.0 * tune) * (push(t, 0.0, 0.03, 30.0) + push(t, toe, 0.025, 30.0) * weak);
+                    sole + sand.body(1000.0, 3000.0) * (push(t, 0.01, 0.04, 26.0) + push(t, toe, 0.03, 26.0)) * 0.12
+                }
+                Kind::Plank => {
+                    // Доска гудит под весом и чуть скрипит, верхов в ней нет.
+                    let sole = z.body(300.0 * tune, 900.0 * tune) * (push(t, 0.0, 0.007, 44.0) + push(t, toe, 0.012, 38.0) * weak);
+                    let board = ((TAU * 172.0 * tune * t).sin() + 0.5 * (TAU * 391.0 * tune * t).sin()) * (push(t, 0.0, 0.006, 34.0) + push(t, toe, 0.01, 36.0) * weak * 0.6);
+                    sole + board * 0.16 + sand.body(900.0, 2200.0) * grains(t, toe) * 0.07
+                }
+                Kind::Shuffle => (z.body(230.0, 850.0) + sand.body(900.0, 2400.0) * 0.18) * (p * TAU * 0.5).sin() * 0.8,
                 Kind::Door => {
                     // Скрип петель и хлопок в конце.
                     let creak = (tone(210.0 + 160.0 * p + 25.0 * (t * 60.0).sin()) * 2.0 - 1.0) * (p * 1.6).min(1.0) * (1.0 - step(0.55, 0.7, p)) * 0.28;
@@ -464,12 +486,13 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
                     z.body(80.0, 620.0) * thud
                 }
                 Kind::Iron => {
-                    let ring = [317.0, 742.0, 1130.0, 1790.0].iter().enumerate().map(|(j, f)| (TAU * f * tune * t).sin() / (1.0 + j as f32)).sum::<f32>();
-                    ring * push(t, 0.0, 0.002, 19.0) * 0.4 + z.body(600.0, 2600.0) * (push(t, 0.0, 0.003, 40.0) + push(t, toe, 0.005, 36.0) * weak)
+                    // Лист под подошвой: глухой удар, звон короткий и тихий.
+                    let ring = [287.0, 613.0, 1012.0].iter().enumerate().map(|(j, f)| (TAU * f * tune * t).sin() * push(t, 0.0, 0.005, 24.0 + 12.0 * j as f32) / (1.0 + j as f32)).sum::<f32>();
+                    z.body(240.0, 1000.0) * (push(t, 0.0, 0.006, 38.0) + push(t, toe, 0.01, 36.0) * weak) + ring * 0.16 + sand.body(1000.0, 2600.0) * grains(t, toe) * 0.12
                 }
                 Kind::Splash => {
-                    let drops: f32 = bells.iter().take(9).map(|b| (TAU * (b.1 * 0.22 + 900.0 * (t - b.0).max(0.0)) * t).sin() * decay(t, b.0 * 0.6 + 0.05, 55.0) * b.2 * 0.12).sum();
-                    z.body(420.0 * tune, 3600.0) * (push(t, 0.0, 0.02, 14.0) + push(t, toe * 2.0, 0.02, 16.0) * weak) + drops
+                    let drops: f32 = bells.iter().take(9).map(|b| (TAU * (b.1 * 0.13 + 500.0 * (t - b.0).max(0.0)) * t).sin() * decay(t, b.0 * 0.6 + 0.05, 55.0) * b.2 * 0.1).sum();
+                    z.body(260.0 * tune, 1500.0) * (push(t, 0.0, 0.025, 14.0) + push(t, toe * 2.0, 0.025, 16.0) * weak) + sand.body(1500.0, 4500.0) * push(t, 0.02, 0.05, 16.0) * 0.14 + drops
                 }
                 Kind::Crow => {
                     // Три-четыре карканья подряд.
@@ -539,43 +562,9 @@ fn even(mut s: Vec<f32>) -> Vec<f32> {
     s.iter_mut().for_each(|v| *v *= 0.92 / peak);
     s
 }
-/// Тот же звук из-за стены: верха не проходят, поэтому он и тише.
-fn dull(s: &[f32]) -> Vec<f32> {
-    let k = (TAU * 380.0 / RATE as f32).min(1.0);
-    let (mut a, mut b) = (0.0, 0.0);
-    s.iter()
-        .map(|v| {
-            a += (v - a) * k;
-            b += (a - b) * k;
-            b
-        })
-        .collect()
-}
-
-/// Одноканальный wav, 16 бит.
-fn wav(s: &[f32]) -> Vec<u8> {
-    let len = s.len() as u32 * 2;
-    let mut b = Vec::with_capacity(44 + len as usize);
-    b.extend(b"RIFF");
-    b.extend((36 + len).to_le_bytes());
-    b.extend(b"WAVEfmt ");
-    b.extend(16u32.to_le_bytes());
-    b.extend(1u16.to_le_bytes());
-    b.extend(1u16.to_le_bytes());
-    b.extend(RATE.to_le_bytes());
-    b.extend((RATE * 2).to_le_bytes());
-    b.extend(2u16.to_le_bytes());
-    b.extend(16u16.to_le_bytes());
-    b.extend(b"data");
-    b.extend(len.to_le_bytes());
-    b.extend(s.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes()));
-    b
-}
-
-/// Варианты одного звука: на открытом месте и из-за стены.
+/// Варианты одного звука. Стену и комнату к ним добавляет `Clip` при запуске.
 struct Voice {
-    clear: Vec<Handle<AudioSource>>,
-    dull: Vec<Handle<AudioSource>>,
+    takes: Vec<Arc<[i16]>>,
     /// Какой вариант звучал последним.
     last: usize,
 }
@@ -601,14 +590,30 @@ struct Bank {
     mood: f32,
     cricket: f32,
     pant: f32,
+    /// Время последней строки журнала, которую просмотрели в поисках слов улья. `None` — партия только началась.
+    heard: Option<f32>,
+    /// Фраза, которую сейчас собирают в стороне, потом она же готовая, и рты, которые её скажут.
+    speech: Option<(Task<Arc<[i16]>>, Vec<Line>)>,
+    chorus: Option<(Arc<[i16]>, Vec<Line>)>,
 }
+
+/// Чей рот и когда произнесёт фразу.
+struct Line {
+    wait: f32,
+    id: u32,
+    gain: f32,
+    speed: f32,
+}
+/// Звук идёт от этого тела и движется вместе с ним.
+#[derive(Component)]
+struct Mouth(u32);
 
 /// Сколько ещё секунд хранить разовый звук. Без устройства вывода он не кончается сам и копился бы вечно.
 #[derive(Component)]
 struct Spent(f32);
 impl Spent {
-    fn after(k: Kind) -> Self {
-        Spent(k.secs() * 1.3 + 3.0)
+    fn after(c: &Clip) -> Self {
+        Spent(c.secs() * 1.3 + 3.0)
     }
 }
 fn sweep(mut commands: Commands, time: Res<Time<Real>>, mut all: Query<(Entity, &mut Spent)>) {
@@ -641,19 +646,13 @@ fn hush(mut life: MessageReader<AppLifecycle>, near: Query<&AudioSink>, far: Que
 #[derive(Component)]
 struct Breeze(Kind);
 
-fn setup(mut commands: Commands, mut sounds: ResMut<Assets<AudioSource>>) {
-    let mut add = |s: &[f32]| sounds.add(AudioSource { bytes: wav(s).into() });
-    let all: Vec<Voice> = ALL
-        .iter()
-        .map(|k| {
-            let takes: Vec<Vec<f32>> = (0..k.takes()).map(|v| even(synth(*k, v))).collect();
-            Voice { clear: takes.iter().map(|s| add(s)).collect(), dull: takes.iter().map(|s| add(&dull(s))).collect(), last: 0 }
-        })
-        .collect();
+fn setup(mut commands: Commands, mut clips: ResMut<Assets<Clip>>) {
+    let all: Vec<Voice> = ALL.iter().map(|k| Voice { takes: (0..k.takes()).map(|v| pack(&even(synth(*k, v)))).collect(), last: 0 }).collect();
     for k in [Kind::Wind, Kind::Dread] {
-        commands.spawn((Breeze(k), AudioPlayer(all[k as usize].clear[0].clone()), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::SILENT, ..default() }));
+        let clip = Clip { s: all[k as usize].takes[0].clone(), wall: None, room: Room::OPEN };
+        commands.spawn((Breeze(k), AudioPlayer(clips.add(clip)), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::SILENT, ..default() }));
     }
-    commands.insert_resource(Bank { all, r: Rng::new(5), groan: 3.0, paces: vec![], crackle: 0.0, trod: Vec3::INFINITY, later: vec![], raised: vec![], living: vec![], mood: 4.0, cricket: 0.0, pant: 0.0 });
+    commands.insert_resource(Bank { all, r: Rng::new(5), groan: 3.0, paces: vec![], crackle: 0.0, trod: Vec3::INFINITY, later: vec![], raised: vec![], living: vec![], mood: 4.0, cricket: 0.0, pant: 0.0, heard: None, speech: None, chorus: None });
 }
 
 /// Сколько стен и закрытых дверей между ушами и звуком. Больше трёх считать незачем.
@@ -681,6 +680,7 @@ fn loud(k: Kind, d: f32, walls: i32) -> f32 {
 /// Всё, что нужно, чтобы звук зазвучал.
 struct Ears<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
+    clips: &'a mut Assets<Clip>,
     bank: &'a mut Bank,
     set: &'a Settings,
     world: &'a World,
@@ -701,12 +701,14 @@ impl Ears<'_, '_, '_> {
     /// Звук фона: преграды не считаются.
     fn free(&mut self, k: Kind, at: Vec3) {
         let v = &mut self.bank.all[k as usize];
-        v.last = (v.last + self.bank.r.range(1, v.clear.len() as i32) as usize) % v.clear.len();
+        v.last = (v.last + self.bank.r.range(1, v.takes.len() as i32) as usize) % v.takes.len();
         let (volume, reach) = k.level();
         let volume = volume * (0.5 + self.bank.r.f() * 0.5) * self.set.volume(k.group());
         if volume > 0.0 {
             let far = PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed: 0.9 + self.bank.r.f() * 0.2, spatial: true, spatial_scale: Some(SpatialScale::new(1.0 / reach)), ..default() };
-            self.commands.spawn((Spent::after(k), AudioPlayer(v.clear[v.last].clone()), far, Transform::from_translation(at)));
+            // Скрип и капель живут в той же комнате, что и слушатель.
+            let clip = Clip { s: v.takes[v.last].clone(), wall: None, room: Room::around(self.world, at) };
+            self.commands.spawn((Spent::after(&clip), AudioPlayer(self.clips.add(clip)), far, Transform::from_translation(at)));
         }
     }
     fn sound(&mut self, k: Kind, at: Vec3, gain: f32, who: Option<usize>) -> bool {
@@ -719,39 +721,116 @@ impl Ears<'_, '_, '_> {
         if loud(k, d, walls) < FAINT {
             return false;
         }
+        let room = self.room(at);
         let bank = &mut *self.bank;
         let v = &mut bank.all[k as usize];
         // Любой вариант, кроме прошлого.
-        let n = v.clear.len();
+        let n = v.takes.len();
         if let Some(i) = who {
             v.last = i % n;
         } else if n > 1 {
             v.last = (v.last + bank.r.range(1, n as i32) as usize) % n;
         }
-        let sound = if walls > 0 { &v.dull } else { &v.clear }[v.last].clone();
+        let s = v.takes[v.last].clone();
         let (volume, reach) = k.level();
         let volume = volume * gain * WALL.powi((walls - 1).max(0)) * self.set.volume(k.group());
         if volume <= 0.0 {
             return false;
         }
+        let clip = Clip { s, wall: (walls > 0).then_some(MUFFLED), room };
         // Свои звуки идут без направления: источник в голове игрока щёлкал бы между ушами.
         self.commands.spawn((
-            Spent::after(k),
-            AudioPlayer(sound),
+            Spent::after(&clip),
+            AudioPlayer(self.clips.add(clip)),
             PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed: 0.92 + bank.r.f() * 0.16, spatial: !own, spatial_scale: Some(SpatialScale::new(1.0 / reach)), ..default() },
             Transform::from_translation(at),
         ));
         true
     }
+    /// Комната, в которой родился звук. Удар по двери рождается внутри неё: слушаем с ближней стороны.
+    fn room(&self, at: Vec3) -> Room {
+        let full = !self.world.get(cell(at.into())).clear();
+        Room::around(self.world, if full { at + (self.eye - at).normalize_or_zero() * 1.2 } else { at })
+    }
+
+    /// Фраза улья изо рта этого тела.
+    fn speak(&mut self, s: &Arc<[i16]>, line: &Line, at: Vec3) {
+        let walls = walls(self.world, self.eye, at);
+        // Слова должны доходить и через стену, поэтому она глушит их мягче, чем остальные звуки.
+        let volume = VOICE.0 * line.gain * WALL.sqrt().powi(walls) * self.set.volume(Group::Horde);
+        if volume <= 0.0 {
+            return;
+        }
+        let clip = Clip { s: s.clone(), wall: [None, Some(1100.0)].get(walls as usize).copied().unwrap_or(Some(600.0)), room: self.room(at) };
+        self.commands.spawn((
+            Mouth(line.id),
+            Spent::after(&clip),
+            AudioPlayer(self.clips.add(clip)),
+            PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed: line.speed, spatial: true, spatial_scale: Some(SpatialScale::new(1.0 / VOICE.1)), ..default() },
+            Transform::from_translation(at),
+        ));
+    }
 }
 
-fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Settings>, mut bank: ResMut<Bank>, time: Res<Time>, eye: Single<&Transform, With<Eye>>) {
+/// Громкость голоса улья и расстояние, на котором он слышен в полную силу.
+const VOICE: (f32, f32) = (0.9, 9.0);
+/// Откуда идёт голос: рост тела до рта.
+const LIPS: Vec3 = Vec3::new(0.0, 1.5, 0.0);
+
+/// Кто скажет фразу: ближайшее живое тело, за ним вразнобой ещё двое, тише и другим голосом.
+fn mouths(bodies: &[Walker], eye: Vec3) -> Vec<Line> {
+    let mut near: Vec<(f32, u32)> = bodies.iter().filter(|b| !b.dead).map(|b| (Vec3::from(b.p).distance(eye), b.id)).filter(|b| b.0 < keeper::EARSHOT + 2.0).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let voice = |id: u32| 0.94 + (id * 7 % 5) as f32 * 0.03;
+    near.iter().zip([(0.0, 1.0), (0.16, 0.4), (0.34, 0.3)]).map(|(b, (wait, gain))| Line { wait, id: b.1, gain, speed: voice(b.1) }).collect()
+}
+
+/// Новые слова улья: строка в журнале уже есть, голос собирается в стороне и звучит с места тела.
+fn listen(ears: &mut Ears, view: &View, dt: f32) {
+    let last = view.me.log.last().map_or(f32::MIN, |l| l.0);
+    // Старые слова из загруженной партии повторять незачем.
+    let since = *ears.bank.heard.get_or_insert(last);
+    if last > since {
+        ears.bank.heard = Some(last);
+        if let Some(text) = view.me.log.iter().rev().take_while(|l| l.0 > since).find_map(|l| keeper::words(&l.1)) {
+            let (text, seed) = (text.to_string(), view.time.to_bits() as u64);
+            let task = AsyncComputeTaskPool::get().spawn(async move { pack(&even(voice::speak(&text, seed))) });
+            ears.bank.speech = Some((task, mouths(&view.bodies, ears.eye)));
+        }
+    }
+    if let Some(s) = ears.bank.speech.as_mut().and_then(|s| check_ready(&mut s.0)) {
+        // Пока говорят, стоны молчат: иначе слов не разобрать.
+        ears.bank.groan = ears.bank.groan.max(s.len() as f32 / RATE as f32);
+        ears.bank.chorus = ears.bank.speech.take().map(|(_, lines)| (s, lines));
+    }
+    let Some((s, mut lines)) = ears.bank.chorus.take() else { return };
+    lines.iter_mut().for_each(|l| l.wait -= dt);
+    for l in lines.extract_if(.., |l| l.wait <= 0.0) {
+        if let Some(b) = view.body(l.id).filter(|b| !b.dead) {
+            ears.speak(&s, &l, Vec3::from(b.p) + LIPS);
+        }
+    }
+    ears.bank.chorus = (!lines.is_empty()).then_some((s, lines));
+}
+/// Голос не отстаёт от идущего тела и обрывается вместе с ним.
+fn follow(mut commands: Commands, s: Res<Session>, mut all: Query<(Entity, &Mouth, &mut Transform)>) {
+    for (e, m, mut t) in &mut all {
+        match s.now().body(m.0) {
+            Some(b) if !b.dead => t.translation = Vec3::from(b.p) + LIPS,
+            Some(_) => commands.entity(e).try_despawn(),
+            // Ушло из виду: договорит оттуда, где его слышали.
+            None => {}
+        }
+    }
+}
+
+fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Settings>, mut bank: ResMut<Bank>, mut clips: ResMut<Assets<Clip>>, time: Res<Time>, eye: Single<&Transform, With<Eye>>) {
     let dt = time.delta_secs();
-    let mut ears = Ears { commands: &mut commands, bank: &mut bank, set: &set, world: s.world(), eye: eye.translation };
+    let mut ears = Ears { commands: &mut commands, clips: &mut clips, bank: &mut bank, set: &set, world: s.world(), eye: eye.translation };
     let (view, eye) = (s.now(), eye.translation);
     let me = view.people[s.me()];
     let alive = || view.bodies.iter().filter(|b| !b.dead);
-    for &(f, q) in &news.0 {
+    for &(f, q) in news.0.iter().filter(|f| f.0 != Fx::Thunder) {
         let p = Vec3::from(q);
         // Что именно звенит, видно по ловушке на этом месте.
         let what = view.traps.iter().find(|t| Vec3::from(t.1).distance_squared(p) < 0.01).map(|t| t.0);
@@ -839,6 +918,7 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
         ears.bank.pant = 0.75 + view.me.stamina * 0.012;
         ears.emit(Kind::Pant, eye);
     }
+    listen(&mut ears, view, dt);
     mood(&mut ears, view.clock, dt);
 }
 
@@ -894,33 +974,40 @@ fn breeze(s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<
 }
 
 /// Пока крутят громкость, звучит образец: слышно, что именно меняется.
-fn sample(mut commands: Commands, mut set: ResMut<Settings>, bank: Res<Bank>) {
+fn sample(mut commands: Commands, mut set: ResMut<Settings>, mut clips: ResMut<Assets<Clip>>, bank: Res<Bank>) {
     if set.sample.is_none() {
         return;
     }
     let k = match set.sample.take() {
         Some(Group::Steps) => Kind::Step,
         Some(Group::Horde) => Kind::Groan,
-        // Ветер и так слышно.
-        Some(Group::Air) | None => return,
+        // Ветер и музыку и так слышно.
+        Some(Group::Air | Group::Music) | None => return,
         Some(Group::All | Group::Things) => Kind::Loot,
     };
     let volume = k.level().0 * set.volume(k.group());
-    commands.spawn((Spent::after(k), AudioPlayer(bank.all[k as usize].clear[0].clone()), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), ..default() }));
+    let clip = Clip { s: bank.all[k as usize].takes[0].clone(), wall: None, room: Room::OPEN };
+    commands.spawn((Spent::after(&clip), AudioPlayer(clips.add(clip)), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), ..default() }));
 }
 
 fn begin(mut bank: ResMut<Bank>) {
     (bank.trod, bank.paces, bank.later) = (Vec3::INFINITY, vec![], vec![]);
     (bank.raised, bank.living, bank.mood) = (vec![], vec![], 4.0);
+    (bank.heard, bank.speech, bank.chorus) = (None, None, None);
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, setup).add_systems(OnEnter(Phase::Play), begin).add_systems(Update, (play.after(crate::effects::drain).run_if(in_state(Phase::Play)), breeze, sample, sweep)).add_systems(Last, hush);
+    app.add_audio_source::<Clip>().add_systems(Startup, setup).add_systems(OnEnter(Phase::Play), begin).add_systems(Update, ((play.after(crate::effects::drain), follow).chain().run_if(in_state(Phase::Play)), breeze, sample, sweep)).add_systems(Last, hush);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::audio::Decodable;
+    use crate::{
+        echo::{Wall, wav},
+        session::Stage,
+    };
 
     /// Каждый звук слышен, не обрывается щелчком и правильно упакован.
     #[test]
@@ -934,7 +1021,7 @@ mod tests {
                 if !matches!(k, Kind::Wind | Kind::Dread) {
                     assert!(s.last().unwrap().abs() < peak * 0.06, "{k:?} обрывается");
                 }
-                let w = wav(&even(s));
+                let w = wav(&even(s), 1);
                 assert_eq!(&w[..4], b"RIFF");
             }
         }
@@ -947,16 +1034,40 @@ mod tests {
         let Ok(dir) = std::env::var("SOUNDS") else { return };
         for k in ALL {
             for take in 0..k.takes() {
-                std::fs::write(format!("{dir}/{k:?}{take}.wav"), wav(&even(synth(k, take)))).expect("папка для звуков");
+                std::fs::write(format!("{dir}/{k:?}{take}.wav"), wav(&even(synth(k, take)), 1)).expect("папка для звуков");
             }
+        }
+        // Шаги по всем поверхностям подряд: асфальт, трава, доски, железо, вода.
+        let mut all = vec![0.0; RATE as usize * 14];
+        for (n, k) in [Kind::Step, Kind::Soft, Kind::Plank, Kind::Iron, Kind::Splash].into_iter().enumerate() {
+            for i in 0..5 {
+                let from = ((n as f32 * 2.8 + i as f32 * 0.48) * RATE as f32) as usize;
+                even(synth(k, i % TAKES)).iter().zip(&mut all[from..]).for_each(|(v, w)| *w += v * 0.5);
+            }
+        }
+        for (name, room) in [("dry", Room::OPEN), ("stairs", Room::like(2.8, 1.5, 0.35))] {
+            let s: Vec<f32> = Clip { s: pack(&all), wall: None, room }.decoder().collect();
+            std::fs::write(format!("{dir}/steps-{name}.wav"), wav(&s, 1)).expect("папка для звуков");
+        }
+        // Одни и те же шаги, удар в дверь и слова на улице, в квартире, на лестнице и за стеной.
+        let mut walk = vec![0.0; RATE as usize * 9];
+        let mut put = |at: f32, gain: f32, s: Vec<f32>| s.iter().zip(&mut walk[(at * RATE as f32) as usize..]).for_each(|(v, w)| *w += v * gain);
+        (0..6).for_each(|i| put(i as f32 * 0.48, 0.35, even(synth(Kind::Step, i % TAKES))));
+        put(3.2, 0.7, even(synth(Kind::Pound, 1)));
+        put(4.6, 0.8, even(voice::speak("Он на втором этаже. Поднимаемся.", 7)));
+        for (name, wall, room) in [("street", None, Room::OPEN), ("flat", None, Room::like(2.6, 0.55, 0.15)), ("stairs", None, Room::like(2.8, 1.5, 0.35)), ("wall", Some(1100.0), Room::like(2.6, 0.55, 0.15))] {
+            let s: Vec<f32> = Clip { s: pack(&walk), wall, room }.decoder().collect();
+            std::fs::write(format!("{dir}/scene-{name}.wav"), wav(&s, 1)).expect("папка для звуков");
         }
     }
 
     /// Доля силы звука ниже 380 Гц.
     fn low(k: Kind) -> f32 {
         let s = even(synth(k, 0));
+        let mut wall = Wall::new(MUFFLED);
+        let dull: Vec<f32> = s.iter().map(|v| wall.step(*v)).collect();
         let power = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
-        power(&dull(&s)) / power(&s)
+        power(&dull) / power(&s)
     }
     /// Шаги слышны дольше всего. Они не должны быть похожи на глухие удары в дверь.
     #[test]
@@ -965,6 +1076,55 @@ mod tests {
             assert!(low(k) < 0.2, "{k:?}: {}", low(k));
         }
         assert!(low(Kind::Pound) > 0.4, "{}", low(Kind::Pound));
+    }
+
+    /// Говорят трое ближайших живых: первый в полный голос и сразу, дальние молчат.
+    #[test]
+    fn the_nearest_body_speaks() {
+        let body = |id: u32, x: f32, dead: bool| Walker { id, p: [x, 0.0, 0.0], yaw: 0.0, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, searching: false, dead, breed: sim::Breed::Plain, lame: false };
+        let all = [body(0, 20.0, false), body(1, 3.0, true), body(2, 9.0, false), body(3, 80.0, false), body(4, 25.0, false), body(5, 12.0, false)];
+        let lines = mouths(&all, Vec3::ZERO);
+        assert_eq!(lines.iter().map(|l| l.id).collect::<Vec<_>>(), [2, 5, 0]);
+        assert!(lines[0].wait == 0.0 && lines[0].gain > lines[1].gain);
+        assert!(mouths(&all[3..4], Vec3::ZERO).is_empty());
+    }
+
+    /// Вся цепочка в настоящей партии: улей сказал, строка пришла в журнал, голос звучит из ближайшего тела и идёт за ним.
+    #[test]
+    fn the_hive_is_heard_from_a_body() {
+        use bevy::state::app::StatesPlugin;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::audio::AudioPlugin::default(), StatesPlugin, plugin, crate::music::plugin)).insert_state(Phase::Loading).add_message::<AppLifecycle>();
+        let mut s = Session::here(sim::Setup::new(3, &sim::Rules::standard())).expect("город");
+        s.stage(&Stage { body: Some(5.0), say: Some("старые слова".into()), ..default() });
+        let eye = Vec3::from(s.now().people[0].p) + Vec3::Y * 1.6;
+        app.insert_resource(s).insert_resource(Settings::default()).insert_resource(News::default());
+        app.world_mut().spawn((Eye, Transform::from_translation(eye), SpatialListener::new(0.3)));
+        app.update();
+        app.insert_state(Phase::Play);
+        fn turn(app: &mut App, until: impl Fn(&[Vec3]) -> bool) -> Vec<Vec3> {
+            let mut now = vec![];
+            for _ in 0..400 {
+                app.update();
+                now = app.world_mut().query_filtered::<&Transform, With<Mouth>>().iter(app.world()).map(|t| t.translation).collect();
+                if until(&now) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            now
+        }
+        // Что сказано до начала, не повторяется.
+        assert!(turn(&mut app, |m| !m.is_empty()).is_empty());
+        app.world_mut().resource_mut::<Session>().step(0.05, default());
+        app.world_mut().resource_mut::<Session>().stage(&Stage { say: Some("Мы тебя видим.".into()), ..default() });
+        let heard = turn(&mut app, |m| !m.is_empty());
+        let body = |app: &App, k: usize| Vec3::from(app.world().resource::<Session>().now().bodies[k].p) + LIPS;
+        assert!(heard.iter().any(|m| m.distance(body(&app, 0)) < 0.1), "{heard:?} {}", body(&app, 0));
+        // Тело отошло, и голос с ним.
+        app.world_mut().resource_mut::<Session>().stage(&Stage { body: Some(9.0), ..default() });
+        let heard = turn(&mut app, |_| true);
+        assert!(heard.iter().any(|m| m.distance(body(&app, 0)) < 0.1), "{heard:?} {}", body(&app, 0));
     }
 
     /// Удары в соседнем доме не слышны, в своём подъезде слышны.

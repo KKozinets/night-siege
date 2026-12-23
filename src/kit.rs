@@ -69,6 +69,8 @@ pub struct Kit {
     /// Четвертей поворота вокруг середины клетки и сдвиг до поворота.
     pub turn: usize,
     pub at: V3,
+    /// Петля: детали поворачиваются вокруг вертикали x, z. Дальше синус и косинус угла, плюс уводит правый край вперёд.
+    pub hinge: Option<[f32; 4]>,
 }
 
 impl Kit {
@@ -76,9 +78,15 @@ impl Kit {
         Kit { turn, ..Default::default() }
     }
     fn place(&self, p: V3) -> V3 {
-        (0..self.turn).fold(std::array::from_fn(|i| p[i] + self.at[i]), |p: V3, _| [p[2], p[1], 1.0 - p[0]])
+        let mut p: V3 = std::array::from_fn(|i| p[i] + self.at[i]);
+        if let Some([x, z, s, c]) = self.hinge {
+            let (dx, dz) = (p[0] - x, p[2] - z);
+            p = [x + dx * c - dz * s, p[1], z + dx * s + dz * c];
+        }
+        (0..self.turn).fold(p, |p: V3, _| [p[2], p[1], 1.0 - p[0]])
     }
     fn aim(&self, n: V3) -> V3 {
+        let n = self.hinge.map_or(n, |[_, _, s, c]| [n[0] * c - n[2] * s, n[1], n[0] * s + n[2] * c]);
         (0..self.turn).fold(n, |n, _| [n[2], n[1], -n[0]])
     }
     /// Кусок с нормалями в углах. Обход углов выправляется по нормалям. Рисунок на всю грань ждёт углы от нижнего левого.
@@ -260,6 +268,7 @@ mod tests {
     fn pieces_face_out() {
         for turn in 0..4 {
             let mut k = Kit::new(turn);
+            k.hinge = (turn > 1).then_some([0.1, 0.8, 0.8, 0.6]);
             k.soft([0.1, 0.0, 0.2], [0.9, 0.5, 0.8], 0.04, Ink::Tex(L::Wood), DOWN);
             k.rod([0.2, 0.1, 0.2], [0.8, 0.7, 0.3], 0.05, 6, Ink::Flat(3));
             k.lathe(0.5, 0.5, &[(0.1, 0.0), (0.3, 0.2), (0.1, 0.5)], 8, Ink::Flat(3));

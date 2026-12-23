@@ -22,6 +22,8 @@ mod relief;
 #[path = "../../../src/trim.rs"]
 #[allow(dead_code)]
 mod trim;
+#[path = "../../searched.rs"]
+mod searched;
 use mesher::*;
 use decor::Trim;
 /// Сколько граней строит простой набор вокруг игрока: `cost дальность подробно_d² мебель_м отделка_м`, по умолчанию как в игре.
@@ -32,6 +34,7 @@ fn main() {
     let (reach, fine, rooms, trims) = (arg(0, 4.0) as i32, arg(1, 2.0) as i32, arg(2, 12.0), arg(3, 12.0));
     let city = citygen::City::shared(3);
     let w = &city.w;
+    let marks = searched::marks(&city, 3);
     println!("место | столбов | граней всего | вблизи | вдали | сплошных | дырявых | прозрачных | травы | мс/столб | МБ");
     for (name, x, z) in [("центр", 648, 498), ("жилой", 398, 734), ("окраина", 226, 600)] {
         let me = (x / S, z / S);
@@ -42,7 +45,7 @@ fn main() {
             if d > reach * reach { continue; }
             n += 1;
             let (kx, kz) = (me.0 + dx, me.1 + dz);
-            let r = Region::cut(w, kx * S, kz * S).with(&city.cars);
+            let r = Region::cut(w, kx * S, kz * S).with(&city.cars).marked(&marks);
             let gap = { let s = |v: f32, k: i32| ((k * S) as f32 - v).max(v - ((k + 1) * S) as f32).max(0.0); s(x as f32, kx).hypot(s(z as f32, kz)) };
             let detail = if d > fine.max(4) { Detail::Far } else if d > fine { Detail::Trees } else if gap < rooms { Detail::Fine } else { Detail::Mid };
             let trim = if gap < trims { Trim::Big } else { Trim::None };

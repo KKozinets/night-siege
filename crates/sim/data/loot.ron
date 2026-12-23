@@ -63,6 +63,8 @@
     ],
     themes: [
         (theme: Doctor, blocks: [MedBox, Cabinet], items: [(Bandage, 0.25), (Painkiller, 0.15), (Antibiotic, 0.03), (Splint, 0.04), (Medkit, 0.04)]),
+        // Общий ящик тех, кто мажется слизью: в их записках он с лекарствами и едой. Ящики в квартирах врачей такие же.
+        (theme: Doctor, blocks: [Crate], items: [(Bandage, 0.6), (Painkiller, 0.3), (Antibiotic, 0.15), (Medkit, 0.12), (Water, 0.3), (Can, 0.25)]),
         (theme: Hunter, blocks: [Locker], items: [(Shotgun, 0.008), (Sawnoff, 0.003), (Carbine, 0.004), (SportBow, 0.004), (CompoundBow, 0.003), (Crossbow, 0.004), (Arrow, 0.03), (Bolt, 0.02), (Buck, 0.15), (Slug, 0.1), (Ammo762, 0.08), (Machete, 0.03), (Snare, 0.04), (Knife, 0.1), (Vest, 0.04), (SleepBag, 0.06), (Burner, 0.06)]),
         (theme: Hoarder, blocks: [Shelf, Crate, Fridge], items: [(Can, 0.2), (Water, 0.27), (Grain, 0.16), (Rusk, 0.11)]),
         // Зажиточная семья: запасы на кухне и полная аптечка. Оружия здесь не больше, чем у соседей.

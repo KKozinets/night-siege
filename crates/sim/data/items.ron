@@ -26,7 +26,7 @@
         Rusk: (name: "Сухари", kg: 0.3, l: 0.8, food: 3.0, secs: 3.0),
         Bread: (name: "Хлеб", kg: 0.5, l: 1.5, food: 4.0, secs: 3.0, fresh: 40.0),
         Sausage: (name: "Колбаса", kg: 0.4, l: 0.5, food: 5.0, secs: 3.0, fresh: 30.0),
-        RawWater: (name: "Вода из реки", kg: 1.5, l: 1.6, water: 30.0, secs: 3.0, empty: Some(Bottle), raw: true),
+        RawWater: (name: "Сырая вода", kg: 1.5, l: 1.6, water: 30.0, secs: 3.0, empty: Some(Bottle), raw: true),
         Burner: (name: "Газовая горелка", kg: 0.6, l: 1.5, secs: 8.0, uses: 8),
         Tablets: (name: "Таблетки для воды", kg: 0.02, l: 0.05, secs: 2.0, uses: 6),
         Tourniquet: (name: "Жгут", kg: 0.1, l: 0.2, secs: 2.5, tie: 200.0),

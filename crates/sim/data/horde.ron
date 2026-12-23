@@ -33,9 +33,9 @@
     lairs: [
         (name: "больница", room: 38.0),
         (name: "поликлиника", room: 60.0),
-        (name: "полиция", room: 55.0, breed: Police),
-        (name: "опорный пункт", room: 80.0, breed: Police),
-        (name: "войсковая часть", room: 70.0, breed: Soldier),
+        (name: "полиция", room: 55.0, breed: Some(Police)),
+        (name: "опорный пункт", room: 80.0, breed: Some(Police)),
+        (name: "войсковая часть", room: 70.0, breed: Some(Soldier)),
         (name: "стадион", room: 60.0),
         (name: "автовокзал", room: 70.0),
         (name: "вокзал", room: 45.0),
@@ -44,12 +44,47 @@
         (name: "следственный изолятор", room: 50.0),
     ],
     // Виды тел: здоровье, какая доля урона проходит в голову и в туловище, урон от удара. Ноги не прикрыты ни у кого.
-    // street — доля полицейских и военных среди уличных стай.
+    // Дальше во сколько раз от обычного: speed — скорость погони, force — как быстро ломает двери и окна, eyes — дальность зрения
+    // (0 — слепое), ears — дальность слуха, daze — сколько оглушения от удара доходит. Чего в строке нет, то обычное.
     breeds: (
         plain: (hp: 60.0, head: 1.0, torso: 1.0, bite: 11.0),
         police: (hp: 75.0, head: 1.0, torso: 0.6, bite: 13.0),
         soldier: (hp: 90.0, head: 0.6, torso: 0.45, bite: 16.0),
-        street: (0.03, 0.02),
+        // Уйти от него можно шагом, но бьёт оно как все.
+        hurt: (hp: 42.0, head: 1.0, torso: 1.0, bite: 11.0, speed: 0.55, force: 0.7, eyes: 0.9),
+        // Погоня 3,6–4,7 клетки в секунду: шагом не уйти, бегом можно, пока есть силы.
+        fresh: (hp: 48.0, head: 1.0, torso: 1.0, bite: 9.0, speed: 1.5, daze: 1.2),
+        // Дверь держит его втрое меньше.
+        heavy: (hp: 150.0, head: 0.8, torso: 0.8, bite: 19.0, speed: 0.78, force: 3.0, eyes: 0.9, daze: 0.35),
+        // Стой тихо, и оно пройдёт мимо.
+        blind: (hp: 55.0, head: 1.0, torso: 1.0, bite: 11.0, speed: 0.95, eyes: 0.0, ears: 1.7),
+        sharp: (hp: 50.0, head: 1.0, torso: 1.0, bite: 10.0, speed: 1.05, eyes: 1.6, ears: 0.8),
+        // Доля вида среди уличных стай днём и ночью. Остальные обычные.
+        street: [
+            (breed: Police, day: 0.03, night: 0.03),
+            (breed: Soldier, day: 0.02, night: 0.02),
+            (breed: Hurt, day: 0.13, night: 0.09),
+            (breed: Fresh, day: 0.04, night: 0.08),
+            (breed: Heavy, day: 0.05, night: 0.05),
+            (breed: Blind, day: 0.05, night: 0.10),
+            (breed: Sharp, day: 0.06, night: 0.03),
+        ],
+        // Рядом с этими зданиями вид встречается чаще: во столько раз у стен, а за around клеток уже как везде.
+        around: 90.0,
+        haunts: [
+            (name: "больница", breed: Hurt, times: 3.0),
+            (name: "поликлиника", breed: Hurt, times: 2.0),
+            (name: "полиция", breed: Police, times: 5.0),
+            (name: "опорный пункт", breed: Police, times: 3.0),
+            (name: "войсковая часть", breed: Soldier, times: 6.0),
+            (name: "стадион", breed: Fresh, times: 3.0),
+            (name: "школа", breed: Fresh, times: 2.0),
+            (name: "бассейн", breed: Fresh, times: 2.0),
+            (name: "стройка", breed: Heavy, times: 3.0),
+            (name: "котельная", breed: Heavy, times: 2.0),
+            (name: "автосервис", breed: Heavy, times: 3.0),
+            (name: "элеватор", breed: Heavy, times: 4.0),
+        ],
     ),
     // Сколько держит преграда, которую не укрепляли досками. Одно тело снимает 2,2 в секунду, двое вдвое больше.
     // steel — железная дверь на замке, prop — шкаф, которым подпёрли дверь.

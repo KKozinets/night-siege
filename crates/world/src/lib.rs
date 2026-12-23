@@ -445,23 +445,29 @@ impl Nav {
         nav.near = near;
         nav
     }
-    fn links(&self, w: &World, c: Cell) -> [u32; WAYS] {
-        let rung = |dy: i32| {
-            let n = [c[0], c[1] + dy, c[2]];
-            if w.rung(c) && w.rung(n) { self.at(n).unwrap_or(NONE) } else { NONE }
-        };
-        let [east, west, south, north] = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| {
-            for dy in [0, 1, -1] {
+    /// Клетка сбоку, куда из этой делают шаг: ровно, на ступень вверх или вниз. Сначала туда, где стоят, и только потом на перекладину:
+    /// лестница над лестничным маршем иначе перехватит шаг с этажа на ступеньку.
+    fn step(&self, w: &World, c: Cell, (dx, dz): (i32, i32)) -> Option<u32> {
+        let at = |firm: bool| {
+            [0, 1, -1].into_iter().find_map(|dy| {
                 let n = [c[0] + dx, c[1] + dy, c[2] + dz];
                 // Вверх можно шагнуть, если над головой свободно у нижней из двух клеток.
                 let low = if dy > 0 { c } else { n };
-                if let Some(i) = self.at(n)
-                    && (dy == 0 || w.get([low[0], low[1] + 2, low[2]]).pass()) {
-                        return i;
-                    }
-            }
-            NONE
-        });
+                self.at(n).filter(|_| (!firm || w.stand(n)) && (dy == 0 || w.get([low[0], low[1] + 2, low[2]]).pass()))
+            })
+        };
+        at(true).or_else(|| at(false))
+    }
+    fn links(&self, w: &World, c: Cell) -> [u32; WAYS] {
+        // По лестнице; нижняя перекладина бывает на клетку выше пола, до неё дотягиваются.
+        let rung = |dy: i32| {
+            let n = [c[0], c[1] + dy, c[2]];
+            if w.rung(if dy > 0 { n } else { c }) { self.at(n).unwrap_or(NONE) } else { NONE }
+        };
+        // Связь есть, только если тем же шагом можно вернуться. Поле шагов считают от цели, а идут по нему обратно:
+        // с перекладины вбок и вниз была связь в одну сторону, и погоня вставала у подножия лестницы.
+        let [east, west, south, north] =
+            [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| self.step(w, c, (dx, dz)).filter(|&n| self.step(w, self.cells[n as usize], (-dx, -dz)).is_some_and(|b| self.cells[b as usize] == c)).unwrap_or(NONE));
         [east, west, south, north, rung(1), rung(-1)]
     }
     /// Блок исчез (разбили окно): добавить новые клетки и связи. Возвращает новые клетки.
@@ -595,6 +601,8 @@ pub enum Fx {
     Pop,
     Trap,
     Alarm,
+    /// Молния: где ударила. Гром доходит позже.
+    Thunder,
 }
 
 /// Хеш-таблица с одинаковым порядком обхода в любом процессе и на любой машине.

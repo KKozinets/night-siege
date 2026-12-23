@@ -29,6 +29,7 @@ pub struct Meter<'w, 's> {
     all: Option<Res<'w, DiagnosticsStore>>,
     device: Option<Res<'w, RenderDevice>>,
     blocks: Query<'w, 's, (&'static Mesh3d, &'static ViewVisibility, &'static GlobalTransform, Has<MeshMaterial3d<BlockMaterial>>)>,
+    meshes: Option<Res<'w, Assets<Mesh>>>,
     kept: Local<'s, Vec<[f32; 2]>>,
 }
 impl Meter<'_, '_> {
@@ -48,6 +49,19 @@ impl Meter<'_, '_> {
         };
         let mut s = format!("замер: видно сеток {}, вызовов около {calls}, столбов {columns}; процессор: сцена {:.2} мс, рисование {:.2} мс", seen.len(), half(0, &self.kept), half(1, &self.kept));
         self.kept.clear();
+        // Треугольники всего, кроме города: сетки города живут только в видеопамяти.
+        if let Some(meshes) = &self.meshes {
+            let mut heavy: Vec<(usize, usize)> = vec![];
+            let mut by = bevy::platform::collections::HashMap::<_, (usize, usize)>::new();
+            for b in seen.iter().filter(|b| !b.3) {
+                let n = meshes.get(b.0.id()).and_then(|m| m.try_indices().ok()).map_or(0, |i| i.len() / 3);
+                let e = by.entry(b.0.id()).or_default();
+                (e.0, e.1) = (e.0 + n, e.1 + 1);
+            }
+            heavy.extend(by.values());
+            heavy.sort_unstable_by(|a, b| b.cmp(a));
+            s += &format!("; фигур и вещей {} тыс. треугольников, самые тяжёлые сетки (треугольников, сколько раз): {:?}", heavy.iter().map(|h| h.0).sum::<usize>() / 1000, &heavy[..heavy.len().min(6)]);
+        }
         if let Some(size) = eye.physical_target_size() {
             s += &format!("; картинка {}×{}", size.x, size.y);
         }

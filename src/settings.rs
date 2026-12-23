@@ -18,8 +18,9 @@ pub enum Group {
     Things,
     Horde,
     Air,
+    Music,
 }
-const GROUPS: [Group; 5] = [Group::All, Group::Steps, Group::Things, Group::Horde, Group::Air];
+const GROUPS: [Group; 6] = [Group::All, Group::Steps, Group::Things, Group::Horde, Group::Air, Group::Music];
 /// Шаг ручки и её предел, проценты.
 const STEP: i32 = 10;
 const MOST: i32 = 100;
@@ -33,6 +34,7 @@ impl Group {
             Group::Things => "sound.things",
             Group::Horde => "sound.horde",
             Group::Air => "sound.air",
+            Group::Music => "sound.music",
         }
     }
     fn name(self) -> &'static str {
@@ -42,6 +44,7 @@ impl Group {
             Group::Things => "Оружие и вещи",
             Group::Horde => "Зомби",
             Group::Air => "Ветер, птицы, фон",
+            Group::Music => "Музыка",
         }
     }
 }
@@ -167,8 +170,7 @@ impl Settings {
         self.sample = Some(g);
         self.keep();
     }
-    /// Подсказывать ли новичку в первые минуты. Спрашивает `guide`, пока его нет в этой ветке.
-    #[allow(dead_code)]
+    /// Подсказывать ли новичку в первые минуты.
     pub fn hints(&self) -> bool {
         self.knobs[Knob::Hints as usize] != 0
     }
@@ -359,7 +361,7 @@ mod tests {
         (s.sound[1], s.sound[4]) = (40, 0);
         assert_eq!(Settings::parse(&s.text()), s);
         let odd = Settings::parse("sound=700\r\nsound.steps = 30\nчто-то\nsound.air=тихо\nnew.key=5");
-        assert_eq!(odd.sound, [100, 30, 100, 100, 100]);
+        assert_eq!(odd.sound, [100, 30, 100, 100, 100, 100]);
     }
 
     /// Ручки управления переживают файл, а испорченное число не уводит их за край.
@@ -390,7 +392,7 @@ mod tests {
     fn knobs_multiply() {
         let mut s = Settings::default();
         assert_eq!(s.volume(Group::Horde), 1.0);
-        s.sound = [50, 100, 0, 50, 100];
+        s.sound = [50, 100, 0, 50, 100, 100];
         assert_eq!([Group::Steps, Group::Things, Group::Horde].map(|g| s.volume(g)), [0.25, 0.0, 0.0625]);
         assert_eq!(s.shown(Group::Things), "Выкл");
     }

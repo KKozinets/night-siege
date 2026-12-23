@@ -10,6 +10,7 @@ mod lairs;
 mod news;
 mod pack;
 mod path;
+mod peek;
 mod ring;
 mod save;
 mod sense;
@@ -17,9 +18,10 @@ mod tuning;
 
 pub use body::{Body, Mode, Side};
 pub use pack::{Group, Order, Task};
-pub use path::around;
+pub use path::{around, ledge};
+pub use peek::Whisper;
 pub use save::Flow;
-pub use tuning::{Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
+pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, leads, reach, shut, stroll, yard};
 
 use citygen::{A, City, E};
@@ -80,6 +82,8 @@ pub struct Human {
     pub slime: bool,
     /// Бежит или машет оружием: слизь уже не спасает.
     pub loud: bool,
+    /// На сколько клеток слышно его шаги прямо сейчас: 0, если стоит, крадётся или ползёт. По ним человека держат слепые.
+    pub steps: f32,
     pub gun: bool,
     pub alive: bool,
     /// Упал, но товарищ ещё может поднять: не трогают, но стоят рядом.
@@ -174,6 +178,9 @@ pub struct Horde {
     grown: u32,
     /// На сколько слух острее, чем в начале партии: 0,2 — на пятую часть.
     sharp: f32,
+    /// 0 днём, 1 ночью: от этого зависит, кто придёт в новой стае. Ставит игра перед каждым шагом.
+    #[serde(skip)]
+    pub night: f32,
     /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
     #[serde(skip)]
     pub said: Vec<Order>,
@@ -227,9 +234,10 @@ impl Horde {
     /// Новая стая у клетки at.
     fn pack(&mut self, env: &mut Env, at: u32, task: Task, size: usize) {
         let (g, spots) = (self.groups.len(), Self::ground(env, at, &task));
+        let mix = env.tune.breeds.mix(env.city, mid(env.nav.cells[at as usize]), self.night);
         for k in 0..size {
             let n = spots[(k * 7) % spots.len()];
-            let breed = env.tune.breeds.passer(env.rng);
+            let breed = Breeds::pick(&mix, env.rng);
             self.bodies.push(Body::new(mid(env.nav.cells[n as usize]), g, n, env.rng).of(breed, env.tune));
         }
         let mut group = Group::new(task, String::new(), spots, None, true);
@@ -309,7 +317,7 @@ impl Horde {
         b.hp -= if quiet { 100.0 } else { dmg };
         // Удар сбивает замах, но не подряд: иначе одно тело в дверях можно было бы держать оглушённым, сколько хватит сил.
         if b.stun <= -body::STEADY || quiet {
-            b.stun = b.stun.max(0.55);
+            b.stun = b.stun.max(0.55 * env.tune.breeds.of(b.breed).daze);
         }
         b.aware = b.aware.max(if quiet { 0.0 } else { 0.8 });
         let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);
@@ -336,11 +344,17 @@ impl Horde {
         Strike { dead }
     }
 
+    /// Телу перебили ногу: k — насколько, 1 — волочит. Дальше оно хромает до конца.
+    pub fn maim(&mut self, i: usize, k: f32) {
+        let b = &mut self.bodies[i];
+        b.lame = (b.lame + k).min(1.0);
+    }
+
     /// Сверка состояния тел.
     pub fn digest(&self, d: &mut Digest) {
         for b in &self.bodies {
             d.v3(b.p);
-            for v in [b.yaw, b.hp, b.aware] {
+            for v in [b.yaw, b.hp, b.aware, b.lame] {
                 d.f(v);
             }
             d.put(b.group as u64);

@@ -35,9 +35,14 @@ pub struct BlockLook {
     special: Vec4,
     #[uniform(105)]
     more: Vec4,
-    /// x: 1 — с пятнами, потёками и зерном поверх текстур. y, z: слои пламени и слизи.
+    /// x: 1 — с пятнами, потёками и зерном поверх текстур. y, z: слои пламени и слизи. w: насколько мокро на улице.
     #[uniform(106)]
     rich: Vec4,
+}
+impl BlockLook {
+    pub fn wet(&mut self, k: f32) {
+        self.rich.w = k;
+    }
 }
 impl From<&BlockLook> for Plain {
     fn from(l: &BlockLook) -> Self {

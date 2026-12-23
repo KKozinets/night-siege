@@ -2,7 +2,7 @@
 use crate::{Error, layout};
 use horde::{Event, Flow, Horde};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use sim::{Bottle, Drop, End, Fire, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Trap};
+use sim::{Bottle, Drop, End, Fire, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Trap, Weather};
 use std::collections::BTreeMap;
 use std::hash::Hasher;
 use world::*;
@@ -100,6 +100,7 @@ pub(crate) struct State<'a> {
     end: Option<End>,
     key_at: (usize, i32),
     rng: Ref<'a, Rng>,
+    weather: Ref<'a, Weather>,
     /// Изменённые блоки города.
     blocks: Vec<(Cell, B)>,
     nav: NavPatch,
@@ -155,6 +156,7 @@ impl<'a> State<'a> {
             key_at,
             links,
             rng,
+            weather,
         } = g;
         Ok(State {
             gen_version: citygen::GEN,
@@ -182,6 +184,7 @@ impl<'a> State<'a> {
             end: *end,
             key_at: *key_at,
             rng: Ref::Live(rng),
+            weather: Ref::Live(weather),
             blocks: sorted(c.w.edits.iter().map(|&k| (k, c.w.get(k)))),
             nav: nav.patch(),
             links: links[nav.base()..].to_vec(),
@@ -262,6 +265,7 @@ impl<'a> State<'a> {
             key_at: self.key_at,
             links,
             rng: self.rng.own(),
+            weather: self.weather.own(),
         };
         Ok((game, same_rules))
     }

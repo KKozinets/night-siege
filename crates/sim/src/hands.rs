@@ -3,6 +3,7 @@ use crate::*;
 
 impl Game {
     /// Блок, на который смотрит игрок, в пределах руки.
+    /// Лестницу рука не замечает: из шахты с лестницей иначе не открыть ни одной двери, взгляд упирается в свою же клетку.
     pub fn target(&self, k: usize) -> Option<(Cell, B)> {
         let me = &self.players[k];
         let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, B::grab)?;
