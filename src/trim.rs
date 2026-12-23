@@ -60,7 +60,8 @@ fn belts(x: &Ctx, c: Cell, dir: usize) -> &'static [Belt] {
         } else if x.get(c) == B::Granite {
             &[(0, 40, 4, L::Granite)]
         } else {
-            &[(0, 26, 3, L::Concrete)]
+            // Выступает дальше досок и рустов, которые в него упираются.
+            &[(0, 26, 4, L::Concrete)]
         };
     }
     let (above, next) = (up(c, 1), up(c, 2));
@@ -273,15 +274,30 @@ impl Gap {
     }
 }
 
-/// Наличник: боковые доски и верхняя.
-fn casing(q: &Gap, out: &mut Out, dir: usize, (wide, thick, head): (i32, i32, i32), layer: L, g: Glow) {
+/// Наличник: боковые доски и верхняя. Доска идёт вверх, пока рядом стена: у балконной двери дальше начинается окно.
+fn casing(q: &Gap, x: &Ctx, out: &mut Out, dir: usize, (wide, thick, head): (i32, i32, i32), layer: L, g: Glow) {
     let (w, h) = (q.w * Q, q.h * Q);
     if wide > 0 {
-        q.bar(out, dir, (-wide, 0), (0, h), (0, thick), layer, g, &[dir ^ 1, 2, 3]);
-        q.bar(out, dir, (w, w + wide), (0, h), (0, thick), layer, g, &[dir ^ 1, 2, 3]);
+        for (a, b, n) in [(-wide, 0, -1), (w, w + wide, q.w)] {
+            let side = far(q.c, DIRS[q.axis * 2], n);
+            // Круглый столб стеной не считается, а в углу место доски занимает соседняя стена.
+            let firm = |c: Cell| full(x.get(c)) && !trunk(x.r, c) && !full(x.get(add(c, DIRS[dir])));
+            let y = (0..q.h).take_while(|y| firm(up(side, *y))).count() as i32;
+            q.bar(out, dir, (a, b), (0, y * Q), (0, thick), layer, g, &if y < q.h { vec![dir ^ 1, 3] } else { vec![dir ^ 1, 2, 3] });
+        }
     }
     if head > 0 {
-        q.bar(out, dir, (-wide - 3, w + wide + 3), (h, h + head), (0, thick + 2), layer, g, &[dir ^ 1]);
+        // Верхняя доска заходит за бока, только если там стена, а не соседнее окно.
+        let past = |n: i32| {
+            let side = far(q.c, DIRS[q.axis * 2], n);
+            if full(x.get(up(side, q.h))) && full(x.get(up(side, q.h - 1))) { wide + 3 } else { 0 }
+        };
+        // Под выступающей плитой доске места нет, а на стекле над дверью ей не за что держаться.
+        let above = |a: i32| up(far(q.c, DIRS[q.axis * 2], a), q.h);
+        if (0..q.w).any(|a| !full(x.get(above(a))) || full(x.get(add(above(a), DIRS[dir])))) {
+            return;
+        }
+        q.bar(out, dir, (-past(-1), w + past(q.w)), (h, h + head), (0, thick + 2), layer, g, &[dir ^ 1]);
     }
 }
 
@@ -307,18 +323,20 @@ fn window(x: &Ctx, c: Cell, out: &mut Out) {
     let Some(s) = x.style(far(c, e, -1)).or_else(|| x.style(up(c, -1))) else { return };
     for dir in q.fronts(x) {
         let g = x.glow(add(c, DIRS[dir]));
-        let sill = |out: &mut Out, side: i32, high: i32, deep: i32, l: L| q.bar(out, dir, (-side, w + side), (-high, 0), (0, deep), l, g, &[dir ^ 1]);
+        // У стекла от самой земли и над балконной дверью отлива нет.
+        let low = full(x.get(up(add(c, DIRS[dir]), -1))) || (0..q.w).any(|a| !full(x.get(up(far(c, e, a), -1))));
+        let sill = |out: &mut Out, side: i32, high: i32, deep: i32, l: L| if !low { q.bar(out, dir, (-side, w + side), (-high, 0), (0, deep), l, g, &[dir ^ 1]) };
         match s {
             Style::Wood => {
-                casing(&q, out, dir, (9, 3, 11), L::Trim, g);
+                casing(&q, x, out, dir, (9, 3, 11), L::Trim, g);
                 sill(out, 11, 5, 7, L::Trim);
             }
             Style::Stucco => {
-                casing(&q, out, dir, (8, 3, 9), L::Trim, g);
+                casing(&q, x, out, dir, (8, 3, 9), L::Trim, g);
                 sill(out, 10, 6, 8, L::Trim);
             }
             Style::Brick => {
-                casing(&q, out, dir, (0, 2, 12), L::Trim, g);
+                casing(&q, x, out, dir, (0, 2, 12), L::Trim, g);
                 sill(out, 6, 6, 8, L::Trim);
             }
             Style::Plain | Style::Panel => {
@@ -340,7 +358,7 @@ fn doorway(x: &Ctx, c: Cell, out: &mut Out) {
     for dir in q.fronts(x) {
         let (d, e) = (DIRS[dir], DIRS[q.axis * 2]);
         let g = x.glow(add(c, d));
-        casing(&q, out, dir, if s == Style::Wood { (8, 3, 10) } else { (7, 3, 8) }, if matches!(s, Style::Panel | Style::Plain) { L::Concrete } else { L::Trim }, g);
+        casing(&q, x, out, dir, if s == Style::Wood { (8, 3, 10) } else { (7, 3, 8) }, if matches!(s, Style::Panel | Style::Plain) { L::Concrete } else { L::Trim }, g);
         // Козырёк, если его не построил сам дом: наклонный лист на двух подкосах.
         let bare = (-1..=q.w).all(|a| (0..3).all(|h| !full(x.get(add(up(far(c, e, a), 1 + h), d)))));
         if c[1] != G + 1 || !bare || !full(x.get(up(c, 2))) || !full(x.get(up(c, 3))) {

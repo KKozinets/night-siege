@@ -300,7 +300,7 @@ fn run(
         if !ms.is_empty() {
             ms.sort_by(f32::total_cmp);
             info!("кадр: середина {:.2} мс, худшие 5% от {:.2} мс, худший 1% от {:.2} мс", ms[ms.len() / 2], ms[ms.len() * 95 / 100], ms[ms.len() * 99 / 100]);
-            info!("{}", meter.report());
+            info!("{}", meter.report(&eye));
         }
         q.list.remove(0);
         q.wait = None;

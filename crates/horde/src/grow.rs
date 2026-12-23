@@ -23,9 +23,9 @@ impl Horde {
         let from = env.rng.range(0, doors.len() as i32) as usize;
         let hidden = |n: u32| {
             let p = mid(env.nav.cells[n as usize]);
-            humans.iter().filter(|h| h.alive).all(|h| dist(h.p, p) >= t.near && !env.city.w.sees(h.eye, [p[0], p[1] + 1.6, p[2]]))
+            humans.iter().filter(|h| h.alive).all(|h| dist(h.p, p) >= t.near && ![1.6, 0.8].iter().any(|y| env.city.w.sees(h.eye, [p[0], p[1] + y, p[2]])))
         };
-        let at = (0..doors.len()).filter_map(|k| env.nav.snap(doors[(from + k) % doors.len()])).filter(|&n| env.links[n as usize] != FAR).find(|&n| around(env.nav, n, PER * 3, 1).into_iter().all(hidden));
+        let at = (0..doors.len()).filter_map(|k| env.nav.snap(doors[(from + k) % doors.len()])).filter(|&n| env.links[n as usize] != FAR).find(|&n| Self::ground(env, n, &Task::Rest).into_iter().all(hidden));
         if let Some(at) = at {
             self.grown += 1;
             self.pack(env, at, Task::Rest, PER);

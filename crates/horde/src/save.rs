@@ -11,18 +11,37 @@ pub struct Flow {
     len: u32,
     /// Сколько клеток обход уже обработал.
     done: u32,
-    /// Где пересчёт отличается: пока обход шёл, в городе разбивали окна.
-    fix: Vec<(u32, u16)>,
+    /// Где пересчёт отличается: с тех пор в городе разбивали окна и отпирали двери. Одно открытое окно у цели сдвигает
+    /// шаги полгорода на одно и то же число, поэтому записаны полосы: сколько клеток пропустить, сколько подряд сдвинуть и на сколько.
+    fix: Vec<(u32, u32, i32)>,
     /// Очередь обхода, если пересчёт даёт другую.
     wave: Option<VecDeque<u32>>,
 }
 
+/// Шагов за вход в каждую клетку. Обходов десятки, а город один: спрашивать блоки у каждого обхода втрое дольше.
+fn tolls(w: &World, nav: &Nav) -> Vec<u16> {
+    (0..nav.cells.len() as u32).map(|n| toll(w, nav, n)).collect()
+}
+
 impl Flow {
-    fn new(g: &Group, w: &World, nav: &Nav) -> Option<Self> {
-        let goal = *g.spots.first().filter(|_| !g.flow.is_empty())?;
+    fn new(g: &Group, tolls: &[u16], nav: &Nav) -> Option<Self> {
+        // Начало обхода — клетка с нулём шагов. У первой точки приказа его искать нельзя: стая без дела меняет точки,
+        // а поле остаётся старым, и тогда отличалось бы всё поле.
+        let goal = g.flow.iter().position(|&v| v == 0)? as u32;
         let mut f = Flow { goal, len: g.flow.len() as u32, done: g.done, fix: vec![], wave: None };
-        let (flow, wave) = f.count(w, nav);
-        f.fix = flow.iter().zip(&g.flow).enumerate().filter(|(_, (a, b))| a != b).map(|(n, (_, b))| (n as u32, *b)).collect();
+        let (flow, wave) = f.count(tolls, nav);
+        let mut skip = 0;
+        for (a, b) in flow.iter().zip(&g.flow) {
+            let d = *b as i32 - *a as i32;
+            match f.fix.last_mut() {
+                _ if d == 0 => skip += 1,
+                Some(r) if skip == 0 && r.2 == d => r.1 += 1,
+                _ => {
+                    f.fix.push((skip, 1, d));
+                    skip = 0;
+                }
+            }
+        }
         if wave != g.wave {
             f.wave = Some(g.wave.clone());
         }
@@ -30,7 +49,7 @@ impl Flow {
     }
 
     /// Тот же обход, что в `Horde::waves`.
-    fn count(&self, w: &World, nav: &Nav) -> (Vec<u16>, VecDeque<u32>) {
+    fn count(&self, tolls: &[u16], nav: &Nav) -> (Vec<u16>, VecDeque<u32>) {
         let mut flow = vec![FAR; self.len as usize];
         flow[self.goal as usize] = 0;
         let mut wave = VecDeque::from([self.goal]);
@@ -40,7 +59,7 @@ impl Flow {
                 if n == NONE {
                     continue;
                 }
-                let k = flow[c as usize].saturating_add(toll(w, nav, n));
+                let k = flow[c as usize].saturating_add(tolls[n as usize]);
                 if flow.get(n as usize).is_some_and(|&v| v > k) {
                     flow[n as usize] = k;
                     wave.push_back(n);
@@ -50,13 +69,18 @@ impl Flow {
         (flow, wave)
     }
 
-    fn restore(self, w: &World, nav: &Nav) -> Result<(Vec<u16>, VecDeque<u32>, u32), String> {
+    fn restore(self, tolls: &[u16], nav: &Nav) -> Result<(Vec<u16>, VecDeque<u32>, u32), String> {
         if self.len as usize > nav.cells.len() || self.goal >= self.len {
             return Err("маршрут стаи не подходит к этому городу".into());
         }
-        let (mut flow, wave) = self.count(w, nav);
-        for (n, d) in self.fix {
-            *flow.get_mut(n as usize).ok_or("маршрут стаи испорчен")? = d;
+        let (mut flow, wave) = self.count(tolls, nav);
+        let mut at = 0usize;
+        for (skip, len, d) in self.fix {
+            let from = at.saturating_add(skip as usize);
+            at = from.saturating_add(len as usize);
+            for v in flow.get_mut(from..at).ok_or("маршрут стаи испорчен")? {
+                *v = (*v as i32).checked_add(d).and_then(|v| u16::try_from(v).ok()).ok_or("маршрут стаи испорчен")?;
+            }
         }
         Ok((flow, self.wave.unwrap_or(wave), self.done))
     }
@@ -84,7 +108,8 @@ fn spread<T: Send, R: Send>(jobs: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
 impl Horde {
     /// Поля шагов всех стай для сохранения, по номеру стаи.
     pub fn flows(&self, w: &World, nav: &Nav) -> Vec<Option<Flow>> {
-        spread(self.groups.iter().collect(), |g| Flow::new(g, w, nav))
+        let tolls = tolls(w, nav);
+        spread(self.groups.iter().collect(), |g| Flow::new(g, &tolls, nav))
     }
 
     /// Вернуть поля шагов загруженному улью.
@@ -92,7 +117,8 @@ impl Horde {
         if flows.len() != self.groups.len() {
             return Err("маршрутов не столько, сколько стай".into());
         }
-        let done = spread(flows, |f| f.map(|f| f.restore(w, nav)).transpose());
+        let tolls = tolls(w, nav);
+        let done = spread(flows, |f| f.map(|f| f.restore(&tolls, nav)).transpose());
         for (g, r) in self.groups.iter_mut().zip(done) {
             (g.flow, g.wave, g.done) = r?.unwrap_or_default();
         }
