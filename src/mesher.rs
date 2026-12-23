@@ -267,6 +267,31 @@ pub(crate) fn trunk(r: &Region, c: Cell) -> bool {
     r.get(c) == B::Log && [[1, 0], [-1, 0], [0, 1], [0, -1]].iter().all(|d| !full(r.get([c[0] + d[0], c[1], c[2] + d[1]])))
 }
 
+/// Бельё на верёвке: ткань висит в воздухе, а не лежит навесом у стены и не натянута палаткой. Отдаёт ось верёвки.
+fn linen(r: &Region, c: Cell) -> Option<usize> {
+    if r.get(c) != B::Cloth {
+        return None;
+    }
+    let at = |a: usize, n: i32, y: i32| r.get(std::array::from_fn(|i| c[i] + if i == a { n } else if i == 1 { y } else { 0 }));
+    let free = |b: B| !full(b);
+    [0, 2].into_iter().find(|&a| {
+        free(at(a, 0, 1)) && free(at(a, 0, -1)) && [-1, 1].iter().all(|&s| free(at(2 - a, s, 0)) && at(2 - a, s, -1) != B::Cloth && at(a, s, -1) != B::Cloth && (free(at(a, s, 0)) || matches!(at(a, s, 0), B::Cloth | B::Metal)))
+    })
+}
+/// Стойка, к которой привязана верёвка с бельём.
+fn prop(r: &Region, c: Cell) -> bool {
+    r.get(c) == B::Metal && (0..2).any(|h| [[1, h, 0], [-1, h, 0], [0, h, 1], [0, h, -1]].iter().any(|d| linen(r, add(c, *d)).is_some()))
+}
+/// Вблизи рисуется не кубом, а тонкой фигурой: стволы, столбы, бельё.
+fn thin(r: &Region, c: Cell) -> bool {
+    match r.get(c) {
+        B::Log => trunk(r, c),
+        B::Cloth => linen(r, c).is_some(),
+        B::Metal => prop(r, c),
+        _ => false,
+    }
+}
+
 /// Плоская маска одного слоя граней и её жадное слияние.
 /// f(u, v) даёт ключ грани; прямоугольники растут сначала по U, потом по V.
 pub fn merge(size: (i32, i32), mask: &mut [Key], mut out: impl FnMut(i32, i32, i32, i32, Key)) {
@@ -371,12 +396,12 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, fine
                     c[va] += v;
                     let b = r.get(c);
                     // Вблизи листву и стволы рисуют ветки и круглые столбы.
-                    if !(full(b) || leafy(b) || b == B::Water) || fine && (leafy(b) || trunk(r, c)) || k.carved(c) || dir == 2 && k.split(c) {
+                    if !(full(b) || leafy(b) || b == B::Water) || fine && (leafy(b) || thin(r, c)) || k.carved(c) || dir == 2 && k.split(c) {
                         continue;
                     }
                     let f = [c[0] + DIRS[dir][0], c[1] + DIRS[dir][1], c[2] + DIRS[dir][2]];
                     // Дно мира никто не видит.
-                    if f[1] < 0 || !visible(b, r.get(f)) && !(fine && trunk(r, f)) && !k.open(f, dir) {
+                    if f[1] < 0 || !visible(b, r.get(f)) && !(fine && thin(r, f)) && !k.open(f, dir) {
                         continue;
                     }
                     // Глубину комнат и подвалы издалека не видно, а граней там больше, чем на улице.
@@ -615,6 +640,65 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, m: &mut C
                         let shade = if open.is_empty() { 90 } else { 190 };
                         let tint = |low: bool| [sky * 20, lamp * 20, if low { shade } else { shade + 60 }, layer as u8];
                         leaf(&mut m.cut, p, n, [tint(true), tint(true), tint(false), tint(false)]);
+                    }
+                } else if let Some(a) = linen(r, c) {
+                    // В самой ткани темно: для света это сплошной блок.
+                    let (sky, lamp) = DIRS.iter().map(|d| l.of(r, add(c, *d))).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+                    let shine = |k: u8, layer: L| [[sky * 20, lamp * 20, k, layer as u8]; 4];
+                    // Точка: вдоль верёвки, вверх, поперёк.
+                    let to = |u: f32, y: f32, v: f32| if a == 0 { [o[0] + u, o[1] + y, o[2] + 0.5 + v] } else { [o[0] + 0.5 - v, o[1] + y, o[2] + u] };
+                    let out = |s: f32| if a == 0 { [0.0, 0.0, s] } else { [-s, 0.0, 0.0] };
+                    let along = |n: i32| r.get(if a == 0 { [x + n, y, z] } else { [x, y, z + n] });
+                    // Верёвка дотягивается до следующей тряпки или стойки: справа всегда, слева — от первой тряпки.
+                    let run = |s: i32| (1..9).find(|n| full(along(n * s))).filter(|n| matches!(along(n * s), B::Cloth | B::Metal));
+                    let end = |n: i32, s: f32| 0.5 + s * (n as f32 - if along(n * s as i32) == B::Metal { 0.0 } else { 0.5 });
+                    let right = run(1).map_or(1.0, |n| end(n, 1.0));
+                    let left = run(-1).filter(|n| along(-n) == B::Metal).map_or(0.0, |n| end(n, -1.0));
+                    const ROPE: f32 = 0.9;
+                    for s in [1.0, -1.0] {
+                        let q = [to(left, ROPE - 0.01, 0.0), to(right, ROPE - 0.01, 0.0), to(right, ROPE + 0.01, 0.0), to(left, ROPE + 0.01, 0.0)];
+                        let q = if s > 0.0 { q } else { [q[1], q[0], q[3], q[2]] };
+                        m.solid.patch(q, [out(s); 4], [[0.0; 2]; 4], shine(120, L::Metal));
+                    }
+                    let layer = rnd.pick(&[L::Sheet, L::Sheet, L::Blanket, L::Cloth]);
+                    let (u0, u1) = (0.04 + 0.1 * rnd.f(), 0.96 - 0.1 * rnd.f());
+                    let (foot, sway, turn) = (-0.45 + 0.5 * rnd.f(), 0.02 + 0.02 * rnd.f(), rnd.f() * tau);
+                    // Ткань собрана мягкими складками, внизу её отдувает сильнее.
+                    const N: usize = 8;
+                    // Изнанка отстоит на волос: иначе ткань затеняет сама себя полосами.
+                    let p = |i: usize, low: bool, s: f32| {
+                        let t = i as f32 / N as f32;
+                        let fold = (t * tau * 1.5 + turn).sin() * sway;
+                        to(u0 + (u1 - u0) * t, if low { foot } else { ROPE }, if low { fold * 1.6 + sway } else { fold * 0.25 } + s * 0.012)
+                    };
+                    for i in 0..N {
+                        let uv = [(i, true), (i + 1, true), (i + 1, false), (i, false)].map(|(i, low)| [(u0 + (u1 - u0) * i as f32 / N as f32) / layer.span(), if low { ROPE - foot } else { 0.0 } / layer.span()]);
+                        let slope = (((i as f32 + 0.5) / N as f32) * tau * 1.5 + turn).cos() * sway * 8.0;
+                        for s in [1.0, -1.0] {
+                            let n = if a == 0 { [-slope * s, 0.0, s] } else { [-s, 0.0, -slope * s] };
+                            let len = (1.0 + slope * slope).sqrt();
+                            let q = [p(i, true, s), p(i + 1, true, s), p(i + 1, false, s), p(i, false, s)];
+                            let (q, uv) = if s > 0.0 { (q, uv) } else { ([q[1], q[0], q[3], q[2]], [uv[1], uv[0], uv[3], uv[2]]) };
+                            m.solid.patch(q, [n.map(|v| v / len); 4], uv, shine(235, layer));
+                        }
+                    }
+                } else if b == B::Metal && prop(r, c) {
+                    let light = cube_light(r, l, c);
+                    for dir in [0, 1, 2, 4, 5] {
+                        let (na, ua, va) = axes(dir);
+                        let (lo, hi) = ([0.46, 0.0, 0.46], [0.54, 1.0, 0.54]);
+                        if dir == 2 && r.get([x, y + 1, z]) == B::Metal {
+                            continue;
+                        }
+                        let q = ring(dir).map(|k| {
+                            let mut q = [0.0; 3];
+                            q[na] = if dir % 2 == 0 { hi[na] } else { lo[na] };
+                            q[ua] = if k == 1 || k == 2 { hi[ua] } else { lo[ua] };
+                            q[va] = if k >= 2 { hi[va] } else { lo[va] };
+                            q
+                        });
+                        let uv = q.map(|q| spread_uv(std::array::from_fn(|i| q[i] + o[i]), dir, L::Metal.span()));
+                        m.solid.quad(q.map(|q| std::array::from_fn(|i| q[i] + o[i])), DIRS[dir].map(|v| v as f32), uv, q.map(|q| mix(&light, q, L::Metal)));
                     }
                 } else if b == B::Log && trunk(r, c) && post(c, &|c| r.get(c)) {
                     // Столб навеса: брус от земли до подшивки ската.
