@@ -89,7 +89,7 @@ struct Peals([[Handle<Clip>; 2]; 3]);
 /// Верх самого высокого блока в столбце, который останавливает каплю.
 fn floor(w: &World, x: i32, z: i32) -> f32 {
     let col = w.column(x, z);
-    (0..NY as usize).rev().find(|y| sim::sheds(col[*y]) || col[*y] == B::Water).map_or(0.0, |y| y as f32 + 1.0)
+    (0..NY as usize).rev().find(|y| sim::sheds(col[*y]) || col[*y] == B::Water).map_or(0.0, |y| y as f32 + 1.0 - if col[y] == B::Water { crate::shore::SUNK } else { 0.0 })
 }
 
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut clips: ResMut<Assets<Clip>>) {
@@ -178,15 +178,15 @@ fn thunder(take: usize) -> Vec<f32> {
 /// Погода из партии, отсвет молнии и то, как намокла улица.
 fn follow(mut commands: Commands, s: Res<Session>, news: Res<News>, time: Res<Time>, still: Option<Res<Shots>>, eye: Single<&Transform, With<Eye>>, looks: Option<Res<Looks>>, mut mats: ResMut<Assets<BlockMaterial>>, mut g: ResMut<Gloom>) {
     let (dt, air) = (time.delta_secs(), s.now().air);
+    let was = (g.wet, g.rain);
     (g.cloud, g.rain, g.fog) = (air.cloud, air.rain, air.fog);
-    let was = g.wet;
     // На снимке улица сразу такая, какой станет.
     g.wet = if still.is_some() { (air.rain * 2.0).min(1.0) } else if air.rain > 0.0 { (g.wet + dt / 45.0 * air.rain).min(1.0) } else { (g.wet - dt / 240.0).max(0.0) };
     let step = |v: f32| (v * 24.0).round() / 24.0;
-    if let Some(looks) = looks.filter(|l| step(was) != step(g.wet) || l.is_changed()) {
+    if let Some(looks) = looks.filter(|l| (step(was.0), step(was.1)) != (step(g.wet), step(g.rain)) || l.is_changed()) {
         for h in [&looks.solid, &looks.cut] {
             if let Some(mut m) = mats.get_mut(h) {
-                m.extension.wet(step(g.wet));
+                m.extension.wet(step(g.wet), step(g.rain));
             }
         }
     }

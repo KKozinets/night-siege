@@ -1,6 +1,6 @@
 //! Сборка сеток города: свет по клеткам, жадное слияние граней, формы мебели.
 //! Чистые функции без Bevy: работают в фоновых потоках и проверяются тестами.
-use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home::{self, Mark}, kit::Quad, relief::{self, Shell}};
+use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home::{self, Mark}, kit::Quad, relief::{self, Shell}, shore};
 use citygen::{Auto, State};
 use std::collections::HashMap;
 use world::*;
@@ -268,7 +268,7 @@ impl Detail {
     }
 }
 
-/// Сетки одного чанка: непрозрачное, дырявое (листва, решётки), прозрачное (стекло, вода), трава.
+/// Сетки одного чанка: непрозрачное, дырявое (листва, решётки), прозрачное (стекло), трава, вода.
 /// Координаты вершин — от угла чанка.
 #[derive(Default, Debug)]
 pub struct ChunkMesh {
@@ -276,6 +276,8 @@ pub struct ChunkMesh {
     pub cut: Buf,
     pub clear: Buf,
     pub grass: Buf,
+    /// Её вершины несут своё, см. `shore`.
+    pub water: Buf,
 }
 
 /// Слитая грань: сторона, слой по нормали, угол и размер в плоскости.
@@ -316,7 +318,7 @@ fn axes(dir: usize) -> (usize, usize, usize) {
 
 /// Какие грани рисует куб b в сторону соседа n.
 fn visible(b: B, n: B) -> bool {
-    if b == B::Water { n != B::Water && !full(n) } else { !(full(n) || leafy(b) && n == b) }
+    !(full(n) || leafy(b) && n == b)
 }
 
 /// Ствол дерева, а не бревно в срубе: по бокам нет ни стен, ни других брёвен.
@@ -474,7 +476,7 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, deta
                     let b = r.get(c);
                     // Вблизи листву и стволы рисуют ветки и круглые столбы.
                     let window = dull(c);
-                    if !(full(b) || leafy(b) || b == B::Water || window) || trees && (leafy(b) || thin(r, c)) || k.carved(c) || dir == 2 && k.split(c) {
+                    if !(full(b) || leafy(b) || window) || trees && (leafy(b) || thin(r, c)) || k.carved(c) || dir == 2 && k.split(c) {
                         continue;
                     }
                     let f = [c[0] + DIRS[dir][0], c[1] + DIRS[dir][1], c[2] + DIRS[dir][2]];
@@ -519,13 +521,10 @@ fn ring(dir: usize) -> [usize; 4] {
     if matches!(dir, 0 | 2 | 5) { [0, 3, 2, 1] } else { [0, 1, 2, 3] }
 }
 
-const LAYER_WATER: u8 = L::Water as u8 + 1;
-
 fn emit(m: &mut ChunkMesh, f: Face) {
     let (na, ua, va) = axes(f.dir);
     let leaf = f.key.layer == L::Leaves as u8 + 1 || f.key.layer == L::Pine as u8 + 1;
-    let water = f.key.layer == LAYER_WATER;
-    let buf = if water { &mut m.clear } else if leaf { &mut m.cut } else { &mut m.solid };
+    let buf = if leaf { &mut m.cut } else { &mut m.solid };
     let layer = f.key.layer - 1;
     let span = ALL[layer as usize].span();
     let front = if f.dir.is_multiple_of(2) { 1.0 } else { 0.0 };
@@ -534,10 +533,6 @@ fn emit(m: &mut ChunkMesh, f: Face) {
         p[na] = f.depth as f32 + front;
         p[ua] = (f.u + if k == 1 || k == 2 { f.w } else { 0 }) as f32;
         p[va] = (f.v + if k >= 2 { f.h } else { 0 }) as f32;
-        if water && f.dir == 2 {
-            // Вода чуть ниже берега.
-            p[1] -= 0.12;
-        }
         p
     };
     let order = ring(f.dir);
@@ -955,6 +950,7 @@ pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; 
         shapes(r, &l, &k, level, detail, trim, lite, &shut, &mut m);
         autos(r, &l, level, if !fine { Lod::Far } else if rich { Lod::Full } else { Lod::Plain }, &mut m);
         relief::build(r, &l, &k, level, detail, rich, &mut m);
+        shore::build(r, &l, level, detail, lite, &mut m);
         if detail > Detail::Far {
             plants(r, &l, &k, level, detail == Detail::Lush, lite, &mut m);
         }
@@ -999,7 +995,7 @@ pub(crate) mod tests {
             for x in 0..S {
                 for y in y0..(y0 + S).min(NY) {
                     let b = r.get([x, y, z]);
-                    if !(full(b) || b == B::Water) {
+                    if !full(b) {
                         continue;
                     }
                     for (dir, d) in DIRS.iter().enumerate() {

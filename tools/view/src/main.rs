@@ -12,7 +12,7 @@
 //! В отчёте «дыр» — сетка дальше блока (скаты и тонкие плиты не в счёт), «изнанка» — сквозь грань видно то, что за ней, «спор» — две краски в одной плоскости (мерцание, стык двух плоскостей не считается); MARK=1 красит на снимке: дыры лиловым, изнанку голубым, спор жёлтым.
 #![allow(dead_code, unused_imports)]
 macro_rules! m { ($($n:ident $p:literal),*) => { $(#[path = $p] mod $n;)* } }
-m!(blocks "../../../src/blocks.rs", cars "../../../src/cars.rs", decor "../../../src/decor.rs", home "../../../src/home.rs", kit "../../../src/kit.rs", mesher "../../../src/mesher.rs", relief "../../../src/relief.rs", trim "../../../src/trim.rs");
+m!(blocks "../../../src/blocks.rs", cars "../../../src/cars.rs", decor "../../../src/decor.rs", home "../../../src/home.rs", kit "../../../src/kit.rs", mesher "../../../src/mesher.rs", relief "../../../src/relief.rs", shore "../../../src/shore.rs", trim "../../../src/trim.rs");
 /// Вместо картинок Bevy: `textures.rs` читает ими надписи на машинах.
 mod picture {
     pub enum ImageType { Extension(&'static str) }

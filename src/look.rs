@@ -1,5 +1,5 @@
 //! Материалы города для Bevy: массивы текстур и шейдеры блоков.
-use crate::{blocks::L, quality::Quality};
+use crate::{blocks::L, quality::Quality, water::{Kind, WaterMaterial}};
 use bevy::{
     asset::embedded_asset,
     mesh::{MeshTag, MeshVertexBufferLayoutRef},
@@ -35,13 +35,17 @@ pub struct BlockLook {
     special: Vec4,
     #[uniform(105)]
     more: Vec4,
-    /// x: 1 — с пятнами, потёками и зерном поверх текстур. y, z: слои пламени и слизи. w: насколько мокро на улице.
+    /// x: от 1 — с пятнами, потёками и зерном поверх текстур, сверх единицы — сила дождя. y, z: слои пламени и слизи. w: насколько мокро на улице.
     #[uniform(106)]
     rich: Vec4,
 }
 impl BlockLook {
-    pub fn wet(&mut self, k: f32) {
+    /// Насколько мокро и льёт ли сейчас: от дождя на лужах круги.
+    pub fn wet(&mut self, k: f32, rain: f32) {
         self.rich.w = k;
+        if self.rich.x > 0.5 {
+            self.rich.x = 1.0 + rain;
+        }
     }
 }
 impl From<&BlockLook> for Plain {
@@ -68,7 +72,7 @@ impl MaterialExtension for BlockLook {
     }
 }
 
-/// Готовые материалы: сплошной, дырявый и прозрачный.
+/// Готовые материалы: сплошной, дырявый, прозрачный и вода.
 #[derive(Resource)]
 pub struct Looks {
     /// Сторона слоя текстуры, точек.
@@ -77,14 +81,17 @@ pub struct Looks {
     pub solid: Handle<BlockMaterial>,
     pub cut: Handle<BlockMaterial>,
     pub clear: Handle<BlockMaterial>,
+    pub water: Handle<WaterMaterial>,
 }
 
 impl Looks {
-    pub fn new(colors: Image, details: Image, rich: bool, images: &mut Assets<Image>, all: &mut Assets<BlockMaterial>) -> Self {
-        let side = colors.width() as usize;
-        let look = BlockLook { colors: images.add(colors), details: images.add(details), special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, 0.0) };
+    pub fn new(colors: Image, details: Image, quality: &Quality, images: &mut Assets<Image>, all: &mut Assets<BlockMaterial>, waters: &mut Assets<WaterMaterial>) -> Self {
+        let (side, rich) = (colors.width() as usize, quality.rich());
+        let details = images.add(details);
+        let water = waters.add(WaterMaterial::new(details.clone(), Kind::of(quality)));
+        let look = BlockLook { colors: images.add(colors), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, 0.0) };
         let mut make = |alpha_mode: AlphaMode| all.add(ExtendedMaterial { base: StandardMaterial { alpha_mode, ..default() }, extension: look.clone() });
-        Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend) }
+        Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend), water }
     }
 }
 
