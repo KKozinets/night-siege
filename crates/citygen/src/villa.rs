@@ -173,7 +173,12 @@ impl City {
         // Прихожая с лестницей: с краю или, если крыльев два, посередине. В одноэтажном доме её может не быть.
         let hw = if main.w() >= 13 { 4 } else { 3 };
         let stairs = floors > 1 || matches!(main_top, Top::Gable | Top::Mansard) && main.d() >= 9 && main.w() >= 11 && self.r.chance(0.7);
-        let hu = if shape == 4 { (w - hw) / 2 } else { main.x0 + 1 };
+        let hu = match shape {
+            4 => (w - hw) / 2,
+            // Кухня пристроена слева, поэтому комнаты с той стороны, а прихожая у гаража.
+            7 => main.x1 - hw,
+            _ => main.x0 + 1,
+        };
         let hall = stairs.then(|| Rect::new(hu, main.z0 + 1, hu + hw - 1, main.z1 - 1));
         let rooms: Vec<Rect> = match hall {
             None => vec![within(main)],

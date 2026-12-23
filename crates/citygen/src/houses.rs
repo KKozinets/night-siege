@@ -464,7 +464,9 @@ impl City {
         let (inner, wv, s) = if d == 0 { (1, 0, -1) } else { (d - 2, d - 1, 1) };
         let doors: Vec<i32> = (a..=b).filter(|&u| (0..2).all(|h| self.look(p, u, y + h, inner) == B::Air) && self.indoor(p, y, (u, inner))).collect();
         let v = wv + s;
-        if doors.is_empty() || (a..=b).any(|u| (0..2).any(|k| (-1..3).any(|h| self.look(p, u, y + h, v + k * s) != B::Air))) {
+        // Крыша застеклённого балкона этажом ниже становится полом: иначе с неё некуда уйти.
+        let stacked = (a..=b).all(|u| self.look(p, u, y - 2, v + s) == B::Glass && (0..2).all(|k| self.look(p, u, y - 1, v + k * s).solid()));
+        if doors.is_empty() || (a..=b).any(|u| (0..2).any(|k| (if stacked { 0 } else { -1 }..3).any(|h| self.look(p, u, y + h, v + k * s) != B::Air))) {
             return;
         }
         // В бедном доме каждый стеклил балкон сам, чем нашёл.

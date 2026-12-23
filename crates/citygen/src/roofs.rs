@@ -239,7 +239,7 @@ impl City {
     /// Карниз убирают, щель закладывают той же стеной.
     pub(crate) fn ledges(&mut self) {
         const SAFE: i32 = 2 * FLOOR + 1;
-        let opens = |w: &World, c: Cell| inside(c) && (!w.get(c).solid() || matches!(w.get(c), B::Door | B::Locked | B::Boards | B::Glass));
+        let opens = |w: &World, c: Cell| inside(c) && (!w.get(c).solid() || matches!(w.get(c), B::Door | B::Locked | B::Boards | B::Planks | B::Glass));
         let fits = |w: &World, c: Cell| opens(w, c) && opens(w, [c[0], c[1] + 1, c[2]]);
         for r in self.places.iter().map(|p| p.r).collect::<Vec<_>>() {
             for (x, z) in (r.x0 - 2..=r.x1 + 2).flat_map(|x| (r.z0 - 2..=r.z1 + 2).map(move |z| (x, z))) {

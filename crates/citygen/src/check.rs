@@ -192,7 +192,7 @@ impl<'a> Walker<'a> {
     fn opens(&self, c: Cell) -> bool {
         inside(c) && {
             let b = self.w.get(c);
-            !b.solid() || matches!(b, B::Door | B::Locked | B::Boards | B::Glass)
+            !b.solid() || matches!(b, B::Door | B::Locked | B::Boards | B::Planks | B::Glass)
         }
     }
     fn fits(&self, c: Cell) -> bool {
