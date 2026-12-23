@@ -93,6 +93,8 @@ pub struct Flyer {
 /// Состояние своего человека для интерфейса.
 #[derive(Clone, Debug, Default)]
 pub struct Me {
+    /// Сдвиг нарисованной земли под ногами, как в `sim::Player`.
+    pub lift: f32,
     pub hp: f32,
     pub food: f32,
     pub water: f32,
@@ -381,6 +383,11 @@ impl Session {
     }
     pub fn world(&self) -> &World {
         &self.parts().2.w
+    }
+    /// На сколько нарисованная земля в точке выше блоков под ней: туда ставятся тела и вещи.
+    pub fn rise(&self, p: [f32; 3]) -> f32 {
+        let w = self.world();
+        world::ground::lift(&|c| w.get(c), p)
     }
     /// Забрать изменённые блоки.
     pub fn take_dirty(&mut self) -> Vec<Cell> {
@@ -752,6 +759,7 @@ fn person(p: &Player) -> Person {
 fn me(p: &Player, r: &Rules, time: f32, visible: f32, hint: Option<String>) -> Me {
     let cold = r.needs.cold.shiver + 0.1;
     Me {
+        lift: p.lift,
         hp: p.hp,
         food: p.food,
         water: p.water,
@@ -843,6 +851,31 @@ fn net_view(c: &Client) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Обыскали ящик: он один просится на перестройку и выглядит обысканным, вынесенные видны с начала.
+    #[test]
+    fn searched_box_is_redrawn_alone() {
+        let mut s = Session::here(Setup::new(3, &Rules::standard())).unwrap();
+        let look = |s: &Session, c: Cell| s.marks().get(&home_of(c)).and_then(|l| l.iter().find(|m| m.0 == c)).map_or(Mark::Shut, |m| m.1);
+        let Source::Here(g) = &s.from else { unreachable!() };
+        let bare = g.c.boxes.iter().map(|b| b.0).find(|c| g.bare(*c)).unwrap();
+        let mut full: Vec<Cell> = g.loot.iter().filter(|l| !l.1.is_empty()).map(|l| *l.0).collect();
+        full.sort_unstable();
+        assert_eq!((look(&s, bare), look(&s, full[0])), (Mark::Bare, Mark::Shut));
+        s.take_restocked();
+        for (n, take) in [(0, false), (1, true)] {
+            let Source::Here(g) = &mut s.from else { unreachable!() };
+            g.opened.insert(full[n]);
+            if take {
+                g.loot.get_mut(&full[n]).unwrap().clear();
+            }
+            s.restock();
+            assert_eq!(s.take_restocked(), [full[n]]);
+            assert_eq!(look(&s, full[n]), if take { Mark::Empty } else { Mark::Kept });
+        }
+        s.restock();
+        assert!(s.take_restocked().is_empty());
+    }
     use sim::ITEMS;
 
     fn man() -> (Player, Rules) {

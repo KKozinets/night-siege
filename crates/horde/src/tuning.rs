@@ -20,6 +20,9 @@ pub struct Tuning {
     pub away: f32,
     pub sleep: Sleep,
     pub breeds: Breeds,
+    /// Слух и следы лежат в своём файле, hearing.ron.
+    #[serde(skip)]
+    pub hearing: crate::Hearing,
 }
 
 /// Спящие в домах сверх стай и жильцов.

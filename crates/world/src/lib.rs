@@ -1,6 +1,7 @@
 //! Общий мир: блоки, лучи, граф путей, случайные числа и события для графики и звука.
 //! Ничего не знает о графике. Этим крейтом пользуются все остальные, поэтому правки сюда
 //! вносятся отдельными небольшими PR; список блоков `B` только дополняется в конце.
+pub mod ground;
 pub mod math;
 mod store;
 
@@ -128,6 +129,8 @@ pub enum B {
     Flowers,
     /// Газон спортивного поля с белой линией разметки.
     Chalk,
+    /// Окно за решёткой: видно насквозь, но ни человек, ни тело не пролезет, пока решётку не выломают.
+    Grate,
 }
 
 impl B {
@@ -141,7 +144,7 @@ impl B {
     }
     /// Сквозь блок видно.
     pub fn clear(self) -> bool {
-        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers)
+        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers | B::Grate)
     }
     /// Решётчатый забор: сквозь него видно, стреляют и достают руками.
     pub fn rail(self) -> bool {
@@ -491,7 +494,7 @@ impl Nav {
 }
 
 /// Для звука и вспышек в графике.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Fx {
     Step,
     Door,
@@ -517,6 +520,14 @@ pub enum Fx {
     Alarm,
     /// Молния: где ударила. Гром доходит позже.
     Thunder,
+    // Город шумит сам: собака, посуда, железо, обвал, гудение подстанции, сломанная ветка, скрип качелей.
+    Dog,
+    Dishes,
+    Clang,
+    Rubble,
+    Hum,
+    Crack,
+    Creak,
 }
 
 /// Хеш-таблица с одинаковым порядком обхода в любом процессе и на любой машине.

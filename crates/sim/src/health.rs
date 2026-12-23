@@ -212,7 +212,7 @@ impl Game {
             self.wound(k, part, Hurt::Bruise, size);
         }
         if !was && self.players[k].health.bleeding() {
-            self.say(k, format!("Кровь: {}. Нужен бинт", part.name()));
+            self.say(k, format!("Кровь: {}. Нужен бинт, по каплям вас найдут", part.name()));
         }
     }
 
@@ -269,6 +269,11 @@ impl Game {
         h.poison = (h.poison - dt * r.poison_fade).max(0.0);
         let (germ, poison, illness) = (h.germ, h.poison, h.illness);
         if blood > 0.0 {
+            // Капли на полу: по ним приходят тела. В воде следа нет.
+            if !self.players[k].wet {
+                let at = cell(self.players[k].p);
+                self.horde.traces.leave(Clue::Blood, at, self.time);
+            }
             self.harm(k, blood * dt, Cause::Blood);
         }
         if burn > 0.0 {

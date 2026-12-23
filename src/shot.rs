@@ -7,7 +7,7 @@
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
 //! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
-//! `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--quality 0..3` — набор настроек графики,
+//! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`), `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
@@ -23,6 +23,7 @@ use crate::{
     quality::{Opt, Quality},
     screens::Point,
     session::{Session, Stage},
+    settings::Tab,
     ui::Screen,
 };
 use bevy::{
@@ -82,6 +83,7 @@ pub struct Shots {
 pub struct Args {
     pub seed: Option<u64>,
     /// Окно, точек.
+    pub town: sim::Size,
     pub size: (u32, u32),
     pub quality: Quality,
     /// Кнопки для пальцев.
@@ -90,14 +92,16 @@ pub struct Args {
     pub phone: bool,
     /// Вырез камеры слева, точек.
     pub notch: f32,
+    /// Вкладка настроек под пальцами, для снимков.
+    pub tab: Tab,
     pub shots: Vec<Shot>,
 }
 
 /// Разбор командной строки. Ошибка — текст для человека.
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
-    let (mut seed, mut size, mut quality, mut extra, mut shots) = (None, (1280, 720), Quality::default(), Vec::<(Opt, usize)>::new(), Vec::<Shot>::new());
-    let (mut touch, mut phone, mut notch) = (cfg!(target_os = "android"), false, 0.0);
+    let (mut seed, mut town, mut size, mut quality, mut extra, mut shots) = (None, sim::Size::default(), (1280, 720), Quality::default(), Vec::<(Opt, usize)>::new(), Vec::<Shot>::new());
+    let (mut touch, mut phone, mut notch, mut tab) = (cfg!(target_os = "android"), false, 0.0, Tab::Sound);
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or(format!("{k}: нужно значение"));
@@ -108,12 +112,26 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 seed = Some(v.parse().map_err(|_| format!("--seed: не число: {v}"))?);
                 continue;
             }
+            "--town" => {
+                let v = value()?;
+                town = v.parse().ok().and_then(|n: usize| sim::SIZES.get(n).copied()).ok_or(format!("--town: нужно от 0 до 2, а не {v}"))?;
+                continue;
+            }
             "--touch" => {
                 touch = true;
                 continue;
             }
             "--phone" => {
                 (touch, phone, quality) = (true, true, Quality::fresh(true));
+                continue;
+            }
+            "--tab" => {
+                tab = match value()?.as_str() {
+                    "sound" => Tab::Sound,
+                    "hands" => Tab::Hands,
+                    "graphic" => Tab::Graphic,
+                    v => return Err(format!("--tab: sound, hands или graphic, а не {v}")),
+                };
                 continue;
             }
             "--notch" => {
@@ -211,7 +229,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         }
     }
     extra.into_iter().for_each(|(o, k)| quality.set(o, k));
-    Ok(Args { seed, size, quality, touch, phone, notch, shots })
+    Ok(Args { seed, town, size, quality, touch, phone, notch, tab, shots })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.

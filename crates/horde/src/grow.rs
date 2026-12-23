@@ -11,7 +11,7 @@ impl Horde {
         if (lived / every as f64) as u32 <= self.grown || lived as u64 == (lived - dt as f64).max(0.0) as u64 {
             return;
         }
-        if self.bodies.iter().filter(|b| b.alive() && !b.asleep).count() + PER > t.most {
+        if self.bodies.iter().filter(|b| b.alive() && !b.asleep).count() + PER > (t.most as f32 * env.city.size.share()) as usize {
             // Место в городе кончилось: убитых заменит следующая стая, долг не копится.
             self.grown += 1;
             return;

@@ -89,6 +89,8 @@ pub struct Heard {
 
 /// Дальше стольких клеток ошибки уже не ясно, в каком доме шумели.
 const SURE: f32 = 7.0;
+/// При такой вероятности встретить человека рядом с шумом улей верит ему наполовину.
+const CITY: f32 = 0.01;
 
 /// Пропущенное при сохранении — постоянная часть: после загрузки она считается по городу заново.
 #[derive(Serialize, Deserialize)]
@@ -104,6 +106,9 @@ pub struct Knowledge {
     /// Здания вокруг клетки карты.
     #[serde(skip)]
     near: Vec<Vec<usize>>,
+    /// От и до скольких клеток по каждой оси тянется город.
+    #[serde(skip)]
+    town: std::ops::Range<i32>,
     pub fields: Vec<Field>,
     /// Когда здание обыскали целиком.
     pub searched: Vec<Option<f32>>,
@@ -183,7 +188,7 @@ impl Knowledge {
             }
         }
         let searched = vec![None; sites.len()];
-        let mut k = Knowledge { cross, sites, links: vec![], near, fields: vec![], searched, marks: vec![], heard: None, habits: Habits::default(), left: vec![], t: 0.0 };
+        let mut k = Knowledge { cross, sites, links: vec![], near, town: c.size.lo()..c.size.hi(), fields: vec![], searched, marks: vec![], heard: None, habits: Habits::default(), left: vec![], t: 0.0 };
         k.links = passages(&k, nav);
         k
     }
@@ -193,8 +198,7 @@ impl Knowledge {
         let mut f = Field { out: vec![0.0; N * N], inn: self.sites.iter().map(|s| s.size.min(6.0) * s.lure).collect(), reach: vec![0.0; N * N], seen: None, news: 0.0 };
         for (k, o) in f.out.iter_mut().enumerate() {
             let m = center(k);
-            let town = citygen::A..citygen::E;
-            *o = if town.contains(&(m[0] as i32)) && town.contains(&(m[2] as i32)) { 0.1 } else { 0.0 };
+            *o = if self.town.contains(&(m[0] as i32)) && self.town.contains(&(m[2] as i32)) { 0.1 } else { 0.0 };
         }
         f.scale();
         f
@@ -248,6 +252,7 @@ impl Knowledge {
                 }
             }
             self.search(v, floors);
+            self.habits.fade(self.t);
         }
     }
 
@@ -280,7 +285,10 @@ impl Knowledge {
                         self.habits.noise(h);
                     }
                 }
-                self.hint(t, *at, err + 12.0, if *quiet { 0.6 } else { 0.8 });
+                // Мог шуметь и сам город. Чем меньше шансов, что человек успел туда дойти, тем меньше веры.
+                let r = err + 12.0;
+                let there = self.fields.iter().map(|f| self.within(f, mid(*at), r + 40.0)).fold(0.0, f32::max);
+                self.hint(t, *at, r, if *quiet { 0.6 } else { 0.8 } * there / (there + CITY));
             }
             // Когда человек оставил след, неизвестно: он мог уйти далеко.
             Event::Trace { at, what, .. } => {
@@ -297,7 +305,7 @@ impl Knowledge {
             }
             Event::Done { search: true, place: Some(p), g, .. } if floors.get(*g).copied().flatten().is_none() => {
                 self.searched[*p] = Some(t);
-                self.habits.checked(*p);
+                self.habits.checked(*p, t);
             }
             Event::Done { .. } => {}
         }
@@ -466,7 +474,7 @@ impl Knowledge {
         if !fits {
             return Err("память улья не подходит к этой партии".into());
         }
-        (self.cross, self.sites, self.links, self.near) = (fresh.cross, fresh.sites, fresh.links, fresh.near);
+        (self.cross, self.sites, self.links, self.near, self.town) = (fresh.cross, fresh.sites, fresh.links, fresh.near, fresh.town);
         Ok(())
     }
 

@@ -12,7 +12,7 @@
 //! В отчёте «дыр» — сетка дальше блока (скаты и тонкие плиты не в счёт), «изнанка» — сквозь грань видно то, что за ней, «спор» — две краски в одной плоскости (мерцание, стык двух плоскостей не считается); MARK=1 красит на снимке: дыры лиловым, изнанку голубым, спор жёлтым.
 #![allow(dead_code, unused_imports)]
 macro_rules! m { ($($n:ident $p:literal),*) => { $(#[path = $p] mod $n;)* } }
-m!(blocks "../../../src/blocks.rs", cars "../../../src/cars.rs", decor "../../../src/decor.rs", home "../../../src/home.rs", kit "../../../src/kit.rs", mesher "../../../src/mesher.rs", relief "../../../src/relief.rs", trim "../../../src/trim.rs");
+m!(blocks "../../../src/blocks.rs", cars "../../../src/cars.rs", decor "../../../src/decor.rs", home "../../../src/home.rs", kit "../../../src/kit.rs", mesher "../../../src/mesher.rs", relief "../../../src/relief.rs", shore "../../../src/shore.rs", trim "../../../src/trim.rs");
 /// Вместо картинок Bevy: `textures.rs` читает ими надписи на машинах.
 mod picture {
     pub enum ImageType { Extension(&'static str) }
@@ -64,6 +64,16 @@ impl Tex {
         let i = o + (y * n + x) * 4;
         std::array::from_fn(|k| self.0[l as usize][i + k] as f32 / 255.0)
     }
+}
+/// Волн и глубины здесь нет: вода рисуется ровной текстурой вместе со стёклами.
+fn flat(m: &mut ChunkMesh) {
+    let (w, b) = (std::mem::take(&mut m.water), &mut m.clear);
+    let k = b.pos.len() as u32;
+    b.uv.extend(w.pos.iter().map(|p| [p[0] / 4.0, p[2] / 4.0]));
+    b.tint.extend(w.tint.iter().map(|t| [t[0], t[1], 255, L::Water as u8]));
+    b.pos.extend(w.pos);
+    b.normal.extend(w.normal);
+    b.index.extend(w.index.iter().map(|i| i + k));
 }
 type Cols = HashMap<(i32, i32, i32), ([ChunkMesh; LEVELS], relief::Shell)>;
 struct Out { img: Vec<u8>, holes: usize, hole: V3, back: Vec<(usize, u8, V3)>, fights: Vec<(usize, u8, u8, V3)>, dark: f32 }
@@ -228,7 +238,8 @@ fn need(c: &citygen::City, marks: &Marks, cols: &mut Cols, at: [f32; 5], full: b
         let cut = Region::cut(w, k.0 * S, k.1 * S).with(&c.cars).marked(marks);
         let mut m = if std::env::var("PHONE").is_ok() { build(&cut, Detail::Fine, Trim::Big, false) } else { build(&cut, Detail::Fine, if near { Trim::Full(t) } else { Trim::Big }, true) };
         hang(c, [k.0, k.1], &mut m);
-        cols.insert(k, (m, relief::Shell::new(&cut)));
+        m.iter_mut().for_each(flat);
+        cols.insert(k, (m, relief::Shell::new(&cut, true)));
     } }
 }
 

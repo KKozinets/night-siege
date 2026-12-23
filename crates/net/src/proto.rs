@@ -5,7 +5,7 @@
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
-use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Sleep, Summary, Thing, Trap};
+use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Size, Sleep, Summary, Thing, Trap};
 use std::collections::hash_map::RandomState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{BuildHasher, Hasher};
@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 8;
+pub const PROTO: u16 = 9;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -444,7 +444,7 @@ pub enum Msg {
     /// Настройки партии: при входе и когда создатель их поменял.
     Setup(Setup),
     /// Построить мир. Остальные настройки уже пришли.
-    Load { seed: u64 },
+    Load { seed: u64, size: Size },
     /// Старт не состоялся, все снова в лобби.
     Cancel(String),
     /// Партия идёт, вы игрок с этим номером. Дальше приходит всё, что изменилось с начала.
@@ -588,7 +588,7 @@ pub fn block(n: u8) -> Option<B> {
     ALL.get(n as usize).copied()
 }
 
-const FX: [Fx; 21] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm, Fx::Thunder];
+const FX: [Fx; 28] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm, Fx::Thunder, Fx::Dog, Fx::Dishes, Fx::Clang, Fx::Rubble, Fx::Hum, Fx::Crack, Fx::Creak];
 /// Номер звука и как далеко он слышен. Новый `Fx` добавь сюда и в конец списка `FX`.
 pub fn fx_code(f: Fx) -> (u8, f32) {
     match f {
@@ -612,6 +612,13 @@ pub fn fx_code(f: Fx) -> (u8, f32) {
         Fx::Pop => (17, 120.0),
         Fx::Trap => (18, 50.0),
         Fx::Alarm => (19, 200.0),
+        Fx::Dog => (21, 200.0),
+        Fx::Dishes => (22, 60.0),
+        Fx::Clang => (23, 120.0),
+        Fx::Rubble => (24, 250.0),
+        Fx::Hum => (25, 60.0),
+        Fx::Crack => (26, 100.0),
+        Fx::Creak => (27, 60.0),
         // Молнию видно отовсюду.
         Fx::Thunder => (20, 1e9),
     }

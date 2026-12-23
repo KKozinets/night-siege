@@ -66,6 +66,9 @@ pub struct Hosting {
     pub setup: sim::Setup,
     /// Следующая партия в том же городе. Иначе после конца партии сид новый.
     pub same_city: bool,
+    /// Чем раскладка вещей и тел отличается от той, что клиент может посчитать из сида. None — у каждой партии своя случайная.
+    /// Клиентам не отправлять. Some нужен проверкам, которым важна одна и та же раскладка.
+    pub secret: Option<u64>,
     pub rules: Rules,
     /// None — порт из общего списка, по которому лобби находят; Some(0) — любой свободный.
     pub port: Option<u16>,
@@ -79,7 +82,7 @@ impl Default for Hosting {
     /// Обычные настройки в случайном городе.
     fn default() -> Self {
         let rules = Rules::standard();
-        Hosting { name: String::new(), setup: sim::Setup::new(random(), &rules), same_city: false, rules, port: None, mind: None, resume: None, keep: None }
+        Hosting { name: String::new(), setup: sim::Setup::new(random(), &rules), same_city: false, secret: None, rules, port: None, mind: None, resume: None, keep: None }
     }
 }
 
@@ -481,7 +484,7 @@ impl Host {
             let mut c = Conn::new(from, h.nonce, now);
             c.link.push(&Msg::Setup(self.hosting.setup));
             if let Stage::Play(Party { seed, .. }) | Stage::Building { seed, .. } = &self.stage {
-                c.link.push(&Msg::Load { seed: *seed });
+                c.link.push(&Msg::Load { seed: *seed, size: self.hosting.setup.size });
             }
             s.conn = Some(c);
             self.roster();
@@ -703,6 +706,7 @@ impl Host {
         let (setup, rules) = (self.hosting.setup, self.hosting.rules.clone());
         let seed = setup.seed;
         let resume = self.hosting.resume.clone();
+        let secret = self.hosting.secret.unwrap_or_else(random);
         let job = std::thread::spawn(move || {
             let g = match resume {
                 Some(r) => {
@@ -712,7 +716,7 @@ impl Host {
                     }
                     g
                 }
-                None => Game::start(setup, rules)?,
+                None => Game::start_secret(setup, rules, secret)?,
             };
             let hash = print(g.origin.blocks, g.origin.city);
             Ok((g, hash))
@@ -721,7 +725,7 @@ impl Host {
         for s in &mut self.slots {
             s.built = None;
             if let Some(c) = &mut s.conn {
-                c.link.push(&Msg::Load { seed });
+                c.link.push(&Msg::Load { seed, size: setup.size });
             }
         }
         self.roster();

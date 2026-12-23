@@ -20,6 +20,8 @@ enum Scene {
     Siege,
     /// Четверо в разных концах города, за каждым гонится четверть улья, разум в полной силе.
     Four,
+    /// То же, а в соседнем доме трижды в секунду топают и раз в секунду стреляют: звук расходится по комнатам.
+    Noise,
 }
 
 fn main() {
@@ -29,7 +31,7 @@ fn main() {
     }
     println!("тел | сцена | кадр в среднем, мс | 99 из 100 не дольше | худший | из них разум: в среднем, худший | гонится тел | маршруты, МБ");
     for n in sizes {
-        for (scene, name) in [(Scene::Quiet, "тишина"), (Scene::Mind, "разум"), (Scene::Siege, "осада"), (Scene::Four, "четверо")] {
+        for (scene, name) in [(Scene::Quiet, "тишина"), (Scene::Mind, "разум"), (Scene::Siege, "осада"), (Scene::Noise, "осада и шум в доме"), (Scene::Four, "четверо")] {
             let (mut all, mut mind, hunted, routes) = play(n, scene);
             let ms = |d: Duration| d.as_secs_f64() * 1000.0;
             let mean = |v: &[Duration]| ms(v.iter().sum::<Duration>()) / v.len() as f64;
@@ -50,7 +52,7 @@ fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize, us
     rules.horde.sleep.bodies = (8000.0 / density).ceil() as usize;
     let mut g = Game::start(Setup { density, ..Setup::new(1, &rules) }, rules).expect("настройки подходят");
     let street = around(&g.nav, g.nav.snap(cell(g.players[0].p)).expect("старт стоит на земле"), 3000, 1).into_iter().find(|&n| g.nav.cells[n as usize][1] == G + 1 && g.c.place_at(g.nav.cells[n as usize]).is_none()).expect("рядом есть улица");
-    let mut at = vec![if scene == Scene::Siege { mid(g.nav.cells[street as usize]) } else { [12.5, 40.0, 12.5] }];
+    let mut at = vec![if matches!(scene, Scene::Siege | Scene::Noise) { mid(g.nav.cells[street as usize]) } else { [12.5, 40.0, 12.5] }];
     if scene == Scene::Four {
         // Улицы в четырёх углах города.
         let quarter = |x: i32, z: i32| {
@@ -62,7 +64,7 @@ fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize, us
             g.join().expect("место в партии есть");
         }
     }
-    if matches!(scene, Scene::Siege | Scene::Four) {
+    if matches!(scene, Scene::Siege | Scene::Noise | Scene::Four) {
         for k in 0..g.horde.groups.len() {
             let n = g.nav.snap(cell(at[k % at.len()])).expect("человек стоит на земле");
             g.horde.order(&mut g.rng, k, Task::Go, String::new(), around(&g.nav, n, 24, 3), None);
@@ -73,13 +75,18 @@ fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize, us
     }
     let mut mind = matches!(scene, Scene::Mind | Scene::Four).then(|| Mind::new(&g));
     let (mut all, mut thought, mut hunted, mut routes) = (vec![], vec![], 0, 0);
-    let gather = if matches!(scene, Scene::Siege | Scene::Four) { GATHER } else { 0 };
+    let gather = if matches!(scene, Scene::Siege | Scene::Noise | Scene::Four) { GATHER } else { 0 };
+    // Комната на верхнем этаже ближайшего многоэтажного дома.
+    let room = (0..g.nav.cells.len()).map(|n| g.nav.cells[n]).filter(|&c| c[1] == G + 1 + 2 * FLOOR && g.roofed(c) && g.c.w.get(c) == B::Air).map(mid).min_by(|a, b| dist(*a, at[0]).total_cmp(&dist(*b, at[0]))).expect("рядом есть дом");
     for k in 0..gather + 1800 {
         // Люди стоят под ударами и не умирают: с их смертью партия кончается и мерить нечего.
         for (p, at) in g.players.iter_mut().zip(&at) {
             (p.p, p.hp, p.health) = (*at, 1000.0, Health::default());
         }
         let t = Instant::now();
+        if scene == Scene::Noise && k % 10 == 0 {
+            g.sound(room, if k % 30 == 0 { Sound::Shot } else { Sound::Stomp });
+        }
         g.step(DT, &[]);
         let a = t.elapsed();
         if let Some(m) = &mut mind {

@@ -98,6 +98,7 @@ impl Game {
             return;
         }
         self.boards.remove(&at);
+        self.horde.traces.leave(Clue::Boards, at, self.time);
         if self.c.w.get(at) == B::Boards {
             self.c.w.set_door(at, B::Door);
         } else {

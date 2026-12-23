@@ -1308,10 +1308,11 @@ impl City {
             }
         }
     }
-    /// Кафе, парикмахерская, мастерская: небольшое помещение на первом этаже.
-    pub(crate) fn parlour(&mut self, p: Pen, y: i32, rm: Room) {
+    /// Кафе, парикмахерская, аптека: небольшое помещение на первом этаже. Возвращает, что вышло: 0 и 1 кафе, 2 аптека, 3 парикмахерская.
+    pub(crate) fn parlour(&mut self, p: Pen, y: i32, rm: Room) -> i32 {
         let kind = Kind::Shop;
-        match self.r.range(0, 4) {
+        let what = self.r.range(0, 4);
+        match what {
             0 | 1 => {
                 // Кафе: стойка у стены и столики.
                 self.row(p, y, &rm, &[B::Fridge, B::Cabinet, B::Stove, B::Shelf], kind);
@@ -1343,5 +1344,6 @@ impl City {
                 }
             }
         }
+        what
     }
 }

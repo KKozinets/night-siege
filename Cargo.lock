@@ -3914,6 +3914,7 @@ dependencies = [
  "net",
  "save",
  "sim",
+ "swash",
  "winresource",
  "world",
 ]

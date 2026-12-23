@@ -3,7 +3,7 @@
 //! Для пальцев свой макет, 720 точек по высоте: точка на телефоне — примерно полпункта, кнопка под палец — `TAP`.
 use crate::{
     Menu, Phase, Quit,
-    icons::PAD,
+    icons::{Glyph, Icons, PAD},
     input::Controls,
     keeper::Head,
     keys::{Action, Keys, Rebind},
@@ -22,7 +22,7 @@ use bevy::{
     ui::InteractionDisabled,
     ui_widgets::{Activate, Button},
 };
-use sim::{Difficulty, Item};
+use sim::{Difficulty, Item, Size};
 use std::net::SocketAddr;
 
 pub const BONE: Color = Color::srgb(0.914, 0.882, 0.812);
@@ -148,6 +148,7 @@ pub enum Press {
     Day(i32),
     Density(i32),
     Level(Difficulty),
+    Size(Size),
     Escape(bool),
     Seed,
     /// Экранные цифры: в номер города или, если true, в адрес. None стирает.
@@ -266,6 +267,19 @@ pub fn item(f: &Fonts, label: impl Into<String>, size: f32, p: Press) -> impl Bu
     let node = if f.touch { Node { min_width: px(TAP), min_height: px(TAP), flex_shrink: 0.0, align_items: AlignItems::Center, ..default() } } else { Node::default() };
     (p, Button, Hovered::default(), node, children![stencil(f, label, size, 400, BONE)])
 }
+/// Главный пункт страницы. Под пальцы это кнопка в рамке, как «Назад».
+pub fn primary<'a>(p: &'a mut ChildSpawnerCommands, f: &Fonts, label: &str, press: Press) -> EntityCommands<'a> {
+    let mut e = p.spawn(item(f, label, ITEM, press));
+    if f.touch {
+        e.insert(framed(Node { height: px(96), padding: UiRect::horizontal(px(40)), ..default() }));
+    }
+    e
+}
+/// Знак с подложкой, размером с букву заголовка.
+pub fn badge(p: &mut ChildSpawnerCommands, icons: &Icons, g: Glyph, size: f32) {
+    let (node, all) = glyph(size);
+    p.spawn((node, ImageNode::new(icons.base(g)))).with_child((Node { position_type: PositionType::Absolute, ..picture(all) }, ImageNode { color: BONE, ..ImageNode::new(icons.fill(g)) }));
+}
 /// Ступени: меньше, значение, больше. `width` — место под самое длинное значение.
 pub fn steps(p: &mut ChildSpawnerCommands, f: &Fonts, value: impl Component, width: f32, less: Press, more: Press) {
     const SIZE: f32 = 32.0;
@@ -364,6 +378,7 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Day(d) => menu.day(d),
         Press::Density(d) => menu.density(d),
         Press::Level(l) => menu.setup.difficulty = l,
+        Press::Size(s) => menu.setup.size = s,
         Press::Escape(on) => menu.setup.escape = on,
         Press::Seed => menu.shuffle(),
         Press::Digit(c, true) => commands.trigger(crate::lobby::Digit(c)),

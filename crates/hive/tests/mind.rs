@@ -342,7 +342,8 @@ fn packs_do_not_clump_at_a_house() {
             if n < 30 * 90 || n % 150 != 0 {
                 continue;
             }
-            let on: Vec<V3> = g.horde.bodies.iter().filter(|b| b.alive() && m.know.sites[house].gap(b.p) < 12.0).map(|b| b.p).collect();
+            // Быстрые обгоняют раненых, на миг оказываясь рядом: куча — это те, кто стоит.
+            let on: Vec<V3> = g.horde.bodies.iter().filter(|b| b.alive() && b.speed == 0.0 && m.know.sites[house].gap(b.p) < 12.0).map(|b| b.p).collect();
             all += on.len();
             stacked += on.iter().enumerate().filter(|(a, p)| on.iter().enumerate().any(|(b, q)| *a != b && dist(**p, *q) < 0.45)).count();
             for p in &on {
