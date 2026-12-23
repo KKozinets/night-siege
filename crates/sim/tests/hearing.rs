@@ -156,6 +156,8 @@ fn street(g: &mut Game, keep: usize) -> V3 {
     let clear = |p: V3| (-12..=12).all(|x| (0..30).all(|y| g.c.w.get([p[0] as i32 + x, p[1] as i32 + y, p[2] as i32]) == B::Air));
     let k = g.horde.bodies.iter().position(|b| b.p[1] < (G + 2) as f32 && clear(b.p)).expect("тело на улице");
     g.horde.bodies.swap(0, k);
+    // Пределы заданы для обычного тела: у слепых и зорких свои.
+    g.horde.bodies[0].breed = Breed::Plain;
     g.horde.bodies.iter_mut().skip(keep).for_each(|b| b.mode = Mode::Dead);
     // Слепые и зоркие слышат и видят по-своему, меряем на обычном.
     g.horde.bodies[0].breed = Breed::Plain;

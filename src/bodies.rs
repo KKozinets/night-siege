@@ -106,12 +106,20 @@ struct Lamp(usize);
 
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     // Лепка всех нарядов занимает доли секунды, если разложить её по ядрам.
-    let sets: Vec<_> = std::thread::scope(|s| {
-        let jobs: Vec<_> = (0..SETS).map(|k| s.spawn(move || figure::body(k).map(|parts| parts.map(|p| p.mesh())))).collect();
+    // Телефону хватает одного наряда на особый вид: каждый — это лишние мегабайты.
+    let twin = |k: usize| crate::canvas::phone() && (HURT..PEOPLE).contains(&k) && (k - HURT) % 2 == 1;
+    let done: Vec<_> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..SETS).filter(|&k| !twin(k)).map(|k| s.spawn(move || figure::body(k).map(|parts| parts.map(|p| p.mesh())))).collect();
         jobs.into_iter().map(|j| j.join().expect("лепка фигур")).collect()
     });
+    let mut done = done.into_iter();
+    let mut sets: Vec<[[Handle<Mesh>; PARTS]; LODS]> = vec![];
+    for k in 0..SETS {
+        let set = if twin(k) { sets[k - 1].clone() } else { done.next().expect("наряд слеплен").map(|parts| parts.map(|m| meshes.add(m))) };
+        sets.push(set);
+    }
     commands.insert_resource(Wardrobe {
-        sets: sets.into_iter().map(|s| s.map(|parts| parts.map(|m| meshes.add(m)))).collect(),
+        sets,
         pools: [0.0, 1.0, 2.0].map(|k| meshes.add(figure::pool(k).mesh())),
         arms: ALL_ITEMS.iter().map(|i| crate::arms::weapon(*i).map(|b| meshes.add(crate::shapes::model(&b)))).collect(),
     });
