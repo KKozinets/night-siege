@@ -17,7 +17,7 @@ fn live(g: &mut Game, secs: f64) -> usize {
         // Человек только ждёт: рана или заражение кончили бы партию, и время в ней встало бы.
         (g.players[0].hp, g.players[0].health) = (1000.0, Health::default());
         g.step(DT, &[]);
-        assert!(g.end.is_none(), "партия кончилась на {:.0}-й секунде", g.lived);
+        assert!(g.end.is_none(), "партия кончилась на {:.0}-й секунде: {:?}", g.lived, g.players[0].health.cause);
         for b in &g.horde.bodies[was..] {
             let me = &g.players[0];
             assert!(dist(b.p, me.p) >= near, "стая появилась в {} клетках", dist(b.p, me.p));

@@ -1,5 +1,5 @@
 //! Замер для `--frames`: сколько чего рисуется и сколько это стоит процессору и видеокарте. В обычной игре не работает.
-use crate::{look::BlockMaterial, player::Eye};
+use crate::look::BlockMaterial;
 use bevy::{
     diagnostic::DiagnosticsStore,
     ecs::system::SystemParam,
@@ -29,7 +29,6 @@ pub struct Meter<'w, 's> {
     all: Option<Res<'w, DiagnosticsStore>>,
     device: Option<Res<'w, RenderDevice>>,
     blocks: Query<'w, 's, (&'static Mesh3d, &'static ViewVisibility, &'static GlobalTransform, Has<MeshMaterial3d<BlockMaterial>>)>,
-    eye: Query<'w, 's, &'static Camera, With<Eye>>,
     kept: Local<'s, Vec<[f32; 2]>>,
 }
 impl Meter<'_, '_> {
@@ -37,7 +36,7 @@ impl Meter<'_, '_> {
     pub fn note(&mut self) {
         self.kept.push([0, 1].map(|k| WORK[k].load(Relaxed) as f32 / 1000.0));
     }
-    pub fn report(&mut self) -> String {
+    pub fn report(&mut self, eye: &Camera) -> String {
         let seen: Vec<_> = self.blocks.iter().filter(|b| b.1.get()).collect();
         // Одинаковые сетки рисуются одним вызовом, у чанков они все разные.
         let calls = seen.iter().map(|b| b.0.id()).collect::<HashSet<_>>().len();
@@ -49,7 +48,7 @@ impl Meter<'_, '_> {
         };
         let mut s = format!("замер: видно сеток {}, вызовов около {calls}, столбов {columns}; процессор: сцена {:.2} мс, рисование {:.2} мс", seen.len(), half(0, &self.kept), half(1, &self.kept));
         self.kept.clear();
-        if let Some(size) = self.eye.iter().next().and_then(|c| c.physical_target_size()) {
+        if let Some(size) = eye.physical_target_size() {
             s += &format!("; картинка {}×{}", size.x, size.y);
         }
         if let Some(r) = self.device.as_ref().and_then(|d| d.wgpu_device().generate_allocator_report()) {

@@ -50,6 +50,8 @@ fn hang(mut commands: Commands, s: Res<Session>, mut meshes: ResMut<Assets<Mesh>
             Fitting::Sign => sign(),
             Fitting::Btr => btr(),
             Fitting::Truck => truck(),
+            // Незавершённое: вывески и часы новых зданий ещё не нарисованы.
+            Fitting::Board(_) | Fitting::Clock => vec![],
         } {
             commands.spawn((Part, Mesh3d(meshes.add(mesh)), MeshMaterial3d(inks[ink as usize].clone()), base * t));
         }

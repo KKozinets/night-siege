@@ -135,9 +135,9 @@ impl Knowledge {
             .iter()
             .map(|p| {
                 let lure = match p.kind {
-                    Kind::Hospital | Kind::Market => 3.0,
-                    Kind::Shop => 2.5,
-                    Kind::Police | Kind::Army | Kind::Gas | Kind::Garage => 1.6,
+                    Kind::Hospital | Kind::Market | Kind::Mall => 3.0,
+                    Kind::Shop | Kind::Grain => 2.5,
+                    Kind::Police | Kind::Army | Kind::Gas | Kind::Garage | Kind::Service | Kind::Station | Kind::Bank => 1.6,
                     Kind::Factory | Kind::Yard => 0.6,
                     _ => 1.0,
                 };

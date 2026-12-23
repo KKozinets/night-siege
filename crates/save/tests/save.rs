@@ -102,21 +102,44 @@ fn hunt_survives_loading() {
     same_after_load(g, t, "охота началась");
 }
 
+/// Люди ждут там, где начали: боты ушли бы в дом, и погоня зависела бы от того, какой дом стоит рядом.
 #[test]
 fn chase_survives_loading() {
-    let (mut g, mut t) = (start(5), team());
+    let (mut g, t) = (start(5), team());
     hunt(&mut g);
     smash(&mut g);
     for _ in 0..600 {
-        t.play(&mut g, 0.5);
+        for _ in 0..15 {
+            g.step(DT, &[]);
+        }
+        g.fx.clear();
         // Раненых держим на ногах, чтобы погоня не кончилась раньше сохранения.
-        g.players.iter_mut().for_each(|p| p.hp = 100.0);
+        g.players.iter_mut().for_each(|p| {
+            p.hp = 100.0;
+            p.health.germ = p.health.germ.min(50.0);
+        });
         if g.horde.bodies.iter().filter(|b| b.mode == Mode::Chase).count() > 3 {
             break;
         }
     }
-    assert!(g.horde.hunted() > 3, "тела дошли до людей и гонятся");
+    assert!(g.horde.hunted() > 3, "за людьми гонятся {} тел на {:.0} с, конец: {:?}", g.horde.hunted(), g.lived, g.end);
     same_after_load(g, t, "погоня");
+}
+
+/// Стая без дела сменила место, пока шла издалека, а поле шагов у неё осталось от прежнего. Файл от этого не растёт.
+#[test]
+fn drifting_packs_keep_the_file_small() {
+    let (mut g, mut t) = (start(2), team());
+    let at = g.nav.snap(cell(g.players[0].p)).expect("игрок стоит на земле");
+    for k in 0..g.horde.groups.len() {
+        let spots = around(&g.nav, at, 24, 3);
+        g.horde.order(&mut g.rng, k, Task::Rest, String::new(), spots, None);
+    }
+    t.play(&mut g, 130.0);
+    let kb = bytes(&g).len() / 1024;
+    println!("файл {kb} КБ");
+    assert!(kb < 1024, "файл {kb} КБ");
+    same_after_load(g, t, "стаи бродят");
 }
 
 /// Стрелы в воздухе, огонь, ловушки, доски на окне, заряженное оружие.

@@ -316,16 +316,20 @@ impl City {
         self.plaza();
         let mut used = self.specials(&blocks);
         self.sights(&blocks, &mut used);
+        self.civic(&blocks, &mut used);
+        // Таунхаусы есть в каждом городе: если раньше они не выпали, их получает последний подходящий квартал.
+        let last = blocks.iter().rev().find(|b| b.area > 1200 && matches!(self.blocks[b.id as usize].1, District::Old | District::Village)).map(|b| b.id);
         for b in &blocks {
             let d = self.blocks[b.id as usize].1;
             self.rich = self.grade[b.id as usize];
+            let rows = last == Some(b.id) && !self.places.iter().any(|p| p.name.starts_with("таунхаус"));
             // Крошечный треугольник у перекрёстка — сквер.
             if b.area >= 420 {
                 match d {
                     District::Center => self.center(b),
-                    District::Old => self.old(b),
+                    District::Old => self.old(b, rows),
                     District::Panel => self.panel(b),
-                    District::Village => self.village(b),
+                    District::Village => self.village(b, rows),
                     District::Industry => self.industry(b),
                     District::Park | District::Hamlet => {}
                 }
@@ -580,9 +584,9 @@ impl City {
     }
 
     /// Старый город: невысокие дома впритык, двор засыпан щебнем.
-    fn old(&mut self, b: &Block) {
+    fn old(&mut self, b: &Block, rows: bool) {
         self.ground_cover(b, B::Gravel, 99);
-        if self.r.chance(0.16) {
+        if self.r.chance(0.16) || rows {
             self.rows(b);
             return self.junk(b, 5);
         }
@@ -721,8 +725,8 @@ impl City {
         home.left -= 1;
     }
 
-    fn village(&mut self, b: &Block) {
-        if self.r.chance(0.14) {
+    fn village(&mut self, b: &Block, rows: bool) {
+        if self.r.chance(0.14) || rows {
             return self.rows(b);
         }
         let size = |r: &mut Rng, left: i32| {
@@ -764,7 +768,7 @@ impl City {
     }
 
     /// Лучшее место у улицы под здание w на d: где фасад ближе всего к красной линии. Место сразу занимается.
-    fn best(&mut self, b: &Block, w: i32, d: i32, back: i32, slack: i32) -> Option<(Rect, u8)> {
+    pub(crate) fn best(&mut self, b: &Block, w: i32, d: i32, back: i32, slack: i32) -> Option<(Rect, u8)> {
         let mut can: Option<(i32, usize, usize, Rect)> = None;
         let fronts = self.fronts(b);
         for (k, f) in fronts.iter().enumerate() {
