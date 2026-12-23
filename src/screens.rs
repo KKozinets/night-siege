@@ -21,7 +21,7 @@ use bevy::{
     ui::{InteractionDisabled, VisualBox},
     ui_widgets::Activate,
 };
-use sim::{Hurt, Item, Part, Summary, Wound, span};
+use sim::{Aim, Hurt, Item, Part, Summary, Wound, span};
 
 /// Какому экрану принадлежит лист.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -718,7 +718,9 @@ fn after(p: &mut ChildSpawnerCommands, f: &Fonts, gather: bool, many: bool) {
 fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, v: &View, score: Option<&str>) {
     let me = v.k;
     let (title, why) = match e.end {
-        End::Won => ("ВЫ УЕХАЛИ ИЗ ГОРОДА", None),
+        End::Won if e.setup.aim != Aim::Plane => ("ВЫ УЕХАЛИ ИЗ ГОРОДА", None),
+        End::Won if e.players.get(me).is_some_and(|p| p.flown) => ("ВЫ УЛЕТЕЛИ", None),
+        End::Won => ("САМОЛЁТ УЛЕТЕЛ БЕЗ ВАС", None),
         End::Taken => ("ВЫ ПОГИБЛИ", e.players.get(me).and_then(|p| p.cause)),
     };
     p.spawn(stencil(f, title, f.pick(58.0, 48.0), 600, BONE));
@@ -736,12 +738,21 @@ fn summary(p: &mut ChildSpawnerCommands, f: &Fonts, e: &Summary, v: &View, score
     if let Some(s) = score {
         line(String::new(), s.into());
     }
+    if let Some(s) = v.story.as_ref().filter(|_| e.setup.aim == Aim::Plane && e.end == End::Taken) {
+        line("Побег".into(), crate::quest::reached(s));
+    }
     line("Убито зомби".into(), e.kills.to_string());
     line("Обыскано ящиков".into(), e.searched.to_string());
     line("Город".into(), crate::menu::city(&e.setup));
+    let won = e.end == End::Won;
     if e.players.len() > 1 {
         for (k, x) in e.players.iter().enumerate() {
-            let how = x.cause.map_or("на ногах".into(), |c| c.name().to_string());
+            let how = match x.cause {
+                Some(c) => c.name().to_string(),
+                None if x.flown => "на борту".into(),
+                None if won => "остался в городе".into(),
+                None => "на ногах".into(),
+            };
             line(if k == me { "Вы".into() } else { v.name(k) }, format!("{}, {how}, убито {}", span(x.lived), x.kills));
         }
     }

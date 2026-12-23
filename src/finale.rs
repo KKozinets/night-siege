@@ -3,16 +3,16 @@
 use crate::{
     Phase,
     afar::{self, Afar},
+    airfield::{Directed as Taken, Parked},
     roar::{self, Desk, Mix},
     film::{self, Frame, Place, Shot, dice, land},
-    look::{ModelSkin, tag},
     player::{Eye, camera},
     quality::Quality,
     session::{Person, Session, Walker},
     shot::Shots,
     ui::*,
     weather::Painted,
-    wings,
+    plane::{self, Plane, Pose},
 };
 use bevy::{light::NotShadowCaster, prelude::*, render::view::ColorGrading};
 use sim::{Breed, Item, Seat, Takeoff, span};
@@ -70,8 +70,8 @@ struct Extra {
 struct Scene {
     place: Place,
     flight: Takeoff,
+    /// Тот же самолёт, что стоял на стоянке.
     plane: Entity,
-    prop: Entity,
     motes: Vec<Entity>,
     looks: [Handle<StandardMaterial>; 3],
     sheet: Entity,
@@ -99,8 +99,6 @@ pub struct Directed;
 
 #[derive(Component)]
 struct Mote;
-#[derive(Component)]
-struct Hull;
 /// Корень всего, что сцена пишет поверх кадра.
 #[derive(Component)]
 struct Sheet;
@@ -118,13 +116,11 @@ enum Part {
 
 #[derive(Resource)]
 struct Kit {
-    hull: Handle<Mesh>,
-    prop: Handle<Mesh>,
     puff: Handle<Mesh>,
     soft: Handle<Image>,
 }
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>) {
-    commands.insert_resource(Kit { hull: meshes.add(wings::hull().mesh()), prop: meshes.add(wings::prop().mesh()), puff: meshes.add(Rectangle::new(1.0, 1.0)), soft: images.add(crate::effects::puff()) });
+    commands.insert_resource(Kit { puff: meshes.add(Rectangle::new(1.0, 1.0)), soft: images.add(crate::effects::puff()) });
 }
 
 /// Имена всех по номерам. Кто играет один, тот «Вы».
@@ -133,17 +129,16 @@ fn names(s: &Session) -> Vec<String> {
     (0..v.people.len()).map(|k| if v.names.iter().all(|n| n.is_empty()) && v.people.len() == 1 { "Вы".into() } else { v.name(k) }).collect()
 }
 
-fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, skin: Res<ModelSkin>, f: Res<Fonts>, quality: Res<Quality>, mut mats: ResMut<Assets<StandardMaterial>>, mut stage: ResMut<Stage>, mut film: ResMut<Film>, mut afar: ResMut<Afar>, eye: Single<(&Transform, &Projection), With<Eye>>) {
+fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, parked: Query<Entity, With<Parked>>, f: Res<Fonts>, quality: Res<Quality>, mut mats: ResMut<Assets<StandardMaterial>>, mut stage: ResMut<Stage>, mut film: ResMut<Film>, mut afar: ResMut<Afar>, eye: Single<(&Transform, &Projection), With<Eye>>) {
     let Some(flight) = s.now().flight else { return };
     if stage.0.is_some() {
         return;
     }
     let rich = quality.rich();
     let place = Place::new(s.city(), s.now().clock);
-    let look = MeshMaterial3d(skin.0.clone());
-    let mark = tag(1.0, 0.0, 0);
-    let prop = commands.spawn((Mesh3d(kit.prop.clone()), look.clone(), mark.clone(), Transform::from_translation(wings::HUB), NotShadowCaster)).id();
-    let hull = commands.spawn((Hull, Mesh3d(kit.hull.clone()), look, mark, Transform::default(), Visibility::Visible)).add_child(prop).id();
+    // Самолёт берём у партии: он трогается с места, где простоял осаду.
+    let plane = parked.iter().next().unwrap_or_else(|| commands.spawn(Plane(pose(&place.fly(Shot::Wheel, 0.0), Shot::Wheel, 0.0))).id());
+    commands.entity(plane).insert(Taken);
     // Пыль, копоть и дым над городом. Цвет им каждый кадр даёт заря.
     let looks = [0.16, 0.20, 0.34].map(|alpha| {
         mats.add(StandardMaterial { base_color: Color::linear_rgba(0.0, 0.0, 0.0, alpha), base_color_texture: Some(kit.soft.clone()), alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, ..default() })
@@ -159,7 +154,7 @@ fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, skin: Res<ModelS
     (afar.on, afar.coarse) = (true, !rich);
     film.on = true;
     film.t = flight.t;
-    stage.0 = Some(Scene { place, flight, plane: hull, prop, motes, looks, sheet, crowd: vec![], at: None, many, fires, fov, rich, from: *eye.0, siege: s.now().bodies.iter().filter(|b| !b.dead).copied().collect() });
+    stage.0 = Some(Scene { place, flight, plane, motes, looks, sheet, crowd: vec![], at: None, many, fires, fov, rich, from: *eye.0, siege: s.now().bodies.iter().filter(|b| !b.dead).copied().collect() });
 }
 
 /// Полосы кинокадра, подписи и имена.
@@ -376,11 +371,11 @@ fn march(c: &mut Scene, w: &World, shot: Shot, s: f32, dt: f32) {
         if chase {
             let q = back.transform_point3(e.p);
             // Винт, колёса и нижнее крыло сбивают тех, кто впереди.
-            let hit = fly.speed > 5.0 && q.x.abs() < 2.2 && (-5.2..-0.3).contains(&q.z) || fly.speed > 9.0 && q.x.abs() < 7.0 && (-1.5..0.4).contains(&q.z);
+            let hit = fly.speed > 5.0 && q.x.abs() < 2.2 && (-4.2..0.6).contains(&q.z) || fly.speed > 9.0 && q.x.abs() < 7.0 && (0.4..2.6).contains(&q.z);
             if hit {
                 e.down = true;
                 e.push = body.rotation * Vec3::new(q.x.signum() * 3.5, 0.0, -fly.speed * 0.35);
-            } else if q.x.abs() < 1.5 && (-3.0..8.0).contains(&q.z) {
+            } else if q.x.abs() < 1.5 && (-plane::AHEAD..plane::BEHIND).contains(&q.z) {
                 // В борт упираются.
                 let out = body.rotation * Vec3::X * q.x.signum() * (1.5 - q.x.abs());
                 e.p += out;
@@ -431,7 +426,7 @@ fn dust(c: &Scene, shot: Shot, s: f32) -> Vec<Puff> {
             let phase = (s / life + k as f32 / 14.0).fract();
             let born = s - phase * life;
             let fly = p.fly(shot, born);
-            let from = fly.place().transform_point(Vec3::new(0.75, 1.3, -2.4));
+            let from = fly.place().transform_point(Vec3::new(0.80, 1.34, -0.75));
             let size = (0.25 + 1.5 * phase) * (1.0 - phase) * (phase * 9.0).min(1.0) * if shot == Shot::Wheel { 1.5 } else { 0.9 };
             out.push(Puff { at: from - p.strip.dir * 7.0 * phase * life + Vec3::Y * phase * 0.7, size, look: 1 });
         }
@@ -451,6 +446,15 @@ fn dust(c: &Scene, shot: Shot, s: f32) -> Vec<Puff> {
     out
 }
 
+/// Самолёт партии в этом кадре. Пылит и дымит сцена сама, поэтому один и тот же кадр всегда одинаков.
+fn pose(fly: &film::Fly, shot: Shot, now: f32) -> Pose {
+    let ground = matches!(shot, Shot::Wheel | Shot::Nose | Shot::Side | Shot::Wing);
+    let power = if shot == Shot::Wheel { 0.44 + 0.56 * step(0.8, 2.6, now) } else { 1.0 };
+    // Дверь закрывают, когда насмотрелись на город.
+    let door = if matches!(shot, Shot::Home | Shot::Yard | Shot::Wall | Shot::Names) { 0.0 } else { 1.0 };
+    Pose { pitch: fly.pitch, roll: -fly.roll, cover: false, magneto: true, battery: true, power, warm: 1.0, lights: true, door, speed: fly.speed, elevator: if ground { -0.25 } else { 0.12 }, fumes: false, ..Pose::parked(fly.at, fly.yaw) }
+}
+
 /// Кадр сцены.
 fn drive(
     s: Res<Session>,
@@ -460,6 +464,7 @@ fn drive(
     mut film: ResMut<Film>,
     mut eye: Single<(&mut Transform, &mut Projection, &mut ColorGrading), With<Eye>>,
     (quality, mut desk): (Res<Quality>, ResMut<Desk>),
+    mut planes: Query<&mut Plane>,
     mut places: Query<&mut Transform, Without<Eye>>,
     mut motes: Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>), With<Mote>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
@@ -510,13 +515,8 @@ fn drive(
     film.cast = Some(cast(c, &s, shot, now, &fly));
     desk.mix = Some(mix(c, shot, now, &at, t));
 
-    let place = fly.place();
-    if let Ok(mut p) = places.get_mut(c.plane) {
-        *p = place;
-    }
-    if let Ok(mut p) = places.get_mut(c.prop) {
-        // На полных оборотах глаз видит медленное обратное вращение.
-        p.rotation = Quat::from_rotation_z(-t * 41.0);
+    if let Ok(mut p) = planes.get_mut(c.plane) {
+        p.0 = pose(&fly, shot, now);
     }
 
     // Заря красит пыль, ночью её почти не видно.
@@ -600,12 +600,12 @@ fn cast(c: &Scene, s: &Session, shot: Shot, now: f32, fly: &film::Fly) -> Cast {
         people[k] = Person { p: at.into(), yaw, pitch, crouch, prone: false, moving: speed > 0.1, running: speed > 2.0, light: false, down: false, here: true, fallen: None, weapon: was.weapon.filter(|_| !slack && !crouch), swing: 0.0 };
     };
     // В двери двое смотрят назад. Один человек ведёт самолёт, и в двери пусто.
-    let door = |x: f32, z: f32| body.transform_point(Vec3::new(x, 1.18, z));
+    let door = |n: usize| body.transform_point(Vec3::new(-0.45, plane::SILL, plane::DOOR.z + 0.42 - 0.80 * n as f32));
     match shot {
         Shot::Wheel => {
             // Каждый бежит к двери оттуда, где дрался, и запрыгивает. Первым — тот, кто ближе: он и поведёт.
             let start = c.place.fly(shot, 0.0).place();
-            let to = start.transform_point(Vec3::new(-1.35, 0.0, 2.0));
+            let to = start.transform_point(Vec3::new(-1.6, 0.0, plane::DOOR.z));
             let from = |k: usize| Vec3::from(v.people[k].p);
             let mut order = aboard.clone();
             order.sort_by(|a, b| from(*a).distance(to).total_cmp(&from(*b).distance(to)));
@@ -616,7 +616,7 @@ fn cast(c: &Scene, s: &Session, shot: Shot, now: f32, fly: &film::Fly) -> Cast {
                     let at = from(k).lerp(to, now / secs);
                     show(k, at.with_y(land(s.world(), at.x, at.z).min(at.y.max(to.y) + 0.6)), (-d.x).atan2(-d.z), false, 4.0, 0.0);
                 } else if n > 0 && n < 3 {
-                    show(k, door(-0.42, 2.25 - 0.95 * (n - 1) as f32), fly.yaw + PI * 0.66, true, 0.0, 0.0);
+                    show(k, door(n - 1), fly.yaw + PI * 0.66, true, 0.0, 0.0);
                 }
             }
             // Кто не успел, остаётся там, где был.
@@ -627,7 +627,7 @@ fn cast(c: &Scene, s: &Session, shot: Shot, now: f32, fly: &film::Fly) -> Cast {
         Shot::Side | Shot::Wing | Shot::Nose | Shot::Door if aboard.len() > 1 => {
             let away = if shot == Shot::Door { PI * 0.5 } else { PI * 0.66 };
             for (n, &k) in aboard.iter().skip(1).take(2).enumerate() {
-                show(k, door(-0.42, 2.25 - 0.95 * n as f32), fly.yaw + away + 0.1 * n as f32, true, 0.0, 0.0);
+                show(k, door(n), fly.yaw + away + 0.1 * n as f32, true, 0.0, 0.0);
             }
         }
         Shot::Left => {
@@ -711,7 +711,7 @@ fn write(s: Res<Session>, stage: Res<Stage>, film: Res<Film>, f: Res<Fonts>, scr
 /// Партия ушла с экрана: всё, что сцена поставила, убрать, обзор вернуть.
 fn close(mut commands: Commands, mut stage: ResMut<Stage>, mut film: ResMut<Film>, mut afar: ResMut<Afar>, tiles: Query<Entity, Or<(With<afar::Tile>, With<afar::Beyond>)>>, mut eye: Single<(&mut Projection, &mut ColorGrading), With<Eye>>, (quality, mut desk): (Res<Quality>, ResMut<Desk>), mut roots: Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>) {
     let Some(c) = stage.0.take() else { return };
-    c.motes.into_iter().chain([c.plane, c.sheet]).for_each(|e| commands.entity(e).despawn());
+    c.motes.into_iter().chain([c.sheet]).for_each(|e| commands.entity(e).despawn());
     afar::clear(&mut commands, &mut afar, &tiles);
     if let Projection::Perspective(p) = &mut *eye.0 {
         p.fov = c.fov;

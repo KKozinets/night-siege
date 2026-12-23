@@ -209,6 +209,8 @@ enum Role {
     Scroll,
     /// Второй палец на экране: вместе с первым меняет масштаб.
     Pinch,
+    /// Палец на финальной сцене: пока его держат, это просьба её пропустить.
+    Skip,
     /// Палец остался с прошлого экрана и ничего не значит, пока его не поднимут.
     Spent,
 }
@@ -329,7 +331,7 @@ fn read(
     mut motion: ResMut<AccumulatedMouseMotion>,
     (mut all, mut buttons, mut wheel): (MessageWriter<WindowEvent>, MessageWriter<MouseButtonInput>, MessageWriter<MouseWheel>),
     mut typed: MessageReader<KeyboardInput>,
-    mut was: Local<Option<(Phase, Screen, bool)>>,
+    mut was: Local<Option<(Phase, Screen, bool, bool)>>,
 ) {
     let (e, mut window) = window.into_inner();
     // Системной мыши на телефоне нет: окно не должно пытаться передвинуть её вслед за пальцем.
@@ -339,6 +341,7 @@ fn read(
     let (h, dt) = (&mut *h, time.delta_secs());
     let view = s.as_ref().map(|s| s.now());
     let play = *phase.get() == Phase::Play && *screen == Screen::Game && view.is_some_and(|v| v.summary.is_none());
+    let flight = play && view.is_some_and(|v| v.flight.is_some());
     let asleep = play && view.is_some_and(|v| v.me.asleep);
     let mut want: Vec<KeyCode> = vec![];
 
@@ -347,7 +350,7 @@ fn read(
         want.push(KeyCode::Escape);
     }
     // Экран сменился под пальцами: старые касания к новому не относятся.
-    let now = (*phase.get(), *screen, play);
+    let now = (*phase.get(), *screen, play, flight);
     if was.replace(now).is_some_and(|w| w != now) {
         if h.fingers.iter().any(|f| f.role.mouse()) {
             m.button(ButtonState::Released);
@@ -433,6 +436,7 @@ fn read(
         let first = !h.fingers.iter().any(|f| f.role.mouse() || matches!(f.role, Role::Scroll | Role::Pinch));
         let mut key = None;
         let role = match (pad, cell) {
+            _ if flight => Role::Skip,
             _ if asleep => {
                 // Лежащего поднимает то же, что и действие.
                 want.push(KeyCode::KeyE);
@@ -510,6 +514,9 @@ fn read(
         }
     }
     want.extend(h.fingers.iter().filter(|f| matches!(f.role, Role::Pad(k) if PADS[k].act == Act::Smart)).filter_map(|f| f.key));
+    if h.fingers.iter().any(|f| f.role == Role::Skip) {
+        want.push(KeyCode::KeyE);
+    }
     if h.sleep > 0 {
         h.sleep -= 1;
         if h.sleep == 0 {
@@ -592,7 +599,8 @@ fn draw(
     mut knob: Single<&mut Node, (With<Knob>, Without<Base>)>,
 ) {
     let view = s.as_ref().map(|s| s.now()).filter(|v| *phase.get() == Phase::Play && v.summary.is_none());
-    let play = *screen == Screen::Game && view.is_some_and(|v| !v.me.asleep);
+    // На финальной сцене кнопок нет: весь экран — просьба её пропустить.
+    let play = *screen == Screen::Game && view.is_some_and(|v| !v.me.asleep && v.flight.is_none());
     let open = |all: &[Screen]| view.is_some_and(|v| !v.me.asleep) && all.contains(&screen);
     for (p, mut n, mut line, mut back) in &mut pads {
         let pad = &PADS[p.0];
