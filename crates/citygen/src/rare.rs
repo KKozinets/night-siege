@@ -83,7 +83,8 @@ impl City {
             self.put(p, u, y, v, B::WoodD);
             self.put(p, u, y + 1, v, if u == m { B::Granite } else { B::Glass });
         }
-        let left = Room::new(Rect::new(1, 4, 7, back - 1), vec![(7, 10), (4, back - 1), (4, 4)]);
+        // Над лестницей в хранилище и на её верхней ступени мебели нет.
+        let left = Room::new(Rect::new(1, 4, 7, back - 1), vec![(7, 10), (4, back - 1), (4, 4), (1, 13), (1, 14), (1, 15), (1, 16)]);
         self.goods(p, y, &left, &[B::Cabinet, B::Shelf, B::Wardrobe, B::Cabinet, B::Bench], k);
         let right = Room::new(Rect::new(23, 4, e - 1, back - 1), vec![(23, 11), (23, 4)]);
         self.goods(p, y, &right, &[B::Shelf, B::Cabinet, B::Bench, B::Shelf], k);

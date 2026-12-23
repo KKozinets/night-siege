@@ -27,7 +27,7 @@ impl City {
             let bed = p.rect((-2, -11), (w + 6, -1));
             let soil = (bed.z0..=bed.z1).all(|z| (bed.x0..=bed.x1).all(|x| matches!(self.w.get([x, G, z]), B::Grass | B::Dirt | B::Sand | B::Gravel | B::Rail | B::WoodD | B::Concrete)));
             // Выход из перехода за путями и переезд должны быть свободны.
-            if !dry || !soil || !open(self, p.rect((19, -14), (30, -12))) || !open(self, p.rect((w + 1, -11), (w + 6, -1))) {
+            if !dry || !soil || !open(self, p.rect((19, -14), (30, -9))) || !open(self, p.rect((w + 1, -11), (w + 6, -1))) {
                 continue;
             }
             let free = (0..2).filter(|k| open(self, p.rect((3 + k * 16, near.0 - 1), (17 + k * 16, near.1)))).count() as i32;
