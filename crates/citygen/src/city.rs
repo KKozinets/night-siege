@@ -2,6 +2,7 @@
 //! Улицы и кварталы лежат в roads.rs, застройка кварталов в quarters.rs.
 use crate::houses::*;
 use crate::roads::*;
+use crate::villa::Villa;
 use std::hash::Hash;
 use world::*;
 
@@ -117,6 +118,8 @@ pub struct City {
     /// Сколько парков уже разбито: следующий будет другим.
     pub(crate) parks: i32,
     pub(crate) theme: Theme,
+    /// Прошлый частный дом: соседний будет другим.
+    pub(crate) last: Villa,
     pub(crate) r: Rng,
 }
 
@@ -169,7 +172,7 @@ impl City {
     pub fn new(seed: u64) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, r };
+        let mut c = City { w, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
         let river = River { base: c.r.range(NX * 2 / 5, NX * 3 / 5) as f32, p: [c.r.f() * 6.3, c.r.f() * 6.3] };
         let bones = Bones::new(&mut c.r, &river);
         c.plan.enclose(&bones.ring);
@@ -191,7 +194,7 @@ impl City {
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
         // built, busy, sides и parks нужны только стройке, дальше их никто не читает.
-        let City { w: _, boxes, flats, places, blocks, bridges, spans, start, car, notes: _, nests, gates, river, shore, built: _, plan, busy: _, sides: _, parks: _, core, theme, r } = self;
+        let City { w: _, boxes, flats, places, blocks, bridges, spans, start, car, notes: _, nests, gates, river, shore, built: _, plan, busy: _, sides: _, parks: _, core, theme, last: _, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
         (boxes, flats, places, blocks, bridges, spans, start, car).hash(d);
@@ -500,10 +503,10 @@ impl City {
     fn lots(&mut self, r: Rect, face: u8, street: &str) {
         {
             let mut u = 0;
-            while r.w() - u >= 14 {
-                let mut w = self.r.range(14, 19).min(r.w() - u);
-                if r.w() - u - w < 14 {
-                    w = r.w() - u;
+            while r.w() - u >= 16 {
+                let mut w = self.r.range(17, 23).min(r.w() - u);
+                if r.w() - u - w < 16 {
+                    w = (r.w() - u).min(26);
                 }
                 let lot = Rect::new(r.x0 + u, r.z0, r.x0 + u + w - 1, r.z1);
                 if self.free(lot) {
@@ -514,10 +517,29 @@ impl City {
         }
     }
 
+    /// Участок с частным домом. Какой дом, решают место и случай, соседи обычно разные.
     pub(crate) fn homestead(&mut self, lot: Rect, face: u8, street: &str) {
         let p = Pen::new(lot, face);
         let (lw, ld) = if face < 2 { (lot.w(), lot.d()) } else { (lot.d(), lot.w()) };
-        let gate = self.r.range(3, lw - 3);
+        let mut style = self.r.pick(&[Villa::Log, Villa::Log, Villa::Brick, Villa::Brick, Villa::Manor, Villa::Manor, Villa::Dacha]);
+        if style == self.last {
+            style = [Villa::Log, Villa::Brick, Villa::Manor, Villa::Dacha][self.r.range(0, 4) as usize];
+        }
+        self.last = style;
+        let big = i32::from(style == Villa::Manor);
+        let (w, d) = (self.r.range(11 + 2 * big, 17 + big).min(lw - 3), self.r.range(10 + big, 15).min(ld - 7));
+        let (u0, v0) = (self.r.range(1, lw - w), self.r.range(4, 6));
+        let r = p.rect((u0, v0), (u0 + w - 1, v0 + d - 1));
+        let (floors, door) = self.villa(r, face, style);
+        let what = match style {
+            Villa::Log => "деревянный дом",
+            Villa::Brick => "дом",
+            Villa::Manor => "коттедж",
+            Villa::Dacha => "дача",
+        };
+        self.name(r, Kind::Village, floors, what, street);
+        // Калитка напротив крыльца.
+        let gate = (0..lw).find(|&u| { let c = p.at(u, 0); if face < 2 { c.0 == door.0 } else { c.1 == door.1 } }).unwrap_or(lw / 2).clamp(2, lw - 3);
         for u in 0..lw {
             for v in 0..ld {
                 if (u == 0 || u == lw - 1 || v == 0 || v == ld - 1) && !(v == 0 && (u - gate).abs() <= 1) {
@@ -525,21 +547,11 @@ impl City {
                 }
             }
         }
-        let (w, d) = (self.r.range(8, 14).min(lw - 3), self.r.range(8, 13).min(ld - 7));
-        let (u0, v0) = (self.r.range(1, lw - w), self.r.range(3, 5));
-        let r = p.rect((u0, v0), (u0 + w - 1, v0 + d - 1));
-        if w >= 11 && d >= 8 && self.r.chance(0.5) {
-            let look = Look::new(&mut self.r, Era::Manor);
-            self.section(r, face, 2, &look, false, true);
-            self.name(r, Kind::Village, 2, "коттедж", street);
-        } else {
-            let wall = self.r.pick(&[B::Wood, B::WoodD, B::Wood, B::Brick, B::BrickW, B::Stucco, B::StuccoB, B::StuccoG]);
-            self.cottage(r, face, wall);
-            self.name(r, Kind::Village, 1, if matches!(wall, B::Wood | B::WoodD) { "деревянный дом" } else { "дом" }, street);
-        }
         // Дорожка, огород, сарай.
         for v in 0..v0 {
-            self.put(p, gate, G, v, B::Sand);
+            if matches!(self.look(p, gate, G, v), B::Grass | B::Dirt) {
+                self.put(p, gate, G, v, B::Sand);
+            }
         }
         let back = v0 + d + 2;
         // Сбоку от дома баня, теплица или сад; за домом чаще всего грядки.

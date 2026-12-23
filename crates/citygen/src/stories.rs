@@ -78,16 +78,21 @@ impl City {
     fn floor_cells(&self, i: usize, f: i32) -> Vec<Cell> {
         let r = self.places[i].r;
         let y = G + 1 + f * FLOOR;
-        let mut v = vec![];
+        let (mut v, mut up) = (vec![], vec![]);
         for x in r.x0 + 1..r.x1 {
             for z in r.z0 + 1..r.z1 {
                 let c = [x, y, z];
                 if self.w.get(c) == B::Air && self.w.stand(c) && self.w.get([x, y - 1, z]) != B::Stair {
                     v.push(c);
                 }
+                // Дом на цоколе: пол на блок выше.
+                let c = [x, y + 1, z];
+                if self.w.get(c) == B::Air && self.w.stand(c) && self.w.get([x, y, z]).floor() {
+                    up.push(c);
+                }
             }
         }
-        v
+        if up.is_empty() { v } else { up }
     }
     /// Клетку можно занять, не перегородив проход.
     pub(crate) fn spare(&self, c: Cell) -> bool {
@@ -156,7 +161,7 @@ impl City {
                     let n = [c[0] + x, c[1], c[2] + z];
                     if self.w.get(n) == B::Stair || self.flats.contains_key(&n) && n != door {
                         hall = true;
-                    } else if self.w.stand(n) && seen.insert(n) && seen.len() < 160 {
+                    } else if self.w.stand(n) && seen.insert(n) && seen.len() < 420 {
                         q.push(n);
                     }
                 }
@@ -358,7 +363,7 @@ impl City {
                 }
             }
         }
-        for y in G - 4..=G {
+        for y in G - 4..c[1] {
             self.w.put(c[0], y, c[2], B::Ladder);
         }
         let at = [c[0] + (gap + 1) * side, G - 4, c[2]];
@@ -379,8 +384,10 @@ impl City {
                     // Наружная стена бывает и внутри прямоугольника: у террас, дворов-колодцев и выступов.
                     let edge = edge || outer_wall(b);
                     let new = match b {
+                        // Окно лестничной площадки начинается этажом ниже: без верхнего стекла в него можно свалиться.
+                        B::Glass if h == 0 => b,
                         B::Glass => B::Air,
-                        B::Air | B::Stair | B::Ladder | B::Fence | B::Log | B::Leaves => b,
+                        B::Air | B::Stair | B::Tile | B::Ladder | B::Fence | B::Log | B::Leaves => b,
                         // Железная дверь на балкон уцелела, комнатные сгорели.
                         B::Door | B::DoorOpen | B::Locked => if edge { b } else { B::Air },
                         // Копоть поднимается: под потолком стена чёрная, у пола почти чистая.

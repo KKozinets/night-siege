@@ -1,7 +1,7 @@
-//! Дома снаружи и по этажам: отделка, окна, крыши, балконы, где лестница и сколько квартир на площадке.
+//! Из чего дома складываются: отделка, окна, балконы, магазины, подвалы; избушки, школы, залы и сараи.
 //!
-//! Дом описывает `Look`: из чего стены, какой рисунок окон, что с поясами, балконами и крышей. Внутри этаж делит `Split`:
-//! лестница сбоку или посередине, от одной до четырёх квартир. Подъезды одного длинного дома строятся с одним `Look`.
+//! Дом описывает `Look`: из чего стены, какой рисунок окон, что с поясами, балконами и крышей. Многоэтажный дом собирает
+//! `section`, частный — `villa`, крыши кладёт `roofs`. Подъезды одного длинного дома строятся с одним `Look`.
 use crate::city::*;
 use crate::rooms::*;
 use world::*;
@@ -62,8 +62,14 @@ pub(crate) enum Top {
     Cornice,
     Gable,
     Hip,
-    /// Мансарда: почти целый этаж под крышей.
+    /// Мансарда: скат ломаный, круто снизу, полого сверху.
     Mansard,
+    /// Щипцом к улице: конёк идёт вглубь.
+    Across,
+    /// Односкатная, ниже к улице.
+    Shed,
+    /// Односкатная, ниже ко двору.
+    Lean,
 }
 
 /// Балконы: где они и какие.
@@ -96,6 +102,8 @@ pub(crate) struct Look {
     pub back: bool,
     /// Эркеры со второго этажа до крыши.
     pub oriel: bool,
+    /// Пологая крыша: блок вверх на два вбок.
+    pub soft: bool,
 }
 
 /// Столбец стены: окна, простенок между ними или глухая стена, где окон нет совсем.
@@ -197,7 +205,11 @@ impl Look {
             Era::Panel => 0.12,
             _ => 0.0,
         });
-        Look { wall, base, trim, panes, skin, top, tiles: r.pick(&[B::RoofR, B::Roof, B::RoofR, B::Metal]), balcony, back: r.chance(0.5) || oriel, oriel }
+        Look { wall, base, trim, panes, skin, top, tiles: r.pick(&[B::RoofR, B::Roof, B::RoofR, B::Metal]), balcony, back: r.chance(0.5) || oriel, oriel, soft: r.chance(0.35) }
+    }
+    /// Под скатом есть чердак.
+    pub fn pitched(&self) -> bool {
+        !matches!(self.top, Top::Flat | Top::Cornice)
     }
 
     /// Стена в клетке фасада: k вдоль, f этаж, h высота над полом (-1 — перекрытие). side — что здесь за столбец.
@@ -215,37 +227,6 @@ impl Look {
         };
         if trim { self.trim } else if f == 0 && floors > 1 { self.base } else { self.wall }
     }
-}
-
-/// Как идут марши лестницы.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Climb {
-    /// От входа вглубь.
-    Ahead,
-    /// Из глубины ко входу.
-    Back,
-    /// Через этаж у разных стен, посередине проход.
-    Turns,
-}
-
-/// Как этаж делится на квартиры.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub(crate) enum Split {
-    /// По квартире во всю глубину с каждой стороны от лестницы.
-    Two,
-    /// Одна сторона разрезана пополам: окна на улицу или во двор.
-    Three,
-    Four,
-    /// Две у лестницы и одна поперёк всего дома сзади.
-    Tee,
-}
-
-/// Квартира на этаже: площадь, её дверь на лестницу и шаг внутрь.
-#[derive(Clone, Copy)]
-struct Unit {
-    r: Rect,
-    door: (i32, i32),
-    dir: (i32, i32),
 }
 
 impl City {
@@ -269,279 +250,6 @@ impl City {
         }
     }
 
-    /// Подъезд жилого дома. lone — дом стоит сам по себе, окна есть и в торцах.
-    pub(crate) fn section(&mut self, r: Rect, face: u8, floors: i32, look: &Look, shops: bool, lone: bool) {
-        self.build(r);
-        let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
-        let mut p = Pen::new(r, face);
-        if self.r.chance(0.5) {
-            p = p.mirror(w);
-        }
-        // Лестница посередине, со сдвигом или у края: тогда квартира на площадке одна, но большая.
-        let mid = w / 2 - 1;
-        let sloped = !matches!(look.top, Top::Flat | Top::Cornice);
-        // Марши: прямо друг над другом, навстречу входу или через этаж у разных стен широкой клетки.
-        // На чердак выходят только вглубь дома: у карниза не выпрямиться.
-        let climb = {
-            let mut can = vec![Climb::Ahead, Climb::Ahead];
-            if !sloped {
-                can.extend([Climb::Back, Climb::Back]);
-            }
-            if w >= 17 && d >= 9 && (!sloped || floors % 2 == 1) {
-                can.extend([Climb::Turns, Climb::Turns, Climb::Turns]);
-            }
-            self.r.pick(&can)
-        };
-        // Последний столбец лестничной клетки, за ним стена.
-        let wide = i32::from(climb == Climb::Turns);
-        let cu = if mid < 5 || (w <= 14 && self.r.chance(0.8)) { 1 } else if w >= 17 && self.r.chance(0.5) { self.r.range(5, mid + 1) } else { mid };
-        // Над лестницей у края вальма слишком низкая: на чердак не выйти.
-        let look = &Look { top: if cu == 1 && look.top == Top::Hip { Top::Gable } else { look.top }, ..*look };
-        let left = (cu >= 5).then_some((1, cu - 2));
-        let ce = cu + 1 + wide;
-        let right = (ce + 2, w - 2);
-        let mut cuts = vec![Split::Two];
-        if d >= 9 {
-            cuts.push(Split::Three);
-        }
-        if d >= 11 {
-            cuts.extend([Split::Four, Split::Three]);
-        }
-        if d >= 12 {
-            cuts.extend([Split::Tee, Split::Tee]);
-        }
-        let cut = self.r.pick(&cuts);
-        let tee = if cut == Split::Tee { self.r.range(6, d - 5) } else { 0 };
-        // Верхние этажи отступают от двора: на уступе терраса.
-        let step = if lone && !sloped && floors >= 5 && d >= 14 && cut != Split::Tee && self.r.chance(0.4) { floors - self.r.range(1, 4) } else { floors + 1 };
-        let set = self.r.range(3, 5);
-        let full = d;
-        let kind = if floors <= 2 && !shops { Kind::Village } else { Kind::Flat };
-        let shop = [shops && self.r.chance(0.7), shops && self.r.chance(0.45)];
-        // Арка во двор вместо левой квартиры первого этажа.
-        let arch = left.filter(|_| floors > 2 && cut != Split::Tee && self.r.chance(0.16)).map(|l| if l.1 - l.0 >= 6 { 3 } else { l.1 });
-        let wins = |u: i32| look.panes.at(u, w) && !(cu - 1..=ce + 1).contains(&u);
-        let ends = |v: i32| lone && look.panes.at(v, full);
-        let pier = |along: bool, k: i32| if along { !wins(k) } else { !ends(k) };
-        let bay = |front: bool, u: i32, v: i32| {
-            if front {
-                if wins(u) || (cut == Split::Tee && v > 0 && look.panes.at(u, w)) { Bay::Pane } else { Bay::Pier }
-            } else if !lone {
-                Bay::Blind
-            } else if ends(v) {
-                Bay::Pane
-            } else {
-                Bay::Pier
-            }
-        };
-        if !lone && floors > 1 {
-            self.sides.extend([(0, -1), (w - 1, 1)].map(|(u, out)| Side { p, u, out, d, floors, look: *look }));
-        }
-        for f in 0..=floors {
-            let y = G + 1 + f * FLOOR;
-            let d = if f.min(floors - 1) >= step { full - set } else { full };
-            let hall = if cut == Split::Tee { tee } else { d - 1 };
-            if f == step {
-                // Терраса: кровля нижнего этажа с парапетом.
-                for u in 0..w {
-                    for v in d..full {
-                        let edge = u == 0 || u == w - 1 || v == full - 1;
-                        self.put(p, u, y - 1, v, if edge { look.trim } else { B::Roof });
-                        if edge {
-                            self.put(p, u, y, v, look.wall);
-                        }
-                    }
-                }
-            }
-            for u in 0..w {
-                for v in 0..d {
-                    let front = v == 0 || v == d - 1;
-                    let edge = front || u == 0 || u == w - 1;
-                    let (k, len) = if front { (u, w) } else { (v, d) };
-                    let side = bay(front, u, v);
-                    self.put(p, u, y - 1, v, if edge { look.skin(k, len, f.min(floors - 1), if f == floors { 2 } else { -1 }, floors, side) } else if f < floors { B::Floor } else if matches!(look.top, Top::Flat | Top::Cornice) { B::Roof } else { B::Floor });
-                    if f == floors {
-                        continue;
-                    }
-                    let core = (u == cu - 1 || u == ce + 1) && v < hall || (v == hall && (cu - 1..=ce + 1).contains(&u));
-                    for h in 0..3 {
-                        let pane = h >= 1 && edge && side == Bay::Pane;
-                        let b = if pane { B::Glass } else if edge { look.skin(k, len, f, h, floors, side) } else if core { B::Wallpaper } else { B::Air };
-                        self.put(p, u, y + h, v, b);
-                    }
-                }
-            }
-            if f == floors {
-                break;
-            }
-            if cut != Split::Tee {
-                // Окно на лестнице.
-                self.put(p, cu, y + 1, d - 1, B::Glass);
-            }
-            let mut units: Vec<Unit> = vec![];
-            for (side, span) in [(0, left), (1, Some(right))] {
-                let Some((a, b)) = span.filter(|s| s.1 - s.0 >= 2) else { continue };
-                let (wall, dir) = if side == 0 { (cu - 1, (-1, 0)) } else { (ce + 1, (1, 0)) };
-                // У двери бывает лестница: ступени и проём занимают v со 2 по 4.
-                let door = |c: &mut City, lo: i32, hi: i32| {
-                    let can: Vec<i32> = (lo..=hi.min(hall - 1)).filter(|v| (side == 1 && wide == 0) || !(2..=4).contains(v)).collect();
-                    (!can.is_empty()).then(|| (wall, c.r.pick(&can)))
-                };
-                let split = cut == Split::Four || (cut == Split::Three && (side == 1) == (floors % 2 == 0));
-                let mut parts = vec![];
-                if cut == Split::Tee {
-                    parts.push((1, hall - 1));
-                } else if split && d >= 9 {
-                    let s = if d >= 12 { self.r.range(d / 2 - 1, d / 2 + 1) } else { d / 2 };
-                    parts.extend([(1, s - 1), (s + 1, d - 2)]);
-                } else {
-                    parts.push((1, d - 2));
-                }
-                // Если к половине не подойти с лестницы, сторона остаётся целой.
-                let mut doors: Vec<Option<(i32, i32)>> = vec![];
-                for q in &parts {
-                    doors.push(door(self, q.0, q.1));
-                }
-                if doors.iter().any(|d| d.is_none()) {
-                    parts = vec![(1, if cut == Split::Tee { hall - 1 } else { d - 2 })];
-                    doors = vec![door(self, 5, d - 3)];
-                }
-                for (q, door) in parts.into_iter().zip(doors) {
-                    if q.1 < d - 2 {
-                        for u in a..=b {
-                            for h in 0..3 {
-                                self.put(p, u, y + h, q.1 + 1, B::Wallpaper);
-                            }
-                        }
-                    }
-                    if let Some(door) = door {
-                        units.push(Unit { r: Rect::new(a, q.0, b, q.1), door, dir });
-                    }
-                }
-            }
-            if cut == Split::Tee {
-                let u = self.r.range(cu, ce + 1);
-                units.push(Unit { r: Rect::new(1, hall + 1, w - 2, d - 2), door: (u, hall), dir: (0, 1) });
-            }
-            for un in units {
-                let side = usize::from(un.r.x0 > cu);
-                let mut area = un.r;
-                if let Some(n) = arch.filter(|_| f == 0 && side == 0 && area.x0 == 1) {
-                    self.archway(p, y, n, d, look.base);
-                    if n >= un.r.x1 {
-                        continue;
-                    }
-                    area.x0 = n + 2;
-                }
-                if f == 0 && shop[side] && area.z0 == 1 && cut != Split::Tee && area.w() >= 3 {
-                    self.storefront(p, y, area);
-                    continue;
-                }
-                self.home(p, un.door.0, y, un.door.1);
-                let at = (un.door.0 + un.dir.0, un.door.1 + un.dir.1);
-                let shared = area.w() * area.d() >= 40 && look.wall != look.trim && matches!(look.top, Top::Gable | Top::Hip | Top::Mansard) && kind == Kind::Flat && self.r.chance(0.35);
-                self.dwell(p, y, area, Entry { at, dir: un.dir, pier: &pier, shared }, kind);
-                if f > 0 {
-                    self.porch(p, y, area, d, f, look);
-                }
-                if f > 0 && look.oriel && area.z0 == 1 {
-                    self.oriel(p, y, area, look);
-                }
-                // Выход на террасу из задней квартиры.
-                if f == step && area.z1 == d - 2 {
-                    let open = |c: &City, u: i32, v: i32| (0..2).all(|h| c.look(p, u, y + h, v) == B::Air);
-                    let mut can: Vec<i32> = (area.x0..=area.x1).filter(|&u| open(self, u, d - 2)).collect();
-                    if can.is_empty() {
-                        // Вся стена заставлена: мебель перед дверью убирают.
-                        can = (area.x0..=area.x1).filter(|&u| self.look(p, u, y, d - 2) != B::Wallpaper && open(self, u, d - 3)).collect();
-                    }
-                    if !can.is_empty() {
-                        let u = self.r.pick(&can);
-                        self.door(p, u, y, d - 1);
-                        self.clear_away(p, u, y, d - 2);
-                    }
-                }
-                self.theme = Theme::Plain;
-            }
-        }
-        self.cellar(p, w, d, (cu, ce), arch.is_some());
-        // Лестница доходит до крыши или до чердака.
-        let attic = sloped;
-        let up = floors > 2 || attic;
-        for f in -1..floors {
-            if f + 1 < floors || up {
-                let (at, dir) = match climb {
-                    Climb::Ahead => ((cu, 2), (0, 1)),
-                    Climb::Back => ((cu, 4), (0, -1)),
-                    Climb::Turns if f % 2 == 0 => ((cu, 2), (0, 1)),
-                    Climb::Turns => ((ce, 4), (0, -1)),
-                };
-                self.flight(p, G + 1 + f * FLOOR, at, dir);
-            }
-        }
-        // Дальше всё о крыше, а она начинается там, где кончается верхний этаж.
-        let d = if step < floors { full - set } else { full };
-        self.entry(p, cu + 1, G + 1, 0, if kind == Kind::Village { 0.3 } else { 0.35 });
-        // Козырёк над входом.
-        if self.r.chance(0.75) {
-            let b = self.r.pick(&[B::Concrete, B::Metal, look.trim]);
-            for u in cu..=ce + 1 {
-                if self.look(p, u, G + 4, -1) == B::Air {
-                    self.put(p, u, G + 4, -1, b);
-                }
-            }
-        }
-        let y = G + 1 + floors * FLOOR;
-        if attic {
-            self.roof(p, (w, d), y, look.top, look.tiles, look.wall);
-            // Слуховые окна на оба ската: с крыши есть путь назад.
-            for (v, u) in [(3, self.r.range(4, w - 4)), (d - 4, self.r.range(4, w - 4))] {
-                if let Some(h) = (y + 2..y + 5).find(|&h| self.look(p, u, h, v) == look.tiles) {
-                    self.put(p, u, h, v, B::Glass);
-                    self.put(p, u + 1, h, v, B::Glass);
-                }
-            }
-            self.loft(p, (w, d), y, (cu, ce), kind);
-            return;
-        }
-        for u in 0..w {
-            for v in 0..d {
-                if u == 0 || u == w - 1 || v == 0 || v == d - 1 {
-                    self.put(p, u, y, v, look.wall);
-                }
-            }
-        }
-        if look.top == Top::Cornice {
-            for u in -1..=w {
-                for v in [-1, d] {
-                    if self.look(p, u, y - 1, v) == B::Air {
-                        self.put(p, u, y - 1, v, look.trim);
-                        self.over(p, u, v);
-                    }
-                }
-            }
-        }
-        if floors > 2 && step > floors && self.r.chance(0.6) {
-            let u = if self.r.chance(0.5) { 1 } else { w - 2 };
-            self.escape(p, u, d, floors);
-        }
-        if floors > 2 {
-            // Будка над лестницей.
-            for u in cu - 1..=ce + 1 {
-                for v in 0..=6 {
-                    let edge = u == cu - 1 || u == ce + 1 || v == 0 || v == 6;
-                    for h in 0..3 {
-                        if edge {
-                            self.put(p, u, y + h, v, look.wall);
-                        }
-                    }
-                    self.put(p, u, y + 3, v, B::Roof);
-                }
-            }
-            self.door(p, cu + 1, y, 6);
-        }
-    }
-
     /// Окна в торцах, которые остались открытыми, когда квартал застроен.
     pub(crate) fn open_sides(&mut self) {
         for s in std::mem::take(&mut self.sides) {
@@ -562,47 +270,68 @@ impl City {
         }
     }
 
-    /// Проезд во двор под домом: n клеток от торца, стены по бокам остаются.
-    fn archway(&mut self, p: Pen, y: i32, n: i32, d: i32, wall: B) {
-        for v in 0..d {
-            for u in 1..=n {
-                self.put(p, u, y - 1, v, B::Asphalt);
-                for h in 0..3 {
-                    self.put(p, u, y + h, v, B::Air);
-                }
-            }
-            for h in 0..3 {
-                if self.look(p, n + 1, y + h, v) != B::Glass {
-                    self.put(p, n + 1, y + h, v, wall);
-                }
-            }
-        }
-    }
-
-    /// Магазин, кафе или аптека: витрина и свой вход с улицы.
-    pub(crate) fn storefront(&mut self, p: Pen, y: i32, area: Rect) {
-        let full = self.r.chance(0.6);
+    /// Магазин, кафе или аптека: витрина и свой вход с улицы. more — подсобки за стеной, high — зал в два этажа.
+    pub(crate) fn storefront(&mut self, p: Pen, y: i32, area: Rect, more: &[Rect], high: bool) {
+        let full = high || self.r.chance(0.6);
+        let floor = self.r.pick(&[B::Tile, B::Tile, B::Lino, B::Granite]);
+        let open = |c: &City, u: i32| (0..2).all(|h| c.look(p, u, y + h, area.z0) == B::Air);
         for u in area.x0..=area.x1 {
+            for v in area.z0..=area.z1 {
+                if self.look(p, u, y - 1, v).floor() {
+                    self.put(p, u, y - 1, v, floor);
+                }
+            }
+            // Срезанный угол остаётся стеной.
+            if !open(self, u) {
+                continue;
+            }
             for h in 0..3 {
-                let pane = if full { h < 2 } else { h == 1 || h == 2 };
+                let pane = if high { true } else if full { h < 2 } else { h > 0 };
                 self.put(p, u, y + h, 0, if pane && (u - area.x0) % 5 != 4 { B::Glass } else { B::Concrete });
             }
-            for v in area.z0..=area.z1 {
-                self.put(p, u, y - 1, v, B::Tile);
-            }
         }
-        let u = self.r.range(area.x0, area.x1 + 1);
+        let can: Vec<i32> = (area.x0..=area.x1).filter(|&u| open(self, u)).collect();
+        let u = self.r.pick(&can);
         self.door(p, u, y, 0);
         self.put(p, u, y + 2, 0, B::Concrete);
         // Навес над витриной.
         if self.r.chance(0.6) {
             for u in area.x0..=area.x1 {
-                if self.look(p, u, y + 3, -1) == B::Air {
+                if self.look(p, u, y + 3, -1) == B::Air && self.look(p, u, y + 3, 0) != B::Air {
                     self.put(p, u, y + 3, -1, B::Cloth);
                 }
             }
         }
-        let rm = Room::new(area, vec![(u, area.z0)]);
+        let mut keep = vec![(u, area.z0)];
+        for q in more {
+            // Подсобка: дверь сквозь общую стену.
+            let mut can = vec![];
+            for u in q.x0..=q.x1 {
+                for v in q.z0..=q.z1 {
+                    for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let free = |k: i32| (0..2).all(|h| self.look(p, u + a * k, y + h, v + b * k) == B::Air);
+                        if !q.has(u + a, v + b) && area.has(u + 2 * a, v + 2 * b) && free(0) && free(2) && self.look(p, u + a, y, v + b) == B::Wallpaper {
+                            can.push(((u, v), (u + a, v + b), (u + 2 * a, v + 2 * b)));
+                        }
+                    }
+                }
+            }
+            if can.is_empty() {
+                for u in q.x0..=q.x1 {
+                    (q.z0..=q.z1).for_each(|v| (0..3).for_each(|h| self.put(p, u, y + h, v, B::Wallpaper)));
+                }
+                continue;
+            }
+            let (s, w, n) = self.r.pick(&can);
+            self.entry(p, w.0, y, w.1, 0.3);
+            keep.push(n);
+            let rm = Room::new(*q, vec![s]);
+            for _ in 0..(q.w() * q.d() / 9).clamp(2, 6) {
+                let b = self.r.pick(&[B::Crate, B::Shelf, B::Crate, B::Cabinet, B::Fridge]);
+                self.wallside(p, y, &rm, b, Kind::Shop);
+            }
+        }
+        let rm = Room::new(area, keep);
         if area.w() * area.d() >= 34 && self.r.chance(0.6) { self.shelves(p, y, rm, Kind::Shop) } else { self.parlour(p, y, rm) }
     }
 
@@ -774,72 +503,9 @@ impl City {
         }
     }
 
-    // ---------- Крыши ----------
-
     /// Столбец занят: сюда не растёт листва.
-    fn over(&mut self, p: Pen, u: i32, v: i32) {
+    pub(crate) fn over(&mut self, p: Pen, u: i32, v: i32) {
         self.build(p.rect((u, v), (u, v)));
-    }
-
-    /// Скатная крыша над перекрытием; y — первая клетка чердака. Свес на блок во все стороны.
-    pub(crate) fn roof(&mut self, p: Pen, (w, d): (i32, i32), y: i32, top: Top, tiles: B, wall: B) {
-        for u in -1..=w {
-            for v in -1..=d {
-                let across = (v + 1).min(d - v);
-                let i = match top {
-                    Top::Gable => across,
-                    Top::Hip => across.min(u + 1).min(w - u),
-                    _ => match across.min(u + 1).min(w - u) {
-                        0 => 0,
-                        1 => 3,
-                        _ => 4,
-                    },
-                };
-                let h = y - 1 + i;
-                let out = u < 0 || v < 0 || u == w || v == d;
-                if out && self.look(p, u, h, v) != B::Air {
-                    continue;
-                }
-                self.put(p, u, h, v, tiles);
-                if out {
-                    self.over(p, u, v);
-                    continue;
-                }
-                let edge = u == 0 || u == w - 1 || v == 0 || v == d - 1;
-                for k in y..h {
-                    let b = if !edge {
-                        B::Air
-                    } else if top == Top::Mansard {
-                        // Окна мансарды: по карнизу в них можно залезть.
-                        let k0 = if v == 0 || v == d - 1 { u } else { v };
-                        if k <= y + 1 && k0 % 4 == 2 { B::Glass } else { tiles }
-                    } else if k == y + 1 && v == d / 2 {
-                        B::Glass
-                    } else {
-                        wall
-                    };
-                    self.put(p, u, k, v, b);
-                }
-            }
-        }
-    }
-
-    /// Чердак: хлам жильцов там, где можно выпрямиться.
-    pub(crate) fn loft(&mut self, p: Pen, (w, d): (i32, i32), y: i32, (cu, ce): (i32, i32), kind: Kind) {
-        let n = self.r.range(1, 4);
-        for _ in 0..n * 6 {
-            let (u, v) = (self.r.range(2, w - 2), self.r.range(3, d - 3));
-            let near = (cu - 1..=ce + 1).contains(&u) && v <= 6;
-            let free = (-1..=1).all(|a| (-1..=1).all(|b| (0..2).all(|h| self.look(p, u + a, y + h, v + b) == B::Air)));
-            if near || !free {
-                continue;
-            }
-            let b = self.r.pick(&[B::Crate, B::Crate, B::Shelf, B::Wardrobe]);
-            self.loot(p, u, y, v, b, kind);
-            if b != B::Crate {
-                self.put(p, u, y + 1, v, b);
-            }
-        }
     }
 
     // ---------- Частные дома ----------
@@ -895,7 +561,7 @@ impl City {
         let area = Rect::new(1, at.1, w - 2, d - 2);
         let pier = |along: bool, k: i32| !panes.at(k, if along { w } else { d });
         // Изба: печь посередине. Стоит на стыке, поэтому сначала она, потом комнаты вокруг.
-        self.dwell(p, y, area, Entry { at, dir: (0, 1), pier: &pier, shared: false }, Kind::Village);
+        self.dwell(p, y, area, Entry { at, dir: (0, 1), pier: &pier, shared: false, more: &[] }, Kind::Village);
         let top = self.r.pick(&[Top::Gable, Top::Gable, Top::Hip]);
         self.roof(p, (w, d), y + 4, top, tiles, wall);
         if self.r.chance(0.6) {
@@ -1034,7 +700,7 @@ impl City {
                     } else if flat {
                         let pier = |along: bool, k: i32| !along || !look.panes.at(k, w);
                         let dir = if v0 == 1 { (0, -1) } else { (0, 1) };
-                        self.dwell(p, y, area, Entry { at: (du, near), dir, pier: &pier, shared: false }, kind);
+                        self.dwell(p, y, area, Entry { at: (du, near), dir, pier: &pier, shared: false, more: &[] }, kind);
                         if f > 0 {
                             self.porch(p, y, area, d, f, look);
                         }

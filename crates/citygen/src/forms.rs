@@ -149,7 +149,7 @@ impl City {
                 }
                 self.home(p, door.0, y, door.1);
                 let at = (door.0 + dir.0, door.1 + dir.1);
-                self.dwell(p, y, area, Entry { at, dir, pier: &pier, shared: false }, Kind::Flat);
+                self.dwell(p, y, area, Entry { at, dir, pier: &pier, shared: false, more: &[] }, Kind::Flat);
                 if f > 0 {
                     self.porch(p, y, area, d, f, look);
                 }
@@ -225,12 +225,12 @@ impl City {
             units.push((Rect::new(w - 6, 7, w - 2, d - 8), (w - 7, self.r.pick(&sides)), (1, 0)));
             for (area, door, dir) in units {
                 if f == 0 && area.z0 == 1 && shops && self.r.chance(0.7) {
-                    self.storefront(p, y, area);
+                    self.storefront(p, y, area, &[], false);
                     continue;
                 }
                 self.home(p, door.0, y, door.1);
                 let at = (door.0 + dir.0, door.1 + dir.1);
-                self.dwell(p, y, area, Entry { at, dir, pier: &pier, shared: false }, Kind::Flat);
+                self.dwell(p, y, area, Entry { at, dir, pier: &pier, shared: false, more: &[] }, Kind::Flat);
                 if f > 0 {
                     self.porch(p, y, area, d, f, look);
                 }
@@ -346,7 +346,7 @@ impl City {
                 let u = self.r.range(a, b + 1);
                 (1..3).for_each(|h| self.put(p, u, y + h, wall, look.wall));
                 self.home(p, u, y, wall);
-                self.dwell(p, y, Rect::new(a, 1, b, wall - 1), Entry { at: (u, wall - 1), dir: (0, -1), pier: &pier, shared: false }, Kind::Flat);
+                self.dwell(p, y, Rect::new(a, 1, b, wall - 1), Entry { at: (u, wall - 1), dir: (0, -1), pier: &pier, shared: false, more: &[] }, Kind::Flat);
                 if f > 0 && look.balcony != Balcony::None {
                     self.porch(p, y, Rect::new(a, 1, b, wall - 1), d, f, look);
                 }
@@ -384,7 +384,7 @@ impl City {
             self.inner_wall(p, y, (3, 1), (3, d - 2));
             let v = self.r.range(1, d - 1);
             self.door(p, 3, y, v);
-            self.level(p, y, Rect::new(4, 1, w - 2, d - 2), Entry { at: (4, v), dir: (1, 0), pier: &pier, shared: false }, f > 0);
+            self.level(p, y, Rect::new(4, 1, w - 2, d - 2), Entry { at: (4, v), dir: (1, 0), pier: &pier, shared: false, more: &[] }, f > 0);
             if f > 0 && look.oriel {
                 self.oriel(p, y, Rect::new(4, 1, w - 2, d - 2), look);
             } else if f > 0 {
@@ -398,7 +398,7 @@ impl City {
         }
         let y = G + 1 + floors * FLOOR;
         self.roof(p, (w, d), y, look.top, look.tiles, look.wall);
-        self.loft(p, (w, d), y, (1, 2), Kind::Village);
+        self.loft(p, Rect::new(0, 0, w - 1, d - 1), y, Rect::new(0, 0, 3, 6), Kind::Village);
         for u in 1..=3 {
             if self.look(p, u, G + 4, -1) == B::Air {
                 self.put(p, u, G + 4, -1, look.trim);

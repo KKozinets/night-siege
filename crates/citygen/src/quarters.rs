@@ -6,6 +6,7 @@
 use crate::city::*;
 use crate::houses::*;
 use crate::roads::*;
+use crate::section::Build;
 use crate::sights::Sight;
 use world::*;
 
@@ -470,7 +471,7 @@ impl City {
                 _ => 3,
             };
             self.take(lot, front, 3, 1);
-            self.section(lot, front, floors, look, false, false);
+            self.section(lot, front, floors, look, Build::default());
             self.sign(lot, front, Kind::Flat, floors, what);
             return;
         }
@@ -524,7 +525,7 @@ impl City {
             } else {
                 (c.r.range(3, (10 - far / 25).max(5)), Look::new(&mut c.r, Era::Rent))
             };
-            c.section(r, face, f, &look, true, false);
+            c.section(r, face, f, &look, Build { shops: true, lone: false, yard: 0 });
             c.sign(r, face, Kind::Flat, f, "дом");
             if f < 9 && c.r.chance(0.5) {
                 c.wing(b, r, face, f, &look, "дом");
@@ -534,7 +535,7 @@ impl City {
         });
         self.within(b, 3, [0, 2], |r| (r.range(13, 18), r.range(9, 13)), |c, r, face| {
             let (f, look) = (c.r.range(3, 7), Look::new(&mut c.r, Era::Rent));
-            c.section(r, face, f, &look, false, true);
+            c.section(r, face, f, &look, Build { shops: false, lone: true, yard: 2 });
             c.sign(r, face, Kind::Flat, f, "флигель");
         });
         self.junk(b, 6);
@@ -554,7 +555,7 @@ impl City {
         let house = |c: &mut City, r: Rect, face: u8, lone: bool| {
             let wood = c.r.chance(if barracks { 0.8 } else { 0.12 });
             let (f, look) = if wood { (c.r.range(2, 4), Look::new(&mut c.r, Era::Barrack)) } else { (c.r.range(2, 6), Look::new(&mut c.r, Era::Old)) };
-            c.section(r, face, f, &look, f > 2 && !wood, lone);
+            c.section(r, face, f, &look, Build { shops: f > 2 && !wood, lone, yard: 0 });
             c.sign(r, face, Kind::Flat, f, if wood { "барак" } else { "старый дом" });
             if !lone && f > 2 && c.r.chance(0.35) {
                 c.wing(b, r, face, f, &look, "старый дом");
@@ -594,7 +595,7 @@ impl City {
         let tower = |c: &mut City, r: Rect, face: u8| {
             let (f, look) = (c.r.range(9, 15), Look::new(&mut c.r, Era::Tower));
             let shops = c.r.chance(0.3);
-            c.section(r, face, f, &look, shops, true);
+            c.section(r, face, f, &look, Build { shops, lone: true, yard: 2 });
             c.sign(r, face, Kind::Flat, f, "башня");
         };
         let star = |c: &mut City, r: Rect, face: u8| {
@@ -656,7 +657,7 @@ impl City {
     /// Подъезд панельного дома. Если он вровень с прошлым, их подвалы соединены.
     fn stair(&mut self, r: Rect, face: u8, home: &mut Slab) {
         let shops = self.r.chance(0.12);
-        self.section(r, face, home.floors, &home.look, shops, false);
+        self.section(r, face, home.floors, &home.look, Build { shops, lone: false, yard: 1 });
         self.sign(r, face, Kind::Flat, home.floors, if home.floors < 6 { "пятиэтажка" } else { "панельный дом" });
         if let Some(q) = home.last {
             let (a, b) = if q.x0 < r.x0 || q.z0 < r.z0 { (q, r) } else { (r, q) };
@@ -677,9 +678,9 @@ impl City {
             return self.rows(b);
         }
         let size = |r: &mut Rng, left: i32| {
-            (left >= 14).then(|| {
-                let w = r.range(14, 17).min(left);
-                Size { w: if left - w < 14 { left.min(20) } else { w }, deep: vec![r.range(18, 24), 17, 15], back: 0 }
+            (left >= 16).then(|| {
+                let w = r.range(18, 23).min(left);
+                Size { w: if left - w < 16 { left.min(25) } else { w }, deep: vec![r.range(20, 27), 20, 18], back: 0 }
             })
         };
         self.along(b, 7, 0, size, |c, r, face| {
@@ -903,7 +904,7 @@ impl City {
                 }
             }
             self.take(Self::wide(hall, face, 2), face, 0, 4);
-            let look = Look { wall: B::BrickY, base: B::Concrete, trim: B::BrickW, panes: Panes::Pair, skin: Skin::Corners, top: Top::Flat, tiles: B::RoofR, balcony: Balcony::None, back: false, oriel: false };
+            let look = Look { wall: B::BrickY, base: B::Concrete, trim: B::BrickW, panes: Panes::Pair, skin: Skin::Corners, top: Top::Flat, tiles: B::RoofR, balcony: Balcony::None, back: false, oriel: false, soft: false };
             self.corridor(hall, face, 4, &look, Kind::School);
             self.name(hall, Kind::School, 4, "ратуша", "Соборная площадь");
             let p = Pen::new(hall, face);
