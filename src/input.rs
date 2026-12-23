@@ -1,5 +1,6 @@
 //! Мышь и клавиатура: собирает действия и каждый кадр отдаёт готовый `sim::Input`. Какая клавиша что делает, знает `keys`.
 //! Разовое нажатие отдаётся ровно один раз, дальше до шага партии его хранит `net::Client`.
+use lang::{Word::{self, Same, Text}, key};
 use crate::{keys::{Action, SLOTS}, session::{Me, QUICK, Session}, settings::Settings, ui::Fonts};
 use bevy::{input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll}, prelude::*};
 use sim::{Input, Item};
@@ -18,34 +19,34 @@ pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode:
 /// Клавиша на странице «Управление»: своя у действия или одна для всех.
 pub enum Hold {
     Own(Action),
-    Fixed(&'static str),
+    Fixed(Word),
 }
 use Hold::{Fixed, Own};
 
 /// Управление для экрана помощи.
-pub const HELP: [(&[Hold], &str); 22] = [
-    (&[Own(Action::Ahead), Own(Action::Left), Own(Action::Back), Own(Action::Right)], "Идти"),
-    (&[Own(Action::Run)], "Бежать: быстро устаёте, вас слышно"),
-    (&[Own(Action::Crouch)], "Пригнуться: хуже видно, шагов не слышно"),
-    (&[Own(Action::Crawl)], "Ползти: видно хуже всего"),
-    (&[Own(Action::Jump)], "Прыгнуть, перелезть, вверх по лестнице"),
-    (&[Own(Action::Use)], "Открыть, взять. Держать: обыскать, взломать"),
-    (&[Own(Action::Board)], "Прибить доску к двери или окну"),
-    (&[Own(Action::Light)], "Фонарик: видно вам, видно и вас"),
-    (&[Own(Action::Sleep)], "Лечь спать"),
-    (&[Own(Action::Look)], "Осмотреть себя: держать"),
-    (&[Own(Action::Strike)], "Ударить, выстрелить. Лук: держать и отпустить"),
-    (&[Own(Action::Throw), Own(Action::Toss)], "Бросить. Выбрать, что бросать"),
-    (&[Own(Action::Reload)], "Перезарядить, убрать осечку"),
-    (&[Own(Action::Blast)], "Взорвать свои заряды"),
-    (&[Own(Action::Melee), Own(Action::Bow), Own(Action::Gun)], "Холодное, лук, огнестрел. Ещё раз: следующее"),
-    (&[Fixed("Колесо")], "Сменить оружие"),
-    (&[Own(Action::Eat), Own(Action::Drink), Own(Action::Heal)], "Поесть, попить, лечиться"),
-    (&[Own(Action::Bag)], "Сумка: время идёт, пока она открыта"),
-    (&[Own(Action::Drop)], "Выбросить то, что в руках или выбрано в сумке"),
-    (&[Own(Action::Journal)], "Записки"),
-    (&[Own(Action::Map)], "Карта города: где вы и остальные"),
-    (&[Fixed("Esc")], "Пауза"),
+pub const HELP: [(&[Hold], lang::Key); 22] = [
+    (&[Own(Action::Ahead), Own(Action::Left), Own(Action::Back), Own(Action::Right)], key!("help.walk")),
+    (&[Own(Action::Run)], key!("help.run")),
+    (&[Own(Action::Crouch)], key!("help.crouch")),
+    (&[Own(Action::Crawl)], key!("help.crawl")),
+    (&[Own(Action::Jump)], key!("help.jump")),
+    (&[Own(Action::Use)], key!("help.use")),
+    (&[Own(Action::Board)], key!("help.board")),
+    (&[Own(Action::Light)], key!("help.light")),
+    (&[Own(Action::Sleep)], key!("act.sleep")),
+    (&[Own(Action::Look)], key!("help.look")),
+    (&[Own(Action::Strike)], key!("help.strike")),
+    (&[Own(Action::Throw), Own(Action::Toss)], key!("help.throw")),
+    (&[Own(Action::Reload)], key!("help.reload")),
+    (&[Own(Action::Blast)], key!("help.blast")),
+    (&[Own(Action::Melee), Own(Action::Bow), Own(Action::Gun)], key!("help.weapons")),
+    (&[Fixed(Text(key!("ui.wheel")))], key!("help.swap")),
+    (&[Own(Action::Eat), Own(Action::Drink), Own(Action::Heal)], key!("help.care")),
+    (&[Own(Action::Bag)], key!("help.bag")),
+    (&[Own(Action::Drop)], key!("help.drop")),
+    (&[Own(Action::Journal)], key!("act.journal")),
+    (&[Own(Action::Map)], key!("help.map")),
+    (&[Fixed(Same("Esc"))], key!("help.pause")),
 ];
 
 #[derive(Resource, Default)]

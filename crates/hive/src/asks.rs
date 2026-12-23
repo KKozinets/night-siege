@@ -3,6 +3,7 @@
 //! Отвечает снимок: карта знаний в ту секунду, когда ушло донесение, и план города, каким он был до партии.
 //! Самой игры здесь нет, поэтому и настоящему месту человека взяться неоткуда (U-02). По той же причине выходы и дороги
 //! берутся из нетронутого города: заколоченная дверь или выбитое окно выдали бы дом, который тела ещё не видели.
+use lang::t;
 use crate::brief::{house, square};
 use crate::know::{Contact, Heard, Knowledge, Mark, RUN, flat};
 use crate::link::{Limit, Usage};
@@ -34,18 +35,18 @@ pub fn tools() -> [(&'static str, &'static str, Value); 3] {
     [
         (
             "houses",
-            "Все здания квадрата: номер, название, этажи, вероятность, что человек там, и когда обыскивали. Спрашивай, если стаю надо послать в квадрат, а его зданий нет в донесении. Каждый круг вопросов стоит нескольких секунд, поэтому спрашивай, только когда без ответа не выбрать приказ, и всё нужное сразу.",
-            args(json!({ "square": text("Квадрат, например C4") })),
+            t!("ask.houses_about"),
+            args(json!({ "square": text(t!("ask.square_about")) })),
         ),
         (
             "house",
-            "Что улей знает об одном здании: вероятность, обыск, кого и что там видели и слышали, выходы по плану города, проходы в соседние дома, стаи рядом. Спрашивай перед осадой дома, выходов которого нет в донесении.",
-            args(json!({ "number": { "type": "integer", "description": "Номер здания" } })),
+            t!("ask.house_about"),
+            args(json!({ "number": { "type": "integer", "description": t!("ask.number_about") } })),
         ),
         (
             "route",
-            "Дорога тел по улицам: сколько идти, через какие мосты и квадраты, и за сколько её пробежит человек. Спрашивай, чтобы выбрать, какая стая успеет раньше.",
-            args(json!({ "from": text("Откуда: стая P3, здание 12, квадрат C4, мост M2 или точка 130,210"), "to": text("Куда, так же") })),
+            t!("ask.route_about"),
+            args(json!({ "from": text(t!("ask.from_about")), "to": text(t!("ask.to_about")) })),
         ),
     ]
 }
@@ -72,7 +73,7 @@ impl Town {
             line: house(v.c, i),
             r: p.r,
             district: v.c.district((p.r.x0 + p.r.x1) / 2, (p.r.z0 + p.r.z1) / 2),
-            links: k.links[i].iter().map(|(n, c)| format!("здание {} ({})", n + 1, if c[1] < G { "подвал" } else { "верхом" })).collect(),
+            links: k.links[i].iter().map(|(n, c)| t!("spot.linked", n = n + 1, way = if c[1] < G { t!("spot.cellar") } else { t!("spot.roof") })).collect(),
         });
         Town { seed, houses: houses.collect(), bridges: v.c.bridges.clone(), pace, plan: OnceLock::new() }
     }
@@ -208,7 +209,7 @@ impl Desk {
             "houses" => self.houses(&word(args, "square")),
             "house" => self.house(&word(args, "number")),
             "route" => self.route(&word(args, "from"), &word(args, "to")),
-            _ => Err(format!("такого вопроса нет: {tool}")),
+            _ => Err(t!("ask.unknown", tool)),
         }
     }
 
@@ -217,64 +218,64 @@ impl Desk {
     }
     /// Вероятность по каждому человеку.
     fn odds(&self, i: usize) -> String {
-        self.known.people.iter().map(|(who, inn, _)| if who.is_empty() { format!("{:.1}%", inn[i] * 100.0) } else { format!("человек{who} {:.1}%", inn[i] * 100.0) }).collect::<Vec<_>>().join(", ")
+        self.known.people.iter().map(|(who, inn, _)| if who.is_empty() { format!("{:.1}%", inn[i] * 100.0) } else { t!("ask.odds", who, odds = format_args!("{:.1}", inn[i] * 100.0)) }).collect::<Vec<_>>().join(", ")
     }
 
     fn houses(&self, q: &str) -> Result<String, String> {
-        let (name, at, _) = target(q, &self.town.bridges, |_| None).map_err(|_| format!("квадрат «{q}» не понят, нужен вид C4"))?;
+        let (name, at, _) = target(q, &self.town.bridges, |_| None).map_err(|_| t!("ask.bad_square", q))?;
         if !name.starts_with("квадрат") {
-            return Err(format!("квадрат «{q}» не понят, нужен вид C4"));
+            return Err(t!("ask.bad_square", q));
         }
         let q = square(at[0], at[2]);
         let best = |i: usize| self.known.people.iter().map(|p| p.1[i]).fold(0.0, f32::max);
         let mut all: Vec<(f32, usize)> = self.town.houses.iter().enumerate().filter(|(_, h)| square((h.r.x0 + h.r.x1) / 2, (h.r.z0 + h.r.z1) / 2) == q).map(|(i, _)| (best(i), i)).collect();
         if all.is_empty() {
-            return Ok(format!("В квадрате {q} зданий нет."));
+            return Ok(t!("ask.no_houses", q));
         }
         all.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        let mut s = format!("Квадрат {q}, зданий {}, вероятные первыми:", all.len());
+        let mut s = t!("ask.houses", q, n = all.len());
         for &(_, i) in all.iter().take(HOUSES) {
             s += &format!("\n{}: {}", self.town.houses[i].line, self.odds(i));
             if let Some(t) = self.known.searched[i] {
-                s += &format!(", обыскано {} с назад", self.ago(t));
+                s += &t!("report.searched", s = self.ago(t));
             }
         }
         if all.len() > HOUSES {
-            s += &format!("\nИ ещё {}, где он менее вероятен.", all.len() - HOUSES);
+            s += &t!("ask.more", n = all.len() - HOUSES);
         }
         Ok(s)
     }
 
     fn house(&self, n: &str) -> Result<String, String> {
-        let i = n.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&i| i < self.town.houses.len()).ok_or(format!("здания «{n}» нет, номера от 1 до {}", self.town.houses.len()))?;
+        let i = n.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&i| i < self.town.houses.len()).ok_or(t!("ask.no_house", n, max = self.town.houses.len()))?;
         let (h, k) = (&self.town.houses[i], &self.known);
         let inside = |c: Cell| h.r.has(c[0], c[2]);
         let floor = |c: Cell| (c[1] - G - 1).div_euclid(FLOOR) + 1;
-        let mut s = format!("Здание {}, {}, середина {},{}, стены {} на {} кл.", h.line, h.district, (h.r.x0 + h.r.x1) / 2, (h.r.z0 + h.r.z1) / 2, h.r.w(), h.r.d());
-        s += &format!("\nВероятность, что человек здесь: {}.", self.odds(i));
-        s += &k.searched[i].map_or("\nЕщё не обыскивали.".into(), |t| format!("\nОбыскали {} с назад, было пусто.", self.ago(t)));
+        let mut s = t!("ask.house", line = h.line, district = h.district, x = (h.r.x0 + h.r.x1) / 2, z = (h.r.z0 + h.r.z1) / 2, w = h.r.w(), d = h.r.d());
+        s += &t!("ask.house_odds", odds = self.odds(i));
+        s += &k.searched[i].map_or(t!("ask.never_searched").into(), |t| t!("ask.searched", s = self.ago(t)));
         for (who, _, c) in &k.people {
             if let Some(c) = c.filter(|c| inside(c.at)) {
-                s += &if c.now { format!("\nВидим здесь человека{who} сейчас, этаж {}.", floor(c.at)) } else { format!("\nВидели здесь человека{who} {} с назад, этаж {}.", self.ago(c.t), floor(c.at)) };
+                s += &if c.now { t!("ask.here_now", who, floor = floor(c.at)) } else { t!("ask.here_ago", who, s = self.ago(c.t), floor = floor(c.at)) };
             }
         }
         if let Some(t) = k.heard.filter(|t| t.site == i) {
-            s += &format!("\nОтсюда шумели {} с назад, этаж {}.", self.ago(t.t), floor(t.at));
+            s += &t!("ask.noise", s = self.ago(t.t), floor = floor(t.at));
         }
         // Шум уже назван, остались следы и трупы.
-        for m in k.marks.iter().rev().filter(|m| inside(m.at) && m.what != "шум").take(4) {
-            s += &format!("\n{} с назад: {}, этаж {}.", self.ago(m.t), m.what, floor(m.at));
+        for m in k.marks.iter().rev().filter(|m| inside(m.at) && m.what != t!("trace.noise")).take(4) {
+            s += &t!("ask.mark", s = self.ago(m.t), what = m.what, floor = floor(m.at));
         }
         let exits = &self.town.plan().exits[i];
-        s += &if exits.is_empty() { "\nВыходов на улицу по плану нет.".into() } else { format!("\nВыходы по плану города: {exits}.") };
+        s += &if exits.is_empty() { t!("ask.no_exits").into() } else { t!("ask.exits", exits) };
         if !h.links.is_empty() {
-            s += &format!("\nНе выходя на улицу можно попасть в: {}.", h.links.join("; "));
+            s += &t!("ask.links", houses = h.links.join("; "));
         }
         let gap = |p: V3| flat(p, [(p[0]).clamp(h.r.x0 as f32, h.r.x1 as f32), p[1], (p[2]).clamp(h.r.z0 as f32, h.r.z1 as f32)]);
         let mut near: Vec<_> = k.packs.iter().map(|p| (gap(p.0.at), p)).filter(|(d, p)| *d < CLOSE || p.2 == Some(i)).collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.0.g.cmp(&b.1.0.g)));
-        let near: Vec<String> = near.iter().take(6).map(|(d, (p, task, to))| format!("{} ({} тел, до стен {} кл.{})", p.g + 1, p.n, *d as i32, if *to == Some(i) { format!(", приказ: {task} здесь") } else { String::new() })).collect();
-        s += &if near.is_empty() { "\nСтай рядом нет.".into() } else { format!("\nСтаи рядом: {}.", near.join("; ")) };
+        let near: Vec<String> = near.iter().take(6).map(|(d, (p, task, to))| t!("ask.pack", n = p.g + 1, bodies = p.n, d = *d as i32, task = if *to == Some(i) { t!("ask.pack_task", task) } else { String::new() })).collect();
+        s += &if near.is_empty() { t!("ask.no_packs").into() } else { t!("ask.packs", packs = near.join("; ")) };
         Ok(s)
     }
 
@@ -283,8 +284,8 @@ impl Desk {
         let name = latin(at);
         let point = |c: Cell| Rect::new(c[0], c[2], c[0], c[2]);
         if let Some(n) = name.strip_prefix('P') {
-            let p = n.trim().parse::<usize>().ok().and_then(|n| self.known.packs.iter().find(|p| p.0.g + 1 == n)).ok_or(format!("стаи «{at}» нет"))?;
-            return Ok((format!("стая {}", p.0.g + 1), point(cell(p.0.at))));
+            let p = n.trim().parse::<usize>().ok().and_then(|n| self.known.packs.iter().find(|p| p.0.g + 1 == n)).ok_or(t!("ask.no_pack", at))?;
+            return Ok((t!("spot.pack", n = p.0.g + 1), point(cell(p.0.at))));
         }
         let (name, c, house) = target(at, &self.town.bridges, |n| self.town.houses.get(n).map(|h| h.r))?;
         Ok((name, house.map_or(point(c), |h| self.town.houses[h].r)))
@@ -293,7 +294,7 @@ impl Desk {
     fn route(&self, from: &str, to: &str) -> Result<String, String> {
         let ((a, ra), (b, rb)) = (self.end(from)?, self.end(to)?);
         let plan = self.town.plan();
-        let mut path = plan.path(&plan.beside(ra), &plan.beside(rb)).ok_or(format!("{a} — {b}: по улицам туда не дойти"))?;
+        let mut path = plan.path(&plan.beside(ra), &plan.beside(rb)).ok_or(t!("ask.no_road", a, b))?;
         path.reverse();
         let (mut squares, mut over): (Vec<String>, Vec<String>) = (vec![], vec![]);
         for k in &path {
@@ -311,8 +312,8 @@ impl Desk {
         }
         let steps = path.len() as f32 - 1.0;
         let secs = |v: f32| (steps / v).ceil() as i32;
-        let bridge = if over.is_empty() { "мостов на пути нет".into() } else { format!("мосты по дороге: {}", over.join(", ")) };
-        Ok(format!("{a} — {b}: {steps} кл., стая дойдёт примерно за {} с, в погоне за {} с, человек добежит за {} с. Квадраты {}, {bridge}.", secs(self.town.pace[0]), secs(self.town.pace[1]), secs(RUN), squares.join(" → ")))
+        let bridge = if over.is_empty() { t!("ask.no_bridges").into() } else { t!("ask.over", bridges = over.join(", ")) };
+        Ok(t!("ask.road", a, b, steps, go = secs(self.town.pace[0]), chase = secs(self.town.pace[1]), human = secs(RUN), squares = squares.join(" → "), bridge))
     }
 }
 
@@ -371,9 +372,9 @@ impl<'a> Talk<'a> {
             && let Some(d) = self.desk
             && (self.sent >= d.left.requests || self.used.tokens() >= d.left.tokens || self.used.usd >= d.left.usd)
         {
-            return Err("лимит модели кончился посреди разговора".into());
+            return Err(t!("ask.spent").into());
         }
-        self.timeout.checked_sub(self.start.elapsed()).filter(|t| !t.is_zero()).ok_or("модель не ответила вовремя".into())
+        self.timeout.checked_sub(self.start.elapsed()).filter(|t| !t.is_zero()).ok_or(t!("fail.late").into())
     }
     /// Запрос ушёл и вернулся. usage — нет, если сервер не ответил.
     pub fn spent(&mut self, took: Duration, usage: Option<Usage>) {
@@ -391,12 +392,12 @@ impl<'a> Talk<'a> {
     /// Ответы на один круг вопросов, в том же порядке.
     pub fn answer(&mut self, calls: &[(String, Value)]) -> Vec<Result<String, String>> {
         self.round += 1;
-        let Some(desk) = self.desk else { return calls.iter().map(|_| Err("спрашивать нельзя".into())).collect() };
+        let Some(desk) = self.desk else { return calls.iter().map(|_| Err(t!("ask.not_now").into())).collect() };
         self.asked.extend(calls.iter().take(AT_ONCE).map(|(name, args)| match name.as_str() {
-            "houses" => format!("квадрат {}", word(args, "square")),
-            "house" => format!("здание {}", word(args, "number")),
-            _ => format!("дорога {} → {}", word(args, "from"), word(args, "to")),
+            "houses" => t!("ask.did_houses", square = word(args, "square")),
+            "house" => t!("ask.did_house", n = word(args, "number")),
+            _ => t!("ask.did_route", from = word(args, "from"), to = word(args, "to")),
         }));
-        calls.iter().enumerate().map(|(i, (name, args))| if i < AT_ONCE { desk.answer(name, args) } else { Err(format!("не больше {AT_ONCE} вопросов сразу")) }).collect()
+        calls.iter().enumerate().map(|(i, (name, args))| if i < AT_ONCE { desk.answer(name, args) } else { Err(t!("ask.too_many", max = AT_ONCE)) }).collect()
     }
 }

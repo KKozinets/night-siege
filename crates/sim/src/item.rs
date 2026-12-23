@@ -14,6 +14,7 @@ macro_rules! items {
         }
         pub const ALL_ITEMS: [Item; ITEMS] = [$(Item::$name),*];
         pub const ITEMS: usize = [$(stringify!($name)),*].len();
+        const ABOUT: [Option<lang::Key>; ITEMS] = [$(lang::Key::find(concat!("about.", stringify!($name)))),*];
     };
 }
 items! {
@@ -33,6 +34,13 @@ items! {
     // Метательное и ловушки
     Stone, Firecracker, Molotov, Grenade,
     Tripwire, Snare, Charge, Alarm, Boombox, GasTank, Siren,
+}
+
+impl Item {
+    /// Зачем вещь нужна и чем опасна: строка бирки. Пусто, если сказать нечего.
+    pub fn about(self) -> &'static str {
+        ABOUT[self as usize].map_or("", |k| k.text())
+    }
 }
 
 /// Вещь, у которой есть своё состояние: еда портится, газ в горелке кончается, оружие изнашивается.

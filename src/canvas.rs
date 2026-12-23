@@ -2,6 +2,7 @@
 //!
 //! Мир рисуется в картинку меньше экрана и растягивается на него, а надписи и кнопки рисует вторая камера, поэтому они
 //! остаются чёткими. При полном размере второй камеры нет, и всё идёт прямо в окно.
+use lang::t;
 use crate::{
     Phase,
     chunks::Chunks,
@@ -190,7 +191,7 @@ pub fn recover(mut quality: ResMut<Quality>, mut menu: ResMut<Menu>) {
         return;
     }
     *quality = Quality::careful();
-    menu.warning = Some("В прошлый раз игра закрылась сама. Графика убавлена, вернуть её можно в настройках".into());
+    menu.warning = Some(t!("menu.crashed").into());
 }
 fn watch(phase: Res<State<Phase>>, mut life: MessageReader<AppLifecycle>, mut exit: MessageReader<AppExit>) {
     // Свёрнутую игру система может закрыть в любой момент, и это не вылет.

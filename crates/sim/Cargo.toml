@@ -8,6 +8,7 @@ description = "Правила игры: выжившие, вещи, лут, ор
 world.workspace = true
 citygen.workspace = true
 horde.workspace = true
+lang.workspace = true
 serde.workspace = true
 ron.workspace = true
 

@@ -1,4 +1,5 @@
 //! Карта города на клавише M и метки товарищей поверх мира: кто где, даже за домами и за краем экрана.
+use lang::t;
 use crate::{
     Phase, icons,
     keys::{Action, cap},
@@ -165,14 +166,14 @@ fn color(k: usize, me: usize, p: &Person) -> Color {
 fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
     commands.spawn((Sheet, Inset, full(), BackgroundColor(VEIL), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
         p.spawn(crate::screens::frame(&f)).with_children(|p| {
-            p.spawn(title(&f, "КАРТА"));
+            p.spawn(title(&f, t!("map.title")));
             p.spawn((People, Node { width: px(f.pick(RIGHT - LEFT - 60.0, 420.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(28.0, 14.0)), ..at(f.left(), f.body()) }));
             p.spawn(Node { position_type: PositionType::Absolute, left: px(f.left()), bottom: px(f.pick(TOP, 24.0)), max_width: f.pick(auto(), px(420)), ..column(14.0) }).with_children(|p| {
                 if f.touch {
-                    p.spawn(text(&f, "Двумя пальцами: крупнее, мельче. Одним: двигать", 25.0, DIM));
+                    p.spawn(text(&f, t!("map.touch_help"), 25.0, DIM));
                     return;
                 }
-                for (k, what) in [(Some("Колесо"), "Крупнее, мельче"), (Some("ЛКМ"), "Держать: двигать карту"), (None, "Закрыть")] {
+                for (k, what) in [(Some(t!("ui.wheel")), t!("map.zoom")), (Some(t!("ui.lmb")), t!("map.drag")), (None, t!("map.close"))] {
                     p.spawn(row(14.0)).with_children(|p| {
                         p.spawn(Node { width: px(92), justify_content: JustifyContent::FlexEnd, ..default() }).with_children(|p| match k {
                             Some(k) => _ = p.spawn(key(&f, k, DIM)),
@@ -392,16 +393,16 @@ fn people(mut commands: Commands, s: Res<Session>, chart: Res<Chart>, f: Res<Fon
         .into_iter()
         .map(|k| {
             let p = &v.people[k];
-            let name = if k == v.k { "Вы".into() } else { v.name(k) };
+            let name = if k == v.k { t!("ui.you").into() } else { v.name(k) };
             if !alive(p) {
-                return Line { name, color: None, what: vec![(if p.here { "Вне игры" } else { "Не на связи" }.into(), DIM)] };
+                return Line { name, color: None, what: vec![(if p.here { t!("map.out") } else { t!("map.offline") }.into(), DIM)] };
             }
             let mut what = vec![(whereabouts(&s, &chart.streets, p), DIM)];
             if k != v.k {
                 what.push((s.way(cell(p.p)), DIM));
             }
             if let Some(t) = p.fallen {
-                what.push((format!("Без сил, осталось {:.0} с", t.ceil()), ALARM));
+                what.push((t!("map.down", n = format_args!("{:.0}", t.ceil())), ALARM));
             }
             Line { name, color: Some(color(k, v.k, p)), what }
         })
@@ -484,7 +485,7 @@ fn tags(s: Res<Session>, eye: Single<&Transform, With<Eye>>, quality: Res<Qualit
         let Some((_, color, far)) = at(w.0) else { continue };
         let name = v.name(w.0);
         // Вплотную число только мешает.
-        t.set_if_neq(Text(if far < 5.0 { name } else { format!("{name}  {far:.0} м") }));
+        t.set_if_neq(Text(if far < 5.0 { name } else { t!("map.mate_far", name, m = format_args!("{far:.0}")) }));
         if c.0 != color {
             c.0 = color;
             dark.color.set_alpha(color.alpha() * 0.75);

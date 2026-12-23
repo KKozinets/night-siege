@@ -51,6 +51,11 @@ pub fn keys() -> &'static [&'static str] {
 pub struct Key(u16);
 
 impl Key {
+    /// Ключ, если он есть: для таблиц, где текст бывает не у всех. Вставок в таком тексте быть не должно.
+    pub const fn find(name: &str) -> Option<Key> {
+        let k = seek(name);
+        if k < COUNT && same(KEYS[k], name) { Some(Key::of(name, &[])) } else { None }
+    }
     /// Ключ, проверенный при сборке: есть ли такой и те ли у него вставки. Обычно его зовут через `t!` и `key!`.
     pub const fn of(name: &str, slots: &[&str]) -> Key {
         let k = seek(name);
@@ -78,9 +83,32 @@ impl Key {
     pub fn base(self) -> &'static str {
         TEXTS[0][self.0 as usize]
     }
+    /// Начало текста до первой вставки: по нему узнают готовую строку.
+    pub fn head(self) -> &'static str {
+        self.text().split('{').next().unwrap_or_default()
+    }
+    /// Конец текста после последней вставки.
+    pub fn tail(self) -> &'static str {
+        self.text().rsplit('}').next().unwrap_or_default()
+    }
     /// Текст со вставками.
     pub fn fill(self, with: &[(&str, &dyn Display)]) -> String {
         fill(self.text(), with)
+    }
+}
+
+/// Подпись: текст по ключу или то, что на всех языках пишут одинаково (E, Esc, 50%).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Word {
+    Same(&'static str),
+    Text(Key),
+}
+impl Word {
+    pub fn text(self) -> &'static str {
+        match self {
+            Word::Same(s) => s,
+            Word::Text(k) => k.text(),
+        }
     }
 }
 

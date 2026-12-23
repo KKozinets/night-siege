@@ -1,4 +1,5 @@
 //! Раны по частям тела, заражение, отравление, болезнь и чем их лечат. Числа в data/health.ron.
+use lang::t;
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -14,7 +15,7 @@ pub enum Part {
 }
 impl Part {
     pub fn name(self) -> &'static str {
-        ["голова", "грудь", "живот", "левая рука", "правая рука", "левая нога", "правая нога"][self as usize]
+        [t!("body.head"), t!("body.chest"), t!("body.belly"), t!("body.arm_l"), t!("body.arm_r"), t!("body.leg_l"), t!("body.leg_r")][self as usize]
     }
     pub fn limb(self) -> bool {
         self as u8 >= Part::ArmL as u8
@@ -40,7 +41,7 @@ pub enum Hurt {
 }
 impl Hurt {
     pub fn name(self) -> &'static str {
-        ["рана", "перелом", "ушиб", "ожог"][self as usize]
+        [t!("hurt.cut"), t!("hurt.fracture"), t!("hurt.bruise"), t!("hurt.burn")][self as usize]
     }
 }
 
@@ -90,7 +91,7 @@ pub enum Cause {
 }
 impl Cause {
     pub fn name(self) -> &'static str {
-        ["улей", "потеря крови", "падение", "жажда", "голод", "заражение", "отравление", "болезнь", "холод", "огонь", "взрыв"][self as usize]
+        [t!("cause.horde"), t!("cause.blood"), t!("cause.fall"), t!("cause.thirst"), t!("cause.hunger"), t!("cause.germ"), t!("cause.poison"), t!("cause.illness"), t!("cause.cold"), t!("cause.fire"), t!("cause.blast")][self as usize]
     }
 }
 
@@ -200,19 +201,19 @@ impl Game {
                 let h = &mut self.players[k].health;
                 if h.germ <= 0.0 {
                     h.germ = b.dose;
-                    self.say(k, "Рана от улья почернела по краям. Нужен антибиотик");
+                    self.say(k, t!("say.infected"));
                 } else {
                     h.germ += b.dose;
                 }
             }
         } else if part.limb() && self.rng.chance(b.fracture) {
             self.wound(k, part, Hurt::Fracture, 1.0);
-            self.say(k, format!("Перелом: {}. Нужна шина", part.name()));
+            self.say(k, t!("say.fracture", part = part.name()));
         } else {
             self.wound(k, part, Hurt::Bruise, size);
         }
         if !was && self.players[k].health.bleeding() {
-            self.say(k, format!("Кровь: {}. Нужен бинт, по каплям вас найдут", part.name()));
+            self.say(k, t!("say.bleeding", part = part.name()));
         }
     }
 
@@ -225,7 +226,7 @@ impl Game {
         let leg = if self.rng.chance(0.5) { Part::LegL } else { Part::LegR };
         if d > from && self.rng.chance((d - from) * per) {
             self.wound(k, leg, Hurt::Fracture, 1.0);
-            self.say(k, format!("Перелом: {}. Нужна шина", leg.name()));
+            self.say(k, t!("say.fracture", part = leg.name()));
         } else {
             self.wound(k, leg, Hurt::Bruise, (d / 40.0).min(1.0));
         }
@@ -321,7 +322,7 @@ impl Game {
         h.numb = h.numb.max(s.numb);
         let now = h.germ;
         if was > 0.0 && s.germ > 0.0 {
-            self.say(k, if now > 0.0 { "Заражение отступило, но не ушло. Нужна ещё доза" } else { "Заражение прошло" });
+            self.say(k, if now > 0.0 { t!("say.germ_less") } else { t!("say.germ_gone") });
         }
     }
 }

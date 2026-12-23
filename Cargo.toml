@@ -10,6 +10,7 @@ bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "
 citygen.workspace = true
 horde = { workspace = true, optional = true }
 hive.workspace = true
+lang.workspace = true
 net.workspace = true
 save.workspace = true
 sim.workspace = true

@@ -1,5 +1,6 @@
 //! Экран настроек, один для главного меню и паузы: звук, управление и графика.
 //! Громкости и управление живут здесь и хранятся в `settings.txt` в папке игры, графика — в `quality`.
+use lang::t;
 use crate::{
     keeper::Head,
     keys::Keys,
@@ -39,12 +40,12 @@ impl Group {
     }
     fn name(self) -> &'static str {
         match self {
-            Group::All => "Общая громкость",
-            Group::Steps => "Шаги",
-            Group::Things => "Оружие и вещи",
-            Group::Horde => "Зомби",
-            Group::Air => "Ветер, птицы, фон",
-            Group::Music => "Музыка",
+            Group::All => t!("set.all"),
+            Group::Steps => t!("set.steps"),
+            Group::Things => t!("set.things"),
+            Group::Horde => t!("set.horde"),
+            Group::Air => t!("set.air"),
+            Group::Music => t!("set.music"),
         }
     }
 }
@@ -78,10 +79,10 @@ impl Knob {
     }
     fn name(self) -> &'static str {
         match self {
-            Knob::Mouse => "Скорость мыши",
-            Knob::Finger => "Скорость поворота",
-            Knob::Invert => "Инверсия взгляда",
-            Knob::Hints => "Подсказки новичку",
+            Knob::Mouse => t!("set.mouse"),
+            Knob::Finger => t!("set.finger"),
+            Knob::Invert => t!("set.invert"),
+            Knob::Hints => t!("set.hints"),
         }
     }
     /// Скорость, а не переключатель.
@@ -192,13 +193,13 @@ impl Settings {
     fn set(&self, k: Knob) -> String {
         match self.knobs[k as usize] {
             v if k.speed() => format!("{v}%"),
-            0 => "Нет".into(),
-            _ => "Есть".into(),
+            0 => t!("opt.off").into(),
+            _ => t!("opt.on").into(),
         }
     }
     fn shown(&self, g: Group) -> String {
         match self.sound[g as usize] {
-            0 => "Выкл".into(),
+            0 => t!("set.mute").into(),
             v => format!("{v}%"),
         }
     }
@@ -230,10 +231,10 @@ struct Open(Tab);
 
 /// Содержимое экрана настроек: слева звук и управление, справа графика. Под пальцами это три вкладки.
 pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
-    p.spawn(title(f, "НАСТРОЙКИ"));
+    p.spawn(title(f, t!("set.title")));
     if f.touch {
         p.spawn(Node { column_gap: px(48), ..at(360.0, 16.0) }).with_children(|p| {
-            for (t, tab) in [("Звук", Tab::Sound), ("Управление", Tab::Hands), ("Графика", Tab::Graphic)] {
+            for (t, tab) in [(t!("set.sound"), Tab::Sound), (t!("menu.controls"), Tab::Hands), (t!("set.graphics"), Tab::Graphic)] {
                 p.spawn(item(f, t, 36.0, Press::Tab(tab)));
             }
         });
@@ -269,7 +270,7 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
     if f.touch {
         list(p, Tab::Hands, LEFT, "", &mut |p| knobs(p));
     }
-    list(p, Tab::Sound, LEFT, "Звук", &mut |p| {
+    list(p, Tab::Sound, LEFT, t!("set.sound"), &mut |p| {
         for g in GROUPS {
             p.spawn(line()).with_children(|p| {
                 name(p, 220.0, g.name());
@@ -278,19 +279,19 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
         }
         // На телефоне модель не запустить.
         if !f.touch {
-            head(p, "Управление");
+            head(p, t!("menu.controls"));
             knobs(p);
-            head(p, "Кто думает за зомби");
+            head(p, t!("set.mind"));
             p.spawn(row(34.0)).with_children(|p| {
-                for (t, h) in [("Игра", Head::Own), ("Своя модель", Head::Local), ("Claude", Head::Claude)] {
+                for (t, h) in [(t!("set.mind_own"), Head::Own), (t!("set.mind_local"), Head::Local), ("Claude", Head::Claude)] {
                     p.spawn(item(f, t, 30.0, Press::Think(h)));
                 }
             });
             p.spawn(Node { max_width: px(520), ..default() }).with_child((Value::Mind, text(f, "", 22.0, DIM)));
-            p.spawn(Node { max_width: px(520), ..default() }).with_child(text(f, "Выбор действует со следующей партии", 22.0, DIM));
+            p.spawn(Node { max_width: px(520), ..default() }).with_child(text(f, t!("set.mind_note"), 22.0, DIM));
         }
     });
-    list(p, Tab::Graphic, 760.0, "Графика", &mut |p| {
+    list(p, Tab::Graphic, 760.0, t!("set.graphics"), &mut |p| {
         // Окна и его развёртки на телефоне нет.
         for o in Opt::ALL.into_iter().filter(|o| !f.touch || !matches!(o, Opt::Window | Opt::Sync)) {
             p.spawn(line()).with_children(|p| {
@@ -302,7 +303,7 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
             });
         }
     });
-    p.spawn(crate::menu::low(f)).with_children(|p| escape(p, f, "Назад"));
+    p.spawn(crate::menu::low(f)).with_children(|p| escape(p, f, t!("menu.back")));
 }
 
 fn turn(e: On<Activate>, all: Query<&Press>, mut open: ResMut<Open>) {

@@ -1,4 +1,5 @@
 //! Журнал игры и память о падении. Окна с журналом у игры нет, поэтому всё пишется в файлы рядом с сохранениями.
+use lang::t;
 use crate::menu::Menu;
 use bevy::{
     log::{BoxedLayer, tracing_subscriber::fmt},
@@ -40,9 +41,9 @@ fn brief(s: &str) -> String {
 fn tell(mut menu: ResMut<Menu>) {
     let Ok(s) = fs::read_to_string(at("crash.txt")) else { return };
     _ = fs::rename(at("crash.txt"), at("crash-old.txt"));
-    let near = if cfg!(target_os = "android") { String::new() } else { format!(". Запись: {}", at("crash-old.txt").display()) };
+    let near = if cfg!(target_os = "android") { String::new() } else { ". ".to_string() + &t!("menu.crash_log", path = at("crash-old.txt").display()) };
     let was = menu.warning.take().map(|w| w + "\n").unwrap_or_default();
-    menu.warning = Some(format!("{was}В прошлый раз игра упала: {}{near}", brief(&s)));
+    menu.warning = Some(was + &t!("menu.fell", why = brief(&s)) + &near);
 }
 
 pub fn plugin(app: &mut App) {

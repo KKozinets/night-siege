@@ -2,6 +2,7 @@
 //!
 //! В партии кнопки нажимают те же клавиши, что и клавиатура, а на экранах палец становится мышью. Поэтому сумка, карта
 //! и меню слушают одно и то же на компьютере и на телефоне. Отличаются только макеты: `Fonts::touch`.
+use lang::{Word::{self, Same, Text}, key, t};
 use crate::{
     Menu, Phase,
     hud::Cell,
@@ -29,36 +30,36 @@ use std::path::PathBuf;
 /// Как кнопка на экране называется вместо клавиши.
 pub fn name(a: Action) -> &'static str {
     match a {
-        Action::Use => "Действие",
-        Action::Board => "Доска",
-        Action::Reload => "Заряд",
-        Action::Strike => "Удар",
+        Action::Use => t!("touch.use"),
+        Action::Board => t!("touch.board"),
+        Action::Reload => t!("touch.reload"),
+        Action::Strike => t!("touch.strike"),
         a => a.name(),
     }
 }
 /// Слова партии, где названа клавиша: под пальцы там кнопка.
 pub fn say(s: &str) -> String {
-    s.replace("J: читать", "Читать: «Сумка», «Записки»").replace("по кнопке T", "кнопкой «Взрыв»")
+    s.replace(t!("mark.read"), t!("touch.read")).replace(t!("mark.blast"), t!("touch.by_blast"))
 }
 
 /// То же, что `input::HELP`, для телефона. Число строк чётное: они стоят в два столбца.
-pub const HELP: [(&[&str], &str); 16] = [
-    (&["Слева"], "Ведите пальцем: идти. Дальше от круга: бежать"),
-    (&["Справа"], "Ведите пальцем: смотреть"),
-    (&["Удар"], "Ударить, выстрелить. Не отпуская, можно вести прицел. Лук: держать и отпустить"),
-    (&["Действие"], "Открыть, взять. Держать: обыскать, взломать"),
-    (&["Прыжок"], "Прыгнуть, перелезть, вверх по лестнице"),
-    (&["Сесть"], "Хуже видно, шагов не слышно"),
-    (&["Лечь"], "Ползти: видно хуже всего"),
-    (&["Заряд"], "Перезарядить, убрать осечку"),
-    (&["Доска"], "Прибить доску к двери или окну"),
-    (&["Взрыв"], "Взорвать свои заряды"),
-    (&["1", "2", "3"], "Холодное, лук, огнестрел. Ещё раз: следующее"),
-    (&["4", "5", "6"], "Поесть, попить, лечиться"),
-    (&["7"], "Бросить бутылку, камень или гранату"),
-    (&["Фонарь"], "Видно вам, видно и вас"),
-    (&["Сумка"], "Вещи, раны, записки, сон. Вещь можно перетащить вправо: на землю или в мусор"),
-    (&["Карта"], "Двумя пальцами: ближе и дальше"),
+pub const HELP: [(&[Word], lang::Key); 16] = [
+    (&[Text(key!("touch.left"))], key!("touch.help_walk")),
+    (&[Text(key!("touch.right"))], key!("touch.help_look")),
+    (&[Text(key!("touch.strike"))], key!("touch.help_strike")),
+    (&[Text(key!("touch.use"))], key!("help.use")),
+    (&[Text(key!("touch.jump"))], key!("help.jump")),
+    (&[Text(key!("touch.crouch"))], key!("touch.help_crouch")),
+    (&[Text(key!("touch.lie"))], key!("help.crawl")),
+    (&[Text(key!("touch.reload"))], key!("help.reload")),
+    (&[Text(key!("touch.board"))], key!("help.board")),
+    (&[Text(key!("touch.blast"))], key!("help.blast")),
+    (&[Same("1"), Same("2"), Same("3")], key!("help.weapons")),
+    (&[Same("4"), Same("5"), Same("6")], key!("help.care")),
+    (&[Same("7")], key!("touch.help_throw")),
+    (&[Text(key!("touch.light"))], key!("touch.help_light")),
+    (&[Text(key!("touch.bag"))], key!("touch.help_bag")),
+    (&[Text(key!("touch.map"))], key!("touch.help_map")),
 ];
 
 /// Радиус рычага, точек макета: в поперечнике 2,5 см. Дальше `RUN` радиусов — бег.
@@ -109,39 +110,39 @@ impl When {
 }
 struct Pad {
     act: Act,
-    label: &'static str,
+    label: lang::Key,
     /// Правый и нижний или, если `top`, верхний отступ.
     at: (f32, f32),
     top: bool,
     size: (f32, f32),
     when: When,
 }
-const fn pad(act: Act, label: &'static str, right: f32, bottom: f32, size: f32, when: When) -> Pad {
+const fn pad(act: Act, label: lang::Key, right: f32, bottom: f32, size: f32, when: When) -> Pad {
     Pad { act, label, at: (right, bottom), top: false, size: (size, size), when }
 }
 /// Кнопка в верхнем ряду.
-const fn upper(act: Act, label: &'static str, right: f32, width: f32, when: When) -> Pad {
+const fn upper(act: Act, label: lang::Key, right: f32, width: f32, when: When) -> Pad {
     Pad { act, label, at: (right, 16.0), top: true, size: (width, 84.0), when }
 }
 /// Частое — под большим пальцем, редкое — в верхнем ряду, сон и записки — в сумке.
 const PADS: [Pad; 17] = [
-    pad(Act::Strike, "Удар", 36.0, 128.0, 176.0, When::Always),
-    pad(Act::Key(KeyCode::KeyE), "Действие", 228.0, 124.0, 128.0, When::Always),
-    pad(Act::Key(KeyCode::Space), "Прыжок", 52.0, 320.0, 120.0, When::Always),
-    pad(Act::Flip(KeyCode::ControlLeft), "Сесть", 188.0, 316.0, 108.0, When::Always),
-    pad(Act::Flip(KeyCode::KeyC), "Лечь", 312.0, 268.0, 108.0, When::Always),
-    pad(Act::Key(KeyCode::KeyR), "Заряд", 312.0, 392.0, 108.0, When::Gun),
-    pad(Act::Key(KeyCode::KeyB), "Доска", 188.0, 440.0, 108.0, When::Board),
-    pad(Act::Key(KeyCode::KeyT), "Взрыв", 52.0, 456.0, 108.0, When::Charge),
-    upper(Act::Key(KeyCode::Escape), "Пауза", 24.0, 128.0, When::Always),
-    upper(Act::Key(KeyCode::Tab), "Сумка", 164.0, 128.0, When::Always),
-    upper(Act::Key(KeyCode::KeyM), "Карта", 304.0, 128.0, When::Always),
-    upper(Act::Key(KeyCode::KeyF), "Фонарь", 444.0, 128.0, When::Always),
-    upper(Act::Key(KeyCode::Escape), "Закрыть", 24.0, 190.0, When::Sheet),
-    upper(Act::Key(KeyCode::KeyJ), "Записки", 230.0, 190.0, When::Bag),
-    upper(Act::Sleep, "Спать", 436.0, 170.0, When::Bag),
-    upper(Act::Key(KeyCode::Escape), "Назад", 24.0, 190.0, When::Page),
-    upper(Act::Key(KeyCode::Escape), "Отменить", 24.0, 190.0, When::Loading),
+    pad(Act::Strike, key!("touch.strike"), 36.0, 128.0, 176.0, When::Always),
+    pad(Act::Key(KeyCode::KeyE), key!("touch.use"), 228.0, 124.0, 128.0, When::Always),
+    pad(Act::Key(KeyCode::Space), key!("touch.jump"), 52.0, 320.0, 120.0, When::Always),
+    pad(Act::Flip(KeyCode::ControlLeft), key!("touch.crouch"), 188.0, 316.0, 108.0, When::Always),
+    pad(Act::Flip(KeyCode::KeyC), key!("touch.lie"), 312.0, 268.0, 108.0, When::Always),
+    pad(Act::Key(KeyCode::KeyR), key!("touch.reload"), 312.0, 392.0, 108.0, When::Gun),
+    pad(Act::Key(KeyCode::KeyB), key!("touch.board"), 188.0, 440.0, 108.0, When::Board),
+    pad(Act::Key(KeyCode::KeyT), key!("touch.blast"), 52.0, 456.0, 108.0, When::Charge),
+    upper(Act::Key(KeyCode::Escape), key!("help.pause"), 24.0, 128.0, When::Always),
+    upper(Act::Key(KeyCode::Tab), key!("touch.bag"), 164.0, 128.0, When::Always),
+    upper(Act::Key(KeyCode::KeyM), key!("touch.map"), 304.0, 128.0, When::Always),
+    upper(Act::Key(KeyCode::KeyF), key!("touch.light"), 444.0, 128.0, When::Always),
+    upper(Act::Key(KeyCode::Escape), key!("touch.close"), 24.0, 190.0, When::Sheet),
+    upper(Act::Key(KeyCode::KeyJ), key!("touch.notes"), 230.0, 190.0, When::Bag),
+    upper(Act::Sleep, key!("touch.sleep"), 436.0, 170.0, When::Bag),
+    upper(Act::Key(KeyCode::Escape), key!("touch.back"), 24.0, 190.0, When::Page),
+    upper(Act::Key(KeyCode::Escape), key!("touch.cancel"), 24.0, 190.0, When::Loading),
 ];
 
 #[derive(Component)]
@@ -473,7 +474,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
             ..default()
         };
         let size = if p.act == Act::Strike { 40.0 } else { 28.0 };
-        commands.spawn((ChildOf(root), Shown(k), Pickable::IGNORE, FocusPolicy::Pass, node, GlobalZIndex(w), BorderColor::all(DIM), BackgroundColor(Color::NONE))).with_child((Pickable::IGNORE, stencil(&f, p.label, size, 500, BONE), shade()));
+        commands.spawn((ChildOf(root), Shown(k), Pickable::IGNORE, FocusPolicy::Pass, node, GlobalZIndex(w), BorderColor::all(DIM), BackgroundColor(Color::NONE))).with_child((Pickable::IGNORE, stencil(&f, p.label.text(), size, 500, BONE), shade()));
     }
     let ring = |size: f32| Node { position_type: PositionType::Absolute, width: px(size), height: px(size), border: UiRect::all(px(2)), border_radius: BorderRadius::MAX, display: Display::None, ..default() };
     commands.spawn((Base, Pickable::IGNORE, FocusPolicy::Pass, ring(STICK * 2.0), GlobalZIndex(2), BorderColor::all(BONE.with_alpha(0.45))));
@@ -601,10 +602,10 @@ mod tests {
             Rect::new(p.at.0, low, p.at.0 + p.size.0, low + p.size.1)
         };
         for (k, a) in PADS.iter().enumerate() {
-            assert!(rect(a).min.y > 20.0 + TAP && a.size.0.min(a.size.1) >= 84.0, "{}", a.label);
+            assert!(rect(a).min.y > 20.0 + TAP && a.size.0.min(a.size.1) >= 84.0, "{}", a.label.text());
             let together = |b: &&Pad| a.when.play() == b.when.play() && (a.when.play() || matches!((a.when, b.when), (When::Sheet | When::Bag, When::Sheet | When::Bag)));
             for b in PADS[k + 1..].iter().filter(together) {
-                assert!(rect(a).intersect(rect(b)).is_empty(), "{} и {}", a.label, b.label);
+                assert!(rect(a).intersect(rect(b)).is_empty(), "{} и {}", a.label.text(), b.label.text());
             }
         }
     }

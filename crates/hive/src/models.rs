@@ -1,6 +1,7 @@
 //! Модели по HTTP: Claude через его API и любая другая через сервер, совместимый с OpenAI (Qwen и подобные на своём компьютере).
 //! Каждый разговор самостоятельный: постоянная часть, одно донесение, при нужде вопросы о городе, ответ по схеме.
 //! Помнит модель только свои заметки.
+use lang::t;
 use crate::asks::{Desk, Habit, Talk, tools};
 use crate::link::{Answer, Model, Usage};
 use crate::orders::schema;
@@ -44,7 +45,7 @@ impl Claude {
     pub fn from_env() -> Result<Self, String> {
         let key = std::env::var("ANTHROPIC_API_KEY").unwrap_or_default();
         if key.trim().is_empty() {
-            return Err("нет ключа: задайте переменную окружения ANTHROPIC_API_KEY".into());
+            return Err(t!("fail.no_key").into());
         }
         Ok(Self::new(CLAUDE_URL, key.trim(), TIMEOUT))
     }
@@ -73,13 +74,13 @@ impl Claude {
     fn read(v: &Value) -> Result<String, String> {
         match v["stop_reason"].as_str() {
             Some("end_turn") => {}
-            Some("max_tokens") => return Err("ответ не поместился и оборван".into()),
-            Some("refusal") => return Err("модель отказалась отвечать".into()),
-            s => return Err(format!("ответ закончился необычно: {}", s.unwrap_or("причина не указана"))),
+            Some("max_tokens") => return Err(t!("fail.cut").into()),
+            Some("refusal") => return Err(t!("fail.declined").into()),
+            s => return Err(t!("fail.odd_end", why = s.unwrap_or(t!("fail.no_reason")))),
         }
         // Перед ответом бывают блоки раздумий.
         let text = v["content"].as_array().and_then(|b| b.iter().rev().find(|b| b["type"] == "text"));
-        text.and_then(|b| b["text"].as_str()).map(str::to_string).ok_or("в ответе нет текста".into())
+        text.and_then(|b| b["text"].as_str()).map(str::to_string).ok_or(t!("fail.no_text").into())
     }
 }
 
@@ -126,7 +127,7 @@ impl Claude {
             let said = v["content"].take();
             let calls: Vec<&Value> = said.as_array().into_iter().flatten().filter(|b| b["type"] == "tool_use").collect();
             if calls.is_empty() {
-                return Err("модель хотела спросить, но не спросила".into());
+                return Err(t!("fail.no_question").into());
             }
             let asks: Vec<(String, Value)> = calls.iter().map(|c| (c["name"].as_str().unwrap_or_default().into(), c["input"].clone())).collect();
             let results: Vec<Value> = calls
@@ -182,8 +183,8 @@ impl Local {
     /// Пробный приказ. Сколько секунд модель думала или почему она не годится.
     pub fn check(url: &str, model: &str, wait: Duration) -> Result<f32, String> {
         let start = Instant::now();
-        let brief = "Ты командуешь зомби в игре. Ответь одним объектом JSON по схеме. Если приказывать нечего, список приказов пустой.";
-        let text = Self::new([url], model, wait).ask(brief, "Стая 1 стоит у моста, 12 тел. Человека никто не видел.").text?;
+        let brief = t!("fail.probe_brief");
+        let text = Self::new([url], model, wait).ask(brief, t!("fail.probe_report")).text?;
         crate::Reply::parse(&text)?;
         Ok(start.elapsed().as_secs_f32())
     }
@@ -218,9 +219,9 @@ impl Local {
     fn read(v: &Value) -> Result<String, String> {
         let c = &v["choices"][0];
         if c["finish_reason"] == "length" {
-            return Err("ответ не поместился и оборван".into());
+            return Err(t!("fail.cut").into());
         }
-        let text = c["message"]["content"].as_str().ok_or("в ответе нет текста")?;
+        let text = c["message"]["content"].as_str().ok_or(t!("fail.no_text"))?;
         // Некоторые серверы оставляют раздумья в тексте.
         Ok(text.rsplit_once("</think>").map_or(text, |t| t.1).trim().to_string())
     }
@@ -228,7 +229,7 @@ impl Local {
 
 impl Model for Local {
     fn name(&self) -> &'static str {
-        "локальная модель"
+        t!("fail.local_model")
     }
     fn timeout(&self) -> Duration {
         self.timeout
@@ -303,13 +304,13 @@ impl Local {
                 .collect();
             messages.push(json!({ "role": "assistant", "content": said["content"].as_str().unwrap_or_default(), "tool_calls": calls }));
             let answers = talk.answer(&asks);
-            messages.extend(calls.iter().zip(answers).map(|(c, a)| json!({ "role": "tool", "tool_call_id": c["id"], "content": a.unwrap_or_else(|e| format!("Ошибка: {e}")) })));
+            messages.extend(calls.iter().zip(answers).map(|(c, a)| json!({ "role": "tool", "tool_call_id": c["id"], "content": a.unwrap_or_else(|e| t!("fail.error", e)) })));
         }
     }
     /// Первый адрес, который ответил. Дальше спрашиваем сразу его.
     fn send(&mut self, body: &Value, left: Duration) -> Result<Value, Fail> {
         let start = Instant::now();
-        let mut why = Fail { text: "не задан адрес модели".into(), reached: false, status: 0 };
+        let mut why = Fail { text: t!("fail.no_address").into(), reached: false, status: 0 };
         for i in 0..self.urls.len() {
             let Some(left) = left.checked_sub(start.elapsed()).filter(|t| !t.is_zero()) else { break };
             match post(&self.agents[i], &format!("{}/chat/completions", self.urls[i]), &[], body, left) {
@@ -375,24 +376,24 @@ fn post(agent: &Agent, url: &str, head: &[(&str, &str)], body: &Value, left: Dur
     let v: Option<Value> = serde_json::from_str(&text).ok();
     if status != 200 {
         let why = match status {
-            401 | 403 => "ключ не принят",
-            404 => "нет такой модели или адреса",
-            429 => "слишком много запросов",
-            529 => "сервер модели перегружен",
-            500.. => "сбой на сервере модели",
-            _ => "сервер не принял запрос",
+            401 | 403 => t!("fail.bad_key"),
+            404 => t!("fail.no_model"),
+            429 => t!("fail.too_often"),
+            529 => t!("fail.overloaded"),
+            500.. => t!("fail.broken"),
+            _ => t!("fail.refused"),
         };
         let more = v.as_ref().and_then(|v| v["error"]["message"].as_str()).map(|m| format!(": {}", m.chars().take(200).collect::<String>())).unwrap_or_default();
         return Err(Fail { text: format!("{why} ({status}){more}"), reached: true, status });
     }
-    v.ok_or_else(|| fail("сервер ответил не JSON".into(), true))
+    v.ok_or_else(|| fail(t!("fail.not_json").into(), true))
 }
 
 fn reason(e: &ureq::Error) -> String {
     match e {
-        ureq::Error::Timeout(_) => "модель не ответила вовремя".into(),
-        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => "нет связи с сервером модели".into(),
-        ureq::Error::Io(e) => format!("нет связи с сервером модели: {e}"),
-        e => format!("запрос не удался: {e}"),
+        ureq::Error::Timeout(_) => t!("fail.late").into(),
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => t!("fail.no_server").into(),
+        ureq::Error::Io(e) => t!("fail.no_server_why", e),
+        e => t!("fail.failed", e),
     }
 }

@@ -1,5 +1,6 @@
 //! Привычки человека: где он прячется и часто ли шумит впустую. Улей меняет по ним тактику в пределах партии (U-11).
 //! Сюда попадает только то, что передали тела, как и в карту знаний.
+use lang::t;
 use crate::know::{Heard, Knowledge};
 use citygen::Kind;
 use serde::{Deserialize, Serialize};
@@ -93,13 +94,13 @@ impl Habits {
     pub fn text(&self) -> String {
         let mut all = vec![];
         match self.lair() {
-            Some(Lair::Cellar) => all.push("чаще всего прячется в подвалах".to_string()),
-            Some(Lair::Roof) => all.push("чаще всего уходит на крыши".into()),
-            Some(Lair::Upper) => all.push("чаще всего прячется на верхних этажах".into()),
+            Some(Lair::Cellar) => all.push(t!("habit.cellar").to_string()),
+            Some(Lair::Roof) => all.push(t!("habit.roof").into()),
+            Some(Lair::Upper) => all.push(t!("habit.upper").into()),
             _ => {}
         }
         if self.fooled() {
-            all.push(format!("шумит нарочно, пустых шумов {}", self.empty));
+            all.push(t!("habit.noise", n = self.empty));
         }
         all.join("; ")
     }

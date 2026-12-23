@@ -1,5 +1,6 @@
 //! Экран во время партии. В спокойную минуту на нём точка прицела и мир: остальное появляется, когда нужно
 //! для решения, и гаснет само.
+use lang::{key, t};
 use crate::{
     Phase,
     icons::{Glyph, Icons, LIDS, RING, frame},
@@ -122,7 +123,7 @@ impl Hud {
             .collect();
         self.full -= dt;
         let news = me.log.iter().filter(|l| l.0 > self.said);
-        if news.clone().any(|l| l.1.starts_with("Не влез")) || self.signs.iter().any(|s| s.0 == Glyph::Load && s.2 == KEEP) {
+        if news.clone().any(|l| [key!("say.no_room", items), key!("say.no_fit")].iter().any(|k| l.1.starts_with(k.head()))) || self.signs.iter().any(|s| s.0 == Glyph::Load && s.2 == KEEP) {
             self.full = KEEP * 2.0;
         }
         self.said = news.fold(self.said, |a, l| a.max(l.0));
@@ -186,7 +187,7 @@ struct Tip {
 fn tips(s: &str) -> Vec<Tip> {
     s.split(".  ")
         .map(|s| {
-            for (mark, key) in [("Держите E: ", Action::Use), ("E: ", Action::Use), ("B: ", Action::Board), ("Удар: ", Action::Strike)] {
+            for (mark, key) in [(t!("mark.hold"), Action::Use), (t!("mark.use"), Action::Use), (t!("mark.board"), Action::Board), (t!("mark.strike"), Action::Strike)] {
                 let Some((head, rest)) = s.split_once(mark) else { continue };
                 // «взять патроны, 12» — это количество, а не пояснение.
                 let (what, more) = match rest.rsplit_once(", ") {
@@ -211,31 +212,31 @@ fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
     }
     let reload = |text: &str| vec![Tip { key: Some(Action::Reload), text: text.into(), note: String::new() }];
     if me.jammed {
-        return reload("Убрать осечку");
+        return reload(t!("hud.clear_jam"));
     }
     let mut v = me.hint.as_deref().map(tips).unwrap_or_default();
     v.retain(|t| t.key != Some(Action::Board) || me.boards);
     if let Some(t) = v.first_mut().filter(|t| t.key == Some(Action::Use) && early) {
-        t.note = if touch { "Не отпускайте кнопку" } else { "Не отпускайте клавишу" }.into();
+        t.note = if touch { t!("hud.keep_button") } else { t!("hud.keep_key") }.into();
     }
     if v.is_empty() && matches!(me.ammo, Some((Some(0), n)) if n > 0) {
-        return reload("Перезарядить");
+        return reload(t!("hud.reload"));
     }
     v.truncate(TIPS - usize::from(full));
     if full {
-        v.push(Tip { key: Some(Action::Bag), text: "Открыть сумку".into(), note: "Лишнее можно выбросить".into() });
+        v.push(Tip { key: Some(Action::Bag), text: t!("hud.open_bag").into(), note: t!("hud.drop_extra").into() });
     }
     v
 }
 
 /// Сообщения партии, которые знаком не показать: не больше двух, одинаковые слиты.
 fn lines(v: &View) -> Vec<(&str, f32)> {
-    let shown = ["Нашли: ", "Взяли: ", "Готово: ", "Хочется ", "Воды нет", "Еды нет"];
+    let shown = [key!("say.found", name), key!("say.took", name), key!("say.ready", name), key!("say.thirsty"), key!("say.hungry"), key!("say.no_water"), key!("say.no_food")];
     let mut out: Vec<(&str, f32)> = vec![];
     for (at, t) in v.me.log.iter().rev() {
         let alpha = fade(at + KEEP + 0.5 - v.time);
         // Про клавишу записок говорит первая записка, дальше хватает знака.
-        let known = shown.iter().any(|s| t.starts_with(s)) || t.starts_with("Нашли записку") && v.me.journal.len() > 1;
+        let known = shown.iter().any(|s| t.starts_with(s.head())) || t == t!("say.note") && v.me.journal.len() > 1;
         if alpha > 0.0 && !known && out.iter().all(|o| o.0 != t) && out.len() < LINES {
             out.push((t, alpha));
         }
@@ -249,17 +250,17 @@ fn fallen(s: &Session) -> String {
     let v = s.now();
     let own = &v.people[s.me()];
     if s.phase() == net::Phase::Returning {
-        "Связь пропала, возвращаемся в партию".into()
+        t!("hud.lost_link").into()
     } else if v.summary.is_some() {
         String::new()
     } else if v.me.down {
-        "Вы погибли, остальные ещё держатся".into()
+        t!("hud.you_died").into()
     } else if let Some(t) = own.fallen {
-        format!("Вы упали. Поднять могут ещё {:.0} с", t.ceil())
+        t!("hud.you_fell", n = format_args!("{:.0}", t.ceil()))
     } else {
         // Кому времени осталось меньше, к тому и бежать.
         let mates = v.people.iter().enumerate().filter_map(|(k, p)| Some((p.fallen?, k, p.p)));
-        mates.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(String::new(), |(t, k, p)| format!("{} без сил, осталось {:.0} с: {}", v.name(k), t.ceil(), s.place(world::cell(p))))
+        mates.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(String::new(), |(t, k, p)| t!("hud.mate_down", name = v.name(k), n = format_args!("{:.0}", t.ceil()), place = s.place(world::cell(p))))
     }
 }
 

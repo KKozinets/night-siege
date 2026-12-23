@@ -1,5 +1,6 @@
 //! Связь с сервером до начала партии и экраны игры по сети: поиск лобби, адрес руками, сбор игроков (M-01…M-03).
 //! Одиночная партия идёт тем же путём, только без экранов.
+use lang::t;
 use crate::{
     Phase,
     input::Controls,
@@ -91,9 +92,9 @@ struct Probe {
 /// Модель отвечает: какая и успевает ли.
 fn verdict(model: &str, r: Result<f32, String>) -> String {
     match r {
-        Ok(s) if s <= keeper::WAIT.as_secs_f32() => format!("{model}: ответ за {s:.0} с, годится"),
-        Ok(s) => format!("{model}: ответ за {s:.0} с, это долго. Нужно не больше {} с, иначе думают правила внутри игры", keeper::WAIT.as_secs()),
-        Err(e) => format!("{model} не годится: {e}. Пока думают правила внутри игры"),
+        Ok(s) if s <= keeper::WAIT.as_secs_f32() => t!("lobby.model_fits", model, s = format_args!("{s:.0}")),
+        Ok(s) => t!("lobby.model_slow", model, s = format_args!("{s:.0}"), max = keeper::WAIT.as_secs()),
+        Err(e) => t!("lobby.model_bad", model, e),
     }
 }
 
@@ -133,21 +134,21 @@ impl Lobby {
         if p.busy {
             return;
         }
-        (p.busy, p.said) = (true, "Ищу модель на этом компьютере".into());
+        (p.busy, p.said) = (true, t!("lobby.model_search").into());
         drop(p);
         let (probe, old) = (self.probe.clone(), (self.brain.url.clone(), self.brain.model.clone()));
         std::thread::spawn(move || {
             // Адрес, вписанный руками, может быть и на другом компьютере: он важнее найденного.
             let known = (!old.0.is_empty()).then(|| hive::Local::check(&old.0, &old.1, keeper::WAIT * 2)).filter(Result::is_ok).map(|r| (old.clone(), r));
             let Some((url, model)) = known.as_ref().map(|k| k.0.clone()).or_else(|| hive::Local::find(&hive::PORTS)) else {
-                *keeper::lock(&probe) = Probe { said: "Модель не отвечает. Запустите LM Studio или Ollama, загрузите модель и нажмите ещё раз".into(), ..default() };
+                *keeper::lock(&probe) = Probe { said: t!("lobby.model_silent").into(), ..default() };
                 return;
             };
             let r = match known {
                 Some((_, r)) => r,
                 None => {
                     let mut p = keeper::lock(&probe);
-                    (p.said, p.found) = (format!("Нашлась {model}, проверяю ответ"), Some((url.clone(), model.clone())));
+                    (p.said, p.found) = (t!("lobby.model_found", model), Some((url.clone(), model.clone())));
                     drop(p);
                     hive::Local::check(&url, &model, keeper::WAIT * 2)
                 }
@@ -171,7 +172,7 @@ impl Lobby {
     fn begin(&mut self, c: std::io::Result<Client>, solo: bool) -> Result<(), String> {
         // Прошлая связь закрывается раньше, чем начнётся новая.
         self.client = None;
-        self.client = Some(c.map_err(|e| format!("Не получилось открыть сеть: {e}"))?.known_as(self.id));
+        self.client = Some(c.map_err(|e| t!("lobby.no_net", e))?.known_as(self.id));
         (self.solo, self.loaded, self.told, self.finder, self.asked) = (solo, false, None, None, None);
         self.news.clear();
         Ok(())
@@ -266,8 +267,8 @@ pub fn drive(mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, time: Res<Time<Real>>
     }
     for n in c.take_news() {
         match n {
-            News::Joined(who) if l.told.is_some() => l.news = format!("{who} теперь в лобби"),
-            News::Left(who) => l.news = format!("{who} больше не в лобби"),
+            News::Joined(who) if l.told.is_some() => l.news = t!("lobby.joined", who),
+            News::Left(who) => l.news = t!("lobby.left", who),
             // Готовность сброшена у всех, создатель снова готов сам.
             News::Cancelled(why) => (l.news, l.told) = (why, None),
             _ => {}
@@ -422,60 +423,59 @@ fn line(p: &mut ChildSpawnerCommands, f: &Fonts, name: &str, fill: impl FnOnce(&
         fill(p);
     });
 }
-const HELP: &str = "Если лобби само не появилось. Создатель видит свой адрес у себя в лобби, например 192.168.1.5";
 
 /// Страница поиска.
 pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
-    p.spawn(title(f, "ИГРА ПО СЕТИ"));
+    p.spawn(title(f, t!("lobby.title")));
     if f.touch {
         return search_by_hand(p, f, l);
     }
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(40), ..at(LEFT, BODY) }).with_children(|p| {
-        line(p, f, "Ваше имя", |p| field(p, f, Field::Name, &l.name, 420.0));
-        line(p, f, "Лобби рядом", |p| {
+        line(p, f, t!("lobby.your_name"), |p| field(p, f, Field::Name, &l.name, 420.0));
+        line(p, f, t!("lobby.nearby"), |p| {
             p.spawn((Body::List, Node { min_height: px(220), ..column(18.0) }));
         });
-        line(p, f, "Адрес создателя", |p| {
+        line(p, f, t!("lobby.host_address"), |p| {
             p.spawn(column(12.0)).with_children(|p| {
                 p.spawn(row(32.0)).with_children(|p| {
                     field(p, f, Field::Address, "", 280.0);
-                    p.spawn(item(f, "Найти", 32.0, Press::Ask));
+                    p.spawn(item(f, t!("lobby.find"), 32.0, Press::Ask));
                 });
-                p.spawn(text(f, HELP, TEXT, DIM));
+                p.spawn(text(f, t!("lobby.help"), TEXT, DIM));
             });
         });
     });
     p.spawn(low(f)).with_children(|p| {
         p.spawn((Notice, text(f, "", TEXT, ALARM)));
         ways(p, f, l);
-        escape(p, f, "Назад");
+        escape(p, f, t!("menu.back"));
     });
 }
 /// Куда зайти без адреса.
 fn ways(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
     p.spawn((Body::Resume, row(28.0)));
     if l.ticket.is_some() {
-        p.spawn(item(f, "Вернуться в прошлую партию", ITEM, Press::Rejoin));
+        p.spawn(item(f, t!("lobby.rejoin"), ITEM, Press::Rejoin));
     }
-    p.spawn(item(f, "Создать лобби", ITEM, Press::Host));
+    p.spawn(item(f, t!("lobby.create"), ITEM, Press::Host));
 }
 /// То же под пальцы. Поля в верхней половине: нижнюю закрывает клавиатура телефона.
 fn search_by_hand(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), width: px(604), ..at(f.left(), f.body() - 8.0) }).with_children(|p| {
-        p.spawn(text(f, "Ваше имя", TEXT, DIM));
+        p.spawn(text(f, t!("lobby.your_name"), TEXT, DIM));
         field(p, f, Field::Name, &l.name, 568.0);
-        p.spawn((text(f, "Адрес создателя", TEXT, DIM), Node { margin: UiRect::top(px(6)), ..default() }));
+        p.spawn((text(f, t!("lobby.host_address"), TEXT, DIM), Node { margin: UiRect::top(px(6)), ..default() }));
         p.spawn(row(32.0)).with_children(|p| {
             field(p, f, Field::Address, "", 420.0);
-            p.spawn(item(f, "Найти", 36.0, Press::Ask));
+            p.spawn(item(f, t!("lobby.find"), 36.0, Press::Ask));
         });
         digits(p, f, true);
         // Ответ сервера важнее пояснения, поэтому стоит выше.
         p.spawn((Notice, text(f, "", TEXT, ALARM), Node { margin: UiRect::top(px(6)), ..default() }));
-        p.spawn(text(f, HELP, TEXT, DIM));
+        p.spawn(text(f, t!("lobby.help"), TEXT, DIM));
     });
     p.spawn(Node { flex_direction: FlexDirection::Column, ..at(720.0, f.body() - 8.0) }).with_children(|p| {
-        p.spawn(text(f, "Лобби рядом", TEXT, DIM));
+        p.spawn(text(f, t!("lobby.nearby"), TEXT, DIM));
         p.spawn((Body::List, Scroll, Node { width: px(672), height: px(270), overflow: Overflow::scroll_y(), ..column(4.0) }));
     });
     p.spawn(Node { left: px(720), ..low(f) }).with_children(|p| ways(p, f, l));
@@ -491,7 +491,7 @@ pub fn gathering(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     p.spawn(Node { max_width: f.pick(auto(), px(560)), ..low(f) }).with_children(|p| {
         p.spawn((Notice, text(f, "", TEXT, BONE)));
         p.spawn((Body::Doors, column(26.0)));
-        escape(p, f, "Выйти из лобби");
+        escape(p, f, t!("lobby.quit"));
     });
 }
 
@@ -533,17 +533,17 @@ fn write(
     } else if l.finder.is_none() && l.client.is_none() {
         match Finder::new() {
             Ok(f) => l.finder = Some(f.known_as(l.id)),
-            Err(e) => menu.error = Some(format!("Поиск лобби не работает: {e}")),
+            Err(e) => menu.error = Some(t!("lobby.search_failed", e)),
         }
     }
     let found: Vec<Found> = l.finder.as_mut().map(|f| f.poll().to_vec()).unwrap_or_default();
     if let Some((a, t)) = &mut l.asked {
         *t += time.delta_secs();
         if let Some(f) = l.finder.as_ref().and_then(|f| f.answer(a)) {
-            l.answer = format!("Лобби «{}» ответило, оно в списке выше", f.name);
+            l.answer = t!("lobby.answered", name = f.name);
             l.asked = None;
         } else if *t > PATIENCE {
-            menu.error = Some(format!("По адресу {a} никто не отвечает. Проверьте адрес и что создатель разрешил игру в брандмауэре Windows"));
+            menu.error = Some(t!("lobby.no_answer", address = a));
             l.asked = None;
         }
     }
@@ -554,8 +554,8 @@ fn write(
         Some(e) => (e.clone(), ALARM),
         None if menu.page == Page::Lobby => (l.news.clone(), BONE),
         None => (match (c.map(Client::phase), &l.asked) {
-            (Some(net::Phase::Joining), _) => "Заходим в лобби".into(),
-            (_, Some((a, _))) => format!("Спрашиваем {a}"),
+            (Some(net::Phase::Joining), _) => t!("lobby.entering").into(),
+            (_, Some((a, _))) => t!("lobby.asking", address = a),
             _ => l.answer.clone(),
         }, BONE),
     };
@@ -594,13 +594,13 @@ fn write(
             Body::List => list(p, &f, &found),
             Body::Resume => {
                 if let Some(m) = &now.kept {
-                    p.spawn(item(&f, "Продолжить партию", ITEM, Press::Load(true)));
+                    p.spawn(item(&f, t!("lobby.resume"), ITEM, Press::Load(true)));
                     p.spawn(text(&f, label(m), TEXT, DIM));
                 }
             }
             Body::Title => {
                 let name = now.mates.get(now.host).map_or(String::new(), |m| m.name.to_uppercase());
-                p.spawn(stencil(&f, if name.is_empty() { "ЛОББИ".into() } else { format!("ЛОББИ: {name}") }, f.pick(58.0, 48.0), 600, BONE));
+                p.spawn(stencil(&f, if name.is_empty() { t!("lobby.heading").into() } else { t!("lobby.heading_named", name) }, f.pick(58.0, 48.0), 600, BONE));
             }
             Body::Mates => mates(p, &f, &now, host),
             Body::Terms => {
@@ -616,21 +616,21 @@ fn write(
 
 fn list(p: &mut ChildSpawnerCommands, f: &Fonts, found: &[Found]) {
     if found.is_empty() {
-        p.spawn(Node { padding: UiRect::top(px(f.pick(8.0, 18.0))), ..default() }).with_child(text(f, "Пока ни одного. Ищем в вашей сети", TEXT, BONE));
+        p.spawn(Node { padding: UiRect::top(px(f.pick(8.0, 18.0))), ..default() }).with_child(text(f, t!("lobby.none_yet"), TEXT, BONE));
         return;
     }
     // Больше на экран не влезет, да и компьютеров в одной сети столько не бывает.
     for l in found.iter().take(6) {
         let note = if !l.same_version {
-            "другая версия игры".into()
+            t!("lobby.other_version").into()
         } else if l.yours() {
-            if l.open { "ваше место ждёт вас".into() } else { "партия идёт, ваше место свободно".into() }
+            if l.open { t!("lobby.seat_kept").into() } else { t!("lobby.seat_free").into() }
         } else if !l.open {
-            "партия уже идёт".into()
+            t!("lobby.started").into()
         } else if l.players >= l.max {
-            "мест нет".into()
+            t!("lobby.full").into()
         } else {
-            format!("{} из {}", l.players, l.max)
+            t!("lobby.seats", n = l.players, max = l.max)
         };
         p.spawn(Node { flex_shrink: 0.0, ..row(28.0) }).with_children(|p| {
             let mut e = p.spawn(item(f, l.name.clone(), 32.0, Press::Join(l.addr)));
@@ -647,24 +647,24 @@ fn mates(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
         p.spawn(row(28.0)).with_children(|p| match s.mates.get(k) {
             Some(m) if !m.here => {
                 p.spawn(stencil(f, m.name.clone(), 32.0, 400, DIM));
-                p.spawn(text(f, "ещё не в лобби", TEXT, DIM));
+                p.spawn(text(f, t!("lobby.not_here"), TEXT, DIM));
             }
             Some(Member { name, ready, .. }) => {
                 p.spawn(stencil(f, name.clone(), 32.0, 400, BONE));
-                let note = if k == s.host { "создатель" } else if *ready { "готов" } else { "ещё не готов" };
-                p.spawn(text(f, if k == s.me { format!("это вы, {note}") } else { note.into() }, TEXT, if *ready { BONE } else { DIM }));
+                let note = if k == s.host { t!("lobby.host") } else if *ready { t!("lobby.ready") } else { t!("lobby.not_ready") };
+                p.spawn(text(f, if k == s.me { t!("lobby.you", note) } else { note.into() }, TEXT, if *ready { BONE } else { DIM }));
             }
             None => {
-                p.spawn(stencil(f, "Свободно", 32.0, 400, DIM.with_alpha(0.5)));
+                p.spawn(stencil(f, t!("lobby.free"), 32.0, 400, DIM.with_alpha(0.5)));
             }
         });
     }
     if host {
         let all = net::addresses();
         p.spawn(Node { margin: UiRect::top(px(f.pick(30.0, 14.0))), ..column(f.pick(8.0, 2.0)) }).with_children(|p| {
-            p.spawn(text(f, "Друзья в вашей сети увидят лобби сами. Если нет, пусть введут адрес:", TEXT, DIM));
+            p.spawn(text(f, t!("lobby.share_address"), TEXT, DIM));
             if all.is_empty() {
-                p.spawn(text(f, f.pick("Этот компьютер не подключён к сети", "Телефон не подключён к сети"), TEXT, ALARM));
+                p.spawn(text(f, f.pick(t!("lobby.pc_offline"), t!("lobby.phone_offline")), TEXT, ALARM));
             }
             // Лишние адреса дают виртуальные карты; домашний стоит первым.
             for a in all.iter().take(f.pick(3, 2)) {
@@ -679,11 +679,11 @@ fn conditions(p: &mut ChildSpawnerCommands, f: &Fonts, c: &Client) {
     let s = c.setup();
     let level = c.rules().modes.level(s.difficulty).name.clone();
     for (name, v) in [
-        ("Режим", if s.escape { "Побег".into() } else { "Выжить".to_string() }),
-        ("Сложность", level),
-        ("Сутки длятся", format!("{:.0} мин", s.day)),
-        ("Зомби в городе", format!("{:.0}%", s.density * 100.0)),
-        ("Город", format!("№ {}", s.seed)),
+        (t!("menu.mode"), if s.escape { t!("menu.escape").into() } else { t!("menu.survive").to_string() }),
+        (t!("menu.difficulty"), level),
+        (t!("menu.day"), t!("menu.minutes", n = format_args!("{:.0}", s.day))),
+        (t!("menu.density"), format!("{:.0}%", s.density * 100.0)),
+        (t!("menu.city"), format!("№ {}", s.seed)),
     ] {
         line(p, f, name, |p| {
             p.spawn(stencil(f, v, 32.0, 400, BONE));
@@ -697,18 +697,18 @@ fn doors(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
         let names = |f: fn(&&Member) -> bool| s.mates.iter().filter(f).map(|m| m.name.as_str()).collect::<Vec<_>>();
         let (wait, gone) = (names(|m| m.here && !m.ready), names(|m| !m.here));
         if !wait.is_empty() {
-            p.spawn(text(f, format!("Ещё не готовы: {}", wait.join(", ")), TEXT, DIM));
+            p.spawn(text(f, t!("lobby.waiting", names = wait.join(", ")), TEXT, DIM));
         }
         if !gone.is_empty() {
-            p.spawn(text(f, format!("Можно начать без них: {}. Вещи и место сохранятся, войти можно и посреди партии", gone.join(", ")), TEXT, DIM));
+            p.spawn(text(f, t!("lobby.can_start", names = gone.join(", ")), TEXT, DIM));
         }
-        let mut e = p.spawn(item(f, "Начать", ITEM, Press::Go));
+        let mut e = p.spawn(item(f, t!("menu.start"), ITEM, Press::Go));
         if !s.start {
             e.insert(InteractionDisabled);
         }
     } else if let Some(Member { ready, .. }) = s.mates.get(s.me) {
-        p.spawn(text(f, if *ready { "Партию начнёт создатель" } else { "Партия начнётся, когда все будут готовы" }, TEXT, DIM));
-        p.spawn(item(f, if *ready { "Не готов" } else { "Готов" }, ITEM, Press::Ready));
+        p.spawn(text(f, if *ready { t!("lobby.host_starts") } else { t!("lobby.all_ready") }, TEXT, DIM));
+        p.spawn(item(f, if *ready { t!("lobby.unready_button") } else { t!("lobby.ready_button") }, ITEM, Press::Ready));
     }
 }
 

@@ -3147,6 +3147,7 @@ dependencies = [
  "aws-lc-rs",
  "citygen",
  "horde",
+ "lang",
  "postcard",
  "save",
  "serde",
@@ -3915,6 +3916,7 @@ dependencies = [
  "citygen",
  "hive",
  "horde",
+ "lang",
  "net",
  "save",
  "sim",
@@ -5165,6 +5167,7 @@ version = "0.1.0"
 dependencies = [
  "citygen",
  "horde",
+ "lang",
  "ron",
  "serde",
  "world",

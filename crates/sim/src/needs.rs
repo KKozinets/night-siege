@@ -1,4 +1,5 @@
 //! Голод, жажда, усталость, холод и сон. Числа в data/needs.ron.
+use lang::t;
 use crate::*;
 
 /// Человек спит.
@@ -90,7 +91,7 @@ impl Game {
         }
         self.warn(k, water, food, tired, heat);
         if tired >= 100.0 && self.players[k].asleep.is_none() {
-            self.say(k, "Ноги подкосились, вы уснули на месте");
+            self.say(k, t!("say.fell_asleep"));
             self.lie_down(k, true);
         }
     }
@@ -100,7 +101,7 @@ impl Game {
         let n = &self.rules.needs;
         let bits = [water < 20.0, water <= 0.0, food < 20.0, food <= 0.0, tired > n.sleep.sleepy, tired > 85.0, heat < n.cold.shiver, heat < n.cold.freeze];
         let was = self.players[k].warned;
-        let texts = ["Хочется пить", "Воды нет, здоровье уходит", "Хочется есть", "Еды нет, здоровье уходит", "Вы не спали сутки, силы восстанавливаются хуже. Ищите кровать или диван", "Глаза закрываются. Ещё немного, и вы уснёте на ходу", "Вы замёрзли. Нужна крыша или куртка", "Вы коченеете, здоровье уходит. Нужна крыша или куртка"];
+        let texts = [t!("say.thirsty"), t!("say.no_water"), t!("say.hungry"), t!("say.no_food"), t!("say.sleepy"), t!("say.falling_asleep"), t!("say.cold"), t!("say.freezing")];
         for (b, on) in bits.into_iter().enumerate() {
             if on && was & (1 << b) == 0 {
                 self.say(k, texts[b]);
@@ -120,11 +121,11 @@ impl Game {
     pub fn cannot_sleep(&self, k: usize) -> Option<&'static str> {
         let (n, me) = (&self.rules.needs, &self.players[k]);
         if me.tired < n.sleep.tire * self.rules.hour * 4.0 {
-            Some("Спать не хочется")
+            Some(t!("bed.not_sleepy"))
         } else if me.wet || !me.ground {
-            Some("Здесь не лечь")
+            Some(t!("bed.no_place"))
         } else if self.horde.hunting(k) > 0 {
-            Some("За вами гонятся")
+            Some(t!("bed.chased"))
         } else {
             None
         }
@@ -152,14 +153,14 @@ impl Game {
         let stir = i.press || i.attack || i.jump || i.go[0].abs() + i.go[1].abs() > 0.1;
         if s.faint {
             if me.tired < 85.0 {
-                self.wake(k, "Вы пришли в себя");
+                self.wake(k, t!("say.came_round"));
             }
         } else if slept {
-            self.wake(k, "Вы выспались");
+            self.wake(k, t!("say.slept_well"));
         } else if stir && s.t > 0.5 {
             self.wake(k, "");
         } else if me.water <= 0.0 && s.t > self.rules.hour && self.time as i32 % 25 == 0 {
-            self.wake(k, "Вас разбудила жажда");
+            self.wake(k, t!("say.woke_thirsty"));
         }
     }
     /// Звук может разбудить: чем ближе к источнику, тем вернее.
@@ -172,7 +173,7 @@ impl Game {
             let d = dist(me.p, at);
             let p = (1.0 - d / (radius * self.rules.needs.sleep.hear)).clamp(0.0, 0.95);
             if p > 0.0 && self.rng.chance(p) {
-                self.wake(k, &format!("Вас разбудил звук: {what}"));
+                self.wake(k, &t!("say.woke_noise", what));
             }
         }
     }

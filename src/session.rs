@@ -1,6 +1,7 @@
 //! Партия глазами клиента. Единственный модуль, который знает, откуда она берётся: игру всегда ведёт сервер
 //! (`net::Client`), в одиночной партии он работает в этой же программе. Остальные модули берут отсюда снимок
 //! `View`, изменённые блоки и события звука.
+use lang::t;
 use crate::{
     about::{Deed, about, deed},
     home::Mark,
@@ -161,7 +162,7 @@ pub struct View {
 }
 impl View {
     pub fn name(&self, k: usize) -> String {
-        self.names.get(k).filter(|n| !n.is_empty()).cloned().unwrap_or(format!("Игрок {}", k + 1))
+        self.names.get(k).filter(|n| !n.is_empty()).cloned().unwrap_or(t!("ui.player", n = k + 1))
     }
     pub fn body(&self, id: u32) -> Option<&Walker> {
         // Обычно список идёт по порядку, и искать не нужно.
@@ -423,16 +424,16 @@ impl Session {
     pub fn way(&self, c: Cell) -> String {
         let me = self.now.people[self.me()].p;
         let (dx, dz) = (c[0] as f32 - me[0], c[2] as f32 - me[2]);
-        let side = ["восток", "юго-восток", "юг", "юго-запад", "запад", "северо-запад", "север", "северо-восток"];
+        let side = [t!("side.e"), t!("side.se"), t!("side.s"), t!("side.sw"), t!("side.w"), t!("side.nw"), t!("side.n"), t!("side.ne")];
         let k = (dz.atan2(dx) / std::f32::consts::FRAC_PI_4).round().rem_euclid(8.0) as usize % 8;
-        format!("{:.0} м на {}", (dx * dx + dz * dz).sqrt(), side[k])
+        t!("side.far", m = format_args!("{:.0}", (dx * dx + dz * dz).sqrt()), side = side[k])
     }
     /// Дом и этаж. None — под открытым небом.
     pub fn building(&self, c: Cell) -> Option<String> {
         let city = self.city();
         let p = &city.places[city.place_at(c)?];
         let floor = (c[1] - G - 1).div_euclid(FLOOR) + 1;
-        let floor = if floor > p.floors { "крыша".into() } else if floor < 1 { "подвал".into() } else { format!("{floor} этаж") };
+        let floor = if floor > p.floors { t!("floor.roof").into() } else if floor < 1 { t!("floor.cellar").into() } else { t!("floor.nth", n = floor) };
         Some(format!("{}, {floor}", p.name))
     }
     /// Останавливается ли партия на паузе. По сети остальные продолжают играть.
@@ -570,37 +571,37 @@ pub fn signs(p: &Player, r: &Rules) -> Vec<Sign> {
     let mut add = |mark: Glyph, bad: bool, text: String| v.push(Sign { mark, text, bad });
     let open = |k: Hurt| h.wounds.iter().filter(|w| w.kind == k && !w.dressed).count();
     if h.bleeding() {
-        add(Glyph::Blood, true, "Кровь идёт".into());
+        add(Glyph::Blood, true, t!("state.blood").into());
     }
     if p.heat < r.needs.cold.shiver {
         let bad = p.heat < r.needs.cold.freeze;
-        add(Glyph::Cold, bad, format!("{}, {:.1}°", if bad { "Коченеете" } else { "Мёрзнете" }, p.heat).replace('.', ","));
+        add(Glyph::Cold, bad, format!("{}, {:.1}°", if bad { t!("state.freezing") } else { t!("state.cold") }, p.heat).replace('.', t!("lang.point")));
     }
     if h.poison > 0.0 {
-        add(Glyph::Poison, true, format!("Отравление {:.0}%", h.poison.ceil()));
+        add(Glyph::Poison, true, t!("state.poison", n = format_args!("{:.0}", h.poison.ceil())));
     }
     if open(Hurt::Fracture) > 0 {
-        add(Glyph::Fracture, true, "Перелом без шины".into());
+        add(Glyph::Fracture, true, t!("state.fracture").into());
     }
     if h.germ > 0.0 {
-        add(Glyph::Germ, true, format!("Заражение {:.0}%", h.germ.ceil()));
+        add(Glyph::Germ, true, t!("state.germ", n = format_args!("{:.0}", h.germ.ceil())));
     }
     if open(Hurt::Burn) > 0 {
-        add(Glyph::Burn, false, "Ожог не перевязан".into());
+        add(Glyph::Burn, false, t!("state.burn").into());
     }
     // Ниже пяти лекарства не помогают, и делать с этим нечего.
     if h.illness > 5.0 {
-        add(Glyph::Illness, h.illness > r.health.illness_bad, format!("Болезнь {:.0}%", h.illness));
+        add(Glyph::Illness, h.illness > r.health.illness_bad, t!("state.illness", n = format_args!("{:.0}", h.illness)));
     }
     if p.tired > r.needs.sleep.sleepy {
         let bad = p.tired > 85.0;
-        add(Glyph::Tired, bad, if bad { "Засыпаете на ходу" } else { "Хочется спать" }.into());
+        add(Glyph::Tired, bad, if bad { t!("state.falling_asleep") } else { t!("state.sleepy") }.into());
     }
     if p.over(r) > 0.0 {
-        add(Glyph::Load, false, "Тяжело идти".into());
+        add(Glyph::Load, false, t!("state.heavy").into());
     }
     if p.slime > 0.0 {
-        add(Glyph::Slime, false, format!("Запах улья ещё {:.0} с", p.slime.ceil()));
+        add(Glyph::Slime, false, t!("state.slime", n = format_args!("{:.0}", p.slime.ceil())));
     }
     v.sort_by_key(|s| !s.bad);
     v
@@ -691,28 +692,28 @@ pub fn rows(p: &Player, r: &Rules, time: f32, helps: impl Fn(Item) -> bool) -> V
             let held = p.weapon == Some(i);
             let mut note = vec![];
             if held {
-                note.push("В руках".to_string());
+                note.push(t!("thing.in_hands").to_string());
             }
             if s.room > 0.0 || s.warm > 0.0 {
-                note.push("Надето".into());
+                note.push(t!("thing.worn").into());
             }
             if p.toss == i && throw {
-                note.push("Готово к броску".into());
+                note.push(t!("thing.to_throw").into());
             }
             if let Some(t) = ages {
-                note.push(if rotten { "Испорчено".into() } else { format!("Годится ещё {:.0} ч", ((t.until - time) / r.hour).ceil()) });
+                note.push(if rotten { t!("thing.rotten").into() } else { t!("thing.good_for", n = format_args!("{:.0}", ((t.until - time) / r.hour).ceil())) });
             }
             if let Some(t) = t {
                 if t.load > 0 {
-                    note.push(format!("Заряжено {}", t.load));
+                    note.push(t!("thing.loaded", n = t.load));
                 }
                 if t.muffler.is_some() {
-                    note.push("С глушителем".into());
+                    note.push(t!("thing.muffled").into());
                 }
                 if weapon && t.wear < 0.95 {
-                    note.push(format!("Износ {:.0}%", (1.0 - t.wear) * 100.0));
+                    note.push(t!("thing.wear", n = format_args!("{:.0}", (1.0 - t.wear) * 100.0)));
                 } else if s.uses > 0 && i != Item::Silencer {
-                    note.push(format!("Хватит на {:.0}", (t.wear * s.uses as f32).round()));
+                    note.push(t!("thing.uses", n = format_args!("{:.0}", (t.wear * s.uses as f32).round())));
                 }
             }
             let n = p.has(i);
@@ -814,7 +815,7 @@ fn net_view(c: &Client) -> View {
     let mut own = me(&v.me, c.rules(), v.time, v.visible, v.hint.clone());
     // Партия зовёт людей номерами, а на экране у них имена.
     for (k, _, name) in people.iter().filter(|p| p.0 != v.k) {
-        own.log.iter_mut().for_each(|l| l.1 = l.1.replace(&format!("Игрок {} ", k + 1), &format!("{name} ")));
+        own.log.iter_mut().for_each(|l| l.1 = l.1.replace(&(t!("ui.player", n = k + 1) + " "), &format!("{name} ")));
     }
     View {
         k: v.k,

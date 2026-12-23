@@ -1,5 +1,6 @@
 //! Что делает компьютер создателя партии: разум улья, автосохранение, рекорды.
 //! Всё это живёт на сервере, гостям по сети о разуме не приходит ничего, кроме слов, которые говорят тела (U-13).
+use lang::{key, t};
 use hive::{Claude, Limit, Local, Mind, Model};
 use net::Hosting;
 use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf, Slot};
@@ -56,11 +57,11 @@ impl Brain {
     /// Что надо знать о выбранном разуме.
     pub fn about(&self) -> String {
         match self.head {
-            Head::Own => "Правила внутри игры. Ничего ставить не нужно, интернет не нужен".into(),
-            Head::Local if self.url.is_empty() => "Нужна программа с моделью на этом компьютере: LM Studio или Ollama".into(),
-            Head::Local => format!("Модель {} по адресу {}", self.model, self.url),
-            Head::Claude if std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty()) => "Ключ найден. Партия тратит деньги с вашего счёта Anthropic, не больше доллара".into(),
-            Head::Claude => "Нет ключа: задайте переменную окружения ANTHROPIC_API_KEY. Без неё думают правила внутри игры".into(),
+            Head::Own => t!("mind.own").into(),
+            Head::Local if self.url.is_empty() => t!("mind.need_local").into(),
+            Head::Local => t!("mind.local", model = self.model, address = self.url),
+            Head::Claude if std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty()) => t!("mind.key_found").into(),
+            Head::Claude => t!("mind.no_key").into(),
         }
     }
     fn model(&self) -> Result<Option<Box<dyn Model>>, String> {
@@ -83,10 +84,10 @@ pub fn saves() -> Vec<Slot> {
 pub fn ago(at: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     match now.saturating_sub(at) / 60 {
-        0..=1 => "сохранено только что".into(),
-        n @ 2..=59 => format!("сохранено {n} мин назад"),
-        n @ 60..=2879 => format!("сохранено {} ч назад", n / 60),
-        n => format!("сохранено {} дн. назад", n / 1440),
+        0..=1 => t!("save.now").into(),
+        n @ 2..=59 => t!("save.minutes", n),
+        n @ 60..=2879 => t!("save.hours", n = n / 60),
+        n => t!("save.days", n = n / 1440),
     }
 }
 
@@ -121,10 +122,10 @@ struct Desk {
 
 /// Строка о городе и времени: ею подписано сохранение в списке. В сетевой партии ещё и с кем играли.
 pub fn label(m: &Meta) -> String {
-    let city = format!("Город № {}, день {}", m.setup.seed, m.day);
+    let city = t!("save.city", seed = m.setup.seed, day = m.day);
     // Создатель в списке первый, и это он сам.
     let mates: Vec<&str> = m.seats.iter().skip(1).map(|s| s.name.as_str()).collect();
-    if mates.is_empty() { city } else { format!("{city}, с вами {}", mates.join(", ")) }
+    if mates.is_empty() { city } else { t!("save.mates", city, names = mates.join(", ")) }
 }
 
 fn write(g: &Game, seats: &[Seat], d: &mut Desk, shelf: &Shelf, report: &Shared) {
@@ -136,16 +137,16 @@ fn write(g: &Game, seats: &[Seat], d: &mut Desk, shelf: &Shelf, report: &Shared)
     let r = shelf.write(slot, g, "", seats, &blocks);
     d.saved = g.lived;
     lock(report).save = match r {
-        Ok(()) => "Партия сохранена".into(),
+        Ok(()) => t!("save.done").into(),
         Err(e) => e.to_string(),
     };
 }
 
 /// Так в журнале начинаются слова улья. По ним же клиент узнаёт, что пора подать голос.
-const SAY: &str = "Они говорят: «";
+const SAY: lang::Key = key!("say.hive", words);
 /// Что сказал улей, если строка журнала об этом.
 pub fn words(line: &str) -> Option<&str> {
-    line.strip_prefix(SAY)?.strip_suffix('»')
+    line.strip_prefix(SAY.head())?.strip_suffix(SAY.tail())
 }
 
 /// Слова улья слышит тот, рядом с кем стоит тело.
@@ -154,7 +155,7 @@ pub fn speak(g: &mut Game, v: &str) {
         let me = g.players[k].p;
         let near = |p: world::V3| (0..3).map(|i| (p[i] - me[i]).powi(2)).sum::<f32>() < EARSHOT * EARSHOT;
         if g.players[k].up() && g.horde.bodies.iter().any(|b| b.mode != Mode::Dead && near(b.p)) {
-            g.say(k, format!("{SAY}{}»", v.trim_matches(['«', '»', '"', ' '])));
+            g.say(k, SAY.fill(&[("words", &v.trim_matches(['«', '»', '"', ' ']))]));
         }
     }
 }
@@ -173,7 +174,7 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
             let mut g = l.game;
             if l.older {
                 for k in 0..g.players.len() {
-                    g.say(k, "Последнее сохранение повреждено, открыто предыдущее");
+                    g.say(k, t!("save.restored"));
                 }
             }
             Ok(g)
@@ -258,18 +259,18 @@ fn begin(g: &Game, model: Option<Box<dyn Model>>) -> Mind {
 fn describe(head: Head, m: &Mind, trouble: Option<&str>) -> String {
     let who = match head {
         Head::Own => return String::new(),
-        Head::Local => "Своя модель",
+        Head::Local => t!("set.mind_local"),
         Head::Claude => "Claude",
     };
     if let Some(e) = trouble {
-        format!("{who} не подключается, улей ведут правила игры: {e}")
+        t!("mind.no_link", who, e)
     } else if m.fails > 0 {
-        format!("{who} не отвечает, улей ведут правила игры: {}", m.error)
+        t!("mind.no_reply", who, e = m.error)
     } else if m.turns.0 == 0 {
-        format!("{who} думает над первым ходом")
+        t!("mind.first_turn", who)
     } else {
-        let cost = if head == Head::Claude { format!(". Партия стоила примерно ${}", format!("{:.2}", m.spend().usd).replace('.', ",")) } else { String::new() };
-        format!("Улей ведёт {}, последний ответ за {:.0} с{cost}", if head == Head::Local { "ваша модель" } else { "Claude" }, m.took.max(1.0))
+        let s = format!("{:.0}", m.took.max(1.0));
+        if head == Head::Claude { t!("mind.report_claude", s, usd = format!("{:.2}", m.spend().usd).replace('.', t!("lang.point"))) } else { t!("mind.report_local", s) }
     }
 }
 
@@ -281,11 +282,11 @@ pub fn score(s: &Summary, span: impl Fn(f64) -> String) -> Option<String> {
         r.save(&path).map(|()| p)
     });
     match place {
-        Err(e) => Some(format!("Рекорд не записан. {e}")),
-        Ok(p) if s.end == End::Won => p.best().then(|| "Быстрее всех прошлых побегов с такими настройками".into()),
+        Err(e) => Some(t!("record.failed", e)),
+        Ok(p) if s.end == End::Won => p.best().then(|| t!("record.fastest").into()),
         Ok(p) => match p.before {
-            Some(b) if p.best() => Some(format!("Рекорд. Прошлый был {}", span(b))),
-            Some(b) => Some(format!("Лучший результат с такими настройками: {}", span(b))),
+            Some(b) if p.best() => Some(t!("record.broken", time = span(b))),
+            Some(b) => Some(t!("record.best", time = span(b))),
             None => None,
         },
     }

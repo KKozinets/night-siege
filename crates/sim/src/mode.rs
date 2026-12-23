@@ -1,5 +1,6 @@
 //! Партия целиком: настройки, цель, прожитое время, итог.
 //! Границы настроек и уровни сложности лежат в data/modes.ron.
+use lang::t;
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, Serialize, Deserialize)]
@@ -32,10 +33,10 @@ impl Setup {
 
     /// Можно ли начать партию с такими настройками. Ошибка — готовый текст для экрана.
     pub fn check(&self, r: &Rules) -> Result<(), String> {
-        for (what, v, s) in [("Длина суток в минутах", self.day, &r.modes.day), ("Плотность улья", self.density, &r.modes.density)] {
+        for (what, v, s) in [(t!("setup.day"), self.day, &r.modes.day), (t!("setup.density"), self.density, &r.modes.density)] {
             // NaN тоже не проходит.
             if !(s.min..=s.max).contains(&v) {
-                return Err(format!("{what}: {v}, а можно от {} до {}", s.min, s.max));
+                return Err(t!("setup.out_of_range", what, value = v, min = s.min, max = s.max));
             }
         }
         Ok(())
@@ -143,8 +144,8 @@ impl Game {
 pub fn span(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     match (s / 3600, s / 60 % 60, s % 60) {
-        (0, 0, s) => format!("{s} с"),
-        (0, m, s) => format!("{m} мин {s:02} с"),
-        (h, m, _) => format!("{h} ч {m:02} мин"),
+        (0, 0, s) => t!("time.s", s),
+        (0, m, s) => t!("time.m", m, s = format_args!("{s:02}")),
+        (h, m, _) => t!("time.h", h, m = format_args!("{m:02}")),
     }
 }

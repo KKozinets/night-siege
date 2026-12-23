@@ -7,6 +7,7 @@
 //! ```
 //! Изменение видно со следующего кадра, в файл оно попадает само. Выбор набора меняет остальные строки до `Opt::ANTIALIAS`,
 //! правка любой из них превращает набор в «Свой».
+use lang::t;
 use crate::{player::Eye, shot::Shots};
 use bevy::{
     anti_alias::{smaa::Smaa, taa::TemporalAntiAliasing},
@@ -58,47 +59,47 @@ impl Opt {
     /// Название строки.
     pub fn name(self) -> &'static str {
         match self {
-            Opt::Preset => "Качество",
-            Opt::Scale => "Чёткость картинки",
-            Opt::View => "Дальность видимости",
-            Opt::Shadows => "Тени",
-            Opt::Corners => "Затенение углов",
-            Opt::Rays => "Лучи света",
-            Opt::Grass => "Трава",
-            Opt::Textures => "Текстуры",
-            Opt::Edges => "Сглаживание",
-            Opt::Fov => "Угол обзора",
-            Opt::Bright => "Яркость",
-            Opt::Window => "Окно",
-            Opt::Sync => "Вертикальная синхронизация",
-            Opt::Rate => "Предел кадров в секунду",
+            Opt::Preset => t!("opt.preset"),
+            Opt::Scale => t!("opt.scale"),
+            Opt::View => t!("opt.view"),
+            Opt::Shadows => t!("opt.shadows"),
+            Opt::Corners => t!("opt.corners"),
+            Opt::Rays => t!("opt.rays"),
+            Opt::Grass => t!("opt.grass"),
+            Opt::Textures => t!("opt.textures"),
+            Opt::Edges => t!("opt.edges"),
+            Opt::Fov => t!("opt.fov"),
+            Opt::Bright => t!("opt.bright"),
+            Opt::Window => t!("opt.window"),
+            Opt::Sync => t!("opt.sync"),
+            Opt::Rate => t!("opt.rate"),
         }
     }
     /// Варианты по порядку.
-    pub fn values(self) -> &'static [&'static str] {
+    pub fn values(self) -> Vec<&'static str> {
         match self {
-            Opt::Preset => &["Низкое", "Среднее", "Высокое", "Предельное", "Своё"],
-            Opt::Scale => &["Авто", "50%", "70%", "85%", "100%"],
-            Opt::View => &["128 м", "160 м", "224 м", "288 м", "352 м"],
-            Opt::Shadows => &["Нет", "Грубые", "Чёткие", "Подробные"],
-            Opt::Corners => &["Нет", "Среднее", "Сильное"],
-            Opt::Rays => &["Нет", "Есть"],
-            Opt::Grass => &["Нет", "Рядом", "Далеко"],
-            Opt::Textures => &["Простые", "Обычные", "Подробные"],
-            Opt::Edges => &["Нет", "Быстрое", "Плавное"],
-            Opt::Fov => &["60°", "65°", "70°", "75°", "80°", "85°"],
-            Opt::Bright => &["Темнее", "Чуть темнее", "Обычная", "Чуть светлее", "Светлее"],
-            Opt::Window => &["Обычное", "Весь экран"],
-            Opt::Sync => &["Нет", "Есть"],
-            Opt::Rate => &["30", "60", "120", "Нет"],
+            Opt::Preset => vec![t!("opt.low"), t!("opt.medium"), t!("opt.high"), t!("opt.ultra"), t!("opt.custom")],
+            Opt::Scale => vec![t!("opt.auto"), "50%", "70%", "85%", "100%"],
+            Opt::View => vec![t!("opt.view_128"), t!("opt.view_160"), t!("opt.view_224"), t!("opt.view_288"), t!("opt.view_352")],
+            Opt::Shadows => vec![t!("opt.off"), t!("opt.rough"), t!("opt.crisp"), t!("opt.detailed")],
+            Opt::Corners => vec![t!("opt.off"), t!("opt.medium"), t!("opt.strong")],
+            Opt::Rays => vec![t!("opt.off"), t!("opt.on")],
+            Opt::Grass => vec![t!("opt.off"), t!("opt.near"), t!("opt.far")],
+            Opt::Textures => vec![t!("opt.plain"), t!("opt.usual"), t!("opt.detailed")],
+            Opt::Edges => vec![t!("opt.off"), t!("opt.fast"), t!("opt.smooth")],
+            Opt::Fov => vec!["60°", "65°", "70°", "75°", "80°", "85°"],
+            Opt::Bright => vec![t!("opt.darker"), t!("opt.bit_darker"), t!("opt.normal"), t!("opt.bit_lighter"), t!("opt.lighter")],
+            Opt::Window => vec![t!("opt.windowed"), t!("opt.full")],
+            Opt::Sync => vec![t!("opt.off"), t!("opt.on")],
+            Opt::Rate => vec!["30", "60", "120", t!("opt.off")],
         }
     }
     /// Что стоит знать при выборе. Пусто — название говорит само.
     pub fn about(self) -> &'static str {
         match self {
-            Opt::Textures => "Сменятся в следующей партии. С простыми нет бликов и свечения, зато кадров больше.",
-            Opt::Scale => "Меньше — больше кадров. Надписи остаются чёткими.",
-            Opt::Sync => "Без неё кадров больше, но картинка рвётся при повороте.",
+            Opt::Textures => t!("opt.textures_note"),
+            Opt::Scale => t!("opt.scale_note"),
+            Opt::Sync => t!("opt.sync_note"),
             _ => "",
         }
     }

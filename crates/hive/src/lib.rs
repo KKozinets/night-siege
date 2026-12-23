@@ -15,6 +15,7 @@ pub mod play;
 mod report;
 mod view;
 
+use lang::t;
 pub use asks::{Desk, tools};
 pub use brief::{SQ, briefing, spot, square};
 pub use builtin::Builtin;
@@ -108,7 +109,7 @@ impl Mind {
             thought: String::new(),
             notes: String::new(),
             voice: None,
-            author: BUILTIN.into(),
+            author: t!("fail.builtin").into(),
             error: String::new(),
             limit: Limit::default(),
             spend: Spend::default(),
@@ -145,15 +146,15 @@ impl Mind {
     /// Улей загруженной партии. model — кто им управляет теперь, None — встроенный разум.
     /// Ответа, которого ждали при сохранении, уже не будет: донесение уйдёт заново.
     pub fn restore(g: &Game, model: Option<Box<dyn Model>>, block: &[u8]) -> Result<Self, String> {
-        let bad = |_| "память улья в сохранении испорчена".to_string();
+        let bad = |_| t!("fail.memory_broken").to_string();
         let (format, rest): (u32, &[u8]) = postcard::take_from_bytes(block).map_err(bad)?;
         if format != FORMAT {
-            return Err("память улья сохранена другой версией игры".into());
+            return Err(t!("fail.memory_version").into());
         }
         let mut m: Mind = postcard::from_bytes(rest).map_err(bad)?;
         m.know.restore(Knowledge::new(&g.c, &g.nav), g.players.len())?;
         if m.jobs.len() > g.horde.groups.len() || !m.builtin.fits(m.know.sites.len(), g.c.bridges.len()) {
-            return Err("память улья не подходит к этой партии".into());
+            return Err(t!("fail.memory_party").into());
         }
         if m.sent > 0 || m.asked {
             (m.sent, m.asked, m.last) = (0, false, None);
@@ -198,7 +199,7 @@ impl Mind {
             self.urgent.1 = false;
             let r = self.builtin.think(&View::new(g), &self.know, &self.jobs);
             self.turns.1 += 1;
-            self.author = BUILTIN.into();
+            self.author = t!("fail.builtin").into();
             self.obey(g, r);
         }
         self.tell(g);
@@ -231,7 +232,7 @@ impl Mind {
                 // Донесение отменено, решать будет встроенный разум, и сразу.
                 self.fails += 1;
                 self.thinking = None;
-                self.refused.push(format!("прошлый ответ пропал: {e}"));
+                self.refused.push(t!("fail.lost_answer", e));
                 let extra = self.refused.len().saturating_sub(8);
                 self.refused.drain(..extra);
                 self.error = e;
@@ -266,7 +267,7 @@ impl Mind {
             return;
         }
         if self.limit.reached(&self.spend) {
-            self.error = format!("лимит модели на партию исчерпан: {}", self.spend.text());
+            self.error = t!("fail.limit", spent = self.spend.text());
             return;
         }
         self.n += 1;
@@ -319,7 +320,6 @@ impl Mind {
     }
 }
 
-const BUILTIN: &str = "встроенный разум";
 /// Раскладка памяти в сохранении. Поднимается, когда меняются поля `Mind` и всего вложенного.
 const FORMAT: u32 = 4;
 

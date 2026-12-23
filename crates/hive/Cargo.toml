@@ -8,6 +8,7 @@ description = "Разум улья: карта знаний, встроенна�
 world.workspace = true
 citygen.workspace = true
 horde.workspace = true
+lang.workspace = true
 sim.workspace = true
 serde.workspace = true
 save.workspace = true

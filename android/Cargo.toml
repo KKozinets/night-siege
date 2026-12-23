@@ -19,6 +19,7 @@ bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "
 world = { path = "../crates/world" }
 citygen = { path = "../crates/citygen" }
 hive = { path = "../crates/hive" }
+lang = { path = "../crates/lang" }
 net = { path = "../crates/net" }
 save = { path = "../crates/save" }
 sim = { path = "../crates/sim" }

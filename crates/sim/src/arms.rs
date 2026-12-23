@@ -1,4 +1,5 @@
 //! Оружие: удары, выстрелы, перезарядка, осечки, луки и полёт стрел. Числа в data/weapons.ron.
+use lang::t;
 use crate::rules::Weapon;
 use crate::*;
 
@@ -130,7 +131,7 @@ impl Game {
             self.players[k].swing = 0.3;
             let p = self.players[k].p;
             self.fx.push((Fx::Click, p));
-            self.say(k, "Заклинило. Перезарядка выбросит патрон");
+            self.say(k, t!("say.jammed"));
             return;
         }
         if t.load == 0 {
@@ -183,7 +184,7 @@ impl Game {
             self.noise(p, s, r);
         }
         if lost {
-            self.say(k, "Глушитель прогорел");
+            self.say(k, t!("say.muffler_gone"));
         }
         if broke {
             self.snap(k);
@@ -284,7 +285,7 @@ impl Game {
             me.weapon = None;
         }
         let name = self.rules.item(w).name.clone();
-        self.say(k, format!("Сломалось: {}", name.to_lowercase()));
+        self.say(k, t!("say.broke", item = name.to_lowercase()));
     }
 
     fn break_glass(&mut self, c: Cell) {
@@ -354,7 +355,7 @@ impl Game {
     pub(crate) fn muffle(&mut self, k: usize) {
         let ok = self.players[k].weapon.and_then(|w| self.rules.weapon(w)).is_some_and(|w| w.muffle);
         let Some(t) = self.players[k].armed().copied().filter(|_| ok) else {
-            self.say(k, "На это глушитель не надеть");
+            self.say(k, t!("say.no_muffler"));
             return;
         };
         let time = self.time;

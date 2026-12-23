@@ -3,6 +3,7 @@
 //! Нажатие и отпускание смотрим сами, а не событиями ячеек: сетка сумки собирается заново при любой перемене,
 //! и ячейка под курсором за это время могла исчезнуть.
 //! Мусор ждёт несколько секунд и всё это время вещь лежит в сумке: ошибку можно вернуть щелчком или закрыв сумку.
+use lang::t;
 use crate::{
     Phase,
     icons::Icons,
@@ -129,7 +130,7 @@ pub fn zones(p: &mut ChildSpawnerCommands, f: &Fonts) {
                 });
             }
         });
-        p.spawn((text(f, "Перетащите сюда вещь, с Ctrl одну штуку", 22.0, DIM), TextLayout::no_wrap()));
+        p.spawn((text(f, t!("drag.here"), 22.0, DIM), TextLayout::no_wrap()));
     });
 }
 
@@ -224,12 +225,12 @@ fn show_all(
         let last = d.trash.last();
         t.set_if_neq(Text(match (*l, last) {
             (Line::Count, _) => load.filter(|l| l.1 > 1).map(|l| l.1.to_string()).unwrap_or_default(),
-            (Line::Title(Zone::Ground), _) => "На землю".into(),
-            (Line::Note(Zone::Ground), _) => "Можно поднять".into(),
-            (Line::Title(Zone::Trash), None) => "В мусор".into(),
-            (Line::Note(Zone::Trash), None) => "Насовсем".into(),
-            (Line::Title(Zone::Trash), Some(_)) => "Вернуть".into(),
-            (Line::Note(Zone::Trash), Some(t)) => format!("Осталось {:.0} с", t.2.ceil()),
+            (Line::Title(Zone::Ground), _) => t!("drag.ground").into(),
+            (Line::Note(Zone::Ground), _) => t!("drag.ground_note").into(),
+            (Line::Title(Zone::Trash), None) => t!("drag.trash").into(),
+            (Line::Note(Zone::Trash), None) => t!("drag.trash_note").into(),
+            (Line::Title(Zone::Trash), Some(_)) => t!("drag.undo").into(),
+            (Line::Note(Zone::Trash), Some(t)) => t!("drag.undo_left", n = format_args!("{:.0}", t.2.ceil())),
         }));
     }
     // Ячейка, из которой забрали всё, тускнеет.

@@ -1,4 +1,5 @@
 //! Упавший игрок: минуту его может поднять товарищ с бинтом или аптечкой, потом смерть до конца партии.
+use lang::t;
 use crate::*;
 
 impl Game {
@@ -35,10 +36,10 @@ impl Game {
                 me.prone = true;
                 me.crouch = true;
                 if self.hope() {
-                    self.say(k, "Вы упали. Вас могут поднять с бинтом или аптечкой");
+                    self.say(k, t!("say.fallen"));
                     for m in 0..self.players.len() {
                         if m != k && self.players[m].up() {
-                            self.say(m, format!("Игрок {} упал. Поднимите за минуту, нужен бинт или аптечка", k + 1));
+                            self.say(m, t!("say.mate_fell", n = k + 1));
                         }
                     }
                 }
@@ -94,8 +95,8 @@ impl Game {
         let m = self.fallen_mate(k)?;
         let left = self.players[m].fallen?.ceil() as i32;
         Some(match self.revive_with(k) {
-            Some(i) => format!("Держите E: поднять, уйдёт {}. Осталось {left} с", self.rules.item(i).name.to_lowercase()),
-            None => format!("Чтобы поднять, нужен бинт или аптечка. Осталось {left} с"),
+            Some(i) => t!("hint.revive", item = self.rules.item(i).name.to_lowercase(), s = left),
+            None => t!("hint.revive_need", s = left),
         })
     }
     pub(crate) fn revived(&mut self, k: usize, m: usize) {
@@ -112,7 +113,7 @@ impl Game {
         }
         let p = me.p;
         self.fx.push((Fx::Loot, p));
-        self.say(m, "Вас подняли. Здоровья мало, отойдите от тел");
-        self.say(k, format!("Игрок {} на ногах", m + 1));
+        self.say(m, t!("say.revived"));
+        self.say(k, t!("say.mate_up", n = m + 1));
     }
 }

@@ -4,6 +4,7 @@
 //! Меняют клавиши на странице «Управление»: щелчок по клавише, затем новая. Клавиша, которая уже занята, переходит
 //! к новому действию, а прежнему достаётся освободившаяся: двух одинаковых и действий без клавиши не бывает.
 //! Под пальцами клавиши всегда обычные: их нажимают кнопки на экране, см. `touch`.
+use lang::{Word::{self, Same, Text}, key, t};
 use crate::{
     Phase,
     input::Captured,
@@ -61,141 +62,141 @@ use Bind::{Key, Mouse};
 
 const N: usize = Map as usize + 1;
 /// Действия по порядку перечисления: имя в файле, название для игрока, обычная клавиша.
-const ALL: [(Action, &str, &str, Bind); N] = [
-    (Ahead, "ahead", "Идти вперёд", Key(KeyCode::KeyW)),
-    (Left, "left", "Идти влево", Key(KeyCode::KeyA)),
-    (Back, "back", "Идти назад", Key(KeyCode::KeyS)),
-    (Right, "right", "Идти вправо", Key(KeyCode::KeyD)),
-    (Run, "run", "Бежать", Key(KeyCode::ShiftLeft)),
-    (Crouch, "crouch", "Пригнуться", Key(KeyCode::ControlLeft)),
-    (Crawl, "crawl", "Ползти", Key(KeyCode::KeyC)),
-    (Jump, "jump", "Прыгнуть", Key(KeyCode::Space)),
-    (Use, "use", "Открыть, взять", Key(KeyCode::KeyE)),
-    (Board, "board", "Прибить доску", Key(KeyCode::KeyB)),
-    (Light, "light", "Фонарик", Key(KeyCode::KeyF)),
-    (Sleep, "sleep", "Лечь спать", Key(KeyCode::KeyZ)),
-    (Look, "look", "Осмотреть себя", Key(KeyCode::KeyQ)),
-    (Strike, "strike", "Ударить, выстрелить", Mouse(MouseButton::Left)),
-    (Throw, "throw", "Бросить", Mouse(MouseButton::Right)),
-    (Reload, "reload", "Перезарядить", Key(KeyCode::KeyR)),
-    (Blast, "blast", "Взорвать заряды", Key(KeyCode::KeyT)),
-    (Melee, "melee", "Холодное оружие", Key(KeyCode::Digit1)),
-    (Bow, "bow", "Лук", Key(KeyCode::Digit2)),
-    (Gun, "gun", "Огнестрел", Key(KeyCode::Digit3)),
-    (Eat, "eat", "Поесть", Key(KeyCode::Digit4)),
-    (Drink, "drink", "Попить", Key(KeyCode::Digit5)),
-    (Heal, "heal", "Лечиться", Key(KeyCode::Digit6)),
-    (Toss, "toss", "Выбрать, что бросать", Key(KeyCode::Digit7)),
-    (Bag, "bag", "Сумка", Key(KeyCode::Tab)),
-    (Drop, "drop", "Выбросить", Key(KeyCode::KeyG)),
-    (Journal, "journal", "Записки", Key(KeyCode::KeyJ)),
-    (Map, "map", "Карта", Key(KeyCode::KeyM)),
+const ALL: [(Action, &str, lang::Key, Bind); N] = [
+    (Ahead, "ahead", key!("act.ahead"), Key(KeyCode::KeyW)),
+    (Left, "left", key!("act.left"), Key(KeyCode::KeyA)),
+    (Back, "back", key!("act.back"), Key(KeyCode::KeyS)),
+    (Right, "right", key!("act.right"), Key(KeyCode::KeyD)),
+    (Run, "run", key!("act.run"), Key(KeyCode::ShiftLeft)),
+    (Crouch, "crouch", key!("act.crouch"), Key(KeyCode::ControlLeft)),
+    (Crawl, "crawl", key!("act.crawl"), Key(KeyCode::KeyC)),
+    (Jump, "jump", key!("act.jump"), Key(KeyCode::Space)),
+    (Use, "use", key!("act.use"), Key(KeyCode::KeyE)),
+    (Board, "board", key!("act.board"), Key(KeyCode::KeyB)),
+    (Light, "light", key!("act.light"), Key(KeyCode::KeyF)),
+    (Sleep, "sleep", key!("act.sleep"), Key(KeyCode::KeyZ)),
+    (Look, "look", key!("act.look"), Key(KeyCode::KeyQ)),
+    (Strike, "strike", key!("act.strike"), Mouse(MouseButton::Left)),
+    (Throw, "throw", key!("act.throw"), Mouse(MouseButton::Right)),
+    (Reload, "reload", key!("act.reload"), Key(KeyCode::KeyR)),
+    (Blast, "blast", key!("act.blast"), Key(KeyCode::KeyT)),
+    (Melee, "melee", key!("act.melee"), Key(KeyCode::Digit1)),
+    (Bow, "bow", key!("act.bow"), Key(KeyCode::Digit2)),
+    (Gun, "gun", key!("act.gun"), Key(KeyCode::Digit3)),
+    (Eat, "eat", key!("act.eat"), Key(KeyCode::Digit4)),
+    (Drink, "drink", key!("act.drink"), Key(KeyCode::Digit5)),
+    (Heal, "heal", key!("act.heal"), Key(KeyCode::Digit6)),
+    (Toss, "toss", key!("act.toss"), Key(KeyCode::Digit7)),
+    (Bag, "bag", key!("act.bag"), Key(KeyCode::Tab)),
+    (Drop, "drop", key!("act.drop"), Key(KeyCode::KeyG)),
+    (Journal, "journal", key!("act.journal"), Key(KeyCode::KeyJ)),
+    (Map, "map", key!("act.map"), Key(KeyCode::KeyM)),
 ];
 
 impl Action {
     /// Название для игрока.
     pub fn name(self) -> &'static str {
-        ALL[self as usize].2
+        ALL[self as usize].2.text()
     }
 }
 
 /// Всё, что можно назначить, и как это подписать. Esc всегда закрывает и ставит паузу, Alt и Win забирает Windows.
-const BINDS: [(Bind, &str); 87] = {
+const BINDS: [(Bind, Word); 87] = {
     use KeyCode::*;
     [
-        (Key(KeyA), "A"),
-        (Key(KeyB), "B"),
-        (Key(KeyC), "C"),
-        (Key(KeyD), "D"),
-        (Key(KeyE), "E"),
-        (Key(KeyF), "F"),
-        (Key(KeyG), "G"),
-        (Key(KeyH), "H"),
-        (Key(KeyI), "I"),
-        (Key(KeyJ), "J"),
-        (Key(KeyK), "K"),
-        (Key(KeyL), "L"),
-        (Key(KeyM), "M"),
-        (Key(KeyN), "N"),
-        (Key(KeyO), "O"),
-        (Key(KeyP), "P"),
-        (Key(KeyQ), "Q"),
-        (Key(KeyR), "R"),
-        (Key(KeyS), "S"),
-        (Key(KeyT), "T"),
-        (Key(KeyU), "U"),
-        (Key(KeyV), "V"),
-        (Key(KeyW), "W"),
-        (Key(KeyX), "X"),
-        (Key(KeyY), "Y"),
-        (Key(KeyZ), "Z"),
-        (Key(Digit0), "0"),
-        (Key(Digit1), "1"),
-        (Key(Digit2), "2"),
-        (Key(Digit3), "3"),
-        (Key(Digit4), "4"),
-        (Key(Digit5), "5"),
-        (Key(Digit6), "6"),
-        (Key(Digit7), "7"),
-        (Key(Digit8), "8"),
-        (Key(Digit9), "9"),
-        (Key(Space), "Пробел"),
-        (Key(Tab), "Tab"),
-        (Key(Enter), "Enter"),
-        (Key(Backspace), "Backspace"),
-        (Key(CapsLock), "Caps"),
-        (Key(ShiftLeft), "Shift"),
-        (Key(ShiftRight), "Правый Shift"),
-        (Key(ControlLeft), "Ctrl"),
-        (Key(ControlRight), "Правый Ctrl"),
-        (Key(ArrowUp), "Вверх"),
-        (Key(ArrowDown), "Вниз"),
-        (Key(ArrowLeft), "Влево"),
-        (Key(ArrowRight), "Вправо"),
-        (Key(Insert), "Ins"),
-        (Key(Delete), "Del"),
-        (Key(Home), "Home"),
-        (Key(End), "End"),
-        (Key(PageUp), "PgUp"),
-        (Key(PageDown), "PgDn"),
-        (Key(Backquote), "`"),
-        (Key(Minus), "-"),
-        (Key(Equal), "="),
-        (Key(BracketLeft), "["),
-        (Key(BracketRight), "]"),
-        (Key(Backslash), "\\"),
-        (Key(Semicolon), ";"),
-        (Key(Quote), "'"),
-        (Key(Comma), ","),
-        (Key(Period), "."),
-        (Key(Slash), "/"),
-        (Key(Numpad0), "Num 0"),
-        (Key(Numpad1), "Num 1"),
-        (Key(Numpad2), "Num 2"),
-        (Key(Numpad3), "Num 3"),
-        (Key(Numpad4), "Num 4"),
-        (Key(Numpad5), "Num 5"),
-        (Key(Numpad6), "Num 6"),
-        (Key(Numpad7), "Num 7"),
-        (Key(Numpad8), "Num 8"),
-        (Key(Numpad9), "Num 9"),
-        (Key(NumpadAdd), "Num +"),
-        (Key(NumpadSubtract), "Num -"),
-        (Key(NumpadMultiply), "Num *"),
-        (Key(NumpadDivide), "Num /"),
-        (Key(NumpadDecimal), "Num ."),
-        (Key(NumpadEnter), "Num Enter"),
-        (Mouse(MouseButton::Left), "ЛКМ"),
-        (Mouse(MouseButton::Right), "ПКМ"),
-        (Mouse(MouseButton::Middle), "СКМ"),
-        (Mouse(MouseButton::Back), "Мышь 4"),
-        (Mouse(MouseButton::Forward), "Мышь 5"),
+        (Key(KeyA), Same("A")),
+        (Key(KeyB), Same("B")),
+        (Key(KeyC), Same("C")),
+        (Key(KeyD), Same("D")),
+        (Key(KeyE), Same("E")),
+        (Key(KeyF), Same("F")),
+        (Key(KeyG), Same("G")),
+        (Key(KeyH), Same("H")),
+        (Key(KeyI), Same("I")),
+        (Key(KeyJ), Same("J")),
+        (Key(KeyK), Same("K")),
+        (Key(KeyL), Same("L")),
+        (Key(KeyM), Same("M")),
+        (Key(KeyN), Same("N")),
+        (Key(KeyO), Same("O")),
+        (Key(KeyP), Same("P")),
+        (Key(KeyQ), Same("Q")),
+        (Key(KeyR), Same("R")),
+        (Key(KeyS), Same("S")),
+        (Key(KeyT), Same("T")),
+        (Key(KeyU), Same("U")),
+        (Key(KeyV), Same("V")),
+        (Key(KeyW), Same("W")),
+        (Key(KeyX), Same("X")),
+        (Key(KeyY), Same("Y")),
+        (Key(KeyZ), Same("Z")),
+        (Key(Digit0), Same("0")),
+        (Key(Digit1), Same("1")),
+        (Key(Digit2), Same("2")),
+        (Key(Digit3), Same("3")),
+        (Key(Digit4), Same("4")),
+        (Key(Digit5), Same("5")),
+        (Key(Digit6), Same("6")),
+        (Key(Digit7), Same("7")),
+        (Key(Digit8), Same("8")),
+        (Key(Digit9), Same("9")),
+        (Key(Space), Text(key!("key.space"))),
+        (Key(Tab), Same("Tab")),
+        (Key(Enter), Same("Enter")),
+        (Key(Backspace), Same("Backspace")),
+        (Key(CapsLock), Same("Caps")),
+        (Key(ShiftLeft), Same("Shift")),
+        (Key(ShiftRight), Text(key!("key.right_shift"))),
+        (Key(ControlLeft), Same("Ctrl")),
+        (Key(ControlRight), Text(key!("key.right_ctrl"))),
+        (Key(ArrowUp), Text(key!("key.up"))),
+        (Key(ArrowDown), Text(key!("key.down"))),
+        (Key(ArrowLeft), Text(key!("key.left"))),
+        (Key(ArrowRight), Text(key!("key.right"))),
+        (Key(Insert), Same("Ins")),
+        (Key(Delete), Same("Del")),
+        (Key(Home), Same("Home")),
+        (Key(End), Same("End")),
+        (Key(PageUp), Same("PgUp")),
+        (Key(PageDown), Same("PgDn")),
+        (Key(Backquote), Same("`")),
+        (Key(Minus), Same("-")),
+        (Key(Equal), Same("=")),
+        (Key(BracketLeft), Same("[")),
+        (Key(BracketRight), Same("]")),
+        (Key(Backslash), Same("\\")),
+        (Key(Semicolon), Same(";")),
+        (Key(Quote), Same("'")),
+        (Key(Comma), Same(",")),
+        (Key(Period), Same(".")),
+        (Key(Slash), Same("/")),
+        (Key(Numpad0), Same("Num 0")),
+        (Key(Numpad1), Same("Num 1")),
+        (Key(Numpad2), Same("Num 2")),
+        (Key(Numpad3), Same("Num 3")),
+        (Key(Numpad4), Same("Num 4")),
+        (Key(Numpad5), Same("Num 5")),
+        (Key(Numpad6), Same("Num 6")),
+        (Key(Numpad7), Same("Num 7")),
+        (Key(Numpad8), Same("Num 8")),
+        (Key(Numpad9), Same("Num 9")),
+        (Key(NumpadAdd), Same("Num +")),
+        (Key(NumpadSubtract), Same("Num -")),
+        (Key(NumpadMultiply), Same("Num *")),
+        (Key(NumpadDivide), Same("Num /")),
+        (Key(NumpadDecimal), Same("Num .")),
+        (Key(NumpadEnter), Same("Num Enter")),
+        (Mouse(MouseButton::Left), Text(key!("ui.lmb"))),
+        (Mouse(MouseButton::Right), Text(key!("ui.rmb"))),
+        (Mouse(MouseButton::Middle), Text(key!("ui.mmb"))),
+        (Mouse(MouseButton::Back), Text(key!("key.mouse_4"))),
+        (Mouse(MouseButton::Forward), Text(key!("key.mouse_5"))),
     ]
 };
 
 impl Bind {
     pub fn name(self) -> &'static str {
-        BINDS.iter().find(|b| b.0 == self).map_or("", |b| b.1)
+        BINDS.iter().find(|b| b.0 == self).map_or("", |b| b.1.text())
     }
     /// Имя в файле.
     fn code(self) -> String {
@@ -268,7 +269,7 @@ impl Keys {
     }
     /// Слова партии и описания, где названа клавиша: с выбранной вместо обычной.
     pub fn say(&self, s: &str) -> String {
-        s.replace("J: читать", &format!("{}: читать", self.name(Journal))).replace("по кнопке T", &format!("по кнопке {}", self.name(Blast)))
+        s.replace(t!("mark.read"), &t!("rebind.read", key = self.name(Journal))).replace(t!("mark.blast"), &t!("rebind.blast", key = self.name(Blast)))
     }
 }
 
@@ -353,12 +354,12 @@ impl Rebind {
         let alien = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
         let Some((b, name)) = BINDS.into_iter().find(|b| b.0.just_pressed(keys, mouse)).filter(|_| !alien) else {
             if keys.get_just_pressed().len() + mouse.get_just_pressed().len() > 0 {
-                self.said = "Эту кнопку назначить нельзя, нажмите другую".into();
+                self.said = t!("rebind.refused").into();
             }
             return false;
         };
         (self.want, self.mute) = (None, true);
-        self.said = set.assign(a, b).map_or(String::new(), |o| format!("«{}» теперь на {name}, «{}» на {}", a.name(), o.name(), set.name(o)));
+        self.said = set.assign(a, b).map_or(String::new(), |o| t!("rebind.swapped", act = a.name(), key = name, old = o.name(), old_key = set.name(o)));
         true
     }
 }
@@ -417,7 +418,7 @@ pub fn foot(p: &mut ChildSpawnerCommands, f: &Fonts) {
         });
     });
     p.spawn(Node { left: px(LEFT + 840.0), ..crate::menu::low(f) }).with_children(|p| {
-        p.spawn(item(f, "Вернуть обычные клавиши", 32.0, Press::Restore)).insert(Restore);
+        p.spawn(item(f, t!("rebind.restore"), 32.0, Press::Restore)).insert(Restore);
     });
 }
 
@@ -445,10 +446,10 @@ fn lines(set: Res<Settings>, r: Res<Rebind>, mut all: Query<(&Line, &mut Text)>,
     for (l, mut t) in &mut all {
         t.set_if_neq(Text(match (l, r.want) {
             (Line::Told, _) if !r.said.is_empty() => r.said.clone(),
-            (Line::Told, Some(a)) => format!("«{}»: нажмите новую клавишу или кнопку мыши", a.name()),
-            (Line::Told, None) => "Чтобы сменить клавишу, щёлкните по ней".into(),
-            (Line::Escape, Some(a)) => format!("Оставить {}", set.keys.name(a)),
-            (Line::Escape, None) => "Назад".into(),
+            (Line::Told, Some(a)) => t!("rebind.press", act = a.name()),
+            (Line::Told, None) => t!("rebind.how").into(),
+            (Line::Escape, Some(a)) => t!("rebind.keep", key = set.keys.name(a)),
+            (Line::Escape, None) => t!("menu.back").into(),
         }));
     }
     for mut n in &mut back {

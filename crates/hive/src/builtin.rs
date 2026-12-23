@@ -3,6 +3,7 @@
 //! Видит то же, что и модель (карту знаний и свои стаи), и отдаёт такие же приказы: их проверяет тот же код.
 //! Стая, получившая дело, доводит его до конца; забрать её можно только ради заметно более важного,
 //! поэтому стаи не мечутся туда-сюда. Решения зависят только от игрового времени и состояния.
+use lang::{List, list, t};
 use crate::brief::spot;
 use crate::know::{Field, Knowledge, center, flat};
 use crate::orders::{Act, MAX, Order, Reply};
@@ -131,7 +132,7 @@ impl Builtin {
         }
         self.sweep(v, k, &packs, &mut out);
         if why.is_empty() {
-            why.push(if v.sun < 0.3 { "ночь, обыскиваем дома" } else { "тихо, сторожим улицы и обыскиваем дома" }.into());
+            why.push(if v.sun < 0.3 { t!("why.night") } else { t!("why.day") }.into());
         }
         let voice = self.speak(v, k);
         Reply { voice, thought: why.join("; "), orders: out.into_iter().map(Ok).collect(), ..Default::default() }
@@ -206,8 +207,8 @@ impl Builtin {
         for (n, f) in k.fields.iter().enumerate() {
             let Some(s) = f.seen.filter(|s| !v.taken[n] && v.time - s.t < SIEGE) else { continue };
             let (at, age) = (mid(s.at), v.time - s.t);
-            let who = if k.fields.len() > 1 { format!("человек {}", n + 1) } else { "человек".into() };
-            why.push(if s.now { format!("видим: {who} — {}", spot(v.c, s.at)) } else { format!("{who} пропал {} с назад: {}, ищем рядом", age as i32, spot(v.c, s.at)) });
+            let who = if k.fields.len() > 1 { t!("why.human_n", n = n + 1) } else { t!("why.human").into() };
+            why.push(if s.now { t!("why.see", who, spot = spot(v.c, s.at)) } else { t!("why.lost", who, s = age as i32, spot = spot(v.c, s.at)) });
             let shut = k.site_at(s.at).filter(|&h| k.searched[h].is_none_or(|t| t < s.t));
             if age >= HOT && shut.is_none() {
                 continue;
@@ -239,7 +240,7 @@ impl Builtin {
             if let Some(h) = k.site_at(s.at).filter(|&h| !s.now && k.searched[h].is_some_and(|t| t > s.t)) {
                 // Ложный уход: стаи расходятся на виду, а одна остаётся и молчит.
                 needs.push(Need { goal: Goal::Ambush(h), value: NEARBY, want: 1, far: 90.0, hold: 120.0 });
-                why.push("обыскали, уходим на виду, одна стая ждёт".into());
+                why.push(t!("why.searched").into());
                 needs.extend(k.next_door(h, s.t, 45.0).into_iter().take((v.share > WIDE) as usize + (v.share * 2.0) as usize).map(|i| Need { goal: Goal::Site(i), value: NEARBY, want: 1, far: 220.0, hold: 240.0 }));
             }
             if !s.now {
@@ -259,12 +260,12 @@ impl Builtin {
             if k.searched[h.site].is_none_or(|t| t < h.t) {
                 if k.habits.fooled() {
                     // Приманка: дом проверит одна стая и только если стоит рядом, остальные ждут того, кто бросил, у соседних домов.
-                    why.push(format!("шумят {}-й раз впустую: {}, ждём вокруг", k.habits.empty + 1, spot(v.c, h.at)));
+                    why.push(t!("why.decoy", n = k.habits.empty + 1, spot = spot(v.c, h.at)));
                     needs.push(Need { goal: Goal::Site(h.site), value: SEARCH, want: 1, far: 60.0, hold: 180.0 });
                     needs.extend(k.next_door(h.site, h.t, 60.0).into_iter().take(2).map(|i| Need { goal: Goal::Ambush(i), value: HEARD, want: 1, far: 160.0, hold: 120.0 }));
                     return needs;
                 }
-                why.push(format!("шумели: {}", spot(v.c, h.at)));
+                why.push(t!("why.noise", spot = spot(v.c, h.at)));
                 needs.push(Need { goal: Goal::Ring(h.site), value: HEARD, want: 1, far: 160.0, hold: 90.0 });
                 needs.push(Need { goal: Goal::Site(h.site), value: HEARD, want: 1, far: 160.0, hold: 180.0 });
             } else if v.time - h.t < 90.0 {
@@ -278,7 +279,7 @@ impl Builtin {
     fn standing(&self, v: &View, k: &Knowledge, why: &mut Vec<String>) -> Vec<Need> {
         let mut needs: Vec<Need> = (0..v.c.bridges.len()).map(|i| Need { goal: Goal::Bridge(i), value: BRIDGE, want: 1, far: 400.0, hold: 240.0 }).collect();
         if repaired(v, k) {
-            why.push("он чинит машину и вернётся к ней: ждём там".into());
+            why.push(t!("why.car").into());
             needs.push(Need { goal: Goal::Car, value: CAR, want: 1 + (v.share > 0.5) as usize, far: 500.0, hold: 300.0 });
         }
         let free = |n: &usize| !v.taken[*n];
@@ -386,21 +387,21 @@ impl Builtin {
             return String::new();
         }
         self.said = Some((v.time, topic));
-        let pick = |all: &[&str]| all[v.time as usize % all.len()].to_string();
-        match topic {
-            Topic::Seen => pick(&["Мы тебя видим. Впереди тоже мы.", "Беги. На соседней улице нас больше.", "Вот он. Обходим с двух сторон."]),
-            Topic::Lost => pick(&["Он где-то рядом. Проверяем двери.", "Только что был здесь. Далеко не ушёл.", "Ищем в соседних домах."]),
-            Topic::Inside(n) if n < 1 => pick(&["Он в подвале. Закрываем выходы.", "Внизу кто-то дышит. Спускаемся."]),
+        let pick = |all: List| all.key(v.time as usize % all.len()).text().to_string();
+        pick(match topic {
+            Topic::Seen => list!("voice.seen"),
+            Topic::Lost => list!("voice.lost"),
             Topic::Inside(n) => match n {
-                1 => pick(&["Он внутри. Встаём у дверей.", "Он на первом этаже. Окна тоже держим."]),
-                2 => "Он на втором этаже. Поднимаемся.".into(),
-                3 => "Он на третьем этаже. Поднимаемся.".into(),
-                _ => pick(&["Он наверху. Лестница наша.", "Он высоко забрался. Подождём и внизу."]),
+                ..1 => list!("voice.cellar"),
+                1 => list!("voice.floor_1"),
+                2 => list!("voice.floor_2"),
+                3 => list!("voice.floor_3"),
+                _ => list!("voice.above"),
             },
-            Topic::Lure => pick(&["Опять бутылка. Мы туда больше не ходим.", "Шумит там, а сам стоит в другом месте."]),
-            Topic::Car => pick(&["Мы нашли твою машину. Приходи.", "Капот ещё тёплый от рук. Подождём у машины."]),
-            Topic::Wait => pick(&["Здесь пусто. Уходим.", "Никого. Идём дальше."]),
-        }
+            Topic::Lure => list!("voice.lure"),
+            Topic::Car => list!("voice.car"),
+            Topic::Wait => list!("voice.wait"),
+        })
     }
 
     fn give(&mut self, v: &View, k: &Knowledge, p: &Pack, goal: Goal, value: f32, hold: f32, out: &mut Vec<Order>) {

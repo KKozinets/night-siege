@@ -1,6 +1,7 @@
 //! Подсказки первых минут: что нажать и чем это кончится. Каждая появляется там, где пригодится, и один раз.
 //! Кто сделал сам, тому не подсказывают. Что уже показано, хранится в `guide.txt`,
 //! выключатель стоит на экране настроек. Клавиши называются те, что выбрал игрок.
+use lang::{key, t};
 use crate::{
     Phase,
     keys::{Action, Keys},
@@ -54,10 +55,10 @@ const CHASED: f32 = 22.0;
 const REACH: f32 = 3.5;
 
 /// Слова партии, по которым видно, что перед человеком. Их сверяет с игрой тест `game_still_says_so`.
-const SHUT: &str = "E: открыть";
-const OPEN: &str = "E: закрыть";
-const RUMMAGE: &str = "обыскать";
-const NAIL: &str = "B: ";
+const SHUT: lang::Key = key!("mark.open");
+const OPEN: lang::Key = key!("mark.close");
+const RUMMAGE: lang::Key = key!("mark.search");
+const NAIL: lang::Key = key!("mark.board");
 
 impl Lesson {
     /// Имя строки в файле и в ключе `--guide`.
@@ -102,13 +103,13 @@ impl Lesson {
     /// То же под пальцами: кнопка или сторона экрана, как на странице управления.
     fn button(self) -> &'static str {
         match self {
-            Walk | Run => "Слева",
-            Door | Crouch => "Сесть",
-            Search | Close => "Действие",
-            Stab => "Удар",
-            Bag => "Сумка",
-            Board => "Доска",
-            Lamp => "Фонарь",
+            Walk | Run => t!("touch.left"),
+            Door | Crouch => t!("touch.crouch"),
+            Search | Close => t!("touch.use"),
+            Stab => t!("touch.strike"),
+            Bag => t!("touch.bag"),
+            Board => t!("touch.board"),
+            Lamp => t!("touch.light"),
             Drink => "5",
             Heal => "6",
         }
@@ -118,20 +119,20 @@ impl Lesson {
     }
     fn text(self, touch: bool) -> &'static str {
         match self {
-            Walk if touch => "Ведите пальцем, чтобы идти. Справа так же осматриваются",
-            Walk => "Идите. Осматриваются мышью",
-            Run if touch => "Отведите палец дальше, чтобы бежать: шагом от погони не уйти",
-            Run => "Бегите: шагом от погони не уйти, а сил хватит ненадолго",
-            Heal => "Остановите кровь: пока она идёт, здоровье уходит",
-            Stab => "Бейте в спину, пока вас не заметили: часто хватает одного удара",
-            Crouch => "Пригнитесь: зомби заметит вас только вблизи и не услышит шагов",
-            Door => "Открывайте дверь пригнувшись, тогда скрип слышно только рядом",
-            Search => "Держите, пока круг не замкнётся, иначе обыск начнётся заново",
-            Close => "Закройте за собой: открытую дверь зомби заметят и проверят",
-            Bag => "Откройте сумку: в ней находки и раны. Время при этом идёт",
-            Board => "Прибейте доску: дверь продержится дольше, но стук услышат зомби",
-            Lamp => "Включите фонарик. Ночью зомби видят его издалека",
-            Drink => "Попейте: пока воды мало, здоровье не восстанавливается",
+            Walk if touch => t!("lesson.walk_touch"),
+            Walk => t!("lesson.walk"),
+            Run if touch => t!("lesson.run_touch"),
+            Run => t!("lesson.run"),
+            Heal => t!("lesson.heal"),
+            Stab => t!("lesson.stab"),
+            Crouch => t!("lesson.crouch"),
+            Door => t!("lesson.door"),
+            Search => t!("lesson.search"),
+            Close => t!("lesson.close"),
+            Bag => t!("lesson.bag"),
+            Board => t!("lesson.board"),
+            Lamp => t!("lesson.lamp"),
+            Drink => t!("lesson.drink"),
         }
     }
 }
@@ -249,11 +250,11 @@ impl Guide {
             Stab => a.back && !a.chased && me.weapon.is_some_and(melee),
             Crouch => a.calm && !a.chased && !low,
             Walk => self.still.is_some_and(|t| t > LOST),
-            Door => hint.starts_with(SHUT) && !low,
-            Search => hint.contains(RUMMAGE) && me.act.is_none(),
+            Door => hint.starts_with(SHUT.text()) && !low,
+            Search => hint.contains(RUMMAGE.text()) && me.act.is_none(),
             Close => a.door.is_some_and(|d| (1.2..7.0).contains(&d)),
             Bag => self.bag > self.had && me.act.is_none(),
-            Board => me.boards && hint.contains(NAIL) && me.act.is_none(),
+            Board => me.boards && hint.contains(NAIL.text()) && me.act.is_none(),
             Lamp => !own.light && !(5.5..21.0).contains(&clock),
             Drink => me.water < LOW && quick(4) && me.act.is_none(),
         }
@@ -267,9 +268,9 @@ impl Guide {
             Stab => a.back && own.swing > 0.0 && me.weapon.is_some_and(melee),
             Crouch => a.calm && (own.crouch || own.prone),
             Walk => own.moving,
-            Door => self.shut && hint.starts_with(OPEN) && own.crouch,
-            Search => hint.contains(RUMMAGE) && me.act.as_ref().is_some_and(|a| a.1 > 0.85),
-            Close => self.door.is_some() && hint.starts_with(SHUT) && a.door.is_none(),
+            Door => self.shut && hint.starts_with(OPEN.text()) && own.crouch,
+            Search => hint.contains(RUMMAGE.text()) && me.act.as_ref().is_some_and(|a| a.1 > 0.85),
+            Close => self.door.is_some() && hint.starts_with(SHUT.text()) && a.door.is_none(),
             Bag => screen == Screen::Bag,
             Board => self.nail && planks(me) < self.boards,
             Lamp => own.light,
@@ -291,8 +292,8 @@ impl Guide {
         }
         // Что было, для сравнения в следующем кадре.
         let hint = me.hint.as_deref().unwrap_or_default();
-        self.door = if self.shut && hint.starts_with(OPEN) { aim } else { self.door.filter(|_| a.door.is_some()) };
-        (self.shut, self.nail) = (hint.starts_with(SHUT), hint.contains(NAIL));
+        self.door = if self.shut && hint.starts_with(OPEN.text()) { aim } else { self.door.filter(|_| a.door.is_some()) };
+        (self.shut, self.nail) = (hint.starts_with(SHUT.text()), hint.contains(NAIL.text()));
         (self.bag, self.boards, self.water, self.bled) = (me.bag.iter().sum(), planks(me), me.water, me.bleeding);
         self.still = self.still.filter(|_| !own.moving).map(|t| t + dt);
 
@@ -631,7 +632,7 @@ mod tests {
         for l in ALL {
             for touch in [false, true] {
                 let (s, keys) = (l.text(touch), l.names(touch, &Keys::default()));
-                assert!(!keys.is_empty() && keys.iter().all(|k| !k.is_empty()) && (!touch || crate::touch::HELP.iter().any(|h| h.0.contains(&keys[0]))), "{keys:?}");
+                assert!(!keys.is_empty() && keys.iter().all(|k| !k.is_empty()) && (!touch || crate::touch::HELP.iter().any(|h| h.0.iter().any(|w| w.text() == keys[0]))), "{keys:?}");
                 // Знак этого шрифта в среднем уже половины его высоты.
                 let (size, wide) = if touch { (28.0, NARROW) } else { (27.0, WIDE) };
                 assert!(s.chars().count() as f32 * size * 0.47 < 2.0 * wide * 0.92, "{s}");
@@ -664,11 +665,11 @@ mod tests {
             None
         };
         let boxes = [B::Fridge, B::Cabinet, B::Wardrobe, B::Shelf];
-        assert!(at(&boxes).is_some_and(|h| h.0.contains(RUMMAGE)));
+        assert!(at(&boxes).is_some_and(|h| h.0.contains(RUMMAGE.text())));
         let (h, c) = at(&[B::Door]).unwrap();
-        assert!(h.starts_with(SHUT) && h.contains(NAIL), "{h}");
+        assert!(h.starts_with(SHUT.text()) && h.contains(NAIL.text()), "{h}");
         g.c.w.set_door(c, B::DoorOpen);
-        assert!(g.hint(0).unwrap().starts_with(OPEN));
+        assert!(g.hint(0).unwrap().starts_with(OPEN.text()));
         // Открытую дверь находим сами, тем же лучом.
         let p = &g.players[0];
         let own = Person { p: p.p, yaw: p.yaw, pitch: p.pitch, ..Desk::new().own };

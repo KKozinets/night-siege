@@ -1,4 +1,5 @@
 //! Что написано на бирке вещи и что сделает щелчок по ней прямо сейчас.
+use lang::t;
 use sim::{Hurt, Item, Part, Player, Rules, Wound};
 
 /// Действие по щелчку. `ready` — подействует ли: бесполезное видно, но не выделено.
@@ -11,13 +12,13 @@ pub struct Deed {
 /// Что лечат: винительный падеж.
 fn part(p: Part) -> &'static str {
     match p {
-        Part::Head => "голову",
-        Part::Chest => "грудь",
-        Part::Belly => "живот",
-        Part::ArmL => "левую руку",
-        Part::ArmR => "правую руку",
-        Part::LegL => "левую ногу",
-        Part::LegR => "правую ногу",
+        Part::Head => t!("part.head"),
+        Part::Chest => t!("part.chest"),
+        Part::Belly => t!("part.belly"),
+        Part::ArmL => t!("part.arm_l"),
+        Part::ArmR => t!("part.arm_r"),
+        Part::LegL => t!("part.leg_l"),
+        Part::LegR => t!("part.leg_r"),
     }
 }
 
@@ -51,112 +52,49 @@ pub fn deed(p: &Player, r: &Rules, i: Item, time: f32, helps: bool) -> Option<De
     let is = |text: &str, ready: bool| Some(Deed { text: text.into(), ready });
     let wound = target(p, r, i).map(|w| part(w.part));
     if r.weapon(i).is_some() {
-        return if p.weapon == Some(i) { None } else { is("Взять в руки", true) };
+        return if p.weapon == Some(i) { None } else { is(t!("deed.wield"), true) };
     }
     if r.rounds[i as usize].is_some() {
         let fits = p.weapon.and_then(|w| r.weapon(w)).is_some_and(|w| w.mag > 0 && w.ammo.contains(&i));
-        return is("Зарядить", fits);
+        return is(t!("deed.load"), fits);
     }
     if r.bombs.throws.contains_key(&i) {
-        return if p.toss == i { None } else { is("Бросать это", true) };
+        return if p.toss == i { None } else { is(t!("deed.pick_throw"), true) };
     }
     if r.bombs.traps.contains_key(&i) {
-        return is("Поставить под ноги", true);
+        return is(t!("deed.place"), true);
     }
     let water = p.has(Item::RawWater) > 0;
     match i {
-        Item::Silencer => is(if p.armed().is_some_and(|t| t.muffler.is_some()) { "Снять глушитель" } else { "Надеть на оружие" }, p.weapon.and_then(|w| r.weapon(w)).is_some_and(|w| w.muffle)),
-        Item::Burner => is("Вскипятить воду", water),
-        Item::Tablets => is("Обеззаразить воду", water),
+        Item::Silencer => is(if p.armed().is_some_and(|t| t.muffler.is_some()) { t!("deed.muffler_off") } else { t!("deed.muffler_on") }, p.weapon.and_then(|w| r.weapon(w)).is_some_and(|w| w.muffle)),
+        Item::Burner => is(t!("deed.boil"), water),
+        Item::Tablets => is(t!("deed.purify"), water),
         Item::Bandage | Item::Medkit => match wound {
-            Some(w) => Some(Deed { text: format!("Перевязать {w}"), ready: true }),
-            None => is(if i == Item::Medkit { "Подлечиться" } else { "Перевязать" }, helps),
+            Some(w) => Some(Deed { text: t!("deed.bandage_part", part = w), ready: true }),
+            None => is(if i == Item::Medkit { t!("deed.patch_up") } else { t!("deed.bandage") }, helps),
         },
-        Item::Splint => wound.map_or_else(|| is("Наложить шину", false), |w| Some(Deed { text: format!("Наложить шину на {w}"), ready: true })),
-        Item::Tourniquet => wound.map_or_else(|| is("Перетянуть", false), |w| Some(Deed { text: format!("Перетянуть {w}"), ready: true })),
-        Item::Painkiller => is("Заглушить боль", helps),
-        Item::Antibiotic | Item::Charcoal => is("Принять", helps),
+        Item::Splint => wound.map_or_else(|| is(t!("deed.splint"), false), |w| Some(Deed { text: t!("deed.splint_part", part = w), ready: true })),
+        Item::Tourniquet => wound.map_or_else(|| is(t!("deed.tie"), false), |w| Some(Deed { text: t!("deed.tie_part", part = w), ready: true })),
+        Item::Painkiller => is(t!("deed.numb"), helps),
+        Item::Antibiotic | Item::Charcoal => is(t!("deed.take"), helps),
         _ if s.secs <= 0.0 => None,
-        _ if s.cook => is("Сварить", p.has(Item::Burner) > 0 && (water || p.has(Item::Water) > 0)),
+        _ if s.cook => is(t!("deed.cook"), p.has(Item::Burner) > 0 && (water || p.has(Item::Water) > 0)),
         _ => {
             let bad = p.pick_thing(i, time).is_some_and(|k| p.things[k].rotten(time));
-            let what = if s.water > s.food { "Выпить" } else { "Съесть" };
-            Some(Deed { text: format!("{what}{}", if bad { " испорченное" } else { "" }), ready: true })
+            is(if s.water > s.food { if bad { t!("deed.drink_bad") } else { t!("deed.drink") } } else if bad { t!("deed.eat_bad") } else { t!("deed.eat") }, true)
         }
     }
 }
 
 /// Строка бирки: зачем вещь нужна и чем опасна. Числа берутся из правил партии.
 pub fn about(i: Item, r: &Rules) -> String {
-    use Item::*;
     let s = r.item(i);
     let l = &r.needs.load;
-    let text = match i {
-        Can => "Не портятся. Едят холодными.",
-        Water => "Чистая. Пустая бутылка останется.",
-        Bandage => "Останавливает кровь из раны, закрывает ожог.",
-        Medkit => "Закрывает три раны, снимает боль и прибавляет здоровья.",
-        Bottle => "Разобьётся со звоном, улей пойдёт на звук. В неё набирают воду, на улице её наполнит дождь.",
-        Boards => "Одной хватает на слой. Дверь и окно держат до трёх слоёв.",
-        Knife => "Быстрый и тихий. Со спины почти всегда убивает с одного удара.",
-        Machete => "Достаёт дальше ножа, бьёт сильнее.",
-        Bat => "Попасть ей легче, чем топором, но со спины убивает редко.",
-        Crowbar => "Почти не ломается. Отжимает запертые двери, но шумно.",
-        Axe => "Сильный удар. Запертую дверь выламывает с грохотом.",
-        Sledge => "Валит с одного-двух ударов и быстро утомляет. Выбивает двери.",
-        SportBow => "Почти бесшумный. Держите кнопку, чтобы натянуть, отпустите, чтобы выстрелить.",
-        CompoundBow => "Бьёт дальше и сильнее спортивного, натягивать дольше.",
-        Crossbow => "Точный и тихий. Один болт, долгая перезарядка.",
-        Arrow => "Для луков. Целые стрелы можно подобрать.",
-        Bolt => "Для арбалета. Целые болты можно подобрать.",
-        Pistol => "Восемь патронов. Можно надеть глушитель.",
-        Pistol45 => "Семь патронов, бьёт сильнее 9 мм. Можно надеть глушитель.",
-        Revolver => "Не даёт осечек. Заряжают по одному патрону.",
-        Shotgun => "Два ствола. Дробью хорош вблизи, пулей достаёт дальше.",
-        Sawnoff => "Помещается в сумку. Дальше комнаты почти бесполезен.",
-        Carbine => "Бьёт точно и издалека. Выстрел слышит весь квартал.",
-        Rifle => "Стреляет очередями, пока держат кнопку. Можно надеть глушитель.",
-        MachineGun => "Шестьдесят патронов без перезарядки. Очень тяжёлый.",
-        Ammo => "Для пистолета 9 мм.",
-        Ammo45 => "Для пистолета и револьвера .45.",
-        Buck => "Для ружья и обреза. Девять дробин, вблизи не промахнуться.",
-        Slug => "Для ружья и обреза. Одна тяжёлая пуля, бьёт дальше дроби.",
-        Ammo545 => "Для автомата.",
-        Ammo762 => "Для карабина и пулемёта.",
-        Silencer => "Выстрел слышно почти втрое ближе, чем без него. Со временем прогорает.",
-        Stone => "Бросьте в сторону: улей пойдёт на стук.",
-        Firecracker => "Хлопают через три секунды после броска. Улей сбегается на шум.",
-        Molotov => "Горит на полу и держит проход. Вас обожжёт тоже.",
-        Grenade => "Взрывается через три с половиной секунды. Выносит двери и окна.",
-        Tripwire => "Взрывается, когда тело задевает проволоку. Вы её не заденете, но взрыв ранит и вас.",
-        Snare => "Хватает тело за ногу и держит. Потом капкан можно забрать.",
-        Charge => "Взрывается по кнопке T, если до него меньше полутора сотен шагов.",
-        Alarm => "Зазвонит через полминуты и уведёт улей на звук.",
-        Boombox => "Заиграет через двадцать секунд и полторы минуты будет собирать улей на звук.",
-        GasTank => "Взрывается от пули и огня. Отойдите подальше.",
-        Siren => "Воет, когда рядом проходит тело. Слышно и вам, и улью.",
-        Key | Battery | Fuel => "Нужно для машины в режиме «Побег». В режиме «Выжить» не пригодится.",
-        Pick => "Вскрывает замки почти без шума. Иногда ломается.",
-        Grain => "Самая сытная. Варят на горелке, нужна бутылка воды.",
-        Rusk => "Не портятся, но сытности мало.",
-        Bread => "Черствеет и плесневеет за пару дней.",
-        Sausage => "Сытнее хлеба, портится быстрее.",
-        RawWater => "Из реки или дождевая. Сырой можно отравиться: вскипятите или бросьте таблетку.",
-        Burner => "Кипятит сырую воду и варит крупу.",
-        Tablets => "Одна на бутылку сырой воды. Горелка не нужна.",
-        Tourniquet => "Держит кровь несколько минут, пока ищете бинт. Только для руки или ноги.",
-        Splint => "Без шины перелом не срастётся.",
-        Antibiotic => "Снимает заражение и болезнь. Сильное заражение требует второй дозы.",
-        Painkiller => "Рука перестаёт дрожать, хромота проходит. Рану не лечит.",
-        Charcoal => "От отравления плохой водой и едой.",
-        Jacket => "Греет, и прокусить её труднее. Надетая, места не занимает.",
-        SleepBag => "С ним можно выспаться на полу и не замёрзнуть.",
-        Backpack | Vest => "",
-    };
-    let mut t = if s.room > 0.0 { format!("Ещё {:.0} л места. Карманы вмещают {:.0} л.", s.room, l.pockets) } else { text.to_string() };
+    let mut t = if s.room > 0.0 { t!("about.room", room = format_args!("{:.0}", s.room), pockets = format_args!("{:.0}", l.pockets)) } else { i.about().to_string() };
     // Лечатся и готовят стоя: время решает, начинать ли сейчас.
     if s.medicine() || s.cook || s.uses > 0 && s.secs > 0.0 {
-        t += &format!(" Займёт {:.0} с, всё это время стойте.", s.secs);
+        t += " ";
+        t += &t!("about.takes", s = format_args!("{:.0}", s.secs));
     }
     t
 }
