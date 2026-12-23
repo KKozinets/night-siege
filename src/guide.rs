@@ -3,6 +3,7 @@
 //! выключатель стоит на экране настроек. Клавиши называются те, что выбрал игрок.
 use crate::{
     Phase,
+    icons::{Glyph, Icons},
     keys::{Action, Keys},
     player::{LIE, SIT, STAND},
     session::{Me, Person, Session, View, melee},
@@ -109,8 +110,7 @@ impl Lesson {
             Bag => "Сумка",
             Board => "Доска",
             Lamp => "Фонарь",
-            Drink => "5",
-            Heal => "6",
+            Drink | Heal => "Внизу",
         }
     }
     fn names(self, touch: bool, keys: &Keys) -> Vec<&'static str> {
@@ -387,6 +387,9 @@ struct Place;
 /// Клавиша по порядку: их бывает до четырёх.
 #[derive(Component)]
 struct Key(usize);
+/// Под пальцы: знак кнопки, подложка или заливка.
+#[derive(Component)]
+struct Mark(bool);
 #[derive(Component)]
 struct Words;
 
@@ -397,12 +400,16 @@ const LOWER: f32 = 112.0;
 const WIDE: f32 = 960.0;
 const NARROW: f32 = 470.0;
 
-fn setup(mut commands: Commands, f: Res<Fonts>) {
+fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
     commands.spawn((Inset, full(), FocusPolicy::Pass, Pickable::IGNORE, GlobalZIndex(2))).with_children(|p| {
         let node = Node { position_type: PositionType::Absolute, top: px(f.pick(HIGH, LOWER)), width: percent(100), justify_content: JustifyContent::Center, display: Display::None, ..default() };
         p.spawn((Place, node, Pickable::IGNORE, FocusPolicy::Pass)).with_children(|p| {
             // Та же тёмная полоса, что под сообщениями партии.
             p.spawn((Node { padding: UiRect::axes(px(14), px(8)), ..row(14.0) }, BackgroundColor(INK.with_alpha(0.6)), Pickable::IGNORE)).with_children(|p| {
+                if f.touch {
+                    let (node, all) = glyph(44.0);
+                    p.spawn((Mark(false), Pickable::IGNORE, node, ImageNode::new(icons.base(Glyph::Hand)))).with_child((Mark(true), Pickable::IGNORE, Node { position_type: PositionType::Absolute, ..picture(all) }, ImageNode { color: BONE, ..ImageNode::new(icons.fill(Glyph::Hand)) }));
+                }
                 p.spawn((row(6.0), Pickable::IGNORE)).with_children(|p| (0..4).for_each(|k| _ = p.spawn((Key(k), key(&f, "", BONE)))));
                 p.spawn((Words, text(&f, "", 27.0, BONE), Node { max_width: px(f.pick(WIDE, NARROW)), ..default() }, shade(), Pickable::IGNORE));
             });
@@ -410,7 +417,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     });
 }
 
-fn draw(g: Res<Guide>, s: Option<Res<Session>>, screen: Res<Screen>, (f, set): (Res<Fonts>, Res<Settings>), mut place: Single<&mut Node, (With<Place>, Without<Key>)>, mut keys: Query<(&Key, &mut Node, &Children), Without<Place>>, mut texts: Query<&mut Text, Without<Words>>, mut words: Single<&mut Text, With<Words>>) {
+fn draw(g: Res<Guide>, s: Option<Res<Session>>, screen: Res<Screen>, (f, set, icons): (Res<Fonts>, Res<Settings>, Res<Icons>), mut place: Single<&mut Node, (With<Place>, Without<Key>)>, mut marks: Query<(&Mark, &mut Node, &mut ImageNode), (Without<Key>, Without<Place>)>, mut keys: Query<(&Key, &mut Node, &Children), Without<Place>>, mut texts: Query<&mut Text, Without<Words>>, mut words: Single<&mut Text, With<Words>>) {
     // Беда с товарищем написана на том же месте и важнее.
     let clear = s.is_some_and(|s| {
         let v = s.now();
@@ -420,8 +427,16 @@ fn draw(g: Res<Guide>, s: Option<Res<Session>>, screen: Res<Screen>, (f, set): (
     show(&mut place, now.is_some());
     let Some(n) = now else { return };
     let names = n.what.names(f.touch, &set.keys);
+    // У кнопки под пальцы вместо названия её знак.
+    let mark = f.touch.then(|| n.what.button()).and_then(crate::touch::mark);
+    for (Mark(solid), mut node, mut image) in &mut marks {
+        show(&mut node, mark.is_some());
+        if let Some(new) = mark.map(|g| if *solid { icons.fill(g) } else { icons.base(g) }).filter(|new| *new != image.image) {
+            image.image = new;
+        }
+    }
     for (k, mut node, kids) in &mut keys {
-        let name = names.get(k.0).copied().unwrap_or_default();
+        let name = names.get(k.0).copied().filter(|_| mark.is_none()).unwrap_or_default();
         show(&mut node, !name.is_empty());
         if let Some(mut t) = kids.first().and_then(|c| texts.get_mut(*c).ok()) {
             t.set_if_neq(Text(name.into()));
@@ -645,7 +660,7 @@ mod tests {
     fn game_still_says_so() {
         let mut g = sim::Game::new(1);
         // Встать вплотную с каждой стороны от блока и смотреть на него.
-        let mut at = |want: &[B]| {
+        let mut at = |want: &[B], says: &str| {
             let s = g.c.start;
             let near = |r: i32| (-r..=r).flat_map(move |x| (-r..=r).map(move |z| [s[0] + x, s[1], s[2] + z]));
             for c in near(40).filter(|c| want.contains(&g.c.w.get(*c))).collect::<Vec<_>>() {
@@ -656,7 +671,7 @@ mod tests {
                     }
                     // Вперёд — это минус синус и минус косинус поворота.
                     (g.players[0].p, g.players[0].yaw, g.players[0].pitch) = (world::mid(p), (dx as f32).atan2(dz as f32), -0.5);
-                    if let Some(h) = g.hint(0).filter(|_| g.target(0).is_some_and(|t| want.contains(&t.1))) {
+                    if let Some(h) = g.hint(0).filter(|h| h.contains(says) && g.target(0).is_some_and(|t| want.contains(&t.1))) {
                         return Some((h, c));
                     }
                 }
@@ -664,8 +679,9 @@ mod tests {
             None
         };
         let boxes = [B::Fridge, B::Cabinet, B::Wardrobe, B::Shelf];
-        assert!(at(&boxes).is_some_and(|h| h.0.contains(RUMMAGE)));
-        let (h, c) = at(&[B::Door]).unwrap();
+        // Первый ящик мог быть вынесен: ищем нетронутый.
+        assert!(at(&boxes, RUMMAGE).is_some());
+        let (h, c) = at(&[B::Door], "").unwrap();
         assert!(h.starts_with(SHUT) && h.contains(NAIL), "{h}");
         g.c.w.set_door(c, B::DoorOpen);
         assert!(g.hint(0).unwrap().starts_with(OPEN));

@@ -7,7 +7,7 @@
 //! `civic` ставит вокзал, банк и другие особенные здания (чертежи в `station`, `trade` и `rare`),
 //! `autos` расставляет брошенные машины, `army` строит за городом войсковую часть, `parks` разбивает парки и ставит всё, что вдоль улиц, `stories` раздаёт домам истории,
 //! `events` ставит следы катастрофы, `clues` пишет истории, которые ведут из дома в дом, тексты лежат в `tales` и `letters`,
-//! `entries` добавляет домам вторые входы по счёту из `exits`, `halls` ставит мебель в пустые холлы и коридоры, `signs` раздаёт адреса и развешивает таблички, вывески и надписи, `check` проверяет, что до всего можно добраться.
+//! `entries` добавляет домам вторые входы по счёту из `exits`, `halls` ставит мебель в пустые холлы и коридоры, `signs` раздаёт адреса и развешивает таблички, вывески и надписи, `hills` поднимает готовый город на холмы, `check` проверяет, что до всего можно добраться.
 mod army;
 mod autos;
 mod check;
@@ -19,6 +19,7 @@ mod events;
 mod exits;
 mod forms;
 mod halls;
+mod hills;
 mod houses;
 mod landmarks;
 mod letters;
@@ -45,9 +46,10 @@ pub use city::*;
 pub use civic::Civic;
 pub use events::Event;
 pub use exits::*;
+pub use hills::{Relief, relief};
 pub use signs::{SHOPS, Trade};
 pub use roads::{Bridge, Road, Streets, WAYS, Way, streets};
 
 /// Версия генератора города. Поднимай, когда меняются эталоны в crates/citygen/tests/world.rs: тогда игрок
 /// со старой сборкой и старое сохранение получат понятный отказ сразу, а не после постройки мира.
-pub const GEN: u32 = 5;
+pub const GEN: u32 = 6;

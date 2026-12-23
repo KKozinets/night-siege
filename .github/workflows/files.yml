@@ -1,4 +1,5 @@
 # Файлы, которые отдаются игрокам: папка с exe для Windows и APK для Android. Лежат внизу страницы запуска, в Artifacts.
+# Собрать общую ветку: git fetch && git checkout claude/siege-build-iqe061 && git merge origin/claude/np-city && git push
 name: Файлы игры
 
 on:
@@ -108,6 +109,8 @@ jobs:
     concurrency:
       group: files-android-${{ github.ref }}
     runs-on: ubuntu-latest
+    env:
+      OWN_KEY: ${{ secrets.NIGHT_SIEGE_KEYSTORE != '' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -119,24 +122,27 @@ jobs:
         with:
           workspaces: android
           cache-on-failure: true
-      # Новая версия встаёт поверх старой, только если ключ тот же. Ключ хранится в секрете NIGHT_SIEGE_KEYSTORE (файл в base64).
-      # Нет секрета — у каждой сборки свой отладочный ключ, и старую игру с телефона придётся удалить.
+      # Новая версия встаёт поверх старой, только если ключ тот же. Постоянный ключ — секрет NIGHT_SIEGE_KEYSTORE (файл в base64).
+      # Нет секрета — отладочный ключ первой сборки этой ветки живёт в кэше, пока им пользуются хотя бы раз в неделю.
+      - uses: actions/cache@v4
+        if: env.OWN_KEY != 'true'
+        with:
+          path: ~/.android/night-siege.keystore
+          key: night-siege-debug-key
       - name: Ключ
+        if: env.OWN_KEY == 'true'
         env:
           KEYSTORE: ${{ secrets.NIGHT_SIEGE_KEYSTORE }}
         run: |
-          if [ -n "$KEYSTORE" ]; then
-            mkdir -p ~/.android
-            base64 -d <<< "$KEYSTORE" > ~/.android/night-siege.keystore
-          else
-            echo "APK подписан разовым ключом: поверх старой версии не встанет." | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+          mkdir -p ~/.android
+          base64 -d <<< "$KEYSTORE" > ~/.android/night-siege.keystore
       - name: APK
         run: ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME} android/build.sh night-siege.apk
       - name: Размер
         run: |
           size=$(stat -c %s night-siege.apk)
           echo "APK: $((size / 1000000)) МБ, sha256 $(sha256sum night-siege.apk | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          keytool -list -keystore ~/.android/night-siege.keystore -storepass android | grep -i sha | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$size" -ge 30000000 ]; then echo "::error::APK больше 30 МБ: $size"; exit 1; fi
       # Без zip вокруг: телефон скачивает сразу APK.
       - uses: actions/upload-artifact@v7

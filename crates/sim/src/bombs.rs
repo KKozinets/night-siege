@@ -230,6 +230,10 @@ impl Game {
                         continue;
                     }
                     match self.c.w.get(q) {
+                        B::Grate => {
+                            self.c.w.set(q, B::Glass);
+                            self.smash(q);
+                        }
                         B::Glass => self.smash(q),
                         B::Planks => {
                             self.boards.remove(&q);

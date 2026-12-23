@@ -163,11 +163,13 @@ fn color(k: usize, me: usize, p: &Person) -> Color {
 }
 
 fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
-    commands.spawn((Sheet, Inset, full(), BackgroundColor(VEIL), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
+    commands.spawn((Sheet, Inset, full(), BackgroundColor(VEIL), BorderColor::all(VEIL), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
         p.spawn(crate::screens::frame(&f)).with_children(|p| {
             p.spawn(title(&f, "КАРТА"));
-            p.spawn((People, Node { width: px(f.pick(RIGHT - LEFT - 60.0, 420.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(28.0, 14.0)), ..at(f.left(), f.body()) }));
-            p.spawn(Node { position_type: PositionType::Absolute, left: px(f.left()), bottom: px(f.pick(TOP, 24.0)), max_width: f.pick(auto(), px(420)), ..column(14.0) }).with_children(|p| {
+            page(p, &f, Node { width: px(f.pick(RIGHT - LEFT - 60.0, 420.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(28.0, 14.0)), ..at(f.left(), f.body()) }, People, |_| {});
+            // Под пальцы столбец людей листают до низа, а слова стоят справа от карты, под «Закрыть».
+            let words = if f.touch { Node { right: px(24), top: px(124), width: px(200), ..default() } } else { Node { left: px(f.left()), bottom: px(TOP), ..column(14.0) } };
+            p.spawn(Node { position_type: PositionType::Absolute, ..words }).with_children(|p| {
                 if f.touch {
                     p.spawn(text(&f, "Двумя пальцами: крупнее, мельче. Одним: двигать", 25.0, DIM));
                     return;

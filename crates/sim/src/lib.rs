@@ -3,6 +3,7 @@
 //! Числа баланса лежат в data/*.ron (см. `rules`).
 mod arms;
 mod away;
+mod bars;
 mod bombs;
 pub mod bot;
 mod deeds;
@@ -150,7 +151,13 @@ impl Game {
     }
 
     /// Партия с этими настройками, в ней один человек; остальных добавляет `join`.
-    pub fn start(setup: Setup, mut rules: Rules) -> Result<Self, String> {
+    pub fn start(setup: Setup, rules: Rules) -> Result<Self, String> {
+        Self::start_secret(setup, rules, 0)
+    }
+
+    /// То же с тайной сервера: город по-прежнему задаёт сид, а вещи в ящиках и места тел — сид вместе с тайной (M-08).
+    /// С одной тайной партия начинается одинаково. Игрокам тайну не сообщают.
+    pub fn start_secret(setup: Setup, mut rules: Rules, secret: u64) -> Result<Self, String> {
         setup.check(&rules)?;
         rules.tune(&setup);
         let c = City::shared(setup.seed, setup.size);
@@ -179,8 +186,8 @@ impl Game {
             end: None,
             key_at: (0, 0),
             links: vec![],
-            rng: Rng::new(setup.seed ^ 0xBEE),
             stray: Stray::new(setup.seed, &rules),
+            rng: Rng::new(setup.seed ^ 0xBEE ^ secret),
             weather: Weather::new(setup.seed, &rules),
             setup,
             origin: Origin::default(),

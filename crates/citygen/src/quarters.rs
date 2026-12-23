@@ -187,12 +187,14 @@ impl City {
             _ => Cut { area: 4300, long: 110.0, wide: Way::Street, small: Way::Lane, blind: false },
         };
         let mut r = self.r.clone();
-        plan.split(&mut r, |x, z| !self.wet(x, z, 4), cut, &mut names);
+        let gully = self.gully(&plan);
+        plan.split(&mut r, |x, z| !self.wet(x, z, 4) && !gully.has(x, z), cut, &mut names);
         self.r = r;
         for b in &plan.blocks {
             self.blocks.push((b.r, mood.district(self, b.mid.0, b.mid.1)));
         }
         self.plan = plan;
+        self.gully = gully;
         self.rails(bones.rail);
         self.pave();
         for road in &self.plan.roads {
@@ -364,6 +366,7 @@ impl City {
             self.r = keep;
         }
         self.rich = 1;
+        self.thicket();
         self.open_sides();
         self.wear();
         self.avenues();

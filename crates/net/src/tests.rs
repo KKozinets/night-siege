@@ -31,7 +31,7 @@ impl Inside {
             })
         });
         let setup = sim::Setup::new(seed, &Rules::standard());
-        Hosting { name: name.into(), setup, same_city: true, port: Some(0), mind: Some(mind), ..Default::default() }
+        Hosting { name: name.into(), setup, same_city: true, secret: Some(0), port: Some(0), mind: Some(mind), ..Default::default() }
     }
     /// Без ожидания: партия может ещё не идти.
     fn later(&self, f: impl FnOnce(&mut Game) + Send + 'static) {
@@ -594,6 +594,18 @@ fn solo_in_memory() {
     cs[0].pause(false);
     wait(&mut cs, "после паузы идёт", |cs| cs[0].view().time > t + 0.3);
     // Дверь перед лицом: подсказка приходит, E открывает ровно один раз.
+    // Свои шаги слышны по одному: их предсказывает клиент, а сервер хозяину не повторяет. Идём 3,2 блока в секунду, шаг каждые 1,9.
+    cs[0].take_fx();
+    let from = cs[0].view().time;
+    let mut steps = vec![];
+    spin(&mut cs, 6.0, |_| Input { go: [0.0, 1.0], ..Default::default() }, |cs| {
+        let (time, me) = (cs[0].view().time, cs[0].view().me.p);
+        steps.extend(cs[0].take_fx().into_iter().filter(|f| f.0 == Fx::Step && (0..3).all(|i| (f.1[i] - me[i]).abs() < 1.5)).map(|_| time));
+        false
+    });
+    let want = (cs[0].view().time - from) * 3.2 / 1.9;
+    assert!((steps.len() as f32 - want).abs() <= 1.5, "шагов {}, а должно быть {want}: {steps:?}", steps.len());
+    assert!(steps.windows(2).all(|w| w[1] - w[0] > 0.4), "два шага сразу: {steps:?}");
     let door = inside.ask(|g| {
         let me = g.players[0].p;
         let c = cell(me);
@@ -1194,6 +1206,90 @@ fn party_survives_a_dropped_connection() {
     cut.store(false, Ordering::Relaxed);
     wait(&mut cs, "Боря вернулся", |cs| cs[1].phase() == Phase::Playing && cs[1].view().time > 0.0 && cs[1].view().me.up());
     assert!(cs[0].view().summary.is_none());
+}
+
+/// Содержимое ящиков решает сервер (M-08): по сиду его не вычислить, а приходит оно только тому, кто обыскал.
+#[test]
+fn boxes_are_a_secret_of_the_server() {
+    use sim::Item;
+    let inside = Inside::default();
+    let s = Server::start(Hosting { secret: None, ..inside.hosting("тайник", 8) }).unwrap();
+    let mut cs = vec![join(&s, "Аня")];
+    wait(&mut cs, "создатель в лобби", |cs| cs[0].phase() == Phase::Lobby);
+    // Второй игрок записывает всё, что ему прислали.
+    let mut f = Fake::new(&s);
+    let mut heard = String::new();
+    f.hello(GEN);
+    cs[0].ready(true);
+    let (mut asked, mut started) = (false, false);
+    wait(&mut cs, "партия началась", |cs| {
+        for m in f.poll(Body::None) {
+            if let Msg::Load { seed, size } = m {
+                f.link.as_mut().unwrap().push(&Ask::Built { seed, hash: crate::server::city_print(&citygen::City::shared(seed, size)) });
+            }
+            heard += &format!("{m:?}");
+        }
+        if let Some(l) = f.link.as_mut().filter(|_| !asked) {
+            l.push(&Ask::Ready(true));
+            asked = true;
+        }
+        if !started && cs[0].members().len() == 2 && cs[0].can_start() {
+            cs[0].start();
+            started = true;
+        }
+        cs[0].phase() == Phase::Playing && f.last.is_some()
+    });
+
+    let guess = Game::new(8).loot;
+    let real = inside.ask(|g| g.loot.clone());
+    let same = real.iter().filter(|(c, v)| guess[*c] == **v).count();
+    assert_eq!(real.len(), guess.len(), "ящики стоят на тех же местах");
+    let full = real.values().filter(|v| !v.is_empty()).count();
+    let hit = real.iter().filter(|(c, v)| !v.is_empty() && guess[*c] == **v).count();
+    println!("ящиков {}, совпало {same}, из {full} непустых угадано {hit}", real.len());
+    assert!(hit * 4 < full, "по сиду угадано {hit} из {full} непустых ящиков");
+
+    // Аня встаёт перед ящиком, где лежит магнитола.
+    let k = cs[0].view().k;
+    let look = inside.ask(move |g| {
+        g.horde.bodies.clear();
+        let boxes: Vec<Cell> = g.c.boxes.iter().map(|b| b.0).collect();
+        for at in boxes {
+            for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let c = [at[0] + x, at[1], at[2] + z];
+                if !g.c.w.stand(c) || g.c.notes.contains_key(&at) {
+                    continue;
+                }
+                g.players[k].p = mid(c);
+                let (e, m) = (g.players[k].eye(), mid(at));
+                let v = [m[0] - e[0], m[1] + 0.4 - e[1], m[2] - e[2]];
+                (g.players[k].yaw, g.players[k].pitch) = (math::atan2(-v[0], -v[2]), math::atan2(v[1], math::hypot(v[0], v[2])));
+                if g.target(k).is_some_and(|t| t.0 == at) {
+                    g.loot.insert(at, vec![Item::Boombox]);
+                    return Input { yaw: g.players[k].yaw, pitch: g.players[k].pitch, ..Default::default() };
+                }
+            }
+        }
+        panic!("ни к одному ящику не подойти");
+    });
+    let name = cs[0].rules().item(Item::Boombox).name.to_lowercase();
+    let told = |s: &str| s.contains("Boombox") || s.to_lowercase().contains(&name);
+    spin(&mut cs, 1.0, |_| look, |cs| {
+        heard += &format!("{:?}", f.poll(Body::None));
+        assert!(!cs[0].view().hint.as_deref().is_some_and(told), "подсказка выдала закрытый ящик: {:?}", cs[0].view().hint);
+        false
+    });
+    assert!(cs[0].view().hint.as_deref().is_some_and(|h| h.contains("обыскать")), "{:?}", cs[0].view().hint);
+    let done = spin(&mut cs, WAIT, |_| Input { hold: true, ..look }, |cs| {
+        heard += &format!("{:?}", f.poll(Body::None));
+        cs[0].view().me.has(Item::Boombox) == 1
+    });
+    assert!(done, "Аня нашла магнитолу");
+    spin(&mut cs, 0.5, still, |_| {
+        heard += &format!("{:?}", f.poll(Body::None));
+        false
+    });
+    assert!(heard.contains("Opened([") && !told(&heard), "второй игрок знает, что ящик обыскан, но не что в нём было");
 }
 
 /// Вынесенные, обысканные и обысканные не до конца ящики одинаковы у всех, у опоздавшего и после загрузки.

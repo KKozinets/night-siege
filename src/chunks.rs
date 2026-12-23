@@ -29,8 +29,8 @@ const QUADS_PER_FRAME: usize = 60_000;
 const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
 
 type Key = (i32, i32);
-/// Видов сеток в чанке: сплошное, дырявое, прозрачное, трава.
-const KINDS: usize = 4;
+/// Видов сеток в чанке: сплошное, дырявое, прозрачное, трава, вода.
+const KINDS: usize = 5;
 type Ready = [[Option<(Mesh, Aabb)>; KINDS]; LEVELS];
 
 /// Столб чанков: сущности по высоте и виду сетки.
@@ -82,7 +82,7 @@ impl Chunks {
 const NEAR: f32 = 12.0;
 /// Отошли на столько дальше — лишнее убираем, м.
 const SLACK: f32 = 6.0;
-/// Квадрат расстояния в чанках, до которого деревья остаются ветками, а не кубами.
+/// Квадрат расстояния в чанках, до которого деревья остаются ветками, дальше кроны облаками.
 const TREES: i32 = 4;
 /// Расстояние по земле до столба чанков.
 fn gap(p: [f32; 3], k: Key) -> f32 {
@@ -124,8 +124,8 @@ fn mesh(b: Buf) -> Option<(Mesh, Aabb)> {
 fn compute(r: Region, detail: Detail, trim: Trim, rich: bool) -> (Ready, Built) {
     let t = Instant::now();
     let m = build(&r, detail, trim, rich);
-    let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads()).sum();
-    let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear), mesh(m.grass)]);
+    let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads() + m.water.quads()).sum();
+    let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear), mesh(m.grass), mesh(m.water)]);
     (ready, Built { secs: t.elapsed().as_secs_f32(), quads })
 }
 
@@ -144,9 +144,12 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
                 commands.entity(e).insert((m, aabb));
                 continue;
             }
-            let look = [&looks.solid, &looks.cut, &looks.clear, &looks.cut][kind].clone();
             let at = Transform::from_xyz((key.0 * S) as f32, (level as i32 * S) as f32, (key.1 * S) as f32);
-            let mut e = commands.spawn((m, aabb, MeshMaterial3d(look), at));
+            let mut e = commands.spawn((m, aabb, at));
+            match [&looks.solid, &looks.cut, &looks.clear, &looks.cut].get(kind) {
+                Some(look) => e.insert(MeshMaterial3d((*look).clone())),
+                None => e.insert(MeshMaterial3d(looks.water.clone())),
+            };
             if kind >= 2 {
                 e.insert(NotShadowCaster);
             }
