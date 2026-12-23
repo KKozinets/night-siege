@@ -32,6 +32,9 @@ pub enum By {
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
+/// Шаги до клетки, которая открылась уже в партии: по ним сверка узнаёт, что в целом городе сюда было не попасть.
+pub(crate) const LATE: u16 = FAR - 1;
+
 /// После взрыва и пролома клетки, куда раньше было не попасть, становятся частью города: туда дойдут и тела.
 /// links — шаги от старта, base — сколько клеток было у графа при постройке.
 pub fn relink(nav: &Nav, links: &mut [u16]) {
@@ -39,7 +42,7 @@ pub fn relink(nav: &Nav, links: &mut [u16]) {
     while let Some(n) = q.pop() {
         for m in nav.near[n as usize].into_iter().filter(|&m| m != NONE) {
             if links[m as usize] == FAR {
-                links[m as usize] = 1;
+                links[m as usize] = LATE;
                 q.push(m);
             }
         }
