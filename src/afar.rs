@@ -252,7 +252,7 @@ mod tests {
     /// Весь город издалека укладывается в разумное число граней, и каждая смотрит в свою сторону.
     #[test]
     fn city_is_light_from_above() {
-        let c = citygen::City::shared(3);
+        let c = citygen::City::shared(3, sim::Size::default());
         for (q, most) in [(2, 420_000), (4, 110_000)] {
             let mut quads = 0;
             for k in 0..(NX / S) * (NZ / S) {

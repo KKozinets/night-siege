@@ -425,7 +425,7 @@ impl Player {
                     self.hit(f, Jab, root + 12 + [0, 7, 12, 7][(at / 2 % 4) as usize], 0.20, 0.35, 0.0);
                 }
             }
-            28..32 => {
+            28..=31 => {
                 if let Some(n) = note(bar - 28) {
                     self.hit(f, Keys, n, 0.40, -0.1, 0.0);
                 }

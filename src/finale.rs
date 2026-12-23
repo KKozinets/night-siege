@@ -589,7 +589,7 @@ fn mix(c: &Scene, shot: Shot, now: f32, eye: &Transform, t: f32) -> Mix {
 fn cast(c: &Scene, s: &Session, shot: Shot, now: f32, fly: &film::Fly) -> Cast {
     let v = s.now();
     let mut bodies: Vec<Walker> = v.bodies.iter().filter(|b| b.dead).copied().collect();
-    bodies.extend(c.crowd.iter().enumerate().map(|(k, e)| Walker { id: EXTRA + k as u32 + shot as u32 * 512, p: e.p.into(), yaw: e.yaw, hit: false, walk: e.walk, speed: e.speed, windup: 0.0, stun: 0.0, hunting: e.reach && !e.down, searching: false, dead: e.down, breed: e.breed, lame: false }));
+    bodies.extend(c.crowd.iter().enumerate().map(|(k, e)| Walker { id: EXTRA + k as u32 + shot as u32 * 512, p: e.p.into(), yaw: e.yaw, hit: false, walk: e.walk, speed: e.speed, windup: 0.0, stun: 0.0, hunting: e.reach && !e.down, searching: false, dead: e.down, breed: e.breed, lame: false, asleep: false }));
     let body = fly.place();
     let mut people = v.people.clone();
     people.iter_mut().for_each(|p| p.here = false);

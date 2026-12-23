@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn camera_is_free_and_plane_clears_the_city() {
         for (seed, clock) in [(1, 2.0), (2, 14.0), (3, 5.0), (5, 22.0)] {
-            let c = City::shared(seed);
+            let c = City::shared(seed, sim::Size::default());
             let p = Place::new(&c, clock);
             for left in [false, true] {
                 let f = takeoff(left);
