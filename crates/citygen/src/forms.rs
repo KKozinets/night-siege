@@ -106,7 +106,8 @@ impl City {
     }
 
     /// Башня крестом: вокруг лестничного холла четыре крыла, в каждом по квартире с окнами на три стороны.
-    pub(crate) fn cross(&mut self, r: Rect, face: u8, floors: i32, look: &Look) {
+    /// tee — без переднего крыла: холл выходит прямо на фасад, крыльев три.
+    pub(crate) fn cross(&mut self, r: Rect, face: u8, floors: i32, look: &Look, tee: bool) {
         self.build(r);
         let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
         let mut p = Pen::new(r, face);
@@ -115,7 +116,7 @@ impl City {
         }
         // Холл девять на девять со стенами, крылья разной длины.
         let wing = |c: &mut City, n: i32| c.r.range((n - 9 - 9).max(6), (n - 9 - 6).min(9) + 1);
-        let (u0, v0) = (wing(self, w), wing(self, d));
+        let (u0, v0) = (wing(self, w), if tee { 0 } else { wing(self, d) });
         let (u1, v1) = (u0 + 8, v0 + 8);
         self.mass(p, (w, d), floors, look, false, |u, v| (u0..=u1).contains(&u) || (v0..=v1).contains(&v));
         let pier = |along: bool, k: i32| !look.panes.at(k, if along { w } else { d });
@@ -123,6 +124,9 @@ impl City {
         for f in 0..floors {
             let y = G + 1 + f * FLOOR;
             for (a, b) in [((u0 + 1, v0), (u1 - 1, v0)), ((u0 + 1, v1), (u1 - 1, v1)), ((u0, v0 + 1), (u0, v1 - 1)), ((u1, v0 + 1), (u1, v1 - 1))] {
+                if tee && a.1 == 0 && b.1 == 0 {
+                    continue;
+                }
                 self.inner_wall(p, y, a, b);
             }
             // У боковых стен холла марши: дверь только у площадок.
@@ -133,7 +137,13 @@ impl City {
                 (Rect::new(1, v0 + 1, u0 - 1, v1 - 1), (u0, self.r.pick(&ends)), (-1, 0)),
                 (Rect::new(u1 + 1, v0 + 1, w - 2, v1 - 1), (u1, self.r.pick(&ends)), (1, 0)),
             ];
+            if tee && f == 0 {
+                self.entry(p, cu, y, 0, 0.2);
+            }
             for (i, (area, door, dir)) in arms.into_iter().enumerate() {
+                if tee && i == 0 {
+                    continue;
+                }
                 if f == 0 && i == 0 {
                     // Вестибюль: вход с улицы, почтовые ящики, лавки.
                     self.entry(p, cu, y, 0, 0.2);
@@ -166,6 +176,9 @@ impl City {
         self.booth(p, top, (u0, v0), (u1, v1), (cu, v1), look.wall);
         // На крышу каждого крыла своя дверь.
         for (u, v) in [(cu, v0), (u0, v0 + 7), (u1, v0 + 1)] {
+            if tee && v == 0 {
+                continue;
+            }
             self.door(p, u, top, v);
         }
         // Шахта лифта посередине холла: внутри скобы от первого этажа до крыши.

@@ -130,7 +130,7 @@ impl City {
         v
     }
     /// Что за машину бросили в этом месте: не длиннее long клеток.
-    fn auto(&mut self, (x, z): (i32, i32), long: i32) -> (Model, State, u8) {
+    pub(crate) fn auto(&mut self, (x, z): (i32, i32), long: i32) -> (Model, State, u8) {
         use Model::*;
         let rich = self.wealth(x, z).min(2) as usize;
         // Сколько таких машин на сотню в бедном, среднем и богатом месте.

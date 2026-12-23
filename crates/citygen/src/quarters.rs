@@ -62,6 +62,11 @@ struct Slab {
     d: i32,
     left: i32,
     last: Option<Rect>,
+    /// Лесенка: каждый следующий подъезд выше или ниже на столько этажей.
+    rise: i32,
+    /// Гребёнка: подъезды через один отступают от улицы на столько клеток.
+    comb: i32,
+    n: i32,
 }
 
 /// Чем застроен микрорайон.
@@ -74,17 +79,29 @@ enum Estate {
     /// Башни.
     Towers,
     Mixed,
+    /// Кирпичные дома средней высоты вокруг мощёного двора.
+    Club,
 }
 impl Slab {
-    fn new(r: &mut Rng, e: Estate) -> Self {
+    fn new(r: &mut Rng, e: Estate, rich: u8) -> Self {
         let low = match e {
             Estate::Low => true,
             Estate::Mixed => r.chance(0.5),
             _ => false,
         };
-        let era = if low { Era::Khrush } else { Era::Panel };
-        let floors = if low { r.pick(&[3, 4, 5, 5, 5]) } else { r.pick(&[7, 9, 9, 10, 12]) };
-        Slab { floors, look: Look::new(r, era), w: r.range(13, 21), d: r.range(10, 14), left: r.range(1, 6), last: None }
+        let era = if e == Estate::Club { Era::Tower } else if low { Era::Khrush } else { Era::Panel };
+        let floors = if e == Estate::Club { r.range(5, 9) } else if low { r.pick(&[3, 4, 5, 5, 5]) } else { r.pick(&[7, 9, 9, 10, 12]) };
+        let form = r.range(0, 10);
+        let rise = if !low && form < 3 { r.pick(&[1, 2, -1, 1]) } else { 0 };
+        let comb = if (3..6).contains(&form) { r.range(2, 4) } else { 0 };
+        Slab { floors, look: Look::of(r, era, rich), w: r.range(13, 21), d: r.range(10, 14), left: r.range(1, 6), last: None, rise, comb, n: 0 }
+    }
+}
+
+impl Slab {
+    /// Как дом называют местные.
+    fn what(e: Estate, floors: i32) -> &'static str {
+        if e == Estate::Club { "кирпичный дом" } else if floors < 6 { "пятиэтажка" } else { "панельный дом" }
     }
 }
 
@@ -290,6 +307,8 @@ impl City {
     /// Заполняет все кварталы: особые здания, дома, дворы, зелень, машины на улицах.
     pub(crate) fn quarters(&mut self) {
         let blocks = self.plan.blocks.clone();
+        // У каждого квартала свои случайные числа: правка в одном доме не меняет остальной город.
+        let own = self.r.0;
         // Парки: по нескольку на город, не в центре и не в самых мелких кварталах.
         for (i, b) in blocks.iter().enumerate() {
             let d = self.blocks[i].1;
@@ -319,6 +338,7 @@ impl City {
         for b in &blocks {
             let d = self.blocks[b.id as usize].1;
             self.rich = self.grade[b.id as usize];
+            let keep = std::mem::replace(&mut self.r, Rng::new(own ^ (b.id as u64 + 1) << 32));
             // Крошечный треугольник у перекрёстка — сквер.
             if b.area >= 420 {
                 match d {
@@ -333,9 +353,11 @@ impl City {
             let trees = if d == District::Park { self.lay_park(b) } else { 0 };
             self.yards(b, d);
             self.green(b, d, trees);
+            self.r = keep;
         }
         self.rich = 1;
         self.open_sides();
+        self.wear();
         self.avenues();
         self.wrecks();
         self.cars();
@@ -519,7 +541,7 @@ impl City {
     fn well_house(&mut self, b: &Block, era: Era, floors: (i32, i32)) {
         let (w, d) = (self.r.range(25, 30), self.r.range(25, 30));
         let Some((lot, face)) = self.best(b, w, d, 1, 10).or_else(|| self.best(b, 25, 25, 1, 18)) else { return };
-        let (f, look) = (self.r.range(floors.0, floors.1), Look { top: Top::Flat, ..Look::new(&mut self.r, era) });
+        let (f, look) = (self.r.range(floors.0, floors.1), Look { top: Top::Flat, ..Look::of(&mut self.r, era, self.rich) });
         self.atrium(lot, face, f, &look, true);
         self.sign(lot, face, Kind::Flat, f, "дом-колодец");
     }
@@ -528,7 +550,7 @@ impl City {
     fn rows(&mut self, b: &Block) {
         let size = |r: &mut Rng, left: i32| (left >= 9).then(|| Size { w: r.range(9, 12).min(left), deep: vec![r.range(11, 14), 10], back: r.range(1, 4) });
         self.along(b, 8, 3, size, |c, r, face| {
-            let look = Look::new(&mut c.r, Era::Manor);
+            let look = Look::of(&mut c.r, Era::Manor, c.rich);
             let look = Look { top: c.r.pick(&[Top::Gable, Top::Gable, Top::Mansard]), oriel: c.r.chance(0.35), ..look };
             let f = c.r.range(2, 4);
             c.townhouse(r, face, f, &look);
@@ -538,12 +560,19 @@ impl City {
     }
 
     fn center(&mut self, b: &Block) {
-        self.ground_cover(b, B::Walk, 5);
+        // В богатом квартале двор вымощен, в бедном за фасадами голая земля.
+        match self.rich {
+            2 => self.ground_cover(b, B::Paver, 99),
+            _ => self.ground_cover(b, B::Walk, 5),
+        }
+        if self.rich == 0 {
+            self.trample(b.r, Some(b.id), 0.5);
+        }
         if b.area > 1300 && self.r.chance(0.85) {
             self.well_house(b, Era::Rent, (4, 8));
         }
         // Сталинский квартал строили целиком, доходные дома — каждый по-своему.
-        let whole = self.r.chance(0.35).then(|| (Look::new(&mut self.r, Era::Stalin), self.r.range(5, 8)));
+        let whole = self.r.chance(0.35).then(|| (Look::of(&mut self.r, Era::Stalin, self.rich), self.r.range(5, 8)));
         let size = |r: &mut Rng, left: i32| {
             if left < 13 {
                 return None;
@@ -557,11 +586,11 @@ impl City {
         self.along(b, 13, 2, size, |c, r, face| {
             let far = (r.x0 - c.core.0).abs().max((r.z0 - c.core.1).abs()) / 2;
             let (f, look) = if c.r.chance(0.14) {
-                (c.r.range(10, 14), Look::new(&mut c.r, Era::Tower))
+                (c.r.range(10, 14), Look::of(&mut c.r, Era::Tower, c.rich))
             } else if let Some((look, f)) = whole {
                 (f, look)
             } else {
-                (c.r.range(3, (10 - far / 25).max(5)), Look::new(&mut c.r, Era::Rent))
+                (c.r.range(3, (10 - far / 25).max(5)), Look::of(&mut c.r, Era::Rent, c.rich))
             };
             c.section(r, face, f, &look, Build { shops: true, lone: false, yard: 0 });
             c.sign(r, face, Kind::Flat, f, "дом");
@@ -572,7 +601,7 @@ impl City {
             if c.r.chance(0.3) { 3 } else { 0 }
         });
         self.within(b, 3, [0, 2], |r| (r.range(13, 18), r.range(9, 13)), |c, r, face| {
-            let (f, look) = (c.r.range(3, 7), Look::new(&mut c.r, Era::Rent));
+            let (f, look) = (c.r.range(3, 7), Look::of(&mut c.r, Era::Rent, c.rich));
             c.section(r, face, f, &look, Build { shops: false, lone: true, yard: 2 });
             c.sign(r, face, Kind::Flat, f, "флигель");
         });
@@ -581,18 +610,22 @@ impl City {
 
     /// Старый город: невысокие дома впритык, двор засыпан щебнем.
     fn old(&mut self, b: &Block) {
-        self.ground_cover(b, B::Gravel, 99);
-        if self.r.chance(0.16) {
+        self.ground_cover(b, if self.rich == 2 { B::Paver } else { B::Gravel }, if self.rich == 0 { 4 } else { 99 });
+        if self.rich == 0 {
+            self.trample(b.r, Some(b.id), 0.75);
+        }
+        // Таунхаусы строят там, где есть кому платить.
+        if self.r.chance([0.04, 0.16, 0.3][self.rich.min(2) as usize]) {
             self.rows(b);
             return self.junk(b, 5);
         }
         if b.area > 1500 && self.r.chance(0.45) {
             self.well_house(b, Era::Old, (3, 6));
         }
-        let barracks = self.r.chance(0.25);
+        let barracks = self.r.chance([0.55, 0.2, 0.0][self.rich.min(2) as usize]);
         let house = |c: &mut City, r: Rect, face: u8, lone: bool| {
-            let wood = c.r.chance(if barracks { 0.8 } else { 0.12 });
-            let (f, look) = if wood { (c.r.range(2, 4), Look::new(&mut c.r, Era::Barrack)) } else { (c.r.range(2, 6), Look::new(&mut c.r, Era::Old)) };
+            let wood = c.r.chance(if barracks { 0.8 } else { [0.25, 0.1, 0.0][c.rich.min(2) as usize] });
+            let (f, look) = if wood { (c.r.range(2, 4), Look::of(&mut c.r, Era::Barrack, c.rich)) } else { (c.r.range(2, 6), Look::of(&mut c.r, Era::Old, c.rich)) };
             c.section(r, face, f, &look, Build { shops: f > 2 && !wood, lone, yard: 0 });
             c.sign(r, face, Kind::Flat, f, if wood { "барак" } else { "старый дом" });
             if !lone && f > 2 && c.r.chance(0.35) {
@@ -614,13 +647,26 @@ impl City {
     }
 
     fn panel(&mut self, b: &Block) {
-        let estate = self.r.pick(&[Estate::Low, Estate::Long, Estate::Towers, Estate::Mixed]);
+        let estate = self.r.pick(match self.rich {
+            0 => &[Estate::Low, Estate::Low, Estate::Long, Estate::Mixed][..],
+            2 => &[Estate::Towers, Estate::Club, Estate::Mixed, Estate::Club],
+            _ => &[Estate::Low, Estate::Long, Estate::Towers, Estate::Mixed],
+        });
+        match self.rich {
+            0 => self.trample(b.r, Some(b.id), 0.42),
+            2 => self.ground_cover(b, B::Paver, 2),
+            _ => {}
+        }
+        // Дом вокруг закрытого двора.
+        if estate == Estate::Club && b.area > 1800 && self.r.chance(0.6) {
+            self.well_house(b, Era::Tower, (5, 9));
+        }
         // Дом-муравейник — в части больших кварталов.
-        if b.area > 2000 && self.r.chance(if estate == Estate::Low { 0.2 } else { 0.4 }) {
+        if b.area > 2000 && estate != Estate::Club && self.r.chance(if estate == Estate::Low { 0.2 } else { [0.5, 0.4, 0.15][self.rich.min(2) as usize] }) {
             let w = self.r.range(34, 47);
             if let Some((lot, face)) = self.best(b, w, 15, 2, 9).or_else(|| self.best(b, 34, 15, 2, 12)) {
                 let (f, era) = if estate == Estate::Low { (self.r.range(4, 6), Era::Khrush) } else { (self.r.range(8, 14), Era::Panel) };
-                let look = Look::new(&mut self.r, era);
+                let look = Look::of(&mut self.r, era, self.rich);
                 if self.r.chance(0.5) {
                     self.gallery(lot, face, f, &look);
                     self.sign(lot, face, Kind::Flat, f, "галерейный дом");
@@ -631,15 +677,16 @@ impl City {
             }
         }
         let tower = |c: &mut City, r: Rect, face: u8| {
-            let (f, look) = (c.r.range(9, 15), Look::new(&mut c.r, Era::Tower));
+            let (f, look) = (c.r.range(9, 15), Look::of(&mut c.r, Era::Tower, c.rich));
             let shops = c.r.chance(0.3);
             c.section(r, face, f, &look, Build { shops, lone: true, yard: 2 });
             c.sign(r, face, Kind::Flat, f, "башня");
         };
         let star = |c: &mut City, r: Rect, face: u8| {
-            let (f, look) = (c.r.range(8, 15), Look::new(&mut c.r, Era::Tower));
-            c.cross(r, face, f, &look);
-            c.sign(r, face, Kind::Flat, f, "крестовая башня");
+            let (f, look) = (c.r.range(8, 15), Look::of(&mut c.r, Era::Tower, c.rich));
+            let tee = c.r.chance(0.4);
+            c.cross(r, face, f, &look, tee);
+            c.sign(r, face, Kind::Flat, f, if tee { "трёхлучевая башня" } else { "крестовая башня" });
         };
         if matches!(estate, Estate::Towers | Estate::Mixed) {
             for _ in 0..self.r.range(1, 3) {
@@ -657,21 +704,21 @@ impl City {
             });
         } else {
             // Вдоль улицы дом собирается из подъездов: на косой улице каждый следующий сдвинут уступом.
-            let home = std::cell::RefCell::new(Slab::new(&mut self.r, estate));
+            let home = std::cell::RefCell::new(Slab::new(&mut self.r, estate, self.rich));
             let size = |_: &mut Rng, left: i32| {
                 let h = home.borrow();
-                (left >= 13).then(|| Size { w: if left < h.w + 13 { left.min(22) } else { h.w }, deep: vec![h.d, 10], back: 1 })
+                (left >= 13).then(|| Size { w: if left < h.w + 13 { left.min(22) } else { h.w }, deep: vec![h.d, 10], back: 1 + h.comb * (h.n % 2) })
             };
             self.along(b, 12, 3, size, |c, r, face| {
-                c.stair(r, face, &mut home.borrow_mut());
+                c.stair(r, face, &mut home.borrow_mut(), estate);
                 if c.r.chance(0.2) {
                     let (f, look) = (home.borrow().floors, home.borrow().look);
-                    c.wing(b, r, face, f, &look, if f < 6 { "пятиэтажка" } else { "панельный дом" });
+                    c.wing(b, r, face, f, &look, Slab::what(estate, f));
                 }
                 if home.borrow().left > 0 {
                     return 0;
                 }
-                let next = Slab::new(&mut c.r, estate);
+                let next = Slab::new(&mut c.r, estate, c.rich);
                 *home.borrow_mut() = next;
                 c.r.range(3, 7)
             });
@@ -682,21 +729,23 @@ impl City {
             if dots {
                 return tower(c, r, face);
             }
-            let mut home = Slab::new(&mut c.r, estate);
+            let mut home = Slab::new(&mut c.r, estate, c.rich);
             let p = Pen::new(r, face);
             let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
             for i in 0..w / 14 {
-                c.stair(p.rect((i * 14, 0), (i * 14 + 13, d - 1)), face, &mut home);
+                c.stair(p.rect((i * 14, 0), (i * 14 + 13, d - 1)), face, &mut home, estate);
             }
         });
         self.junk(b, 8);
     }
 
     /// Подъезд панельного дома. Если он вровень с прошлым, их подвалы соединены.
-    fn stair(&mut self, r: Rect, face: u8, home: &mut Slab) {
+    fn stair(&mut self, r: Rect, face: u8, home: &mut Slab, estate: Estate) {
         let shops = self.r.chance(0.12);
         self.section(r, face, home.floors, &home.look, Build { shops, lone: false, yard: 1 });
-        self.sign(r, face, Kind::Flat, home.floors, if home.floors < 6 { "пятиэтажка" } else { "панельный дом" });
+        self.sign(r, face, Kind::Flat, home.floors, Slab::what(estate, home.floors));
+        home.floors = (home.floors + home.rise).clamp(5.min(home.floors), 14);
+        home.n += 1;
         if let Some(q) = home.last {
             let (a, b) = if q.x0 < r.x0 || q.z0 < r.z0 { (q, r) } else { (r, q) };
             let (x, z) = (a.x1 + 1 == b.x0 && a.z0 == b.z0, a.z1 + 1 == b.z0 && a.x0 == b.x0);
@@ -722,13 +771,18 @@ impl City {
     }
 
     fn village(&mut self, b: &Block) {
-        if self.r.chance(0.14) {
+        if self.r.chance([0.04, 0.14, 0.18][self.rich.min(2) as usize]) {
             return self.rows(b);
         }
+        if self.rich == 0 {
+            self.trample(b.r, Some(b.id), 0.3);
+        }
+        // Чем богаче квартал, тем шире и глубже участки.
+        let (lo, hi, deep) = [(16, 20, (18, 23)), (18, 23, (20, 27)), (22, 28, (26, 34))][self.rich.min(2) as usize];
         let size = |r: &mut Rng, left: i32| {
             (left >= 16).then(|| {
-                let w = r.range(18, 23).min(left);
-                Size { w: if left - w < 16 { left.min(25) } else { w }, deep: vec![r.range(20, 27), 20, 18], back: 0 }
+                let w = r.range(lo, hi).min(left);
+                Size { w: if left - w < 16 { left.min(hi + 2) } else { w }, deep: vec![r.range(deep.0, deep.1), 24.min(deep.0), 20, 18], back: 0 }
             })
         };
         self.along(b, 7, 0, size, |c, r, face| {
@@ -994,6 +1048,8 @@ impl City {
             District::Center | District::Old => 5,
             District::Industry => 2,
         };
+        // В бедном квартале деревья вырубили на дрова, в богатом сажали.
+        let n = if d == District::Park { n } else { n * [2, 3, 4][self.rich.min(2) as usize] / 3 };
         for _ in 0..n * b.area / 1000 * r.w() * r.d() / b.area.max(1) {
             let (x, z) = (self.r.range(r.x0 + 1, r.x1), self.r.range(r.z0 + 1, r.z1));
             if self.plan.zone(x, z) != b.id || self.roofed(x, z) || self.w.get([x, G, z]) != B::Grass || !self.free(Rect::new(x - 1, z - 1, x + 1, z + 1)) || (1..9).any(|y| self.w.get([x, G + y, z]) != B::Air) {

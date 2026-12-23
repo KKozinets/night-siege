@@ -38,18 +38,24 @@ fn within(r: Rect) -> Rect {
 }
 
 impl City {
-    /// Дом во весь прямоугольник r вместе с верандой; крыльцо выступает перед ним ещё на две-три клетки. Возвращает этажи и входную дверь.
-    pub(crate) fn villa(&mut self, r: Rect, face: u8, style: Villa) -> (i32, (i32, i32)) {
+    /// Дом во весь прямоугольник r вместе с верандой; крыльцо выступает перед ним ещё на две-три клетки. Возвращает этажи, входную дверь и ворота гаража.
+    pub(crate) fn villa(&mut self, r: Rect, face: u8, style: Villa) -> (i32, (i32, i32), Option<(i32, i32)>) {
+        let rich = self.rich.min(2);
         let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
         let mut p = Pen::new(r, face);
         if self.r.chance(0.5) {
             p = p.mirror(w);
         }
-        let mut look = Look::new(&mut self.r, Era::Manor);
+        let mut look = Look::of(&mut self.r, Era::Manor, rich);
         let wood = matches!(style, Villa::Log | Villa::Dacha);
         if wood {
-            (look.wall, look.base, look.trim) = self.r.pick(&[(B::Wood, B::Brick, B::WoodD), (B::WoodD, B::Brick, B::Wood), (B::Wood, B::Concrete, B::Siding), (B::Siding, B::Brick, B::WoodD), (B::WoodD, B::Concrete, B::Siding), (B::StuccoG, B::Brick, B::WoodD)]);
-            look.panes = self.r.pick(&[Panes::Small, Panes::Pair, Panes::Mixed]);
+            // В бедном квартале доска без наличников, фундамент из бетона.
+            (look.wall, look.base, look.trim) = self.r.pick(if rich == 0 {
+                &[(B::WoodD, B::Concrete, B::WoodD), (B::Wood, B::Concrete, B::Wood), (B::WoodD, B::Brick, B::Wood), (B::Wood, B::Concrete, B::WoodD), (B::StuccoG, B::Concrete, B::WoodD)][..]
+            } else {
+                &[(B::Wood, B::Brick, B::WoodD), (B::WoodD, B::Brick, B::Wood), (B::Wood, B::Concrete, B::Siding), (B::Siding, B::Brick, B::WoodD), (B::WoodD, B::Concrete, B::Siding), (B::StuccoG, B::Brick, B::WoodD)]
+            });
+            look.panes = self.r.pick(if rich == 0 { &[Panes::Small, Panes::Small, Panes::Pair] } else { &[Panes::Small, Panes::Pair, Panes::Mixed] });
             look.skin = self.r.pick(&[Skin::Plain, Skin::Belts, Skin::Plain]);
         }
         look.top = self.r.pick(match style {
@@ -58,11 +64,16 @@ impl City {
             Villa::Brick => &[Top::Gable, Top::Hip, Top::Gable, Top::Mansard],
             Villa::Manor => &[Top::Gable, Top::Hip, Top::Mansard, Top::Hip],
         });
-        look.tiles = self.r.pick(if wood { &[B::RoofR, B::Metal, B::WoodD, B::Roof][..] } else { &[B::RoofR, B::Roof, B::Metal, B::RoofR] });
+        look.tiles = self.r.pick(match rich {
+            0 => &[B::Roof, B::Metal, B::WoodD, B::Roof][..],
+            2 => &[B::RoofR, B::Roof, B::RoofR],
+            _ if wood => &[B::RoofR, B::Metal, B::WoodD, B::Roof],
+            _ => &[B::RoofR, B::Roof, B::Metal, B::RoofR],
+        });
         let floors = match style {
             Villa::Manor => 2,
-            Villa::Brick => self.r.pick(&[1, 1, 2]),
-            Villa::Log => self.r.pick(&[1, 1, 1, 2]),
+            Villa::Brick => self.r.pick([&[1, 1, 1], &[1, 1, 2], &[2, 2, 1]][rich as usize]),
+            Villa::Log => self.r.pick(if rich == 0 { &[1, 1, 1, 1] } else { &[1, 1, 1, 2] }),
             Villa::Dacha => 1,
         };
 
@@ -71,10 +82,19 @@ impl City {
         let (mut vols, mut veranda) = (vec![], None);
         let vol = |r: Rect, floors: i32, top: Top| Vol { r, floors, top, car: false };
         let main_top = look.top;
-        let shapes: &[i32] = if w >= 16 && floors == 2 { &[0, 1, 3, 4, 4, 2] } else if style == Villa::Dacha { &[0, 5, 5, 2] } else { &[0, 0, 1, 2, 3, 3, 5] };
+        let shapes: &[i32] = match rich {
+            0 => if style == Villa::Dacha { &[5, 8, 8, 5] } else { &[8, 8, 8, 0, 1, 3] },
+            2 if w >= 16 && floors == 2 => &[0, 1, 3, 3, 4, 4, 6, 7, 7],
+            _ if w >= 16 && floors == 2 => &[0, 1, 3, 4, 4, 2, 6, 7],
+            _ if style == Villa::Dacha => &[0, 5, 5, 2],
+            _ => &[0, 0, 1, 2, 3, 3, 5, 6, 6],
+        };
         let shape = match self.r.pick(shapes) {
             // Рядом с гаражом главной части нужно не меньше десяти клеток: прихожая и комната.
             3 if w < 15 => 1,
+            // Крылья в обе стороны и пристройки с двух боков требуют места.
+            6 if d < 14 => 0,
+            7 if w < 20 => if w < 15 { 1 } else { 3 },
             s => s,
         };
         match shape {
@@ -105,7 +125,7 @@ impl City {
             3 => {
                 let aw = self.r.range(5, 7);
                 let z = self.r.range(0, 3);
-                let car = style != Villa::Log && self.r.chance(0.75);
+                let car = style != Villa::Log && self.r.chance([0.4, 0.75, 0.95][rich as usize]);
                 vols.push(vol(Rect::new(0, 0, w - aw, d - 1), floors, main_top));
                 vols.push(Vol { car, ..vol(Rect::new(w - aw, z, w - 1, (z + self.r.range(7, 10)).min(d - 1)), 1, if car { Top::Across } else { Top::Gable }) });
             }
@@ -118,6 +138,24 @@ impl City {
                 vols.push(vol(Rect::new(w - aw, 0, w - 1, k), n, Top::Across));
                 veranda = self.r.chance(0.7).then(|| Rect::new(aw, 1, w - aw - 1, k - 1));
             }
+            // Уступами: крыло к улице с одного края, крыло во двор с другого.
+            6 => {
+                let (aw, bw) = (self.r.range(6, (w / 2).max(6) + 1), self.r.range(6, (w / 2).max(6) + 1));
+                let md = d - k - 3;
+                vols.push(vol(Rect::new(0, k, w - 1, k + md - 1), floors, main_top));
+                vols.push(vol(Rect::new(w - aw, 0, w - 1, k), self.r.range(1, floors + 1), Top::Across));
+                vols.push(vol(Rect::new(0, k + md - 1, bw - 1, d - 1), self.r.range(1, floors + 1), Top::Across));
+                veranda = self.r.chance(0.5).then(|| Rect::new(0, 0, w - aw - 1, k - 1));
+            }
+            // Низкие пристройки с двух сторон: гараж и кухня.
+            7 => {
+                let (aw, z, n) = (self.r.range(5, 7), self.r.range(1, 3), self.r.range(7, 10));
+                vols.push(vol(Rect::new(4, 0, w - aw, d - 1), floors, main_top));
+                vols.push(Vol { car: true, ..vol(Rect::new(w - aw, z, w - 1, (z + n).min(d - 1)), 1, Top::Across) });
+                vols.push(vol(Rect::new(0, z + 1, 4, (z + n).min(d - 1)), 1, Top::Gable));
+            }
+            // Простая коробка под одной крышей.
+            8 => vols.push(vol(Rect::new(0, 0, w - 1, d - 1), floors, main_top)),
             // Веранда во весь фасад.
             _ => {
                 vols.push(vol(Rect::new(0, 3, w - 1, d - 1), floors, main_top));
@@ -135,7 +173,7 @@ impl City {
         // Прихожая с лестницей: с краю или, если крыльев два, посередине. В одноэтажном доме её может не быть.
         let hw = if main.w() >= 13 { 4 } else { 3 };
         let stairs = floors > 1 || matches!(main_top, Top::Gable | Top::Mansard) && main.d() >= 9 && main.w() >= 11 && self.r.chance(0.7);
-        let hu = if shape == 4 { (w - hw) / 2 } else { 1 };
+        let hu = if shape == 4 { (w - hw) / 2 } else { main.x0 + 1 };
         let hall = stairs.then(|| Rect::new(hu, main.z0 + 1, hu + hw - 1, main.z1 - 1));
         let rooms: Vec<Rect> = match hall {
             None => vec![within(main)],
@@ -154,6 +192,12 @@ impl City {
         for v in &vols {
             self.build(p.rect((v.r.x0, v.r.z0), (v.r.x1, v.r.z1)));
         }
+        // Кто здесь жил: в частном доме это видно по достатку.
+        self.theme = match (rich, self.r.range(0, 10)) {
+            (0, 0..=2) => Theme::Drunk,
+            (2, 0..=5) => Theme::Rich,
+            _ => Theme::Plain,
+        };
         let foot = |f: i32, u: i32, v: i32| vols.iter().any(|q| q.floors > f && q.r.has(u, v));
         for f in 0..floors {
             let y = y0 + f * FLOOR;
@@ -223,6 +267,7 @@ impl City {
                 }
             }
         }
+        self.theme = Theme::Plain;
         // Перекрытие под крышей: у каждой части своё, над верхним этажом. Без него между стеной и скатом видно небо.
         for u in 0..w {
             for v in 0..d {
@@ -239,8 +284,10 @@ impl City {
                 (h.x0..=h.x1 - 2).for_each(|u| self.flight(p, y0 + f * FLOOR, (u, v), (0, 1)));
             }
         }
+        let mut gates = None;
         for g in vols[1..].iter().filter(|v| v.car) {
             self.garage(p, g.r, y0, &look);
+            gates = Some(p.at((g.r.x0 + g.r.x1) / 2, g.r.z0));
         }
         self.entry(p, door, y0, main.z0, 0.3);
 
@@ -279,7 +326,7 @@ impl City {
         } else {
             self.steps(p, (door, main.z0 - 1), y0, &look, true);
         }
-        if lift == 0 && !wood && shape != 4 && self.r.chance(0.5) {
+        if lift == 0 && !wood && rich > 0 && shape != 4 && self.r.chance(0.5) {
             // Эркер или башенка на углу у комнат.
             if veranda.is_none() && self.r.chance(0.5) {
                 self.turret(p, (main.x1, main.z0), (0, floors), &look, &|u, v| foot(0, u, v));
@@ -297,7 +344,7 @@ impl City {
                 }
             }
         }
-        (floors, p.at(door, main.z0))
+        (floors, p.at(door, main.z0), gates)
     }
 
     /// Строка первой ступени в прихожей: выход с марша приходится под конёк.
