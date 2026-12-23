@@ -133,7 +133,7 @@ impl Mind {
 
     /// Улей под управлением модели; встроенный разум остаётся резервом.
     pub fn with_model(g: &Game, model: Box<dyn Model>) -> Self {
-        let brief = briefing(&g.c, g.players.len(), g.setup.escape);
+        let brief = briefing(&g.c, g.players.len(), g.setup.aim);
         Mind { line: Some(Line::new(model, brief)), ..Self::new(g) }
     }
 
@@ -158,7 +158,7 @@ impl Mind {
         if m.sent > 0 || m.asked {
             (m.sent, m.asked, m.last) = (0, false, None);
         }
-        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.escape)));
+        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.aim)));
         Ok(m)
     }
 

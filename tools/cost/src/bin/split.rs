@@ -19,6 +19,9 @@ mod mesher;
 #[path = "../../../../src/relief.rs"]
 #[allow(dead_code)]
 mod relief;
+#[path = "../../../../src/shore.rs"]
+#[allow(dead_code)]
+mod shore;
 #[path = "../../../../src/trim.rs"]
 #[allow(dead_code)]
 mod trim;

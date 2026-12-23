@@ -38,6 +38,9 @@ impl Game {
 
     /// Начать заколачивать дверь или окно перед игроком.
     pub(crate) fn board_up(&mut self, k: usize) {
+        if self.wall_up(k) {
+            return;
+        }
         let door = match self.target(k) {
             Some((c, B::Door | B::Boards)) => Some(self.door_base(c)),
             _ => None,
@@ -55,7 +58,7 @@ impl Game {
         }
     }
     /// В проёме стоит человек или живое тело.
-    fn blocked(&self, at: Cell) -> bool {
+    pub(crate) fn blocked(&self, at: Cell) -> bool {
         let q = mid(at);
         self.players.iter().filter(|p| !p.down && p.away.is_none()).map(|p| p.p).chain(self.horde.bodies.iter().filter(|b| b.alive()).map(|b| b.p)).any(|p| dist(p, q) < 0.75)
     }

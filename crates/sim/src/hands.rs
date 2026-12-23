@@ -24,10 +24,10 @@ impl Game {
     /// Деталь, которую игрок может поставить в машину сейчас.
     fn part_to_fit(&self, k: usize) -> Option<usize> {
         let car = &self.rules.car;
-        (0..car.len()).find(|&n| self.setup.escape && self.parts[n] < car[n].1 && self.players[k].has(car[n].0) > 0)
+        (0..car.len()).find(|&n| (self.setup.aim == Aim::Car) && self.parts[n] < car[n].1 && self.players[k].has(car[n].0) > 0)
     }
     fn car_ready(&self) -> bool {
-        self.setup.escape && self.rules.car.iter().zip(&self.parts).all(|(need, have)| *have >= need.1)
+        (self.setup.aim == Aim::Car) && self.rules.car.iter().zip(&self.parts).all(|(need, have)| *have >= need.1)
     }
 
     /// Подсказка, что сделает E.
@@ -44,9 +44,12 @@ impl Game {
         if let Some(n) = self.looking_at_trap(k) {
             return Some(format!("E: снять {}", crate::item::whom(&r.item(self.traps[n].item).name.to_lowercase())));
         }
+        if let Some(s) = self.story_hint(k) {
+            return Some(s);
+        }
         if let Some((c, b)) = self.target(k) {
             if self.at_car(c) {
-                if !self.setup.escape {
+                if !(self.setup.aim == Aim::Car) {
                     return Some("Мотор разбит, машина не поедет".into());
                 }
                 if let Some(n) = self.part_to_fit(k) {
@@ -63,6 +66,7 @@ impl Game {
                     let l = &r.locks[self.lock_way(k)];
                     return Some(format!("{n} заперта. Держите E: {}{}", l.how, if l.noise > 10.0 { ", будет шумно" } else { "" }));
                 }
+                B::Grate => return Some(self.grate_hint(k)),
                 B::Gravel if self.players[k].has(Item::Stone) < 3 => return Some("Держите E: взять камень".into()),
                 B::Boards => return Some(if self.players[k].has(Item::Boards) > 0 { "Держите E: снять доску.  B: прибить ещё одну" } else { "Держите E: снять доску" }.into()),
                 B::Bed | B::Sofa => {
@@ -74,7 +78,7 @@ impl Game {
                 }
                 b if b.loot() => {
                     let base = self.box_at(c)?;
-                    return Some(if !self.opened.contains(&base) { format!("Держите E: обыскать {}", b.name()) } else if self.loot[&base].is_empty() { "Пусто".into() } else { format!("Держите E: взять оставшееся: {}", self.names(&self.loot[&base])) });
+                    return Some(if self.bare(base) { "Пусто, вынесли до вас".into() } else if !self.opened.contains(&base) { format!("Держите E: обыскать {}", b.name()) } else if self.loot[&base].is_empty() { "Пусто".into() } else { format!("Держите E: взять оставшееся: {}", self.names(&self.loot[&base])) });
                 }
                 _ => {}
             }
@@ -130,6 +134,9 @@ impl Game {
                 self.give_back(k, it);
                 return;
             }
+            if self.story_press(k) {
+                return;
+            }
             match t {
                 Some((c, B::Door)) => {
                     let c = self.door_base(c);
@@ -177,6 +184,8 @@ impl Game {
             None
         } else if let Some(m) = self.fallen_mate(k) {
             self.revive_job(k, m)
+        } else if let Some(j) = self.story_job(k) {
+            Some(j)
         } else {
             match t {
                 Some((c, _)) if self.at_car(c) => self.car_ready().then_some((self.c.car, Job::StartCar, 18.0)),
@@ -185,6 +194,7 @@ impl Game {
                     Some((self.door_base(c), Job::Lock(w), self.rules.locks[w].secs))
                 }
                 Some((c, B::Boards)) => Some((self.door_base(c), Job::Unboard, 2.5)),
+                Some((_, B::Grate)) => self.grate_job(k),
                 Some((_, B::Planks)) => self.window_at(k).map(|b| (b, Job::Unboard, 2.5)),
                 Some((c, b)) if b.loot() => self.box_at(c).filter(|b| !self.opened.contains(b) || !self.loot[b].is_empty()).map(|b| (b, Job::Search, self.rules.loot.search)),
                 Some((c, B::Gravel)) if self.players[k].has(Item::Stone) < 3 => Some((c, Job::Stone, 1.0)),
@@ -206,6 +216,7 @@ impl Game {
                 self.sound(mid(c), Sound::Engine);
             }
         }
+        self.story_work(k, job, c, had, dt);
         if matches!(job, Job::Search | Job::Revive(_)) && (had / 2.0) as i32 != ((had - dt) / 2.0) as i32 {
             self.sound(mid(c), Sound::Rustle);
         }
@@ -217,6 +228,9 @@ impl Game {
                 self.fx.push((Fx::Boards, mid(c)));
                 self.noise(mid(c), Sound::Knock, r);
             }
+        }
+        if job == Job::Bars && (had / 1.5) as i32 != ((had - dt) / 1.5) as i32 {
+            self.grate_blow(k, c);
         }
         if had < need {
             return;
@@ -250,8 +264,7 @@ impl Game {
                 let note = self.c.notes.remove(&c);
                 self.rummage(k, c, note.is_some());
                 if let Some(n) = note {
-                    self.say(k, "Нашли записку. J: читать");
-                    self.players[k].journal.push(n);
+                    self.share_note(k, n);
                 }
             }
             Job::Fill(tap) => self.fill_bottle(k, tap),
@@ -260,6 +273,8 @@ impl Game {
             Job::Use(_) | Job::Vault | Job::Reload | Job::Place(_) | Job::Board => {}
             Job::Revive(m) => self.revived(k, m),
             Job::Stone => self.give_back(k, Item::Stone),
+            Job::Haul(_) | Job::Wall(_) | Job::Lamps | Job::Ignite | Job::Fly => self.story_done(k, job),
+            Job::Bars => self.unbarred(k),
             Job::Smear => {
                 self.players[k].slime = self.rules.needs.slime.smear;
                 self.say(k, "От вас пахнет ульем. Не бегайте и не подходите вплотную");

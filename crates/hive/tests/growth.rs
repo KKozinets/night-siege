@@ -64,6 +64,8 @@ fn hearing_sharpens_with_time() {
             })
             .expect("рядом есть улица");
         g.horde.bodies.swap(0, k);
+        // Слепые слышат дальше, свежие реагируют живее: меряем на обычном.
+        g.horde.bodies[0].breed = Breed::Plain;
         for b in &mut g.horde.bodies[1..] {
             b.p = [8.5, 9.0, 8.5];
         }

@@ -25,7 +25,8 @@ fn cells(f: Fitting, at: Cell, face: u8) -> Vec<Cell> {
 fn addresses_are_unique_and_grow_along_the_street() {
     cities(|seed, c| {
         let mut seen = HashSet::new();
-        for p in c.places.iter().filter(|p| p.kind != Kind::Army) {
+        // У военных и у палаток госпиталя номера нет.
+        for p in c.places.iter().filter(|p| p.kind != Kind::Army && !p.name.starts_with("полевой госпиталь")) {
             let (street, no) = p.address().unwrap_or_else(|| panic!("сид {seed}: нет адреса: {}", p.name));
             assert!(seen.insert((street.to_string(), no.to_string())), "сид {seed}: два дома с адресом {street} {no}");
         }
