@@ -23,6 +23,7 @@ mod rooms;
 mod section;
 mod sights;
 mod stories;
+mod tales;
 mod villa;
 
 pub use army::UNIT;
