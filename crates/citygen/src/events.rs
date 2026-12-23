@@ -402,7 +402,7 @@ impl City {
                         // Глухая стена, общая с соседом.
                         y <= high
                     } else if e == 0 {
-                        y <= G + ((high - G) * (4 - t)).max(0) / 4 + rough(t, 0, 3) - 1
+                        y < G + ((high - G) * (4 - t)).max(0) / 4 + rough(t, 0, 3)
                     } else {
                         (G + 2 * FLOOR..=high).contains(&y) && t <= rough(f * 2 + i32::from(first), k / 3, 4) && (slab || b == B::Wallpaper && t == 1)
                     };
@@ -412,6 +412,22 @@ impl City {
                     }
                 }
             }
+        }
+        // Что не держится ни за землю, ни за стену соседа, то упало.
+        let solid = |w: &World, c: Cell| r.has(c[0], c[2]) && (G + 1..=high).contains(&c[1]) && w.get(c) != B::Air;
+        let all: Vec<Cell> = (r.x0..=r.x1).flat_map(|x| (r.z0..=r.z1).flat_map(move |z| (G + 1..=high).map(move |y| [x, y, z]))).filter(|&c| solid(&self.w, c)).collect();
+        let mut q: Vec<Cell> = all.iter().copied().filter(|c| c[1] == G + 1 || side(c[0], c[2]) == 0).collect();
+        let mut firm: HashSet<Cell> = q.iter().copied().collect();
+        while let Some(c) = q.pop() {
+            for d in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] {
+                let n = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+                if solid(&self.w, n) && firm.insert(n) {
+                    q.push(n);
+                }
+            }
+        }
+        for c in all.into_iter().filter(|c| !firm.contains(c)) {
+            self.w.put(c[0], c[1], c[2], B::Air);
         }
         // Снаружи: балконы, крыльцо, лестница по стене.
         for x in r.x0 - 3..=r.x1 + 3 {
