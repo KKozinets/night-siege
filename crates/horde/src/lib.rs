@@ -26,7 +26,7 @@ pub use save::Flow;
 pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, leads, reach, shut, stroll, yard};
 
-use citygen::{A, City, E};
+use citygen::City;
 use news::{News, Note};
 use serde::{Deserialize, Serialize};
 use world::*;
@@ -263,6 +263,7 @@ impl Horde {
     /// Расставляет стаи по городу: часть в гнёздах, остальные по улицам подальше от старта.
     /// groups — сколько стай, обычно `GROUPS`; жильцы больницы и других таких мест сверх них.
     pub fn populate(&mut self, env: &mut Env, start: V3, groups: usize) {
+        let size = env.city.size;
         for g in 0..groups {
             let r = &mut *env.rng;
             let nest = env.city.nests.get(g * 3).filter(|n| g < 12 && dist(mid(**n), start) > 60.0).and_then(|n| env.nav.at(*n)).filter(|&n| env.links[n as usize] != FAR);
@@ -273,7 +274,7 @@ impl Horde {
                     break n;
                 }
                 gap *= 0.9999;
-                let c = if g % 8 == 7 { [r.range(20, NX - 20), G + 1, r.range(20, NZ - 20)] } else { [r.range(A, E), G + 1, r.range(A, E)] };
+                let c = if g % 8 == 7 { [r.range(20, NX - 20), G + 1, r.range(20, NZ - 20)] } else { [r.range(size.lo(), size.hi()), G + 1, r.range(size.lo(), size.hi())] };
                 if let Some(n) = env.nav.at(c).filter(|&n| env.links[n as usize] != FAR)
                     && dist(mid(c), start) > 45.0 && self.groups.iter().all(|o| o.spots.first().is_none_or(|&q| dist(mid(env.nav.cells[q as usize]), mid(c)) > gap.min(40.0))) {
                         break n;
@@ -283,7 +284,7 @@ impl Horde {
             let n = [5, 3, 10, 7, 2, 9, 6, 12][g % 8];
             self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest }, n);
         }
-        self.settle(env, start, groups as f32 / GROUPS as f32);
+        self.settle(env, start, groups as f32 / (GROUPS as f32 * size.share()));
         self.first = self.bodies.len() as u32;
     }
 

@@ -30,9 +30,11 @@ const MURK: vec3<f32> = vec3(1.28, 1.10, 1.52);
 /// Доля света, которую возвращает сама вода.
 const SILT: vec3<f32> = vec3(0.016, 0.0215, 0.0155);
 
-/// Слоёв кругов от дождя.
+/// Слоёв кругов от дождя и до какого расстояния они видны, м.
 @if(PLAIN) const DROPS: i32 = 1;
 @if(!PLAIN) const DROPS: i32 = 2;
+@if(PLAIN) const DROPS_FAR: f32 = 11.0;
+@if(!PLAIN) const DROPS_FAR: f32 = 26.0;
 
 /// Крупная волна в точке: наклон по X и Z и высота, м.
 fn swell(p: vec2<f32>, t: f32, wind: f32) -> vec3<f32> {
@@ -127,6 +129,10 @@ fn direct(p: vec4<f32>, n: vec3<f32>, v: vec3<f32>, at: vec2<f32>, open: f32, a:
 
 /// Дальний берег в отражении, когда на экране его нет: тёмная полоса деревьев и домов над водой.
 fn far_bank(d: vec3<f32>, c: vec3<f32>, light: vec3<f32>) -> vec3<f32> {
+    // Выше самых высоких деревьев считать нечего.
+    if d.y > 0.157 {
+        return c;
+    }
     let a = atan2(d.x, d.z) * 9.0;
     let high = 0.035 + 0.06 * noise2(vec2(a, 1.0)) + 0.03 * noise2(vec2(a * 5.0, 7.0));
     let k = smoothstep(high * 1.25, high * 0.8, d.y) * (1.0 - sky.air.y);
@@ -196,11 +202,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let slow = ripple(vec2(p.z, -p.x) * 0.067 + vec2(-0.012, 0.009) * t);
     var slope = fine * 0.20 + vec2(-slow.y, slow.x) * 0.24;
     slope = slope * (0.12 + 0.88 * wind) * calm;
-    let big = swell(p.xz, t, knob.y * wide);
+    var big = vec3(0.0);
+    @if(!PLAIN) {
+        big = swell(p.xz, t, knob.y * wide);
+    }
     slope += big.xy * 1.6 * calm;
     let rain = sky.air.z * smoothstep(0.75, 0.95, light_sky);
-    if rain > 0.01 && dist < 26.0 {
-        slope += rings(p.xz, t, rain, DROPS) * 0.8 * (1.0 - smoothstep(10.0, 26.0, dist));
+    if rain > 0.01 && dist < DROPS_FAR {
+        slope += rings(p.xz, t, rain, DROPS) * 0.8 * (1.0 - smoothstep(DROPS_FAR * 0.4, DROPS_FAR, dist));
     }
     var n = normalize(vec3(-slope.x, 1.0, -slope.y));
     if flat < 0.5 {
@@ -318,7 +327,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     } @else {
         let film = smoothstep(-0.25, 0.35, in.uv.y + 0.5 * (1.0 - live));
         // Смешивание одно на все цвета: прозрачность по среднему, оттенок остаётся в цвете воды.
-        let veil = 1.0 - dot(through, vec3(0.3, 0.45, 0.25));
+        // Здесь дно не преломляется, поэтому глубже оно прячется быстрее: иначе видны его ступени.
+        let veil = 1.0 - dot(through, vec3(0.3, 0.45, 0.25)) * exp(-0.55 * path);
         let solid = 1.0 - (1.0 - veil) * (1.0 - shine * film);
         var c = body * veil * (1.0 - shine * film) + mirror * shine * film;
         let a = mix(solid, 1.0, foam * 0.8);

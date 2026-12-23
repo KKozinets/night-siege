@@ -1,11 +1,11 @@
-//! Главное меню, создание партии (город, сутки, улей, сложность, режим, P-03) и экран загрузки.
+//! Главное меню, создание партии (город и его размер, сутки, улей, сложность, режим, P-03) и экран загрузки.
 use crate::{Phase, keeper::{ago, label, saves}, lobby::{Lobby, save_name}, ui::*};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
     prelude::*,
 };
-use sim::{DIFFICULTIES, Rules, Setup};
+use sim::{DIFFICULTIES, Rules, SIZES, Setup, Size};
 
 /// Ступени настроек. Границы даёт `sim`, за них ступень не выйдет.
 const DAYS: [f32; 8] = [10.0, 15.0, 20.0, 30.0, 45.0, 60.0, 90.0, 120.0];
@@ -79,6 +79,24 @@ impl Menu {
     }
 }
 
+/// Чем этот размер города отличается от обычного.
+fn span(s: Size) -> String {
+    let side = format!("{0} на {0} метров", s.side());
+    match s {
+        Size::Small => format!("{side}, зомби на треть меньше"),
+        Size::Medium => side,
+        Size::Large => format!("{side}, зомби в полтора раза больше"),
+    }
+}
+/// Номер города, а у необычного и размер.
+pub fn city(s: &Setup) -> String {
+    match s.size {
+        Size::Small => format!("№ {}, небольшой", s.seed),
+        Size::Medium => format!("№ {}", s.seed),
+        Size::Large => format!("№ {}, большой", s.seed),
+    }
+}
+
 /// Соседняя ступень: d < 0 — меньше, d > 0 — больше.
 fn shift(steps: &[f32], v: f32, d: i32) -> f32 {
     if d > 0 { steps.iter().copied().find(|s| *s > v + 1e-3) } else { steps.iter().rev().copied().find(|s| *s < v - 1e-3) }.unwrap_or(v)
@@ -115,6 +133,7 @@ enum Label {
     Day,
     Density,
     About,
+    Span,
     Goal,
     Error,
     Warning,
@@ -248,6 +267,12 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     });
     line(p, "Сутки длятся", &mut |p| steps(p, f, Label::Day, 150.0, Press::Day(-1), Press::Day(1)));
     line(p, "Зомби в городе", &mut |p| steps(p, f, Label::Density, 150.0, Press::Density(-1), Press::Density(1)));
+    line(p, "Размер города", &mut |p| {
+        p.spawn(column(8.0)).with_children(|p| {
+            choice(p, &SIZES.map(|s| (s.name(), Press::Size(s))));
+            p.spawn((Label::Span, text(f, "", TEXT, DIM)));
+        });
+    });
     line(p, "Город", &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             p.spawn(row(40.0)).with_children(|p| {
@@ -273,6 +298,7 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
             Label::Day => format!("{:.0} мин", s.day),
             Label::Density => format!("{:.0}%", s.density * 100.0),
             Label::About => menu.about(),
+            Label::Span => span(s.size),
             Label::Goal => menu.rules.modes.goal(s.escape).into(),
             Label::Error => menu.error.clone().unwrap_or_default(),
             Label::Warning => menu.warning.clone().unwrap_or_default(),
@@ -281,6 +307,7 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
     for (e, p, was) in &choices {
         let on = match *p {
             Press::Level(d) => d == s.difficulty,
+            Press::Size(v) => v == s.size,
             Press::Escape(v) => v == s.escape,
             // Разум отмечает экран настроек: он бывает и на паузе.
             Press::Think(_) | Press::Tab(_) => continue,

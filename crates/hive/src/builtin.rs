@@ -846,7 +846,7 @@ fn heading(v: &View, k: &Knowledge, who: usize, c: &Contact) -> Option<([f32; 2]
         .filter(|(d, _)| {
             let to = [c.at[0] as f32 + d[0] * AHEAD, c.at[2] as f32 + d[1] * AHEAD];
             // За городом прятаться негде, а на тот берег загонщики пойдут в обход.
-            to.iter().all(|p| (citygen::A as f32..citygen::E as f32).contains(p)) && route(v, mid(c.at), [to[0], (G + 1) as f32, to[1]]) < AHEAD * 2.0
+            to.iter().all(|p| k.town.contains(&(*p as i32))) && route(v, mid(c.at), [to[0], (G + 1) as f32, to[1]]) < AHEAD * 2.0
         })
         .map(|(d, _)| (share(*d) + if l > 0.4 { 0.3 * (c.dir[0] * d[0] + c.dir[1] * d[1]) / l } else { 0.0 }, *d))
         .reduce(|a, b| if b.0 > a.0 { b } else { a })?

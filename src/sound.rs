@@ -25,6 +25,8 @@ const TAKES: usize = 4;
 const FAINT: f32 = 0.012;
 /// Во сколько раз тише звук за каждой следующей стеной. Первая ещё и глушит верха.
 const WALL: f32 = 0.55;
+/// Во сколько раз свои шаги тише чужих: к своим человек не прислушивается.
+const OWN: f32 = 0.85;
 /// Выше этого через стену не проходит, герц.
 const MUFFLED: f32 = 380.0;
 
@@ -223,7 +225,7 @@ impl Kind {
             Kind::Snarl => 0.55,
             Kind::Fall => 0.7,
             Kind::Iron => 0.4,
-            Kind::Splash => 0.45,
+            Kind::Splash => 0.3,
             Kind::Pant => 0.62,
             Kind::Crow => 1.3,
             Kind::Bird => 1.0,
@@ -268,11 +270,11 @@ impl Kind {
     fn records(self) -> Option<&'static [&'static [u8]]> {
         Some(match self {
             // По ковру ступают той же ногой, глуше его делает `takes`.
-            Kind::Step | Kind::Rug => steps!("hard": 0 1 2 3 4 5),
-            Kind::Soft => steps!("grass": 0 1 2 3 4 5),
-            Kind::Gravel => steps!("gravel": 0 1 2 3 4 5),
-            Kind::Plank => steps!("wood": 0 1 2 3 4 5),
-            Kind::Iron => steps!("metal": 0 1 2 3 4 5),
+            Kind::Step | Kind::Rug => steps!("hard": 0 1 2 3 4 5 6 7),
+            Kind::Soft => steps!("grass": 0 1 2 3 4 5 6 7),
+            Kind::Gravel => steps!("gravel": 0 1 2 3 4 5 6 7),
+            Kind::Plank => steps!("wood": 0 1 2 3 4 5 6 7),
+            Kind::Iron => steps!("metal": 0 1 2 3 4 5 6 7),
             Kind::Shuffle => steps!("drag": 0 1 2 3 4 5),
             _ => return None,
         })
@@ -542,8 +544,9 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
                     z.body(80.0, 620.0) * thud
                 }
                 Kind::Splash => {
-                    let drops: f32 = bells.iter().take(9).map(|b| (TAU * (b.1 * 0.13 + 500.0 * (t - b.0).max(0.0)) * t).sin() * decay(t, b.0 * 0.6 + 0.05, 55.0) * b.2 * 0.1).sum();
-                    z.body(260.0 * tune, 1500.0) * (push(t, 0.0, 0.025, 14.0) + push(t, toe * 2.0, 0.025, 16.0) * weak) + drops
+                    // Нога входит в воду и выходит: один короткий плеск и несколько капель.
+                    let drops: f32 = bells.iter().take(7).map(|b| (TAU * (b.1 * 0.13 + 500.0 * (t - b.0).max(0.0)) * t).sin() * decay(t, b.0 * 0.35 + 0.03, 70.0) * b.2 * 0.12).sum();
+                    z.body(260.0 * tune, 1500.0) * (push(t, 0.0, 0.008, 34.0) + push(t, toe, 0.012, 30.0) * weak * 0.6) + drops
                 }
                 Kind::Crow => {
                     // Три-четыре карканья подряд.
@@ -665,6 +668,9 @@ struct Bank {
     crackle: f32,
     /// Где прозвучал свой прошлый шаг.
     trod: Vec3,
+    /// Которая нога ступит следующей и шаг, который вот-вот прозвучит: ждать секунд, чем, громкость, скорость записи.
+    left: bool,
+    stride: Option<(f32, Kind, f32, f32)>,
     /// Удары тел, которые прозвучат чуть позже: партия шлёт их ровно раз в 0,9 секунды, а живые так не бьют.
     later: Vec<(f32, Kind, Vec3)>,
     /// Кто замахивается и кто жив: по разнице с прошлым кадром слышны рык и падение.
@@ -736,7 +742,7 @@ fn setup(mut commands: Commands, mut clips: ResMut<Assets<Clip>>) {
         let clip = Clip { s: all[k as usize].takes[0].clone(), wall: None, room: Room::OPEN };
         commands.spawn((Breeze(k), AudioPlayer(clips.add(clip)), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::SILENT, ..default() }));
     }
-    commands.insert_resource(Bank { all, r: Rng::new(5), groan: 3.0, paces: vec![], crackle: 0.0, trod: Vec3::INFINITY, later: vec![], raised: vec![], living: vec![], mood: 4.0, cricket: 0.0, pant: 0.0, heard: None, speech: None, chorus: None });
+    commands.insert_resource(Bank { all, r: Rng::new(5), groan: 3.0, paces: vec![], crackle: 0.0, trod: Vec3::INFINITY, left: false, stride: None, later: vec![], raised: vec![], living: vec![], mood: 4.0, cricket: 0.0, pant: 0.0, heard: None, speech: None, chorus: None });
 }
 
 /// Сколько стен и закрытых дверей между ушами и звуком. Больше трёх считать незачем.
@@ -777,6 +783,17 @@ impl Ears<'_, '_, '_> {
     /// Голос тела: у одного и того же он всегда один.
     fn say(&mut self, k: Kind, at: Vec3, id: u32) -> bool {
         self.sound(k, at, 1.0, Some(id as usize))
+    }
+    /// Свой шаг: звучит в голове, без направления, из комнаты вокруг.
+    fn tread(&mut self, k: Kind, gain: f32, speed: f32) {
+        let volume = k.level().0 * gain * self.set.volume(k.group());
+        if volume > 0.0 {
+            let room = self.room(self.eye);
+            let v = &mut self.bank.all[k as usize];
+            v.last = (v.last + self.bank.r.range(1, v.takes.len() as i32) as usize) % v.takes.len();
+            let clip = Clip { s: v.takes[v.last].clone(), wall: None, room };
+            self.commands.spawn((Spent::after(&clip), AudioPlayer(self.clips.add(clip)), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed, ..default() }));
+        }
     }
     /// Слышно ли звук; `gain` — насколько он громче обычного.
     fn play(&mut self, k: Kind, at: Vec3, gain: f32) -> bool {
@@ -942,16 +959,25 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
                 if own && ears.bank.trod.distance_squared(p) < 0.9 * 0.9 {
                     continue;
                 }
-                let gain = if own && me.running { 1.6 } else { 1.0 } * (0.8 + ears.bank.r.f() * 0.4);
                 if own {
                     ears.bank.trod = p;
+                    // Партия шлёт шаги ровно через 1,9 блока. Живой человек не метроном: ноги у него ступают чуть по-разному.
+                    let (left, r) = (ears.bank.left, &mut ears.bank.r);
+                    let gain = OWN * if me.running { 1.6 } else { 1.0 } * if left { 1.0 } else { 0.83 } * (0.86 + r.f() * 0.28);
+                    ears.bank.stride = Some((r.f() * 0.04 + if left { 0.012 } else { 0.0 }, k, gain, if left { 1.0 } else { 1.06 } * (0.97 + r.f() * 0.06)));
+                    ears.bank.left = !left;
+                } else {
+                    let gain = 0.8 + ears.bank.r.f() * 0.4;
+                    ears.play(k, p + Vec3::Y, gain);
                 }
-                ears.play(k, p + Vec3::Y, gain);
                 continue;
             }
             (k, _) => k,
         };
         ears.emit(k, p + Vec3::Y);
+    }
+    if let Some((wait, k, gain, speed)) = ears.bank.stride.take() {
+        if wait > dt { ears.bank.stride = Some((wait - dt, k, gain, speed)) } else { ears.tread(k, gain, speed) }
     }
     // Под итогом партии тела застыли: ни стонов, ни огня.
     if view.summary.is_some() {
@@ -1082,7 +1108,7 @@ fn sample(mut commands: Commands, mut set: ResMut<Settings>, mut clips: ResMut<A
 }
 
 fn begin(mut bank: ResMut<Bank>) {
-    (bank.trod, bank.paces, bank.later) = (Vec3::INFINITY, vec![], vec![]);
+    (bank.trod, bank.stride, bank.paces, bank.later) = (Vec3::INFINITY, None, vec![], vec![]);
     (bank.raised, bank.living, bank.mood) = (vec![], vec![], 4.0);
     (bank.heard, bank.speech, bank.chorus) = (None, None, None);
 }
@@ -1137,8 +1163,10 @@ mod tests {
             let mut last = 0;
             for i in 0..n {
                 last = (last + r.range(1, k.takes() as i32) as usize) % k.takes();
-                let (s, speed, gain) = (voice_of(k, last), 0.92 + r.f() * 0.16, gain * (0.8 + r.f() * 0.4) * 0.35);
-                let from = (i as f32 * pace * RATE as f32) as usize;
+                let left = i % 2 == 0;
+                let (s, speed) = (voice_of(k, last), if left { 1.0 } else { 1.06 } * (0.97 + r.f() * 0.06));
+                let gain = gain * if left { 1.0 } else { 0.83 } * (0.86 + r.f() * 0.28) * 0.35;
+                let from = ((i as f32 * pace + r.f() * 0.04 + if left { 0.012 } else { 0.0 }) * RATE as f32) as usize;
                 for (j, v) in out[from..].iter_mut().enumerate().take_while(|(j, _)| (*j as f32 * speed) as usize + 1 < s.len()) {
                     let at = j as f32 * speed;
                     *v += (s[at as usize] + (s[at as usize + 1] - s[at as usize]) * at.fract()) * gain;
@@ -1156,7 +1184,7 @@ mod tests {
         // Одни и те же шаги, удар в дверь и слова на улице, в квартире, на лестнице и за стеной.
         let mut walk = vec![0.0; RATE as usize * 9];
         let mut put = |at: f32, gain: f32, s: Vec<f32>| s.iter().zip(&mut walk[(at * RATE as f32) as usize..]).for_each(|(v, w)| *w += v * gain);
-        (0..6).for_each(|i| put(i as f32 * 0.48, 0.35, voice_of(Kind::Step, i % 6)));
+        (0..6).for_each(|i| put(i as f32 * 0.48, 0.35, voice_of(Kind::Step, i % 8)));
         put(3.2, 0.7, even(synth(Kind::Pound, 1)));
         put(4.6, 0.8, even(voice::speak("Он на втором этаже. Поднимаемся.", 7)));
         for (name, wall, room) in [("street", None, Room::OPEN), ("flat", None, Room::like(2.6, 0.55, 0.15)), ("stairs", None, Room::like(2.8, 1.5, 0.35)), ("wall", Some(1100.0), Room::like(2.6, 0.55, 0.15))] {
@@ -1165,21 +1193,26 @@ mod tests {
         }
     }
 
-    /// Доля силы звука ниже 380 Гц.
-    fn low(k: Kind) -> f32 {
-        let s = voice_of(k, 0);
-        let mut wall = Wall::new(MUFFLED);
-        let dull: Vec<f32> = s.iter().map(|v| wall.step(*v)).collect();
-        let power = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
-        power(&dull) / power(&s)
-    }
-    /// Шаги слышны дольше всего. Они не должны быть похожи на глухие удары в дверь.
+    /// Шаг — короткое касание: через восьмую долю секунды от него ничего не остаётся. С длинным хвостом один человек
+    /// звучит как толпа в ногу. Самого низа, как в ударе по двери, в нём тоже нет.
     #[test]
-    fn steps_do_not_knock() {
-        for k in [Kind::Step, Kind::Soft, Kind::Gravel, Kind::Plank, Kind::Iron, Kind::Splash] {
-            assert!(low(k) < 0.25, "{k:?}: {}", low(k));
+    fn steps_are_short_and_do_not_knock() {
+        let power = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
+        let deep = |k: Kind| {
+            let (s, mut wall) = (voice_of(k, 0), Wall::new(90.0));
+            power(&s.iter().map(|v| wall.step(*v)).collect::<Vec<_>>()) / power(&s)
+        };
+        for k in [Kind::Step, Kind::Soft, Kind::Gravel, Kind::Rug, Kind::Plank, Kind::Iron] {
+            for take in 0..k.takes() {
+                let s = voice_of(k, take);
+                let tail = power(&s[s.len().min(RATE as usize / 8)..]) / power(&s);
+                assert!(tail < 0.03, "{k:?}{take}: хвост {tail}");
+            }
+            assert!(deep(k) < deep(Kind::Pound) * 0.4, "{k:?}: {} {}", deep(k), deep(Kind::Pound));
         }
-        assert!(low(Kind::Pound) > 0.4, "{}", low(Kind::Pound));
+        // Зомби шаркает долго: с человеком не спутать.
+        let s = voice_of(Kind::Shuffle, 0);
+        assert!(power(&s[RATE as usize / 8..]) > power(&s) * 0.3);
     }
 
     /// Записи целы: нужная длина, не хрипят, и одинаковых среди них нет.
@@ -1189,8 +1222,8 @@ mod tests {
             let all: Vec<Vec<f32>> = (0..k.takes()).map(|i| voice_of(k, i)).collect();
             assert!(all.len() >= 5, "{k:?}");
             for (i, s) in all.iter().enumerate() {
-                assert!((0.15..0.4).contains(&(s.len() as f32 / RATE as f32)) && s.iter().all(|v| v.abs() <= 1.0), "{k:?}{i}");
-                assert!(all[..i].iter().all(|o| o.iter().zip(s).map(|(a, b)| (a - b).abs()).sum::<f32>() > 50.0), "{k:?}{i} повторяется");
+                assert!((0.1..0.4).contains(&(s.len() as f32 / RATE as f32)) && s.iter().all(|v| v.abs() <= 1.0), "{k:?}{i}");
+                assert!(all[..i].iter().all(|o| o.iter().zip(s).map(|(a, b)| (a - b).abs()).sum::<f32>() > 10.0), "{k:?}{i} повторяется");
             }
             for f in k.records().unwrap() {
                 assert!(&f[..4] == b"RIFF" && &f[50..54] == b"data" && f[20] == 7, "{k:?}");

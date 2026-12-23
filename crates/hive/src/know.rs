@@ -112,6 +112,9 @@ pub struct Knowledge {
     /// Здания вокруг клетки карты.
     #[serde(skip)]
     near: Vec<Vec<usize>>,
+    /// От и до скольких клеток по каждой оси тянется город.
+    #[serde(skip)]
+    pub(crate) town: std::ops::Range<i32>,
     pub fields: Vec<Field>,
     /// Когда здание обыскали целиком.
     pub searched: Vec<Option<f32>>,
@@ -191,7 +194,7 @@ impl Knowledge {
             }
         }
         let searched = vec![None; sites.len()];
-        let mut k = Knowledge { cross, sites, links: vec![], near, fields: vec![], searched, marks: vec![], heard: None, habits: Habits::default(), left: vec![], t: 0.0 };
+        let mut k = Knowledge { cross, sites, links: vec![], near, town: c.size.lo()..c.size.hi(), fields: vec![], searched, marks: vec![], heard: None, habits: Habits::default(), left: vec![], t: 0.0 };
         k.links = passages(&k, nav);
         k
     }
@@ -201,8 +204,7 @@ impl Knowledge {
         let mut f = Field { out: vec![0.0; N * N], inn: self.sites.iter().map(|s| s.size.min(6.0) * s.lure).collect(), reach: vec![0.0; N * N], seen: None, news: 0.0 };
         for (k, o) in f.out.iter_mut().enumerate() {
             let m = center(k);
-            let town = citygen::A..citygen::E;
-            *o = if town.contains(&(m[0] as i32)) && town.contains(&(m[2] as i32)) { 0.1 } else { 0.0 };
+            *o = if self.town.contains(&(m[0] as i32)) && self.town.contains(&(m[2] as i32)) { 0.1 } else { 0.0 };
         }
         f.scale();
         f
@@ -491,7 +493,7 @@ impl Knowledge {
         if !fits {
             return Err("память улья не подходит к этой партии".into());
         }
-        (self.cross, self.sites, self.links, self.near) = (fresh.cross, fresh.sites, fresh.links, fresh.near);
+        (self.cross, self.sites, self.links, self.near, self.town) = (fresh.cross, fresh.sites, fresh.links, fresh.near, fresh.town);
         Ok(())
     }
 
