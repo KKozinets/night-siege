@@ -6,18 +6,22 @@
 //! `forms` — дома непривычной формы, `sights` и `landmarks` ставят приметные места и занимают дворы,
 //! `civic` ставит вокзал, банк и другие особенные здания (чертежи в `station`, `trade` и `rare`),
 //! `autos` расставляет брошенные машины, `army` строит за городом войсковую часть, `parks` разбивает парки и ставит всё, что вдоль улиц, `stories` раздаёт домам истории,
+//! `events` ставит следы катастрофы, `clues` пишет истории, которые ведут из дома в дом, тексты лежат в `tales` и `letters`,
 //! `entries` добавляет домам вторые входы по счёту из `exits`, `halls` ставит мебель в пустые холлы и коридоры, `check` проверяет, что до всего можно добраться.
 mod army;
 mod autos;
 mod check;
 mod city;
 mod civic;
+mod clues;
 mod entries;
+mod events;
 mod exits;
 mod forms;
 mod halls;
 mod houses;
 mod landmarks;
+mod letters;
 mod parks;
 mod quarters;
 mod rare;
@@ -37,6 +41,7 @@ pub use autos::*;
 pub use check::*;
 pub use city::*;
 pub use civic::Civic;
+pub use events::Event;
 pub use exits::*;
 pub use roads::{Bridge, Road, Streets, WAYS, Way, streets};
 

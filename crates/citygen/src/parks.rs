@@ -1,6 +1,7 @@
 //! Парки разного устройства и то, что стоит вдоль улиц: фонари, урны, лавки, столбы, автобусы, блокпосты.
 use crate::autos::{Auto, Model, State};
 use crate::city::*;
+use crate::events::Event;
 use crate::roads::*;
 use world::*;
 
@@ -451,6 +452,7 @@ impl City {
                 self.w.put(x, G + 1, z, B::Locker);
                 self.w.put(x, G + 2, z, B::Locker);
                 self.boxes.push(([x, G + 1, z], Kind::Police, self.theme));
+                self.events.push((Event::Post, [x, G + 1, z]));
                 break;
             }
         }

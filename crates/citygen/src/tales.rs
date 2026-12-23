@@ -4,7 +4,9 @@
 //! Правила для новых текстов (Q-10): кто пишет, где, что случилось; слышно человека; обещано только то, что в этом
 //! месте правда есть. Что лежит в ящике, решает жребий, поэтому вещи по именам не называем.
 //! `{эт}` — этаж, `{кв}` — номер квартиры, `{день}` — день от начала беды.
-use world::Rng;
+//! Записки, которые ведут в другое место города, лежат в `letters`: там есть и `{адрес}`.
+use crate::letters::*;
+use world::{Cell, Rng};
 
 /// Род истории: о чём записка и что стоит в этом месте.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,9 +47,63 @@ pub(crate) enum Tale {
     Doctor,
     /// Два ящика с инструментом и железный шкаф с деталями.
     Workshop,
+    // Дальше истории из `clues`.
+    /// Квартира, где лечили соседей: две койки, аптечка, ящик.
+    Nurse,
+    /// Квартира, куда один человек снёс добро со всего дома.
+    Thief,
+    /// Комната, заколоченная изнутри квартиры: тот, кто в ней, остался там.
+    Sealed,
+    /// Радист слышал госпиталь. Место — госпиталь, адрес — дом возле него.
+    RadioCamp,
+    /// Радист слышал пост на улице или у моста.
+    RadioPost,
+    /// Переехали в квартиру другого дома: адрес, квартира и этаж нового места.
+    Moved,
+    /// Уехали в деревню или на дачу за город.
+    Dacha,
+    /// Машина у дома, в багажнике собранные вещи.
+    Trunk,
+    /// Могила во дворе, рядом ящик.
+    Grave,
+    /// Накрытый стол: последний общий ужин.
+    Feast,
+    /// Из окна видно дом с гнездом: его адрес и этаж.
+    Watch,
+    /// Товар вывезли из магазина в гараж.
+    Depot,
+    /// Пролом между квартирами одного этажа.
+    Breach,
+    /// Пролом в соседний дом: его адрес, этаж.
+    Passage,
+    /// Доска между крышами.
+    Plank,
+    /// Один мост рухнул, другой цел: дома возле них.
+    Crossing,
+    /// Самогонщик в частном доме.
+    Still,
+    /// Детей увели из школы в библиотеку.
+    Lesson,
+    /// Солдат ушёл с поста в лесную избушку.
+    Deserter,
+    /// На крыше выложено SOS.
+    Signal,
+    // Места из `events`: записка на самом месте и письмо в доме неподалёку.
+    Post,
+    ByPost,
+    Cordon,
+    ByCordon,
+    Barricade,
+    ByBarricade,
+    Camp,
+    ByCamp,
+    Ruin,
+    ByRuin,
 }
-const ALL: [Tale; 18] = [
+const ALL: [Tale; 48] = [
     Tale::Cellar, Tale::Roof, Tale::Fire, Tale::Flat, Tale::House, Tale::Nest, Tale::Ward, Tale::Garden, Tale::Cult, Tale::Hatch, Tale::Vault, Tale::Store, Tale::Well, Tale::Hunter, Tale::Shelter, Tale::Armory, Tale::Doctor, Tale::Workshop,
+    Tale::Nurse, Tale::Thief, Tale::Sealed, Tale::RadioCamp, Tale::RadioPost, Tale::Moved, Tale::Dacha, Tale::Trunk, Tale::Grave, Tale::Feast, Tale::Watch, Tale::Depot, Tale::Breach, Tale::Passage, Tale::Plank, Tale::Crossing, Tale::Still, Tale::Lesson, Tale::Deserter, Tale::Signal,
+    Tale::Post, Tale::ByPost, Tale::Cordon, Tale::ByCordon, Tale::Barricade, Tale::ByBarricade, Tale::Camp, Tale::ByCamp, Tale::Ruin, Tale::ByRuin,
 ];
 
 /// Числа для текста: этаж, квартира, день.
@@ -58,9 +114,22 @@ pub(crate) struct Facts {
     pub day: i32,
 }
 
+/// Что вставить в текст: имя в фигурных скобках и значение.
+pub(crate) type Words = Vec<(&'static str, String)>;
+/// Листок, на котором ещё писать: где лежит, какого рода история и что в неё вставить.
+pub(crate) type Told = Vec<(Cell, Tale, Words)>;
+/// След без записки: какая история к нему подходит, из какого дома в какой он ведёт и где он.
+pub(crate) type Trace = (Tale, usize, usize, Cell);
+
+impl Facts {
+    pub fn words(self) -> Words {
+        vec![("эт", self.floor.to_string()), ("кв", self.flat.to_string()), ("день", self.day.to_string())]
+    }
+}
+
 /// Кому какой текст достался, по порядку `told`; None — записки не будет.
 /// Жребий свой, чтобы число текстов не меняло город.
-pub(crate) fn deal(seed: u64, told: &[(Tale, Facts)]) -> Vec<Option<String>> {
+pub(crate) fn deal(seed: u64, told: &Told) -> Vec<Option<String>> {
     let mut r = Rng::new(seed ^ 0x7a1e);
     let mut mix = |n: usize| {
         let mut v: Vec<usize> = (0..n).collect();
@@ -71,12 +140,12 @@ pub(crate) fn deal(seed: u64, told: &[(Tale, Facts)]) -> Vec<Option<String>> {
     };
     let mut out = vec![None; told.len()];
     for t in ALL {
-        let who: Vec<usize> = (0..told.len()).filter(|&k| told[k].0 == t).collect();
+        let who: Vec<usize> = (0..told.len()).filter(|&k| told[k].1 == t).collect();
         let texts = t.texts();
         // Тасуем и тех, кто пишет: иначе без записок останутся дома в конце списка.
         for (k, n) in mix(who.len()).into_iter().zip(mix(texts.len())) {
-            let f = told[who[k]].1;
-            out[who[k]] = Some(texts[n].replace("{эт}", &f.floor.to_string()).replace("{кв}", &f.flat.to_string()).replace("{день}", &f.day.to_string()));
+            let text = told[who[k]].2.iter().fold(texts[n].to_string(), |s, (name, v)| s.replace(&format!("{{{name}}}"), v));
+            out[who[k]] = Some(text);
         }
     }
     out
@@ -103,6 +172,36 @@ impl Tale {
             Tale::Armory => &ARMORY,
             Tale::Doctor => &DOCTOR,
             Tale::Workshop => &WORKSHOP,
+            Tale::Nurse => &NURSE,
+            Tale::Thief => &THIEF,
+            Tale::Sealed => &SEALED,
+            Tale::RadioCamp => &RADIO_CAMP,
+            Tale::RadioPost => &RADIO_POST,
+            Tale::Moved => &MOVED,
+            Tale::Dacha => &DACHA,
+            Tale::Trunk => &TRUNK,
+            Tale::Grave => &GRAVE,
+            Tale::Feast => &FEAST,
+            Tale::Watch => &WATCH,
+            Tale::Depot => &DEPOT,
+            Tale::Breach => &BREACH,
+            Tale::Passage => &PASSAGE,
+            Tale::Plank => &PLANK,
+            Tale::Crossing => &CROSSING,
+            Tale::Still => &STILL,
+            Tale::Lesson => &LESSON,
+            Tale::Deserter => &DESERTER,
+            Tale::Signal => &SIGNAL,
+            Tale::Post => &POST,
+            Tale::ByPost => &BY_POST,
+            Tale::Cordon => &CORDON,
+            Tale::ByCordon => &BY_CORDON,
+            Tale::Barricade => &BARRICADE,
+            Tale::ByBarricade => &BY_BARRICADE,
+            Tale::Camp => &CAMP,
+            Tale::ByCamp => &BY_CAMP,
+            Tale::Ruin => &RUIN,
+            Tale::ByRuin => &BY_RUIN,
         }
     }
 }
