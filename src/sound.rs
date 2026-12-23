@@ -979,8 +979,8 @@ fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Setti
     if let Some((wait, k, gain, speed)) = ears.bank.stride.take() {
         if wait > dt { ears.bank.stride = Some((wait - dt, k, gain, speed)) } else { ears.tread(k, gain, speed) }
     }
-    // Под итогом партии тела застыли: ни стонов, ни огня.
-    if view.summary.is_some() {
+    // Под итогом партии тела застыли: ни стонов, ни огня. У финальной сцены свои звуки.
+    if view.summary.is_some() || view.flight.is_some() {
         return;
     }
     ears.bank.later.iter_mut().for_each(|l| l.0 -= dt);

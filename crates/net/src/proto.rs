@@ -5,7 +5,7 @@
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
-use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Size, Sleep, StoryView, Summary, Thing, Trap};
+use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Size, Sleep, StoryView, Summary, Takeoff, Thing, Trap};
 use std::collections::hash_map::RandomState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{BuildHasher, Hasher};
@@ -468,6 +468,8 @@ pub enum Msg {
     Bare(Vec<u8>),
     /// Все обысканные ящики, где что-то осталось.
     Kept(Vec<u32>),
+    /// Идёт финальная сцена: в её начале, при каждой просьбе пропустить и раз в две секунды, чтобы часы сошлись.
+    Takeoff(Takeoff),
     /// Сводка сюжета, целиком при каждом изменении.
     Story(Option<StoryView>),
 }

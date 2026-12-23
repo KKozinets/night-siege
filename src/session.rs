@@ -10,7 +10,7 @@ use crate::{
 use bevy::prelude::Resource;
 use citygen::City;
 use net::Client;
-use sim::{ALL_ITEMS, Air, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing, Wound};
+use sim::{ALL_ITEMS, Air, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Takeoff, Thing, Wound};
 use world::{Cell, FLOOR, Fx, G, V3, World};
 
 pub use sim::End;
@@ -144,6 +144,8 @@ pub struct View {
     pub clock: f32,
     /// Какой идёт день, с первого.
     pub day: u32,
+    /// Прожитое время, секунд.
+    pub lived: f64,
     /// Тучи, дождь и туман.
     pub air: Air,
     pub people: Vec<Person>,
@@ -162,6 +164,8 @@ pub struct View {
     pub story: Option<sim::StoryView>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
+    /// Самолёт взлетел: идёт финальная сцена, см. `finale`.
+    pub flight: Option<Takeoff>,
 }
 impl View {
     pub fn name(&self, k: usize) -> String {
@@ -240,6 +244,8 @@ pub struct Stage {
     pub say: Option<String>,
     /// Насколько далеко зашёл побег, см. `quest::sample`.
     pub story: Option<u8>,
+    /// Финальная сцена с этой секунды.
+    pub film: Option<f32>,
 }
 
 /// Откуда берётся партия.
@@ -588,6 +594,11 @@ impl Session {
         if let Some(v) = &s.say {
             crate::keeper::speak(g, v);
         }
+        if let Some(t) = s.film {
+            // Рядом стоит самолёт или нет, снимку всё равно: летят все, кроме последнего из четверых.
+            g.depart(&[true, true, true, false]);
+            g.flight.iter_mut().for_each(|f| f.t = t);
+        }
         if s.end {
             g.harm(0, 1000.0, sim::Cause::Thirst);
         }
@@ -824,6 +835,7 @@ fn view(g: &Game) -> View {
         time: g.time,
         clock: g.clock,
         day: g.day,
+        lived: g.lived,
         air: g.weather.air,
         people: g.players.iter().map(person).collect(),
         names: vec![],
@@ -841,6 +853,7 @@ fn view(g: &Game) -> View {
         me: me(p, &g.rules, g.time, g.visible(0), g.hint(0)),
         story: g.story_view(),
         summary: g.summary(),
+        flight: g.flight,
     }
 }
 
@@ -860,6 +873,7 @@ fn net_view(c: &Client) -> View {
         time: v.time,
         clock: v.clock,
         day: v.day,
+        lived: v.lived,
         air: v.air,
         names: people.iter().map(|p| p.2.clone()).collect(),
         people: people.into_iter().map(|p| p.1).collect(),
@@ -875,6 +889,7 @@ fn net_view(c: &Client) -> View {
         me: own,
         story: v.story.clone(),
         summary: v.summary.clone(),
+        flight: v.flight,
     }
 }
 

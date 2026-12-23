@@ -6,6 +6,7 @@ use crate::{
     look::Looks,
     quality::Quality,
     mesher::{Buf, Detail, LEVELS, PAD, Region, S, build, home_of},
+    finale::Film,
     session::Session,
 };
 use bevy::{
@@ -68,6 +69,10 @@ pub struct Chunks {
 }
 
 impl Chunks {
+    /// Построен ли этот столб.
+    pub fn has(&self, k: (i32, i32)) -> bool {
+        self.done.contains_key(&k)
+    }
     /// Всё в пределах видимости построено и нет ждущих перестройки.
     pub fn settled(&self) -> bool {
         self.jobs.is_empty() && self.stale.is_empty() && !self.done.is_empty()
@@ -107,7 +112,7 @@ fn touched(x: i32, z: i32) -> impl Iterator<Item = Key> {
     span(x).flat_map(move |a| span(z).map(move |b| (a, b)))
 }
 
-fn mesh(b: Buf) -> Option<(Mesh, Aabb)> {
+pub fn mesh(b: Buf) -> Option<(Mesh, Aabb)> {
     if b.is_empty() {
         return None;
     }
@@ -158,7 +163,7 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
     }
 }
 
-fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>) {
+fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>, film: Res<Film>) {
     let (c, reach) = (&mut *chunks, quality.reach());
     // Готовое: ставим по нескольку столбов за кадр.
     let (mut placed, mut quads) = (0, 0);
@@ -185,7 +190,10 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
 
     let me = session.now().people[session.me()].p;
     let here = ((me[0] as i32).div_euclid(S), (me[2] as i32).div_euclid(S));
-    let far = |k: &Key| (k.0 - here.0).pow(2) + (k.1 - here.1).pow(2);
+    // В финальной сцене город нужен там, где камера сейчас и где она скоро будет. Кругов бывает два, поэтому они меньше.
+    let foci: Vec<Key> = if film.on { film.foci.iter().map(|p| ((p.x as i32).div_euclid(S), (p.z as i32).div_euclid(S))).collect() } else { vec![here] };
+    let reach = if film.on { reach.min(6) } else { reach };
+    let far = |k: &Key| foci.iter().map(|h| (k.0 - h.0).pow(2) + (k.1 - h.1).pow(2)).min().unwrap_or(i32::MAX);
     // Блок мог измениться, пока столб собирается: тогда он соберётся ещё раз.
     for d in session.take_dirty() {
         c.stale.extend(touched(d[0], d[2]).filter(|k| c.done.contains_key(k) || c.jobs.iter().any(|j| j.key == *k)));
@@ -245,16 +253,19 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     let busy = |k: &Key| c.jobs.iter().any(|j| j.key == *k);
     // Сначала перестройка того, что уже видно, потом новое по близости.
     let mut want: Vec<(bool, i32, Key)> = c.stale.iter().filter(|k| !busy(k)).map(|k| (false, far(k), *k)).collect();
-    for x in -reach..=reach {
-        for z in -reach..=reach {
-            let k = (here.0 + x, here.1 + z);
-            let on_map = (0..NX / S).contains(&k.0) && (0..NZ / S).contains(&k.1);
-            if on_map && x * x + z * z <= reach * reach && !c.done.contains_key(&k) && !busy(&k) {
-                want.push((true, x * x + z * z, k));
+    for h in &foci {
+        for x in -reach..=reach {
+            for z in -reach..=reach {
+                let k = (h.0 + x, h.1 + z);
+                let on_map = (0..NX / S).contains(&k.0) && (0..NZ / S).contains(&k.1);
+                if on_map && x * x + z * z <= reach * reach && !c.done.contains_key(&k) && !busy(&k) {
+                    want.push((true, x * x + z * z, k));
+                }
             }
         }
     }
     want.sort_unstable();
+    want.dedup_by_key(|w| w.2);
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
         let r = Region::cut(session.world(), key.0 * S, key.1 * S).with(&session.city().cars).marked(session.marks());

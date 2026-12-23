@@ -133,7 +133,7 @@ fn shadows(quality: Res<Quality>, mut map: ResMut<DirectionalLightShadowMap>, mu
 fn update(
     session: Res<Session>,
     quality: Res<Quality>,
-    air: Res<Gloom>,
+    (air, film): (Res<Gloom>, Res<crate::finale::Film>),
     mut dome: Single<(&Dome, &mut Transform, &mut Visibility), Without<Beam>>,
     mut beam: Single<(&mut DirectionalLight, &mut Transform), With<Beam>>,
     mut eye: Single<(&GlobalTransform, &mut DistanceFog, Option<&mut VolumetricFog>), With<Eye>>,
@@ -142,7 +142,7 @@ fn update(
     mut ambient: ResMut<GlobalAmbientLight>,
     mut heaven: ResMut<Heaven>,
 ) {
-    let h = hour(session.now().clock);
+    let h = hour(film.clock.unwrap_or(session.now().clock));
     // Общая светлота: и солнце над горизонтом, и заря.
     let light = (h.day * 0.85 + h.dusk * 0.15).clamp(0.0, 1.0);
     let night = mix(Vec3::new(0.004, 0.006, 0.013), Vec3::new(0.007, 0.010, 0.022), h.night);
@@ -189,7 +189,7 @@ fn update(
     // Доля рассеянного света та же, что в шейдерах блоков и воды.
     heaven.light = (Vec3::new(color.x, color.y, color.z) * lux * to.y.max(0.0) / PI + Vec3::new(sky.x, sky.y, sky.z) / bright * ambient.brightness * 0.46) * Exposure::default().exposure();
 
-    let reach = (quality.reach() * S) as f32;
+    let reach = film.reach.unwrap_or((quality.reach() * S) as f32);
     // Пыль в воздухе: гуще на заре, ночью её освещает только луна.
     haze.0.translation = eye.0.translation().with_y(33.0);
     haze.1.density_factor = (0.008 + 0.02 * h.dusk) * (1.0 - hidden);
@@ -204,6 +204,8 @@ fn update(
     fog.directional_light_exponent = 14.0;
     fog.color = Color::linear_rgb(edge.x, edge.y, edge.z);
     let (start, end) = (reach * (0.10 + 0.14 * light), reach * (0.62 + 0.36 * light));
+    // С высоты утренняя дымка начинается сразу, иначе город внизу выглядит макетом.
+    let start = if film.reach.is_some() { reach * 0.03 } else { start };
     // Дождь съедает даль, туман оставляет ближний двор: примерно столько же видят и тела.
     let (start, end) = (start * (1.0 - 0.8 * air.rain), end + (end.min(110.0) - end) * air.rain);
     fog.falloff = FogFalloff::Linear { start: start * (1.0 - air.fog), end: end + (end.min(34.0) - end) * air.fog.powf(0.5) };

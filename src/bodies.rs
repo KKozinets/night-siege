@@ -582,16 +582,19 @@ pub fn sky_at(s: &Session, p: Vec3) -> f32 {
     best
 }
 
-fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, Res<ModelSkin>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>, parade: Res<Parade>) {
+fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, Res<ModelSkin>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>, (parade, film): (Res<Parade>, Res<crate::finale::Film>), sight: Single<&GlobalTransform, With<crate::player::Eye>>) {
     let dt = time.delta_secs();
     let now = s.now();
-    let eye = Vec3::from(now.people[s.me()].p);
+    // В финальной сцене рисуем её людей и толпу, а расстояния считаем от камеры.
+    let cast = film.cast.as_ref();
+    let (persons, bodies) = cast.map_or((&now.people, &now.bodies), |c| (&c.people, &c.bodies));
+    let eye = if cast.is_some() { sight.translation() } else { Vec3::from(now.people[s.me()].p) };
     let near = |p: [f32; 3]| Vec3::from(p).distance_squared(eye) < FAR * FAR;
     let c = &mut *crowd;
     c.all.retain(|who, f| {
         let keep = match *who {
-            Who::Body(i) => now.body(i).is_some_and(|b| near(b.p)) || parade.0 > 0 && i >= SHOW,
-            Who::Person(k) => now.people.get(k).is_some_and(|p| p.here) || parade.0 > 0 && k >= 90,
+            Who::Body(i) => (if cast.is_some() { bodies.iter().find(|b| b.id == i) } else { now.body(i) }).is_some_and(|b| near(b.p)) || parade.0 > 0 && i >= SHOW,
+            Who::Person(k) => persons.get(k).is_some_and(|p| p.here) || parade.0 > 0 && k >= 90,
         };
         if !keep {
             if let Some(e) = f.pool {
@@ -759,8 +762,8 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
         }
     }
     // Глаза живых: на них смотрят те, кто гонится.
-    let faces: Vec<Vec3> = now.people.iter().filter(|p| p.here && !p.down).map(|p| Vec3::from(p.p) + Vec3::Y * s.rise(p.p) + Vec3::Y * if p.prone { 0.3 } else if p.crouch { 1.0 } else { 1.6 }).collect();
-    for b in now.bodies.iter().filter(|b| near(b.p)) {
+    let faces: Vec<Vec3> = if let Some(c) = cast { vec![c.face] } else { now.people.iter().filter(|p| p.here && !p.down).map(|p| Vec3::from(p.p) + Vec3::Y * s.rise(p.p) + Vec3::Y * if p.prone { 0.3 } else if p.crouch { 1.0 } else { 1.6 }).collect() };
+    for b in bodies.iter().filter(|b| near(b.p)) {
         let p = Pose {
             at: b.p.into(),
             yaw: b.yaw,
@@ -787,7 +790,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
         };
         show(Who::Body(b.id), b.breed, p, b.hit, None, b.walk, &mut commands, &mut places);
     }
-    for (k, b) in now.people.iter().enumerate().filter(|(k, p)| *k != s.me() && p.here) {
+    for (k, b) in persons.iter().enumerate().filter(|(k, p)| (cast.is_some() || *k != s.me()) && p.here) {
         let p = Pose {
             at: b.p.into(),
             yaw: b.yaw,
@@ -832,7 +835,7 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Crowd>()
         .init_resource::<Parade>()
         .add_systems(Startup, setup)
-        .add_systems(Update, figures.after(crate::player::camera).run_if(in_state(Phase::Play)))
+        .add_systems(Update, figures.after(crate::player::camera).after(crate::finale::Directed).run_if(in_state(Phase::Play)))
         .add_systems(OnExit(Phase::Play), clear);
 }
 

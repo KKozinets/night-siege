@@ -547,8 +547,9 @@ impl Game {
             let near = self.rules.story.motor.near;
             let here: Vec<bool> = self.players.iter().map(|p| !p.down && p.away.is_none() && self.to_plane(p.p) <= near).collect();
             if here.contains(&true) {
+                // Дальше идёт финальная сцена, и партия кончается вместе с ней.
+                self.depart(&here);
                 self.story.flown = here;
-                self.end = Some(End::Won);
             } else if was > 0.0 {
                 self.say_all("Мотор прогрет, но у самолёта никого. Он взлетит, как только кто-то подойдёт");
             }

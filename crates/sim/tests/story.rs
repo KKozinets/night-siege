@@ -238,6 +238,8 @@ fn motor_warms_chokes_and_flies() {
     }
     // В ноль взлетает сам, без нажатия: с теми, кто рядом.
     hold(&mut g, &[], 61.0);
+    assert!(g.flight.is_some() && g.end.is_none(), "сцена идёт");
+    hold(&mut g, &[], 120.0);
     assert_eq!(g.end, Some(End::Won));
     assert_eq!(g.story.flown, [true, false]);
     let s = g.summary().unwrap();
@@ -254,7 +256,7 @@ fn plane_waits_for_the_first_one() {
     assert_eq!((g.end, g.stage()), (None, Stage::Board));
     at_plane(&mut g, 0);
     hold(&mut g, &[], 0.2);
-    assert_eq!(g.end, Some(End::Won));
+    assert!(g.flight.is_some());
 }
 
 /// О запуске и о том, что мотор заглох, улей узнаёт сразу, где бы ни были его тела.

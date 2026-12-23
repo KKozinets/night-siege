@@ -137,6 +137,9 @@ pub struct Quest {
     /// Сколько секунд ещё греть мотор и глохнет ли он.
     pub warm: f32,
     choke: bool,
+    /// Секунд до взлёта и кто не у самолёта: номер и сколько ему идти.
+    secs: Option<u16>,
+    far: Vec<(usize, u16)>,
     pub plane: Cell,
     /// Концы полосы.
     pub runway: [Cell; 2],
@@ -192,7 +195,7 @@ impl Quest {
         }
         f.gen_set.first().into_iter().for_each(|c| add(Lamps, *c, v.lamps));
         f.armory.first().into_iter().for_each(|c| add(Armory, *c, open));
-        Quest { stage: v.stage, tasks, spots, warm: warm * (100 - v.warm.min(100)) as f32 / 100.0, choke: v.choke > 35, plane: f.plane.0, runway: f.run }
+        Quest { stage: v.stage, tasks, spots, warm: warm * (100 - v.warm.min(100)) as f32 / 100.0, choke: v.choke > 35, secs: v.secs, far: v.far.clone(), plane: f.plane.0, runway: f.run }
     }
 
     pub fn task(&self, w: What) -> Option<&Task> {
@@ -226,8 +229,16 @@ impl Quest {
     pub fn goal(&self, k: usize, me: V3) -> String {
         match self.stage {
             Stage::Siege if self.choke => return "Отогнать зомби от винта, мотор глохнет".into(),
-            Stage::Siege => return format!("Не подпускать зомби к мотору, ещё {}", span(self.warm)),
-            Stage::Board | Stage::Flown => return "Всем к самолёту, пора взлетать".into(),
+            Stage::Siege => {
+                // Последняя минута: счёт по секундам и кого не возьмут.
+                let Some(s) = self.secs.filter(|s| *s <= 60) else { return format!("Не подпускать зомби к мотору, до взлёта {}", span(self.warm)) };
+                return match (self.far.iter().find(|f| f.0 == k), self.far.iter().map(|f| f.1).max()) {
+                    (Some((_, d)), _) => format!("Взлёт через {s} с, до самолёта {d} м. Без вас улетят"),
+                    (None, Some(d)) => format!("Взлёт через {s} с. Не все здесь, до дальнего {d} м"),
+                    _ => format!("Взлёт через {s} с. Все здесь"),
+                };
+            }
+            Stage::Board | Stage::Flown => return "Самолёт прогрет и ждёт. Подойти к нему".into(),
             _ => {}
         }
         let list = |of: &dyn Fn(&Task) -> bool, count: bool| {
@@ -404,6 +415,9 @@ pub fn sample(c: &City, far: u8) -> StoryView {
         motor: false,
         warm: 0,
         choke: 0,
+        hauled: vec![0; f.junk.len()],
+        secs: None,
+        far: vec![],
         flown: vec![],
     };
     let take = |v: &mut StoryView, need: Need, nth: usize, by: u8| {
