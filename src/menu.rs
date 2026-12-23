@@ -1,5 +1,5 @@
 //! Главное меню, создание партии (город и его размер, сутки, улей, сложность, режим, P-03) и экран загрузки.
-use crate::{Phase, keeper::{ago, label, saves}, lobby::{Lobby, save_name}, ui::*};
+use crate::{Phase, icons::Icons, keeper::{ago, label, saves}, lobby::{Lobby, save_name}, ui::*};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
@@ -149,13 +149,17 @@ impl FromWorld for Back {
     }
 }
 
-pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, back: Res<Back>, l: Res<Lobby>) {
+pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, (back, icons): (Res<Back>, Res<Icons>), l: Res<Lobby>) {
     (menu.saves, menu.doomed) = (saves(), None);
     commands.spawn((Root, full(), ImageNode { image: back.0.clone(), image_mode: NodeImageMode::Stretch, ..default() }, GlobalZIndex(10))).with_children(|p| {
         p.spawn((Page::Home, Inset, full())).with_children(|p| {
             p.spawn(at(f.left(), f.pick(TOP - 4.0, 24.0))).with_child(stencil(&f, "NIGHT SIEGE", f.pick(110.0, 84.0), 600, BONE));
             p.spawn(Node { max_width: px(900), ..at(f.left(), f.pick(TOP + 150.0, 140.0)) }).with_child((Label::Warning, text(&f, "", TEXT, BONE)));
-            // Под пальцы пункты выше, и седьмой в один столбец не встаёт.
+            if f.touch {
+                // Там же, где на других страницах «Назад».
+                p.spawn(item(&f, t!("menu.quit"), 28.0, Press::Quit)).insert(framed(Node { position_type: PositionType::Absolute, right: px(24), top: px(16), width: px(190), height: px(84), ..default() }));
+            }
+            // Под пальцы пункты выше, и шестой в один столбец не встаёт.
             let tall = f.pick(auto(), px(4.0 * TAP + 24.0));
             p.spawn((Doors, Node { height: tall, flex_wrap: f.pick(FlexWrap::NoWrap, FlexWrap::Wrap), align_content: AlignContent::FlexStart, column_gap: px(96), row_gap: px(f.pick(26.0, 8.0)), ..low(&f) }));
         });
@@ -167,18 +171,18 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, back:
                 escape(p, &f, t!("menu.back"));
             });
         });
-        p.spawn((Page::Help, Inset, full())).with_children(|p| crate::screens::help(p, &f));
+        p.spawn((Page::Help, Inset, full())).with_children(|p| crate::screens::help(p, &f, &icons));
         p.spawn((Page::Settings, Inset, full())).with_children(|p| crate::settings::sheet(p, &f));
         p.spawn((Page::Net, Inset, full())).with_children(|p| crate::lobby::search(p, &f, &l));
         p.spawn((Page::Lobby, Inset, full())).with_children(|p| crate::lobby::gathering(p, &f, &menu));
         p.spawn((Page::New, Inset, full())).with_children(|p| {
             p.spawn(title(&f, t!("menu.new_title")));
-            page(p, &f, Node { width: f.pick(auto(), px(1000)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(34.0, 8.0)), ..at(f.left(), f.body()) }, (), |p| fields(p, &f, &menu));
-            // Список под пальцами идёт до низа, поэтому «Начать» стоит справа от него.
-            let node = if f.touch { Node { left: auto(), right: px(48), max_width: px(330), align_items: AlignItems::FlexEnd, ..low(&f) } } else { low(&f) };
+            p.spawn(Node { height: f.pick(auto(), px(540)), flex_wrap: f.pick(FlexWrap::NoWrap, FlexWrap::Wrap), align_content: AlignContent::FlexStart, flex_direction: FlexDirection::Column, row_gap: px(f.pick(34.0, 8.0)), column_gap: px(40), ..at(f.left(), f.body()) }).with_children(|p| fields(p, &f, &menu));
+            // Под пальцы город уходит во второй столбец, поэтому листать нечего и «Начать» видно всегда.
+            let node = if f.touch { Node { left: auto(), right: px(24), max_width: px(600), align_items: AlignItems::FlexEnd, ..low(&f) } } else { low(&f) };
             p.spawn(node).with_children(|p| {
                 p.spawn((Label::Error, text(&f, "", TEXT, ALARM)));
-                p.spawn(item(&f, t!("menu.start"), ITEM, Press::Start));
+                primary(p, &f, t!("menu.start"), Press::Start);
                 escape(p, &f, t!("menu.back"));
             });
         });
@@ -213,7 +217,9 @@ fn list(mut commands: Commands, f: Res<Fonts>, menu: Res<Menu>, all: Query<Entit
             p.spawn(item(&f, t!("menu.net"), ITEM, Press::Page(Page::Net)));
             p.spawn(item(&f, t!("menu.controls"), ITEM, Press::Page(Page::Help)));
             p.spawn(item(&f, t!("menu.settings"), ITEM, Press::Page(Page::Settings)));
-            p.spawn(item(&f, t!("menu.quit"), ITEM, Press::Quit));
+            if !f.touch {
+                p.spawn(item(&f, t!("menu.quit"), ITEM, Press::Quit));
+            }
         });
     }
     for e in &all {
@@ -256,14 +262,14 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     line(p, t!("menu.mode"), &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             choice(p, &[(t!("menu.survive"), Press::Escape(false)), (t!("menu.escape"), Press::Escape(true))]);
-            p.spawn(Node { max_width: px(f.pick(620.0, 540.0)), ..default() }).with_child((Label::Goal, text(f, "", TEXT, DIM)));
+            p.spawn(Node { max_width: px(f.pick(620.0, 460.0)), ..default() }).with_child((Label::Goal, text(f, "", TEXT, DIM)));
         });
     });
     line(p, t!("menu.difficulty"), &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             let names = DIFFICULTIES.map(|d| (menu.rules.modes.level(d).name.as_str(), Press::Level(d)));
             choice(p, &names);
-            p.spawn(Node { max_width: f.pick(auto(), px(540)), ..default() }).with_child((Label::About, text(f, "", TEXT, DIM)));
+            p.spawn(Node { max_width: f.pick(auto(), px(460)), ..default() }).with_child((Label::About, text(f, "", TEXT, DIM)));
         });
     });
     line(p, t!("menu.day"), &mut |p| steps(p, f, Label::Day, 150.0, Press::Day(-1), Press::Day(1)));
@@ -274,16 +280,27 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
             p.spawn((Label::Span, text(f, "", TEXT, DIM)));
         });
     });
+    if f.touch {
+        // Цифры шире остального, поэтому стоят под строкой, а не справа от её названия.
+        p.spawn(column(8.0)).with_children(|p| {
+            line(p, t!("menu.city"), &mut |p| {
+                p.spawn(row(40.0)).with_children(|p| {
+                    p.spawn((Label::Seed, stencil(f, "", SIZE, 400, BONE)));
+                    p.spawn(item(f, t!("menu.other_city"), SIZE, Press::Seed));
+                });
+            });
+            digits(p, f, false);
+            p.spawn(text(f, t!("menu.seed_note"), TEXT, DIM));
+        });
+        return;
+    }
     line(p, t!("menu.city"), &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             p.spawn(row(40.0)).with_children(|p| {
                 p.spawn((Label::Seed, stencil(f, "", SIZE, 400, BONE)));
                 p.spawn(item(f, t!("menu.other_city"), SIZE, Press::Seed));
             });
-            if f.touch {
-                digits(p, f, false);
-            }
-            p.spawn(text(f, if f.touch { t!("menu.seed_note") } else { t!("menu.seed_note_keys") }, TEXT, DIM));
+            p.spawn(text(f, t!("menu.seed_note_keys"), TEXT, DIM));
         });
     });
 }

@@ -457,7 +457,7 @@ fn ways(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
     if l.ticket.is_some() {
         p.spawn(item(f, t!("lobby.rejoin"), ITEM, Press::Rejoin));
     }
-    p.spawn(item(f, t!("lobby.create"), ITEM, Press::Host));
+    primary(p, f, t!("lobby.create"), Press::Host);
 }
 /// То же под пальцы. Поля в верхней половине: нижнюю закрывает клавиатура телефона.
 fn search_by_hand(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
@@ -702,13 +702,13 @@ fn doors(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
         if !gone.is_empty() {
             p.spawn(text(f, t!("lobby.can_start", names = gone.join(", ")), TEXT, DIM));
         }
-        let mut e = p.spawn(item(f, t!("menu.start"), ITEM, Press::Go));
+        let mut e = primary(p, f, t!("menu.start"), Press::Go);
         if !s.start {
             e.insert(InteractionDisabled);
         }
     } else if let Some(Member { ready, .. }) = s.mates.get(s.me) {
         p.spawn(text(f, if *ready { t!("lobby.host_starts") } else { t!("lobby.all_ready") }, TEXT, DIM));
-        p.spawn(item(f, if *ready { t!("lobby.unready_button") } else { t!("lobby.ready_button") }, ITEM, Press::Ready));
+        primary(p, f, if *ready { t!("lobby.unready_button") } else { t!("lobby.ready_button") }, Press::Ready);
     }
 }
 

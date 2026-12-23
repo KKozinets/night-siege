@@ -15,7 +15,15 @@ path = "../src/main.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio", "wav", "android-native-activity"] }
+# Наборы "3d", "ui" и "audio" разложены на части: без gltf, анимаций, спрайтов, геймпада и списка типов для редактора APK меньше на восьмую часть.
+# Чего здесь нет, на телефоне молча не заработает: для звуков в ogg добавить "vorbis", для картинок в jpg — "jpeg".
+bevy = { version = "0.20.1", default-features = false, features = [
+    "async_executor", "bevy_asset", "bevy_log", "bevy_state", "std", "bevy_winit", "bevy_clipboard", "multi_threaded", "bevy_camera",
+    "bevy_color", "bevy_image", "bevy_mesh", "bevy_shader", "bevy_material", "bevy_text", "bevy_window", "hdr", "png", "bevy_light",
+    "ktx2", "tonemapping_luts", "zstd_rust", "smaa_luts", "bevy_render", "bevy_core_pipeline", "bevy_anti_alias", "bevy_pbr",
+    "bevy_post_process", "bevy_input_focus", "bevy_ui", "bevy_ui_render", "bevy_ui_widgets", "bevy_picking", "ui_picking",
+    "bevy_audio", "wav", "sysinfo_plugin", "android-native-activity",
+] }
 world = { path = "../crates/world" }
 citygen = { path = "../crates/citygen" }
 hive = { path = "../crates/hive" }
@@ -37,63 +45,3 @@ strip = "symbols"
 # Файл должен быть меньше 30 МБ в APK: столько пропускают мессенджеры и почта.
 lto = "fat"
 codegen-units = 1
-
-# Сеть, разбор файлов, картинки, окно: в кадре они почти не работают, поэтому собраны на размер, а не на скорость.
-[profile.release.package.accesskit]
-opt-level = "s"
-[profile.release.package.accesskit_winit]
-opt-level = "s"
-[profile.release.package.annotate-snippets]
-opt-level = "s"
-[profile.release.package.bevy_gltf]
-opt-level = "s"
-[profile.release.package.bevy_reflect]
-opt-level = "s"
-[profile.release.package.codespan-reporting]
-opt-level = "s"
-[profile.release.package.gilrs]
-opt-level = "s"
-[profile.release.package.gltf]
-opt-level = "s"
-[profile.release.package.gltf-json]
-opt-level = "s"
-[profile.release.package.image]
-opt-level = "s"
-[profile.release.package.jni]
-opt-level = "s"
-[profile.release.package.lewton]
-opt-level = "s"
-[profile.release.package.moxcms]
-opt-level = "s"
-[profile.release.package.png]
-opt-level = "s"
-[profile.release.package.pxfm]
-opt-level = "s"
-[profile.release.package.regex-automata]
-opt-level = "s"
-[profile.release.package.regex-syntax]
-opt-level = "s"
-[profile.release.package.ron]
-opt-level = "s"
-[profile.release.package.rustls]
-opt-level = "s"
-[profile.release.package.rustls-webpki]
-opt-level = "s"
-[profile.release.package.serde_json]
-opt-level = "s"
-[profile.release.package.toml]
-opt-level = "s"
-[profile.release.package.toml_edit]
-opt-level = "s"
-[profile.release.package.toml_parser]
-opt-level = "s"
-[profile.release.package.tracing-subscriber]
-opt-level = "s"
-[profile.release.package.ureq]
-opt-level = "s"
-[profile.release.package.ureq-proto]
-opt-level = "s"
-[profile.release.package.winit]
-opt-level = "s"
-[profile.release.package.winnow]
-opt-level = "s"

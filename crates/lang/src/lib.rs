@@ -164,7 +164,7 @@ impl List {
 }
 
 /// Имя из состояния партии на выбранном языке: ищет русский текст в группе. Чего там нет, возвращает как есть.
-pub fn local<'a>(group: List, name: &'a str) -> &'a str {
+pub fn local(group: List, name: &str) -> &str {
     if current() == 0 { name } else { group.keys().find(|k| k.base() == name).map_or(name, |k| k.text()) }
 }
 
