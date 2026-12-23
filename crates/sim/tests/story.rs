@@ -211,7 +211,6 @@ fn motor_warms_chokes_and_flies() {
     let spot = g.c.field.stand;
     let full = Game::new(5).horde.bodies;
     g.horde.bodies = full.into_iter().take(m.jam).collect();
-    g.horde.raid = None;
     g.players.iter_mut().for_each(|p| p.slime = 1e6);
     let had = g.story.warm;
     let n = g.nav.at(spot).unwrap();
@@ -223,50 +222,78 @@ fn motor_warms_chokes_and_flies() {
         hold(&mut g, &[], DT);
     }
     assert!(!g.story.motor && (g.story.warm - had * m.keep).abs() < 0.03, "{:?}", g.story);
-    g.horde.bodies.clear();
+    g.horde.bodies.iter_mut().for_each(|b| b.mode = Mode::Dead);
     (0..2).for_each(|k| at_plane(&mut g, k));
     hold(&mut g, &[1], m.start + 0.2);
     assert!(g.story.motor, "заводит любой");
-    g.story.warm = 1.0;
-    assert_eq!(g.stage(), Stage::Board);
-    // Второй далеко: взлететь можно, но дольше, и он останется.
+    // Последняя минута: отсчёт слышат все, а кто далеко, тот знает, сколько бежать.
     let far = mid(g.c.start);
     g.players[1].p = far;
-    hold(&mut g, &[0], m.fly + 0.5);
-    assert!(g.end.is_none(), "без товарища взлетают не сразу");
-    hold(&mut g, &[], 0.2);
-    hold(&mut g, &[0], m.late + 0.3);
+    g.story.warm = 1.0 - 61.0 / m.warm;
+    hold(&mut g, &[], 2.0);
+    let v = g.story_view().unwrap();
+    assert!(v.secs.is_some_and(|s| (57..=60).contains(&s)) && v.far.len() == 1 && v.far[0].0 == 1, "{v:?}");
+    for (k, word) in [(0, "Не все здесь"), (1, "до самолёта")] {
+        assert!(g.players[k].log.iter().any(|l| l.1.starts_with("До взлёта 60 с") && l.1.contains(word)), "{:?}", g.players[k].log);
+    }
+    // В ноль взлетает сам, без нажатия: с теми, кто рядом.
+    hold(&mut g, &[], 61.0);
+    assert_eq!((g.end, g.flight.as_ref().map(|f| f.who)), (None, Some([Seat::Aboard, Seat::Stayed, Seat::None, Seat::None])));
+    // Пока идёт сцена, партия стоит: ни тела, ни люди не двигаются.
+    let (still, clock) = (g.players[0].p, g.time);
+    hold(&mut g, &[], 5.0);
+    assert_eq!((g.players[0].p, g.time), (still, clock));
+    let long = g.flight.as_ref().unwrap().length();
+    hold(&mut g, &[], long);
     assert_eq!(g.end, Some(End::Won));
     assert_eq!(g.story.flown, [true, false]);
     let s = g.summary().unwrap();
     assert_eq!((s.players[0].flown, s.players[1].flown), (true, false));
 }
 
-/// Осада приходит, число зомби не зависит от дня, а приходят по-разному: со второй ступени собираются в стороне.
+/// Прогрелся, а у самолёта никого: он ждёт и уходит с первым, кто подошёл.
 #[test]
-fn siege_comes_and_does_not_grow_with_days() {
-    let mut called = vec![];
-    for day in [1, 3, 6] {
-        let mut g = Game::new(5);
-        ready(&mut g);
-        g.day = day;
-        at_plane(&mut g, 0);
-        let start = g.rules.story.motor.start;
-        // Мотор не глохнет, а человек вне игры: смотрим только на улей.
-        g.rules.story.motor.jam = 1000;
-        hold(&mut g, &[0], start + 0.2);
-        assert!(g.horde.raid.is_some());
-        for _ in 0..200 {
-            g.players[0].hp = 100.0;
-            hold(&mut g, &[], 1.0);
-        }
-        let waves = g.horde.raid.as_ref().map(|r| r.waves()).unwrap_or_default();
-        assert_eq!(waves, (4, 4), "день {day}");
-        let near = g.horde.bodies.iter().filter(|b| b.alive() && g.to_plane(b.p) < 60.0).count();
-        assert!(near >= 15, "день {day}: у самолёта {near}");
-        called.push(near);
-    }
-    eprintln!("у самолёта через 200 секунд: {called:?}");
+fn plane_waits_for_the_first_one() {
+    let mut g = party(1);
+    ready(&mut g);
+    (g.story.motor, g.story.warm) = (true, 1.0 - 1.0 / g.rules.story.motor.warm);
+    hold(&mut g, &[], 3.0);
+    assert_eq!((g.end, g.stage()), (None, Stage::Board));
+    at_plane(&mut g, 0);
+    hold(&mut g, &[], 0.2);
+    assert!(g.end.is_none() && g.flight.is_some());
+}
+
+/// Сцену пропускают только все вместе, и клавиша, зажатая ещё в бою, не считается.
+#[test]
+fn everyone_agrees_to_skip() {
+    let mut g = party(2);
+    g.depart(&[true, true]);
+    let held = Input { hold: true, ..Input::default() };
+    let run = |g: &mut Game, a: Input, b: Input, secs: f32| (0..(secs / DT) as usize).for_each(|_| g.step(DT, &[a.clone(), b.clone()]));
+    run(&mut g, held.clone(), Input::default(), 3.0);
+    assert!(!g.flight.as_ref().unwrap().voted(0), "держал с боя");
+    run(&mut g, Input::default(), Input::default(), 0.2);
+    run(&mut g, held.clone(), Input::default(), 1.5);
+    let f = g.flight.as_ref().unwrap();
+    assert_eq!((f.voted(0), f.voted(1), g.end), (true, false, None));
+    run(&mut g, Input::default(), held, 1.5);
+    assert_eq!(g.end, Some(End::Won));
+}
+
+/// О запуске и о том, что мотор заглох, улей узнаёт сразу, где бы ни были его тела.
+#[test]
+fn hive_knows_the_moment_it_starts() {
+    let mut g = party(1);
+    ready(&mut g);
+    at_plane(&mut g, 0);
+    let start = g.rules.story.motor.start;
+    hold(&mut g, &[0], start + 0.2);
+    let told = |g: &Game, on: bool| g.events.iter().any(|e| matches!(e, Event::Motor { at, on: o } if *o == on && *at == g.c.field.stand));
+    assert!(told(&g, true) && !told(&g, false));
+    g.story.choke = 2.0;
+    hold(&mut g, &[], 0.1);
+    assert!(told(&g, false) && !g.story.motor);
 }
 
 /// Заложенные ворота выламывают, и проём снова пуст.

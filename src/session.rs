@@ -91,6 +91,8 @@ pub struct Flyer {
 /// Состояние своего человека для интерфейса.
 #[derive(Clone, Debug, Default)]
 pub struct Me {
+    /// Сдвиг нарисованной земли под ногами, как в `sim::Player`.
+    pub lift: f32,
     pub hp: f32,
     pub food: f32,
     pub water: f32,
@@ -387,6 +389,11 @@ impl Session {
     }
     pub fn world(&self) -> &World {
         &self.parts().2.w
+    }
+    /// На сколько нарисованная земля в точке выше блоков под ней: туда ставятся тела и вещи.
+    pub fn rise(&self, p: [f32; 3]) -> f32 {
+        let w = self.world();
+        world::ground::lift(&|c| w.get(c), p)
     }
     /// Забрать изменённые блоки.
     pub fn take_dirty(&mut self) -> Vec<Cell> {
@@ -763,6 +770,7 @@ fn person(p: &Player) -> Person {
 fn me(p: &Player, r: &Rules, time: f32, visible: f32, hint: Option<String>) -> Me {
     let cold = r.needs.cold.shiver + 0.1;
     Me {
+        lift: p.lift,
         hp: p.hp,
         food: p.food,
         water: p.water,

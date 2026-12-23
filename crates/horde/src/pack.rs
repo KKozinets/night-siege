@@ -115,10 +115,6 @@ impl Horde {
 
     /// Новый приказ стае. Тела без дела сразу берутся за него.
     pub fn order(&mut self, rng: &mut Rng, g: usize, task: Task, what: String, spots: Vec<u32>, place: Option<usize>) {
-        // Осадой самолёта разум не командует, см. raid.rs.
-        if self.raid.is_some() {
-            return;
-        }
         self.said.push(Order::Task { g, task: task.clone(), what: what.clone(), spots: spots.clone(), place });
         self.leave_route(g);
         self.groups[g] = Group::new(task, what, spots, place, false);
@@ -131,9 +127,6 @@ impl Horde {
 
     /// Половина живых тел стаи k уходит в новую стаю. Возвращает её номер.
     pub fn split(&mut self, k: usize) -> usize {
-        if self.raid.is_some() {
-            return k;
-        }
         self.said.push(Order::Split { k });
         let new = self.groups.len();
         let half: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].group == k && self.bodies[i].alive()).step_by(2).collect();
@@ -148,9 +141,6 @@ impl Horde {
 
     /// Все тела стаи k переходят в стаю to.
     pub fn merge(&mut self, k: usize, to: usize) {
-        if self.raid.is_some() {
-            return;
-        }
         self.said.push(Order::Merge { k, to });
         self.bodies.iter_mut().filter(|b| b.group == k).for_each(|b| b.group = to);
     }
@@ -222,7 +212,7 @@ impl Horde {
     }
 
     /// Стае g маршрут больше не нужен. Если по нему ещё идут другие, он переходит к ним.
-    pub(crate) fn leave_route(&mut self, g: usize) {
+    fn leave_route(&mut self, g: usize) {
         let s = &mut self.groups[g];
         let (flow, wave, done) = (std::mem::take(&mut s.flow), std::mem::take(&mut s.wave), std::mem::take(&mut s.done));
         let goal = s.spots.first().copied();

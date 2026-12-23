@@ -40,8 +40,8 @@ struct Nock;
 pub struct Rig {
     /// Насколько глаза отстают по высоте после шага на ступеньку.
     lag: f32,
-    /// Высота ног в прошлом кадре.
-    feet: Option<f32>,
+    /// Высота ног в прошлом кадре и сдвиг нарисованной земли под ними.
+    feet: Option<(f32, f32)>,
     /// Насколько глаза ниже роста стоя.
     low: f32,
     bob: f32,
@@ -179,10 +179,14 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMu
     let now = &s.now().people[s.me()];
     let mut p = Vec3::from(now.p);
     // Ступеньку партия проходит рывком в полблока, глаза поднимаются плавно.
-    let up = now.p[1] - rig.feet.replace(now.p[1]).unwrap_or(now.p[1]);
-    if (0.08..1.3).contains(&up) && dt > 0.0 && up / dt > 7.0 {
+    let lift = s.now().me.lift;
+    let was = rig.feet.replace((now.p[1], lift)).unwrap_or((now.p[1], lift));
+    let (up, tilt) = (now.p[1] + lift - was.0 - was.1, lift - was.1);
+    // На склоне шаг на ступеньку и сдвиг земли гасят друг друга, остаётся только ход по скату.
+    if dt > 0.0 && ((0.08..1.3).contains(&up) && up / dt > 7.0 || tilt.abs() > 0.08 && (0.08..1.3).contains(&up.abs())) {
         rig.lag -= up;
     }
+    p.y += lift;
     rig.lag *= (-14.0 * dt).exp();
     let low = STAND - if now.prone { LIE } else if now.crouch { SIT } else { STAND };
     rig.low += (low - rig.low) * (1.0 - (-12.0 * dt).exp());
@@ -194,7 +198,7 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMu
     let look = Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch, (rig.time * 0.5).sin() * bob * 0.12);
     let side = look * Vec3::X * (rig.time * 0.5).cos() * bob * 0.6;
     // Мёртвый смотрит с пола вбок.
-    **eye = if now.down { Transform::from_translation(Vec3::from(now.p) + Vec3::Y * 0.35).with_rotation(Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch * 0.3, 1.2)) } else { Transform::from_translation(p + side).with_rotation(look) };
+    **eye = if now.down { Transform::from_translation(Vec3::from(now.p) + Vec3::Y * (0.35 + lift)).with_rotation(Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch * 0.3, 1.2)) } else { Transform::from_translation(p + side).with_rotation(look) };
 }
 
 fn torch(s: Res<Session>, film: Res<crate::finale::Film>, quality: Res<crate::quality::Quality>, mut light: Single<&mut SpotLight, With<Torch>>) {

@@ -16,6 +16,7 @@ mod mode;
 mod needs;
 mod player;
 mod revive;
+pub mod pilot;
 pub mod rules;
 pub mod scout;
 mod shelter;

@@ -35,7 +35,6 @@ pub enum Job {
     /// Включить прожекторы, запустить мотор, взлететь.
     Lamps,
     Ignite,
-    Fly,
     /// Снять решётку с окна.
     Bars,
 }
@@ -69,7 +68,6 @@ impl Job {
             Job::Wall(_) => "Закладываю проём",
             Job::Lamps => "Завожу генератор",
             Job::Ignite => "Запускаю мотор",
-            Job::Fly => "Взлетаю",
             Job::Bars => "Снимаю решётку",
         }
     }
@@ -87,6 +85,8 @@ pub struct Act {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Player {
     pub p: V3,
+    /// На сколько нарисованная земля выше блоков под ногами (`world::ground`): глаза сдвинуты вместе с ней.
+    pub lift: f32,
     pub vy: f32,
     pub yaw: f32,
     pub pitch: f32,
@@ -151,6 +151,7 @@ impl Player {
         let s = &r.needs.start;
         Player {
             p,
+            lift: 0.0,
             vy: 0.0,
             yaw: 0.0,
             pitch: 0.0,
@@ -192,12 +193,13 @@ impl Player {
         }
     }
     pub fn eye(&self) -> V3 {
-        [self.p[0], self.p[1] + if self.prone { 0.45 } else if self.crouch { 1.05 } else { 1.62 }, self.p[2]]
+        // Лёжа на склоне глаза не уходят внутрь блока.
+        [self.p[0], self.p[1] + (self.lift + if self.prone { 0.45 } else if self.crouch { 1.05 } else { 1.62 }).max(0.15), self.p[2]]
     }
     /// Что видят тела: голова и грудь стоящего, у присевшего и лежащего только то, что не выше груди.
     pub fn aim(&self) -> [V3; 2] {
         let at = |y: f32| [self.p[0], self.p[1] + y, self.p[2]];
-        if self.prone { [at(0.3); 2] } else if self.crouch { [at(0.7); 2] } else { [self.eye(), at(0.7)] }
+        if self.prone { [at(0.3); 2] } else if self.crouch { [at(0.7); 2] } else { [at(1.62), at(0.7)] }
     }
     pub fn dir(&self) -> V3 {
         let (s, c) = math::sin_cos(self.yaw);
@@ -407,6 +409,12 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
         me.vy = 0.0;
     } else {
         me.p = np;
+    }
+    // Идущий держится нарисованной земли, и сходя со ступеньки тоже. В прыжке сдвиг тает, у земли появляется снова.
+    let land = ground::surface(&|c| w.get(c), me.p).filter(|s| me.ground || me.vy <= 0.0 && me.p[1] + me.lift - s < 0.12);
+    match land {
+        Some(s) if !wet => me.lift = s - me.p[1],
+        _ => me.lift -= me.lift * (dt * 6.0).min(1.0),
     }
 }
 
