@@ -130,6 +130,8 @@ const JEEP: Body = Body {
     top: [0.76, 0.26, 2.42],
     side: &[[0.05, 0.30], [0.34, 0.61], [0.65, 0.93]],
     rear: true,
+    // Место заднего колеса в метрах, а не число пи.
+    #[allow(clippy::approx_constant)]
     axles: [0.80, 3.14],
     wheel: 0.38,
     door: [1.84, 2.64],
