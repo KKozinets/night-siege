@@ -27,6 +27,7 @@ mod lobby;
 mod logbook;
 mod look;
 mod map;
+mod measure;
 mod menu;
 mod mesher;
 mod plan;
@@ -176,7 +177,7 @@ fn main() -> AppExit {
     // С номером города в командной строке партия начинается сразу, без него — с настроек и случайного города.
     let ready = args.seed.is_some() && !auto || args.shots.first().is_some_and(|s| !s.menu());
     let seed = args.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() % 1_000_000));
-    let window = Window { title: "Night Siege".into(), resolution: args.size.into(), present_mode: PresentMode::AutoVsync, ..default() };
+    let window = Window { title: "Night Siege".into(), resolution: args.size.into(), present_mode: if args.shots.iter().any(shot::Shot::timed) { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync }, ..default() };
     let mut app = App::new();
     let mut log = bevy::log::LogPlugin::default();
     if !auto {
@@ -184,10 +185,14 @@ fn main() -> AppExit {
     }
     let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(log);
     // Драйверы телефонов заявляют больше, чем выдерживают: просим только то, без чего картинки не будет.
-    #[cfg(target_os = "android")]
-    let plugins = {
+    canvas::AS_PHONE.store(args.phone, std::sync::atomic::Ordering::Relaxed);
+    let plugins = if !canvas::phone() {
+        plugins
+    } else {
         use bevy::render::{RenderPlugin, settings::{MemoryHints, RenderCreation, WgpuFeatures as F, WgpuSettings}};
         let plain = F::TEXTURE_COMPRESSION_ASTC | F::TEXTURE_COMPRESSION_ETC2 | F::DEPTH_CLIP_CONTROL | F::RG11B10UFLOAT_RENDERABLE | F::FLOAT32_FILTERABLE | F::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+        // Счётчики нужны только замеру на компьютере.
+        let plain = if args.phone { plain | F::TIMESTAMP_QUERY | F::TIMESTAMP_QUERY_INSIDE_ENCODERS | F::TIMESTAMP_QUERY_INSIDE_PASSES | F::PIPELINE_STATISTICS_QUERY } else { plain };
         let gpu = WgpuSettings { disabled_features: Some(F::all() - plain), memory_hints: MemoryHints::MemoryUsage, ..default() };
         plugins.set(RenderPlugin { render_creation: RenderCreation::Automatic(Box::new(gpu)), ..default() })
     };
@@ -199,7 +204,7 @@ fn main() -> AppExit {
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
         .add_plugins(((quality::plugin, canvas::plugin), look::plugin, chunks::plugin, player::plugin, sky::plugin, bodies::plugin, (props::plugin, effects::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), sound::plugin, shot::plugin(args.shots)))
-        .add_plugins(touch::plugin(args.touch))
+        .add_plugins(touch::plugin(args.touch, args.notch))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     if auto {

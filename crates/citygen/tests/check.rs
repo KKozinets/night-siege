@@ -61,11 +61,8 @@ fn check_sees_broken_city() {
 fn few_havens_from_the_horde() {
     each_seed(|seed| {
         let mut c = City::new(seed);
-        for b in &mut c.w.b {
-            if *b == B::Glass {
-                *b = B::Air;
-            }
-        }
+        let glass: Vec<Cell> = c.w.blocks().filter(|(_, b)| *b == B::Glass).map(|(at, _)| at).collect();
+        glass.into_iter().for_each(|[x, y, z]| c.w.put(x, y, z, B::Air));
         let all = havens(&c, &Nav::new(&c.w));
         let sum: usize = all.iter().map(|h| h.1).sum();
         let big = all.first().copied().unwrap_or(([0; 3], 0));

@@ -95,7 +95,7 @@ pub(crate) enum Part {
     Square,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Plan {
     pub roads: Vec<Road>,
     pub part: Vec<Part>,

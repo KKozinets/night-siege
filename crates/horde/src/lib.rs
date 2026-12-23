@@ -302,6 +302,7 @@ impl Horde {
         let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);
         env.fx.push((Fx::Hit, at));
         if dead {
+            self.leave(i);
             let b = &mut self.bodies[i];
             b.mode = Mode::Dead;
             // Убитый на лестнице падает вниз.

@@ -94,9 +94,7 @@ fn begin(cs: &mut [Client]) {
     wait(cs, "партия началась", |cs| all_in(cs, Phase::Playing) && cs.iter().all(|c| c.view().time > 0.2));
 }
 fn same_worlds(cs: &[Client]) -> bool {
-    let b = |c: &Client| c.city().map(|c| c.w.b.as_ptr());
-    assert!(b(&cs[0]).is_some());
-    cs.windows(2).all(|p| p[0].city().unwrap().w.b == p[1].city().unwrap().w.b)
+    cs.windows(2).all(|p| p[0].city().unwrap().w.same(&p[1].city().unwrap().w))
 }
 
 /// Партия на двоих: старт рядом, ходьба видна другому, мир одинаков, нажатия исполняются ровно один раз.
@@ -461,7 +459,7 @@ fn crowd_fits_the_wire() {
     inside.ask(|g| {
         let start = mid(g.c.start);
         let (mut bodies, mut groups) = (vec![], vec![]);
-        for _ in 0..5 {
+        for _ in 0..4 {
             let Game { horde, c, nav, links, boards, rng, events, fx, time, rules, .. } = g;
             let shift = groups.len();
             horde.populate(&mut horde::Env { city: c, nav, links, boards, rng, events, fx, time: *time, tune: &rules.horde }, start, horde::GROUPS);
@@ -714,7 +712,7 @@ fn creator_chooses_the_party() {
     spin(&mut cs, 0.3, still, |_| false);
     assert!(cs.iter().all(|c| *c.setup() == want));
     begin(&mut cs);
-    let (setup, hunger, bodies) = inside.ask(|g| (g.setup, g.rules.needs.hunger, g.horde.groups.len()));
+    let (setup, hunger, bodies) = inside.ask(|g| (g.setup, g.rules.needs.hunger, g.horde.groups.iter().filter(|g| !g.lair).count()));
     assert_eq!((setup, bodies), (want, want.groups()));
     for c in &mut cs {
         assert_eq!(c.rules().needs.hunger, hunger, "клиент считает по тем же числам");

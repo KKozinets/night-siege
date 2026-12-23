@@ -2,6 +2,7 @@
 //! Ничего не знает о графике. Этим крейтом пользуются все остальные, поэтому правки сюда
 //! вносятся отдельными небольшими PR; список блоков `B` только дополняется в конце.
 pub mod math;
+mod store;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -119,20 +120,30 @@ pub enum B {
     Lamp,
     /// Урна.
     Bin,
+    /// Заборы: кованая решётка, штакетник, лист профнастила.
+    Iron,
+    Picket,
+    Profile,
+    /// Клумба: по ней ходят.
+    Flowers,
 }
 
 impl B {
     /// Сквозь блок проходят тела. Дверь они открывают сами.
     pub fn pass(self) -> bool {
-        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle)
+        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle | B::Flowers)
     }
     /// Блок останавливает игрока.
     pub fn solid(self) -> bool {
-        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle)
+        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle | B::Flowers)
     }
     /// Сквозь блок видно.
     pub fn clear(self) -> bool {
-        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin)
+        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers)
+    }
+    /// Решётчатый забор: сквозь него видно, стреляют и достают руками.
+    pub fn rail(self) -> bool {
+        matches!(self, B::Fence | B::Iron | B::Picket)
     }
     /// Настеленный пол жилой комнаты или кабинета.
     pub fn floor(self) -> bool {
@@ -203,8 +214,9 @@ impl Rng {
     }
 }
 
+#[derive(Clone)]
 pub struct World {
-    pub b: Vec<B>,
+    b: store::Store,
     /// Изменённые блоки: графика забирает их и перестраивает куски мира.
     pub dirty: Vec<Cell>,
     /// Клетки, которые изменились после постройки города. Сохранение и сеть передают только их.
@@ -213,12 +225,12 @@ pub struct World {
 
 impl World {
     pub fn get(&self, c: Cell) -> B {
-        if inside(c) { self.b[idx(c)] } else if c[1] >= NY { B::Air } else { B::Concrete }
+        if inside(c) { self.b.get(c) } else if c[1] >= NY { B::Air } else { B::Concrete }
     }
     /// Для генератора. В партии блоки меняет только `set`: он помнит изменения.
     pub fn put(&mut self, x: i32, y: i32, z: i32, b: B) {
         if inside([x, y, z]) {
-            self.b[idx([x, y, z])] = b;
+            self.b.set([x, y, z], b);
         }
     }
     /// Дверь в два блока высотой: c — нижний.
@@ -227,8 +239,8 @@ impl World {
         self.set([c[0], c[1] + 1, c[2]], b);
     }
     pub fn set(&mut self, c: Cell, b: B) {
-        if inside(c) && self.b[idx(c)] != b {
-            self.b[idx(c)] = b;
+        if inside(c) && self.b.get(c) != b {
+            self.b.set(c, b);
             self.dirty.push(c);
             self.edits.insert(c);
         }
@@ -237,11 +249,12 @@ impl World {
     pub fn settle(&mut self) {
         self.dirty.clear();
         self.edits.clear();
+        self.b.pack();
     }
     pub fn stand(&self, c: Cell) -> bool {
         inside(c) && c[1] > 0 && self.get(c).pass() && self.get([c[0], c[1] + 1, c[2]]).pass() && {
             let u = self.get([c[0], c[1] - 1, c[2]]);
-            !u.pass() && u != B::Water && u != B::Leaves && u != B::Pine && !matches!(u, B::Fence | B::Post | B::Lamp | B::Hedge)
+            !u.pass() && u != B::Water && u != B::Leaves && u != B::Pine && !matches!(u, B::Fence | B::Iron | B::Picket | B::Profile | B::Post | B::Lamp | B::Hedge)
         }
     }
     /// Здесь держатся за лестницу: сама ступень или место прямо над верхней.
@@ -260,7 +273,7 @@ impl World {
         let mut t: V3 = std::array::from_fn(|i| if step[i] > 0 { (c[i] as f32 + 1.0 - o[i]) * inv[i] } else { (o[i] - c[i] as f32) * inv[i] });
         let (mut prev, mut dist) = (c, 0.0);
         while dist <= max {
-            if inside(c) && hit(self.b[idx(c)]) {
+            if inside(c) && hit(self.b.get(c)) {
                 return Some((c, prev, dist));
             }
             prev = c;
@@ -560,14 +573,32 @@ impl Digest {
 impl World {
     /// Пустой мир, только воздух.
     pub fn empty() -> Self {
-        World { b: vec![B::Air; (NX * NY * NZ) as usize], dirty: vec![], edits: Set::default() }
+        World { b: store::Store::empty(), dirty: vec![], edits: Set::default() }
     }
     /// Все непустые блоки с их местом.
     pub fn digest(&self, d: &mut Digest) {
-        for (i, b) in self.b.iter().enumerate() {
-            if *b != B::Air {
-                d.put((i as u64) << 8 | *b as u64);
-            }
+        for (c, b) in self.blocks() {
+            d.put((idx(c) as u64) << 8 | b as u64);
         }
+    }
+    /// Непустые блоки по порядку номеров `idx`.
+    pub fn blocks(&self) -> impl Iterator<Item = (Cell, B)> + '_ {
+        (0..NX * NZ).flat_map(|i| {
+            let (x, z) = (i % NX, i / NX);
+            self.column(x, z).into_iter().enumerate().filter(|(_, b)| *b != B::Air).map(move |(y, b)| ([x, y as i32, z], b))
+        })
+    }
+    /// Столбец блоков снизу вверх. Место внутри мира.
+    pub fn column(&self, x: i32, z: i32) -> [B; NY as usize] {
+        self.b.column(x, z)
+    }
+    /// Одинаковы ли все блоки двух миров.
+    pub fn same(&self, o: &World) -> bool {
+        self.b.same(&o.b)
+    }
+    /// Сколько байт памяти занимают блоки, вместе с общими для всех копий.
+    pub fn bytes(&self) -> usize {
+        let (base, own) = self.b.bytes();
+        base + own
     }
 }

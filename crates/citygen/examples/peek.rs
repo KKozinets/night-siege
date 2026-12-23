@@ -1,0 +1,1 @@
+fn main(){let s:u64=std::env::args().nth(1).unwrap().parse().unwrap();let c=citygen::City::new(s);for p in &c.places{println!("{} {} {} {} {} эт{} {:?}",p.r.x0,p.r.z0,p.r.x1,p.r.z1,p.name,p.floors,p.kind);}println!("{:?}",c.start);}

@@ -190,9 +190,10 @@ impl Horde {
             if self.groups[g].arrived || all == 0 {
                 continue;
             }
-            let still = still * 3 >= all * 2;
+            let (whole, still) = (still == all, still * 3 >= all * 2);
+            // Обыск кончен, когда осмотрена и последняя точка: к ней ещё могут идти.
             let done = match &self.groups[g].task {
-                Task::Search { left, .. } => left.is_empty() && still && busy == 0,
+                Task::Search { left, .. } => left.is_empty() && whole && busy == 0,
                 Task::Ambush | Task::Surround => near * 3 >= all * 2 && still,
                 // Эти на месте не стоят, а бродят.
                 _ => near * 3 >= all * 2,

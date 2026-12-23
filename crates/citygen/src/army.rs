@@ -324,7 +324,7 @@ impl City {
                 for k in 1..=h {
                     let light = k == h && (5..=9).contains(&u) && v % 7 == 3;
                     // Соседний столбец крыши ниже на ступень: стык закрыт изнутри.
-                    let shell = k == h || k == h - 1 && (u < 5 || u > 9) || u == 0 || u == w - 1;
+                    let shell = k == h || k == h - 1 && !(5..=9).contains(&u) || u == 0 || u == w - 1;
                     let gate = v == 0 && (5..=10).contains(&u) && k <= 5;
                     let glass = v == d - 1 && (4..=10).contains(&u) && u != 7 && (k == 4 || k == 5) || v == 0 && (5..=9).contains(&u) && k == 6;
                     let b = if light || glass { B::Glass } else if gate { if u == 10 { B::WoodD } else { B::Air } } else if shell || end { B::Metal } else { B::Air };
@@ -503,6 +503,11 @@ impl City {
         for (u, v) in [(5, 0), (3, 3)] {
             self.put(q, u, y, v, B::Locked);
             self.put(q, u, y + 1, v, B::Locked);
+        }
+        // Световые колодцы под решёткой: днём видно шкафы и прилавок, пролезть нельзя.
+        for (u, v) in [(2, 5), (5, 5), (8, 5), (5, 2)] {
+            self.put(q, u, y + 3, v, B::Fence);
+            self.put(q, u, y + 4, v, B::Fence);
         }
         // Дежурный выдавал оружие через решётку.
         self.put(q, 7, y, 2, B::Table);

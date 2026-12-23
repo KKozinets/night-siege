@@ -239,7 +239,7 @@ impl<'a> Walker<'a> {
                 let (o, g) = ([o[0], o[1] + h, o[2]], [t[0] as f32 + 0.5, t[1] as f32 + 0.5, t[2] as f32 + 0.5]);
                 let l = dist(o, g).max(1e-3);
                 let d = std::array::from_fn(|i| (g[i] - o[i]) / l);
-                self.w.ray(o, d, HAND, |b| !matches!(b, B::Air | B::Water | B::Crop)).is_some_and(|hit| hit.0 == t)
+                self.w.ray(o, d, HAND, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers)).is_some_and(|hit| hit.0 == t)
             })
         })
     }
@@ -351,9 +351,8 @@ pub fn check(c: &City, nav: &Nav) -> Report {
         }
     }
     let lost: Set<Cell> = r.boxes.lost.iter().map(|m| m.at).collect();
-    for (i, b) in w.b.iter().enumerate() {
+    for (at, b) in w.blocks() {
         if b.loot() {
-            let at = cell_of(i);
             // Высокая мебель занимает две клетки, вещи в нижней.
             if !known.contains(&at) && !known.contains(&[at[0], at[1] - 1, at[2]]) && !c.at_car(at) {
                 r.orphans.push(at);
@@ -369,7 +368,9 @@ pub fn check(c: &City, nav: &Nav) -> Report {
         let story = (at[1] - G - 1) % FLOOR == 0 || (at[1] - G - 1) % FLOOR == 1 && w.get([at[0], at[1] - 1, at[2]]).floor();
         let room = p.is_some_and(|p| at[1] > G && story && (at[1] - G - 1) / FLOOR < c.places[p].floors)
             // Без потолка это не комната, а крыша или карниз соседнего дома.
-            && (at[1] + 2..NY).any(|y| w.get([at[0], y, at[2]]) != B::Air);
+            && (at[1] + 2..NY).any(|y| w.get([at[0], y, at[2]]) != B::Air)
+            // И козырёк крыльца под свесом тоже.
+            && (w.get([at[0], at[1] - 1, at[2]]) != B::Metal || w.get([at[0], at[1] - 2, at[2]]) != B::Air);
         if !low && !room {
             continue;
         }

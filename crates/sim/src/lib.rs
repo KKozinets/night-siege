@@ -145,8 +145,7 @@ impl Game {
     pub fn start(setup: Setup, mut rules: Rules) -> Result<Self, String> {
         setup.check(&rules)?;
         rules.tune(&setup);
-        let mut c = City::new(setup.seed);
-        c.w.settle();
+        let c = City::shared(setup.seed);
         let nav = Nav::new(&c.w);
         let start = mid(c.start);
         let mut g = Game {
