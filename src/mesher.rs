@@ -75,6 +75,7 @@ pub struct Light {
 }
 
 impl Light {
+    #[cfg(test)]
     pub fn new(r: &Region) -> Self {
         Self::shut(r, &[])
     }
