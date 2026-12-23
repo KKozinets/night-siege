@@ -335,14 +335,22 @@ fn walls_give_way() {
 fn wardrobe_holds_the_door() {
     let mut g = game(5);
     let (door, hall, home) = flat(&g, B::Door);
+    // Межкомнатные двери рядом не нужны: шкаф двигают к ближней.
+    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (door[0] + x, door[2] + z))).filter(|c| *c != (door[0], door[2])) {
+        for y in [door[1], door[1] + 1] {
+            if g.c.w.get([x, y, z]) == B::Door && g.c.place_at([x, y, z]) == g.c.place_at(door) {
+                g.c.w.set([x, y, z], B::Air);
+            }
+        }
+    }
     // Шкаф ставим сами в трёх шагах от двери: обысканный и пустой.
     let nav = &g.nav;
     let near = nav.field(nav.at(home).unwrap(), 6);
-    let mut rooms: Vec<Cell> = (0..nav.cells.len()).filter(|&n| (2..=4).contains(&near[n]) && nav.cells[n][1] == home[1]).map(|n| nav.cells[n]).collect();
+    let mut rooms: Vec<Cell> = (0..nav.cells.len()).filter(|&n| (1..=4).contains(&near[n]) && nav.cells[n][1] == home[1]).map(|n| nav.cells[n]).collect();
     rooms.retain(|c| g.c.w.get(*c) == B::Air && (c[0] - door[0]) * (home[0] - door[0]) + (c[2] - door[2]) * (home[2] - door[2]) > 1 && g.c.w.get([c[0], c[1] - 1, c[2]]).floor());
     let (from, by) = rooms
         .iter()
-        .find_map(|c| SIDES.iter().map(|(x, z)| [c[0] + x, c[1], c[2] + z]).find(|n| *n != home && rooms.contains(n) || *n == home).map(|n| (*c, n)))
+        .find_map(|c| SIDES.iter().map(|(x, z)| [c[0] + x, c[1], c[2] + z]).find(|n| *n != home && rooms.contains(n) && dist(mid(*n), mid(home)) < dist(mid(*c), mid(home))).map(|n| (*c, n)))
         .expect("в прихожей есть место для шкафа");
     for h in 0..2 {
         g.c.w.set([from[0], from[1] + h, from[2]], B::Wardrobe);
@@ -357,7 +365,8 @@ fn wardrobe_holds_the_door() {
     g.loot.insert(from, vec![]);
     assert!(g.hint(0).unwrap().contains("B: подпереть им дверь"), "{:?}", g.hint(0));
     act(&mut g, Input { board: true, ..i }, 4.0);
-    assert_eq!((g.c.w.get(from), g.c.w.get(home)), (B::Air, B::Prop));
+    let now: Vec<Cell> = g.c.w.edits.iter().copied().filter(|c| g.c.w.get(*c) == B::Prop).collect();
+    assert_eq!((g.c.w.get(from), g.c.w.get(home)), (B::Air, B::Prop), "дверь {door:?}, шкаф был {from:?}, теперь {now:?}, человек {by:?}");
 
     // Снаружи: дверь открывается, за ней шкаф.
     stand(&mut g, hall);

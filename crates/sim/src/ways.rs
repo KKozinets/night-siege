@@ -256,7 +256,7 @@ impl Game {
         if b == B::Prop && SIDES.iter().any(|(x, z)| self.c.w.get([from[0] + x, from[1], from[2] + z]).door()) {
             return None;
         }
-        // Тащат по комнате: от игрока к двери, не через другие двери.
+        // Тащат по комнате: от игрока к двери, не через другие двери. Сам шкаф дорогу не загораживает.
         let start = cell(self.players[k].p);
         let (mut seen, mut q, mut n) = (Set::from_iter([start]), vec![(start, 0)], 0);
         while n < q.len() {
@@ -267,7 +267,7 @@ impl Game {
                 if self.c.w.get(to).latched() && c != start && self.vacant(c) {
                     return Some((from, c));
                 }
-                if steps < self.rules.ways.prop.reach && self.c.w.stand(to) && !self.c.w.get(to).door() && self.c.w.get(to) != B::Prop && seen.insert(to) {
+                if steps < self.rules.ways.prop.reach && (to == from || self.c.w.stand(to) && !self.c.w.get(to).door() && self.c.w.get(to) != B::Prop) && seen.insert(to) {
                     q.push((to, steps + 1));
                 }
             }
