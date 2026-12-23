@@ -401,7 +401,7 @@ impl Piece {
         inside && (0..3).filter(|&i| i != n).all(|i| self.lo[i] <= p.lo[i] + E && self.hi[i] >= p.hi[i] - E)
     }
     /// Повернуть на k четвертей вокруг середины клетки: лицо с +Z уходит на `TURNS[k]`.
-    fn turn(self, k: usize) -> Self {
+    pub fn turn(self, k: usize) -> Self {
         let mut p = self;
         for _ in 0..k {
             let (lo, hi, f) = (p.lo, p.hi, p.faces);
@@ -955,7 +955,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         }
         B::Chair => {
             // Лицом к столу, если он рядом, иначе спиной к стене.
-            let k = (0..4).find(|&k| get(add(c, TURNS[k])) == B::Table).unwrap_or_else(|| facing(c, get));
+            let k = (0..4).find(|&k| matches!(get(add(c, TURNS[k])), B::Table | B::Desk | B::Piano)).unwrap_or_else(|| facing(c, get));
             s.pieces.push(brick([0.26, 0.42, 0.26], [0.74, 0.48, 0.74], L::WoodD).turn(k));
             s.pieces.push(brick([0.28, 0.72, 0.26], [0.72, 0.94, 0.3], L::WoodD).turn(k));
             for (x, z, h) in [(0.27, 0.26, 0.94), (0.68, 0.26, 0.94), (0.27, 0.68, 0.42), (0.68, 0.68, 0.42)] {
@@ -1024,6 +1024,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         }
         // Целые машины рисует `cars`, здесь военная техника из блоков.
         B::Trunk | B::CarBody | B::CarGlass => s.pieces.push(brick([0.0; 3], [1.0; 3], if b == B::CarGlass { L::CarGlass } else { L::CarA })),
+        b if b.thing() => s.pieces = crate::home::pieces::far(b, c, get),
         _ => {}
     }
     s

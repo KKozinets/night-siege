@@ -6,6 +6,10 @@ use crate::kit::*;
 use std::f32::consts::TAU;
 use world::*;
 
+/// Кресла, пианино, печи и прочее, чего нельзя обыскать.
+#[path = "pieces.rs"]
+pub mod pieces;
+
 /// Что видно по ящику, шкафу или полке.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mark {
@@ -66,7 +70,7 @@ impl Doors {
 /// Рисуется ли блок здесь.
 pub fn redone(b: B) -> bool {
     use B::*;
-    matches!(b, Bed | Sofa | Table | Chair | Tv | Bath | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Stove | Sink | Toilet | Stair | Prop | Mat | Mail | Remains | Rope)
+    b.thing() || matches!(b, Bed | Sofa | Table | Chair | Tv | Bath | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Stove | Sink | Toilet | Stair | Prop | Mat | Mail | Remains | Rope)
 }
 
 /// Мебель в клетке. Кровать и ванна рисуются целиком из клетки изголовья, шкаф и холодильник — из нижней.
@@ -107,7 +111,7 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
         B::Table => table(&mut k, c, get, kind, set, own),
         B::Chair => {
             // Лицом к столу, если он рядом, иначе спиной к стене.
-            k.turn = (0..4).find(|&k| get(add(c, TURNS[k])) == B::Table).unwrap_or_else(|| facing(c, get));
+            k.turn = (0..4).find(|&k| matches!(get(add(c, TURNS[k])), B::Table | B::Desk | B::Piano)).unwrap_or_else(|| facing(c, get));
             // Стулья отодвинуты кто как.
             k.at = [((own >> 4 & 7) as f32 - 3.5) * 0.02, 0.0, ((own >> 7 & 7) as f32 - 3.5) * 0.02];
             chair(&mut k, kind, set);
@@ -122,6 +126,7 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
             mat(&mut k, own);
         }
         B::Rope => rope(&mut k, c, get),
+        b if b.thing() => pieces::draw(&mut k, b, c, get, set, own),
         _ => {
             k.turn = facing(c, get);
             let hi = if above { 2.0 } else { 1.0 };

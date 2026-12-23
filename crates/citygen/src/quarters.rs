@@ -579,6 +579,7 @@ impl City {
         if b.area > 1300 && self.r.chance(0.85) {
             self.well_house(b, Era::Rent, (4, 8));
         }
+        self.odd_tower(b, 0.3);
         // Сталинский квартал строили целиком, доходные дома — каждый по-своему.
         let whole = self.r.chance(0.35).then(|| (Look::of(&mut self.r, Era::Stalin, self.rich), self.r.range(5, 8)));
         let size = |r: &mut Rng, left: i32| {
@@ -704,6 +705,7 @@ impl City {
                 }
             }
         }
+        self.odd_tower(b, if estate == Estate::Towers { 0.9 } else { 0.4 });
         if estate == Estate::Towers {
             let size = |r: &mut Rng, left: i32| (left >= 18).then(|| Size { w: r.range(18, 23).min(left), deep: vec![r.range(15, 19), 14], back: 3 });
             self.along(b, 10, 4, size, |c, r, face| {
