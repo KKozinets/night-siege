@@ -1,0 +1,115 @@
+//! Замер для `--frames`: сколько чего рисуется и сколько это стоит процессору и видеокарте. В обычной игре не работает.
+use crate::{look::BlockMaterial, player::Eye};
+use bevy::{
+    diagnostic::DiagnosticsStore,
+    ecs::system::SystemParam,
+    platform::collections::HashSet,
+    prelude::*,
+    render::{
+        Render, RenderApp, RenderSystems,
+        diagnostic::{MeshAllocatorDiagnosticPlugin, RenderDiagnosticsPlugin},
+        renderer::RenderDevice,
+    },
+};
+use std::{
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    time::Instant,
+};
+
+/// Микросекунд работы за последний кадр: партия и сцена, потом подготовка рисования.
+static WORK: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+#[derive(Resource)]
+struct Began(Instant);
+#[derive(Resource)]
+struct Half(u64);
+
+/// Всё, из чего складывается отчёт.
+#[derive(SystemParam)]
+pub struct Meter<'w, 's> {
+    all: Option<Res<'w, DiagnosticsStore>>,
+    device: Option<Res<'w, RenderDevice>>,
+    blocks: Query<'w, 's, (&'static Mesh3d, &'static ViewVisibility, &'static GlobalTransform, Has<MeshMaterial3d<BlockMaterial>>)>,
+    eye: Query<'w, 's, &'static Camera, With<Eye>>,
+    kept: Local<'s, Vec<[f32; 2]>>,
+}
+impl Meter<'_, '_> {
+    /// Запомнить кадр: сколько работал процессор.
+    pub fn note(&mut self) {
+        self.kept.push([0, 1].map(|k| WORK[k].load(Relaxed) as f32 / 1000.0));
+    }
+    pub fn report(&mut self) -> String {
+        let seen: Vec<_> = self.blocks.iter().filter(|b| b.1.get()).collect();
+        // Одинаковые сетки рисуются одним вызовом, у чанков они все разные.
+        let calls = seen.iter().map(|b| b.0.id()).collect::<HashSet<_>>().len();
+        let columns = seen.iter().filter(|b| b.3).map(|b| (b.2.translation().x as i32, b.2.translation().z as i32)).collect::<HashSet<_>>().len();
+        let half = |k: usize, v: &[[f32; 2]]| {
+            let mut v: Vec<f32> = v.iter().map(|v| v[k]).collect();
+            v.sort_by(f32::total_cmp);
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        };
+        let mut s = format!("замер: видно сеток {}, вызовов около {calls}, столбов {columns}; процессор: сцена {:.2} мс, рисование {:.2} мс", seen.len(), half(0, &self.kept), half(1, &self.kept));
+        self.kept.clear();
+        if let Some(size) = self.eye.iter().next().and_then(|c| c.physical_target_size()) {
+            s += &format!("; картинка {}×{}", size.x, size.y);
+        }
+        if let Some(r) = self.device.as_ref().and_then(|d| d.wgpu_device().generate_allocator_report()) {
+            s += &format!("; видеопамять {} МБ, взято {} МБ", r.total_allocated_bytes >> 20, r.total_reserved_bytes >> 20);
+        }
+        let Some(all) = &self.all else { return s };
+        let (mut tris, mut points, mut gpu) = (0.0, 0.0, 0.0);
+        let mut rows = vec![];
+        for d in all.iter() {
+            let path = d.path().as_str();
+            let mut v: Vec<f64> = d.values().copied().collect();
+            v.sort_by(f64::total_cmp);
+            let Some(v) = v.get(v.len() / 2).copied() else { continue };
+            let Some((pass, what)) = path.strip_prefix("render/").and_then(|p| p.rsplit_once('/')) else {
+                if path == "mesh_allocator_slabs_size" {
+                    s += &format!("; сетки в видеопамяти {:.0} МБ", v / 1048576.0);
+                }
+                continue;
+            };
+            match what {
+                "clipper_invocations" => {
+                    tris += v;
+                    rows.push((0.0, format!("{pass}: {:.0} тыс. треугольников", v / 1000.0)));
+                }
+                "fragment_shader_invocations" => points += v,
+                "elapsed_gpu" => {
+                    // Вложенные проходы уже посчитаны внешними.
+                    if !pass.contains('/') {
+                        gpu += v;
+                    }
+                    rows.push((v, format!("{pass} {v:.3} мс")));
+                }
+                _ => {}
+            }
+        }
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        s += &format!("\nзамер: треугольников {:.0} тыс., точек закрашено {:.0} тыс., видеокарта {gpu:.2} мс", tris / 1000.0, points / 1000.0);
+        for r in rows.iter().take(14) {
+            s += &format!("\nзамер:   {}", r.1);
+        }
+        s
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    app.add_plugins((RenderDiagnosticsPlugin, MeshAllocatorDiagnosticPlugin));
+    app.insert_resource(Began(Instant::now()));
+    app.add_systems(First, |mut b: ResMut<Began>| b.0 = Instant::now()).add_systems(Last, |b: Res<Began>| WORK[0].store(b.0.elapsed().as_micros() as u64, Relaxed));
+    if let Some(r) = app.get_sub_app_mut(RenderApp) {
+        use RenderSystems::*;
+        // Счёт прерывается на PrepareViews: там кадр ждёт, пока освободится экран.
+        r.insert_resource(Began(Instant::now())).insert_resource(Half(0));
+        r.add_systems(
+            Render,
+            (
+                (|mut b: ResMut<Began>| b.0 = Instant::now()).after(ExtractCommands).before(PrepareAssets).before(PrepareMeshes),
+                (|b: Res<Began>, mut h: ResMut<Half>| h.0 = b.0.elapsed().as_micros() as u64).after(Specialize).before(PrepareViews),
+                (|mut b: ResMut<Began>| b.0 = Instant::now()).after(PrepareViews).before(Queue),
+                (|b: Res<Began>, h: Res<Half>| WORK[1].store(h.0 + b.0.elapsed().as_micros() as u64, Relaxed)).after(Cleanup).before(PostCleanup),
+            ),
+        );
+    }
+}

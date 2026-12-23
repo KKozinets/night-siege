@@ -713,7 +713,7 @@ pub fn body(set: usize) -> [[Solid; PARTS]; 2] {
                 Part::ForeL | Part::ForeR => 0.0066,
                 Part::Pelvis | Part::Chest => 0.0098,
                 _ => 0.0092,
-            } * if cfg!(target_os = "android") { 1.35 } else { 1.0 };
+            } * if crate::canvas::phone() { 1.35 } else { 1.0 };
             d.part(p).mesh(if far { step * 2.3 } else { step })
         })
     })

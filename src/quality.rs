@@ -121,11 +121,15 @@ pub struct Quality([usize; N]);
 impl Default for Quality {
     fn default() -> Self {
         // Телефон начинает с самого лёгкого набора.
-        Quality::preset(if cfg!(target_os = "android") { 0 } else { 2 })
+        Quality::fresh(cfg!(target_os = "android"))
     }
 }
 
 impl Quality {
+    /// С чего начинает новый игрок.
+    pub fn fresh(phone: bool) -> Self {
+        Quality::preset(if phone { 0 } else { 2 })
+    }
     /// Набор по номеру, остальное по умолчанию.
     pub fn preset(k: usize) -> Self {
         let mut q = Quality([2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 1, if cfg!(target_os = "android") { 1 } else { 3 }]);
