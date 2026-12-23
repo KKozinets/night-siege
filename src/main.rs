@@ -214,7 +214,11 @@ fn main() -> AppExit {
         plugins.set(RenderPlugin { render_creation: RenderCreation::Automatic(Box::new(gpu)), ..default() })
     };
     app.add_plugins(plugins)
-        .insert_resource(Menu::new(seed))
+        .insert_resource({
+            let mut menu = Menu::new(seed);
+            menu.setup.size = args.town;
+            menu
+        })
         .insert_resource(Loading { auto, ..default() })
         .init_resource::<Controls>()
         .init_resource::<Captured>()

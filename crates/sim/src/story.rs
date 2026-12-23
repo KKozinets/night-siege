@@ -28,6 +28,14 @@ pub struct Lamps {
     pub every: f32,
 }
 #[derive(Deserialize, Clone, Debug)]
+pub struct Raid {
+    pub bodies: f32,
+    pub more: f32,
+    pub waves: usize,
+    pub every: f32,
+    pub quiet: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
 pub struct Motor {
     pub start: f32,
     pub warm: f32,
@@ -46,6 +54,7 @@ pub struct StoryRules {
     pub junk: HashMap<Junk, Haul>,
     pub wall: Wall,
     pub lamps: Lamps,
+    pub raid: Raid,
     pub motor: Motor,
 }
 
@@ -126,6 +135,14 @@ impl Game {
     /// Идёт ли режим «Самолёт».
     pub fn plane(&self) -> bool {
         self.setup.aim == Aim::Plane
+    }
+    /// Что люди готовят к побегу и где у него стоят. None, если бежать не на чем.
+    pub fn prize(&self) -> Option<Cell> {
+        match self.setup.aim {
+            Aim::Plane => Some(self.c.field.stand),
+            Aim::Car => Some(self.c.car),
+            Aim::Hold => None,
+        }
     }
     pub(crate) fn story_begin(&mut self) {
         self.story = Story { fitted: vec![0; self.rules.story.needs.len()], cleared: vec![false; self.c.field.junk.len()], hauled: vec![0.0; self.c.field.junk.len()], ..Default::default() };
@@ -367,7 +384,7 @@ impl Game {
         while self.story.fitted[n] < all && self.players[k].take(item, self.time).is_some() {
             self.story.fitted[n] += 1;
         }
-        self.horde.traces.car_work = true;
+        self.horde.traces.work = self.prize();
         let p = self.players[k].p;
         self.fx.push((Fx::Loot, p));
         let name = self.rules.item(item).name.to_lowercase();
@@ -445,7 +462,13 @@ impl Game {
             Job::Ignite if self.stage() == Stage::Ready => {
                 self.story.motor = true;
                 self.fx.push((Fx::Engine, mid(self.c.field.plane.0)));
-                self.say_all("Мотор схватил. Держитесь у самолёта, пока он не прогреется");
+                self.say_all("Мотор схватил, его слышно всему городу. Не подпускайте их, пока он не прогреется");
+                let r = self.rules.story.raid.clone();
+                // Кто упал или пропал со связи, тот не воюет.
+                let people = self.players.iter().filter(|p| p.up()).count().max(1);
+                let bodies = ((r.bodies + r.more * (people - 1) as f32) * self.setup.density) as usize;
+                let call = horde::Call { bodies, waves: r.waves, every: r.every, skill: self.day.clamp(1, 6) };
+                self.hive(|h, env| h.raid(env, call));
             }
             Job::Fly if self.stage() == Stage::Board => {
                 let near = self.rules.story.motor.near;
@@ -483,6 +506,20 @@ impl Game {
                 let at = mid(self.c.field.gen_set[0]);
                 self.noise(at, Sound::Generator, r.lamps.noise * self.rules.level.hearing);
             }
+        }
+        // Кто добрался до генератора, рвёт провода: прожекторы гаснут за несколько секунд.
+        let cut = self.c.field.gen_set.clone();
+        let pull = self.horde.bodies.iter().filter(|b| b.alive() && cut.iter().any(|c| dist(b.p, mid(*c)) < 1.8)).count();
+        if self.story.motor && self.story.lamps > 0.0 && pull > 0 {
+            self.story.lamps = (self.story.lamps - dt * r.lamps.lasts / 6.0 * pull.min(3) as f32).max(0.0);
+            if self.story.lamps <= 0.0 {
+                self.say_all("Прожекторы погасли: они добрались до генератора. Включите его снова");
+            }
+        }
+        let state = horde::Motor { on: self.story.motor, hot: self.story.warm >= 1.0, lamps: self.story.lamps > 0.0, quiet: r.raid.quiet };
+        if self.horde.raid.is_some() {
+            let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
+            self.hive(|h, env| h.raid_step(env, &humans, state, dt));
         }
         let m = &r.motor;
         if !self.story.motor {

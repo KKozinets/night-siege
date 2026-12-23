@@ -1,7 +1,7 @@
-//! Лётное поле войсковой части: стоянка с самолётом за дальним забором и полоса вдоль шоссе, от карантинной стены до города.
+//! Лётное поле войсковой части: стоянка с самолётом за дальним забором и полоса вдоль шоссе, от карантинной стены к городу.
 //! Полоса завалена хламом, его растаскивают руками. Здесь же решается, где лежат вещи для самолёта: место каждой видно на карте.
 //!
-//! Чертёж тот же, что у части (`army`): u вдоль забора, v вглубь. Стоянка 23 на 24, полоса 13 на полторы сотни клеток.
+//! Чертёж тот же, что у части (`army`): u вдоль забора, v вглубь. Стоянка 23 на 24, полоса 13 на полторы сотни клеток, у большого города на сотню.
 use crate::army::*;
 use crate::city::*;
 use world::*;
@@ -14,6 +14,9 @@ const STRIP: (i32, i32) = (D + 26, D + 38);
 const AXIS: i32 = 58;
 const TAIL: i32 = D + 5;
 const NOSE: i32 = D + 18;
+const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+/// Длиннее полоса не бывает: у небольшого города места больше, чем нужно для разбега.
+const LONG: i32 = 160;
 
 /// Что валяется на полосе. Клиент рисует его моделью, под ней невидимые блоки `B::CarBody`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
@@ -95,6 +98,8 @@ pub struct Field {
     pub apron: Vec<Rect>,
     /// Середина самолёта на земле и куда он смотрит: 0 север, 1 юг, 2 запад, 3 восток.
     pub plane: (Cell, u8),
+    /// Где стоят у мотора те, кто с ним возится.
+    pub stand: Cell,
     /// Клетки корпуса: блоки под моделью самолёта.
     pub hull: Vec<Cell>,
     /// Разбег: откуда и куда, по середине полосы. Первый конец у карантинной стены.
@@ -131,18 +136,18 @@ impl Field {
 }
 
 /// Стоянка и полоса для части с этим чертежом у шоссе way. Полоса идёт почти от стены до города.
-pub(crate) fn lands(p: Pen, way: usize) -> (Rect, Rect) {
+pub(crate) fn lands(p: Pen, way: usize, size: Size) -> (Rect, Rect) {
     let apron = p.rect((APRON[0], APRON[1]), (APRON[2], APRON[3]));
-    let (a, b) = span(p, way);
+    let (a, b) = span(p, way, size);
     (apron, p.rect((a, STRIP.0), (b, STRIP.1)))
 }
 /// Концы полосы по чертежу: у стены и у города.
-fn span(p: Pen, way: usize) -> (i32, i32) {
+fn span(p: Pen, way: usize, size: Size) -> (i32, i32) {
     let along = |u: i32| { let c = p.at(u, 0); if way < 2 { c.1 } else { c.0 } };
     let (zero, step) = (along(0), along(1) - along(0));
     let n = if way < 2 { NZ } else { NX };
     let u = |s: i32| ((if way % 2 == 0 { s } else { n - 1 - s }) - zero) * step;
-    (u(14), u(A - 18))
+    (u(14), u((size.lo() - 18).min(14 + LONG)))
 }
 
 impl City {
@@ -150,7 +155,7 @@ impl City {
     pub(crate) fn airfield(&mut self, b: &Base) {
         let p = b.p;
         let at = |u: i32, y: i32, v: i32| { let (x, z) = p.at(u, v); [x, y, z] };
-        let (wall, town) = span(p, b.way());
+        let (wall, town) = span(p, b.way(), self.size);
         let (u0, u1) = (wall.min(town), wall.max(town));
         let mut f = Field { strip: vec![b.strip], apron: vec![b.apron], run: [at(wall, G + 1, (STRIP.0 + STRIP.1) / 2), at(town, G + 1, (STRIP.0 + STRIP.1) / 2)], ..Default::default() };
         // Полоса из асфальта, осевая и пороги белой краской, обочины из гравия.
@@ -200,6 +205,7 @@ impl City {
             }
         }
         f.plane = (at(AXIS, G + 1, (TAIL + NOSE + 1) / 2), toward(p, (0, 1)));
+        f.stand = at(AXIS + 2, G + 1, NOSE - 2);
         f.gen_set = vec![at(48, G + 1, D + 2), at(49, G + 1, D + 2)];
         f.planks = at(51, G + 1, D + 3);
         for c in f.hull.iter().chain(&f.gen_set) {
@@ -227,6 +233,8 @@ impl City {
     fn litter_strip(&mut self, p: Pen, (u0, u1): (i32, i32), f: &mut Field) {
         use Junk::*;
         let list = [Car, Barrel, Crates, Sheet, Bags, Hedgehog, Birch, Barrel, Tires, Mast, Spool, Bags, Sheet, Hedgehog, Barrel, Crates];
+        // На короткой полосе хватит и десятка разных.
+        let list = &list[..list.len().min(((u1 - u0 - 28) / 6) as usize)];
         // По порядку вдоль полосы, у каждой свой участок. У порогов чисто: там самолёт разворачивается.
         let room = (u1 - u0 - 28) / list.len() as i32;
         let turn = self.r.range(0, list.len() as i32) as usize;
@@ -241,7 +249,8 @@ impl City {
             let front = (APRON[0] - 6..=APRON[2] + 6).contains(&u);
             let far = front || 2 * v + across > STRIP.0 + STRIP.1;
             // Дальше гравия и низких огней, что стоят на нём.
-            let to = if far { STRIP.1 + 3 } else { STRIP.0 - 2 - across };
+            let mast = [46, 70].iter().any(|m| (u - 1..=u + along).contains(m));
+            let to = if far { STRIP.1 + 3 + i32::from(mast) } else { STRIP.0 - 2 - across };
             let (a, b) = (p.at(u, v), p.at(u, to));
             for x in r.x0..=r.x1 {
                 for z in r.z0..=r.z1 {
@@ -271,13 +280,18 @@ impl City {
         // Магнето: квартира прапорщика в невысоком доме неподалёку и кабинет в штабе.
         for (_, i) in by(self, from, 60, &|p| p.kind == Kind::Flat && (2..=5).contains(&p.floors)) {
             if let Some((_, rooms, n)) = self.flat_of(i, 0).filter(|(d, ..)| self.w.get(*d) == B::Door && d[1] <= G + 1 + 2 * FLOOR)
-                && let Some(at) = self.on_view(&rooms) {
+                && let Some(at) = self.on_view(&rooms).filter(|at| self.walks_out(*at)) {
                     out.push(Relic { need: Need::Magneto, n: 1, at, room: Room::Flat(n) });
                     break;
                 }
         }
-        let desk = self.beside_box(b.p.rect((6, 6), (28, 17)), G + 1 + FLOOR);
-        out.extend(desk.map(|at| Relic { need: Need::Magneto, n: 1, at, room: Room::Office }));
+        let desk = [G + 1 + FLOOR, G + 1].into_iter().find_map(|y| self.beside_box(b.p.rect((6, 6), (28, 17)), y));
+        let hangar = b.p.rect((42, 6), (57, 27));
+        // Штаб заперт — магнето лежит в ангаре.
+        match desk {
+            Some(at) => out.push(Relic { need: Need::Magneto, n: 1, at, room: Room::Office }),
+            None => out.extend(self.beside_box(hangar, G + 1).map(|at| Relic { need: Need::Magneto, n: 1, at, room: Room::Hangar })),
+        }
         // Гаражи, автосервисы и заправки: ближний к началу и ближний к части.
         let small = |k: Kind| move |p: &Place| p.kind == k && p.floors == 1 && p.name.starts_with(if k == Kind::Gas { "заправка" } else { "гаражи" });
         for (need, n, kinds) in [(Need::Battery, 1, [Kind::Garage, Kind::Gas]), (Need::Fuel, 2, [Kind::Gas, Kind::Garage])] {
@@ -296,7 +310,6 @@ impl City {
                 }
             }
         }
-        let hangar = b.p.rect((42, 6), (57, 27));
         for need in [Need::Battery, Need::Fuel] {
             let taken: Vec<Cell> = out.iter().map(|o| o.at).collect();
             let spot = (0..20).find_map(|_| self.beside_box(hangar, G + 1).filter(|c| !taken.contains(c)));
@@ -310,7 +323,7 @@ impl City {
     fn beside_box(&mut self, r: Rect, y: i32) -> Option<Cell> {
         let mut can: Vec<Cell> = vec![];
         for (b, ..) in self.boxes.iter().filter(|b| b.0[1] == y && r.has(b.0[0], b.0[2])) {
-            for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for (x, z) in SIDES {
                 let c = [b[0] + x, y, b[2] + z];
                 if r.has(c[0], c[2]) && self.bare_floor(c) {
                     can.push(c);
@@ -319,12 +332,47 @@ impl City {
         }
         can.sort_unstable();
         can.dedup();
-        (!can.is_empty()).then(|| self.r.pick(&can))
+        while !can.is_empty() {
+            let k = self.r.range(0, can.len() as i32) as usize;
+            let c = can.swap_remove(k);
+            if self.walks_out(c) {
+                return Some(c);
+            }
+        }
+        None
+    }
+    /// С этого места выходят под открытое небо, не ломая дверей: за вещью с карты не нужен лом.
+    fn walks_out(&self, from: Cell) -> bool {
+        let w = &self.w;
+        let ok = |c: Cell| w.stand(c) && ![0, 1].iter().any(|y| matches!(w.get([c[0], c[1] + y, c[2]]), B::Locked | B::Boards | B::Planks));
+        let (mut q, mut seen) = (vec![from], Set::from_iter([from]));
+        let mut k = 0;
+        while k < q.len() && k < 6000 {
+            let c = q[k];
+            k += 1;
+            if c[1] <= G + 2 && self.place_at(c).is_none() && (c[1] + 2..NY).all(|y| w.get([c[0], y, c[2]]) == B::Air) {
+                return true;
+            }
+            for (x, z) in SIDES {
+                for y in [0, 1, -1] {
+                    let n = [c[0] + x, c[1] + y, c[2] + z];
+                    // На ступень вверх и вниз — если есть куда поднять голову.
+                    let low = if y > 0 { c } else { n };
+                    if ok(n) && (y == 0 || w.get([low[0], low[1] + 2, low[2]]).pass()) {
+                        if seen.insert(n) {
+                            q.push(n);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        false
     }
     /// Пустой пол с потолком, и рядом нет двери: её створка закрыла бы вещь.
     fn bare_floor(&self, c: Cell) -> bool {
         let w = &self.w;
-        let door = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(x, z)| matches!(w.get([c[0] + x, c[1], c[2] + z]), B::Door | B::DoorOpen | B::Locked | B::Boards));
+        let door = SIDES.iter().any(|(x, z)| matches!(w.get([c[0] + x, c[1], c[2] + z]), B::Door | B::DoorOpen | B::Locked | B::Boards));
         w.get(c) == B::Air && w.get([c[0], c[1] + 1, c[2]]) == B::Air && w.get([c[0], c[1] - 1, c[2]]).solid() && !door && (c[1] + 2..c[1] + 6).any(|y| w.get([c[0], y, c[2]]).solid())
     }
     /// Место на полу, которое видно почти из всей квартиры.
