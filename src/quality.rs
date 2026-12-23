@@ -12,7 +12,7 @@ use bevy::{
     anti_alias::{smaa::Smaa, taa::TemporalAntiAliasing},
     camera::Hdr,
     core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass},
-    light::VolumetricFog,
+    light::{ShadowFilteringMethod, VolumetricFog},
     pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel as Ssao},
     post_process::bloom::Bloom,
     prelude::*,
@@ -110,7 +110,8 @@ impl Opt {
 
 /// Наборы: чёткость, дальность, тени, углы, лучи, трава, текстуры, сглаживание.
 const PRESETS: [[usize; SET - 1]; OWN] = [
-    [0, 0, 1, 0, 0, 0, 0, 0],
+    // Без теней: на простом наборе они стоят почти столько же, сколько весь остальной кадр.
+    [0, 0, 0, 0, 0, 0, 0, 0],
     [4, 2, 2, 1, 0, 1, 1, 1],
     [4, 3, 2, 2, 1, 2, 2, 1],
     [4, 4, 3, 2, 1, 2, 2, 1],
@@ -273,8 +274,10 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
     // Широкий диапазон яркости и свечение — это вдвое больший кадр и десяток проходов. Простому набору яркость сжимает шейдер.
     if q.rich() {
-        e.insert((Hdr, Bloom { intensity: 0.09, ..Bloom::NATURAL }));
+        e.insert((Hdr, Bloom { intensity: 0.09, ..Bloom::NATURAL }, ShadowFilteringMethod::Gaussian));
     } else {
+        // Край тени по четырём соседним точкам карты вместо девяти выборок.
+        e.insert(ShadowFilteringMethod::Hardware2x2);
         e.remove::<(Bloom, Hdr)>();
     }
     match q.get(Opt::Edges) {
