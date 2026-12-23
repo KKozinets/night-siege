@@ -574,7 +574,9 @@ fn autos(r: &Region, l: &Light, level: usize, lod: Lod, m: &mut ChunkMesh) {
                 t[2] = (255.0 * (0.4 + 0.6 * (q.at[i][1] / 0.6).min(1.0))) as u8;
                 t
             });
-            m.solid.patch(q.at.map(|p| std::array::from_fn(|k| p[k] + (a.at[k] - o[k]) as f32)), q.normal, q.uv, tint);
+            // Сквозь окна автобуса виден салон, у остальных машин стёкла тёмные.
+            let buf = if q.layer == L::Glass { &mut m.clear } else { &mut m.solid };
+            buf.patch(q.at.map(|p| std::array::from_fn(|k| p[k] + (a.at[k] - o[k]) as f32)), q.normal, q.uv, tint);
         }
     }
 }
