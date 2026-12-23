@@ -168,7 +168,8 @@ impl City {
             }
             let can: Vec<(i32, i32)> = room.iter().copied().filter(|&(u, v)| {
                 let (x, z) = p.at(u, v);
-                room.len() >= 5 && (y - FLOOR..y - 1).all(|h| bare(self, u, h, v)) && self.spare([x, y - FLOOR, z])
+                // Под стремянкой пол, а не марш: над ступенями она перехватывала бы дорогу наверх.
+                room.len() >= 5 && (y - FLOOR..y - 1).all(|h| bare(self, u, h, v)) && self.w.stand([x, y - FLOOR, z]) && self.spare([x, y - FLOOR, z])
             }).collect();
             if !can.is_empty() {
                 let (u, v) = self.r.pick(&can);
