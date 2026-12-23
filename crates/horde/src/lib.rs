@@ -293,7 +293,10 @@ impl Horde {
         // Со спины, пока тело ничего не заметило.
         let quiet = stealth && b.aware < 0.5;
         b.hp -= if quiet { 100.0 } else { dmg };
-        b.stun = 0.55;
+        // Удар сбивает замах, но не подряд: иначе одно тело в дверях можно было бы держать оглушённым, сколько хватит сил.
+        if b.stun <= -body::STEADY || quiet {
+            b.stun = 0.55;
+        }
         b.aware = b.aware.max(if quiet { 0.0 } else { 0.8 });
         let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);
         env.fx.push((Fx::Hit, at));

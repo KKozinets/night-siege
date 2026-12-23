@@ -8,6 +8,10 @@ const NEAR: u16 = 8;
 const AGAIN: f32 = 0.7;
 /// Скорость на приставной и пожарной лестнице. Человек лезет со скоростью 2.8.
 const CLIMB: f32 = 1.6;
+/// Как быстро тело поворачивается, осматривая комнату, радиан в секунду.
+const AROUND: f32 = 3.0;
+/// Столько секунд после оглушения новый удар ранит, но не сбивает.
+pub(crate) const STEADY: f32 = 0.9;
 /// Больше стольких тел на одного человека сразу не замахивается: иначе толпа убивает за две секунды и вырваться нельзя.
 const CLAWS: usize = 2;
 /// Раз в столько секунд тело, проверяющее место, идёт дальше.
@@ -45,6 +49,7 @@ pub struct Body {
     pub told: bool,
     /// Убито, а улей об этом не знает: труп ещё не нашли.
     pub missed: bool,
+    /// Больше нуля — оглушено столько секунд; меньше — сколько прошло с тех пор.
     pub stun: f32,
     pub hit: f32,
     /// Секунд до следующего замаха после удара.
@@ -83,7 +88,7 @@ impl Body {
             sending: 0.0,
             told: false,
             missed: false,
-            stun: 0.0,
+            stun: -STEADY,
             hit: 0.0,
             recover: 0.0,
             walk: r.f() * 6.0,
@@ -167,6 +172,7 @@ impl Horde {
             b.stun -= dt;
             return;
         }
+        b.stun = (b.stun - dt).max(-STEADY);
         let pace = &env.tune.pace;
         let run = match b.mode {
             Mode::Chase => {
@@ -230,7 +236,9 @@ impl Horde {
             Mode::Duty => {
                 if b.path.is_empty() && b.want.is_none() {
                     b.rest -= dt;
-                    b.yaw = turn_to(b.yaw, b.turn, dt * 2.5);
+                    // При обыске в комнате осматриваются кругом.
+                    let search = matches!(self.groups[b.group].task, Task::Search { .. });
+                    b.yaw = if search { (b.yaw + dt * AROUND) % std::f32::consts::TAU } else { turn_to(b.yaw, b.turn, dt * 2.5) };
                     if b.rest <= 0.0 {
                         self.duty(env, i);
                     }
@@ -444,7 +452,7 @@ impl Horde {
                     ((c[0] as f32 - p[0]).abs() + (c[2] as f32 - p[2]).abs()) as i32 + (c[1] - p[1] as i32).abs() * 5 + ((id as i32 * 7 + **n as i32) % 5)
                 });
                 match best {
-                    Some((k, _)) => (left.swap_remove(k), 0.7, r * 21.0),
+                    Some((k, _)) => (left.swap_remove(k), std::f32::consts::TAU / AROUND, r * 21.0),
                     None => {
                         self.bodies[i].rest = 2.0;
                         return;
