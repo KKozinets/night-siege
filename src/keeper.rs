@@ -148,12 +148,12 @@ pub fn words(line: &str) -> Option<&str> {
     line.strip_prefix(SAY)?.strip_suffix('»')
 }
 
-/// Слова улья слышит тот, рядом с кем стоит тело.
+/// Слова улья слышит тот, рядом с кем стоит тело. Засада молчит и слов не передаёт.
 pub fn speak(g: &mut Game, v: &str) {
     for k in 0..g.players.len() {
         let me = g.players[k].p;
         let near = |p: world::V3| (0..3).map(|i| (p[i] - me[i]).powi(2)).sum::<f32>() < EARSHOT * EARSHOT;
-        if g.players[k].up() && g.horde.bodies.iter().any(|b| b.mode != Mode::Dead && !b.asleep && near(b.p)) {
+        if g.players[k].up() && g.horde.bodies.iter().enumerate().any(|(i, b)| b.mode != Mode::Dead && !b.asleep && near(b.p) && !g.horde.silent(i)) {
             g.say(k, format!("{SAY}{}»", v.trim_matches(['«', '»', '"', ' '])));
         }
     }

@@ -691,7 +691,7 @@ mod tests {
         let left = door(&g.c.w, &own);
         assert!(left.is_some_and(|d| d[0] == c[0] && d[2] == c[2]), "{left:?}");
         // Зомби в шаге перед человеком: спиной, лицом и в погоне.
-        let mut b = crate::session::Walker { id: 0, p: [p.p[0] - p.yaw.sin() * 0.8, p.p[1], p.p[2] - p.yaw.cos() * 0.8], yaw: p.yaw, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, dead: false, breed: sim::Breed::Plain, lame: false, asleep: false, searching: false };
+        let mut b = crate::session::Walker { id: 0, p: [p.p[0] - p.yaw.sin() * 0.8, p.p[1], p.p[2] - p.yaw.cos() * 0.8], yaw: p.yaw, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, dead: false, breed: sim::Breed::Plain, lame: false, asleep: false, hush: false, searching: false };
         let mut look = |yaw: f32, hunting: bool| {
             (b.yaw, b.hunting) = (yaw, hunting);
             let a = around(&g.c.w, &View { bodies: vec![b], ..default() }, &own, left);
