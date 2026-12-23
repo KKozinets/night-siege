@@ -493,7 +493,7 @@ impl Nav {
 }
 
 /// Для звука и вспышек в графике.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Fx {
     Step,
     Door,
@@ -519,6 +519,14 @@ pub enum Fx {
     Alarm,
     /// Молния: где ударила. Гром доходит позже.
     Thunder,
+    // Город шумит сам: собака, посуда, железо, обвал, гудение подстанции, сломанная ветка, скрип качелей.
+    Dog,
+    Dishes,
+    Clang,
+    Rubble,
+    Hum,
+    Crack,
+    Creak,
 }
 
 /// Хеш-таблица с одинаковым порядком обхода в любом процессе и на любой машине.
