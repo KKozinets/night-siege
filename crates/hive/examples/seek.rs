@@ -13,7 +13,7 @@ fn main() {
                     return;
                 }
                 let mut g = Game::start(Setup { density: 0.25, ..Setup::new(seed, &rules) }, rules.clone()).expect("город");
-                let mut bot = Scout::new(if seed % 2 == 0 { Style::Bold } else { Style::Careful });
+                let mut bot = Scout::new(if seed.is_multiple_of(2) { Style::Bold } else { Style::Careful });
                 let mut was = (g.players[0].p, 0, 0.0, false);
                 while g.time < a[2] as f32 && g.end.is_none() {
                     let i = bot.drive(&g, 0, 0.05);

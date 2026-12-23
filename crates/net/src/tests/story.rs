@@ -403,10 +403,16 @@ fn story_goes_on_from_a_save_and_for_latecomers() {
     inside.ask(move |g| (g.players[late].p, g.story.warm) = (far, 0.9999));
     let first = by[0];
     let t0 = Instant::now();
+    let mut free = false;
     while p.cs.iter().any(|c| c.view().summary.is_none()) {
         assert!(t0.elapsed().as_secs() < 40, "взлёт: {:?}", inside.ask(|g| (g.stage(), g.players.iter().map(|p| p.act).collect::<Vec<_>>())));
         // Взлетели: дальше сцена на минуту с лишним, пропускают её все вместе, удерживая ту же клавишу.
         let film = inside.ask(|g| g.stage() == Stage::Flown);
+        // Кнопку, зажатую ещё до взлёта, сначала отпускают.
+        if film && !free {
+            spin(&mut p.cs, 0.5, still, |_| false);
+            free = true;
+        }
         spin(&mut p.cs, 0.2, |n| if by[n] == first { Input { hold: true, ..looks[first] } } else if film { Input { hold: true, ..still(n) } } else { still(n) }, |_| false);
     }
     for c in &p.cs {
