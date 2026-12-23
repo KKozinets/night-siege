@@ -54,7 +54,8 @@ fn trace(w: &World, o: V3, d: V3, max: f32) -> Option<(Cell, B, usize, f32, f32,
     None
 }
 fn shot(w: &World, path: &str, o: V3, yaw: f32, pitch: f32) {
-    println!("  {path} @{:.1},{:.1},{:.1},{yaw:.2},{pitch:.2}", o[0], o[1], o[2]);
+    // Второй набор чисел — для `tools/view at`: там поворот считают от противоположной стороны.
+    println!("  {path} @{x:.1},{y:.1},{z:.1},{yaw:.2},{pitch:.2} view {x:.1},{y:.1},{z:.1},{:.2},{pitch:.2}", yaw + std::f32::consts::PI, x = o[0], y = o[1], z = o[2]);
     let mut buf = format!("P6 {W} {H} 255\n").into_bytes();
     let (sy, cy) = yaw.sin_cos(); let (sp, cp) = pitch.sin_cos();
     let sun = { let s: V3 = [0.45, 0.8, -0.4]; let l = (s[0]*s[0]+s[1]*s[1]+s[2]*s[2]).sqrt(); s.map(|v| v / l) };
