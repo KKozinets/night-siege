@@ -3,9 +3,10 @@
 use crate::{
     Phase,
     icons::{Glyph, Icons, LIDS, RING, frame},
-    input::DIGITS,
+    keys::{Action, SLOTS},
     quality::Quality,
     session::{Me, QUICK, Session, View, melee},
+    settings::Settings,
     shot::Shots,
     ui::*,
 };
@@ -175,7 +176,7 @@ fn gained(was: &[u32], now: &[u32]) -> Vec<(Item, u32)> {
 /// Подсказка у прицела: клавиша, действие и его последствие.
 #[derive(Clone, PartialEq, Debug, Default)]
 struct Tip {
-    key: &'static str,
+    key: Option<Action>,
     text: String,
     note: String,
 }
@@ -185,7 +186,7 @@ struct Tip {
 fn tips(s: &str) -> Vec<Tip> {
     s.split(".  ")
         .map(|s| {
-            for (mark, key) in [("Держите E: ", "E"), ("E: ", "E"), ("B: ", "B"), ("Удар: ", "ЛКМ")] {
+            for (mark, key) in [("Держите E: ", Action::Use), ("E: ", Action::Use), ("B: ", Action::Board), ("Удар: ", Action::Strike)] {
                 let Some((head, rest)) = s.split_once(mark) else { continue };
                 // «взять патроны, 12» — это количество, а не пояснение.
                 let (what, more) = match rest.rsplit_once(", ") {
@@ -196,7 +197,7 @@ fn tips(s: &str) -> Vec<Tip> {
                     },
                 };
                 let note: Vec<&str> = [head, more].into_iter().map(|v| v.trim_matches([' ', '.'])).filter(|v| !v.is_empty()).collect();
-                return Tip { key, text: crate::session::capital(&what), note: crate::session::capital(&note.join(", ")) };
+                return Tip { key: Some(key), text: crate::session::capital(&what), note: crate::session::capital(&note.join(", ")) };
             }
             Tip { text: s.to_string(), ..default() }
         })
@@ -208,13 +209,13 @@ fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
     if me.act.is_some() || me.down {
         return vec![];
     }
-    let reload = |text: &str| vec![Tip { key: "R", text: text.into(), note: String::new() }];
+    let reload = |text: &str| vec![Tip { key: Some(Action::Reload), text: text.into(), note: String::new() }];
     if me.jammed {
         return reload("Убрать осечку");
     }
     let mut v = me.hint.as_deref().map(tips).unwrap_or_default();
-    v.retain(|t| t.key != "B" || me.boards);
-    if let Some(t) = v.first_mut().filter(|t| t.key == "E" && early) {
+    v.retain(|t| t.key != Some(Action::Board) || me.boards);
+    if let Some(t) = v.first_mut().filter(|t| t.key == Some(Action::Use) && early) {
         t.note = if touch { "Не отпускайте кнопку" } else { "Не отпускайте клавишу" }.into();
     }
     if v.is_empty() && matches!(me.ammo, Some((Some(0), n)) if n > 0) {
@@ -222,7 +223,7 @@ fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
     }
     v.truncate(TIPS - usize::from(full));
     if full {
-        v.push(Tip { key: "Tab", text: "Открыть сумку".into(), note: if touch { "Лишнее можно выбросить" } else { "Лишнее выбрасывает клавиша G" }.into() });
+        v.push(Tip { key: Some(Action::Bag), text: "Открыть сумку".into(), note: "Лишнее можно выбросить".into() });
     }
     v
 }
@@ -413,23 +414,23 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
 }
 
 /// Клавиша осмотра: показать всё, что погасло. На телефоне её нет, всё состояние видно в сумке.
-fn looking(keys: &ButtonInput<KeyCode>) -> bool {
-    keys.pressed(KeyCode::KeyQ)
+fn looking(acts: &ButtonInput<Action>) -> bool {
+    acts.pressed(Action::Look)
 }
 
-fn follow(s: Res<Session>, screen: Res<Screen>, mut hud: ResMut<Hud>, keys: Res<ButtonInput<KeyCode>>, wheel: Res<AccumulatedMouseScroll>, time: Res<Time>, auto: Option<Res<Shots>>) {
+fn follow(s: Res<Session>, screen: Res<Screen>, mut hud: ResMut<Hud>, acts: Res<ButtonInput<Action>>, wheel: Res<AccumulatedMouseScroll>, time: Res<Time>, auto: Option<Res<Shots>>) {
     let dt = if auto.is_some() { 0.0 } else { time.delta_secs() };
     let v = s.now();
     hud.step(&v.me, v.people[s.me()].swing, dt);
-    if *screen == Screen::Game && (keys.any_just_pressed(DIGITS) || wheel.delta.y != 0.0) {
+    if *screen == Screen::Game && (acts.any_just_pressed(SLOTS) || wheel.delta.y != 0.0) {
         hud.row();
     }
 }
 
-fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, keys: Res<ButtonInput<KeyCode>>, f: Res<Fonts>, mut parts: Query<(&Part, &mut Node), Without<Over>>, mut over: Single<&mut Node, With<Over>>) {
+fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, acts: Res<ButtonInput<Action>>, f: Res<Fonts>, mut parts: Query<(&Part, &mut Node), Without<Over>>, mut over: Single<&mut Node, With<Over>>) {
     let v = s.now();
     let me = &v.me;
-    let look = looking(&keys);
+    let look = looking(&acts);
     let game = v.summary.is_none() && !me.asleep && *screen == Screen::Game;
     show(&mut over, game);
     let levels = [me.hp, me.food, me.water, me.stamina];
@@ -468,11 +469,11 @@ fn round(a: f32) -> f32 {
     (a.clamp(0.0, 1.0) * 32.0).round() / 32.0
 }
 
-fn pictures(s: Res<Session>, hud: Res<Hud>, icons: Res<Icons>, keys: Res<ButtonInput<KeyCode>>, mut pics: Query<(&Pic, &mut ImageNode)>, mut open: Local<f32>, time: Res<Time>) {
+fn pictures(s: Res<Session>, hud: Res<Hud>, icons: Res<Icons>, acts: Res<ButtonInput<Action>>, mut pics: Query<(&Pic, &mut ImageNode)>, mut open: Local<f32>, time: Res<Time>) {
     let v = s.now();
     let me = &v.me;
     let levels = [me.hp, me.food, me.water, me.stamina];
-    let look = looking(&keys);
+    let look = looking(&acts);
     let clear = |k: usize| if look { 1.0 } else { hud.gauges[k].alpha(levels[k], v.time) };
     let lid = eyelid(me.visible);
     *open += (lid - *open) * (1.0 - (-9.0 * time.delta_secs()).exp());
@@ -514,14 +515,14 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, icons: Res<Icons>, keys: Res<ButtonI
     }
 }
 
-fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
+fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
     let v = s.now();
     let me = &v.me;
     let tips = advice(me, hud.early > 0.0, hud.full > 0.0, f.touch);
     let lines = lines(v);
     for (l, kids, mut n) in &mut keys {
         let Label::Key(k) = *l else { continue };
-        let key = tips.get(k).map_or("", |t| if f.touch { crate::touch::name(t.key) } else { t.key });
+        let key = tips.get(k).and_then(|t| t.key).map_or("", |a| if f.touch { crate::touch::name(a) } else { set.keys.name(a) });
         show(&mut n, !key.is_empty());
         if let Some((_, mut t, ..)) = kids.first().and_then(|c| all.get_mut(*c).ok())
             && t.0 != key
@@ -543,9 +544,9 @@ fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, mut keys: Query<(&Label
             },
             Label::Spare => (me.ammo.filter(|a| a.0.is_some()).map(|a| a.1.to_string()).unwrap_or_default(), c.0),
             Label::Pick(k) => hud.picks.get(k).map_or((String::new(), BONE), |p| (format!("×{}", p.n), BONE.with_alpha(fade(p.left)))),
-            Label::Line(k) => lines.get(k).map_or((String::new(), BONE), |l| (if f.touch { crate::touch::say(l.0) } else { l.0.into() }, BONE.with_alpha(round(l.1)))),
+            Label::Line(k) => lines.get(k).map_or((String::new(), BONE), |l| (if f.touch { crate::touch::say(l.0) } else { set.keys.say(l.0) }, BONE.with_alpha(round(l.1)))),
             Label::Digit(k) if f.touch && me.quick[k].is_none() => (String::new(), DIM),
-            Label::Digit(k) => ((k + 1).to_string(), if chosen(me, k) { RUST } else { DIM }),
+            Label::Digit(k) => (if f.touch { (k + 1).to_string() } else { set.keys.name(SLOTS[k]).into() }, if chosen(me, k) { RUST } else { DIM }),
             Label::Count(k) => (me.quick[k].filter(|q| q.n > 1).map(|q| q.n.to_string()).unwrap_or_default(), BONE),
             Label::Fallen => (fallen(&s), BONE),
         };
@@ -703,12 +704,12 @@ mod tests {
     #[test]
     fn hints_are_taken_apart() {
         let tip = |key, text: &str, note: &str| Tip { key, text: text.into(), note: note.into() };
-        assert_eq!(tips("E: открыть.  B: заколотить"), [tip("E", "Открыть", ""), tip("B", "Заколотить", "")]);
-        assert_eq!(tips("Квартира 12 заперта. Держите E: взломать ломом, будет шумно"), [tip("E", "Взломать ломом", "Квартира 12 заперта, будет шумно")]);
-        assert_eq!(tips("E: взять патроны 9 мм, 12"), [tip("E", "Взять патроны 9 мм ×12", "")]);
-        assert_eq!(tips("Держите E: взять оставшееся: доска, лом"), [tip("E", "Взять оставшееся", "Доска, лом")]);
-        assert_eq!(tips("Держите E: поднять, уйдёт бинт. Осталось 40 с"), [tip("E", "Поднять", "Уйдёт бинт. Осталось 40 с")]);
-        assert_eq!(tips("Пусто"), [tip("", "Пусто", "")]);
+        assert_eq!(tips("E: открыть.  B: заколотить"), [tip(Some(Action::Use), "Открыть", ""), tip(Some(Action::Board), "Заколотить", "")]);
+        assert_eq!(tips("Квартира 12 заперта. Держите E: взломать ломом, будет шумно"), [tip(Some(Action::Use), "Взломать ломом", "Квартира 12 заперта, будет шумно")]);
+        assert_eq!(tips("E: взять патроны 9 мм, 12"), [tip(Some(Action::Use), "Взять патроны 9 мм ×12", "")]);
+        assert_eq!(tips("Держите E: взять оставшееся: доска, лом"), [tip(Some(Action::Use), "Взять оставшееся", "Доска, лом")]);
+        assert_eq!(tips("Держите E: поднять, уйдёт бинт. Осталось 40 с"), [tip(Some(Action::Use), "Поднять", "Уйдёт бинт. Осталось 40 с")]);
+        assert_eq!(tips("Пусто"), [tip(None, "Пусто", "")]);
     }
 
     /// Заколотить предлагают только с доской в сумке; осечка важнее двери.
@@ -720,7 +721,7 @@ mod tests {
         assert_eq!(advice(&m, false, false, false).len(), 2);
         assert_eq!(advice(&m, true, false, false)[0].note, "Не отпускайте клавишу");
         m.jammed = true;
-        assert_eq!(advice(&m, false, false, false)[0].key, "R");
+        assert_eq!(advice(&m, false, false, false)[0].key, Some(Action::Reload));
     }
 
     /// Под пальцы ни одна подсказка не говорит про клавиши.
@@ -730,7 +731,7 @@ mod tests {
         for h in hints {
             let m = Me { hint: Some(h.into()), boards: true, ..me() };
             for t in advice(&m, true, true, true) {
-                let name = crate::touch::name(t.key);
+                let name = t.key.map_or("", crate::touch::name);
                 assert!(!name.is_ascii() && !t.note.contains("клавиш") && !t.text.contains("клавиш"), "{t:?}");
             }
         }
@@ -743,7 +744,7 @@ mod tests {
         let mut h = hud(&m);
         m.log.push((5.0, "Не влезло: доска".into()));
         h.step(&m, 0.0, 0.1);
-        assert_eq!(advice(&m, false, h.full > 0.0, false).iter().map(|t| t.key).collect::<Vec<_>>(), ["E", "Tab"]);
+        assert_eq!(advice(&m, false, h.full > 0.0, false).iter().map(|t| t.key).collect::<Vec<_>>(), [Some(Action::Use), Some(Action::Bag)]);
         (0..100).for_each(|_| h.step(&m, 0.0, 0.1));
         assert!(h.full < 0.0);
     }

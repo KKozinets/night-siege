@@ -52,7 +52,7 @@ bash android/build.sh night-siege.apk
 | Z | спать у кровати или дивана |
 | Esc | пауза |
 
-Остальные клавиши показаны в игре: «Управление» в меню.
+Это обычные клавиши, их можно сменить в настройках. Полный список: «Управление» в меню.
 
 ## Кто думает за зомби
 
@@ -76,7 +76,7 @@ cargo run --release -p hive --bin bench -- 448 2000        # сколько дл
 cargo run --release -p net --bin net-check -- solo         # бот играет через сервер
 ```
 
-То же проверяет GitHub на каждый pull request и на каждую правку в `main` и `claude/np-city`: `.github/workflows/ci.yml`. Время тика видно на странице запуска.
+То же проверяет GitHub на каждый pull request и на каждую правку в `main`: `.github/workflows/ci.yml`. Время тика видно на странице запуска.
 
 ## Отладка
 

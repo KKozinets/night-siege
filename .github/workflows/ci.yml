@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, claude/np-city, "claude/siege-debug-*"]
+    branches: [main, "claude/siege-debug-*"]
   pull_request:
+  workflow_dispatch:
 
 # Новая правка отменяет проверку прошлой, кроме main.
 concurrency:

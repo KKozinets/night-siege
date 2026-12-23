@@ -38,7 +38,7 @@ impl Game {
                     self.say(k, "Вы упали. Вас могут поднять с бинтом или аптечкой");
                     for m in 0..self.players.len() {
                         if m != k && self.players[m].up() {
-                            self.say(m, format!("Игрок {} упал. Есть минута, чтобы поднять", k + 1));
+                            self.say(m, format!("Игрок {} упал. Поднимите за минуту, нужен бинт или аптечка", k + 1));
                         }
                     }
                 }
@@ -112,7 +112,7 @@ impl Game {
         }
         let p = me.p;
         self.fx.push((Fx::Loot, p));
-        self.say(m, "Вас подняли. Вы едва стоите");
+        self.say(m, "Вас подняли. Здоровья мало, отойдите от тел");
         self.say(k, format!("Игрок {} на ногах", m + 1));
     }
 }
