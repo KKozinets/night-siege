@@ -1224,8 +1224,8 @@ fn boxes_are_a_secret_of_the_server() {
     let (mut asked, mut started) = (false, false);
     wait(&mut cs, "партия началась", |cs| {
         for m in f.poll(Body::None) {
-            if let Msg::Load { seed } = m {
-                f.link.as_mut().unwrap().push(&Ask::Built { seed, hash: crate::server::city_print(&citygen::City::shared(seed)) });
+            if let Msg::Load { seed, size } = m {
+                f.link.as_mut().unwrap().push(&Ask::Built { seed, hash: crate::server::city_print(&citygen::City::shared(seed, size)) });
             }
             heard += &format!("{m:?}");
         }
