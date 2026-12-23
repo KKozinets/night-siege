@@ -1,6 +1,6 @@
 //! Одно тело: как оно ходит, ломает двери, бьёт и что делает без приказа.
 use crate::*;
-use ring::{LANE, NEAR, Spot, settle};
+use ring::{LANE, NEAR, REACH, Spot, settle};
 use std::collections::VecDeque;
 
 /// После удара тело собирается с силами: в эту щель человек бьёт в ответ или вырывается.
@@ -161,7 +161,7 @@ impl Horde {
             let p = humans[k].p;
             math::hypot(p[0] - b.p[0], p[2] - b.p[2]) < far && (-1.5..2.3).contains(&(p[1] - b.p[1])) && open(&env.city.w, b.p, p)
         });
-        let ready = reaches(&self.bodies[i], 1.45) && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
+        let ready = reaches(&self.bodies[i], REACH) && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
         let crowded = ready && self.bodies.iter().filter(|b| b.alive() && b.hit > 0.0 && b.target == self.bodies[i].target).count() >= CLAWS;
         let b = &mut self.bodies[i];
         b.speed = 0.0;
@@ -190,7 +190,7 @@ impl Horde {
                 let Some(k) = b.target else { return };
                 let last = self.chase[k].last.unwrap_or(humans[k].p);
                 b.yaw = turn_to(b.yaw, yaw_to(b.p, if b.sees { humans[k].p } else { last }), dt * 9.0);
-                if reaches(b, 1.45) && b.sees {
+                if reaches(b, REACH) && b.sees {
                     if b.recover <= 0.0 && !crowded {
                         b.hit = 0.5;
                         return;

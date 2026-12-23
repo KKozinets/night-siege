@@ -15,6 +15,8 @@ const MOST: usize = 256;
 const DETOUR: f32 = 0.2;
 /// Больше стольких тел дверь разом не ломают: остальным не подступиться.
 const JAM: usize = 3;
+/// С такого расстояния тело замахивается.
+pub(crate) const REACH: f32 = 1.45;
 /// Дотуда от двери до неё достают руки.
 const ARM: f32 = 1.6;
 
@@ -58,7 +60,8 @@ impl Patch {
             let c = nav.cells[n as usize];
             // В проёме стоят, только если больше негде: через него идут остальные.
             let door = if w.get(c) == B::DoorOpen || w.get(c) == B::Door { 1.0 } else { 0.0 };
-            dist(mid(c), at).max(d as f32 * 0.7) + door
+            // Откуда человека достают, оттуда и бьют: ближе подходить незачем, и за идущим не забегают вперёд.
+            dist(mid(c), at).max(d as f32 * 0.7).max(REACH) + door
         }).collect();
         Patch { cells, rank, id }
     }
@@ -169,12 +172,16 @@ impl Horde {
                 for &i in &who {
                     let b = &self.bodies[i];
                     let Some(s) = b.spot.filter(|s| s.cell != b.node) else { continue };
-                    let next = b.path.last();
-                    if b.path.first() == Some(&s.cell) && next.is_some_and(|n| nav.near[b.node as usize].contains(n) && !settled.contains(n)) {
+                    // Начатый шаг тело доводит до конца: человек идёт, места меняются, и иначе оно топталось бы на месте.
+                    let step = b.path.last().copied().filter(|n| nav.near[b.node as usize].contains(n) && !settled.contains(n) && patch.id.contains_key(n));
+                    if step.is_some() && b.path.first() == Some(&s.cell) {
                         continue;
                     }
                     let toll = |n: u32| if on(nav.cells[n as usize]) { 12 } else if settled.contains(&n) { 5 } else { 0 };
-                    let way = patch.way(nav, b.node, s.cell, toll);
+                    let way = step.and_then(|n| patch.way(nav, n, s.cell, toll).map(|mut p| {
+                        p.push(n);
+                        p
+                    })).or_else(|| patch.way(nav, b.node, s.cell, toll));
                     // Туда отсюда не пройти: остаётся на своём месте.
                     match way {
                         Some(p) => self.bodies[i].path = p,
