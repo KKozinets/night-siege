@@ -17,9 +17,10 @@ mod revive;
 pub mod rules;
 pub mod scout;
 mod shelter;
+mod stray;
 mod weather;
 
-pub use horde::{BREEDS, Body, Breed, Event, Group, Horde, Mode, Task, ledge};
+pub use horde::{BREEDS, Body, Breed, Clue, Event, Group, Horde, Mode, Task, ledge};
 pub use arms::{Shaft, Zone};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
@@ -29,6 +30,7 @@ pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
 pub use rules::{Rules, Sound};
+pub use stray::Stray;
 pub use weather::{Air, Sky, Weather, open_sky, sheds};
 
 use citygen::City;
@@ -134,6 +136,8 @@ pub struct Game {
     /// Шаги от старта: чего здесь нет, туда не дойти.
     pub links: Vec<u16>,
     pub rng: Rng,
+    /// Город, который шумит сам.
+    pub stray: Stray,
     pub weather: Weather,
 }
 
@@ -175,6 +179,7 @@ impl Game {
             key_at: (0, 0),
             links: vec![],
             rng: Rng::new(setup.seed ^ 0xBEE),
+            stray: Stray::new(setup.seed, &rules),
             weather: Weather::new(setup.seed, &rules),
             setup,
             origin: Origin::default(),
@@ -235,9 +240,13 @@ impl Game {
     pub fn noise(&mut self, at: V3, s: Sound, radius: f32) {
         let spec = self.rules.sound(s);
         let (what, quiet) = (spec.label.clone(), spec.quiet);
+        self.loud(at, radius, &what, quiet);
+    }
+    /// Любой звук, и человека, и самого города: он будит спящих и доходит до тел.
+    pub(crate) fn loud(&mut self, at: V3, radius: f32, what: &str, quiet: bool) {
         let radius = radius * self.hush(at, quiet);
-        self.stir(at, radius, &what);
-        self.hive(|h, env| h.noise(env, at, radius, &what, quiet));
+        self.stir(at, radius, what);
+        self.hive(|h, env| h.noise(env, at, radius, what, quiet));
     }
     /// Звук со стандартным радиусом.
     pub fn sound(&mut self, at: V3, s: Sound) {
@@ -308,6 +317,7 @@ impl Game {
         self.shafts_fly(dt);
         self.burn(dt);
         self.traps_step(dt);
+        self.stray_step(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
         self.horde.night = 1.0 - self.sun();
@@ -420,6 +430,7 @@ impl Game {
         let mut d = Digest::default();
         d.f(self.time);
         d.put(self.rng.0);
+        self.stray.digest(&mut d);
         let w = &self.weather;
         d.put(w.rng.0);
         for v in [w.air.cloud, w.air.rain, w.air.fog, w.left, w.next] {

@@ -964,6 +964,17 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             p.a = f32::from(u8::from(bar || ring));
             p
         }
+        L::Grille => {
+            // Сварена из прутка: стойки, две перемычки и ромбы между ними. Повторяется через клетку в обе стороны.
+            let f = (u * 4.0).fract() - 0.5;
+            let rod = f.abs() < 0.075;
+            let tie = (0.05..0.085).contains(&v) || (0.915..0.95).contains(&v);
+            let k = (u * 2.0).fract() - 0.5;
+            let lozenge = ((k.abs() * 2.0 + (v - 0.5).abs() * 2.6) - 0.62).abs() < 0.05;
+            let mut p = painted(u, v, rgb(0x8f8d86), 195);
+            p.a = f32::from(u8::from(rod || tie || lozenge));
+            p
+        }
         L::Picket => {
             // Крашеные рейки с острым верхом, сзади две прожилины.
             let k = (u * 6.0) as i32;
@@ -1292,6 +1303,22 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             p.c = mul(p.c, 0.45 + 0.55 * seal);
             p.h += seal * 0.01;
             p
+        }
+        L::Hollow | L::Leftover | L::Cold | L::ColdLeft => {
+            // Рама, тень внутри и две полки.
+            let edge = 1.0 - rect(u, v, [0.05, 0.04, 0.95, 0.96], 0.008);
+            let plank = [0.36, 0.68].iter().map(|y| rect(u, v, [0.05, *y, 0.95, y + 0.03], 0.004)).fold(0.0, f32::max);
+            let cold = matches!(l, L::Cold | L::ColdLeft);
+            let wood = mul(rgb(if cold { 0xc4c4bb } else { 0x8a6a48 }), 0.8 + 0.4 * fbm(u, v, 5, 3, 121));
+            // Под верхом каждого отделения темнее.
+            let deep = if cold { 0.36 } else { 0.16 } + 0.2 * ((v - if v < 0.36 { 0.04 } else if v < 0.68 { 0.39 } else { 0.71 }) / 0.3).clamp(0.0, 1.0);
+            let mut c = mix(mul(wood, deep), wood, edge.max(plank * 0.75));
+            if matches!(l, L::Leftover | L::ColdLeft) {
+                for (r, ink) in [([0.14, 0.76, 0.42, 0.95], 0xa8855a), ([0.5, 0.72, 0.57, 0.95], 0x3c5a44), ([0.66, 0.84, 0.76, 0.95], 0x9a9a92), ([0.6, 0.54, 0.8, 0.67], 0x8c3a30)] {
+                    c = mix(c, mul(rgb(ink), 0.75), rect(u, v, r, 0.006));
+                }
+            }
+            px(c, edge.max(plank) * 0.03, 0.85)
         }
         L::CabinetFront => doors(u, v, 2, planks(u, v, 6, rgb(0xa58a5e), rgb(0xc7ad7e), 96), 0.3),
         L::WardrobeFront => doors(u, v, 2, planks(u, v, 6, rgb(0x5d3c22), rgb(0x84603c), 97), 0.5),

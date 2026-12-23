@@ -147,6 +147,13 @@ pub enum L {
     Picket,
     Profile,
     Bloom,
+    /// Нутро открытого шкафа и холодильника: пустое и с остатком вещей.
+    Hollow,
+    Leftover,
+    Cold,
+    ColdLeft,
+    /// Решётка на окне.
+    Grille,
     // Дальше только то, что качается на ветру: шейдер узнаёт эти слои по номеру. Новые неподвижные слои — выше.
     /// Пучок травы, ветка листьев, ветка хвои.
     Tuft,
@@ -162,7 +169,7 @@ pub const ALL: [L; LAYERS] = {
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
         CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, PaperE, PaperF, PaperG, PaperH, PaperI, PaperJ, DadoG, DadoB, DadoT, TileW, TileB, Lining, LogIn, Plaster, Swatch, Art, SofaB, SofaC, BlanketB, BlanketC, DrapeA, DrapeB, Rug, Veneer, VeneerD, CabinetB, WardrobeB, Carton, Trim, Tin, Kerb,
-        CarE, CarF, CarG, CarH, CarSoot, Livery, Iron, Picket, Profile, Bloom,
+        CarE, CarF, CarG, CarH, CarSoot, Livery, Iron, Picket, Profile, Bloom, Hollow, Leftover, Cold, ColdLeft, Grille,
         Tuft, Sprig, Twig,
     ]
 };
@@ -171,13 +178,13 @@ impl L {
     /// Рисунок на всю грань формы: дверца, экран, корешки книг. Остальные слои тянутся по миру.
     pub fn whole(self) -> bool {
         use L::*;
-        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven | Swatch | Art | Rug | CabinetB | WardrobeB | Carton | Livery)
+        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven | Swatch | Art | Rug | CabinetB | WardrobeB | Carton | Livery | Hollow | Leftover | Cold | ColdLeft)
     }
     /// Сколько блоков накрывает один повтор текстуры.
     pub fn span(self) -> f32 {
         use L::*;
         match self {
-            GrassSide | MarkX | MarkZ | Rail | Glass | Fence | Iron | Picket | Profile | Bloom | Ladder | LogEnd | Board | Tuft | Sprig | Twig => 1.0,
+            GrassSide | MarkX | MarkZ | Rail | Glass | Fence | Iron | Picket | Profile | Bloom | Ladder | LogEnd | Board | Grille | Tuft | Sprig | Twig => 1.0,
             Grass | Dirt | Sand | Asphalt | Water | Snow | Moss | Burnt | Slime => 4.0,
             _ => 2.0,
         }
@@ -441,9 +448,9 @@ pub fn wall_along_x(c: Cell, get: &impl Fn(Cell) -> B, same: impl Fn(B) -> bool)
     };
     n([1, 0, 0]) + n([-1, 0, 0]) >= n([0, 0, 1]) + n([0, 0, -1])
 }
-/// Оконный проём: стекло или доски на нём.
+/// Оконный проём: стекло, за решёткой тоже, или доски на нём.
 pub fn pane(b: B) -> bool {
-    matches!(b, B::Glass | B::Planks)
+    matches!(b, B::Glass | B::Grate | B::Planks)
 }
 pub fn is_door(b: B) -> bool {
     matches!(b, B::Door | B::DoorOpen | B::Locked | B::Boards)
@@ -474,6 +481,61 @@ pub fn climb(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
 }
 
 /// Форма блока, который не занимает клетку целиком.
+/// Обысканный ящик или шкаф простыми брусками: дверцы распахнуты, внутри пусто или остаток вещей (`kept`).
+/// `bare` — вынесен до игроков: одной дверцы нет.
+pub fn searched(b: B, c: Cell, get: &impl Fn(Cell) -> B, kept: bool, bare: bool) -> Shape {
+    let low = get(add(c, [0, -1, 0])) != b;
+    let k = facing(if low { c } else { add(c, [0, -1, 0]) }, get);
+    let mut s = shape(b, c, get);
+    let inside = match (b == B::Fridge, kept) {
+        (false, false) => L::Hollow,
+        (false, true) => L::Leftover,
+        (true, false) => L::Cold,
+        (true, true) => L::ColdLeft,
+    };
+    // Перед дверцей должно быть пусто, иначе она упрётся в соседнюю вещь.
+    let clear = get(add(c, TURNS[k])) == B::Air;
+    let mut leaf = |lo: V3, hi: V3, l: L| {
+        if clear {
+            s.pieces.push(brick(lo, hi, l).turn(k));
+        }
+    };
+    let pair = |hi: f32, l: L, leaf: &mut dyn FnMut(V3, V3, L)| {
+        leaf([0.02, 0.0, 0.88], [0.05, hi, 1.32], l);
+        if !bare {
+            leaf([0.95, 0.0, 0.88], [0.98, hi, 1.32], l);
+        }
+    };
+    match b {
+        B::Fridge => leaf([0.84, if low { 0.04 } else { 0.0 }, 0.86], [0.92, if low { 1.0 } else { 0.75 }, 1.5], L::Enamel),
+        B::Cabinet => pair(0.84, L::Wood, &mut leaf),
+        B::Wardrobe => pair(if low { 1.0 } else { 0.92 }, L::WoodD, &mut leaf),
+        B::MedBox => leaf([0.15, 0.3, 0.32], [0.18, 0.95, 0.86], L::Enamel),
+        B::Locker => leaf([0.84, 0.06, 0.84], [0.9, 0.88, 1.42], L::Metal),
+        B::Crate if !bare => s.pieces.push(brick([0.95, 0.0, 0.1], [0.99, 0.84, 0.9], L::Wood)),
+        _ => {}
+    }
+    match b {
+        // Ручка и щель дверцы ушли вместе с ней.
+        B::Fridge => s.pieces = [s.pieces[0]].into_iter().chain(s.pieces.last().copied().filter(|_| clear)).collect(),
+        B::Shelf => s.pieces.retain(|p| p.faces[0] != L::Books),
+        _ => {}
+    }
+    match b {
+        B::Shelf if kept => s.pieces.push(brick([0.2, 0.06, 0.2], [0.5, 0.3, 0.5], L::Carton).turn(k)),
+        B::Shelf => {}
+        B::Crate => s.pieces[0].faces[2] = inside,
+        _ => {
+            let front = brick([0.0; 3], [1.0; 3], L::Wood).front(inside).turn(k).faces;
+            for (f, n) in s.pieces[0].faces.iter_mut().zip(front) {
+                if n == inside {
+                    *f = inside;
+                }
+            }
+        }
+    }
+    s
+}
 pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
     let mut s = Shape::default();
     let below = get(add(c, [0, -1, 0]));
@@ -502,9 +564,16 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             };
             s.pieces.push(if along { leaf } else { leaf.turn(1) });
         }
-        B::Glass => {
+        B::Glass | B::Grate => {
             let y = [0.0, 1.0];
-            s.sheets.push(if wall_along_x(c, get, pane) { Sheet { a: [0.0, 0.5], b: [1.0, 0.5], y, layer: L::Glass } } else { Sheet { a: [0.5, 0.0], b: [0.5, 1.0], y, layer: L::Glass } });
+            let along = wall_along_x(c, get, pane);
+            let at = |t: f32, layer: L| if along { Sheet { a: [0.0, t], b: [1.0, t], y, layer } } else { Sheet { a: [t, 0.0], b: [t, 1.0], y, layer } };
+            s.sheets.push(at(0.5, L::Glass));
+            if b == B::Grate {
+                // Прутья со стороны улицы: там под стеной нет настеленного пола.
+                let room = |d: i32| get(if along { [c[0], world::G, c[2] + d] } else { [c[0] + d, world::G, c[2]] }).floor();
+                s.sheets.push(at(if room(1) && !room(-1) { 0.06 } else { 0.94 }, L::Grille));
+            }
         }
         B::Planks => {
             // Три доски вразнобой на двух стойках, между ними щели.
@@ -703,8 +772,8 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             for y in [0.02, 0.48] {
                 s.pieces.push(brick([0.06, y, 0.1], [0.94, y + 0.04, 0.7], L::Wood).turn(k));
                 let h = hash([c[0], c[1] * 2 + i32::from(y > 0.1), c[2]]);
-                // Полки полупустые: дом обыскивали не раз.
-                if !h.is_multiple_of(5) {
+                // Совсем пустой бывает только обысканная полка.
+                if !h.is_multiple_of(5) || y < 0.1 {
                     let (a, w) = ((h >> 3 & 7) as f32 * 0.04, 0.3 + (h >> 6 & 7) as f32 * 0.05);
                     s.pieces.push(brick([0.1 + a, y + 0.04, 0.16], [(0.1 + a + w).min(0.9), y + 0.36, 0.56], L::Books).front(L::Books).turn(k));
                 }

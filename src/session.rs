@@ -3,7 +3,9 @@
 //! `View`, изменённые блоки и события звука.
 use crate::{
     about::{Deed, about, deed},
+    home::Mark,
     icons::Glyph,
+    mesher::{Marks, home_of},
 };
 use bevy::prelude::Resource;
 use citygen::City;
@@ -242,6 +244,11 @@ enum Source {
 pub struct Session {
     from: Source,
     now: View,
+    /// Обысканные ящики, чтобы рисовать их открытыми, и какими по счёту они были, когда это считалось.
+    marks: Marks,
+    stock: Option<u32>,
+    /// Ящики, которые стали выглядеть иначе.
+    restocked: Vec<Cell>,
 }
 
 impl Session {
@@ -251,14 +258,63 @@ impl Session {
         c.take_fx();
         let mut now = net_view(&c);
         [now.people[now.k].yaw, now.people[now.k].pitch] = c.look();
-        Session { from: Source::Net(Box::new(c)), now }
+        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        s.restock();
+        s
     }
     /// Партия для снимков. Город строится несколько секунд, поэтому зовут из фонового потока.
     /// Ошибка — текст для экрана.
     pub fn here(setup: Setup) -> Result<Self, String> {
         let game = Game::start(setup, Rules::standard())?;
         let now = view(&game);
-        Ok(Session { from: Source::Here(Box::new(game)), now })
+        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        s.restock();
+        Ok(s)
+    }
+    /// Пересчитать, как выглядят ящики, если что-то обыскали.
+    fn restock(&mut self) {
+        let stock = match &self.from {
+            Source::Net(c) => c.view().stock,
+            Source::Here(g) => g.opened.len() as u32,
+        };
+        if self.stock == Some(stock) {
+            return;
+        }
+        self.stock = Some(stock);
+        let mark = |c: Cell| {
+            let (opened, kept, bare) = match &self.from {
+                Source::Net(n) => {
+                    let v = n.view();
+                    (v.opened.contains(&c), v.kept.contains(&c), v.bare.contains(&c))
+                }
+                Source::Here(g) => (g.opened.contains(&c), g.kept(c), g.bare(c)),
+            };
+            match (opened, kept, bare) {
+                (true, true, _) => Mark::Kept,
+                (true, ..) => Mark::Empty,
+                (_, _, true) => Mark::Bare,
+                _ => Mark::Shut,
+            }
+        };
+        let mut new = Marks::default();
+        for b in &self.city().boxes {
+            let m = mark(b.0);
+            if m != Mark::Shut {
+                new.entry(home_of(b.0)).or_default().push((b.0, m));
+            }
+        }
+        for (a, b) in [(&new, &self.marks), (&self.marks, &new)] {
+            self.restocked.extend(a.iter().filter(|(k, l)| b.get(*k) != Some(*l)).flat_map(|(k, l)| l.iter().filter(|m| !b.get(k).is_some_and(|o| o.contains(m)))).map(|m| m.0));
+        }
+        self.marks = new;
+    }
+    /// Как выглядят тронутые ящики.
+    pub fn marks(&self) -> &Marks {
+        &self.marks
+    }
+    /// Забрать ящики, которые стали выглядеть иначе.
+    pub fn take_restocked(&mut self) -> Vec<Cell> {
+        std::mem::take(&mut self.restocked)
     }
 
     /// Кадр: отдать ввод, забрать новое состояние.
@@ -278,6 +334,7 @@ impl Session {
                 self.now = view(g);
             }
         }
+        self.restock();
     }
     /// Что со связью. У партии для снимков её нет.
     pub fn phase(&self) -> net::Phase {
