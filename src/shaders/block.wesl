@@ -34,6 +34,11 @@ fn noise(p: vec3<f32>) -> f32 {
 /// Наклон нормали по осям развёртки: вправо и вниз по грани.
 fn tilt(n: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
     if abs(n.y) > 0.5 {
+        // На скате «вниз» — вдоль ската, на полу — вдоль Z.
+        if abs(n.y) < 0.95 {
+            let right = normalize(vec3(n.z, 0.0, -n.x));
+            return normalize(n + right * d.x + cross(right, n) * d.y);
+        }
         return normalize(n + vec3(d.x, 0.0, d.y));
     }
     return normalize(n + cross(vec3(0.0, 1.0, 0.0), n) * d.x - vec3(0.0, d.y, 0.0));
