@@ -683,3 +683,39 @@ const WORKSHOP: [&str; 34] = [
     "«Коты у нас живут, трое. Зашипят на ворота, значит, за воротами кто-то стоит. Кормите их, пожалуйста. Инструмент в ящиках. Кладовщица Рузанна».",
     "«Дед, я нашёл твой верстак. Тиски снять не смог, они приржавели. Мелочь лежит в ящиках, крупное в железном шкафу. Я запомнил, как ты учил: взял, положи на место. Тимка».",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    /// Q-10: тексты не повторяются, дописаны, и вставки в них известные.
+    #[test]
+    fn texts_are_whole_and_differ() {
+        let names = ["эт", "кв", "день", "адрес", "машина", "рухнул", "цел"];
+        let mut seen = HashSet::new();
+        for t in ALL {
+            for text in t.texts() {
+                assert!(seen.insert(text), "{t:?}: дважды «{text}»");
+                assert!(!text.contains(['\u{2014}', '\u{2013}']), "{t:?}: тире в «{text}»");
+                assert!(text.ends_with(['.', '»']), "{t:?}: оборвано «{text}»");
+                for word in text.split('{').skip(1) {
+                    let name = word.split('}').next().unwrap_or("");
+                    assert!(names.contains(&name), "{t:?}: неизвестная вставка {{{name}}}");
+                }
+            }
+        }
+    }
+
+    /// G-10: в одном городе встречаются почти все виды историй, а не только написаны.
+    #[test]
+    fn one_city_has_many_kinds() {
+        for seed in [3, 11] {
+            let c = crate::City::new(seed);
+            // Записку узнают по самому длинному куску текста без вставок.
+            let piece = |text: &'static str| text.split(['{', '}']).step_by(2).max_by_key(|s| s.len()).unwrap_or(text);
+            let kinds: Vec<Tale> = ALL.into_iter().filter(|t| t.texts().iter().any(|text| c.notes.values().any(|n| n.0.contains(piece(text))))).collect();
+            assert!(kinds.len() >= 40, "сид {seed}: видов {}, нет {:?}", kinds.len(), ALL.iter().filter(|t| !kinds.contains(t)).collect::<Vec<_>>());
+        }
+    }
+}

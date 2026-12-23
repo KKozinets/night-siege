@@ -1,5 +1,6 @@
 //! Кварталы побогаче и подешевле есть в каждом городе и лежат не вперемешку.
 use citygen::*;
+use world::*;
 
 #[test]
 fn every_city_has_rich_and_poor_quarters() {
@@ -26,5 +27,33 @@ fn every_city_has_rich_and_poor_quarters() {
             assert_eq!(c.wealth(inside.0, inside.1), c.grade[i]);
         }
         assert_eq!(c.wealth(3, 3), 1);
+    }
+}
+
+/// Разница видна с улицы: в богатом квартале цветы, гранит и кованые заборы, в бедном их нет, зато есть забитые окна.
+/// Внутри богатых домов живут зажиточные семьи, и только там.
+#[test]
+fn rich_and_poor_quarters_look_different() {
+    for seed in 1..=4 {
+        let c = City::new(seed);
+        let grade = |r: Rect| c.wealth((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2) as usize;
+        // Дома, дома с цветами у стен, с гранитным или клинкерным низом, с заколоченным окном.
+        let mut n = [[0; 4]; 3];
+        for p in c.places.iter().filter(|p| matches!(p.kind, Kind::Flat | Kind::Village)) {
+            let near = || (p.r.z0 - 2..=p.r.z1 + 2).flat_map(|z| (p.r.x0 - 2..=p.r.x1 + 2).map(move |x| (x, z)));
+            let g = grade(p.r);
+            n[g][0] += 1;
+            n[g][1] += usize::from(near().filter(|&(x, z)| c.w.get([x, G + 1, z]) == B::Flowers).count() > 5);
+            n[g][2] += usize::from(near().filter(|&(x, z)| matches!(c.w.get([x, G + 1, z]), B::Granite | B::Clinker)).count() > 12);
+            n[g][3] += usize::from(near().any(|(x, z)| (G + 2..G + p.floors * FLOOR).any(|y| c.w.get([x, y, z]) == B::Planks)));
+        }
+        println!("сид {seed}: бедные {:?}, обычные {:?}, богатые {:?}", n[0], n[1], n[2]);
+        assert!(n[2][1] * 10 > n[2][0] * 6, "сид {seed}: цветы у {} богатых домов из {}", n[2][1], n[2][0]);
+        assert!(n[0][1] * 10 < n[0][0], "сид {seed}: цветы у {} бедных домов из {}", n[0][1], n[0][0]);
+        assert!(n[2][2] * 10 > n[2][0] * 6 && n[0][2] * 10 < n[0][0], "сид {seed}: гранит у {} богатых и {} бедных", n[2][2], n[0][2]);
+        assert!(n[0][3] * 5 > n[0][0] && n[2][3] == 0, "сид {seed}: доски на окнах у {} бедных и {} богатых", n[0][3], n[2][3]);
+        let rich: Vec<_> = c.boxes.iter().filter(|b| b.2 == Theme::Rich).collect();
+        assert!(rich.len() > 500, "сид {seed}: ящиков зажиточных семей {}", rich.len());
+        assert!(rich.iter().all(|b| c.place_at(b.0).is_none_or(|p| grade(c.places[p].r) == 2)), "сид {seed}: зажиточная семья в чужом квартале");
     }
 }

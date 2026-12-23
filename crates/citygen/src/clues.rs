@@ -105,9 +105,9 @@ impl City {
         while left > 0 && !can.is_empty() {
             let k = self.r.range(0, can.len() as i32) as usize;
             let &(_, i, j, at) = can.swap_remove(k);
-            // Дом или его соседа могло снести, пролом могло заставить.
-            let whole = [i, j].iter().all(|&k| self.places[k].kind == Kind::Flat) && self.w.stand(at) || tale == Tale::Passage && self.w.stand(at);
-            if !whole || used.contains(&i) || self.places[j].kind != Kind::Flat {
+            // Дом или его соседа могло снести, пролом могло заставить, а на иную крышу не попасть.
+            let whole = [i, j].iter().all(|&k| self.places[k].kind == Kind::Flat) && self.w.stand(at) && (tale != Tale::Plank || self.roof_way(at));
+            if !whole || used.contains(&i) {
                 continue;
             }
             let words = vec![("эт", ((at[1] - G - 1) / FLOOR + 1).to_string()), ("адрес", self.address(j))];
@@ -116,6 +116,25 @@ impl City {
                 left -= 1;
             }
         }
+    }
+
+    /// На крышу у этой доски есть выход: будка с дверью, люк или лестница по стене.
+    fn roof_way(&self, at: Cell) -> bool {
+        let (mut seen, mut q) = (HashSet::from([at]), vec![at]);
+        while let Some(c) = q.pop() {
+            if self.by_door(c[0], c[1], c[2], 1) {
+                return true;
+            }
+            for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                if let Some(n) = [0, 1, -1].iter().map(|y| [c[0] + a, c[1] + y, c[2] + b]).find(|n| self.w.stand(*n))
+                    && seen.len() < 1500
+                    && seen.insert(n)
+                {
+                    q.push(n);
+                }
+            }
+        }
+        false
     }
 
     /// Квартира без чужих тайников и гнёзд, не ниже этажа low.

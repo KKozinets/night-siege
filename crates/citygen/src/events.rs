@@ -229,7 +229,7 @@ impl City {
             }
             // Диван и железный лист занимают не одну клетку.
             if s.rem_euclid(2) == 0 {
-                low = self.r.pick(&[B::WoodD, B::WoodD, B::Sofa, B::Metal, B::Stove, B::Wood]);
+                low = self.r.pick(&[B::WoodD, B::Sofa, B::Sofa, B::Metal, B::Stove, B::Wood]);
             }
             let top = if matches!(low, B::Sofa | B::Stove) { self.r.pick(&[B::Table, B::WoodD]) } else { self.r.pick(&[B::WoodD, B::WoodD, B::Wood, B::Metal, B::Table]) };
             self.w.put(x, G + 1, z, low);
@@ -356,10 +356,30 @@ impl City {
         let others: Vec<Rect> = self.places.iter().enumerate().filter(|(j, q)| *j != i && q.r.x0 <= r.x1 + 9 && q.r.x1 >= r.x0 - 9 && q.r.z0 <= r.z1 + 9 && q.r.z1 >= r.z0 - 9).map(|(_, q)| q.r).collect();
         let taken = |x: i32, z: i32| others.iter().any(|q| q.has(x, z));
         let top = G + floors * FLOOR + 14;
+        // Обломки перекрытий кончаются двумя этажами ниже крыш: упав на них сверху, человек уже не выбрался бы.
+        // Крыша соседа у самой стены бывает и террасой ниже остальной.
+        let beside: Vec<(i32, i32)> = if along_x { (r.z0..=r.z1).flat_map(|z| [(r.x0 - 1, z), (r.x1 + 1, z)]).collect() } else { (r.x0..=r.x1).flat_map(|x| [(x, r.z0 - 1), (x, r.z1 + 1)]).collect() };
+        let level = beside.iter().filter(|c| taken(c.0, c.1)).filter_map(|&(x, z)| (G..NY - 1).rev().find(|&y| self.w.get([x, y, z]) != B::Air)).map(|y| (y - G) / FLOOR).min().unwrap_or(floors).min(floors);
+        let high = G + (level - 2) * FLOOR + 2;
         let wall = self.w.get([r.x0, G + 1, r.z0]);
         // До ближайшего соседа и до фасада.
         let side = |x: i32, z: i32| if along_x { (x - r.x0).min(r.x1 - x) } else { (z - r.z0).min(r.z1 - z) };
         let front = |x: i32, z: i32| if along_x { (z - r.z0).min(r.z1 - z) } else { (x - r.x0).min(r.x1 - x) };
+        // Проломы, что вели к соседу, заложены: иначе человек шагнёт из них на обломок, с которого нет пути.
+        for &(x, z) in beside.iter().filter(|c| taken(c.0, c.1)) {
+            for y in G + 1..G + floors * FLOOR {
+                if matches!(self.w.get([x, y, z]), B::Air | B::Glass) {
+                    self.w.put(x, y, z, wall);
+                }
+            }
+        }
+        // Обломки держатся только на стене соседа: где он уже или сдвинут, там пусто.
+        let held = |x: i32, z: i32, first: bool| match (along_x, first) {
+            (true, true) => taken(r.x0 - 1, z),
+            (true, false) => taken(r.x1 + 1, z),
+            (false, true) => taken(x, r.z0 - 1),
+            (false, false) => taken(x, r.z1 + 1),
+        };
         let noise = self.r.0;
         let rough = |a: i32, b: i32, n: i32| (Rng::new(noise ^ ((a as u64) << 20) ^ ((b as u64) << 2)).next() >> 33) as i32 % n;
 
@@ -369,11 +389,8 @@ impl City {
                 let (t, e) = (side(x, z), front(x, z));
                 let k = if along_x { z } else { x };
                 let first = if along_x { x - r.x0 < r.x1 - x } else { z - r.z0 < r.z1 - z };
-                for y in G - 3..G {
-                    if !self.w.get([x, y, z]).solid() || self.w.get([x, y, z]).loot() {
-                        self.w.put(x, y, z, B::Concrete);
-                    }
-                }
+                // Подвал засыпан доверху.
+                (G - 3..G).for_each(|y| self.w.put(x, y, z, B::Concrete));
                 if !self.w.get([x, G, z]).solid() || self.w.get([x, G, z]).floor() {
                     self.w.put(x, G, z, B::Concrete);
                 }
@@ -381,13 +398,13 @@ impl City {
                     let b = self.w.get([x, y, z]);
                     let f = (y - G) / FLOOR;
                     let slab = (y - G) % FLOOR == 0;
-                    let stays = if t == 0 {
-                        // Глухая стена, общая с соседом, стоит вся.
-                        y <= G + floors * FLOOR + 1
+                    let stays = held(x, z, first) && if t == 0 {
+                        // Глухая стена, общая с соседом.
+                        y <= high
                     } else if e == 0 {
-                        y <= G + (floors * FLOOR * (4 - t)).max(0) / 4 + rough(t, y / 3, 3) - 1
+                        y <= G + ((high - G) * (4 - t)).max(0) / 4 + rough(t, 0, 3) - 1
                     } else {
-                        y >= G + 2 * FLOOR && t <= rough(f * 2 + i32::from(first), k / 3, 4) && (slab || b == B::Wallpaper && t == 1)
+                        (G + 2 * FLOOR..=high).contains(&y) && t <= rough(f * 2 + i32::from(first), k / 3, 4) && (slab || b == B::Wallpaper && t == 1)
                     };
                     let keep = stays && b.solid() && !b.loot() && !matches!(b, B::Door | B::Locked | B::Boards | B::Glass | B::Stair | B::Ladder) && !(b == B::Wallpaper && t > 1);
                     if !keep {
@@ -435,7 +452,9 @@ impl City {
                 let out = -front(x, z);
                 let wide = -side(x, z);
                 let v = 3.2 - out.max(wide * 2) as f32 * 0.55 + bump * 0.45;
-                if v >= 1.0 && self.flat_ground(x, z, 6) && !self.by_door(x, G + 1, z, 2) && !self.pitted(x, z) {
+                // Ящик и багажник не заваливаем: к ним потом не подойти.
+                let goods = (-1..=1).any(|a| (-1..=1).any(|b| self.w.get([x + a, G + 1, z + b]).loot()));
+                if v >= 1.0 && !goods && self.flat_ground(x, z, 6) && !self.by_door(x, G + 1, z, 2) && !self.pitted(x, z) {
                     h.insert((x, z), (v as i32).clamp(1, 3));
                 }
             }

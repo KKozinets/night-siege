@@ -3,7 +3,7 @@
 use crate::{
     Phase,
     blocks::full,
-    figure::{self, ARM, GRIP, HIP, LEG, NECK, PARTS, PEOPLE, POLICE, Part, ROT, SETS, SOLDIER, SHOULDER, SPINE, THIGH},
+    figure::{self, ARM, GRIP, HIP, LEG, LODS, NECK, PARTS, PEOPLE, POLICE, Part, ROT, SETS, SOLDIER, SHOULDER, SPINE, THIGH},
     look::{ModelSkin, tag},
     session::{Session, melee},
 };
@@ -14,8 +14,13 @@ use world::{NY, cell};
 
 /// Дальше этого тел не рисуем: фигурка меньше нескольких точек и тонет в тумане.
 const FAR: f32 = 170.0;
-/// Ближе — подробные части, дальше — простые и без собственной тени в самой дали.
+/// Ближе — подробные части, дальше — простые, ещё дальше — самые простые.
 const NEAR: f32 = 20.0;
+const AWAY: f32 = 45.0;
+/// Какие части нужны на этом расстоянии. was — какие сейчас: обратно меняем с запасом, чтобы не мигали.
+fn lod(far: f32, was: usize) -> usize {
+    [NEAR, AWAY].iter().enumerate().filter(|(k, edge)| far >= **edge + if was <= *k { 3.0 } else { 0.0 }).count()
+}
 /// С этого номера идут фигуры проверочного снимка.
 const SHOW: u32 = 1 << 20;
 /// От колена до подошвы.
@@ -38,8 +43,8 @@ struct Figure {
     spill: f32,
     weapon: Option<Item>,
     set: usize,
-    /// Подробные сейчас части или простые.
-    fine: bool,
+    /// Какие сейчас части: 0 — самые подробные.
+    lod: usize,
     /// Место в прошлом кадре: шаг считается по пройденному пути, поэтому ноги не скользят.
     was: Vec3,
     phase: f32,
@@ -73,8 +78,8 @@ struct Figure {
 
 #[derive(Resource)]
 struct Wardrobe {
-    /// Наряд, вблизи и вдали, часть.
-    sets: Vec<[[Handle<Mesh>; PARTS]; 2]>,
+    /// Наряд, подробность, часть.
+    sets: Vec<[[Handle<Mesh>; PARTS]; LODS]>,
     /// Оружие в руке, по номеру предмета.
     arms: Vec<Option<Handle<Mesh>>>,
     pools: [Handle<Mesh>; 3],
@@ -120,7 +125,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, bree
         Who::Body(i) => (attire(i, breed), None),
         Who::Person(k) => (PEOPLE + k % (SETS - PEOPLE), Some(k)),
     };
-    let parts: [Entity; PARTS] = std::array::from_fn(|k| commands.spawn((Mesh3d(w.sets[set][1][k].clone()), MeshMaterial3d(skin.0.clone()), MeshTag::default(), Transform::default())).id());
+    let parts: [Entity; PARTS] = std::array::from_fn(|k| commands.spawn((Mesh3d(w.sets[set][LODS - 1][k].clone()), MeshMaterial3d(skin.0.clone()), MeshTag::default(), Transform::default())).id());
     use Part::*;
     let id = |p: Part| parts[p as usize];
     for (up, down) in [(Pelvis, Chest), (Chest, Head), (Chest, ArmL), (Chest, ArmR), (ArmL, ForeL), (ArmR, ForeR), (ThighL, ShinL), (ThighR, ShinR), (Pelvis, ThighL), (Pelvis, ThighR)] {
@@ -133,7 +138,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, bree
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
     commands.entity(id(ForeR)).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
-    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, fine: false, was: at, phase, yaw: f32::NAN, turn: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
+    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, lod: LODS - 1, was: at, phase, yaw: f32::NAN, turn: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
 }
 
 /// Что фигура делает сейчас.
@@ -479,12 +484,11 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
                 commands.entity(e).insert(mark.clone());
             }
         }
-        let far = p.at.distance(eye);
-        let fine = far < NEAR + if f.fine { 3.0 } else { 0.0 };
-        if fine != f.fine {
-            f.fine = fine;
+        let need = lod(p.at.distance(eye), f.lod);
+        if need != f.lod {
+            f.lod = need;
             for (k, e) in f.parts.into_iter().enumerate() {
-                commands.entity(e).insert(Mesh3d(w.sets[f.set][usize::from(!fine)][k].clone()));
+                commands.entity(e).insert(Mesh3d(w.sets[f.set][need][k].clone()));
             }
         }
         if f.weapon != held {
@@ -619,6 +623,13 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// На границе подробность не мигает: чтобы стать проще, надо отойти дальше, чем нужно, чтобы стать подробнее.
+    #[test]
+    fn detail_does_not_flicker() {
+        assert_eq!([5.0, 30.0, 100.0].map(|d| lod(d, 2)), [0, 1, 2]);
+        assert_eq!([21.0, 46.0].map(|d| (lod(d, 0), lod(d, 2))), [(0, 1), (1, 2)]);
+    }
 
     /// Кисть приходит в заданную точку, куда бы ни тянулись.
     #[test]

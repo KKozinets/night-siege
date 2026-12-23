@@ -394,7 +394,10 @@ impl City {
             }
             let i = self.r.range(0, posts.len() as i32) as usize;
             let (x, z) = posts.swap_remove(i);
-            left -= self.checkpoint(x, z) as i32;
+            // Два поста у одного въезда ни к чему.
+            if self.events.iter().all(|(_, c)| (c[0] - x).abs().max((c[2] - z).abs()) > 30) {
+                left -= self.checkpoint(x, z) as i32;
+            }
         }
     }
 
