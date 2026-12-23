@@ -20,6 +20,7 @@ mod echo;
 mod effects;
 mod figure;
 mod fittings;
+mod guide;
 mod home;
 mod hud;
 mod icons;
