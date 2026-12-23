@@ -35,6 +35,7 @@ impl Horde {
                 b.want = None;
             }
         }
+        self.rings(env, humans);
         let eyes = env.tune.eyes.clone();
         let mut sees_any = vec![false; humans.len()];
         let mut lost = vec![false; humans.len()];

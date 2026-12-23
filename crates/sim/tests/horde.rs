@@ -271,6 +271,44 @@ fn uniforms_are_tougher() {
     assert!(armed * 5 < street.count(), "на улицах слишком много военных: {armed}");
 }
 
+/// Вокруг стоящего человека толпа встаёт кругом: никто не стоит друг в друге, лишние ждут поодаль.
+#[test]
+fn crowd_makes_a_ring() {
+    let mut all = vec![];
+    for seed in 1..7 {
+        let mut g = Game::new(seed);
+        let (c, yaw) = field(&g);
+        let n = 14;
+        g.horde.bodies.truncate(n);
+        g.players[0].p = mid(c);
+        // Все приходят с одной стороны.
+        for k in 0..n {
+            let p = [mid(c)[0] - math::sin(yaw) * (9.0 + k as f32 * 0.5), c[1] as f32, mid(c)[2] - math::cos(yaw) * (9.0 + k as f32 * 0.5)];
+            let n = g.nav.snap(cell(p)).unwrap();
+            g.horde.put(k, mid(g.nav.cells[n as usize]), n, 0);
+        }
+        let (mut stacked, mut looks, mut sides) = (0, 0, std::collections::BTreeSet::new());
+        for t in 0..60 {
+            run(&mut g, 0.25, Input { yaw, ..Default::default() });
+            g.players[0].hp = 100.0;
+            g.players[0].health = Health::default();
+            if t < 32 {
+                continue;
+            }
+            let near: Vec<V3> = g.horde.bodies.iter().map(|b| b.p).filter(|p| dist(*p, mid(c)) < 5.0).collect();
+            looks += near.len();
+            stacked += near.iter().enumerate().filter(|(a, p)| near.iter().enumerate().any(|(b, q)| *a != b && dist(**p, *q) < 0.45)).count();
+            for p in near.iter().filter(|p| dist(**p, mid(c)) < 2.2) {
+                sides.insert(((math::atan2(p[0] - mid(c)[0], p[2] - mid(c)[2]) / std::f32::consts::FRAC_PI_4).round() as i32).rem_euclid(8));
+            }
+        }
+        all.push((sides.len(), stacked as f32 / looks.max(1) as f32));
+    }
+    println!("сторон из восьми и доля стоящих друг в друге: {all:?}");
+    assert!(all.iter().filter(|a| a.0 >= 6).count() >= 5, "подошли с одной стороны: {all:?}");
+    assert!(all.iter().filter(|a| a.1 < 0.25).count() >= 5, "стоят друг в друге: {all:?}");
+}
+
 /// Частыми слабыми ударами нельзя держать тело оглушённым: между ними оно успевает ударить.
 #[test]
 fn blows_do_not_lock_a_body() {

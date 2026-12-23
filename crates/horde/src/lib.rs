@@ -10,6 +10,7 @@ mod lairs;
 mod news;
 mod pack;
 mod path;
+mod ring;
 mod save;
 mod sense;
 mod tuning;

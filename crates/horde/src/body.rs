@@ -1,9 +1,8 @@
 //! Одно тело: как оно ходит, ломает двери, бьёт и что делает без приказа.
 use crate::*;
+use ring::{LANE, NEAR, Spot, settle};
 use std::collections::VecDeque;
 
-/// Ближе стольких шагов обходить уже поздно: бросаются все.
-const NEAR: u16 = 8;
 /// После удара тело собирается с силами: в эту щель человек бьёт в ответ или вырывается.
 const AGAIN: f32 = 0.7;
 /// Скорость на приставной и пожарной лестнице. Человек лезет со скоростью 2.8.
@@ -74,6 +73,9 @@ pub struct Body {
     pace: f32,
     /// В какую сторону тело обходит человека в этой погоне. None — идёт прямо.
     flank: Option<Side>,
+    /// Место у цели погони. Считается заново каждый шаг.
+    #[serde(skip)]
+    pub(crate) spot: Option<Spot>,
 }
 impl Body {
     // 6.28 вместо TAU оставлено намеренно: смена числа меняет все партии на всех сидах.
@@ -108,6 +110,7 @@ impl Body {
             turn: r.f() * 6.28,
             pace: 0.86 + r.f() * 0.26,
             flank: None,
+            spot: None,
         }
     }
     /// Тело этого вида, со своим запасом здоровья.
@@ -190,36 +193,56 @@ impl Horde {
                 if reaches(b, 1.45) && b.sees {
                     if b.recover <= 0.0 && !crowded {
                         b.hit = 0.5;
+                        return;
                     }
-                    return;
+                    // Бить пока нельзя: дотягивается отсюда, но дорогу другим освобождает.
+                    if b.spot.is_none_or(|s| s.cell == b.node) {
+                        settle(b, env.nav.cells[b.node as usize], dt);
+                        return;
+                    }
                 }
                 let c = &self.chase[k];
-                // В обход идут, пока не дошли до своей стороны и пока до человека ещё далеко.
-                if let Some(s) = b.flank {
-                    let side = &c.sides[s as usize];
-                    let here = side.field.get(b.node as usize).copied().unwrap_or(FAR);
-                    let near = c.field.get(b.node as usize).copied().unwrap_or(FAR);
-                    if here <= 2 || near < NEAR || here == FAR || here > near.saturating_add(26) {
-                        b.flank = None;
-                    }
-                }
-                let field = b.flank.map_or(&c.field, |s| &c.sides[s as usize].field);
-                let at = field.get(b.node as usize).copied().unwrap_or(FAR);
-                if at == FAR {
-                    // Человек недосягаем: идёт к месту, где его видели.
-                    // Дороги не нашлось — следующая попытка не сразу: поиск по всему городу дорог.
-                    b.rest -= dt;
-                    if b.path.is_empty() && b.rest <= 0.0 {
-                        b.want = reach(env.nav, env.links, cell(last)).filter(|&n| n != b.node);
+                if let Some(s) = b.spot {
+                    (b.flank, b.want) = (None, None);
+                    if s.cell == b.node {
+                        // Дверь ломают те, кто до неё достаёт, остальные стоят позади.
+                        b.path.clear();
+                        match s.door.filter(|&d| shut(env.city.w.get(env.nav.cells[d as usize]))) {
+                            Some(d) => b.path.push(d),
+                            None => {
+                                settle(b, env.nav.cells[b.node as usize], dt);
+                                return;
+                            }
+                        }
                     }
                 } else {
-                    let near = env.nav.near[b.node as usize];
-                    // Из равных дорог тело каждые несколько клеток берёт то одну, то другую: погоня идёт веером, а не цепочкой.
-                    let next = near.into_iter().filter(|&n| n != NONE).min_by_key(|&n| (field.get(n as usize).copied().unwrap_or(FAR), mark(i, n / 6)));
-                    b.path.clear();
-                    b.want = None;
-                    if let Some(n) = next.filter(|&n| field[n as usize] < at) {
-                        b.path.push(n);
+                    // В обход идут, пока не дошли до своей стороны и пока до человека ещё далеко.
+                    if let Some(s) = b.flank {
+                        let side = &c.sides[s as usize];
+                        let here = side.field.get(b.node as usize).copied().unwrap_or(FAR);
+                        let near = c.field.get(b.node as usize).copied().unwrap_or(FAR);
+                        if here <= 2 || near < NEAR || here == FAR || here > near.saturating_add(26) {
+                            b.flank = None;
+                        }
+                    }
+                    let field = b.flank.map_or(&c.field, |s| &c.sides[s as usize].field);
+                    let at = field.get(b.node as usize).copied().unwrap_or(FAR);
+                    if at == FAR {
+                        // Человек недосягаем: идёт к месту, где его видели.
+                        // Дороги не нашлось — следующая попытка не сразу: поиск по всему городу дорог.
+                        b.rest -= dt;
+                        if b.path.is_empty() && b.rest <= 0.0 {
+                            b.want = reach(env.nav, env.links, cell(last)).filter(|&n| n != b.node);
+                        }
+                    } else {
+                        let near = env.nav.near[b.node as usize];
+                        // Из равных дорог тело каждые несколько клеток берёт то одну, то другую: погоня идёт веером, а не цепочкой.
+                        let next = near.into_iter().filter(|&n| n != NONE).min_by_key(|&n| (field.get(n as usize).copied().unwrap_or(FAR), mark(i, n / 6)));
+                        b.path.clear();
+                        b.want = None;
+                        if let Some(n) = next.filter(|&n| field[n as usize] < at) {
+                            b.path.push(n);
+                        }
                     }
                 }
                 pace.chase
@@ -379,7 +402,7 @@ impl Horde {
         }
         // На просторе каждый держится своей полосы, в дверях и коридорах — середины.
         let wide = !matches!(block, B::Door | B::DoorOpen) && env.nav.near[next as usize][..4].iter().all(|n| *n != NONE);
-        let k = if matches!(block, B::Door | B::DoorOpen) { 0.0 } else if wide { 1.5 } else { 0.8 };
+        let k = if matches!(block, B::Door | B::DoorOpen) { 0.0 } else if b.spot.is_some() { LANE } else if wide { 1.5 } else { 0.8 };
         let to = [c[0] as f32 + 0.5 + b.off[0] * k, c[1] as f32, c[2] as f32 + 0.5 + b.off[1] * k];
         let v = [to[0] - b.p[0], to[2] - b.p[2]];
         let l = (v[0] * v[0] + v[1] * v[1]).sqrt();
