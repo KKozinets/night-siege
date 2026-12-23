@@ -36,7 +36,9 @@ fn idle_bodies_wander() {
         }
     }
     let (walking, close) = (walking as f32 / all as f32, close as f32 / all as f32);
-    let moved = g.horde.bodies.iter().zip(&from).filter(|(b, p)| dist(b.p, **p) > 10.0).count() as f32 / from.len() as f32;
+    // Жильцы больниц, вокзала и других людных мест никуда не уходят по замыслу: считаем уличных.
+    let street = || g.horde.bodies.iter().zip(&from).filter(|(b, _)| !g.horde.groups[b.group].lair);
+    let moved = street().filter(|(b, p)| dist(b.p, **p) > 10.0).count() as f32 / street().count() as f32;
     println!("идут {walking:.2}, вплотную {close:.2}, ушли дальше десяти клеток {moved:.2}");
     assert!((0.3..0.9).contains(&walking), "идут {walking}");
     assert!(close < 0.15, "вплотную {close}");
