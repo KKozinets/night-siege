@@ -827,6 +827,31 @@ fn net_view(c: &Client) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Обыскали ящик: он один просится на перестройку и выглядит обысканным, вынесенные видны с начала.
+    #[test]
+    fn searched_box_is_redrawn_alone() {
+        let mut s = Session::here(Setup::new(3, &Rules::standard())).unwrap();
+        let look = |s: &Session, c: Cell| s.marks().get(&home_of(c)).and_then(|l| l.iter().find(|m| m.0 == c)).map_or(Mark::Shut, |m| m.1);
+        let Source::Here(g) = &s.from else { unreachable!() };
+        let bare = g.c.boxes.iter().map(|b| b.0).find(|c| g.bare(*c)).unwrap();
+        let mut full: Vec<Cell> = g.loot.iter().filter(|l| !l.1.is_empty()).map(|l| *l.0).collect();
+        full.sort_unstable();
+        assert_eq!((look(&s, bare), look(&s, full[0])), (Mark::Bare, Mark::Shut));
+        s.take_restocked();
+        for (n, take) in [(0, false), (1, true)] {
+            let Source::Here(g) = &mut s.from else { unreachable!() };
+            g.opened.insert(full[n]);
+            if take {
+                g.loot.get_mut(&full[n]).unwrap().clear();
+            }
+            s.restock();
+            assert_eq!(s.take_restocked(), [full[n]]);
+            assert_eq!(look(&s, full[n]), if take { Mark::Empty } else { Mark::Kept });
+        }
+        s.restock();
+        assert!(s.take_restocked().is_empty());
+    }
     use sim::ITEMS;
 
     fn man() -> (Player, Rules) {
