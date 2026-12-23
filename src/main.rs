@@ -33,11 +33,13 @@ mod input;
 mod keeper;
 mod keys;
 mod kit;
+mod list;
 mod litter;
 mod lobby;
 mod logbook;
 mod look;
 mod map;
+mod marks;
 mod measure;
 mod menu;
 mod mesher;
@@ -47,6 +49,7 @@ mod plane;
 mod player;
 mod props;
 mod quality;
+mod quest;
 mod relief;
 mod screens;
 mod sculpt;
@@ -168,7 +171,7 @@ fn capture(screen: Res<Screen>, curtain: Query<(), With<canvas::Curtain>>, s: Op
         }
     }
     // Одиночная партия на паузе стоит. Пока строится город, время тоже не копится.
-    let still = playing && (hidden || matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings)) && s.as_ref().is_some_and(|s| s.pausable());
+    let still = playing && (hidden || matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings | Screen::Letter)) && s.as_ref().is_some_and(|s| s.pausable());
     if still != time.is_paused() {
         if still { time.pause() } else { time.unpause() }
         if let Some(mut s) = s {
@@ -225,7 +228,7 @@ fn main() -> AppExit {
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
         .add_plugins(((quality::plugin, canvas::plugin), look::plugin, chunks::plugin, player::plugin, (sky::plugin, water::plugin), bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
-        .add_plugins((signs::plugin, dust::plugin, din::plugin, plane::plugin, airfield::plugin))
+        .add_plugins((signs::plugin, marks::plugin, list::plugin, dust::plugin, din::plugin, plane::plugin, airfield::plugin))
         .insert_resource(settings::Open(args.tab))
         .add_plugins(touch::plugin(args.touch, args.notch))
         .add_systems(OnEnter(Phase::Loading), load)

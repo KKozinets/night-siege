@@ -8,6 +8,7 @@ use crate::{
     icons::{Glyph, Icons},
     input::{Controls, DIGITS},
     keys::Action,
+    list::Goal,
     menu::Page,
     session::{Me, Session, melee},
     settings::Settings,
@@ -321,7 +322,7 @@ fn read(
     time: Res<Time<Real>>,
     (phase, mut screen, s): (Res<State<Phase>>, ResMut<Screen>, Option<Res<Session>>),
     window: Single<(Entity, &mut Window)>,
-    (pads, cells): (Query<(&Shown, &ComputedNode, &UiGlobalTransform)>, Query<(&Cell, &ComputedNode, &UiGlobalTransform)>),
+    (pads, cells, goal): (Query<(&Shown, &ComputedNode, &UiGlobalTransform)>, Query<(&Cell, &ComputedNode, &UiGlobalTransform)>, Query<(&ComputedNode, &UiGlobalTransform), With<Goal>>),
     mut lists: Query<(Entity, &mut ScrollPosition, &ComputedNode, &UiGlobalTransform, &InheritedVisibility), With<Scroll>>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
@@ -452,6 +453,11 @@ fn read(
                 Role::Pad(k)
             }
             (_, Some(k)) if play => Role::Cell(k),
+            // Строка цели сама и есть кнопка списка.
+            _ if play && goal.iter().any(|g| on(g.0, g.1)) => {
+                want.push(KeyCode::KeyL);
+                Role::Spent
+            }
             _ if play && at.x < m.window.width() * 0.42 && !h.fingers.iter().any(|f| f.role == Role::Stick) => Role::Stick,
             _ if play => Role::Look,
             _ if first => {
@@ -589,7 +595,7 @@ fn draw(
     for (p, mut n, mut line, mut back) in &mut pads {
         let pad = &PADS[p.0];
         let on = match pad.when {
-            When::Sheet => open(&[Screen::Bag, Screen::Journal, Screen::Map]),
+            When::Sheet => open(&[Screen::Bag, Screen::Journal, Screen::Map, Screen::Letter, Screen::List]),
             When::Bag => open(&[Screen::Bag]),
             When::Page => open(&[Screen::Help, Screen::Settings]) || *phase.get() == Phase::Menu && menu.page != Page::Home,
             When::Loading => *phase.get() == Phase::Loading,

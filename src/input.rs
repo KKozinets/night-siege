@@ -33,7 +33,7 @@ pub const HELP: [(&[Hold], &str); 22] = [
     (&[Own(Action::Board), Own(Action::Way)], "Прибить доску. Открыть запертое другим способом"),
     (&[Own(Action::Light)], "Фонарик: видно вам, видно и вас"),
     (&[Own(Action::Sleep)], "Лечь спать"),
-    (&[Own(Action::Look)], "Осмотреть себя: держать"),
+    (&[Own(Action::Look)], "Осмотреть себя и куда идти: держать"),
     (&[Own(Action::Strike)], "Ударить, выстрелить. Лук: держать и отпустить"),
     (&[Own(Action::Throw), Own(Action::Toss)], "Бросить. Выбрать, что бросать"),
     (&[Own(Action::Reload)], "Перезарядить, убрать осечку"),
@@ -43,7 +43,7 @@ pub const HELP: [(&[Hold], &str); 22] = [
     (&[Own(Action::Eat), Own(Action::Drink), Own(Action::Heal)], "Поесть, попить, лечиться"),
     (&[Own(Action::Bag)], "Сумка: время идёт, пока она открыта"),
     (&[Own(Action::Drop)], "Выбросить то, что в руках или выбрано в сумке"),
-    (&[Own(Action::Journal)], "Записки"),
+    (&[Own(Action::Journal), Own(Action::List)], "Записки. Что нужно для побега"),
     (&[Own(Action::Map)], "Карта города: где вы и остальные"),
     (&[Fixed("Esc")], "Пауза"),
 ];

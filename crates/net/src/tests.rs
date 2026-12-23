@@ -397,6 +397,41 @@ impl Wire for Cut {
     }
 }
 
+/// Список побега один на всех: взял один, видят оба, письмо есть у каждого. Кто вернулся после обрыва, видит то же самое.
+#[test]
+fn list_is_shared() {
+    let inside = Inside::default();
+    let s = Server::start(inside.hosting("список", 1)).unwrap();
+    let mut cs = vec![join(&s, "Аня"), join(&s, "Боря")];
+    begin(&mut cs);
+    let (a, b) = (cs[0].view().k, cs[1].view().k);
+    let letter = cs[0].city().unwrap().field.letter.clone();
+    wait(&mut cs, "письмо у обоих", |cs| cs.iter().all(|c| c.view().me.journal.first().is_some_and(|n| n.0 == letter)));
+
+    // Двое берут разные вещи одновременно.
+    let relics = cs[0].city().unwrap().field.relics.clone();
+    let at = [citygen::Need::Magneto, citygen::Need::Battery].map(|n| relics.iter().position(|r| r.need == n).unwrap());
+    let spots = at.map(|i| relics[i].at);
+    inside.ask(move |g| {
+        g.horde.bodies.clear();
+        for (k, c) in [(a, spots[0]), (b, spots[1])] {
+            g.players[k].p = [c[0] as f32 + 0.5, c[1] as f32, c[2] as f32 + 0.5];
+        }
+    });
+    let down = |_: usize| Input { pitch: -1.5, press: true, ..Default::default() };
+    let both = |c: &Client| c.view().story.as_ref().is_some_and(|v| v.found[at[0]] == Some(a as u8) && v.found[at[1]] == Some(b as u8) && v.held.len() == 2);
+    assert!(spin(&mut cs, WAIT, down, |cs| cs.iter().all(both)), "{:?}", cs[0].view().story);
+    assert_eq!(cs[0].view().story, cs[1].view().story);
+
+    // Боря пропал: его аккумулятор лежит на земле, и на карте есть его место. Вернулся — список тот же.
+    let ticket: Ticket = cs[1].ticket().unwrap().to_string().parse().unwrap();
+    cs.pop();
+    wait(&mut cs, "вещь осталась в городе", |cs| cs[0].view().story.as_ref().is_some_and(|v| v.held.len() == 1 && v.marks.iter().any(|m| m.0 == citygen::Need::Battery && dist(mid(m.1), mid(spots[1])) < 3.0)));
+    cs.push(Client::over(udp(), ticket.addr, "Боря", Rules::standard(), Some(ticket.token)));
+    wait(&mut cs, "вернулся к тому же списку", |cs| cs[1].phase() == Phase::Playing && cs[1].view().story.is_some() && cs[1].view().story == cs[0].view().story);
+    assert!(cs[1].view().me.journal.first().is_some_and(|n| n.0 == letter));
+}
+
 /// Игра упала и запущена снова (пропуск), потом пропала сеть (сам): то же место, те же вещи, тот же мир.
 #[test]
 fn drop_and_return() {

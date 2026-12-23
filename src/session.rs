@@ -238,6 +238,8 @@ pub struct Stage {
     pub plane: Option<u8>,
     /// Улей говорит эти слова.
     pub say: Option<String>,
+    /// Насколько далеко зашёл побег, см. `quest::sample`.
+    pub story: Option<u8>,
 }
 
 /// Откуда берётся партия.
@@ -257,6 +259,8 @@ pub struct Session {
     stock: Option<u32>,
     /// Ящики, которые стали выглядеть иначе.
     restocked: Vec<Cell>,
+    /// Сводка сюжета, подставленная для снимка.
+    staged: Option<sim::StoryView>,
 }
 
 impl Session {
@@ -266,7 +270,7 @@ impl Session {
         c.take_fx();
         let mut now = net_view(&c);
         [now.people[now.k].yaw, now.people[now.k].pitch] = c.look();
-        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None };
         s.restock();
         s
     }
@@ -275,7 +279,7 @@ impl Session {
     pub fn here(setup: Setup) -> Result<Self, String> {
         let game = Game::start(setup, Rules::standard())?;
         let now = view(&game);
-        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None };
         s.restock();
         Ok(s)
     }
@@ -340,6 +344,7 @@ impl Session {
                 // События для разума улья забирает hive; без него список не должен расти.
                 g.events.clear();
                 self.now = view(g);
+                self.now.story = self.staged.clone().or(self.now.story.take());
             }
         }
         self.restock();
@@ -378,6 +383,10 @@ impl Session {
         }
     }
 
+    /// Сколько секунд мотор самолёта греется целиком.
+    pub fn warming(&self) -> f32 {
+        self.parts().1.story.motor.warm
+    }
     /// Номер своего игрока в `View::people`.
     pub fn me(&self) -> usize {
         self.now.k
@@ -583,6 +592,11 @@ impl Session {
             g.harm(0, 1000.0, sim::Cause::Thirst);
         }
         self.now = view(g);
+        if let Some(far) = s.story {
+            // Сводка для снимка держится, пока её не заменит новая расстановка.
+            self.staged = Some(crate::quest::sample(self.city(), far));
+        }
+        self.now.story = self.staged.clone().or(self.now.story.take());
     }
 }
 

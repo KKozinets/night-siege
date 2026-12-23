@@ -46,6 +46,7 @@ pub enum Action {
     Drop,
     Journal,
     Map,
+    List,
 }
 use Action::*;
 
@@ -60,7 +61,7 @@ pub enum Bind {
 }
 use Bind::{Key, Mouse};
 
-const N: usize = Map as usize + 1;
+const N: usize = List as usize + 1;
 /// Действия по порядку перечисления: имя в файле, название для игрока, обычная клавиша.
 const ALL: [(Action, &str, &str, Bind); N] = [
     (Ahead, "ahead", "Идти вперёд", Key(KeyCode::KeyW)),
@@ -92,6 +93,7 @@ const ALL: [(Action, &str, &str, Bind); N] = [
     (Drop, "drop", "Выбросить", Key(KeyCode::KeyG)),
     (Journal, "journal", "Записки", Key(KeyCode::KeyJ)),
     (Map, "map", "Карта", Key(KeyCode::KeyM)),
+    (List, "list", "Список побега", Key(KeyCode::KeyL)),
 ];
 
 impl Action {

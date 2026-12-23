@@ -62,6 +62,10 @@ pub fn item_of(n: Need) -> Item {
 pub struct Story {
     /// Поставлено в самолёт, по порядку `StoryRules::needs`.
     pub fitted: Vec<u32>,
+    /// Кто что поставил, по порядку `StoryRules::needs`.
+    pub fitters: Vec<Vec<u8>>,
+    /// Кто забрал вещь с её места, по номерам `Field::relics`.
+    pub found: Vec<Option<u8>>,
     /// Убрано с полосы, по номерам `Field::junk`.
     pub cleared: Vec<bool>,
     /// Какая доля работы с каждой уже сделана, 0..1. Общая: вдвоём одну вещь двигают вдвое быстрее, брошенная остаётся, где бросили.
@@ -101,6 +105,11 @@ pub struct StoryView {
     pub needs: Vec<(Need, u32, u32)>,
     /// Где вещи лежат сейчас: и на своих местах из `Field::relics`, и брошенные по дороге. Только те, которых ещё не хватает.
     pub marks: Vec<(Need, Cell)>,
+    /// У кого вещи на руках и сколько.
+    pub held: Vec<(Need, u8, u32)>,
+    /// Кто что поставил, по порядку `needs`, и кто забрал вещь с её места, по номерам `Field::relics`.
+    pub fitters: Vec<Vec<u8>>,
+    pub found: Vec<Option<u8>>,
     /// Убрано с полосы, по номерам `Field::junk`.
     pub cleared: Vec<bool>,
     /// Какая доля каждой уже оттащена, в двадцатых: 20 — убрана.
@@ -139,7 +148,7 @@ impl Game {
         }
     }
     pub(crate) fn story_begin(&mut self) {
-        self.story = Story { fitted: vec![0; self.rules.story.needs.len()], cleared: vec![false; self.c.field.junk.len()], hauled: vec![0.0; self.c.field.junk.len()], ..Default::default() };
+        self.story = Story { fitted: vec![0; self.rules.story.needs.len()], fitters: vec![vec![]; self.rules.story.needs.len()], found: vec![None; self.c.field.relics.len()], cleared: vec![false; self.c.field.junk.len()], hauled: vec![0.0; self.c.field.junk.len()], ..Default::default() };
         if !self.plane() {
             return;
         }
@@ -179,7 +188,8 @@ impl Game {
         let marks = self.drops.iter().filter_map(|d| needs.iter().find(|n| item_of(n.0) == d.item && n.1 < n.2).map(|n| (n.0, cell(d.p)))).collect();
         let walled = self.c.field.gaps.iter().map(|g| g.iter().all(|c| self.c.w.get(*c) == B::Boards)).collect();
         let part = |v: f32| (v * 100.0) as u8;
-        Some(StoryView { stage: self.stage(), needs, marks, cleared: s.cleared.clone(), hauled: s.hauled.iter().map(|h| (h * 20.0) as u8).collect(), walled, lamps: s.lamps > 0.0, motor: s.motor, warm: part(s.warm), choke: part(s.choke), secs: s.motor.then(|| ((1.0 - s.warm) * self.rules.story.motor.warm).ceil() as u16), far: if s.motor { self.behind().into_iter().map(|(k, d)| (k, d as u16)).collect() } else { vec![] }, flown: s.flown.clone() })
+        let held = needs.iter().flat_map(|n| self.players.iter().enumerate().map(move |(k, p)| (n.0, k as u8, p.has(item_of(n.0))))).filter(|h| h.2 > 0).collect();
+        Some(StoryView { stage: self.stage(), needs, marks, held, fitters: s.fitters.clone(), found: s.found.clone(), cleared: s.cleared.clone(), hauled: s.hauled.iter().map(|h| (h * 20.0) as u8).collect(), walled, lamps: s.lamps > 0.0, motor: s.motor, warm: part(s.warm), choke: part(s.choke), secs: s.motor.then(|| ((1.0 - s.warm) * self.rules.story.motor.warm).ceil() as u16), far: if s.motor { self.behind().into_iter().map(|(k, d)| (k, d as u16)).collect() } else { vec![] }, flown: s.flown.clone() })
     }
 }
 
@@ -371,6 +381,9 @@ impl Game {
         while self.story.fitted[n] < all && self.players[k].take(item, self.time).is_some() {
             self.story.fitted[n] += 1;
         }
+        if !self.story.fitters[n].contains(&(k as u8)) {
+            self.story.fitters[n].push(k as u8);
+        }
         self.horde.traces.work = self.prize();
         let p = self.players[k].p;
         self.fx.push((Fx::Loot, p));
@@ -559,6 +572,14 @@ impl Game {
         if self.plane() {
             let at = self.c.field.plane.0;
             self.players[k].journal.push((self.c.field.letter.clone(), Some(at)));
+        }
+    }
+    /// Человек поднял вещь с пола: если это было её место из `Field::relics`, список запомнит, кто его проверил.
+    pub(crate) fn note_found(&mut self, k: usize, item: Item, at: Cell) {
+        if let Some(i) = self.c.field.relics.iter().position(|r| r.at == at && item_of(r.need) == item)
+            && let Some(f @ None) = self.story.found.get_mut(i)
+        {
+            *f = Some(k as u8);
         }
     }
     /// Вещи для самолёта не уходят из города вместе с тем, у кого пропала связь.
