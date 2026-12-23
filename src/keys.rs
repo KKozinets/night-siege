@@ -4,7 +4,7 @@
 //! Меняют клавиши на странице «Управление»: щелчок по клавише, затем новая. Клавиша, которая уже занята, переходит
 //! к новому действию, а прежнему достаётся освободившаяся: двух одинаковых и действий без клавиши не бывает.
 //! Под пальцами клавиши всегда обычные: их нажимают кнопки на экране, см. `touch`.
-use lang::{Word::{self, Same, Text}, key, t};
+use lang::{Word::{self, Same, Of}, key, t};
 use crate::{
     Phase,
     input::Captured,
@@ -140,19 +140,19 @@ const BINDS: [(Bind, Word); 87] = {
         (Key(Digit7), Same("7")),
         (Key(Digit8), Same("8")),
         (Key(Digit9), Same("9")),
-        (Key(Space), Text(key!("key.space"))),
+        (Key(Space), Of(key!("key.space"))),
         (Key(Tab), Same("Tab")),
         (Key(Enter), Same("Enter")),
         (Key(Backspace), Same("Backspace")),
         (Key(CapsLock), Same("Caps")),
         (Key(ShiftLeft), Same("Shift")),
-        (Key(ShiftRight), Text(key!("key.right_shift"))),
+        (Key(ShiftRight), Of(key!("key.right_shift"))),
         (Key(ControlLeft), Same("Ctrl")),
-        (Key(ControlRight), Text(key!("key.right_ctrl"))),
-        (Key(ArrowUp), Text(key!("key.up"))),
-        (Key(ArrowDown), Text(key!("key.down"))),
-        (Key(ArrowLeft), Text(key!("key.left"))),
-        (Key(ArrowRight), Text(key!("key.right"))),
+        (Key(ControlRight), Of(key!("key.right_ctrl"))),
+        (Key(ArrowUp), Of(key!("key.up"))),
+        (Key(ArrowDown), Of(key!("key.down"))),
+        (Key(ArrowLeft), Of(key!("key.left"))),
+        (Key(ArrowRight), Of(key!("key.right"))),
         (Key(Insert), Same("Ins")),
         (Key(Delete), Same("Del")),
         (Key(Home), Same("Home")),
@@ -186,11 +186,11 @@ const BINDS: [(Bind, Word); 87] = {
         (Key(NumpadDivide), Same("Num /")),
         (Key(NumpadDecimal), Same("Num .")),
         (Key(NumpadEnter), Same("Num Enter")),
-        (Mouse(MouseButton::Left), Text(key!("ui.lmb"))),
-        (Mouse(MouseButton::Right), Text(key!("ui.rmb"))),
-        (Mouse(MouseButton::Middle), Text(key!("ui.mmb"))),
-        (Mouse(MouseButton::Back), Text(key!("key.mouse_4"))),
-        (Mouse(MouseButton::Forward), Text(key!("key.mouse_5"))),
+        (Mouse(MouseButton::Left), Of(key!("ui.lmb"))),
+        (Mouse(MouseButton::Right), Of(key!("ui.rmb"))),
+        (Mouse(MouseButton::Middle), Of(key!("ui.mmb"))),
+        (Mouse(MouseButton::Back), Of(key!("key.mouse_4"))),
+        (Mouse(MouseButton::Forward), Of(key!("key.mouse_5"))),
     ]
 };
 
@@ -359,7 +359,7 @@ impl Rebind {
             return false;
         };
         (self.want, self.mute) = (None, true);
-        self.said = set.assign(a, b).map_or(String::new(), |o| t!("rebind.swapped", act = a.name(), key = name, old = o.name(), old_key = set.name(o)));
+        self.said = set.assign(a, b).map_or(String::new(), |o| t!("rebind.swapped", act = a.name(), key = name.text(), old = o.name(), old_key = set.name(o)));
         true
     }
 }

@@ -108,6 +108,8 @@ impl Knob {
 pub struct Settings {
     sound: [i32; GROUPS.len()],
     knobs: [i32; KNOBS.len()],
+    /// Язык по порядку `lang::codes`. Действует со следующего запуска: часть экранов собрана при старте.
+    lang: usize,
     /// Клавиши на выбор игрока.
     pub keys: Keys,
     /// Эту ручку только что крутили: звук сыграет образец.
@@ -115,7 +117,7 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sound: [MOST; GROUPS.len()], knobs: [USUAL, USUAL, 0, 1], keys: Keys::default(), sample: None }
+        Settings { sound: [MOST; GROUPS.len()], knobs: [USUAL, USUAL, 0, 1], lang: 0, keys: Keys::default(), sample: None }
     }
 }
 
@@ -139,6 +141,11 @@ impl Settings {
             if let Some(k) = k.strip_prefix("key.") {
                 s.keys.read(k, v);
             }
+            if k == "lang"
+                && let Some(n) = lang::codes().iter().position(|c| *c == v)
+            {
+                s.lang = n;
+            }
             let Ok(v) = v.parse::<i32>() else { continue };
             if let Some(g) = GROUPS.iter().position(|g| g.key() == k) {
                 s.sound[g] = v.clamp(0, MOST);
@@ -151,7 +158,7 @@ impl Settings {
     fn text(&self) -> String {
         let sound = GROUPS.map(|g| (g.key(), self.sound[g as usize]));
         let knobs = KNOBS.map(|k| (k.key(), self.knobs[k as usize]));
-        sound.iter().chain(&knobs).map(|(k, v)| format!("{k}={v}\n")).collect::<String>() + &self.keys.text()
+        sound.iter().chain(&knobs).map(|(k, v)| format!("{k}={v}\n")).collect::<String>() + &format!("lang={}\n", lang::codes()[self.lang]) + &self.keys.text()
     }
     fn keep(&self) {
         let path = file();
@@ -185,6 +192,11 @@ impl Settings {
         *v = k.step(*v, by);
         self.keep();
     }
+    /// Соседний язык по кругу.
+    pub fn speak(&mut self, by: i32) {
+        self.lang = (self.lang as i32 + by).rem_euclid(lang::codes().len() as i32) as usize;
+        self.keep();
+    }
     /// Другие клавиши.
     pub fn rebind(&mut self, to: Keys) {
         self.keys = to;
@@ -211,6 +223,7 @@ enum Value {
     Sound(Group),
     Knob(Knob),
     Graphic(Opt),
+    Lang,
     Mind,
 }
 
@@ -262,6 +275,14 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
                 name(p, 220.0, k.name());
                 steps(p, f, Value::Knob(k), f.pick(150.0, 260.0), Press::Knob(k, -1), Press::Knob(k, 1));
             });
+        }
+        // Пока язык один, выбирать не из чего.
+        if lang::codes().len() > 1 {
+            p.spawn(line()).with_children(|p| {
+                name(p, 220.0, t!("set.lang"));
+                steps(p, f, Value::Lang, f.pick(150.0, 260.0), Press::Lang(-1), Press::Lang(1));
+            });
+            p.spawn(Node { max_width: px(520), ..default() }).with_child(text(f, t!("set.lang_note"), 22.0, DIM));
         }
     };
     let head = |p: &mut ChildSpawnerCommands, s: &str| {
@@ -339,6 +360,7 @@ fn write(mut commands: Commands, set: Res<Settings>, quality: Res<Quality>, mut 
             Value::Sound(g) => set.shown(g),
             Value::Knob(k) => set.set(k),
             Value::Graphic(o) => o.values()[quality.get(o)].into(),
+            Value::Lang => lang::own_name(set.lang).into(),
             Value::Mind => l.bypass_change_detection().thinker(),
         };
         if t.0 != new {
@@ -348,7 +370,9 @@ fn write(mut commands: Commands, set: Res<Settings>, quality: Res<Quality>, mut 
 }
 
 pub fn plugin(app: &mut App) {
-    app.insert_resource(Settings::load()).init_resource::<Open>().add_systems(Update, (write, tabs)).add_observer(turn);
+    let set = Settings::load();
+    lang::choose(lang::codes()[set.lang]);
+    app.insert_resource(set).init_resource::<Open>().add_systems(Update, (write, tabs)).add_observer(turn);
 }
 
 #[cfg(test)]
@@ -361,6 +385,7 @@ mod tests {
         let mut s = Settings::default();
         (s.sound[1], s.sound[4]) = (40, 0);
         assert_eq!(Settings::parse(&s.text()), s);
+        assert_eq!(Settings::parse("lang=нет такого").lang, 0);
         let odd = Settings::parse("sound=700\r\nsound.steps = 30\nчто-то\nsound.air=тихо\nnew.key=5");
         assert_eq!(odd.sound, [100, 30, 100, 100, 100, 100]);
     }

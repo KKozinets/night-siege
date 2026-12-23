@@ -113,6 +113,8 @@ pub enum Press {
     Volume(Group, i32),
     /// Управление: скорость, инверсия, подсказки. На ступень меньше или больше.
     Knob(Knob, i32),
+    /// Язык: следующий или прошлый.
+    Lang(i32),
     /// Сменить клавишу действия, вернуть все обычные.
     Bind(Action),
     Restore,
@@ -324,6 +326,7 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Settings => *screen = Screen::Settings,
         Press::Volume(g, by) => set.turn(g, by),
         Press::Knob(k, by) => set.adjust(k, by),
+        Press::Lang(by) => set.speak(by),
         Press::Bind(a) => rebind.start(a),
         Press::Restore => {
             rebind.forget();

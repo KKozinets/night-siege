@@ -101,13 +101,13 @@ impl Key {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Word {
     Same(&'static str),
-    Text(Key),
+    Of(Key),
 }
 impl Word {
     pub fn text(self) -> &'static str {
         match self {
             Word::Same(s) => s,
-            Word::Text(k) => k.text(),
+            Word::Of(k) => k.text(),
         }
     }
 }
@@ -246,6 +246,19 @@ mod tests {
     #[test]
     fn translations_are_complete() {
         assert!(problems().is_empty(), "{}", problems().join("\n"));
+    }
+
+    /// Интерфейс узнаёт клавиши в подсказках по словам группы `mark`: перевод обязан их сохранить.
+    #[test]
+    fn marks_stay_in_hints() {
+        let marks: Vec<usize> = (0..COUNT).filter(|k| within(KEYS[*k], "mark")).collect();
+        for all in &TEXTS[1..] {
+            for k in (0..COUNT).filter(|k| ["hint", "say", "about"].iter().any(|g| within(KEYS[*k], g))) {
+                for &m in marks.iter().filter(|m| TEXTS[0][k].contains(TEXTS[0][**m])) {
+                    assert!(all[k].contains(all[m]), "{}: нет слов {:?} ({})", KEYS[k], all[m], KEYS[m]);
+                }
+            }
+        }
     }
 
     #[test]

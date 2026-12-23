@@ -1,6 +1,6 @@
 //! Мышь и клавиатура: собирает действия и каждый кадр отдаёт готовый `sim::Input`. Какая клавиша что делает, знает `keys`.
 //! Разовое нажатие отдаётся ровно один раз, дальше до шага партии его хранит `net::Client`.
-use lang::{Word::{self, Same, Text}, key};
+use lang::{Word::{self, Same, Of}, key};
 use crate::{keys::{Action, SLOTS}, session::{Me, QUICK, Session}, settings::Settings, ui::Fonts};
 use bevy::{input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll}, prelude::*};
 use sim::{Input, Item};
@@ -40,7 +40,7 @@ pub const HELP: [(&[Hold], lang::Key); 22] = [
     (&[Own(Action::Reload)], key!("help.reload")),
     (&[Own(Action::Blast)], key!("help.blast")),
     (&[Own(Action::Melee), Own(Action::Bow), Own(Action::Gun)], key!("help.weapons")),
-    (&[Fixed(Text(key!("ui.wheel")))], key!("help.swap")),
+    (&[Fixed(Of(key!("ui.wheel")))], key!("help.swap")),
     (&[Own(Action::Eat), Own(Action::Drink), Own(Action::Heal)], key!("help.care")),
     (&[Own(Action::Bag)], key!("help.bag")),
     (&[Own(Action::Drop)], key!("help.drop")),

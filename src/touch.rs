@@ -2,7 +2,7 @@
 //!
 //! В партии кнопки нажимают те же клавиши, что и клавиатура, а на экранах палец становится мышью. Поэтому сумка, карта
 //! и меню слушают одно и то же на компьютере и на телефоне. Отличаются только макеты: `Fonts::touch`.
-use lang::{Word::{self, Same, Text}, key, t};
+use lang::{Word::{self, Same, Of}, key, t};
 use crate::{
     Menu, Phase,
     hud::Cell,
@@ -44,22 +44,22 @@ pub fn say(s: &str) -> String {
 
 /// То же, что `input::HELP`, для телефона. Число строк чётное: они стоят в два столбца.
 pub const HELP: [(&[Word], lang::Key); 16] = [
-    (&[Text(key!("touch.left"))], key!("touch.help_walk")),
-    (&[Text(key!("touch.right"))], key!("touch.help_look")),
-    (&[Text(key!("touch.strike"))], key!("touch.help_strike")),
-    (&[Text(key!("touch.use"))], key!("help.use")),
-    (&[Text(key!("touch.jump"))], key!("help.jump")),
-    (&[Text(key!("touch.crouch"))], key!("touch.help_crouch")),
-    (&[Text(key!("touch.lie"))], key!("help.crawl")),
-    (&[Text(key!("touch.reload"))], key!("help.reload")),
-    (&[Text(key!("touch.board"))], key!("help.board")),
-    (&[Text(key!("touch.blast"))], key!("help.blast")),
+    (&[Of(key!("touch.left"))], key!("touch.help_walk")),
+    (&[Of(key!("touch.right"))], key!("touch.help_look")),
+    (&[Of(key!("touch.strike"))], key!("touch.help_strike")),
+    (&[Of(key!("touch.use"))], key!("help.use")),
+    (&[Of(key!("touch.jump"))], key!("help.jump")),
+    (&[Of(key!("touch.crouch"))], key!("touch.help_crouch")),
+    (&[Of(key!("touch.lie"))], key!("help.crawl")),
+    (&[Of(key!("touch.reload"))], key!("help.reload")),
+    (&[Of(key!("touch.board"))], key!("help.board")),
+    (&[Of(key!("touch.blast"))], key!("help.blast")),
     (&[Same("1"), Same("2"), Same("3")], key!("help.weapons")),
     (&[Same("4"), Same("5"), Same("6")], key!("help.care")),
     (&[Same("7")], key!("touch.help_throw")),
-    (&[Text(key!("touch.light"))], key!("touch.help_light")),
-    (&[Text(key!("touch.bag"))], key!("touch.help_bag")),
-    (&[Text(key!("touch.map"))], key!("touch.help_map")),
+    (&[Of(key!("touch.light"))], key!("touch.help_light")),
+    (&[Of(key!("touch.bag"))], key!("touch.help_bag")),
+    (&[Of(key!("touch.map"))], key!("touch.help_map")),
 ];
 
 /// Радиус рычага, точек макета: в поперечнике 2,5 см. Дальше `RUN` радиусов — бег.
