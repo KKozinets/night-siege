@@ -57,10 +57,21 @@ jobs:
           timeout 900 ./night-siege.exe --seed 2 --quality 0 --size 960x540 --shot ../../seen/menu.png --menu home --shot ../../seen/city.png --hour 12 > ../../seen/shots.log 2>&1 || { tail -50 ../../seen/shots.log; exit 1; }
           tail -20 ../../seen/shots.log
           ls -l ../../seen
-          test -s ../../seen/menu.png && test -s ../../seen/city.png
         env:
           # Без окна брандмауэра.
           NIGHT_SIEGE_LOOPBACK: "1"
+      # Пустой кадр одноцветный. На настоящем сотни цветов.
+      - name: Кадры не пустые
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($name in "menu", "city") {
+            $i = [Drawing.Bitmap]::new((Resolve-Path "seen/$name.png").Path)
+            $seen = @{}
+            for ($x = 0; $x -lt $i.Width; $x += 8) { for ($y = 0; $y -lt $i.Height; $y += 8) { $seen[$i.GetPixel($x, $y).ToArgb()] = 1 } }
+            "$name`: $($i.Width)x$($i.Height), цветов $($seen.Count)" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+            if ($seen.Count -lt 100) { throw "кадр $name пустой" }
+          }
       # Обычный запуск, как двойным щелчком: полминуты в меню без падения.
       - name: Обычный запуск
         if: ${{ !cancelled() }}
