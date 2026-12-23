@@ -227,7 +227,7 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     line(p, "Режим", &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
             choice(p, &[("Выжить", Press::Escape(false)), ("Побег", Press::Escape(true))]);
-            p.spawn((Label::Goal, text(f, "", TEXT, DIM)));
+            p.spawn(Node { max_width: px(620), ..default() }).with_child((Label::Goal, text(f, "", TEXT, DIM)));
         });
     });
     line(p, "Сложность", &mut |p| {

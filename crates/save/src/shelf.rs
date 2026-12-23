@@ -134,10 +134,12 @@ impl Shelf {
                 let at = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
                 let about = |p: &Path| fs::read(p).map_err(io).and_then(|b| meta(&b));
                 // Испорченную запись при открытии заменит прошлая, поэтому и описание берётся из неё.
-                all.push(Slot { slot, at, meta: about(&path).or_else(|e| if spare(&e) { about(&path.with_extension(OLD)).map_err(|_| e) } else { Err(e) }) });
+                let meta = about(&path).or_else(|e| if spare(&e) { about(&path.with_extension(OLD)).map_err(|_| e) } else { Err(e) });
+                // Время записи внутри файла вернее: дата файла меняется при копировании.
+                all.push(Slot { slot, at: meta.as_ref().map_or(at, |m| m.at), meta });
             }
         }
-        all.sort_by_key(|s| (s.meta.is_err(), std::cmp::Reverse(s.meta.as_ref().map_or(s.at, |m| m.at)), s.slot.clone()));
+        all.sort_by_key(|s| (s.meta.is_err(), std::cmp::Reverse(s.at), s.slot.clone()));
         Ok(all)
     }
 
