@@ -26,9 +26,13 @@ import night_siege::shaders::heaven::{Sky, dome, overcast, rings, noise2};
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> knob: vec4<f32>;
 
 /// Сколько света гаснет на метр: красный первым, вода в реке мутная.
-const MURK: vec3<f32> = vec3(1.45, 1.12, 1.42);
+const MURK: vec3<f32> = vec3(1.28, 1.10, 1.52);
 /// Доля света, которую возвращает сама вода.
 const SILT: vec3<f32> = vec3(0.016, 0.0215, 0.0155);
+
+/// Слоёв кругов от дождя.
+@if(PLAIN) const DROPS: i32 = 1;
+@if(!PLAIN) const DROPS: i32 = 2;
 
 /// Крупная волна в точке: наклон по X и Z и высота, м.
 fn swell(p: vec2<f32>, t: f32, wind: f32) -> vec3<f32> {
@@ -196,7 +200,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     slope += big.xy * 1.6 * calm;
     let rain = sky.air.z * smoothstep(0.75, 0.95, light_sky);
     if rain > 0.01 && dist < 26.0 {
-        slope += rings(p.xz, t, rain) * 0.8 * (1.0 - smoothstep(10.0, 26.0, dist));
+        slope += rings(p.xz, t, rain, DROPS) * 0.8 * (1.0 - smoothstep(10.0, 26.0, dist));
     }
     var n = normalize(vec3(-slope.x, 1.0, -slope.y));
     if flat < 0.5 {
@@ -299,7 +303,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         // Вторая, уходящая полоса.
         let tail = smoothstep(0.16, 0.0, abs(brink - 0.95 - lap * 1.8)) * 0.55;
         foam = torn * max(line * line, tail * 0.7);
-        foam *= (0.25 + 0.75 * live) * smoothstep(0.1, 0.7, wide) * (0.55 + 0.35 * knob.y) * calm;
+        foam *= (0.12 + 0.88 * live) * smoothstep(0.6, 0.95, light_sky) * smoothstep(0.1, 0.7, wide) * (0.55 + 0.35 * knob.y) * calm;
     }
 
     let white = light * vec3(0.62, 0.64, 0.60);

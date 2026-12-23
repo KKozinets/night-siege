@@ -210,7 +210,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             slope *= 1.0 - pool;
             let away = distance(p, view.world_position.xyz);
             if pool > 0.0 && rich.x > 1.0 && away < 22.0 {
-                slope += rings(p.xz, globals.time, rich.x - 1.0) * pool * 0.7 * (1.0 - smoothstep(9.0, 22.0, away));
+                slope += rings(p.xz, globals.time, rich.x - 1.0, 2) * pool * 0.7 * (1.0 - smoothstep(9.0, 22.0, away));
             }
             pbr.specular_occlusion *= (1.0 - pool) * (1.0 - 0.5 * rich.w);
         }
@@ -254,7 +254,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Лужа отражает небо: под ногами видно асфальт, вдали она светлая.
         let edge = 0.02 + 0.98 * pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 5.0);
         let up = reflect(-pbr.V, pbr.N);
-        let high = lights.ambient_color.rgb / max(max(lights.ambient_color.r, lights.ambient_color.g), max(lights.ambient_color.b, 0.0001)) * dot(fog.base_color.rgb, vec3(0.3, 0.5, 0.2)) * 0.62;
+        let high = (0.45 + 0.55 * lights.ambient_color.rgb / max(max(lights.ambient_color.r, lights.ambient_color.g), max(lights.ambient_color.b, 0.0001))) * dot(fog.base_color.rgb, vec3(0.3, 0.5, 0.2)) * 0.62;
         let k = sqrt(saturate(up.y));
         let cloud = 0.85 + 0.3 * noise(vec3(up.xz / (abs(up.y) + 0.25) * 2.0 + p.xz * 0.05, 1.0));
         // Низко над землёй отражаются дома и заборы, а не небо.

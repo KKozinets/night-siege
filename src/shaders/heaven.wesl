@@ -55,10 +55,10 @@ fn overcast(c: vec3<f32>, d: vec3<f32>, sky: Sky, time: f32, count: i32) -> vec3
     return mix(c, mix(lit, heavy, sky.air.x), k * mix(0.8, 1.0, sky.air.x));
 }
 
-/// Круги от капель: наклон поверхности в точке p, м. Ближе к глазам их видно, вдали они мельче точки экрана.
-fn rings(p: vec2<f32>, time: f32, rain: f32) -> vec2<f32> {
+/// Круги от капель: наклон поверхности в точке p, м. count — сколько слоёв кругов. Ближе к глазам их видно, вдали они мельче точки экрана.
+fn rings(p: vec2<f32>, time: f32, rain: f32, count: i32) -> vec2<f32> {
     var sum = vec2(0.0);
-    for (var k = 0; k < 2; k++) {
+    for (var k = 0; k < count; k++) {
         let q = p * (2.1 + 1.3 * f32(k)) + vec2(3.7, 9.1) * f32(k);
         let cell = floor(q);
         let h = hash2(cell + 17.0 * f32(k));
