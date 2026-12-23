@@ -625,7 +625,8 @@ impl Scout {
             i.crouch = !hunted && !hot && near < if self.style == Style::Careful { 42.0 } else { 30.0 };
             // Клетка пути не даётся: подпрыгнуть, а потом бросить эту цель.
             i.jump = self.stuck > 1.6 && self.stuck < 1.8;
-            let ahead = g.target(k).map(|t| t.1);
+            // Дверь соседа, мимо которой поворачивает дорога, не помеха: ломать и отпирать только то, что стоит на ней самой.
+            let ahead = g.target(k).filter(|t| !(t.1.locked() || matches!(t.1, B::Boards | B::Prop)) || self.path.iter().rev().take(4).any(|n| { let c = g.nav.cells[*n as usize]; (c[0], c[2]) == (t.0[0], t.0[2]) })).map(|t| t.1);
             if ahead.is_some_and(B::latched) && self.press <= 0.0 {
                 i.press = true;
                 self.press = 0.4;
