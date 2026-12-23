@@ -75,7 +75,7 @@ impl Game {
                 }
                 b if b.loot() => {
                     let base = self.box_at(c)?;
-                    return Some(if !self.opened.contains(&base) { format!("Держите E: обыскать {}", b.name()) } else if self.loot[&base].is_empty() { "Пусто".into() } else { format!("Держите E: взять оставшееся: {}", self.names(&self.loot[&base])) });
+                    return Some(if self.bare(base) { "Пусто, вынесли до вас".into() } else if !self.opened.contains(&base) { format!("Держите E: обыскать {}", b.name()) } else if self.loot[&base].is_empty() { "Пусто".into() } else { format!("Держите E: взять оставшееся: {}", self.names(&self.loot[&base])) });
                 }
                 _ => {}
             }
