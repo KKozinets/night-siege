@@ -14,10 +14,12 @@ const GATHER: usize = 3600;
 enum Scene {
     /// Стаи стоят без приказов, человек далеко.
     Quiet,
-    /// Встроенный разум гоняет стаи по городу.
+    /// Встроенный разум в полной силе гоняет все стаи по городу.
     Mind,
     /// Все стаи идут к человеку на улице и нападают.
     Siege,
+    /// Четверо в разных концах города, за каждым гонится четверть улья, разум в полной силе.
+    Four,
 }
 
 fn main() {
@@ -25,46 +27,64 @@ fn main() {
     if sizes.is_empty() {
         sizes = vec![448, 1000, 2000];
     }
-    println!("тел | сцена | кадр в среднем, мс | 99 из 100 не дольше | худший | из них разум: в среднем, худший | гонится тел");
+    println!("тел | сцена | кадр в среднем, мс | 99 из 100 не дольше | худший | из них разум: в среднем, худший | гонится тел | маршруты, МБ");
     for n in sizes {
-        for (scene, name) in [(Scene::Quiet, "тишина"), (Scene::Mind, "разум"), (Scene::Siege, "осада")] {
-            let (mut all, mut mind, hunted) = play(n, scene);
+        for (scene, name) in [(Scene::Quiet, "тишина"), (Scene::Mind, "разум"), (Scene::Siege, "осада"), (Scene::Four, "четверо")] {
+            let (mut all, mut mind, hunted, routes) = play(n, scene);
             let ms = |d: Duration| d.as_secs_f64() * 1000.0;
             let mean = |v: &[Duration]| ms(v.iter().sum::<Duration>()) / v.len() as f64;
             let (a, m) = (mean(&all), mean(&mind));
             all.sort();
             mind.sort();
-            println!("{n} | {name} | {a:.2} | {:.2} | {:.2} | {m:.2}, {:.2} | {hunted}", ms(all[all.len() * 99 / 100]), ms(all[all.len() - 1]), ms(mind[mind.len() - 1]));
+            println!("{n} | {name} | {a:.2} | {:.2} | {:.2} | {m:.2}, {:.2} | {hunted} | {:.0}", ms(all[all.len() * 99 / 100]), ms(all[all.len() - 1]), ms(mind[mind.len() - 1]), routes as f64 / 1e6);
         }
     }
 }
 
-/// Минута партии: время каждого кадра, время разума в нём и сколько тел в среднем гналось за человеком.
-fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize) {
+/// Минута партии: время каждого кадра, время разума в нём, сколько тел в среднем гналось за людьми и сколько памяти самое большее заняли маршруты.
+fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize, usize) {
     let mut rules = Rules::standard();
     rules.modes.density.max = 100.0;
     let density = bodies.div_ceil(PER) as f32 / horde::GROUPS as f32;
     let mut g = Game::start(Setup { density, ..Setup::new(1, &rules) }, rules).expect("настройки подходят");
     let street = around(&g.nav, g.nav.snap(cell(g.players[0].p)).expect("старт стоит на земле"), 3000, 1).into_iter().find(|&n| g.nav.cells[n as usize][1] == G + 1 && g.c.place_at(g.nav.cells[n as usize]).is_none()).expect("рядом есть улица");
-    let at = if scene == Scene::Siege { mid(g.nav.cells[street as usize]) } else { [12.5, 40.0, 12.5] };
-    if scene == Scene::Siege {
-        for k in 0..g.horde.groups.len() {
-            g.horde.order(&mut g.rng, k, Task::Go, String::new(), around(&g.nav, street, 24, 3), None);
+    let mut at = vec![if scene == Scene::Siege { mid(g.nav.cells[street as usize]) } else { [12.5, 40.0, 12.5] }];
+    if scene == Scene::Four {
+        // Улицы в четырёх углах города.
+        let quarter = |x: i32, z: i32| {
+            let n = (0..60).find_map(|d| g.nav.at([x + d, G + 1, z]).filter(|&n| g.main(n) && g.c.place_at(g.nav.cells[n as usize]).is_none())).expect("в четверти есть улица");
+            mid(g.nav.cells[n as usize])
+        };
+        at = [(330, 330), (640, 330), (330, 640), (640, 640)].map(|(x, z)| quarter(x, z)).to_vec();
+        while g.players.len() < at.len() {
+            g.join().expect("место в партии есть");
         }
     }
-    let mut mind = (scene == Scene::Mind).then(|| Mind::new(&g));
-    let (mut all, mut thought, mut hunted) = (vec![], vec![], 0);
-    let gather = if scene == Scene::Siege { GATHER } else { 0 };
+    if matches!(scene, Scene::Siege | Scene::Four) {
+        for k in 0..g.horde.groups.len() {
+            let n = g.nav.snap(cell(at[k % at.len()])).expect("человек стоит на земле");
+            g.horde.order(&mut g.rng, k, Task::Go, String::new(), around(&g.nav, n, 24, 3), None);
+        }
+    }
+    if matches!(scene, Scene::Mind | Scene::Four) {
+        g.lived = g.rules.horde.growth.full as f64;
+    }
+    let mut mind = matches!(scene, Scene::Mind | Scene::Four).then(|| Mind::new(&g));
+    let (mut all, mut thought, mut hunted, mut routes) = (vec![], vec![], 0, 0);
+    let gather = if matches!(scene, Scene::Siege | Scene::Four) { GATHER } else { 0 };
     for k in 0..gather + 1800 {
-        g.players[0].p = at;
-        // Человек стоит под ударами и не умирает: с его смертью партия кончается и мерить нечего.
-        g.players[0].hp = 1000.0;
-        g.players[0].health = Health::default();
+        // Люди стоят под ударами и не умирают: с их смертью партия кончается и мерить нечего.
+        for (p, at) in g.players.iter_mut().zip(&at) {
+            (p.p, p.hp, p.health) = (*at, 1000.0, Health::default());
+        }
         let t = Instant::now();
         g.step(DT, &[]);
         let a = t.elapsed();
         if let Some(m) = &mut mind {
             m.tick(&mut g);
+        }
+        if k % 30 == 0 {
+            routes = routes.max(g.horde.routes());
         }
         g.events.clear();
         g.fx.clear();
@@ -77,5 +97,5 @@ fn play(bodies: usize, scene: Scene) -> (Vec<Duration>, Vec<Duration>, usize) {
     }
     assert!(g.end.is_none(), "партия кончилась посреди замера: {:?}", g.end);
     let mean = hunted / all.len();
-    (all, thought, mean)
+    (all, thought, mean, routes)
 }
