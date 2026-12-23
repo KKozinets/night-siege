@@ -59,7 +59,14 @@ impl City {
                 let Some(i) = high(u, v, true).filter(|_| !skip(u, v)) else { continue };
                 let h = y - 1 + i;
                 if !foot(u, v) {
-                    if self.look(p, u, h, v) == B::Air {
+                    // Свесы двух крыш в одном столбце не складываются стопкой: остаётся верхний.
+                    let mine = |c: &City, k: i32| c.look(p, u, k, v) == tiles;
+                    if self.look(p, u, h, v) == B::Air && !(h + 1..h + 3).any(|k| mine(self, k)) {
+                        for k in h - 2..h {
+                            if mine(self, k) && self.look(p, u, k - 1, v) == B::Air {
+                                self.put(p, u, k, v, B::Air);
+                            }
+                        }
                         self.put(p, u, h, v, tiles);
                         self.over(p, u, v);
                     }

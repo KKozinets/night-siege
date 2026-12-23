@@ -269,11 +269,23 @@ impl Rooms {
         let f = add(c, DIRS[dir]);
         let y = base(f[1]);
         let h = f[1] - y;
-        if dir == 2 || h > 2 {
-            return None;
-        }
         let foot = [f[0], y, f[2]];
+        // Проход в толстой стене: комнатой он не считается, но фасаду в нём не место.
+        let pass = || {
+            let free = |b: B| b == B::Air || is_door(b);
+            free(r.get(foot)) && free(r.get(up(foot, 1))) && full(r.get(up(foot, 2))) && TURNS.iter().any(|d| self.style(r, add(foot, *d)).is_some())
+        };
+        if dir == 2 {
+            return (h == 0 && facade(b) && pass()).then_some(L::Concrete);
+        }
+        // Стена в проёме перекрытия над лестницей.
+        if h == 3 {
+            return self.style(r, foot).filter(|_| dir != 3 && facade(b) && r.get(f) == B::Air).map(|s| s.wall[2]);
+        }
         let door = is_door(r.get(f));
+        if !door && dir != 3 && facade(b) && self.style(r, foot).is_none() && h < 2 && pass() {
+            return Some(L::Ceiling);
+        }
         // Проём: откосы белёные, пока на них нет доборов.
         if door && full(r.get(up(foot, 2))) && !matches!(b, B::Wood | B::WoodD) {
             return TURNS.iter().any(|d| self.style(r, add(foot, *d)).is_some()).then_some(L::Ceiling);
