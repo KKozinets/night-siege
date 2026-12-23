@@ -482,7 +482,7 @@ impl Horde {
         // Найденные убитые мест не занимают: их выход закроет следующий.
         // Две стаи, посланные вместе окружить один дом, делят места между собой, а не встают по двое на одно.
         let mine = &self.groups[g];
-        let twin: Vec<bool> = self.groups.iter().enumerate().map(|(k, o)| k == g || matches!((&o.task, &mine.task), (Task::Surround, Task::Surround)) && o.place.is_some() && o.place == mine.place).collect();
+        let twin: Vec<bool> = self.groups.iter().enumerate().map(|(k, o)| k == g || matches!((&o.task, &mine.task), (Task::Surround, Task::Surround) | (Task::Trap { .. }, Task::Trap { .. })) && o.place.is_some() && o.place == mine.place).collect();
         let id = self.bodies[..i].iter().filter(|b| twin[b.group] && (b.alive() || b.missed)).count();
         let size = self.bodies.iter().filter(|b| b.group == g && (b.alive() || b.missed)).count();
         let spots = self.groups[g].spots.clone();
@@ -512,14 +512,20 @@ impl Horde {
             Task::Rest => (any, 5.0 + r * 5.0, r * 21.0),
             Task::Guard => (any, 2.0 + r * 4.0, r * 21.0),
             Task::Go => (spots[(id * 3) % spots.len()], 1.0, r * 21.0),
-            Task::Ambush | Task::Surround => {
+            Task::Ambush | Task::Surround | Task::Trap { .. } => {
                 // У кольца первыми в списке выходы дома: их закрывают раньше, чем встают вокруг.
-                let ring = matches!(self.groups[g].task, Task::Surround);
-                let s = if ring { spots[id % spots.len()] } else { spots[id * spots.len() / PER.max(size) % spots.len()] };
+                let ring = !matches!(self.groups[g].task, Task::Ambush);
+                // В ловушке каждый второй прячется напротив свободного выхода.
+                let hide = match &self.groups[g].task {
+                    Task::Trap { hide } if id % 2 == 1 => hide.get(id / 2 % hide.len().max(1)).copied(),
+                    Task::Trap { .. } => Some(spots[id / 2 % spots.len()]),
+                    _ => None,
+                };
+                let s = if let Some(s) = hide { s } else if ring { spots[id % spots.len()] } else { spots[id * spots.len() / PER.max(size) % spots.len()] };
                 let c = env.nav.cells[s as usize];
                 let place = self.groups[g].place.map(|k| env.city.places[k].r);
                 let look = match place {
-                    Some(r) if matches!(self.groups[g].task, Task::Surround) => yaw_to(mid(c), [(r.x0 + r.x1) as f32 / 2.0, 0.0, (r.z0 + r.z1) as f32 / 2.0]),
+                    Some(r) if ring => yaw_to(mid(c), [(r.x0 + r.x1) as f32 / 2.0, 0.0, (r.z0 + r.z1) as f32 / 2.0]),
                     _ => r * 21.0,
                 };
                 if self.bodies[i].node == s {
