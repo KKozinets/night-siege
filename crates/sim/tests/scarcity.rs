@@ -27,7 +27,9 @@ fn a_day_of_food_and_water_takes_dozens_of_boxes() {
 #[test]
 fn scouts_play_the_same_party_twice() {
     let play = |style| {
-        let mut g = Game::new(4);
+        // Зомби вчетверо меньше: здесь важно, что бот занят делом, а не доживёт ли он.
+        let rules = Rules::standard();
+        let mut g = Game::start(Setup { density: 0.25, ..Setup::new(4, &rules) }, rules).expect("настройки подходят");
         let mut bot = Scout::new(style);
         while g.time < 600.0 && g.end.is_none() {
             let i = bot.drive(&g, 0, 0.05);
@@ -46,4 +48,14 @@ fn scouts_play_the_same_party_twice() {
             });
         }
     });
+}
+
+/// Вынесенных до игрока ящиков от пятой части до двух пятых (L-02): больше — обыск надоедает, меньше — незаметно, что здесь были мародёры.
+#[test]
+fn a_third_of_boxes_is_empty_from_the_start() {
+    for seed in 1..=3 {
+        let g = Game::new(seed);
+        let part = g.c.boxes.iter().filter(|b| g.bare(b.0)).count() as f32 / g.c.boxes.len() as f32;
+        assert!((0.2..=0.4).contains(&part), "сид {seed}: пусты {:.0}%", part * 100.0);
+    }
 }
