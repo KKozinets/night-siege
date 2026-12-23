@@ -62,6 +62,8 @@ impl City {
                 Kind::Factory | Kind::Garage => vec![S::Workshop],
                 // Записки части пишет army.
                 Kind::Army => vec![],
+                // И у особенных зданий записки свои.
+                _ if self.civic_notes(i) => vec![],
                 _ => vec![S::Hatch],
             };
             // Пожар первым: он уничтожает на этаже ящики, а с ними и чужие записки.

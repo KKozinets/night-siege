@@ -315,6 +315,7 @@ impl City {
         self.plaza();
         let mut used = self.specials(&blocks);
         self.sights(&blocks, &mut used);
+        self.civic(&blocks, &mut used);
         for b in &blocks {
             let d = self.blocks[b.id as usize].1;
             // Крошечный треугольник у перекрёстка — сквер.
@@ -726,7 +727,7 @@ impl City {
     }
 
     /// Лучшее место у улицы под здание w на d: где фасад ближе всего к красной линии. Место сразу занимается.
-    fn best(&mut self, b: &Block, w: i32, d: i32, back: i32, slack: i32) -> Option<(Rect, u8)> {
+    pub(crate) fn best(&mut self, b: &Block, w: i32, d: i32, back: i32, slack: i32) -> Option<(Rect, u8)> {
         let mut can: Option<(i32, usize, usize, Rect)> = None;
         let fronts = self.fronts(b);
         for (k, f) in fronts.iter().enumerate() {
