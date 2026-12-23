@@ -863,7 +863,7 @@ pub(crate) mod tests {
                 b.extend((0..NY).map(|y| f([x, y, z])));
             }
         }
-        Region { x: 0, z: 0, b }
+        Region { x: 0, z: 0, b, cars: vec![] }
     }
     fn list(r: &Region, level: usize) -> Vec<Face> {
         let l = Light::new(r);
