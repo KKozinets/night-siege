@@ -29,8 +29,12 @@ fn shelf_keeps_the_previous_file() {
     fs::write(&file, &good[..good.len() / 2]).unwrap();
     let l = s.read(&slot, Rules::standard()).unwrap();
     assert_eq!((l.meta.name.as_str(), l.older), ("Утро", true));
-    let list = s.list().unwrap();
-    assert!(matches!(list[0].meta, Err(Error::Broken(_))), "в списке видно, что файл повреждён");
+    assert_eq!(s.list().unwrap()[0].meta.as_ref().unwrap().name, "Утро", "в списке та запись, которая откроется");
+    // Испорчены обе: открывать нечего, и список это говорит.
+    let old = file.with_extension("nsave-old");
+    let spare = fs::read(&old).unwrap();
+    fs::write(&old, &spare[..spare.len() / 2]).unwrap();
+    assert!(matches!(s.list().unwrap()[0].meta, Err(Error::Broken(_))), "в списке видно, что файл повреждён");
     s.remove(&slot).unwrap();
     assert!(s.list().unwrap().is_empty());
     assert!(matches!(s.read(&slot, Rules::standard()), Err(Error::Io(_))));

@@ -93,7 +93,13 @@ fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut
     }
 }
 
-fn loaded(mut commands: Commands, quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut c: ResMut<Controls>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>) {
+fn loaded(mut commands: Commands, quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut c: ResMut<Controls>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<Phase>>) {
+    if keys.just_pressed(KeyCode::Escape) && !l.auto {
+        lobby.leave();
+        menu.page = if lobby.alone() { menu::Page::Home } else { menu::Page::Net };
+        next.set(Phase::Menu);
+        return;
+    }
     if let Some((a, b)) = l.paint.as_mut().and_then(check_ready) {
         l.paint = None;
         commands.insert_resource(Looks::new(a, b, quality.rich(), &mut images, &mut mats));
@@ -124,9 +130,11 @@ fn loaded(mut commands: Commands, quality: Res<quality::Quality>, mut l: ResMut<
 }
 
 /// Курсор принадлежит игре, пока поверх неё ничего не открыто.
-fn capture(screen: Res<Screen>, s: Option<ResMut<Session>>, phase: Res<State<Phase>>, mut on: ResMut<Captured>, mut cursor: Single<(&mut CursorOptions, &Window)>, mut time: ResMut<Time<Virtual>>) {
+fn capture(screen: Res<Screen>, curtain: Query<(), With<canvas::Curtain>>, s: Option<ResMut<Session>>, phase: Res<State<Phase>>, mut on: ResMut<Captured>, mut cursor: Single<(&mut CursorOptions, &Window)>, mut time: ResMut<Time<Virtual>>) {
     let playing = *phase.get() == Phase::Play && s.as_ref().is_some_and(|s| s.now().summary.is_none());
-    let want = playing && *screen == Screen::Game && cursor.1.focused;
+    // Под занавесом города ещё не видно: ни игрок, ни мёртвые не ходят.
+    let hidden = !curtain.is_empty();
+    let want = playing && *screen == Screen::Game && cursor.1.focused && !hidden;
     if on.0 != want {
         on.0 = want;
         // На телефоне курсора нет.
@@ -136,7 +144,7 @@ fn capture(screen: Res<Screen>, s: Option<ResMut<Session>>, phase: Res<State<Pha
         }
     }
     // Одиночная партия на паузе стоит. Пока строится город, время тоже не копится.
-    let still = playing && matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings) && s.as_ref().is_some_and(|s| s.pausable());
+    let still = playing && (hidden || matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings)) && s.as_ref().is_some_and(|s| s.pausable());
     if still != time.is_paused() {
         if still { time.pause() } else { time.unpause() }
         if let Some(mut s) = s {

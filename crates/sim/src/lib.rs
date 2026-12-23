@@ -397,6 +397,10 @@ impl Game {
     pub fn pulse(&self) -> Digest {
         let mut d = Digest::default();
         d.f(self.time);
+        d.put(self.rng.0);
+        for v in [self.loot.len(), self.opened.len()] {
+            d.put(v as u64);
+        }
         for p in &self.players {
             d.v3(p.p);
             for v in [p.hp, p.food, p.water, p.stamina, p.slime, p.yaw] {

@@ -158,6 +158,10 @@ fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
             p.spawn(title(&f, "КАРТА"));
             p.spawn((People, Node { width: px(RIGHT - LEFT - 60.0), flex_direction: FlexDirection::Column, row_gap: px(28), ..at(LEFT, BODY) }));
             p.spawn(Node { position_type: PositionType::Absolute, left: px(LEFT), bottom: px(TOP), ..column(14.0) }).with_children(|p| {
+                if PHONE {
+                    p.spawn(text(&f, "Двумя пальцами: крупнее, мельче. Одним: двигать", 25.0, DIM));
+                    return;
+                }
                 for (k, what) in [("Колесо", "Крупнее, мельче"), ("ЛКМ", "Держать: двигать карту"), ("M", "Закрыть")] {
                     p.spawn(row(14.0)).with_children(|p| {
                         p.spawn(Node { width: px(92), justify_content: JustifyContent::FlexEnd, ..default() }).with_child(key(&f, k, DIM));

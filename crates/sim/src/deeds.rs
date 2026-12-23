@@ -125,7 +125,10 @@ impl Game {
         let s = self.rules.item(it).clone();
         let p = self.players[k].p;
         if matches!(it, Item::Burner | Item::Tablets) {
-            self.players[k].take(Item::RawWater, time);
+            // Пока кипело, воду могли выбросить.
+            if self.players[k].take(Item::RawWater, time).is_none() {
+                return;
+            }
             self.players[k].put(Item::Water, 1, None);
             self.spend(k, it);
             self.fx.push((Fx::Drink, p));
@@ -134,7 +137,9 @@ impl Game {
         }
         if s.cook {
             let w = if self.players[k].has(Item::RawWater) > 0 { Item::RawWater } else { Item::Water };
-            self.players[k].take(w, time);
+            if self.players[k].take(w, time).is_none() {
+                return;
+            }
             self.give_back(k, Item::Bottle);
             self.spend(k, Item::Burner);
         }

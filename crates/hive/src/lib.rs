@@ -233,14 +233,19 @@ impl Mind {
         } else {
             QUIET
         };
+        // Старое уже на карте знаний, помнить его дословно незачем. Отправленное ждёт ответа и не трогается.
+        if self.line.as_ref().is_some_and(|l| !l.waiting()) {
+            let extra = self.events.len().saturating_sub(40);
+            self.events.drain(..extra);
+            self.sent = self.sent.saturating_sub(extra);
+        }
+        let extra = self.refused.len().saturating_sub(20);
+        self.refused.drain(..extra);
         let Some(line) = self.line.as_mut().filter(|l| !l.waiting() && due(g.time, self.last, gap)) else { return };
         if self.limit.reached(&self.spend) {
             self.error = format!("лимит модели на партию исчерпан: {}", self.spend.text());
             return;
         }
-        // Старое уже на карте знаний, помнить его дословно незачем.
-        let extra = self.events.len().saturating_sub(40);
-        self.events.drain(..extra);
         self.n += 1;
         let memory = Memory { n: self.n, passed: self.last.map(|t| g.time - t), notes: &self.notes, refused: &self.refused };
         line.send(report(&View::new(g), &self.know, &self.events, &memory));

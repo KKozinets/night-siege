@@ -234,8 +234,11 @@ pub struct Session {
 
 impl Session {
     /// Партия, которая уже идёт на сервере. Город к этому времени построен.
-    pub fn net(c: Client) -> Self {
-        let now = net_view(&c);
+    pub fn net(mut c: Client) -> Self {
+        // Звуки, накопленные на экране загрузки, уже отзвучали.
+        c.take_fx();
+        let mut now = net_view(&c);
+        [now.people[now.k].yaw, now.people[now.k].pitch] = c.look();
         Session { from: Source::Net(Box::new(c)), now }
     }
     /// Партия для снимков. Город строится несколько секунд, поэтому зовут из фонового потока.

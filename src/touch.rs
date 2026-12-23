@@ -295,7 +295,8 @@ fn read(
         let first = !h.fingers.iter().any(|f| matches!(f.role, Role::Mouse | Role::Scroll | Role::Pinch));
         let role = match (pad, cell) {
             _ if asleep => {
-                want.push(KeyCode::KeyZ);
+                // Лежащего поднимает то же, что и действие.
+                want.push(KeyCode::KeyE);
                 Role::Spent
             }
             (Some(k), _) => {
@@ -418,7 +419,7 @@ fn draw(
 ) {
     let view = s.as_ref().map(|s| s.now()).filter(|v| *phase.get() == Phase::Play && v.summary.is_none());
     let play = *screen == Screen::Game && view.is_some_and(|v| !v.me.asleep);
-    let sheet = view.is_some() && *screen != Screen::Game || *phase.get() == Phase::Menu && menu.page != Page::Home;
+    let sheet = view.is_some() && *screen != Screen::Game || *phase.get() == Phase::Loading || *phase.get() == Phase::Menu && menu.page != Page::Home;
     for (p, mut n, mut line, mut back) in &mut pads {
         let pad = &PADS[p.0];
         let on = match pad.when {

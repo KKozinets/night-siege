@@ -122,6 +122,9 @@ pub enum Press {
     Start,
     /// Последнее сохранение: true — партии по сети, false — на одного.
     Load(bool),
+    /// Сохранение по номеру в списке: открыть; удалить, второе нажатие подтверждает.
+    Open(usize),
+    Erase(usize),
 }
 /// Пункт выбран и так: выделен без курсора.
 #[derive(Component)]
@@ -304,16 +307,28 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Digit(c, false) => menu.type_in(c.and_then(|c| c.to_digit(10)).map(u64::from)),
         Press::Start => next.set(Phase::Loading),
         Press::Load(lan) => {
-            if let Some((slot, m)) = latest(lan) {
-                save_name(&l);
-                menu.setup = m.setup;
-                menu.error = l.load(slot, m).err();
-                // Сетевая партия сначала собирается в лобби.
-                if menu.error.is_none() && !lan {
-                    next.set(Phase::Loading);
-                }
+            if let Some(s) = latest(lan) {
+                resume(s, &mut menu, &mut l, &mut next);
             }
         }
+        Press::Open(k) => {
+            if let Some(s) = menu.saves.get(k).cloned() {
+                resume(s, &mut menu, &mut l, &mut next);
+            }
+        }
+        Press::Erase(k) => menu.erase(k),
+    }
+}
+
+/// Открыть сохранение.
+fn resume((slot, m): (String, save::Meta), menu: &mut Menu, l: &mut Lobby, next: &mut NextState<Phase>) {
+    save_name(l);
+    menu.setup = m.setup;
+    let lan = !m.seats.is_empty();
+    menu.error = l.load(slot, m).err();
+    // Сетевая партия сначала собирается в лобби.
+    if menu.error.is_none() && !lan {
+        next.set(Phase::Loading);
     }
 }
 

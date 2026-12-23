@@ -77,7 +77,7 @@ impl Game {
                 let v = [p[0] - e[0], p[1] + 0.3 - e[1], p[2] - e[2]];
                 let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
                 let along = (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]) / l.max(0.01);
-                (dist(p, me.p) < 1.9 && along > 0.75).then_some((l, m))
+                (dist(p, me.p) < 1.9 && along > 0.75 && self.c.w.sees(e, [p[0], p[1] + 0.3, p[2]])).then_some((l, m))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|x| x.1)

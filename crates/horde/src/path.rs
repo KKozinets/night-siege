@@ -27,6 +27,53 @@ pub(crate) fn shut(b: B) -> bool {
 /// Во сколько шагов обходится такой проём: обойти два квартала быстрее, чем выламывать дверь.
 const SHUT: u32 = 24;
 
+/// Шаги до цели для погони, не дальше max. Запертый проём стоит SHUT шагов: открытую дверь рядом тела предпочтут выламыванию.
+pub(crate) fn hound(w: &World, nav: &Nav, goal: u32, max: u16) -> Vec<u16> {
+    let mut d = vec![FAR; nav.cells.len()];
+    let mut q = VecDeque::from([goal]);
+    d[goal as usize] = 0;
+    while let Some(c) = q.pop_front() {
+        let at = d[c as usize];
+        for n in nav.near[c as usize] {
+            if n == NONE {
+                continue;
+            }
+            let k = at + if shut(w.get(nav.cells[n as usize])) { SHUT as u16 } else { 1 };
+            // Через дверь дошли раньше, а в обход вышло короче: шаги пересчитываются.
+            if k <= max && k < d[n as usize] {
+                d[n as usize] = k;
+                q.push_back(n);
+            }
+        }
+    }
+    d
+}
+
+/// Ближайшая к месту клетка, куда улей может дойти. На чердак, крышу или вышку ведёт стремянка, тела по ней не лазают:
+/// они соберутся под человеком.
+pub(crate) fn reach(nav: &Nav, links: &[u16], at: Cell) -> Option<u32> {
+    let ok = |n: u32| links.get(n as usize).is_some_and(|&l| l != FAR);
+    let n = nav.snap(at)?;
+    if ok(n) {
+        return Some(n);
+    }
+    let mut best: Option<(i32, u32)> = None;
+    for x in -10i32..=10 {
+        for z in -10i32..=10 {
+            for y in -14..=6 {
+                // Высота дешевле: под человеком, а не за стеной соседнего дома.
+                let d = (x * x + z * z) * 2 + y * y;
+                if best.is_none_or(|b| d < b.0)
+                    && let Some(n) = nav.at([at[0] + x, at[1] + y, at[2] + z]).filter(|&n| ok(n))
+                {
+                    best = Some((d, n));
+                }
+            }
+        }
+    }
+    Some(best.map_or(n, |b| b.1))
+}
+
 /// Как `around`, но под открытым небом и без дверей: здесь стая стоит и бродит.
 pub(crate) fn yard(w: &World, nav: &Nav, at: u32, n: usize, skip: usize) -> Vec<u32> {
     let (mut q, mut seen, mut out) = (VecDeque::from([at]), HashSet::from([at]), vec![]);
@@ -104,6 +151,7 @@ impl Horde {
         *mark += 1;
         let mark = *mark;
         q.clear();
+        let mut left = 40_000;
         seen[a as usize] = Step { mark, from: a, g: 0 };
         q.push((Reverse(h(nav.cells[a as usize])), a));
         while let Some((_, c)) = q.pop() {
@@ -117,7 +165,9 @@ impl Horde {
                 return Some(out);
             }
             self.budget -= 1;
-            if self.budget < -60_000 {
+            left -= 1;
+            // Одно тело не съедает поиск всех остальных: до цели, скорее всего, не дойти.
+            if self.budget < -60_000 || left == 0 {
                 return None;
             }
             for n in nav.near[c as usize] {
@@ -132,5 +182,41 @@ impl Horde {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Человек в доме: ближняя дверь заперта, открытая дальше. Погоня идёт к открытой.
+    #[test]
+    fn open_door_beats_locked_one() {
+        let mut w = World { b: vec![B::Air; (NX * NY * NZ) as usize], dirty: vec![], edits: Default::default() };
+        for x in 0..40 {
+            for z in 0..40 {
+                w.put(x, 4, z, B::Concrete);
+            }
+        }
+        // Стена от края до края с двумя проёмами.
+        for x in 0..40 {
+            for y in 5..8 {
+                w.put(x, y, 20, B::Brick);
+            }
+        }
+        for (x, b) in [(10, B::Locked), (18, B::Door)] {
+            for y in 5..7 {
+                w.put(x, y, 20, b);
+            }
+        }
+        let nav = Nav::new(&w);
+        let at = |x, z| nav.at([x, 5, z]).expect("клетка пола");
+        let f = hound(&w, &nav, at(10, 23), 90);
+        // Тело прямо за запертой дверью спускается по полю шагов.
+        let mut n = at(10, 17);
+        while f[n as usize] > 0 {
+            assert!(nav.cells[n as usize] != [10, 5, 20], "ломает запертую дверь");
+            n = nav.near[n as usize].into_iter().filter(|&m| m != NONE).min_by_key(|&m| f[m as usize]).expect("сосед");
+        }
     }
 }

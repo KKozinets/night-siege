@@ -301,7 +301,8 @@ impl Game {
         }
         let Some(r) = round else { return };
         // Другой патрон: старые возвращаются в сумку.
-        let (old, back) = (t.round.replace(r), if t.round == Some(r) { 0 } else { std::mem::take(&mut t.load) });
+        let back = if t.round == Some(r) { 0 } else { std::mem::take(&mut t.load) };
+        let old = t.round.replace(r);
         let free = w.mag - t.load;
         if back > 0
             && let Some(o) = old

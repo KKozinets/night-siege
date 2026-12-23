@@ -123,3 +123,57 @@ fn spread(seed: u64) -> (f32, usize) {
     }
     (wide, sides.len())
 }
+
+/// Убитые в замахе не занимают место среди бьющих: остальные продолжают нападать.
+#[test]
+fn dead_do_not_hold_back_the_living() {
+    let mut g = Game::new(3);
+    let (c, yaw) = field(&g);
+    g.horde.bodies.truncate(3);
+    g.players[0].p = mid(c);
+    for k in 0..3 {
+        let p = [mid(c)[0] + k as f32 - 1.0, c[1] as f32, mid(c)[2] + 1.0];
+        let n = g.nav.snap(cell(p)).unwrap();
+        g.horde.put(k, mid(g.nav.cells[n as usize]), n, 0);
+    }
+    for b in &mut g.horde.bodies[..2] {
+        (b.mode, b.hit, b.target) = (Mode::Dead, 0.3, Some(0));
+    }
+    run(&mut g, 6.0, Input { yaw, ..Default::default() });
+    assert!(g.players[0].hp < 100.0, "третье тело стоит и смотрит");
+}
+
+/// Кто убежал далеко по прямой, того погоня теряет: дальше предела видимости тела не знают, где он.
+#[test]
+fn far_runner_is_lost() {
+    let mut g = Game::new(1);
+    let (c, yaw) = field(&g);
+    g.horde.bodies.truncate(1);
+    g.players[0].p = mid(c);
+    let back = [mid(c)[0] + math::sin(yaw) * 4.0, c[1] as f32, mid(c)[2] + math::cos(yaw) * 4.0];
+    let n = g.nav.snap(cell(back)).unwrap();
+    g.horde.put(0, mid(g.nav.cells[n as usize]), n, 0);
+    run(&mut g, 1.0, Input { yaw, ..Default::default() });
+    // Сразу за предел видимости: бежать так долго по одной улице негде.
+    let far = [mid(c)[0] - math::sin(yaw) * 66.0, c[1] as f32, mid(c)[2] - math::cos(yaw) * 66.0];
+    g.players[0].p = far;
+    run(&mut g, 6.0, Input { yaw, ..Default::default() });
+    assert!(g.horde.bodies[0].mode != Mode::Chase, "погоня видит сквозь весь город");
+}
+
+/// На заборе в два блока от тел не спрятаться: рука достаёт.
+#[test]
+fn low_perch_is_not_safe() {
+    let mut g = Game::new(3);
+    let (c, yaw) = field(&g);
+    g.horde.bodies.truncate(1);
+    for y in 0..2 {
+        g.c.w.set([c[0], c[1] + y, c[2]], B::Fence);
+    }
+    g.players[0].p = [mid(c)[0], c[1] as f32 + 2.0, mid(c)[2]];
+    let n = g.nav.snap([c[0] + 3, c[1], c[2]]).unwrap();
+    g.horde.put(0, mid(g.nav.cells[n as usize]), n, 0);
+    run(&mut g, 8.0, Input { yaw, ..Default::default() });
+    assert!(g.players[0].p[1] > c[1] as f32 + 1.9, "упал с забора");
+    assert!(g.players[0].hp < 100.0, "тело стоит под забором и не бьёт");
+}

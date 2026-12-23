@@ -536,7 +536,7 @@ fn solo_goes_on_from_a_save() {
     });
     let hosting = Hosting { setup, resume: Some(once(vec![], old)), keep: Some(keep), ..Default::default() };
     let mut cs = vec![Client::solo("Один", hosting).unwrap()];
-    wait(&mut cs, "партия продолжилась", |cs| cs[0].phase() == Phase::Playing && cs[0].view().time > 500.3);
+    wait(&mut cs, "партия продолжилась", |cs| cs[0].phase() == Phase::Playing && cs[0].view().time > 502.5);
     wait(&mut cs, "доска на месте", |cs| cs[0].city().is_some_and(|w| w.w.get(wall) == B::Planks));
     let p = cs[0].view().me.p;
     assert!((p[0] - me[0]).abs() < 0.5 && (p[2] - me[2]).abs() < 0.5, "{p:?} вместо {me:?}");
@@ -546,6 +546,35 @@ fn solo_goes_on_from_a_save() {
     drop(cs);
     let times = saved.lock().unwrap();
     assert!(times.len() == 2 && times.iter().all(|t| *t > 500.0), "{times:?}");
+}
+
+/// Свёрнутая игра не шлёт пакетов: партия сохраняется и стоит, а потом идёт с того же места.
+/// Взгляд в начале тот, что был в сохранении.
+#[test]
+fn solo_waits_for_a_hidden_window() {
+    let mut old = sim::Game::new(3);
+    (old.time, old.players[0].yaw) = (500.0, 2.0);
+    let saved = Arc::new(Mutex::new(vec![]));
+    let into = saved.clone();
+    let setup = old.setup;
+    let keep: Keep = Box::new(move |g, _, stop| {
+        if stop {
+            into.lock().unwrap().push(g.time);
+        }
+    });
+    let hosting = Hosting { setup, resume: Some(once(vec![], old)), keep: Some(keep), ..Default::default() };
+    let mut cs = vec![Client::solo("Один", hosting).unwrap()];
+    wait(&mut cs, "партия продолжилась", |cs| cs[0].phase() == Phase::Playing && cs[0].view().time > 502.5);
+    assert!((cs[0].look()[0] - 2.0).abs() < 1e-3, "{:?}", cs[0].look());
+    let t = cs[0].view().time;
+    std::thread::sleep(Duration::from_secs(3));
+    let kept = saved.lock().unwrap().clone();
+    assert_eq!(kept.len(), 1, "свёрнутая партия сохранена один раз: {kept:?}");
+    assert!(kept[0] < t + 1.6, "без игрока прошло {}", kept[0] - t);
+    spin(&mut cs, 0.3, still, |_| false);
+    let now = cs[0].view().time;
+    assert!(now < t + 2.2, "партия шла без игрока: {now} после {t}");
+    wait(&mut cs, "идёт дальше", |cs| cs[0].view().time > now + 0.5);
 }
 
 /// Одиночная игра через память: старт без лобби, пауза, конец и новая партия.

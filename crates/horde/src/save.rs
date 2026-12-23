@@ -1,5 +1,5 @@
 //! Что нужно сохранению от улья сверх обычного `Serialize`: большие поля шагов в коротком виде.
-use crate::*;
+use crate::{pack::toll, *};
 use std::collections::VecDeque;
 
 /// Поле шагов стаи до цели приказа. Хранить его целиком нельзя: это миллионы чисел на стаю.
@@ -18,11 +18,10 @@ pub struct Flow {
 }
 
 impl Flow {
-    fn new(g: &Group, nav: &Nav) -> Option<Self> {
+    fn new(g: &Group, w: &World, nav: &Nav) -> Option<Self> {
         let goal = *g.spots.first().filter(|_| !g.flow.is_empty())?;
-        let seen = g.flow.iter().filter(|&&d| d != FAR).count();
-        let mut f = Flow { goal, len: g.flow.len() as u32, done: (seen - g.wave.len()) as u32, fix: vec![], wave: None };
-        let (flow, wave) = f.count(nav);
+        let mut f = Flow { goal, len: g.flow.len() as u32, done: g.done, fix: vec![], wave: None };
+        let (flow, wave) = f.count(w, nav);
         f.fix = flow.iter().zip(&g.flow).enumerate().filter(|(_, (a, b))| a != b).map(|(n, (_, b))| (n as u32, *b)).collect();
         if wave != g.wave {
             f.wave = Some(g.wave.clone());
@@ -31,15 +30,18 @@ impl Flow {
     }
 
     /// Тот же обход, что в `Horde::waves`.
-    fn count(&self, nav: &Nav) -> (Vec<u16>, VecDeque<u32>) {
+    fn count(&self, w: &World, nav: &Nav) -> (Vec<u16>, VecDeque<u32>) {
         let mut flow = vec![FAR; self.len as usize];
         flow[self.goal as usize] = 0;
         let mut wave = VecDeque::from([self.goal]);
         for _ in 0..self.done {
             let Some(c) = wave.pop_front() else { break };
-            let k = flow[c as usize] + 1;
             for n in nav.near[c as usize] {
-                if n != NONE && flow.get(n as usize) == Some(&FAR) {
+                if n == NONE {
+                    continue;
+                }
+                let k = flow[c as usize].saturating_add(toll(w, nav, n));
+                if flow.get(n as usize).is_some_and(|&v| v > k) {
                     flow[n as usize] = k;
                     wave.push_back(n);
                 }
@@ -48,15 +50,15 @@ impl Flow {
         (flow, wave)
     }
 
-    fn restore(self, nav: &Nav) -> Result<(Vec<u16>, VecDeque<u32>), String> {
+    fn restore(self, w: &World, nav: &Nav) -> Result<(Vec<u16>, VecDeque<u32>, u32), String> {
         if self.len as usize > nav.cells.len() || self.goal >= self.len {
             return Err("маршрут стаи не подходит к этому городу".into());
         }
-        let (mut flow, wave) = self.count(nav);
+        let (mut flow, wave) = self.count(w, nav);
         for (n, d) in self.fix {
             *flow.get_mut(n as usize).ok_or("маршрут стаи испорчен")? = d;
         }
-        Ok((flow, self.wave.unwrap_or(wave)))
+        Ok((flow, self.wave.unwrap_or(wave), self.done))
     }
 }
 
@@ -81,18 +83,18 @@ fn spread<T: Send, R: Send>(jobs: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
 
 impl Horde {
     /// Поля шагов всех стай для сохранения, по номеру стаи.
-    pub fn flows(&self, nav: &Nav) -> Vec<Option<Flow>> {
-        spread(self.groups.iter().collect(), |g| Flow::new(g, nav))
+    pub fn flows(&self, w: &World, nav: &Nav) -> Vec<Option<Flow>> {
+        spread(self.groups.iter().collect(), |g| Flow::new(g, w, nav))
     }
 
     /// Вернуть поля шагов загруженному улью.
-    pub fn set_flows(&mut self, nav: &Nav, flows: Vec<Option<Flow>>) -> Result<(), String> {
+    pub fn set_flows(&mut self, w: &World, nav: &Nav, flows: Vec<Option<Flow>>) -> Result<(), String> {
         if flows.len() != self.groups.len() {
             return Err("маршрутов не столько, сколько стай".into());
         }
-        let done = spread(flows, |f| f.map(|f| f.restore(nav)).transpose());
+        let done = spread(flows, |f| f.map(|f| f.restore(w, nav)).transpose());
         for (g, r) in self.groups.iter_mut().zip(done) {
-            (g.flow, g.wave) = r?.unwrap_or_default();
+            (g.flow, g.wave, g.done) = r?.unwrap_or_default();
         }
         Ok(())
     }
