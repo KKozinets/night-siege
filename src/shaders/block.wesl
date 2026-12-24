@@ -330,25 +330,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     @if(GLOW) {
         // Узкая улица темнее поля, а от освещённой стены напротив на неё ложится свет.
         // Пока свет не собран, картинка та же, что с одними отражениями.
-        let out_here = smoothstep(0.55, 0.9, sky) * textureLoad(facts, vec2(7, 1), 0).x;
+        // На улице ближний свет темнит землю под машиной и лавкой и красит её отсветом стены; листве хватает своей тени.
+        let inside = select(1.0, 1.0 - smoothstep(0.86, 0.99, sky), green);
+        var room = vec4(0.0);
+        if inside > 0.0 && !water {
+            room = near_at(p, n, pbr.N);
+            room.a *= inside;
+        }
+        let out_here = smoothstep(0.55, 0.9, sky) * textureLoad(facts, vec2(7, 1), 0).x * (1.0 - room.a);
         if out_here > 0.0 {
             let g = glow_at(p, n);
             pbr.diffuse_occlusion *= mix(1.0, 0.6 + 0.4 * g.a, out_here);
             pbr.material.emissive += vec4(pbr.material.base_color.rgb * g.rgb * corner * out_here * 1.3, 0.0);
         }
         // В комнате свет приходит из окон, от пятна солнца на полу и от стен, а не поровну отовсюду.
-        let inside = 1.0 - smoothstep(0.86, 0.99, sky);
-        if inside > 0.0 && !water {
-            let r = near_at(p, n, pbr.N);
-            let k = r.a * inside;
-            if k > 0.0 {
-                let base = lights.ambient_color.rgb * 0.46 * view.exposure;
-                let light = indoors(r.rgb, base) * nook * nook * (0.45 + 0.55 * corner);
-                pbr.diffuse_occlusion *= 1.0 - k;
-                pbr.specular_occlusion *= 1.0 - k;
-                pbr.material.emissive += vec4(pbr.material.base_color.rgb * light * k, 0.0);
-                // Крашеный пол, плитка и лак ловят свет окна.
-                let gloss = 1.0 - clamp(rough, 0.0, 1.0);
+        let k = room.a;
+        if k > 0.0 {
+            let base = lights.ambient_color.rgb * 0.46 * view.exposure;
+            let light = indoors(room.rgb, base) * nook * nook * (0.45 + 0.55 * corner);
+            pbr.diffuse_occlusion *= 1.0 - k;
+            pbr.specular_occlusion *= 1.0 - k;
+            pbr.material.emissive += vec4(pbr.material.base_color.rgb * light * k, 0.0);
+            // Крашеный пол, плитка и лак ловят свет окна.
+            let gloss = 1.0 - clamp(rough, 0.0, 1.0);
+            if gloss > 0.3 {
                 let r_dir = reflect(-pbr.V, pbr.N);
                 let edge = 0.035 + 0.965 * pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 5.0);
                 let far_room = near_at(p, n, r_dir);
@@ -361,7 +366,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // У каждого дерева и лужайки свой оттенок: рядом стоят тёмное и желтоватое.
         let own = noise(vec3(p.x * 0.11, 0.0, p.z * 0.11));
         let hue = mix(vec3(0.64, 0.76, 0.70), vec3(1.00, 0.92, 0.72), own);
-        pbr.material.base_color = vec4(pbr.material.base_color.rgb * hue, pbr.material.base_color.a);
+        // Живая зелень тусклее, чем кажется: на солнце яркий лист выглядел пластмассовым.
+        let leaf = pbr.material.base_color.rgb * hue;
+        pbr.material.base_color = vec4(mix(vec3(dot(leaf, vec3(0.30, 0.59, 0.11))), leaf, 0.80), pbr.material.base_color.a);
         pbr.material.emissive = vec4(pbr.material.emissive.rgb * hue, 0.0);
     }
     if green {
