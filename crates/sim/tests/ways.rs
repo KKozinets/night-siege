@@ -9,6 +9,7 @@ fn game(seed: u64) -> Game {
     let mut g = Game::new(seed);
     // Способы проверяются без погони: тела ставят отдельно там, где они нужны.
     g.horde.bodies.clear();
+    g.horde.sleepers.clear();
     g
 }
 fn look(g: &Game, p: V3) -> Input {
