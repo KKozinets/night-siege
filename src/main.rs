@@ -9,6 +9,7 @@ mod about;
 mod afar;
 mod airfield;
 mod arms;
+mod beams;
 mod blocks;
 mod bodies;
 mod canvas;
@@ -62,6 +63,7 @@ mod screens;
 mod sculpt;
 mod session;
 mod settings;
+mod shade;
 mod shapes;
 mod shore;
 mod shot;
@@ -259,7 +261,7 @@ fn main() -> AppExit {
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
         .add_plugins(((quality::plugin, canvas::plugin), look::plugin, (chunks::plugin, horizon::plugin), player::plugin, (sky::plugin, (mist::plugin, storm::plugin), water::plugin, trace::plugin), bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
-        .add_plugins((finale::plugin, signs::plugin, marks::plugin, list::plugin, dust::plugin, din::plugin, meter::plugin, plane::plugin, airfield::plugin))
+        .add_plugins((finale::plugin, signs::plugin, marks::plugin, list::plugin, dust::plugin, din::plugin, meter::plugin, plane::plugin, airfield::plugin, shade::plugin, beams::plugin))
         .insert_resource(settings::Open(args.tab))
         .add_plugins(touch::plugin(args.touch, args.notch))
         .add_systems(OnEnter(Phase::Loading), load)

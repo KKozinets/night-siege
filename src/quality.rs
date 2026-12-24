@@ -7,12 +7,12 @@
 //! ```
 //! Изменение видно со следующего кадра, в файл оно попадает само. Выбор набора меняет остальные строки до `Opt::ANTIALIAS`,
 //! правка любой из них превращает набор в «Свой».
-use crate::{player::Eye, shot::Shots};
+use crate::{beams::Beams, player::Eye, shot::Shots};
 use bevy::{
     anti_alias::{smaa::Smaa, taa::TemporalAntiAliasing},
     camera::Hdr,
     core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass},
-    light::{ShadowFilteringMethod, VolumetricFog, cluster::{ClusterConfig, ClusterZConfig}},
+    light::{ShadowFilteringMethod, cluster::{ClusterConfig, ClusterZConfig}},
     pbr::{ScreenSpaceTransmission, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel as Ssao},
     post_process::bloom::Bloom,
     prelude::*,
@@ -305,9 +305,6 @@ fn store(q: Res<Quality>) {
     }
 }
 
-/// Шагов луча в пыльном воздухе. Начало шага у каждой точки экрана своё, поэтому вместо ступеней выходит ровный край.
-const RAY_STEPS: u32 = 14;
-
 /// Камера получает эффекты по настройкам.
 fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>, &mut Projection, &mut ColorGrading)>) {
     let (e, new, mut lens, mut grade) = eye.into_inner();
@@ -332,7 +329,7 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     let mut e = commands.entity(e);
     // Ламп в кадре единицы, поэтому клеток для них в десять раз меньше обычного: каждую процессор обходит и отправляет видеокарте.
     e.insert(ClusterConfig::FixedZ { total: 384, z_slices: 6, z_config: ClusterZConfig::default(), dynamic_resizing: true });
-    e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, DepthPrepass, NormalPrepass, MotionVectorPrepass)>().remove::<ScreenSpaceTransmission>();
+    e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, Beams, DepthPrepass, NormalPrepass, MotionVectorPrepass)>().remove::<ScreenSpaceTransmission>();
     // Широкий диапазон яркости и свечение — это вдвое больший кадр и десяток проходов. Простому набору яркость сжимает шейдер.
     if q.rich() {
         e.insert((Hdr, Bloom { intensity: if q.grand() { 0.07 } else { 0.09 }, ..Bloom::NATURAL }, ShadowFilteringMethod::Gaussian));
@@ -356,7 +353,7 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     }
     // На «Предельном» лучи считает свой проход, см. `mist`.
     if q.rays() && !q.grand() {
-        e.insert(VolumetricFog { ambient_intensity: 0.0, step_count: RAY_STEPS, jitter: 60.0 / RAY_STEPS as f32, ..default() });
+        e.insert(Beams::default());
     }
 }
 
