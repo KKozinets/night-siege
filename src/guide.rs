@@ -398,14 +398,16 @@ const HIGH: f32 = 132.0;
 const LOWER: f32 = 112.0;
 /// Самая длинная строка.
 const WIDE: f32 = 960.0;
-const NARROW: f32 = 470.0;
+const NARROW: f32 = 460.0;
+/// На телефоне слева строка цели, поэтому подсказка стоит чуть правее середины.
+const ASIDE: f32 = 50.0;
 
 fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
     commands.spawn((Inset, full(), FocusPolicy::Pass, Pickable::IGNORE, GlobalZIndex(2))).with_children(|p| {
-        let node = Node { position_type: PositionType::Absolute, top: px(f.pick(HIGH, LOWER)), width: percent(100), justify_content: JustifyContent::Center, display: Display::None, ..default() };
+        let node = Node { position_type: PositionType::Absolute, top: px(f.pick(HIGH, LOWER)), width: percent(100), padding: UiRect::left(px(f.pick(0.0, ASIDE))), justify_content: JustifyContent::Center, display: Display::None, ..default() };
         p.spawn((Place, node, Pickable::IGNORE, FocusPolicy::Pass)).with_children(|p| {
             // Та же тёмная полоса, что под сообщениями партии.
-            p.spawn((Node { padding: UiRect::axes(px(14), px(8)), ..row(14.0) }, BackgroundColor(INK.with_alpha(0.6)), Pickable::IGNORE)).with_children(|p| {
+            p.spawn((Node { padding: UiRect::axes(px(14), px(8)), ..row(14.0) }, BackgroundColor(INK.with_alpha(PLATE)), Pickable::IGNORE)).with_children(|p| {
                 if f.touch {
                     let (node, all) = glyph(44.0);
                     p.spawn((Mark(false), Pickable::IGNORE, node, ImageNode::new(icons.base(Glyph::Hand)))).with_child((Mark(true), Pickable::IGNORE, Node { position_type: PositionType::Absolute, ..picture(all) }, ImageNode { color: BONE, ..ImageNode::new(icons.fill(Glyph::Hand)) }));

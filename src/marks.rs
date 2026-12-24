@@ -212,8 +212,9 @@ fn sizes(f: &Fonts) -> (f32, f32, f32) {
 fn size(f: &Fonts, p: &Plate) -> Vec2 {
     let (icon, _, tall) = sizes(f);
     let letter = f.pick(10.6, 13.6);
-    let wide = |s: &str| s.chars().count() as f32 * letter;
-    let row = p.rows.iter().map(|r| icon + 14.0 + if r.text.is_empty() { 0.0 } else { wide(&r.text) + 10.0 }).fold(0.0, f32::max);
+    // Пробел и знаки препинания вдвое уже буквы, иначе справа от «3 этаж, квартира 3» остаётся пустое место.
+    let wide = |s: &str| s.chars().map(|c| if c == ' ' || c.is_ascii_punctuation() { 0.45 } else { 1.0 }).sum::<f32>() * letter;
+    let row = p.rows.iter().map(|r| icon + 14.0 + if r.text.is_empty() { 0.0 } else { wide(&r.text) + f.pick(14.0, 18.0) }).fold(0.0, f32::max);
     let more = p.more.as_ref().map_or(0.0, |m| m.iter().map(|s| wide(s) + 20.0).fold(0.0, f32::max));
     Vec2::new(row.max(more), (p.rows.len() + p.more.as_ref().map_or(0, |_| 2)) as f32 * tall)
 }
@@ -247,7 +248,7 @@ fn build(mut commands: Commands, s: Res<Session>, look: Res<Look>, (f, signs): (
                 p.spawn((Lead(k), ZIndex(1), Node { position_type: PositionType::Absolute, height: px(2), ..default() }, UiTransform::default(), BackgroundColor(INK), Pickable::IGNORE));
                 p.spawn((Dot(k), ZIndex(2), Node { position_type: PositionType::Absolute, border: UiRect::all(px(2)), border_radius: BorderRadius::MAX, ..picture(12.0) }, BackgroundColor(BONE), BorderColor::all(INK), Pickable::IGNORE));
                 let size = size(&f, t);
-                p.spawn((Tablet(k), Press::Spot(t.at), Button, Hovered::default(), ZIndex(2), Node { position_type: PositionType::Absolute, width: px(size.x), height: px(size.y), flex_direction: FlexDirection::Column, ..default() }, BackgroundColor(INK.with_alpha(0.88)))).with_children(|p| {
+                p.spawn((Tablet(k), Press::Spot(t.at), Button, Hovered::default(), ZIndex(2), Node { position_type: PositionType::Absolute, width: px(size.x), height: px(size.y), flex_direction: FlexDirection::Column, ..default() }, BackgroundColor(INK))).with_children(|p| {
                     for r in &t.rows {
                         let dim = r.state != State::Open || r.spare;
                         let color = if dim { DIM } else { BONE };

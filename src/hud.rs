@@ -239,7 +239,8 @@ fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
 
 /// Сообщения партии, которые знаком не показать: не больше двух, одинаковые слиты.
 fn lines(v: &View) -> Vec<(&str, f32)> {
-    let shown = ["Нашли: ", "Взяли: ", "Готово: ", "Хочется ", "Воды нет", "Еды нет"];
+    // Про своё падение говорит крупная строка со счётом секунд.
+    let shown = ["Нашли: ", "Взяли: ", "Готово: ", "Хочется ", "Воды нет", "Еды нет", "Вы упали"];
     let mut out: Vec<(&str, f32)> = vec![];
     for (at, t) in v.me.log.iter().rev() {
         let alpha = fade(at + KEEP + 0.5 - v.time);
@@ -264,7 +265,7 @@ fn fallen(s: &Session) -> String {
     } else if v.me.down {
         "Вы погибли, остальные ещё держатся".into()
     } else if let Some(t) = own.fallen {
-        format!("Вы упали. Поднять могут ещё {:.0} с", t.ceil())
+        format!("Вы упали. Товарищ с бинтом или аптечкой поднимет вас, если успеет за {:.0} с", t.ceil())
     } else {
         // Кому времени осталось меньше, к тому и бежать.
         let mates = v.people.iter().enumerate().filter_map(|(k, p)| Some((p.fallen?, k, p.p)));
@@ -294,6 +295,8 @@ enum Label {
     Key(usize),
     Tip(usize),
     Note(usize),
+    /// Что значит знак: слова рядом с ним, пока человек осматривается.
+    Sign(usize),
     Load,
     Spare,
     Pick(usize),
@@ -358,11 +361,11 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             root.spawn(Node { padding: UiRect::top(px(110)), ..middle() }).with_children(|p| eye(p));
         }
         // Справа от прицела на телефоне кнопки, поэтому подсказка под ним.
-        let tips = Node { position_type: PositionType::Absolute, top: percent(50), ..column(12.0) };
-        let tips = if f.touch { Node { width: percent(100), align_items: AlignItems::Center, margin: UiRect::top(px(48)), ..tips } } else { Node { left: percent(50), margin: UiRect { left: px(40), top: px(-17), ..default() }, ..tips } };
+        let tips = Node { position_type: PositionType::Absolute, top: percent(50), ..column(f.pick(4.0, 6.0)) };
+        let tips = if f.touch { Node { width: percent(100), align_items: AlignItems::Center, margin: UiRect::top(px(42)), ..tips } } else { Node { left: percent(50), align_items: AlignItems::FlexStart, margin: UiRect { left: px(36), top: px(-23), ..default() }, ..tips } };
         root.spawn(tips).with_children(|p| {
             for k in 0..TIPS {
-                p.spawn((Part::Tip(k), Node { align_items: AlignItems::FlexStart, ..row(12.0) })).with_children(|p| {
+                p.spawn((Part::Tip(k), Node { align_items: AlignItems::FlexStart, padding: UiRect::axes(px(12), px(6)), ..row(12.0) }, BackgroundColor(INK.with_alpha(PLATE)))).with_children(|p| {
                     if f.touch {
                         // Тот же знак, что на самой кнопке.
                         let (node, all) = glyph(38.0);
@@ -382,6 +385,21 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
         // Прицел стоит посередине экрана, а знаки у краёв не заходят под вырез камеры.
         root.spawn((Inset, full(), FocusPolicy::Pass)).with_children(|root| {
             // Слева внизу на телефоне рычаг: шкалы над ним, у верхнего края.
+            // На компьютере посередине внизу ряд быстрых клавиш, поэтому знаки не продолжают шкалы, а стоят над ними.
+            let signs = |p: &mut ChildSpawnerCommands| {
+                for k in 0..SIGNS {
+                    let (node, all) = glyph(46.0);
+                    p.spawn((Part::Sign(k), row(14.0))).with_children(|p| {
+                        p.spawn((Pic::SignBase(k), node, ImageNode::default())).with_child((Pic::SignFill(k), Node { position_type: PositionType::Absolute, ..picture(all) }, ImageNode::default()));
+                        if !f.touch {
+                            p.spawn((Label::Sign(k), text(&f, "", TEXT, BONE), Node { padding: UiRect::axes(px(10), px(3)), ..default() }, BackgroundColor(INK.with_alpha(PLATE)), shade()));
+                        }
+                    });
+                }
+            };
+            if !f.touch {
+                root.spawn(Node { position_type: PositionType::Absolute, left: px(64), bottom: px(142), ..column(12.0) }).with_children(signs);
+            }
             let gauges = if f.touch { Node { left: px(36), top: px(20), ..row(18.0) } } else { Node { left: px(64), bottom: px(50), ..row(22.0) } };
             root.spawn(Node { position_type: PositionType::Absolute, align_items: AlignItems::FlexEnd, ..gauges }).with_children(|p| {
                 for (k, (g, size)) in GAUGES.into_iter().enumerate() {
@@ -390,12 +408,9 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
                         p.spawn((Part::Level(k), window(all, 0.0))).with_child((Pic::Fill(k), Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), ..picture(all) }, image(&icons.fill(g))));
                     });
                 }
-                p.spawn((Part::Split, Node { width: px(1), height: px(44), margin: UiRect::horizontal(px(4)), ..default() }, BackgroundColor(BONE.with_alpha(0.25))));
-                for k in 0..SIGNS {
-                    let (node, all) = glyph(46.0);
-                    p.spawn((Part::Sign(k), Pic::SignBase(k), node, ImageNode::default())).with_child((Pic::SignFill(k), Node { position_type: PositionType::Absolute, ..picture(all) }, ImageNode::default()));
-                }
                 if f.touch {
+                    p.spawn((Part::Split, Node { width: px(1), height: px(44), margin: UiRect::horizontal(px(4)), ..default() }, BackgroundColor(BONE.with_alpha(0.25))));
+                    signs(p);
                     eye(p);
                 }
             });
@@ -405,7 +420,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
                     p.spawn((Pic::Reload(false), Node { align_self: AlignSelf::Center, ..node }, image(&icons.base(Glyph::Reload)))).with_child((Pic::Reload(true), Node { position_type: PositionType::Absolute, ..picture(all) }, image(&icons.fill(Glyph::Reload))));
                 }
                 p.spawn((Label::Load, stencil(&f, "", f.pick(84.0, 64.0), 500, BONE), shade()));
-                p.spawn((Label::Spare, stencil(&f, "", 34.0, 300, Color::srgb(0.847, 0.812, 0.729)), shade()));
+                p.spawn((Label::Spare, stencil(&f, "", 34.0, 400, Color::srgb(0.847, 0.812, 0.729)), shade()));
             });
             // Под прицелом на телефоне подсказка в две строки, поэтому сообщения слева, под шкалами и строкой цели.
             let lines = if f.touch { Node { left: px(36), top: px(212), align_items: AlignItems::FlexStart, ..column(10.0) } } else { Node { width: percent(100), bottom: px(176), align_items: AlignItems::Center, ..column(10.0) } };
@@ -432,7 +447,8 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
                     });
                 }
             });
-            root.spawn((Part::Fallen, Node { position_type: PositionType::Absolute, width: percent(100), top: percent(26), justify_content: JustifyContent::Center, ..default() }, children![(Label::Fallen, head(&f, "", 34.0, 500, BONE), TextLayout::justify(Justify::Center), Node { max_width: px(f.pick(1300.0, 780.0)), ..default() }, shade())]));
+            // На телефоне слева цель и сообщения, поэтому беда правее них, на месте подсказок новичку.
+            root.spawn((Part::Fallen, Node { position_type: PositionType::Absolute, width: percent(100), top: f.pick(percent(26), px(112)), padding: UiRect::left(px(f.pick(0.0, 440.0))), justify_content: JustifyContent::Center, ..default() }, children![(Label::Fallen, head(&f, "", 34.0, 500, BONE), TextLayout::justify(Justify::Center), Node { max_width: px(f.pick(1300.0, 780.0)), padding: UiRect::axes(px(18), px(6)), ..default() }, BackgroundColor(INK.with_alpha(PLATE)), shade())]));
         });
     });
 }
@@ -550,11 +566,12 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, (icons, f): (Res<Icons>, Res<Fonts>)
     }
 }
 
-fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
+fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, acts: Res<ButtonInput<Action>>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
     let v = s.now();
     let me = &v.me;
     let tips = advice(me, hud.early > 0.0, hud.full > 0.0, f.touch);
     let lines = lines(v);
+    let look = looking(&acts);
     for (l, kids, mut n) in &mut keys {
         let Label::Key(k) = *l else { continue };
         let key = tips.get(k).and_then(|t| t.key).map_or("", |a| if f.touch { crate::touch::name(a) } else { set.keys.name(a) });
@@ -571,6 +588,7 @@ fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, mut
             Label::Key(_) => continue,
             Label::Tip(k) => (tips.get(k).map(|t| t.text.clone()).unwrap_or_default(), BONE),
             Label::Note(k) => (tips.get(k).map(|t| t.note.clone()).unwrap_or_default(), c.0),
+            Label::Sign(k) => (hud.signs.get(k).filter(|_| look).and_then(|h| me.signs.iter().find(|s| s.mark == h.0)).map(|s| s.text.clone()).unwrap_or_default(), BONE),
             Label::Load => match me.ammo {
                 Some((Some(n), _)) => (n.to_string(), if n == 0 || me.jammed { RUST } else { BONE }),
                 // У лука заряда нет: крупно то, что в колчане.
@@ -598,7 +616,7 @@ fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, mut
         }
         // Под сообщением тёмная полоса: иначе на освещённом асфальте его не прочесть.
         if let (Label::Line(_), Some(mut p)) = (l, plate) {
-            p.set_if_neq(BackgroundColor(INK.with_alpha(color.alpha() * 0.6)));
+            p.set_if_neq(BackgroundColor(INK.with_alpha(color.alpha() * PLATE)));
         }
     }
 }
@@ -642,7 +660,7 @@ fn body(s: Res<Session>, mut edge: Single<&mut BackgroundGradient, With<Edge>>, 
     let pulse = 0.55 + 0.45 * beat(v.time);
     let low = (1.0 - me.hp / 35.0).clamp(0.0, 1.0) * 0.5 * pulse;
     let k = round((me.hurt * 0.7).max(low).max(if me.bleeding { 0.4 * pulse } else { 0.0 }));
-    let g: BackgroundGradient = RadialGradient::new(UiPosition::CENTER, RadialGradientShape::FarthestCorner, vec![ColorStop::new(Color::srgba(0.4, 0.0, 0.0, 0.0), percent(50)), ColorStop::new(Color::srgba(0.45, 0.01, 0.0, k), percent(100))]).into();
+    let g: BackgroundGradient = RadialGradient::new(UiPosition::CENTER, RadialGradientShape::FarthestCorner, vec![ColorStop::new(Color::srgba(0.22, 0.0, 0.0, 0.0), percent(64)), ColorStop::new(Color::srgba(0.24, 0.0, 0.0, k * 0.25), percent(84)), ColorStop::new(Color::srgba(0.26, 0.004, 0.0, k), percent(100))]).into();
     if **edge != g {
         **edge = g;
     }
