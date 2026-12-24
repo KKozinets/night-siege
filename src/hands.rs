@@ -96,7 +96,7 @@ fn fore_model() -> Solid {
     let mut l = Lumps::new(10.0);
     l.fold = 0.0045;
     let p = |z: f32| [0.0, 0.0, z];
-    l.rod(p(-0.015), p(0.05), 0.0265, 0.029, 0.0, GLOVE);
+    l.rod(p(0.0), p(0.05), 0.0235, 0.029, 0.0, GLOVE);
     l.rod(p(0.02), p(0.075), 0.0275, 0.031, 0.002, SKIN);
     // Подвёрнутая манжета в два слоя.
     l.rod(p(0.072), p(0.10), 0.0405, 0.043, 0.002, SLEEVE.dim(0.78));
@@ -128,6 +128,18 @@ impl Fist {
     }
     fn mix(self, o: Fist, k: f32) -> Self {
         Fist { at: self.at.lerp(o.at, k), turn: self.turn.slerp(o.turn, k), curl: if k < 0.5 { self.curl } else { o.curl } }
+    }
+    /// Кисть поворачивается вокруг рукояти вслед за локтем: иначе запястье ломается под прямым углом.
+    fn ease(self, to: Vec3) -> Self {
+        let axis = self.turn * Vec3::Z;
+        let flat = |v: Vec3| (v - axis * v.dot(axis)).normalize_or(Vec3::Y);
+        let (a, b) = (flat(self.turn * Vec3::Y), flat(to - self.at));
+        let angle = a.cross(b).dot(axis).atan2(a.dot(b)).clamp(-0.95, 0.95);
+        let lean = (self.turn * Vec3::Y).cross((to - self.at).normalize_or(Vec3::Y));
+        let turn = Quat::from_axis_angle(axis, angle) * self.turn;
+        // И немного вдоль неё: рукоять ложится в ладонь наискось.
+        let side = (turn * Vec3::Y).cross(axis).normalize_or(Vec3::X);
+        Fist { turn: Quat::from_axis_angle(side, lean.dot(side).clamp(-0.38, 0.38)) * turn, ..self }
     }
     fn on(self, t: &Transform) -> Self {
         Fist { at: t.transform_point(self.at), turn: t.rotation * self.turn, curl: self.curl }
@@ -178,9 +190,9 @@ fn rest(i: Option<Item>) -> Transform {
             Item::Knife => ([0.235, -0.235, -0.44], [-0.34, 0.50, -0.80], [-0.35, -0.8, -0.45]),
             Item::Machete => ([0.26, -0.27, -0.45], [-0.30, 0.66, -0.69], [-0.3, -0.7, -0.6]),
             Item::Crowbar => ([0.27, -0.27, -0.45], [-0.26, 0.72, -0.64], [-0.2, -0.7, -0.7]),
-            Item::Axe => ([0.17, -0.33, -0.44], [0.22, 0.80, -0.55], [-0.45, -0.45, -0.8]),
-            Item::Sledge => ([0.14, -0.36, -0.46], [0.30, 0.80, -0.50], [-0.4, -0.4, -0.8]),
-            _ => ([0.17, -0.33, -0.44], [0.26, 0.82, -0.50], [-0.3, -0.5, -0.8]),
+            Item::Axe => ([0.20, -0.36, -0.46], [0.30, 0.72, -0.62], [-0.45, -0.45, -0.8]),
+            Item::Sledge => ([0.16, -0.40, -0.48], [0.42, 0.72, -0.55], [-0.4, -0.4, -0.8]),
+            _ => ([0.18, -0.36, -0.46], [0.42, 0.72, -0.55], [-0.3, -0.5, -0.8]),
         };
         return Transform::from_translation(at.into()).with_rotation(pose(point, edge));
     }
@@ -926,7 +938,13 @@ fn hand(
             }
         }
         Some(i) => {
-            look.hands = grips(i).map(|g| g.map(|g| g.on(&tool)));
+            let near = [0, 1].map(|k| look.shoulders[k] + look.poles[k].normalize() * 0.22);
+            let mut k = 0;
+            look.hands = grips(i).map(|g| {
+                let f = g.map(|g| g.on(&tool)).map(|f| if melee(i) { f.ease(near[k]) } else { f });
+                k += 1;
+                f
+            });
             let empty = matches!(now.ammo, Some((Some(0), _)));
             match i {
                 Item::Knife | Item::Machete | Item::Crowbar => {

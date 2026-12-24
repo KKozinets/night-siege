@@ -239,6 +239,8 @@ pub struct Stage {
     pub traps: bool,
     /// Что держать в руках.
     pub hold: Option<Item>,
+    /// Пустые руки.
+    pub empty: bool,
     /// Заколотить все окна вокруг.
     pub planks: bool,
     /// Распахнуть их.
@@ -606,6 +608,9 @@ impl Session {
             g.fires.push(sim::Fire { p: put(6.0, 0.5), t: 9.0, by: 0 });
             let p = put(2.2, -0.6);
             g.shafts.push(sim::Shaft { p: [p[0], p[1] + 1.6, p[2]], v: [fx * 1.5 - fz * 1.5, 0.2, fz * 1.5 + fx * 1.5], item: Arrow, damage: 0.0, stealth: 0.0, by: 0 });
+        }
+        if s.empty {
+            g.players[0].weapon = None;
         }
         if let Some(i) = s.hold {
             let p = &mut g.players[0];

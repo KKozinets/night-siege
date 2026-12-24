@@ -70,6 +70,13 @@ fn hit(g: &mut Game, i: Input) {
     g.step(DT, &[i]);
     g.step(DT, &[Input { attack: true, ..i }]);
 }
+/// Удар холодным: от нажатия до касания проходит замах.
+fn blow(g: &mut Game, i: Input) {
+    hit(g, i);
+    while g.players[0].blow.is_some() {
+        g.step(DT, &[i]);
+    }
+}
 fn load(g: &Game) -> u32 {
     g.players[0].armed().map_or(0, |t| t.load)
 }
@@ -164,8 +171,8 @@ fn shotgun_loads_one_by_one_and_swaps_shells() {
 #[test]
 fn quiet_kill_from_behind_is_not_told() {
     let (mut dead, mut told) = (0, 0);
-    // Ближе 1,6 клетки тело чувствует человека и спиной: бить надо с полного замаха.
-    let mut g = field(&[(0.0, -1.75)]);
+    // Ближе 1,35 клетки тело чувствует человека и спиной: бить надо с полного замаха.
+    let mut g = field(&[(0.0, -1.55)]);
     give(&mut g, Item::Knife, 4);
     g.players[0].weapon = Some(Item::Knife);
     let at = g.horde.bodies[0].p;
@@ -176,7 +183,7 @@ fn quiet_kill_from_behind_is_not_told() {
         (b.hp, b.mode, b.aware, b.told, b.stun) = (60.0, Mode::Duty, 0.0, false, 1e6);
         g.events.clear();
         let i = aim(&g, 0, 1.1);
-        hit(&mut g, i);
+        blow(&mut g, i);
         if !g.horde.bodies[0].alive() {
             dead += 1;
             told += g.events.iter().filter(|e| matches!(e, Event::Silent { told: true, .. })).count();
@@ -197,7 +204,7 @@ fn blades_wear_out() {
         g.horde.bodies[0].hp = 1000.0;
         g.horde.bodies[0].aware = 1.0;
         let i = aim(&g, 0, 1.1);
-        hit(&mut g, i);
+        blow(&mut g, i);
         run(&mut g, 0.5, Input::default());
         blows += 1;
         assert!(blows < 500, "нож не сломался");
@@ -481,4 +488,61 @@ fn held_trigger_does_not_restart_reload() {
     let had = g.players[0].has(Item::Buck);
     run(&mut g, 6.0, fire);
     assert!(g.players[0].has(Item::Buck) < had, "патроны ложатся в ружьё, пока курок зажат");
+}
+
+/// Урон приходит вместе с оружием, а не с нажатием, и чем тяжелее оружие, тем позже.
+#[test]
+fn blow_lands_when_the_weapon_arrives() {
+    let mut last = 0;
+    for w in [Item::Knife, Item::Bat, Item::Sledge] {
+        let mut g = field(&[(0.0, -1.3)]);
+        give(&mut g, w, 1);
+        g.players[0].weapon = Some(w);
+        g.horde.bodies[0].hp = 1000.0;
+        let i = aim(&g, 0, 1.1);
+        hit(&mut g, i);
+        assert_eq!(g.horde.bodies[0].hp, 1000.0, "{w:?} только замахнулся");
+        let mut n = 0;
+        while g.horde.bodies[0].hp == 1000.0 {
+            g.step(DT, &[i]);
+            n += 1;
+            assert!(n < 40, "{w:?} не попал");
+        }
+        assert!(n > last, "{w:?}: {n} шагов, у прошлого {last}");
+        last = n;
+    }
+    // Отвернулся до касания — промахнулся. Сменил оружие — замах пропал.
+    for swap in [false, true] {
+        let mut g = field(&[(0.0, -1.3)]);
+        give(&mut g, Item::Sledge, 1);
+        give(&mut g, Item::Knife, 1);
+        g.players[0].weapon = Some(Item::Sledge);
+        g.horde.bodies[0].hp = 1000.0;
+        let i = aim(&g, 0, 1.1);
+        hit(&mut g, i);
+        let i = if swap { Input { item: Some(Item::Knife), ..i } } else { Input { yaw: i.yaw + 3.0, ..i } };
+        run(&mut g, 1.0, i);
+        assert_eq!(g.horde.bodies[0].hp, 1000.0);
+    }
+}
+
+/// Дальность разная: на одном и том же расстоянии одно оружие достаёт, другое нет.
+#[test]
+fn weapons_reach_differently() {
+    let far = |w: Option<Item>| {
+        (0..60).map(|n| 1.0 + n as f32 * 0.05).take_while(|d| {
+            let mut g = field(&[(0.0, -*d)]);
+            if let Some(w) = w {
+                give(&mut g, w, 1);
+            }
+            g.players[0].weapon = w;
+            g.horde.bodies[0].hp = 1000.0;
+            let i = aim(&g, 0, 1.1);
+            blow(&mut g, i);
+            g.horde.bodies[0].hp < 1000.0
+        }).last().unwrap()
+    };
+    let all: Vec<f32> = [None, Some(Item::Knife), Some(Item::Crowbar), Some(Item::Axe), Some(Item::Bat), Some(Item::Sledge)].into_iter().map(far).collect();
+    assert!(all.windows(2).all(|w| w[1] >= w[0] + 0.1), "{all:?}");
+    assert!(all[5] > all[0] + 1.2, "{all:?}");
 }
