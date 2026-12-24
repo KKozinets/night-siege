@@ -3,7 +3,7 @@
 //! щебень асфальта, поры и сколы кирпича, волокно, нити, царапины. Растения — в `sward`.
 use crate::blocks::L;
 use crate::sward::{self, Crown, scratch};
-use crate::textures::{Px, Rgb, cells, courses, cracks, fbm, fibre, hash, inner, livery, mix, mul, noise, paint, px, rect, rgb, step, swirl};
+use crate::textures::{Px, Rgb, cells, courses, cracks, fbm, fibre, hash, inner, livery, mix, mul, noise, paint, px, rect, rgb, slopes, step, swirl};
 use std::f32::consts::{PI, TAU};
 
 /// Раковины: круглые ямки разного размера. share — у какой доли клеток она есть. Отдаёт глубину 0..1.
@@ -12,7 +12,8 @@ fn pores(u: f32, v: f32, f: i32, share: f32, s: u32) -> f32 {
     if id > share {
         return 0.0;
     }
-    let r = 0.10 + 0.26 * (id / share * 7.0).fract();
+    // Не кружок: край у раковины неровный.
+    let r = (0.10 + 0.26 * (id / share * 7.0).fract()) * (0.45 + 1.1 * slopes(u, v, f * 3, f * 3, s + 7));
     step(r, r * 0.45, d)
 }
 /// Нити полотна: сколько света ловит верхняя нить и её высота. n — нитей на слой.
@@ -26,23 +27,20 @@ fn weave(u: f32, v: f32, n: i32, s: u32) -> (f32, f32) {
     (0.80 + 0.22 * top * (0.55 + 0.45 * low) + 0.16 * (slub - 0.5), top * 0.6 + low * 0.15 + slub * 0.2)
 }
 
-/// Асфальт: щебень двух размеров в битуме, где-то вытертый, сетка трещин, заплатки.
+/// Асфальт: щебень двух размеров в битуме, где-то вытертый, сетка трещин. Заплаток нет: слой повторяется через четыре метра.
 fn tarmac(u: f32, v: f32) -> Px {
     let worn = fbm(u, v, 4, 4, 11);
     let (d, e, id) = cells(u, v, 190, 190, 410);
     let (d2, e2, id2) = cells(u, v, 330, 330, 413);
-    // На заплатке щебень мельче и чернее, край её залит битумом.
-    let made = fbm(u, v, 2, 3, 13);
-    let (patch, seam) = (step(0.62, 0.632, made), step(0.012, 0.004, (made - 0.625).abs()));
-    let big = step(0.04, 0.26, e - d) * step(0.42 + 0.3 * patch, 0.62 + 0.3 * patch, id + 0.5 * (worn - 0.5));
+    let big = step(0.04, 0.26, e - d) * step(0.42, 0.62, id + 0.5 * (worn - 0.5));
     let small = step(0.02, 0.3, e2 - d2);
     let bind = mul(rgb(0x39393a), 0.86 + 0.24 * noise(u, v, 512, 512, 416));
     let stone = |id: f32| mix(rgb(0x4d4d4d), rgb(0x86837d), (id * 5.0).fract() * 0.8 + if id > 0.94 { 0.5 } else { 0.0 });
     let c = mix(mix(bind, stone(id2), small * (0.30 + 0.35 * worn)), stone(id), big * 0.72);
-    let gap = cracks(u, v, 5, 0.020, 0.52, 417).max(cracks(u, v, 26, 0.09, 0.36, 418) * (1.0 - patch) * 0.8);
+    let gap = cracks(u, v, 5, 0.020, 0.52, 417).max(cracks(u, v, 26, 0.09, 0.36, 418) * 0.8);
     let oil = step(0.66, 0.80, fbm(u, v, 6, 3, 419));
-    let c = mul(mix(c, rgb(0x1d1c1b), gap * 0.85), (0.92 + 0.12 * worn) * (1.0 - 0.10 * patch) * (1.0 - 0.22 * oil));
-    px(mix(c, rgb(0x222222), seam * 0.6), small * 0.0022 + big * 0.0036 - gap * 0.014 + seam * 0.002, 0.90 - 0.10 * big - 0.18 * oil)
+    let c = mul(mix(c, rgb(0x1d1c1b), gap * 0.85), (0.88 + 0.16 * worn + 0.06 * noise(u, v, 9, 9, 414)) * (1.0 - 0.18 * oil));
+    px(c, small * 0.0022 + big * 0.0036 - gap * 0.014, 0.90 - 0.10 * big - 0.18 * oil)
 }
 /// Разметка: краска лежит на верхах щебня и растрескалась. t — поперёк дороги.
 fn stripe(u: f32, v: f32, t: f32) -> Px {
@@ -69,6 +67,10 @@ fn brickwork(u: f32, v: f32, [a, b, m]: [u32; 3], s: u32) -> Px {
     let own = (id * 13.0).fract();
     let tone = mix(a, b, id);
     let tone = if own > 0.93 { mul(tone, 0.66) } else if own < 0.07 { mix(tone, m, 0.35) } else { tone };
+    // Обжиг неровный и внутри штуки: где огонь доставал, глина темнее и лиловее, одна грань светлее другой.
+    let fire = step(0.42, 0.78, swirl(u + own * 0.37, v + id * 0.61, 11, s + 13));
+    let tone = mix(tone, [tone[0] * 0.67, tone[1] * 0.63, tone[2] * 0.65], fire * (0.25 + 0.6 * (own * 5.0).fract()));
+    let tone = mul(tone, 1.0 + 0.16 * (x - 0.5) * (own * 9.0).fract());
     let (g, sand) = (fbm(u, v, 40, 3, 22), noise(u, v, 512, 512, s + 3));
     let press = noise(u, v, 34, 460, s + 4);
     // Обожжённая глина шершавая, а не дырявая: раковины мелкие и редкие.
@@ -79,27 +81,37 @@ fn brickwork(u: f32, v: f32, [a, b, m]: [u32; 3], s: u32) -> Px {
     // Белёсый налёт соли пятнами.
     let salt = step(0.60, 0.80, fbm(u, v, 5, 4, s + 7)) * noise(u, v, 200, 200, s + 8);
     let c = mix(mix(lime, brick, k), rgb(0xb5afa4), salt * 0.22);
+    // Раствор местами затёрт на кирпич, местами выкрошился.
+    let smear = step(0.63, 0.80, swirl(u, v, 17, s + 14)) * step(0.024, 0.008, dx.min(dy)) * k * (0.5 + 0.5 * sand);
+    let c = mix(c, lime, smear * 0.65);
+    let lost = step(0.60, 0.78, swirl(u, v, 23, s + 15)) * (1.0 - k);
+    let c = mul(c, 1.0 - 0.45 * lost);
     let split = cracks(u, v, 5, 0.007, 0.16, s + 9);
-    px(mul(c, (0.90 + 0.16 * fbm(u, v, 3, 4, 23)) * (1.0 - 0.6 * split)), k * (0.010 + 0.004 * own) + round * 0.003 + g * 0.002 + sand * 0.0007 + rough * 0.0022 - hole * 0.0020 - split * 0.005, 0.92 - 0.08 * k)
+    // Штука стоит не вровень с соседней и чуть развёрнута.
+    let tilt = ((own * 17.0).fract() - 0.5) * (x - 0.5) * 0.010 + ((id * 23.0).fract() - 0.5) * (y - 0.5) * 0.006;
+    px(mul(c, (0.90 + 0.16 * fbm(u, v, 3, 4, 23)) * (1.0 - 0.6 * split)), k * (0.009 + 0.005 * own + tilt) + (1.0 - k) * (sand * 0.0012 + swirl(u, v, 90, s + 16) * 0.0030) - lost * 0.004 + smear * 0.0015 + round * 0.003 + g * 0.002 + sand * 0.0007 + rough * 0.0022 - hole * 0.0020 - split * 0.005, 0.92 - 0.08 * k)
 }
 
 /// Камень, бетон, штукатурка: песок, раковины, волосяные трещины поверх рисунка слоя.
 fn stony(mut p: Px, u: f32, v: f32, share: f32, s: u32) -> Px {
     let sand = noise(u, v, 512, 512, s) * 0.6 + noise(u, v, 256, 256, s + 1) * 0.4;
-    let hole = pores(u, v, 90, share, s + 2).max(pores(u, v, 210, share * 1.2, s + 3) * 0.7);
+    // Крупных раковин единицы и только местами: ровная россыпь точек смотрелась сыром.
+    let some = step(0.42, 0.72, slopes(u, v, 6, 6, s + 7));
+    let hole = (pores(u, v, 70, share * 0.35, s + 2) * some).max(pores(u, v, 210, share * 0.8, s + 3) * (0.25 + 0.45 * some));
     let hair = cracks(u, v, 6, 0.012, 0.42, s + 4).max(cracks(u, v, 19, 0.030, 0.26, s + 5) * 0.7);
-    p.c = mul(p.c, (0.88 + 0.24 * sand) * (1.0 - 0.42 * hole) * (1.0 - 0.45 * hair) * (0.94 + 0.12 * fbm(u, v, 11, 3, s + 6)));
+    p.c = mul(p.c, (0.88 + 0.24 * sand) * (1.0 - 0.34 * hole) * (1.0 - 0.45 * hair) * (0.94 + 0.12 * fbm(u, v, 11, 3, s + 6)));
     p.h += sand * 0.0016 - hole * 0.0040 - hair * 0.006;
     p.r = (p.r + 0.06 * (sand - 0.5)).min(1.0);
     p
 }
 /// Штукатурка набрызгом: зерно крупнее, чем у бетона.
 fn cast(mut p: Px, u: f32, v: f32, s: u32) -> Px {
-    let (d, e, id) = cells(u, v, 230, 230, s);
-    let grit = step(0.0, 0.5, e - d);
-    p.h += grit * 0.0022 * (0.4 + 0.6 * id);
-    p.c = mul(p.c, 1.0 + 0.14 * grit * id);
-    stony(p, u, v, 0.10, s + 5)
+    let (big, small) = (step(0.42, 0.75, swirl(u, v, 120, s)), swirl(u, v, 260, s + 1));
+    // Под карнизом потёки, где-то стену затирали заново.
+    let wash = step(0.50, 0.80, slopes(u, v, 30, 3, s + 2)) * noise(u, v, 5, 5, s + 3);
+    p.h += big * 0.0030 + small * 0.0022;
+    p.c = mul(p.c, (0.90 + 0.10 * big + 0.12 * small) * (1.0 - 0.16 * wash));
+    stony(p, u, v, 0.05, s + 5)
 }
 /// Дерево: волокно вдоль V, поры, трещины усушки. swap — волокно вдоль U.
 fn woody(mut p: Px, u: f32, v: f32, swap: bool, deep: f32, s: u32) -> Px {
@@ -221,10 +233,55 @@ fn worn(mut p: Px, u: f32, v: f32, k: f32) -> Px {
     p
 }
 
+/// Земля: комья всех размеров, пыль, редкие камешки, сухие травинки.
+fn soil(u: f32, v: f32) -> Px {
+    // Комок — складка шума: выпуклый, с узкой тенью вокруг. Соседние размеры сидят друг на друге.
+    let lump = |f: i32, s: u32| 1.0 - (swirl(u, v, f, s) * 2.0 - 1.0).abs() * 1.9;
+    let (a, b, c) = (lump(17, 440).max(0.0), lump(47, 441).max(0.0), lump(120, 442).max(0.0));
+    let grit = 0.55 * noise(u, v, 512, 512, 443) + 0.45 * noise(u, v, 230, 230, 444);
+    let dry = fbm(u, v, 5, 4, 445);
+    let clod = 1.0 - (a * a * 0.36 + b * b * 0.36 + c * c * 0.28);
+    let tone = mix(rgb(0x39301f), rgb(0x6d6146), 0.15 + 0.55 * dry + 0.35 * clod);
+    let mut p = px(mul(tone, (0.62 + 0.42 * clod) * (0.84 + 0.32 * grit)), clod * 0.022 + dry * 0.01 + grit * 0.003, 0.97);
+    // Камешки лежат порознь, у каждого своя форма и цвет.
+    for (f, share, s) in [(46, 0.16, 450), (130, 0.12, 455)] {
+        let (d, _, id) = cells(u, v, f, f, s);
+        if id < share {
+            let own = (id / share * 11.0).fract();
+            let r = (0.16 + 0.20 * own) * (0.6 + 0.8 * swirl(u, v, f * 2, s + 2));
+            let k = step(r, r * 0.82, d);
+            p.c = mix(mul(p.c, 1.0 - 0.35 * step(r * 1.5, r, d)), mul(mix(rgb(0x6c665b), rgb(0xa09684), (own * 7.0).fract()), 0.72 + 0.34 * grit), k);
+            p.h += k * (1.0 - (d / r).min(1.0).powi(2)) * 0.9 / f as f32;
+        }
+    }
+    // Травинки: тонкие светлые царапины.
+    let straw = scratch(u, v) * step(0.45, 0.65, dry);
+    p.c = mix(p.c, rgb(0x9a8a5e), straw * 0.45);
+    p.h += straw * 0.002;
+    p
+}
+/// Кора: продольные гребни, между ними рваные борозды, которые сходятся и расходятся. На гребнях поперечные трещинки и лишайник.
+fn bark(u: f32, v: f32) -> Px {
+    let wave = (slopes(u, v, 9, 4, 460) - 0.5) * 0.050 + (slopes(u, v, 40, 18, 461) - 0.5) * 0.010;
+    let u2 = u + wave;
+    // Борозда — там, где шум проходит середину: линия вытянута вдоль ствола.
+    let line = |fu: i32, fv: i32, s: u32| ((slopes(u2, v, fu, fv, s) - 0.5).abs() * 4.0).min(1.0);
+    // Там, где борозда расплылась бы пятном, второй рисунок делит её надвое.
+    let (a, b) = (line(17, 3, 462).max(0.55 * line(29, 5, 465)), line(38, 8, 463));
+    let ridge = step(0.0, 0.42, a) * (0.62 + 0.38 * step(0.0, 0.40, b));
+    let (g, pore) = fibre(u2, v, 464);
+    let nick = step(0.10, 0.02, line(26, 60, 466)) * step(0.5, 0.9, ridge) * step(0.42, 0.6, noise(u, v, 20, 20, 467));
+    let grit = noise(u, v, 512, 512, 468);
+    let tone = mix(rgb(0x2a211a), mix(rgb(0x5d4d3d), rgb(0x857462), fbm(u, v, 6, 4, 469)), ridge * 0.92);
+    let lichen = step(0.60, 0.74, fbm(u, v, 7, 5, 470)) * step(0.4, 0.8, ridge) * (0.5 + 0.5 * grit);
+    let c = mix(mul(tone, (0.72 + 0.44 * g) * (0.88 + 0.24 * grit) * (1.0 - 0.25 * pore) * (1.0 - 0.5 * nick)), rgb(0x7f8a68), lichen * 0.35);
+    px(c, ridge * 0.024 + g * 0.004 + grit * 0.002 - nick * 0.005, 0.95)
+}
+
 /// Точка слоя со всей мелкой подробностью. u вправо, v вниз, обе 0..1.
 pub fn rich(l: L, u: f32, v: f32) -> Px {
     // Эти слои рисуются целиком здесь.
-    let whole = matches!(l, L::Grass | L::Moss | L::GrassSide | L::Tuft | L::Sprig | L::Twig | L::Bloom | L::Crop | L::Leaves | L::Pine | L::Hedge | L::Asphalt | L::MarkX | L::MarkZ | L::Brick | L::Clinker | L::BrickW | L::BrickY | L::Gravel | L::Livery);
+    let whole = matches!(l, L::Grass | L::Moss | L::GrassSide | L::Tuft | L::Sprig | L::Twig | L::Bloom | L::Crop | L::Leaves | L::Pine | L::Hedge | L::Asphalt | L::MarkX | L::MarkZ | L::Brick | L::Clinker | L::BrickW | L::BrickY | L::Gravel | L::Livery | L::Dirt | L::Bark);
     let p = if whole { px([0.0; 3], 0.0, 0.0) } else { paint(l, u, v) };
     // У половинок одной двери и у родственных слоёв мелочь общая.
     let s = 500 + l as u32 * 31;
@@ -245,15 +302,9 @@ pub fn rich(l: L, u: f32, v: f32) -> Px {
         L::Leaves => sward::crown(u, v, Crown::Leaves),
         L::Pine => sward::crown(u, v, Crown::Pine),
         L::Hedge => sward::crown(u, v, Crown::Hedge),
-        // Рисунок прежний: плиты многоугольниками издали смотрелись шишкой.
-        L::Bark => woody(p, u, v, false, 1.0, s),
+        L::Bark => bark(u, v),
         L::Dirt => {
-            // Рисунок прежний: комья многоугольниками смотрелись чешуёй. Добавлено только зерно.
-            let mut p = p;
-            let grit = 0.55 * noise(u, v, 512, 512, 440) + 0.45 * noise(u, v, 230, 230, 441);
-            p.c = mul(p.c, 0.84 + 0.32 * grit);
-            p.h += grit * 0.004;
-            p
+            soil(u, v)
         }
         L::Sand => {
             let mut p = p;
@@ -275,6 +326,12 @@ pub fn rich(l: L, u: f32, v: f32) -> Px {
             let edge = (x.min(1.0 - x) * 2.0 / nu as f32).min(y.min(1.0 - y) * 2.0 / nv as f32);
             let chip = step(0.74, 0.88, noise(u, v, 60, 60, s)) * step(0.05, 0.008, edge);
             let mut p = stony(p, u, v, 0.09, s + 1);
+            // Одна плитка из шести лопнула: трещина тонкая и глубокая.
+            if l == L::Walk && id > 0.84 {
+                let torn = cracks(u, v, 7, 0.030, 1.0, s + 15);
+                p.c = mul(p.c, 1.0 - 0.62 * torn);
+                p.h -= torn * 0.010;
+            }
             // В швах песок и мох, по кромке фаска.
             let moss = step(0.5, 0.66, fbm(u, v, 6, 3, s + 9)) * step(0.030, 0.006, edge + 0.012 * noise(u, v, 110, 110, s + 10));
             p.c = mix(mix(p.c, rgb(0x55514a), chip * 0.7), mul(rgb(0x4a5a2e), 0.7 + 0.6 * noise(u, v, 400, 400, s + 11)), moss * 0.75);
@@ -288,9 +345,11 @@ pub fn rich(l: L, u: f32, v: f32) -> Px {
             // Каменная крошка: светлые и тёмные зёрна в растворе.
             let mut p = p;
             let (d, e, id) = cells(u, v, 150, 150, s);
-            let (crumb, tar) = (step(0.0, 0.3, e - d), inner(u, v, 0.03, 0.03));
-            p.c = mul(p.c, 1.0 + tar * (crumb * (0.42 * id - 0.16) - 0.10 * (1.0 - crumb)));
-            p.h += crumb * 0.0026 * (0.4 + 0.6 * id) * tar;
+            // Зерно сидит в растворе порознь: круглое, с просветом, а не мозаикой впритык.
+            let size = 0.24 + 0.22 * (id * 9.0).fract();
+            let (crumb, tar) = (step(size, size * 0.55, d + 0.10 * (0.5 - swirl(u, v, 300, s + 2))) * step(0.02, 0.10, e - d), inner(u, v, 0.03, 0.03));
+            p.c = mul(p.c, 1.0 + tar * (crumb * (0.52 * id - 0.18) - 0.08 * (1.0 - crumb)));
+            p.h += crumb * 0.0024 * (0.4 + 0.6 * id) * tar;
             stony(p, u, v, 0.12, s + 5)
         }
         L::Brick => brickwork(u, v, [0x673629, 0x8c5441, 0x86807a], s),

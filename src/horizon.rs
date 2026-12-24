@@ -206,6 +206,8 @@ enum Field {
     Meadow,
     Fallow,
     Plough,
+    /// Спелая рожь и стерня, вдали: вблизи колосьев не видно.
+    Rye,
     /// Лиственный и хвойный лес.
     Wood,
     Pines,
@@ -218,6 +220,7 @@ impl Field {
         match self {
             Field::Plough => L::Dirt,
             Field::Fallow => L::Moss,
+            Field::Rye => L::Sand,
             _ => L::Grass,
         }
     }
@@ -246,7 +249,8 @@ fn field(rim: &Rim, i: i32, j: i32) -> Field {
     let strip = if hash(a, b, rim.salt) & 1 == 0 { i } else { j + 2 };
     match dice(a * 5 + strip, b * 7 + strip, rim.salt + 9) {
         r if r < 0.52 => Field::Meadow,
-        r if r < 0.70 => Field::Plough,
+        r if r < 0.66 => Field::Plough,
+        r if r < 0.80 && d > 420.0 => Field::Rye,
         _ => Field::Fallow,
     }
 }
@@ -276,6 +280,14 @@ impl Parts {
     }
 }
 
+/// Развёртка земли. Слой повторяется через четыре метра, и с высоты повтор ложился сеткой вдоль стены: полосы повёрнуты и
+/// плавно изогнуты, глазу не за что зацепиться.
+fn grain(x: f32, z: f32, span: f32) -> [f32; 2] {
+    let (s, c) = 0.47f32.sin_cos();
+    let (a, b) = (x * c - z * s, x * s + z * c);
+    [(a + 2.6 * (b / 11.0).sin() + 5.0 * (b / 37.0 + 1.0).sin()) / span, (b + 2.6 * (a / 13.0).sin() + 5.0 * (a / 41.0).sin()) / span]
+}
+
 fn ground(rim: &Rim, out: &mut Parts) {
     let mut from = 0;
     for r in RINGS {
@@ -293,9 +305,17 @@ fn ground(rim: &Rim, out: &mut Parts) {
                 let n = [normal(u, v), normal(u, v + s), normal(u + s, v + s), normal(u + s, v)];
                 let kind = field(rim, u.div_euclid(LOT), v.div_euclid(LOT));
                 let layer = kind.layer();
-                // Под лесом темно, пашня глуше луга.
-                let light = [if kind.wood() { 120 } else if kind == Field::Plough { 170 } else { 240 }, 0, 255, layer as u8];
-                out.put(SOLID, std::array::from_fn(|k| (p[k], n[k], [p[k][0] / layer.span(), p[k][2] / layer.span()], light)));
+                out.put(
+                    SOLID,
+                    std::array::from_fn(|k| {
+                        let [x, _, z] = p[k];
+                        // Трава где-то гуще, где-то выгорела: пятна в десятки метров.
+                        let tone = 0.55 * noise(x / 34.0, z / 34.0, rim.salt + 70) + 0.45 * noise(x / 115.0, z / 115.0, rim.salt + 71);
+                        // Под лесом темно, пашня глуше луга.
+                        let sky = if kind.wood() { 120.0 } else if kind == Field::Plough { 165.0 } else if kind == Field::Rye { 190.0 } else { 196.0 + 44.0 * tone };
+                        (p[k], n[k], grain(x, z, layer.span()), [sky as u8, 0, (150.0 + 105.0 * tone) as u8, layer as u8])
+                    }),
+                );
             }
         }
         from = e;

@@ -113,7 +113,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             continue;
         }
         // В складках между клубами света меньше.
-        let fold = mix(0.52, 1.0, puff);
+        let fold = mix(0.66, 1.0, puff);
         // Сколько облака между точкой и солнцем.
         var shade = 0.0;
         var s = 34.0;
