@@ -30,7 +30,7 @@ const HASTE: usize = 60_000;
 /// И сколько потом, на ходу. Десять тысяч граней — это около миллисекунды рисующего потока, поэтому тяжёлый столб уходит
 /// по сетке за кадр, а на место встаёт весь сразу, когда ушла последняя.
 const CALM: usize = 12_000;
-/// Пусто — это когда нет столба ближе стольких чанков.
+/// Пусто — это когда нет столба ближе стольких чанков. Опустело — спешим, пока не соберётся всё.
 const BARE: i32 = 2;
 
 /// Слой и свет в вершине по байту вместо чисел с плавающей точкой: сетки города втрое легче.
@@ -68,7 +68,11 @@ fn send<'a>(list: impl Iterator<Item = &'a mut (Load, Aabb)>, meshes: &mut Asset
 }
 fn load(b: Buf) -> Option<(Load, Aabb)> {
     let n = b.quads();
-    mesh(b).map(|(m, aabb)| (Load::Here(m, n), aabb))
+    mesh(b).map(|(mut m, aabb)| {
+        // Нормаль в четырёх байтах вместо двенадцати: вершина легче на пятую часть, шейдер её разворачивает сам.
+        m.compress_normals().expect("нормали есть у каждой сетки");
+        (Load::Here(m, n), aabb)
+    })
 }
 
 /// Столб чанков: сущности по высоте и виду сетки.
@@ -388,7 +392,8 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     }
 
     let on_map = |k: &Key| (0..NX / S).contains(&k.0) && (0..NZ / S).contains(&k.1);
-    c.calm = foci.iter().all(|h| (-BARE..=BARE).flat_map(|x| (-BARE..=BARE).map(move |z| (h.0 + x, h.1 + z))).all(|k| !on_map(&k) || c.done.contains_key(&k)));
+    // Занавес поднимается, когда собрано всё, поэтому до тех пор спешим.
+    c.calm = (c.calm || c.settled()) && foci.iter().all(|h| (-BARE..=BARE).flat_map(|x| (-BARE..=BARE).map(move |z| (h.0 + x, h.1 + z))).all(|k| !on_map(&k) || c.done.contains_key(&k)));
 
     let pool = AsyncComputeTaskPool::get();
     let free = (pool.thread_num() * 2).saturating_sub(c.jobs.len());
