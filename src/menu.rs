@@ -164,14 +164,14 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, (back
         });
         p.spawn((Page::Saves, Inset, full())).with_children(|p| {
             p.spawn(title(&f, "СОХРАНЕНИЯ"));
-            p.spawn((Saved, Scroll, Node { width: px(f.pick(1500.0, 1344.0)), height: px(f.pick(700.0, 520.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(24.0, 8.0)), overflow: Overflow::scroll_y(), ..at(f.left(), f.body()) }));
+            p.spawn((Saved, Scroll, Node { width: px(f.pick(1340.0, 1344.0)), height: px(f.pick(700.0, 520.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(24.0, 8.0)), overflow: Overflow::scroll_y(), ..at(f.left(), f.body()) }));
             p.spawn(low(&f)).with_children(|p| {
                 p.spawn((Label::Error, text(&f, "", TEXT, ALARM)));
                 escape(p, &f, "Назад");
             });
         });
         p.spawn((Page::Help, Inset, full())).with_children(|p| crate::screens::help(p, &f, &icons));
-        p.spawn((Page::Settings, Inset, full())).with_children(|p| crate::settings::sheet(p, &f));
+        p.spawn((Page::Settings, Inset, full())).with_children(|p| crate::settings::sheet(p, &f, Press::Page(Page::Help)));
         p.spawn((Page::Net, Inset, full())).with_children(|p| crate::lobby::search(p, &f, &l));
         p.spawn((Page::Lobby, Inset, full())).with_children(|p| crate::lobby::gathering(p, &f, &menu));
         p.spawn((Page::New, Inset, full())).with_children(|p| {
@@ -247,7 +247,7 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     const SIZE: f32 = 32.0;
     let line = |p: &mut ChildSpawnerCommands, name: &str, fill: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
         p.spawn(Node { align_items: AlignItems::FlexStart, ..row(0.0) }).with_children(|p| {
-            p.spawn(Node { width: px(f.pick(260.0, 230.0)), flex_shrink: 0.0, padding: UiRect::top(px(f.pick(4.0, 26.0))), ..default() }).with_child(text(f, name, TEXT, DIM));
+            p.spawn(Node { width: px(f.pick(260.0, 196.0)), flex_shrink: 0.0, padding: UiRect::top(px(f.pick(4.0, 26.0))), ..default() }).with_child(text(f, name, TEXT, DIM));
             fill(p);
         });
     };

@@ -1,7 +1,6 @@
-//! Самолёт заведён: улей посылает к нему всех, и число их от дня не зависит.
+//! Самолёт заведён: улей держит у него постоянный напор, с каждым днём сильнее.
 use hive::Mind;
 use sim::*;
-use world::*;
 
 const DT: f32 = 0.05;
 
@@ -31,9 +30,12 @@ fn siege(day: u32) -> Vec<usize> {
 }
 
 #[test]
-fn everyone_comes_to_the_motor() {
+fn steady_crowd_comes_to_the_motor() {
     let days: Vec<Vec<usize>> = std::thread::scope(|s| [1, 3, 6].map(|d| s.spawn(move || siege(d))).into_iter().map(|j| j.join().unwrap()).collect());
     println!("у самолёта через 60, 120, 180 и 240 с в 1-й, 3-й и 6-й день: {days:?}");
-    let last: Vec<usize> = days.iter().map(|d| d[3]).collect();
-    assert!(last.iter().all(|n| *n >= 40), "{days:?}");
+    // Меньше — осады нет, намного больше — её не отбить: стая приходит целиком, поэтому запас вдвое.
+    let m = Rules::standard().story.motor;
+    for (d, n) in [1, 3, 6].into_iter().zip(&days) {
+        assert!((m.mob(d) / 2..=m.mob(d) * 2).contains(&n[3]), "день {d}: {days:?}");
+    }
 }

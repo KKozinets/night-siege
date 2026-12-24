@@ -34,7 +34,7 @@ pub(crate) struct Room {
     pub keep: Vec<(i32, i32)>,
     pub role: Role,
     /// Выгороженный угол: ванная внутри большой комнаты.
-    not: Option<Rect>,
+    pub not: Option<Rect>,
 }
 impl Room {
     pub fn new(r: Rect, keep: Vec<(i32, i32)>) -> Self {
@@ -47,7 +47,7 @@ impl Room {
 
 /// Чем живут хозяева: пол, набор мебели, порядок.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Taste {
+pub(crate) enum Taste {
     /// Стенка, ковёр, сервант.
     Soviet,
     Modern,
@@ -75,16 +75,16 @@ pub(crate) struct Entry<'a> {
 
 /// Оси планировки.
 #[derive(Clone, Copy)]
-struct Axes {
+pub(crate) struct Axes {
     o: (i32, i32),
-    a: (i32, i32),
-    b: (i32, i32),
+    pub a: (i32, i32),
+    pub b: (i32, i32),
 }
 impl Axes {
-    fn at(self, s: i32, t: i32) -> (i32, i32) {
+    pub fn at(self, s: i32, t: i32) -> (i32, i32) {
         (self.o.0 + self.a.0 * s + self.b.0 * t, self.o.1 + self.a.1 * s + self.b.1 * t)
     }
-    fn rect(self, s0: i32, t0: i32, s1: i32, t1: i32) -> Rect {
+    pub fn rect(self, s0: i32, t0: i32, s1: i32, t1: i32) -> Rect {
         let (p, q) = (self.at(s0, t0), self.at(s1, t1));
         Rect::new(p.0.min(q.0), p.1.min(q.1), p.0.max(q.0), p.1.max(q.1))
     }
@@ -95,11 +95,11 @@ fn step(s: (i32, i32), d: (i32, i32)) -> (i32, i32) {
     (s.0 + d.0, s.1 + d.1)
 }
 fn tall(b: B) -> bool {
-    matches!(b, B::Fridge | B::Wardrobe | B::Shelf)
+    b.high() || matches!(b, B::Fridge | B::Wardrobe | B::Shelf)
 }
 
 /// Делит n клеток на комнаты со стенами между ними: начало и конец каждой. Короче least не бывает, длиннее most — если иначе никак.
-fn segments(r: &mut Rng, n: i32, least: i32, most: i32, ok: impl Fn(i32) -> bool) -> Vec<(i32, i32)> {
+pub(crate) fn segments(r: &mut Rng, n: i32, least: i32, most: i32, ok: impl Fn(i32) -> bool) -> Vec<(i32, i32)> {
     let (mut out, mut at) = (vec![], 0);
     loop {
         let left = n - at;
@@ -116,20 +116,20 @@ fn segments(r: &mut Rng, n: i32, least: i32, most: i32, ok: impl Fn(i32) -> bool
 }
 
 impl City {
-    fn partition(&mut self, p: Pen, y: i32, c: (i32, i32)) {
+    pub(crate) fn partition(&mut self, p: Pen, y: i32, c: (i32, i32)) {
         for h in 0..3 {
             self.put(p, c.0, y + h, c.1, B::Wallpaper);
         }
     }
     /// Проём между комнатами: дверь или, где она не нужна, просто арка.
-    fn way(&mut self, p: Pen, y: i32, c: (i32, i32), arch: bool) {
+    pub(crate) fn way(&mut self, p: Pen, y: i32, c: (i32, i32), arch: bool) {
         for h in 0..2 {
             self.put(p, c.0, y + h, c.1, if arch { B::Air } else { B::Door });
         }
     }
 
     /// В клетке можно стоять: ни стены, ни мебели.
-    fn void(&self, p: Pen, y: i32, c: (i32, i32)) -> bool {
+    pub(crate) fn void(&self, p: Pen, y: i32, c: (i32, i32)) -> bool {
         (0..2).all(|h| self.look(p, c.0, y + h, c.1) == B::Air) && self.indoor(p, y, c)
     }
     /// Под клеткой пол дома, а не улица у срезанного угла и не пустота.
@@ -371,6 +371,7 @@ impl City {
         for rm in rooms {
             self.fill(p, y, rm, taste, kind);
         }
+        self.settle_in(p, y, rooms, taste, kind);
     }
 
     // ---------- Планировка ----------
@@ -404,6 +405,7 @@ impl City {
         if wide >= 12 && len >= 5 && (4..wide - 4).contains(&t0) && !e.shared {
             ways.extend([5, 5]);
         }
+        ways.extend(crate::plans::more((len, wide), t0, e.shared));
         if ways.is_empty() {
             return if len.max(wide) >= 6 { self.suite(p, y, area, e) } else { vec![Room::new(area, vec![e.at])] };
         }
@@ -413,6 +415,7 @@ impl City {
             2 => self.suite(p, y, area, e),
             4 => self.salon(p, y, ax, (len, wide), t0, e),
             5 => self.wings(p, y, ax, (len, wide), t0, e),
+            n if n > 5 => self.other_plan(n, p, y, ax, (len, wide), t0, e),
             _ => self.open_plan(p, y, ax, (len, wide), t0, e),
         }
     }
@@ -613,7 +616,7 @@ impl City {
     }
 
     /// Старая планировка без коридора: из комнаты в комнату.
-    fn suite(&mut self, p: Pen, y: i32, area: Rect, e: Entry) -> Vec<Room> {
+    pub(crate) fn suite(&mut self, p: Pen, y: i32, area: Rect, e: Entry) -> Vec<Room> {
         let mut done: Vec<Room> = vec![];
         let mut todo = vec![Room::new(area, vec![e.at])];
         while let Some(rm) = todo.pop() {
@@ -932,7 +935,7 @@ impl City {
     }
 
     /// Можно ли занять клетки: комната остаётся проходимой, у ящиков остаётся подход.
-    fn fits(&self, p: Pen, y: i32, rm: &Room, spots: &[(i32, i32)], b: B) -> bool {
+    pub(crate) fn fits(&self, p: Pen, y: i32, rm: &Room, spots: &[(i32, i32)], b: B) -> bool {
         let r = rm.r;
         let air = |s: (i32, i32)| rm.has(s) && self.look(p, s.0, y, s.1) == B::Air && self.indoor(p, y, s);
         if !spots.iter().all(|&s| air(s) && !rm.keep.contains(&s) && (!tall(b) || self.look(p, s.0, y + 1, s.1) == B::Air)) {
@@ -987,7 +990,7 @@ impl City {
             b => b.loot() && shut(n),
         })
     }
-    fn set(&mut self, p: Pen, y: i32, s: (i32, i32), b: B, kind: Kind) {
+    pub(crate) fn set(&mut self, p: Pen, y: i32, s: (i32, i32), b: B, kind: Kind) {
         self.put(p, s.0, y, s.1, b);
         if tall(b) {
             self.put(p, s.0, y + 1, s.1, b);
@@ -998,12 +1001,12 @@ impl City {
         }
     }
     /// Клетки вдоль стен комнаты.
-    fn rim(rm: &Room) -> Vec<(i32, i32)> {
+    pub(crate) fn rim(rm: &Room) -> Vec<(i32, i32)> {
         let r = rm.r;
         (r.x0..=r.x1).flat_map(|u| (r.z0..=r.z1).map(move |v| (u, v))).filter(|s| s.0 == r.x0 || s.0 == r.x1 || s.1 == r.z0 || s.1 == r.z1).collect()
     }
     /// За клеткой окно: высокая мебель его закроет.
-    fn window(&self, p: Pen, y: i32, s: (i32, i32)) -> bool {
+    pub(crate) fn window(&self, p: Pen, y: i32, s: (i32, i32)) -> bool {
         SIDES.iter().any(|&d| self.look(p, s.0 + d.0, y + 1, s.1 + d.1) == B::Glass)
     }
 
@@ -1040,7 +1043,7 @@ impl City {
         self.first(p, y, rm, b, can)
     }
     /// Первое подходящее место из списка в случайном порядке. Вплотную к такой же вещи не ставит: они срослись бы в одну.
-    fn first<const N: usize>(&mut self, p: Pen, y: i32, rm: &Room, b: B, mut can: Vec<[(i32, i32); N]>) -> bool {
+    pub(crate) fn first<const N: usize>(&mut self, p: Pen, y: i32, rm: &Room, b: B, mut can: Vec<[(i32, i32); N]>) -> bool {
         while !can.is_empty() {
             let i = self.r.range(0, can.len() as i32) as usize;
             let spots = can.swap_remove(i);
@@ -1284,6 +1287,7 @@ impl City {
                 }
             },
         }
+        self.fit_out(p, y, &rm, kind);
     }
 
     /// Торговый зал или склад: ряды полок вдоль или поперёк.
@@ -1303,10 +1307,11 @@ impl City {
                 if self.r.chance(0.24) {
                     self.loot(p, u, y, v, if kind == Kind::Factory { B::Crate } else { B::Shelf }, kind);
                 } else if kind != Kind::Factory || self.r.chance(0.35) {
-                    self.put(p, u, y, v, B::Wood);
+                    self.put(p, u, y, v, Self::leftover(kind, (u, v)));
                 }
             }
         }
+        self.fit_out(p, y, &rm, kind);
     }
     /// Кафе, парикмахерская, аптека: небольшое помещение на первом этаже. Возвращает, что вышло: 0 и 1 кафе, 2 аптека, 3 парикмахерская.
     pub(crate) fn parlour(&mut self, p: Pen, y: i32, rm: Room) -> i32 {
@@ -1344,6 +1349,7 @@ impl City {
                 }
             }
         }
+        self.fit_out(p, y, &rm, kind);
         what
     }
 }

@@ -36,6 +36,8 @@ pub struct Engine {
     pub left: f32,
     /// Генератор прожекторов, пока они горят.
     pub lamps: Option<Cell>,
+    /// Больше тел сразу туда не ведут: в толпе они мешают друг другу.
+    pub crowd: usize,
 }
 
 /// Стая глазами улья.
@@ -55,7 +57,7 @@ impl<'a> View<'a> {
         let share = minds.get(g.day.max(1) as usize - 1).or(minds.last()).copied().unwrap_or(1.0);
         let (s, f) = (&g.story, &g.c.field);
         let warm = g.rules.story.motor.warm;
-        let engine = s.motor.then(|| Engine { at: f.stand, left: (1.0 - s.warm).max(0.0) * warm, lamps: f.gen_set.first().copied().filter(|_| s.lamps > 0.0) });
+        let engine = s.motor.then(|| Engine { at: f.stand, left: (1.0 - s.warm).max(0.0) * warm, lamps: f.gen_set.first().copied().filter(|_| s.lamps > 0.0), crowd: g.rules.story.motor.mob(g.day) * g.players.iter().filter(|p| p.up()).count().max(1) });
         View { share, engine, prize: g.prize(), skill: g.day.clamp(1, skill::TOP), murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
     }
 

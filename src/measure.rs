@@ -30,6 +30,8 @@ pub struct Meter<'w, 's> {
     device: Option<Res<'w, RenderDevice>>,
     blocks: Query<'w, 's, (&'static Mesh3d, &'static ViewVisibility, &'static GlobalTransform, Has<MeshMaterial3d<BlockMaterial>>)>,
     meshes: Option<Res<'w, Assets<Mesh>>>,
+    nodes: Query<'w, 's, &'static InheritedVisibility, With<Node>>,
+    moved: Query<'w, 's, (), Changed<Transform>>,
     kept: Local<'s, Vec<[f32; 2]>>,
 }
 impl Meter<'_, '_> {
@@ -49,6 +51,7 @@ impl Meter<'_, '_> {
         };
         let mut s = format!("замер: видно сеток {}, вызовов около {calls}, столбов {columns}; процессор: сцена {:.2} мс, рисование {:.2} мс", seen.len(), half(0, &self.kept), half(1, &self.kept));
         self.kept.clear();
+        s += &format!("; узлов интерфейса {}, из них на виду {}, сдвинуто за кадр {}", self.nodes.iter().len(), self.nodes.iter().filter(|v| v.get()).count(), self.moved.iter().count());
         // Треугольники всего, кроме города: сетки города живут только в видеопамяти.
         if let Some(meshes) = &self.meshes {
             let mut heavy: Vec<(usize, usize)> = vec![];

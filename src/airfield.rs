@@ -106,7 +106,7 @@ pub fn stand(f: &citygen::Field) -> (Vec3, f32) {
 
 /// Сетка сгоревшей машины из тех же кусков, что у машин в городе. Лежит вдоль X, начало посередине на земле.
 fn wreck(look: u8) -> Mesh {
-    let a = Auto { at: [i32::from(look), 0, i32::from(look) * 3], model: if look % 2 == 0 { Model::Sedan } else { Model::Wagon }, state: State::Burnt, paint: look % citygen::PAINTS, along: false, flip: look & 4 != 0, yaw: 0 };
+    let a = Auto { at: [i32::from(look), 0, i32::from(look) * 3], model: if look.is_multiple_of(2) { Model::Sedan } else { Model::Wagon }, state: State::Burnt, paint: look % citygen::PAINTS, along: false, flip: look & 4 != 0, yaw: 0 };
     let (mut pos, mut normal, mut uv, mut tint, mut index) = (vec![], vec![], vec![], vec![], vec![]);
     for q in cars::car(&a, look & 8 != 0, cars::Lod::Full) {
         let k = pos.len() as u32;

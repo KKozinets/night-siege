@@ -3,15 +3,15 @@
 use std::process::Command;
 
 const GOLDEN: [(u64, &str, &str); 9] = [
-    (1, "none", "cec7e3570810673f"),
-    (2, "none", "adab3cc0e77d8a29"),
-    (3, "none", "78093667bdee3b13"),
-    (5, "none", "61002d99adbf6607"),
-    (7, "none", "ca6db65845d6dfaa"),
-    (8, "none", "dbb7761b10bdda73"),
-    (2, "builtin", "fc9f8c3802d60dfe"),
-    (4, "builtin", "d52c9c84c242c396"),
-    (5, "builtin", "1f84652e0b339205"),
+    (1, "none", "ddbcf35ea351e742"),
+    (2, "none", "dd4ca0792e864adc"),
+    (3, "none", "9f72f159bef7b566"),
+    (5, "none", "337c568d072e2585"),
+    (7, "none", "f4a709546a98794e"),
+    (8, "none", "d6ed568c75302450"),
+    (2, "builtin", "4c0aa53513e4c2fe"),
+    (4, "builtin", "6ee7d27b82775d9d"),
+    (5, "builtin", "e797ac25ae6615c6"),
 ];
 
 fn digest(seed: u64, mind: &str) -> String {

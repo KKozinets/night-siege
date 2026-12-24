@@ -6,6 +6,10 @@ use crate::kit::*;
 use std::f32::consts::TAU;
 use world::*;
 
+/// Кресла, пианино, печи и прочее, чего нельзя обыскать.
+#[path = "pieces.rs"]
+pub mod pieces;
+
 /// Что видно по ящику, шкафу или полке.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mark {
@@ -66,7 +70,7 @@ impl Doors {
 /// Рисуется ли блок здесь.
 pub fn redone(b: B) -> bool {
     use B::*;
-    matches!(b, Bed | Sofa | Table | Chair | Tv | Bath | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Stove | Sink | Toilet | Stair | Prop | Mat | Mail | Remains | Rope)
+    b.thing() || matches!(b, Bed | Sofa | Table | Chair | Tv | Bath | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Stove | Sink | Toilet | Stair | Prop | Mat | Mail | Remains | Rope)
 }
 
 /// Мебель в клетке. Кровать и ванна рисуются целиком из клетки изголовья, шкаф и холодильник — из нижней.
@@ -107,7 +111,7 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
         B::Table => table(&mut k, c, get, kind, set, own),
         B::Chair => {
             // Лицом к столу, если он рядом, иначе спиной к стене.
-            k.turn = (0..4).find(|&k| get(add(c, TURNS[k])) == B::Table).unwrap_or_else(|| facing(c, get));
+            k.turn = (0..4).find(|&k| matches!(get(add(c, TURNS[k])), B::Table | B::Desk | B::Piano)).unwrap_or_else(|| facing(c, get));
             // Стулья отодвинуты кто как.
             k.at = [((own >> 4 & 7) as f32 - 3.5) * 0.02, 0.0, ((own >> 7 & 7) as f32 - 3.5) * 0.02];
             chair(&mut k, kind, set);
@@ -122,6 +126,7 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
             mat(&mut k, own);
         }
         B::Rope => rope(&mut k, c, get),
+        b if b.thing() => pieces::draw(&mut k, b, c, get, set, own),
         _ => {
             k.turn = facing(c, get);
             let hi = if above { 2.0 } else { 1.0 };
@@ -1676,69 +1681,146 @@ fn toilet(k: &mut Kit, h: u32) {
     }
 }
 
-/// Лестница: в подъезде бетон и железные перила, в доме доски на тетивах.
+/// Из чего сделан марш.
+#[derive(Clone, Copy, PartialEq)]
+enum Flight {
+    Wood,
+    Concrete,
+    /// Эскалатор: стоит на железной раме.
+    Steel,
+}
+
+/// Лестница: в подъезде и на улице бетон и железные перила, в доме доски на тетивах, в торговом центре эскалатор.
+/// Весь марш до самого пола снизу косой, перила начинаются и кончаются столбиком.
 fn stair(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B) {
     k.turn = crate::blocks::climb(c, get);
+    let ahead = TURNS[k.turn];
+    let step = |n: i32| add(c, [ahead[0] * n, n, ahead[2] * n]);
+    // Нижняя ступень марша: по полу под ней видно, что это за лестница.
+    let low = (0..8).take_while(|n| get(step(-n)) == B::Stair).last().unwrap_or(0);
+    let (first, last) = (low == 0, get(step(1)) != B::Stair);
+    let ground = get(add(step(-low), [0, -1, 0]));
     let flights = (0..NY).filter(|y| get([c[0], *y, c[2]]) == B::Stair).count();
-    let wood = flights < 3;
+    let make = match ground {
+        B::Metal => Flight::Steel,
+        B::Tile | B::Walk | B::Asphalt | B::Mark | B::Concrete | B::Granite | B::Gravel | B::Panel => Flight::Concrete,
+        _ if flights < 3 => Flight::Wood,
+        _ => Flight::Concrete,
+    };
+    let wood = make == Flight::Wood;
     let right = TURNS[(k.turn + 1) % 4];
-    let sides = [right, right.map(|v| -v)].map(|d| get(add(c, d)));
-    let open = sides.map(|b| !full(b) && b != B::Stair);
-    let under = full(get(add(c, [0, -1, 0])));
-    let (tread, riser) = if wood { (Ink::Side(L::Wood), Ink::Side(L::WoodD)) } else { (Ink::Tex(L::Concrete), Ink::Tex(L::Concrete)) };
+    let sides = [right, right.map(|v| -v)].map(|d| add(c, d));
+    // Рядом такой же марш: ступени идут сплошь. Рядом стена: перил нет.
+    let twin = sides.map(|n| get(n) == B::Stair && crate::blocks::climb(n, get) == k.turn);
+    let open = [0, 1].map(|i| !twin[i] && !full(get(sides[i])));
+    let (tread, riser) = match make {
+        Flight::Wood => (Ink::Side(L::Wood), Ink::Side(L::WoodD)),
+        Flight::Concrete => (Ink::Tex(L::Concrete), Ink::Tex(L::Concrete)),
+        Flight::Steel => (Ink::Flat(STEEL), Ink::Flat(IRON)),
+    };
+    // Толщина тетивы или щитка: доски ступеней кончаются в ней, а не торчат наружу.
+    let board = if make == Flight::Concrete { 0.0 } else { 0.06 };
+    let (l, r) = (if twin[1] { 0.0 } else { board * 0.5 }, if twin[0] { 1.0 } else { 1.0 - board * 0.5 });
+    let skip = FRONT | if open[0] && board == 0.0 { 0 } else { RIGHT } | if open[1] && board == 0.0 { 0 } else { LEFT };
     for i in 0..4 {
         let (y, z) = ((i + 1) as f32 * 0.25, i as f32 * 0.25);
-        k.sheet_back([0.0, y - 0.25], [1.0, y - 0.03], z, riser);
-        if wood {
+        k.sheet_back([l, y - 0.25], [r, y - 0.03], z, riser);
+        match make {
             // Ступень нависает над подступёнком.
-            k.soft([0.0, y - 0.035, z - 0.03], [1.0, y, z + 0.25], 0.008, tread, FRONT | if open[0] { 0 } else { RIGHT } | if open[1] { 0 } else { LEFT });
-        } else {
-            k.slab([0.0, y - 0.03, z - 0.012], [1.0, y, z + 0.25], tread, FRONT | if open[0] { 0 } else { RIGHT } | if open[1] { 0 } else { LEFT });
+            Flight::Wood => k.soft([l, y - 0.035, z - 0.03], [r, y, z + 0.25], 0.008, tread, skip),
+            Flight::Concrete => k.slab([l, y - 0.03, z - 0.012], [r, y, z + 0.25], tread, skip),
+            Flight::Steel => {
+                k.slab([l, y - 0.03, z], [r, y, z + 0.25], tread, skip);
+                // Жёлтая кромка, как на настоящем эскалаторе.
+                k.slab([l, y - 0.028, z - 0.004], [r, y + 0.002, z + 0.018], Ink::Flat(BRASS), skip);
+            }
         }
         for (s, x) in [(0, 1.0), (1, 0.0)] {
-            if open[s] && !wood {
+            if open[s] && make == Flight::Concrete {
                 let n = [if s == 0 { 1.0 } else { -1.0 }, 0.0, 0.0];
-                let low = |z: f32| if under { 0.0 } else { (z - 0.2).max(0.0) };
+                let low = |z: f32| (z - 0.2).max(0.0);
                 k.flat([[x, low(z), z], [x, low(z + 0.25), z + 0.25], [x, y - 0.03, z + 0.25], [x, y - 0.03, z]], n, riser);
             }
         }
     }
-    if !under {
-        // Снизу марш ровный, без зубцов.
-        let ink = if wood { Ink::Side(L::Wood) } else { Ink::Tex(L::Ceiling) };
+    // Снизу марш ровный, без зубцов.
+    let ink = match make {
+        Flight::Wood => Ink::Side(L::Wood),
+        Flight::Concrete => Ink::Tex(L::Ceiling),
+        Flight::Steel => Ink::Flat(IRON),
+    };
+    if !first {
         k.flat([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.2], [0.0, 0.0, 0.2]], [0.0, -1.0, 0.0], ink);
-        k.flat([[0.0, 0.0, 0.2], [1.0, 0.0, 0.2], [1.0, 0.8, 1.0], [0.0, 0.8, 1.0]], [0.0, -1.0, 1.0], ink);
     }
-    // Марш закрыт сзади, если следующей ступени нет. Нижняя ступень стоит на полу: у неё сзади видно и всё под ней.
-    if get(add(c, TURNS[k.turn])) == B::Air {
-        k.sheet([0.0, if under { 0.0 } else { 0.8 }], [1.0, 1.0], 1.0, riser);
+    k.flat([[0.0, 0.0, 0.2], [1.0, 0.0, 0.2], [1.0, 0.8, 1.0], [0.0, 0.8, 1.0]], [0.0, -1.0, 1.0], ink);
+    // Торец верхней ступени.
+    if last && !full(get(add(c, ahead))) {
+        k.sheet([0.0, 0.8], [1.0, 1.0], 1.0, riser);
     }
-    for (s, x) in [(0, 0.965), (1, 0.035)] {
-        if wood {
-            // Тетива: косая доска вдоль стены или открытого края.
-            let (a, b) = (x - 0.025, x + 0.025);
-            let out = Ink::Side(L::WoodD);
-            let line = |x: f32| [[x, 0.0, 0.0], [x, 0.80, 1.0], [x, 1.30, 1.0], [x, 0.30, 0.0]];
-            k.flat(line(a), [-1.0, 0.0, 0.0], out);
-            k.flat(line(b), [1.0, 0.0, 0.0], out);
-            k.flat([[a, 0.30, 0.0], [b, 0.30, 0.0], [b, 1.30, 1.0], [a, 1.30, 1.0]], [0.0, 1.0, -1.0], out);
-            k.flat([[a, 0.0, 0.0], [b, 0.0, 0.0], [b, 0.80, 1.0], [a, 0.80, 1.0]], [0.0, -1.0, 1.0], out);
+    for s in [0, 1] {
+        if twin[s] {
+            continue;
+        }
+        let at = |v: f32| if s == 0 { 1.0 - v } else { v };
+        if board > 0.0 {
+            // Косая доска вдоль края: ступени уходят в неё торцами. У эскалатора щиток выше, до поручня.
+            let (a, b) = (at(0.0).min(at(board)), at(0.0).max(at(board)));
+            let (top, ink) = if wood { (0.31, Ink::Side(L::WoodD)) } else { (0.95, Ink::Flat(GREY)) };
+            // Нижний край косой, но в пол не уходит.
+            let line = |x: f32| if first { vec![[[x, 0.0, 0.0], [x, 0.0, 0.2], [x, top + 0.2, 0.2], [x, top, 0.0]], [[x, 0.0, 0.2], [x, 0.8, 1.0], [x, top + 1.0, 1.0], [x, top + 0.2, 0.2]]] } else { vec![[[x, -0.2, 0.0], [x, 0.8, 1.0], [x, top + 1.0, 1.0], [x, top, 0.0]]] };
+            for (x, n) in [(a, -1.0), (b, 1.0)] {
+                for q in line(x) {
+                    k.flat(q, [n, 0.0, 0.0], ink);
+                }
+            }
+            k.flat([[a, top, 0.0], [b, top, 0.0], [b, top + 1.0, 1.0], [a, top + 1.0, 1.0]], [0.0, 1.0, -1.0], ink);
+            let (z, y) = if first { (0.2, 0.0) } else { (0.0, -0.2) };
+            k.flat([[a, y, z], [b, y, z], [b, 0.8, 1.0], [a, 0.8, 1.0]], [0.0, -1.0, 1.0], ink);
+            if first {
+                k.sheet_back([a, 0.0], [b, top], 0.0, ink);
+            }
+            if last {
+                k.sheet([a, 0.8], [b, top + 1.0], 1.0, ink);
+            }
+        }
+        if make == Flight::Steel {
+            // Поручень на щитке: внизу и вверху заворачивает.
+            let x = at(board * 0.5);
+            k.rod([x, 0.97, 0.0], [x, 1.97, 1.0], 0.045, 6, Ink::Flat(BLACK));
+            continue;
         }
         if !open[s] {
             continue;
         }
+        let x = at(0.035);
         let (post, rail) = if wood { (Ink::Tex(L::Wood), Ink::Side(L::WoodD)) } else { (Ink::Flat([GREY, SKY, BROWN][flights % 3]), Ink::Flat(BROWN)) };
-        for z in [0.12, 0.62] {
-            let y = 0.25 + (z * 4.0_f32).floor() * 0.25;
-            k.rod([x, y - 0.02, z], [x, z + 1.0, z], if wood { 0.022 } else { 0.010 }, if wood { 6 } else { 4 }, post);
-            if !wood {
-                k.rod([x, y + 0.23, z + 0.25], [x, z + 1.25, z + 0.25], 0.010, 4, post);
+        let foot = |z: f32| 0.25 + (z * 4.0_f32).floor() * 0.25 - 0.02;
+        if wood {
+            for z in [0.125, 0.375, 0.625, 0.875] {
+                k.rod([x, foot(z), z], [x, z + 1.0, z], 0.017, 5, post);
             }
+        } else {
+            for z in [0.125, 0.625] {
+                k.rod([x, foot(z), z], [x, z + 1.0, z], 0.010, 4, post);
+            }
+            for z in [0.375, 0.875] {
+                k.rod([x, z + 0.33, z], [x, z + 1.0, z], 0.007, 4, post);
+            }
+            let from = if first { 0.045 } else { 0.0 };
+            k.rod([x, from + 0.33, from], [x, 1.33, 1.0], 0.009, 4, post);
         }
-        if !wood {
-            k.rod([x, 0.45, 0.0], [x, 1.45, 1.0], 0.009, 4, post);
+        // Столбики на концах держат поручень.
+        let half = if wood { 0.04 } else { 0.022 };
+        let mut end = |z: f32, y: f32, top: f32| {
+            k.soft([(x - half).max(0.0), y, z - half], [(x + half).min(1.0), top, z + half], if wood { 0.008 } else { 0.0 }, if wood { rail } else { post }, 0);
+        };
+        if first {
+            end(0.045, 0.0, 1.10);
         }
-        k.rod([x, 1.0, 0.0], [x, 2.0, 1.0], 0.028, 7, rail);
+        if last {
+            end(0.955, 0.97, 2.01);
+        }
+        k.rod([x, 1.0, 0.0], [x, 2.0, 1.0], if wood { 0.028 } else { 0.022 }, 7, rail);
     }
 }
 

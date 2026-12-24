@@ -1,6 +1,8 @@
 //! Проходит сюжет «Самолёт» ботом от первой секунды до взлёта и меряет каждый этап.
-//! story <первый сид> <сколько сидов> [--people 1] [--style bold|careful] [--calm] [--days 6] [--size 0..2] [--walls] [--lamps] [--stock секунд] [--threads 4] [--log] [--saves] [--leave секунда] [--data папка]
+//! story <первый сид> <сколько сидов> [--people 1] [--style bold|careful] [--calm] [--days 6] [--size 0..2] [--walls] [--lamps] [--stock секунд] [--density 1.0] [--arm] [--threads 4] [--log] [--saves] [--leave секунда] [--data папка]
+//! --siege 1 — начать с осады в этот день: всё собрано, в руках автомат, --rounds 150 патронов; --circle — в осаде не стоять у винта, а водить толпу вокруг.
 //! story <первый сид> <сколько> --check — только места: есть ли всё из списка и дойти ли до него. Полминуты на 60 сидов.
+//! --density — плотность улья, как в меню.
 //! --calm — без зомби: проверка, что всё нужное есть и до него можно дойти. Код возврата 1, если хоть одна такая партия не долетела.
 use hive::Mind;
 use sim::pilot::{Pilot, Prep};
@@ -11,7 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use world::*;
 
 const DAY: f32 = 24.0 * HOUR;
-const DT: f32 = 0.05;
+/// Шаг как в настоящей партии: `net::HZ` раз в секунду.
+const DT: f32 = 1.0 / 30.0;
 
 #[derive(Clone)]
 struct Args {
@@ -26,6 +29,11 @@ struct Args {
     /// На какой секунде второй человек отключится: и вещи, и дела остаются остальным.
     leave: f32,
     size: citygen::Size,
+    /// С какого дня начать сразу с осады, 0 — вся партия.
+    siege: u32,
+    rounds: u32,
+    /// Плотность улья: 1 обычная.
+    density: f32,
     rules: Rules,
 }
 
@@ -42,6 +50,21 @@ struct Row {
     warm: f32,
     left: String,
     broken: bool,
+}
+
+/// Всё собрано, полоса чистая: человек у самолёта с тем, что лежит в оружейной, утро такого дня.
+fn besiege(g: &mut Game, day: u32, rounds: u32) {
+    let motor = g.c.field.stand;
+    g.story.fitted = g.rules.story.needs.iter().map(|n| n.1).collect();
+    g.story.cleared.iter_mut().for_each(|c| *c = true);
+    g.time += (day - 1) as f32 * DAY;
+    g.day = day;
+    for p in &mut g.players {
+        p.p = [motor[0] as f32 + 0.5, motor[1] as f32, motor[2] as f32 + 0.5];
+        for (i, n) in [(Item::Rifle, 1), (Item::Ammo545, rounds), (Item::Machete, 1), (Item::Medkit, 2), (Item::Bandage, 5), (Item::Vest, 1)] {
+            p.put(i, n, matches!(i, Item::Rifle | Item::Machete).then(|| Thing::new(i)));
+        }
+    }
 }
 
 /// Партия и память улья через файл сохранения. Повторная запись загруженного должна совпасть до байта.
@@ -79,15 +102,26 @@ fn place(g: &Game, k: usize) -> String {
     format!("{name} {c:?}")
 }
 
+/// Тела в двенадцати клетках: сколько, какие и далеко ли ближнее.
+fn close(g: &Game, k: usize) -> String {
+    let me = g.players[k].p;
+    let near: Vec<_> = g.horde.bodies.iter().filter(|b| b.alive() && dist(b.p, me) < 12.0).collect();
+    let of = |b: Breed| near.iter().filter(|x| x.breed == b).count();
+    format!("{} (солдат {}, быстрых {}), ближнее {:.1}, погоня {}", near.len(), of(Breed::Soldier), of(Breed::Fresh), near.iter().map(|b| dist(b.p, me)).fold(99.0, f32::min), near.iter().filter(|b| b.mode == Mode::Chase).count())
+}
+
 fn play(seed: u64, a: &Args) -> Row {
-    let mut g = Game::start(Setup { size: a.size, ..Setup::new(seed, &a.rules) }, a.rules.clone()).expect("обычные настройки подходят");
+    let mut g = Game::start(Setup { size: a.size, density: a.density, ..Setup::new(seed, &a.rules) }, a.rules.clone()).expect("обычные настройки подходят");
     for _ in 1..a.people {
         g.join().expect("в партии есть место");
+    }
+    if a.siege > 0 {
+        besiege(&mut g, a.siege, a.rounds);
     }
     let mut mind = Mind::new(&g);
     let mut bots: Vec<Pilot> = (0..a.people).map(|_| Pilot::new(a.style, a.prep)).collect();
     let mut r = Row { seed, at: vec![(Stage::Gather, 0.0)], end: 0.0, flown: 0, stalls: 0, cause: None, place: String::new(), plan: String::new(), warm: 0.0, left: String::new(), broken: false };
-    let mut n = 0u32;
+    let (mut n, mut top) = (0u32, 0.0f32);
     while g.end.is_none() && g.time < a.days * DAY {
         if a.calm {
             g.horde.bodies.iter_mut().for_each(|b| b.mode = Mode::Dead);
@@ -115,12 +149,13 @@ fn play(seed: u64, a: &Args) -> Row {
         g.events.clear();
         g.fx.clear();
         let now = g.stage();
+        top = top.max(g.story.warm);
         r.stalls += u32::from(was == Stage::Siege && now == Stage::Ready);
         if now != was && !r.at.iter().any(|x| x.0 == now) {
             r.at.push((now, g.time));
         }
         n += 1;
-        if a.saves && g.end.is_none() && (now != was || n.is_multiple_of(1200)) {
+        if a.saves && g.end.is_none() && (now != was || n.is_multiple_of(1800)) {
             match reload(&g, &mind) {
                 Ok(x) => (g, mind) = x,
                 Err(e) => {
@@ -130,18 +165,18 @@ fn play(seed: u64, a: &Args) -> Row {
                 }
             }
         }
-        if a.log && n.is_multiple_of(100) {
+        if a.log && n.is_multiple_of(if now == Stage::Gather { 150 } else { 30 }) {
             for (k, p) in g.players.iter().enumerate() {
-                println!("{:5.0} {} {k}: {} «{}» hp {:.0} вода {:.0} силы {:.0} груз {:.0}, гонятся {}, {}", g.time, stage_name(now), place(&g, k), p.log.back().map_or("", |l| l.1.as_str()), p.hp, p.water, p.stamina, p.kg(&g.rules), g.horde.hunted(), bots[k].plan());
+                println!("{:5.0} {} {k}: {} «{}» hp {:.0} вода {:.0} силы {:.0} груз {:.0} патронов {}, гонятся {}, {}; рядом {}", g.time, stage_name(now), place(&g, k), p.log.back().map_or("", |l| l.1.as_str()), p.hp, p.water, p.stamina, p.kg(&g.rules), p.has(Item::Ammo545), g.horde.hunted(), bots[k].plan(), close(&g, k));
             }
         }
     }
     r.end = g.time;
     r.flown = g.story.flown.iter().filter(|f| **f).count();
     r.cause = if r.flown == 0 { g.players[0].health.cause.filter(|_| g.end.is_some()) } else { None };
-    r.warm = g.story.warm;
+    r.warm = top;
     let v = g.story_view().expect("режим «Самолёт»");
-    r.left = format!("поставлено {:?}, на полосе {}", g.story.fitted, v.litter());
+    r.left = format!("убито {}, патронов {}, поставлено {:?}, на полосе {}", g.kills(), g.players[0].has(Item::Ammo545), g.story.fitted, v.litter());
     r
 }
 
@@ -156,12 +191,13 @@ fn main() {
     let check = on(&mut words, "--check");
     let saves = on(&mut words, "--saves");
     let (calm, walls, lamps, log) = (on(&mut words, "--calm"), on(&mut words, "--walls"), on(&mut words, "--lamps"), on(&mut words, "--log"));
+    let (round, arm) = (on(&mut words, "--circle"), on(&mut words, "--arm"));
     let mut flag = |name: &str| words.iter().position(|w| w == name).map(|i| words.drain(i..=i + 1).nth(1).expect("после ключа нужно значение"));
     let num = |v: Option<String>, d: f32| v.map_or(d, |v| v.parse().expect("после ключа нужно число"));
     let rules = flag("--data").map_or_else(Rules::standard, |d| Rules::load(std::path::Path::new(&d)).expect("правила из папки"));
     let style = if flag("--style").as_deref() == Some("careful") { Style::Careful } else { Style::Bold };
     let size = citygen::SIZES[num(flag("--size"), 1.0) as usize];
-    let a = Args { size, people: num(flag("--people"), 1.0) as usize, style, calm, days: num(flag("--days"), if calm { 2.0 } else { 6.0 }), prep: Prep { walls, lamps, stock: num(flag("--stock"), 0.0) }, log, saves, leave: num(flag("--leave"), 0.0), rules };
+    let a = Args { size, siege: num(flag("--siege"), 0.0) as u32, rounds: num(flag("--rounds"), 150.0) as u32, people: num(flag("--people"), 1.0) as usize, style, calm, days: num(flag("--days"), if calm { 2.0 } else { 6.0 }), prep: Prep { walls, lamps, stock: num(flag("--stock"), 0.0), arm, circle: round }, density: num(flag("--density"), 1.0), log, saves, leave: num(flag("--leave"), 0.0), rules };
     let threads = num(flag("--threads"), 4.0) as usize;
     let pos: Vec<u64> = words.iter().map(|v| v.parse().expect("сиды — целые числа")).collect();
     let (from, count) = (pos.first().copied().unwrap_or(1), pos.get(1).copied().unwrap_or(16));
@@ -207,7 +243,7 @@ fn main() {
     println!("== {:?}, людей {}, {:?}{}", a.style, a.people, a.prep, if calm { ", без зомби" } else { "" });
     for r in &rows {
         let steps: Vec<String> = r.at.iter().map(|(s, t)| format!("{} {:.0}", stage_name(*s), t)).collect();
-        let what = if r.broken { r.plan.clone() } else if r.flown > 0 { format!("улетели {}", r.flown) } else { format!("{} у «{}», прогрев {:.0}%, {}, {}", r.cause.map_or("не успел", Cause::name), r.place, r.warm * 100.0, r.left, r.plan) };
+        let what = if r.broken { r.plan.clone() } else if r.flown > 0 { format!("улетели {}", r.flown) } else { format!("{} у «{}», лучший прогрев {:.0}%, {}, {}", r.cause.map_or("не успел", Cause::name), r.place, r.warm * 100.0, r.left, r.plan) };
         println!("сид {:3}: {:4.0} с ({:.2} сут), заглох {}, {}; {what}", r.seed, r.end, r.end / DAY, r.stalls, steps.join(", "));
     }
     let won = rows.iter().filter(|r| r.flown > 0).count();

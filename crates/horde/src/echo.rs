@@ -68,7 +68,7 @@ fn bar(b: B) -> Bar {
         B::SteelOpen | B::Prop | B::Mat | B::Puddle | B::Sash | B::Rope => Bar::Free,
         B::Fence | B::Iron | B::Picket | B::Profile | B::Hedge | B::Leaves | B::Pine | B::Log | B::Post | B::Lamp | B::Bin | B::Cross => Bar::Free,
         B::Bed | B::Sofa | B::Table | B::Tv | B::Bath | B::Stove | B::Sink | B::Toilet | B::Chair | B::Bench | B::CarBody | B::CarGlass => Bar::Free,
-        b if b.loot() => Bar::Free,
+        b if b.loot() || b.thing() => Bar::Free,
         _ => Bar::Wall,
     }
 }

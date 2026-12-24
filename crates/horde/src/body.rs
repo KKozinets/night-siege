@@ -485,7 +485,8 @@ impl Horde {
         b.speed = run;
         b.walk += s * 2.4;
         if b.mode != Mode::Chase || !b.sees {
-            b.yaw = turn_to(b.yaw, math::atan2(-v[0], -v[1]), dt * 8.0);
+            // Не спеша поворачивает и плечами: рывком разворачиваются только в погоне.
+            b.yaw = turn_to(b.yaw, math::atan2(-v[0], -v[1]), dt * if b.mode == Mode::Duty { 5.0 } else { 6.5 });
         }
         if l <= s.max(0.05) {
             b.p = [to[0], b.p[1], to[2]];

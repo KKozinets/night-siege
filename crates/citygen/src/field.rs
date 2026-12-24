@@ -120,6 +120,8 @@ pub struct Field {
     pub gaps: Vec<Vec<Cell>>,
     /// Две запертые двери оружейной, нижние клетки.
     pub armory: Vec<Cell>,
+    /// Ящики, где лежат ключи от неё: дома у прапорщика Лизуна и в штабе.
+    pub keys: Vec<Cell>,
     /// Где у самолёта лежат доски.
     pub planks: Cell,
     pub relics: Vec<Relic>,
@@ -319,8 +321,12 @@ impl City {
             // Балкон тоже за дверью квартиры, но вещь лежит в комнате.
             let inside = |v: Vec<Cell>| v.into_iter().filter(|c| r.has(c[0], c[2])).collect::<Vec<_>>();
             if let Some((_, rooms, n)) = self.flat_of(i, 0).filter(|(d, ..)| self.w.get(*d) == B::Door && d[1] <= G + 1 + 2 * FLOOR)
-                && let Some(at) = self.on_view(&inside(rooms)).filter(|at| self.walks_out(*at)) {
+                && let Some(at) = self.on_view(&inside(rooms.clone())).filter(|at| self.walks_out(*at)) {
                     out.push(Relic { need: Need::Magneto, n: 1, at, room: Room::Flat(n) });
+                    // Ключ от оружейной он унёс домой вместе с магнето: ящик в той же квартире.
+                    let far = |c: &Cell| (c[0] - at[0]).abs() + (c[2] - at[2]).abs();
+                    let key = self.boxes.iter().map(|b| b.0).filter(|b| SIDES.iter().any(|(x, z)| rooms.contains(&[b[0] + x, b[1], b[2] + z]))).min_by_key(|c| (far(c), *c));
+                    self.field.keys.extend(key);
                     break;
                 }
         }

@@ -31,7 +31,7 @@ fn every_size_has_its_story() {
 #[test]
 fn quiet_city_is_left_by_plane() {
     std::thread::scope(|s| {
-        for (seed, prep) in [(1, Prep::default()), (2, Prep { walls: true, lamps: true, stock: 0.0 })] {
+        for (seed, prep) in [(1, Prep::default()), (2, Prep { walls: true, lamps: true, stock: 0.0, ..Prep::default() })] {
             s.spawn(move || {
                 let mut g = Game::new(seed);
                 let mut bot = Pilot::new(Style::Bold, prep);

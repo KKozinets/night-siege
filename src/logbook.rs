@@ -27,7 +27,28 @@ pub fn watch() {
     std::panic::set_hook(Box::new(move |p| {
         _ = fs::create_dir_all(save::home()).and_then(|()| fs::write(at("crash.txt"), p.to_string()));
         usual(p);
+        #[cfg(windows)]
+        explain(&p.to_string());
     }));
+}
+
+/// Что сказать о падении: игра, упавшая до меню, иначе просто не открывается, и непонятно почему.
+#[cfg(any(windows, test))]
+fn sorry(s: &str) -> String {
+    let near = format!("Запись: {}", at("crash.txt").display());
+    if s.contains("Unable to find a GPU") {
+        return format!("Игре нужна видеокарта с DirectX 12 или Vulkan, а Windows её не показывает. Обновите драйвер видеокарты и запустите игру снова.\r\n\r\n{near}");
+    }
+    format!("Игра закрылась из-за ошибки: {}\r\n\r\nПришлите запись автору. {near}", brief(s))
+}
+/// Открывает объяснение в Блокноте: движок к этому времени уже ничего не нарисует. Один раз, хотя падать могут несколько потоков.
+#[cfg(windows)]
+fn explain(s: &str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) && fs::write(at("closed.txt"), sorry(s)).is_ok() {
+        _ = std::process::Command::new("notepad.exe").arg(at("closed.txt")).spawn();
+    }
 }
 
 /// Первая строка о падении: место и сразу за ним причина.
@@ -56,6 +77,8 @@ mod tests {
     #[test]
     fn crash_fits_the_menu() {
         assert_eq!(brief("panicked at src/hud.rs:10:5:\nindex out of bounds\nещё"), "src/hud.rs:10:5: index out of bounds");
+        assert!(sorry("Unable to find a GPU! Make sure").starts_with("Игре нужна видеокарта"));
+        assert!(sorry("panicked at src/hud.rs:10:5:\nindex out of bounds").contains("src/hud.rs:10:5: index out of bounds\r\n"));
         assert_eq!(brief(&"а".repeat(500)).chars().count(), SHORT + 1);
     }
 }

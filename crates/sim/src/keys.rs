@@ -82,6 +82,9 @@ impl Game {
                 self.keys.insert(at, wooden);
             }
         }
+        for c in &self.c.field.keys {
+            self.keys.entry(*c).or_default().extend(&self.c.field.armory);
+        }
         self.keys.values_mut().for_each(|v| v.sort_unstable());
     }
 }

@@ -7,6 +7,7 @@ const DT: f32 = 0.05;
 fn two() -> Game {
     let mut g = Game::new(5);
     g.horde.bodies.clear();
+    g.drops.clear();
     g.join().unwrap();
     // Товарищ рядом там, где комната это позволяет: с какой стороны от старта стена, зависит от города.
     let (p, eye) = (g.players[0].p, g.players[0].eye());

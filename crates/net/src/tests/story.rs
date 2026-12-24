@@ -390,7 +390,6 @@ fn story_goes_on_from_a_save_and_for_latecomers() {
     assert!(p.cs.iter().all(|c| c.view().me.journal.iter().filter(|j| j.0 == letter).count() == 1), "письмо у каждого одно");
 
     // Прогрелся: улетают те, кто у самолёта; Вера осталась в городе и видит это.
-    inside.ask(|g| g.story.warm = 0.9999);
     let far = inside.ask(|g| mid(g.c.start));
     let sides = inside.ask(|g| hull(g, 3));
     let late = p.cs[1].view().k;
@@ -400,12 +399,21 @@ fn story_goes_on_from_a_save_and_for_latecomers() {
     }
     let by = p.cs.iter().map(|c| c.view().k).collect::<Vec<_>>();
     let looks = p.stand(at);
-    inside.ask(move |g| g.players[late].p = far);
+    // Прогрев кончается только теперь: раньше самолёт увёз бы и Веру.
+    inside.ask(move |g| (g.players[late].p, g.story.warm) = (far, 0.9999));
     let first = by[0];
     let t0 = Instant::now();
+    let mut free = false;
     while p.cs.iter().any(|c| c.view().summary.is_none()) {
         assert!(t0.elapsed().as_secs() < 40, "взлёт: {:?}", inside.ask(|g| (g.stage(), g.players.iter().map(|p| p.act).collect::<Vec<_>>())));
-        spin(&mut p.cs, 0.2, |n| if by[n] == first { Input { hold: true, ..looks[first] } } else { still(n) }, |_| false);
+        // Взлетели: дальше сцена на минуту с лишним, пропускают её все вместе, удерживая ту же клавишу.
+        let film = inside.ask(|g| g.stage() == Stage::Flown);
+        // Кнопку, зажатую ещё до взлёта, сначала отпускают.
+        if film && !free {
+            spin(&mut p.cs, 0.5, still, |_| false);
+            free = true;
+        }
+        spin(&mut p.cs, 0.2, |n| if by[n] == first { Input { hold: true, ..looks[first] } } else if film { Input { hold: true, ..still(n) } } else { still(n) }, |_| false);
     }
     for c in &p.cs {
         let s = c.view().summary.as_ref().unwrap();

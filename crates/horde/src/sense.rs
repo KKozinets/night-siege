@@ -187,7 +187,7 @@ impl Horde {
             self.report_sight(env, k, h, sees_any[k], lost[k]);
         }
         self.evidence(env);
-        self.jostle(dt);
+        self.jostle(&env.city.w, env.nav, dt);
     }
 
     /// Обход: места слева и справа от человека, чуть дальше него, если смотреть от погони. Часть тел идёт к ним, пока остальные идут в лоб.

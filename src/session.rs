@@ -293,6 +293,12 @@ impl Session {
         s.restock();
         Ok(s)
     }
+    /// Рядом с человеком нечего открыть и взять, в какой бы комнате он ни начал.
+    #[cfg(test)]
+    pub fn bare(mut self) -> Self {
+        self.now.me.hint = None;
+        self
+    }
     /// Пересчитать, как выглядят ящики, если что-то обыскали.
     fn restock(&mut self) {
         let stock = match &self.from {
@@ -344,8 +350,8 @@ impl Session {
         match &mut self.from {
             Source::Net(c) => {
                 c.poll(dt, &i);
-                // Пока связи нет, картинка стоит.
-                if c.phase() == net::Phase::Playing {
+                // Пока связи нет, картинка стоит. После возвращения ждём и сумку: пустая, а потом полная выглядела бы как находка.
+                if c.settled() {
                     self.now = net_view(c);
                 }
             }
@@ -362,6 +368,10 @@ impl Session {
     /// Что со связью. У партии для снимков её нет.
     pub fn phase(&self) -> net::Phase {
         if let Source::Net(c) = &self.from { c.phase() } else { net::Phase::Playing }
+    }
+    /// Сколько секунд ещё ждать пропавшую связь.
+    pub fn patience(&self) -> f32 {
+        if let Source::Net(c) = &self.from { c.patience() } else { 0.0 }
     }
     /// Остановить партию. Получится, только пока в ней один человек.
     pub fn pause(&mut self, on: bool) {
@@ -864,7 +874,9 @@ fn view(g: &Game) -> View {
 /// То же самое из того, что прислал сервер. Места уже сглажены между тиками.
 fn net_view(c: &Client) -> View {
     let v = c.view();
-    let mut people = vec![(v.k, person(&v.me), String::new())];
+    // Своё имя нужно в титрах: без него там стоял бы «Игрок 1». Один играет без имени, он «Вы».
+    let own = c.members().get(c.my_index()).filter(|_| !v.others.is_empty()).map(|m| m.name.clone()).unwrap_or_default();
+    let mut people = vec![(v.k, person(&v.me), own)];
     people.extend(v.others.iter().map(|m| (m.k, person(&m.player), m.name.clone())));
     people.sort_by_key(|p| p.0);
     let mut own = me(&v.me, c.rules(), v.time, v.visible, v.hint.clone());

@@ -39,6 +39,16 @@ pub struct Motor {
     pub keep: f32,
     pub cool: f32,
     pub every: f32,
+    /// Сколько тел улей держит у самолёта на каждого живого человека. Убитых сменяют следующие.
+    pub crowd: usize,
+    /// И ещё столько за каждый прожитый день, до шестого.
+    pub more: usize,
+}
+impl Motor {
+    /// Сколько тел на человека идёт к самолёту в такой день.
+    pub fn mob(&self, day: u32) -> usize {
+        self.crowd + self.more * (day.clamp(1, 6) as usize - 1)
+    }
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct StoryRules {

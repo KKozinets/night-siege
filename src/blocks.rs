@@ -197,7 +197,7 @@ impl L {
 /// Стороны куба: +X -X +Y -Y +Z -Z.
 pub const DIRS: [Cell; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 /// Стороны света по порядку поворотов: +Z +X -Z -X.
-pub const TURNS: [Cell; 4] = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]];
+pub use world::TURNS;
 
 /// Непрозрачный куб целиком: закрывает грани соседей и не пропускает свет.
 pub fn full(b: B) -> bool {
@@ -401,7 +401,7 @@ impl Piece {
         inside && (0..3).filter(|&i| i != n).all(|i| self.lo[i] <= p.lo[i] + E && self.hi[i] >= p.hi[i] - E)
     }
     /// Повернуть на k четвертей вокруг середины клетки: лицо с +Z уходит на `TURNS[k]`.
-    fn turn(self, k: usize) -> Self {
+    pub fn turn(self, k: usize) -> Self {
         let mut p = self;
         for _ in 0..k {
             let (lo, hi, f) = (p.lo, p.hi, p.faces);
@@ -554,14 +554,9 @@ pub fn pair(c: Cell, b: B, get: &impl Fn(Cell) -> B) -> Option<(usize, usize)> {
     })
 }
 
-/// Куда поднимается лестница: туда, где следующая ступень выше или пол этажа.
+/// Куда поднимается лестница.
 pub fn climb(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
-    let climbs = |k: usize| {
-        let n = add(c, TURNS[k]);
-        let (up, dn) = (get(add(n, [0, 1, 0])), get(add(c, [-TURNS[k][0], -1, -TURNS[k][2]])));
-        i32::from(up == B::Stair) * 4 + i32::from(dn == B::Stair) * 4 + i32::from(full(get(n)) && get(add(n, [0, 1, 0])) == B::Air) + i32::from(get(add(c, [-TURNS[k][0], 0, -TURNS[k][2]])) == B::Air)
-    };
-    (0..4).max_by_key(|&k| (climbs(k), 4 - k)).unwrap_or(0)
+    world::ground::climb(get, c)
 }
 
 /// Форма блока, который не занимает клетку целиком.
@@ -960,7 +955,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         }
         B::Chair => {
             // Лицом к столу, если он рядом, иначе спиной к стене.
-            let k = (0..4).find(|&k| get(add(c, TURNS[k])) == B::Table).unwrap_or_else(|| facing(c, get));
+            let k = (0..4).find(|&k| matches!(get(add(c, TURNS[k])), B::Table | B::Desk | B::Piano)).unwrap_or_else(|| facing(c, get));
             s.pieces.push(brick([0.26, 0.42, 0.26], [0.74, 0.48, 0.74], L::WoodD).turn(k));
             s.pieces.push(brick([0.28, 0.72, 0.26], [0.72, 0.94, 0.3], L::WoodD).turn(k));
             for (x, z, h) in [(0.27, 0.26, 0.94), (0.68, 0.26, 0.94), (0.27, 0.68, 0.42), (0.68, 0.68, 0.42)] {
@@ -1029,6 +1024,7 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
         }
         // Целые машины рисует `cars`, здесь военная техника из блоков.
         B::Trunk | B::CarBody | B::CarGlass => s.pieces.push(brick([0.0; 3], [1.0; 3], if b == B::CarGlass { L::CarGlass } else { L::CarA })),
+        b if b.thing() => s.pieces = crate::home::pieces::far(b, c, get),
         _ => {}
     }
     s

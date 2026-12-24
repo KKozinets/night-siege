@@ -98,7 +98,7 @@ jobs:
           LC_ALL=C awk -F' [|] ' '
             NR > 1 { n++; if ($3 > 33) { bad = 1; print "::error::" $1 " тел, " $2 ": тик " $3 " мс, партия замедлится" } if ($3 > 10) print "::warning::" $1 " тел, " $2 ": тик " $3 " мс, норма 10"
               if ($2 == "осада" && $7 < $1 / 10) { print "::error::осада без погони: замер пустой"; bad = 1 } }
-            END { if (n != 6) { print "::error::замер не дал шести строк"; exit 1 } exit bad }' bench.txt
+            END { if (n != 10) { print "::error::замер не дал десяти строк"; exit 1 } exit bad }' bench.txt
 
   client:
     name: Клиент

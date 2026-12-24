@@ -10,6 +10,8 @@ const DAY: f32 = HOUR * 24.0;
 fn quiet() -> Game {
     let mut g = Game::new(5);
     g.horde.bodies.clear();
+    // Вещи, которые сюжет разложил у самолёта, счёту не мешают.
+    g.drops.clear();
     // И новые стаи не приходят: за трое суток они нашли бы человека раньше болезни.
     g.rules.horde.growth.every = f32::INFINITY;
     g

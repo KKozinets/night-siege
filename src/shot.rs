@@ -6,15 +6,15 @@
 //! `--planks` (заколотить окна вокруг), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--letter`, `--list` (письмо и список побега), `--story 1` (сколько уже сделано: 0 начало, 1 поиски, 2 аэродром, 3 мотор греется, 4 последняя минута), `--pick Fuel` (строка списка), `--find Fuel` (показать на карте), `--look` (держать клавишу осмотра), `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--strip 5.5` (на полосе убрано пять вещей, шестая сдвинута наполовину), `--plane 0..3` (самолёт под чехлом, собран, холодный мотор, прогрет и горят прожекторы), `--wait 60` (кадров на движение перед снимком).
-//! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`), `--quality 0..3` — набор настроек графики,
+//! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`, `mind`), `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
 //! `--film 31.5` — кадр финальной сцены на этой секунде. Без снимков `--finale` играет всю сцену, `--finale 31.5` — с этой секунды.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
     Phase, Quit,
-    bodies::{KINDS, Parade},
+    bodies::{KINDS, Parade, Strobe},
     chunks::Chunks,
     guide::{Guide, Lesson},
     hud::Hud,
@@ -51,6 +51,8 @@ pub struct Shot {
     steps: u32,
     /// Все наряды и движения рядами.
     parade: u8,
+    /// Одно тело в десять мгновений движения.
+    strobe: Option<Strobe>,
     /// Доля удара от первого лица, на которой снять кадр.
     swing: Option<f32>,
     /// Сколько кадров дать моделям на движение перед снимком.
@@ -149,6 +151,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     "sound" => Tab::Sound,
                     "hands" => Tab::Hands,
                     "graphic" => Tab::Graphic,
+                    "mind" => Tab::Mind,
                     v => return Err(format!("--tab: sound, hands или graphic, а не {v}")),
                 };
                 continue;
@@ -227,6 +230,11 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--parade" => s.parade = 1,
             "--dead" => s.parade = 2,
             "--kinds" => s.parade = KINDS + value()?.parse::<u8>().ok().filter(|n| *n < 6).ok_or("--kinds: нужно число от 0 до 5")?,
+            "--strobe" => {
+                let v = value()?;
+                s.strobe = Some(Strobe::named(&v).ok_or(format!("--strobe: нужно вроде fresh,chase,90,1.0,0.07, а не {v}"))?);
+                s.parade = 1;
+            }
             "--frames" => s.frames = num(value()?)? as u32,
             "--go" => s.go = num(value()?)?,
             "--swing" => s.swing = Some(num(value()?)?),
@@ -321,7 +329,7 @@ fn run(
         guide.pose(shot.guide);
         point.item = shot.point;
         (picked.0, focus.0) = (shot.pick.map(Pick::Task), shot.find);
-        (parade.0, moves.still) = (shot.parade, shot.swing);
+        (parade.0, parade.1, moves.still) = (shot.parade, shot.strobe, shot.swing);
         let me = s.now().people[s.me()];
         info!("снимок {} с места {:?}, yaw {:.2}, pitch {:.2}", shot.path.display(), me.p, me.yaw, me.pitch);
         (c.yaw, c.pitch, c.light) = (me.yaw, me.pitch, shot.light);

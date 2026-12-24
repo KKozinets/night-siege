@@ -3,11 +3,12 @@
 //! view at СИД выход.png СТОЛБЦОВ x,y,z,поворот,наклон ...  отдельные места
 //! view scan СИД выход.png СТОЛБЦОВ ЧИСЛО                  столько случайных комнат со всего города: сводка споров и дыр, на снимке худшие
 //! view boxes СИД выход.png СТОЛБЦОВ ЧИСЛО               столько ящиков каждого вида вблизи; SEARCHED=game, bare, empty, kept — какими их рисовать
-//! view doors СИД выход.png СТОЛБЦОВ ЧИСЛО               двери во всех состояниях, шкаф у порога, коврик, почтовые ящики, тело, вода, створка, верёвка
+//! view doors СИД выход.png СТОЛБЦОВ ЧИСЛО [Вещь ...]    где в городе стоят эти вещи; без имён двери во всех состояниях, шкаф у порога, коврик, почтовые ящики, тело, вода, створка, верёвка
 //! PHONE=1 — простой набор, как на телефоне.
 //! view empty СИД                                          просторные комнаты без мебели по видам домов
 //! view dump СИД x,y,z,радиус                               блоки слоями вокруг места
 //! view cars СИД выход.png СТОЛБЦОВ Модель:сторона ...      машины во всех состояниях на пустой площадке; сторона — градусы от носа, 40 спереди слева
+//! view things СИД выход.png СТОЛБЦОВ Вещь:видов ...    обстановка из src/pieces.rs на пустой площадке
 //! view parts СИД                                          где стоят вывеска части, техника и автобусы
 //! view times СИД                                          время сборки столбов и число граней
 //! В отчёте «дыр» — сетка дальше блока (скаты и тонкие плиты не в счёт), «изнанка» — сквозь грань видно то, что за ней, «спор» — две краски в одной плоскости (мерцание, стык двух плоскостей не считается); MARK=1 красит на снимке: дыры лиловым, изнанку голубым, спор жёлтым.
@@ -317,6 +318,24 @@ fn main() {
             }
         }
     }
+    if a[0] == "things" {
+        // Площадка с перегородками: у каждой перегородки вещь из `home::pieces`, рядом её другие виды.
+        c.w = World::empty();
+        (c.cars, c.fittings) = (vec![], vec![]);
+        for x in 0..420 { for z in 0..420 { for y in 0..=G { c.w.put(x, y, z, if y == G { B::Parquet } else { B::Concrete }) } } }
+        for (n, q) in a[4..].iter().enumerate() {
+            let (name, kinds) = q.split_once(':').unwrap_or((q, "1"));
+            let b = home::pieces::ALL.into_iter().find(|b| format!("{b:?}") == name).expect("вещь");
+            for k in 0..kinds.parse::<i32>().unwrap() {
+                let (x, z) = (20 + k * 9 + n as i32 * 2, 20 + n as i32 * 8);
+                (-2..=3).for_each(|d| (1..4).for_each(|h| c.w.put(x + d, G + h, z - 1, B::Wallpaper)));
+                (0..=i32::from(home::pieces::wide(b))).for_each(|d| (1..=if b.high() { 2 } else { 1 }).for_each(|h| c.w.put(x + d, G + h, z, b)));
+                let m = x as f32 + if home::pieces::wide(b) { 1.0 } else { 0.5 };
+                let far = if b.high() { 3.0 } else { 2.3 };
+                list.push(([m + 0.9, (G + 1) as f32, z as f32 + 0.4 + far, 0.38, if b.high() { -0.18 } else { -0.42 }], format!("{b:?} {k}")));
+            }
+        }
+    }
     let w = &c.w;
     if a[0] == "dump" {
         let v: Vec<i32> = a[2].split(',').map(|v| v.parse().unwrap()).collect();
@@ -365,7 +384,8 @@ fn main() {
     }
     if a[0] == "doors" {
         let n: usize = a[4].parse().unwrap();
-        for b in [B::Door, B::Locked, B::Steel, B::SteelLocked, B::Welded, B::Bricked, B::Prop, B::Mat, B::Mail, B::Remains, B::Puddle, B::Sash, B::Rope] {
+        let named: Vec<B> = a[5..].iter().map(|q| home::pieces::ALL.into_iter().find(|b| format!("{b:?}") == *q).expect("вещь")).collect();
+        for b in if named.is_empty() { vec![B::Door, B::Locked, B::Steel, B::SteelLocked, B::Welded, B::Bricked, B::Prop, B::Mat, B::Mail, B::Remains, B::Puddle, B::Sash, B::Rope] } else { named } {
             let mut spots: Vec<([f32; 5], String)> = w.blocks().filter(|(p, k)| *k == b && w.get([p[0], p[1] - 1, p[2]]) != b).flat_map(|(p, _)| TURNS.map(|d| (p, d))).filter(|(p, d)| {
                 let low = p[1] - i32::from(b == B::Sash);
                 (1..=3).all(|i| { let q = [p[0] + d[0] * i, low, p[2] + d[2] * i]; w.stand(q) && (0..2).all(|h| matches!(w.get([q[0], q[1] + h, q[2]]), B::Air | B::Puddle | B::Mat)) })
@@ -380,7 +400,7 @@ fn main() {
             for i in 0..n.min(spots.len()) { list.push(spots[(i * 2 + 1) * spots.len() / (n * 2)].clone()) }
         }
     }
-    for q in a[4..].iter().filter(|_| !matches!(a[0].as_str(), "cars" | "boxes" | "doors")) {
+    for q in a[4..].iter().filter(|_| !matches!(a[0].as_str(), "cars" | "boxes" | "doors" | "things")) {
         if a[0] == "at" { let v: Vec<f32> = q.split(',').map(|v| v.parse().unwrap()).collect(); list.push((v.try_into().unwrap(), q.clone())); continue }
         let (name, f) = q.split_once(':').unwrap(); let (name, n) = name.split_once('#').unwrap_or((name, "0"));
         let all: Vec<_> = c.places.iter().filter(|p| p.name.to_lowercase().contains(name) || format!("{:?}", p.kind) == name).collect();
