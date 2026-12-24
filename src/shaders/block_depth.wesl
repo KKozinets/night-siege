@@ -81,7 +81,14 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     return out;
 }
 @else
+/// Тень листвы. Восемь выборок под острым углом, как для глаз, здесь не нужны: край тени всё равно размыт.
 @fragment
 fn fragment(in: VertexOutput) {
-    cut(in.uv, in.color.a);
+    let side = vec2<f32>(textureDimensions(colors));
+    let a = dpdx(in.uv) * side;
+    let b = dpdy(in.uv) * side;
+    let level = 0.25 * log2(max(dot(a, a) * dot(b, b), 0.0001));
+    if textureSampleLevel(colors, colors_sampler, in.uv, i32(round(in.color.a * 255.0)), level).a < 0.5 {
+        discard;
+    }
 }

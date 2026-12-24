@@ -103,7 +103,7 @@ impl Meter<'_, '_> {
         }
         rows.sort_by(|a, b| b.0.total_cmp(&a.0));
         s += &format!("\nзамер: треугольников {:.0} тыс., точек закрашено {:.0} тыс., видеокарта {gpu:.2} мс", tris / 1000.0, points / 1000.0);
-        for r in rows.iter().take(14) {
+        for r in rows.iter().take(40) {
             s += &format!("\nзамер:   {}", r.1);
         }
         s
