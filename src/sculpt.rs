@@ -1,6 +1,6 @@
 //! Лепка живых форм: тела складываются из эллипсоидов и конусов, сплавленных друг с другом, и покрываются гладкой сеткой.
 //! Счёт идёт один раз при запуске, в фоне.
-use crate::shapes::{Ink, Solid};
+use crate::shapes::{Ink, Solid, Stuff};
 use bevy::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -40,6 +40,59 @@ pub struct Lumps {
     pub seed: f32,
     /// Во сколько раз мельче сетка вблизи: у кисти пальцы тоньше шага обычной. 0 — как просили.
     pub fine: f32,
+    /// Граница красок идёт ровной линией, а не зубцами по клеткам: точки сетки садятся прямо на неё.
+    pub crisp: bool,
+    /// Заломы ткани у суставов и свисающие складки.
+    pub creases: Vec<Crease>,
+}
+
+/// Где ткань собирается в складки.
+#[derive(Clone, Copy)]
+pub enum Crease {
+    /// Кольцами вокруг руки, ноги или пояса: место, ось, сгиб (там складки сходятся), докуда вдоль оси, глубина, шаг.
+    Ring { at: Vec3, axis: Vec3, inner: Vec3, len: f32, depth: f32, pitch: f32 },
+    /// Полотнище свисает от высоты top: чем ниже, тем глубже, n складок по кругу.
+    Drape { top: f32, len: f32, n: f32, depth: f32 },
+}
+impl Crease {
+    /// Высота складки в точке, метры.
+    fn at(&self, p: Vec3, seed: f32) -> f32 {
+        match *self {
+            Crease::Ring { at, axis, inner, len, depth, pitch } => {
+                let q = p - at;
+                let t = q.dot(axis);
+                let fade = (-(t / len) * (t / len)).exp();
+                if fade < 0.03 {
+                    return 0.0;
+                }
+                let side = q - axis * t;
+                // У сгиба складки теснее, снаружи расходятся.
+                let out = 0.5 - 0.5 * side.normalize_or_zero().dot(inner);
+                let warp = noise(p * 15.0 + seed * 1.3) * 0.30 + noise(p * 6.0 - seed) * 0.75;
+                let phase = t / (pitch * (0.62 + 0.75 * out)) + warp;
+                // Заломы идут наискось двумя встречными винтами: так мнётся ткань на трубе, ровных колец не бывает.
+                let u = axis.any_orthonormal_vector();
+                let angle = side.dot(axis.cross(u)).atan2(side.dot(u)) / std::f32::consts::TAU;
+                let ridge = |x: f32| {
+                    let w = 0.5 + 0.5 * (x * std::f32::consts::TAU).sin();
+                    w * w * (1.6 - 0.6 * w)
+                };
+                let which = (0.5 + 1.6 * noise(p * 11.0 + Vec3::splat(seed * 2.1 + 5.0))).clamp(0.0, 1.0);
+                let some = (0.62 + 0.8 * noise(p * Vec3::splat(13.0) + Vec3::splat(9.0 - seed))).clamp(0.0, 1.0);
+                let wave = (ridge(phase + angle) * which).max(ridge(phase * 0.87 - angle * 2.0 + 0.4) * (1.0 - which));
+                (wave - 0.3) * depth * fade * some * (1.0 - 0.35 * out)
+            }
+            Crease::Drape { top, len, n, depth } => {
+                let down = ((top - p.y) / len).clamp(0.0, 1.0);
+                if down <= 0.0 {
+                    return 0.0;
+                }
+                let a = p.x.atan2(p.z) + noise(p * Vec3::new(6.0, 3.0, 6.0) + seed) * 0.35;
+                let wave = 0.5 + 0.5 * (a * n).sin();
+                (wave * wave - 0.3) * depth * down
+            }
+        }
+    }
 }
 
 fn hash(p: Vec3) -> f32 {
@@ -161,6 +214,58 @@ impl Lumps {
         }
         d
     }
+    /// Какой из комков красит точку: одинаковые краски считаются одной.
+    fn owner(&self, p: Vec3) -> usize {
+        let (mut best, mut who) = (f32::MAX, 0);
+        for (k, c) in self.all.iter().enumerate() {
+            let e = c.far(p);
+            match c.deed {
+                Deed::Add if e <= best + 0.0015 => (best, who) = (e, k),
+                Deed::Cut if e < 0.0035 => (best, who) = (0.0, k),
+                Deed::Dye if c.rag == 0.0 && e < 0.0 => who = k,
+                _ => {}
+            }
+        }
+        // Кожа темнеет плавно, её оттенки одна краска.
+        let ink = self.all[who].ink;
+        let skin = matches!(ink.stuff, Stuff::Flesh | Stuff::Face | Stuff::Dead);
+        self.all.iter().position(|c| c.ink.stuff == ink.stuff && (skin || c.ink.color == ink.color)).unwrap_or(who)
+    }
+    /// Место рядом с точкой, где кончается её краска: до половины клетки вбок по поверхности.
+    fn border(&self, p: Vec3, m: Vec3, step: f32) -> Option<Vec3> {
+        let me = self.owner(p);
+        let a = m.any_orthonormal_vector();
+        let b = m.cross(a);
+        let mut best = (step * 0.56, None);
+        for k in 0..8 {
+            let (y, x) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            let d = a * x + b * y;
+            if self.owner(p + d * best.0) == me {
+                continue;
+            }
+            let (mut lo, mut hi) = (0.0, best.0);
+            for _ in 0..7 {
+                let mid = (lo + hi) * 0.5;
+                if self.owner(p + d * mid) == me { lo = mid } else { hi = mid }
+            }
+            best = (hi, Some(p + d * hi));
+        }
+        best.1
+    }
+
+    /// Где спереди, на −Z, начинается поверхность в этом месте.
+    pub fn front(&self, x: f32, y: f32) -> f32 {
+        let mut z = -0.4;
+        while z < 0.0 {
+            let d = self.field(Vec3::new(x, y, z));
+            if d < 0.0007 {
+                break;
+            }
+            z += d.max(0.0007) * 0.7;
+        }
+        z
+    }
+
     /// Краска в точке поверхности: последнее из тел, которое здесь снаружи.
     fn ink(&self, p: Vec3) -> Ink {
         let mut best = (f32::MAX, Ink::from([0.5; 3]));
@@ -168,11 +273,13 @@ impl Lumps {
             let e = c.far(p);
             match c.deed {
                 Deed::Add if e <= best.0 + 0.0015 => best = (e, c.ink),
-                Deed::Cut if e < 0.0035 => best = (-0.01, c.ink),
+                Deed::Cut if e < 0.0035 => best = (if self.crisp { 0.0 } else { -0.01 }, c.ink),
                 // Полосы и карманы ровные, а кровь впиталась: к краю пятна она светлеет до цвета ткани.
                 Deed::Dye if c.rag == 0.0 && e < 0.0 => best = (best.0, c.ink),
                 Deed::Dye if c.rag > 0.0 => {
-                    let k = (-(e + stain(p, self.seed) * c.rag) / 0.026).clamp(0.0, 1.0);
+                    // Вплотную край рваный, с брызгами вокруг.
+                    let fray = if self.crisp { noise(p * 95.0 - self.seed) * 0.30 + noise(p * 41.0 + self.seed * 2.0) * 0.45 } else { 0.0 };
+                    let k = (-(e + (stain(p, self.seed) + fray) * c.rag) / if self.crisp { 0.013 } else { 0.026 }).clamp(0.0, 1.0);
                     let k = k * k * (3.0 - 2.0 * k);
                     let under = best.1;
                     let color = std::array::from_fn(|i| under.color[i] + (c.ink.color[i] - under.color[i]) * k * 0.94);
@@ -193,7 +300,7 @@ impl Lumps {
         for q in [a, -a, b, -b] {
             let near = self.ink(p + q);
             // У кисти край перчатки ложится мягко, без зубцов по клеткам.
-            if near.stuff == ink.stuff || self.fine > 0.0 {
+            if near.stuff == ink.stuff || self.fine > 0.0 && !self.crisp {
                 sum += Vec3::from(near.color);
                 n += 1.0;
             }
@@ -211,17 +318,32 @@ impl Lumps {
         let at = |i: IVec3| ((i.z * n.y + i.y) * n.x + i.x) as usize;
         let place = |i: Vec3| lo + i * step;
         let mut f = vec![0.0f32; (n.x * n.y * n.z) as usize];
-        for z in 0..n.z {
-            for y in 0..n.y {
-                for x in 0..n.x {
-                    let i = IVec3::new(x, y, z);
-                    f[at(i)] = self.field(place(i.as_vec3()));
+        // Блоками: где до поверхности далеко, хватает одного числа на весь блок.
+        const SIDE: i32 = 4;
+        let round = step * SIDE as f32 * 0.87;
+        for bz in 0..=(n.z - 1) / SIDE {
+            for by in 0..=(n.y - 1) / SIDE {
+                for bx in 0..=(n.x - 1) / SIDE {
+                    let from = IVec3::new(bx, by, bz) * SIDE;
+                    let to = (from + IVec3::splat(SIDE)).min(n);
+                    let mid = self.field(place(from.as_vec3() + Vec3::splat(SIDE as f32 * 0.5 - 0.5)));
+                    let flat = self.crisp && mid.abs() > round * 2.0 + 0.03;
+                    for z in from.z..to.z {
+                        for y in from.y..to.y {
+                            for x in from.x..to.x {
+                                let i = IVec3::new(x, y, z);
+                                f[at(i)] = if flat { mid } else { self.field(place(i.as_vec3())) };
+                            }
+                        }
+                    }
                 }
             }
         }
         // По вершине на клетку, через которую проходит поверхность.
         let mut s = Solid::default();
         let mut cell = vec![u32::MAX; f.len()];
+        // Точки, которые сели на границу красок.
+        let mut edge = vec![];
         for z in 0..n.z - 1 {
             for y in 0..n.y - 1 {
                 for x in 0..n.x - 1 {
@@ -247,25 +369,36 @@ impl Lumps {
                     let mut m = slope(p, step * 0.25);
                     p -= m * self.field(p).clamp(-step, step);
                     m = slope(p, step * 0.3);
+                    let border = if self.crisp { self.border(p, m, step) } else { None };
+                    if let Some(q) = border {
+                        p = q - m * self.field(q).clamp(-step * 0.5, step * 0.5);
+                    }
+                    edge.push(border.is_some());
                     let ink = self.blend(p, m, step);
                     // Складки: наклон нормали и чуть-чуть сама поверхность.
-                    if self.fold > 0.0 && ink.stuff == crate::shapes::Stuff::Cloth {
+                    let mut deep = 1.0;
+                    if self.fold > 0.0 && ink.stuff == Stuff::Cloth && border.is_none() {
                         let wave = |p: Vec3| {
                             let q = p * Vec3::new(17.0, 7.0, 17.0) + self.seed;
-                            1.0 - (noise(q + noise(q * 0.5) * 1.6) * 2.2).abs()
+                            let low = 1.0 - (noise(q + noise(q * 0.5) * 1.6) * 2.2).abs();
+                            low + self.creases.iter().map(|c| c.at(p, self.seed)).sum::<f32>() / self.fold
                         };
                         let e = 0.004;
                         let g = Vec3::new(wave(p + Vec3::X * e) - wave(p - Vec3::X * e), wave(p + Vec3::Y * e) - wave(p - Vec3::Y * e), wave(p + Vec3::Z * e) - wave(p - Vec3::Z * e)) / (2.0 * e);
                         let side = g - m * g.dot(m);
                         p += m * wave(p) * self.fold;
                         m = (m - side * self.fold * 1.3).normalize_or(m);
+                        if !self.creases.is_empty() {
+                            // На дне складки темно.
+                            deep = (0.80 + 0.26 * wave(p) * self.fold / 0.005).clamp(0.42, 1.14);
+                        }
                     }
                     // Во впадинах темнее: сколько места перед точкой.
                     let open: f32 = [0.012, 0.03, 0.06].iter().map(|h| (self.field(p + m * *h) / h).clamp(0.0, 1.0)).sum::<f32>() / 3.0;
                     cell[at(i)] = s.at.len() as u32;
                     s.at.push(p);
                     s.normal.push(m);
-                    s.ink.push(ink.dim(0.38 + 0.62 * open));
+                    s.ink.push(ink.dim((0.38 + 0.62 * open) * deep));
                 }
             }
         }
@@ -287,6 +420,55 @@ impl Lumps {
                         s.index.extend([q[0], q[1], q[2], q[0], q[2], q[3]]);
                     }
                 }
+            }
+        }
+        if self.crisp { self.part(s, &edge, step) } else { s }
+    }
+
+    /// Точки на границе красок удваиваются: у каждого треугольника своя краска целиком.
+    fn part(&self, mut s: Solid, edge: &[bool], step: f32) -> Solid {
+        // Линия границы ровная: её точки тянутся к соседкам по той же линии.
+        let mut next = vec![vec![]; edge.len()];
+        for t in s.index.chunks(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if edge[a as usize] && edge[b as usize] {
+                    next[a as usize].push(b);
+                    next[b as usize].push(a);
+                }
+            }
+        }
+        for _ in 0..4 {
+            let was = s.at.clone();
+            for (k, near) in next.iter().enumerate().filter(|(_, n)| n.len() > 2) {
+                let mid = near.iter().map(|&i| was[i as usize]).sum::<Vec3>() / near.len() as f32;
+                s.at[k] = was[k].lerp(mid, 0.5);
+            }
+        }
+        let mut twins = std::collections::HashMap::<(u32, usize), u32>::new();
+        for t in s.index.chunks_mut(3) {
+            if !t.iter().any(|&i| edge[i as usize]) {
+                continue;
+            }
+            let at = [0, 1, 2].map(|k| s.at[t[k] as usize]);
+            let mid = (at[0] + at[1] + at[2]) / 3.0;
+            // Точка внутри своей краски знает её точнее, чем середина на складке ткани.
+            let whose = t.iter().find(|&&i| !edge[i as usize]).map_or_else(|| self.owner(mid), |&i| self.owner(s.at[i as usize]));
+            for (k, i) in t.iter_mut().enumerate() {
+                let old = *i as usize;
+                if !edge[old] {
+                    continue;
+                }
+                *i = *twins.entry((*i, whose)).or_insert_with(|| {
+                    let ink = self.ink(at[k] + (mid - at[k]).normalize_or_zero() * step * 0.3);
+                    let shade = {
+                        let (a, b) = (Vec3::from(s.ink[old].color), Vec3::from(self.ink(at[k]).color));
+                        (a.element_sum() / b.element_sum().max(1e-4)).clamp(0.35, 1.0)
+                    };
+                    s.at.push(at[k]);
+                    s.normal.push(s.normal[old]);
+                    s.ink.push(ink.dim(shade));
+                    s.at.len() as u32 - 1
+                });
             }
         }
         s

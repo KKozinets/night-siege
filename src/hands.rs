@@ -79,6 +79,7 @@ fn palm(k: usize) -> Vec3 {
 fn hand_model(k: usize, curl: usize) -> Solid {
     let s = sign(k);
     let mut l = Lumps::new(3.0 + s);
+    l.crisp = true;
     figure::hand(&mut l, s, SKIN, CURLS[curl], false);
     // Костяшки и подушка большого пальца: без них кулак выглядит варежкой.
     for f in 0..4 {
@@ -94,6 +95,7 @@ fn hand_model(k: usize, curl: usize) -> Solid {
 /// Предплечье: запястье в нуле, локоть на +Z. Рукав подвёрнут.
 fn fore_model() -> Solid {
     let mut l = Lumps::new(10.0);
+    l.crisp = true;
     l.fold = 0.0045;
     let p = |z: f32| [0.0, 0.0, z];
     l.rod(p(0.0), p(0.05), 0.0235, 0.029, 0.0, GLOVE);

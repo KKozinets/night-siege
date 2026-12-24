@@ -6,6 +6,8 @@ use crate::{
 };
 use bevy::math::Vec3;
 
+pub mod rich;
+
 /// Части фигуры. Правые и левые разные: раны не симметричны.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(usize)]
@@ -230,24 +232,27 @@ impl Dress {
     /// whole — голень вместе с ботинком.
     fn part(&self, p: Part, whole: bool) -> Lumps {
         let mut l = Lumps::new(self.seed * 13.7 + p as usize as f32);
+        self.fill(&mut l, p, whole);
+        l
+    }
+    fn fill(&self, l: &mut Lumps, p: Part, whole: bool) {
         l.fold = if self.alive { 0.0035 } else { 0.0045 };
         match p {
-            Part::Pelvis => self.pelvis(&mut l),
-            Part::Chest => self.chest(&mut l),
-            Part::Head => self.head(&mut l),
-            Part::ArmL | Part::ArmR => self.arm(&mut l, if p == Part::ArmL { -1.0 } else { 1.0 }),
-            Part::ForeL | Part::ForeR => self.fore(&mut l, if p == Part::ForeL { -1.0 } else { 1.0 }),
-            Part::ThighL | Part::ThighR => self.thigh(&mut l, if p == Part::ThighL { -1.0 } else { 1.0 }),
+            Part::Pelvis => self.pelvis(l),
+            Part::Chest => self.chest(l),
+            Part::Head => self.head(l),
+            Part::ArmL | Part::ArmR => self.arm(l, if p == Part::ArmL { -1.0 } else { 1.0 }),
+            Part::ForeL | Part::ForeR => self.fore(l, if p == Part::ForeL { -1.0 } else { 1.0 }),
+            Part::ThighL | Part::ThighR => self.thigh(l, if p == Part::ThighL { -1.0 } else { 1.0 }),
             Part::ShinL | Part::ShinR => {
                 let s = if p == Part::ShinL { -1.0 } else { 1.0 };
-                self.shin(&mut l, s);
+                self.shin(l, s);
                 if whole {
-                    self.foot(&mut l, s, 0.0);
+                    self.foot(l, s, 0.0);
                 }
             }
-            Part::FootL | Part::FootR => self.foot(&mut l, if p == Part::FootL { -1.0 } else { 1.0 }, CALF),
+            Part::FootL | Part::FootR => self.foot(l, if p == Part::FootL { -1.0 } else { 1.0 }, CALF),
         }
-        l
     }
 
     fn pelvis(&self, l: &mut Lumps) {
@@ -272,6 +277,11 @@ impl Dress {
                 l.chop([0.0, -0.1, -0.2], [0.045, 0.4, 0.115], coat.dim(0.6));
                 l.ball([0.0, 0.08, -0.005], [0.14 * w, 0.14, 0.108], 0.0, top);
                 l.ball([0.0, -0.03, -0.005], [0.14 * w, 0.09, 0.11], 0.0, legs);
+                if l.crisp {
+                    for s in [-1.0, 1.0] {
+                        l.dye_slab([s * 0.30, -0.05, 0.0], [0.253, 0.3, 0.3], coat);
+                    }
+                }
             }
             Over::Puffer => {
                 l.ball([0.0, 0.1, 0.0], [0.146 * w, 0.14, 0.108 * w], 0.02, top);
@@ -356,7 +366,8 @@ impl Dress {
                 [a.sin() * 0.062, 0.414 + a.cos() * 0.017, 0.004 + a.cos() * 0.058]
             });
             l.rod([0.0, 0.33, 0.01], [0.0, 0.37, 0.012], 0.064, 0.06, 0.02, top);
-            for k in 0..12 {
+            // Вплотную воротник свой, `rich`.
+            for k in 0..if l.crisp { 0 } else { 12 } {
                 l.rod(ring[k], ring[(k + 1) % 12], 0.0145, 0.0145, 0.004, top.dim(0.82));
             }
             l.rod([0.0, 0.34, 0.01], [0.0, 0.455, -0.012], 0.05 * w.min(1.0), 0.048 * w.min(1.0), 0.0, skin);
@@ -427,7 +438,16 @@ impl Dress {
                 let coat = Ink::new(c, Stuff::Cloth);
                 l.ball([0.0, 0.19, 0.004], [0.176 * w, 0.215, 0.126], 0.012, coat);
                 l.ball([0.0, 0.03, 0.002], [0.156 * w, 0.15, 0.114], 0.03, coat);
-                l.dye([0.0, 0.17, -0.13], [0.05, 0.24, 0.09], top);
+                if l.crisp {
+                    // Под халатом одежда не проступает.
+                    for s in [-1.0, 1.0] {
+                        l.dye_slab([s * 0.30, 0.10, 0.0], [0.25, 0.34, 0.3], coat);
+                    }
+                    l.dye_slab([0.0, 0.08, 0.2], [0.1, 0.34, 0.16], coat);
+                    l.dye_slab([0.0, 0.10, -0.2], [0.05, 0.25, 0.17], top);
+                } else {
+                    l.dye([0.0, 0.17, -0.13], [0.05, 0.24, 0.09], top);
+                }
                 for s in [-1.0, 1.0] {
                     // Лацканы и карман.
                     l.rod([s * 0.052, 0.36, -0.07], [s * 0.052, 0.12, -0.12], 0.016, 0.009, 0.002, coat.dim(0.85));
@@ -525,7 +545,7 @@ impl Dress {
         if dead {
             // Открытый рот с зубами, кровь на подбородке.
             l.cut([0.0, 0.087, -0.084], [0.026, 0.0165, 0.03], 0.006, PIT);
-            for k in 0..6 {
+            for k in 0..if l.crisp { 0 } else { 6 } {
                 let x = (k as f32 - 2.5) * 0.0078;
                 let z = -0.083 + x * x * 14.0;
                 if (k + self.seed as i32) % 5 != 0 {
@@ -697,7 +717,8 @@ impl Dress {
                     l.ball([0.0, -0.02 - k as f32 * 0.068, 0.0], [0.06 * w, 0.043, 0.06 * w], 0.006, top);
                 }
             }
-            l.chop([0.0, -end - 0.06, 0.0], [0.2, 0.05, 0.2], top).rag(if self.alive { 0.0 } else { 0.03 });
+            let (deep, rag) = if l.crisp { (0.12, 0.016) } else { (0.05, 0.03) };
+            l.chop([0.0, -end - 0.01 - deep, 0.0], [0.2, deep, 0.2], top).rag(if self.alive { 0.0 } else { rag });
             l.rod([0.0, -end + 0.02, 0.0], [0.0, -0.235, 0.0], 0.032 * w, 0.025 * w, 0.0, skin);
         }
         hand(l, s, skin, if self.alive { 1.15 } else { 0.55 }, !self.alive);
@@ -738,7 +759,8 @@ impl Dress {
         let torn = !self.alive && (self.seed as i32 + s as i32) % 3 == 0;
         let end = if torn { 0.2 } else if bare { 0.33 } else { 0.4 };
         l.rod([0.0, 0.0, 0.0], [0.0, -end - 0.03, 0.008], 0.058 * w, 0.056 * w, 0.02, legs);
-        l.chop([0.0, -end - 0.06, 0.0], [0.2, 0.05, 0.2], legs).rag(if self.alive { 0.0 } else { 0.03 });
+        let deep = if l.crisp { 0.12 } else { 0.05 };
+        l.chop([0.0, -end - 0.01 - deep, 0.0], [0.2, deep, 0.2], legs).rag(if self.alive { 0.0 } else { 0.03 });
         l.rod([0.0, -end + 0.02, 0.01], [0.0, -0.42, 0.012], 0.038, 0.031, 0.0, skin);
         if s > 0.0 {
             match self.leg {
@@ -936,6 +958,99 @@ pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Фигуры картинками за секунды, без игры: `FIGURES=папка SETS=0,3 VIEW=body|face|hand cargo test --release -p night-siege --features dev figures_to_files -- --ignored`.
+    #[test]
+    #[ignore]
+    fn figures_to_files() {
+        let Ok(dir) = std::env::var("FIGURES") else { return };
+        let old = std::env::var("OLD").is_ok();
+        let view = std::env::var("VIEW").unwrap_or("body".into());
+        for set in std::env::var("SETS").unwrap_or("0".into()).split(',').map(|k| k.parse::<usize>().unwrap()) {
+            let now = std::time::Instant::now();
+            let parts: Vec<Solid> = if old { body(set)[0].to_vec() } else { ALL.map(|p| rich::part(set, p)).to_vec() };
+            let faces: usize = parts.iter().map(|p| p.index.len() / 3).sum();
+            println!("наряд {set}: {faces} граней, {} мс, по частям {:?}", now.elapsed().as_millis(), parts.iter().map(|p| p.index.len() / 3000).collect::<Vec<_>>());
+            let place = |p: Part| {
+                let s = if matches!(p, Part::ArmL | Part::ForeL | Part::ThighL | Part::ShinL | Part::FootL) { -1.0 } else { 1.0 };
+                let (hip, chest) = (HIP, HIP + SPINE);
+                Vec3::from(match p {
+                    Part::Pelvis => [0.0, hip, 0.0],
+                    Part::Chest => [0.0, chest, 0.0],
+                    Part::Head => [0.0, chest + NECK, 0.0],
+                    Part::ArmL | Part::ArmR => [s * SHOULDER[0], chest + SHOULDER[1], 0.0],
+                    Part::ForeL | Part::ForeR => [s * SHOULDER[0], chest + SHOULDER[1] - ARM, 0.0],
+                    Part::ThighL | Part::ThighR => [s * LEG, hip, 0.0],
+                    Part::ShinL | Part::ShinR => [s * LEG, hip - THIGH, 0.0],
+                    Part::FootL | Part::FootR => [s * LEG, hip - THIGH - CALF, 0.0],
+                })
+            };
+            let (w, h, mid, tall, turn) = match view.as_str() {
+                "face" => (900usize, 900usize, Vec3::new(0.0, HIP + SPINE + NECK + 0.14, 0.0), 0.36, 0.45f32),
+                "hand" => (900, 900, Vec3::new(0.18, 0.80, 0.0), 0.42, 0.9),
+                "chest" => (900, 900, Vec3::new(0.0, 1.24, 0.0), 0.62, 0.4),
+                _ => (800, 1500, Vec3::new(0.0, 0.90, 0.0), 1.95, 0.4),
+            };
+            let (sin, cos) = turn.sin_cos();
+            // Камера смотрит на лицо: лицо глядит на −Z.
+            let see = |v: Vec3| Vec3::new(-(v.x * cos - v.z * sin), v.y, v.x * sin + v.z * cos);
+            let mut depth = vec![f32::MAX; w * h];
+            let mut out = vec![[0.62f32, 0.66, 0.70]; w * h];
+            let sun = Vec3::new(-0.55, 0.65, -0.55).normalize();
+            for (p, solid) in ALL.iter().zip(&parts) {
+                for t in solid.index.chunks(3) {
+                    let v: [(Vec3, Vec3, Ink); 3] = std::array::from_fn(|k| {
+                        let i = t[k] as usize;
+                        let q = see(solid.at[i] + place(*p) - mid) / tall * h as f32;
+                        (Vec3::new(q.x + w as f32 * 0.5, h as f32 * 0.5 - q.y, q.z), see(solid.normal[i]), solid.ink[i])
+                    });
+                    let area = (v[1].0 - v[0].0).truncate().perp_dot((v[2].0 - v[0].0).truncate());
+                    if area.abs() < 1e-6 {
+                        continue;
+                    }
+                    let lo = v[0].0.min(v[1].0).min(v[2].0).floor().max(Vec3::ZERO);
+                    let hi = v[0].0.max(v[1].0).max(v[2].0).ceil();
+                    for y in lo.y as usize..(hi.y.max(0.0) as usize).min(h) {
+                        for x in lo.x as usize..(hi.x.max(0.0) as usize).min(w) {
+                            let c = bevy::math::Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                            let e = |a: Vec3, b: Vec3| (b - a).truncate().perp_dot(c - a.truncate()) / area;
+                            let k = [e(v[1].0, v[2].0), e(v[2].0, v[0].0), e(v[0].0, v[1].0)];
+                            let z = k[0] * v[0].0.z + k[1] * v[1].0.z + k[2] * v[2].0.z;
+                            if k.iter().any(|k| *k < 0.0) || z >= depth[y * w + x] {
+                                continue;
+                            }
+                            depth[y * w + x] = z;
+                            let n = (v[0].1 * k[0] + v[1].1 * k[1] + v[2].1 * k[2]).normalize_or(Vec3::Y);
+                            let light = n.dot(sun).max(0.0) * 2.4 + 0.55 + 0.45 * n.y;
+                            out[y * w + x] = std::array::from_fn(|i| (v[0].2.color[i] * k[0] + v[1].2.color[i] * k[1] + v[2].2.color[i] * k[2]) * light);
+                        }
+                    }
+                }
+            }
+            let mut file = format!("P6\n{w} {h}\n255\n").into_bytes();
+            file.extend(out.iter().flatten().map(|c| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8));
+            std::fs::write(format!("{dir}/{view}-{set}{}.ppm", if old { "-old" } else { "" }), file).unwrap();
+        }
+    }
+
+    /// Наряд вплотную того же размера, что ближняя ступень, и не тяжелее предела.
+    #[test]
+    fn close_figures_match_near_ones() {
+        for set in [0, 8, POLICE, HEAVY, SHARP, PEOPLE] {
+            let near = &body(set)[0];
+            let mut faces = 0;
+            for (k, p) in ALL.into_iter().enumerate() {
+                let close = rich::part(set, p);
+                faces += close.index.len() / 3;
+                assert!(close.at.iter().chain(&close.normal).all(|v| v.is_finite()), "наряд {set}, {p:?}");
+                let low = |s: &Solid| s.at.iter().fold(9.0f32, |a, v| a.min(v.y));
+                let high = |s: &Solid| s.at.iter().fold(-9.0f32, |a, v| a.max(v.y));
+                // Волосы торчат, шея и подол чуть длиннее.
+                assert!((low(&close) - low(&near[k])).abs() < 0.13 && (high(&close) - high(&near[k])).abs() < 0.08, "наряд {set}, {p:?}");
+            }
+            assert!(faces < 250_000, "наряд {set}: {faces}");
+        }
+    }
 
     /// Каждая часть не пустая и не вылезает за рост человека; рук и ног хватает на рост 1,8 м.
     #[test]
