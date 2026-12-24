@@ -14,7 +14,7 @@ pub type BlockMaterial = ExtendedMaterial<StandardMaterial, BlockLook>;
 /// Какой шейдер собирать: простой для слабых видеокарт (одна выборка текстуры, свет без бликов), полный или полный с лучами.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Plain {
-    Plain,
+    Simple,
     Rich,
     Trace,
     /// Ещё и отражённый свет.
@@ -22,7 +22,7 @@ pub enum Plain {
 }
 fn plain(on: Plain, d: &mut RenderPipelineDescriptor) {
     let names: &[&str] = match on {
-        Plain::Plain => &["PLAIN"],
+        Plain::Simple => &["PLAIN"],
         Plain::Rich => &[],
         Plain::Trace => &["TRACE"],
         Plain::Glow => &["TRACE", "GLOW"],
@@ -72,7 +72,7 @@ impl BlockLook {
 impl From<&BlockLook> for Plain {
     fn from(l: &BlockLook) -> Self {
         match l.traced {
-            _ if l.rich.x < 0.5 => Plain::Plain,
+            _ if l.rich.x < 0.5 => Plain::Simple,
             0 => Plain::Rich,
             1 => Plain::Trace,
             _ => Plain::Glow,
@@ -133,7 +133,7 @@ pub struct ModelLook {
 }
 impl From<&ModelLook> for Plain {
     fn from(l: &ModelLook) -> Self {
-        if l.plain { Plain::Plain } else { Plain::Rich }
+        if l.plain { Plain::Simple } else { Plain::Rich }
     }
 }
 impl MaterialExtension for ModelLook {

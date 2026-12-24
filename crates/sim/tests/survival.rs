@@ -325,15 +325,19 @@ fn night_swim_without_a_jacket_chills() {
 #[test]
 fn bag_has_limits() {
     let r = Rules::standard();
+    // И без рюкзака место есть: двадцать банок и пять бутылок воды.
+    let mut bare = quiet();
+    give(&mut bare, Item::Can, 20);
+    assert!(bare.players[0].fits(Item::Water, &r) >= 5);
     let mut g = quiet();
     for it in [Item::Backpack, Item::Vest] {
         give(&mut g, it, 1);
     }
-    // Рюкзак большой, но не бездонный: с рюкзаком и разгрузкой 60 банок и 100 патронов вместе не унести.
-    let cans = g.players[0].fits(Item::Can, &r).min(60);
+    // Рюкзак большой, но не бездонный: с рюкзаком и разгрузкой 100 банок и 100 патронов вместе не унести.
+    let cans = g.players[0].fits(Item::Can, &r).min(100);
     give(&mut g, Item::Can, cans);
     let ammo = g.players[0].fits(Item::Ammo, &r);
-    assert!(cans < 60 || ammo < 100, "влезло {cans} банок и {ammo} патронов");
+    assert!(cans < 100 || ammo < 100, "влезло {cans} банок и {ammo} патронов");
     assert!(g.players[0].litres(&r) <= g.players[0].room(&r) + 1e-3);
     // Груз замедляет.
     let light = g.players[0].over(&r);

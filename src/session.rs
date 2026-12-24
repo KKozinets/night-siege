@@ -197,6 +197,8 @@ pub struct Row {
     pub left: Option<f32>,
     pub rotten: bool,
     pub held: bool,
+    /// Надето на человека.
+    pub worn: bool,
     pub deed: Option<Deed>,
 }
 
@@ -224,7 +226,7 @@ pub struct Stage {
     pub kit: bool,
     /// Здоровье, еда, вода, силы.
     pub body_at: Option<[f32; 4]>,
-    /// Подобрать две банки и антибиотик.
+    /// Подобрать две банки, антибиотик и куртку.
     pub loot: bool,
     /// Разложить перед игроком все вещи.
     pub drops: bool,
@@ -405,6 +407,11 @@ impl Session {
         }
     }
 
+    /// Такое надевают сами, как только взяли.
+    pub fn worn(&self, i: Item) -> bool {
+        let s = self.parts().1.item(i);
+        s.room > 0.0 || s.warm > 0.0
+    }
     /// Сколько секунд мотор самолёта греется целиком.
     pub fn warming(&self) -> f32 {
         self.parts().1.story.motor.warm
@@ -520,7 +527,7 @@ impl Session {
                 (0..n).for_each(|_| p.put(i, 1, thing));
             };
             use Item::*;
-            for (i, n) in [(Backpack, 1), (Knife, 1), (Pistol, 1), (Ammo, 12), (Can, 2), (Water, 3), (RawWater, 1), (Bandage, 2), (Splint, 1), (Antibiotic, 1), (Boards, 1), (Pick, 3), (Grain, 1), (Stone, 2), (Arrow, 7), (Snare, 1)] {
+            for (i, n) in [(Backpack, 1), (Vest, 1), (Jacket, 1), (Knife, 1), (Pistol, 1), (Ammo, 12), (Can, 2), (Water, 3), (RawWater, 1), (Bandage, 2), (Splint, 1), (Antibiotic, 1), (Boards, 1), (Pick, 3), (Grain, 1), (Stone, 2), (Arrow, 7), (Snare, 1)] {
                 give(i, n, 1.0, f32::MAX);
             }
             give(Bread, 1, 1.0, time + 600.0);
@@ -540,6 +547,7 @@ impl Session {
         if s.loot {
             p.put(Item::Can, 2, None);
             p.put(Item::Antibiotic, 1, None);
+            p.put(Item::Jacket, 1, None);
         }
         let p = &g.players[0];
         let (fx, fz) = (-p.yaw.sin(), -p.yaw.cos());
@@ -757,8 +765,10 @@ pub fn rows(p: &Player, r: &Rules, time: f32, helps: impl Fn(Item) -> bool) -> V
             if held {
                 note.push("В руках".to_string());
             }
-            if s.room > 0.0 || s.warm > 0.0 {
-                note.push("Надето".into());
+            if s.warm > 0.0 {
+                note.push(format!("Надето, теплее на {:.0}°", s.warm));
+            } else if s.room > 0.0 {
+                note.push(format!("Надето, места больше на {:.0} л", s.room));
             }
             if p.toss == i && throw {
                 note.push("Готово к броску".into());
@@ -780,7 +790,7 @@ pub fn rows(p: &Player, r: &Rules, time: f32, helps: impl Fn(Item) -> bool) -> V
                 }
             }
             let n = p.has(i);
-            Row { item: i, group, name: s.name.clone(), n, kg: s.kg * n as f32, about: about(i, r), note: note.join(". "), left, rotten, held, deed: deed(p, r, i, time, helps(i)) }
+            Row { item: i, group, name: s.name.clone(), n, kg: s.kg * n as f32, about: about(i, r), note: note.join(". "), left, rotten, held, worn: s.room > 0.0 || s.warm > 0.0, deed: deed(p, r, i, time, helps(i)) }
         })
         .collect();
     v.sort_by_key(|r| (!r.held, r.group));

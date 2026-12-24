@@ -1547,7 +1547,7 @@ pub(crate) mod tests {
                 most = most.max(sum);
             }
             let mut by: Vec<_> = by.iter().enumerate().filter(|b| *b.1 > 0).map(|(k, n)| (*n, ALL[k])).collect();
-            by.sort_by(|a, b| b.0.cmp(&a.0));
+            by.sort_by_key(|b| std::cmp::Reverse(b.0));
             println!("{detail:?}: {:.1} с одним потоком, граней {parts:?}, в самом полном столбе {most}", t.elapsed().as_secs_f32());
             println!("{:?}", by.iter().take(24).map(|b| (b.0, b.1)).collect::<Vec<_>>());
         }

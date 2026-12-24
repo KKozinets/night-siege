@@ -46,7 +46,7 @@ pub const TALL: f32 = 0.9;
 type Ready = [[Option<(Load, Aabb)>; KINDS]; LEVELS];
 /// Собранная сетка: ещё у нас или уже в пути в видеопамять. Число — сколько в ней граней.
 enum Load {
-    Here(Mesh, usize),
+    Here(Box<Mesh>, usize),
     Sent(Handle<Mesh>),
 }
 /// Отправить, сколько ещё можно в этот кадр. Отдаёт, всё ли ушло. Одну сетку за кадр отправляет любую, иначе самая большая не ушла бы никогда.
@@ -61,7 +61,7 @@ fn send<'a>(list: impl Iterator<Item = &'a mut (Load, Aabb)>, meshes: &mut Asset
             tell(Did::Meshes, 1);
             tell(Did::Quads, n);
             let Load::Here(m, _) = std::mem::replace(l, Load::Sent(Handle::default())) else { unreachable!() };
-            *l = Load::Sent(meshes.add(m));
+            *l = Load::Sent(meshes.add(*m));
         }
     }
     true
@@ -71,7 +71,7 @@ fn load(b: Buf) -> Option<(Load, Aabb)> {
     mesh(b).map(|(mut m, aabb)| {
         // Нормаль в четырёх байтах вместо двенадцати: вершина легче на пятую часть, шейдер её разворачивает сам.
         m.compress_normals().expect("нормали есть у каждой сетки");
-        (Load::Here(m, n), aabb)
+        (Load::Here(Box::new(m), n), aabb)
     })
 }
 

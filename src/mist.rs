@@ -180,7 +180,7 @@ fn puffs(n: usize) -> Vec<u8> {
 }
 
 pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let smooth = |mode: ImageAddressMode| ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: mode.clone(), address_mode_v: mode.clone(), address_mode_w: mode, mag_filter: ImageFilterMode::Linear, min_filter: ImageFilterMode::Linear, ..default() });
+    let smooth = |mode: ImageAddressMode| ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: mode, address_mode_v: mode, address_mode_w: mode, mag_filter: ImageFilterMode::Linear, min_filter: ImageFilterMode::Linear, ..default() });
     // Пока набор не включён, картинки крошечные.
     let mut noise = Image::new_fill(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D3, &[128; 4], TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
     noise.sampler = smooth(ImageAddressMode::Repeat);
