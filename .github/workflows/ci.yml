@@ -37,7 +37,13 @@ jobs:
       # Хеш мира на сидах 1–20 сравнивается с эталоном.
       - name: Тесты
         if: ${{ !cancelled() }}
-        run: cargo test --release --workspace --exclude night-siege --no-fail-fast
+        shell: bash
+        # Упавшие тесты видны прямо на странице запуска, без журнала.
+        run: |
+          code=0
+          cargo test --release --workspace --exclude night-siege --no-fail-fast 2>&1 | tee tests.txt || code=1
+          grep -aA1 'panicked at' tests.txt | grep -v '^--$' | tr -d '\r' | paste -sd' ' | cut -c1-900 | sed '/./s/^/::error::/' || true
+          exit $code
 
   # На Linux: та же партия должна идти на другой системе, и сборка здесь быстрее.
   party:
