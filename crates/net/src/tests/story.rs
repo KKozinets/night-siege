@@ -319,7 +319,8 @@ fn story_carrier_dies_leaves_or_drops() {
     for n in [Need::Magneto, Need::Battery, Need::Fuel] {
         let at = marked(&t, n)[0].1;
         assert!(dist(mid(at), start) < 40.0, "{n:?} лежит там, где стоял носитель: {at:?}");
-        for _ in 0..3 {
+        // Рядом лежит и остальное из сумки погибшего: под рукой может оказаться сначала оно.
+        for _ in 0..12 {
             if p.inside.ask(move |g| g.players[0].has(item_of(n))) > 0 {
                 break;
             }

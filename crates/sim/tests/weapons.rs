@@ -41,7 +41,12 @@ fn field(at: &[(f32, f32)]) -> Game {
         // Спиной к игроку: он стоит с юга.
         b.yaw = 0.0;
     }
-    g.players[0].put(Item::Jacket, 1, None);
+    // Карманы пусты: вещи каждая проверка даёт сама.
+    let me = &mut g.players[0];
+    me.bag.fill(0);
+    me.things.clear();
+    me.weapon = None;
+    me.put(Item::Jacket, 1, None);
     g
 }
 /// Взгляд на точку на высоте h над ногами тела.

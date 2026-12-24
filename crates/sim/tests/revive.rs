@@ -9,6 +9,12 @@ fn two() -> Game {
     g.horde.bodies.clear();
     g.drops.clear();
     g.join().unwrap();
+    // Карманы пусты: вещи каждая проверка даёт сама.
+    for p in &mut g.players {
+        p.bag.fill(0);
+        p.things.clear();
+        p.weapon = None;
+    }
     // Товарищ рядом там, где комната это позволяет: с какой стороны от старта стена, зависит от города.
     let (p, eye) = (g.players[0].p, g.players[0].eye());
     let free = |q: &V3| {

@@ -12,6 +12,12 @@ fn quiet() -> Game {
     g.horde.bodies.clear();
     // Вещи, которые сюжет разложил у самолёта, счёту не мешают.
     g.drops.clear();
+    // Карманы пусты: вещи каждая проверка даёт сама.
+    for p in &mut g.players {
+        p.bag.fill(0);
+        p.things.clear();
+        p.weapon = None;
+    }
     // И новые стаи не приходят: за трое суток они нашли бы человека раньше болезни.
     g.rules.horde.growth.every = f32::INFINITY;
     g
@@ -496,4 +502,17 @@ fn bed_offers_sleep_on_e() {
     assert_eq!(g.hint(0).as_deref(), Some("E: лечь спать. Шум рядом разбудит"));
     g.step(DT, &[Input { press: true, ..i }]);
     assert!(g.players[0].asleep.is_some_and(|s| !s.faint && s.rest == g.rules.needs.sleep.bed), "{}", log(&g));
+}
+
+/// Каждый выходит с ножом в руке, лекарствами, едой и водой, и тот, кто вошёл позже, тоже.
+#[test]
+fn everyone_starts_with_a_kit() {
+    let mut g = Game::new(5);
+    g.join().unwrap();
+    for p in &g.players {
+        assert_eq!(p.weapon, Some(Item::Knife));
+        for (i, n) in &g.rules.loot.carry {
+            assert_eq!(p.has(*i), *n, "{i:?}");
+        }
+    }
 }
