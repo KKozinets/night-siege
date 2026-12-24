@@ -38,6 +38,8 @@ pub struct Gloom {
     /// Отсвет молнии, 0..1, и откуда она светит.
     pub flash: f32,
     pub from: Vec3,
+    /// Зарница за горизонтом: откуда и насколько ярко.
+    pub sheet: Vec4,
     /// Секунд с последней молнии.
     since: f32,
 }
@@ -89,7 +91,7 @@ struct Patter {
 struct Peals([[Handle<Clip>; 2]; 3]);
 
 /// Верх самого высокого блока в столбце, который останавливает каплю.
-fn floor(w: &World, x: i32, z: i32) -> f32 {
+pub fn floor(w: &World, x: i32, z: i32) -> f32 {
     let col = w.column(x, z);
     (0..NY as usize).rev().find(|y| sim::sheds(col[*y]) || col[*y] == B::Water).map_or(0.0, |y| y as f32 + 1.0 - if col[y] == B::Water { crate::shore::SUNK } else { 0.0 })
 }

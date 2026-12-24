@@ -338,7 +338,8 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
             e.insert(ScreenSpaceTransmission::default());
         }
     }
-    if q.rays() {
+    // На «Предельном» лучи считает свой проход, см. `mist`.
+    if q.rays() && !q.grand() {
         e.insert(VolumetricFog { ambient_intensity: 0.0, step_count: RAY_STEPS, jitter: 60.0 / RAY_STEPS as f32, ..default() });
     }
 }
