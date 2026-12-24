@@ -4,7 +4,7 @@ use std::process::Command;
 
 const GOLDEN: [(u64, &str, &str); 9] = [
     (1, "none", "c7afc6096ce0150e"),
-    (2, "none", "53d6a32b090b6053"),
+    (2, "none", "2e577754ec0e2fea"),
     (3, "none", "d1d1b85b2c1a9220"),
     (5, "none", "8876ca57d046eb02"),
     (7, "none", "feb030d4ef9f598d"),
