@@ -712,7 +712,7 @@ fn doors(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
         }
     } else if let Some(Member { ready, .. }) = s.mates.get(s.me) {
         p.spawn(text(f, if *ready { "Партию начнёт создатель" } else { "Партия начнётся, когда все будут готовы" }, TEXT, DIM));
-        primary(p, f, if *ready { "Не готов" } else { "Готов" }, Press::Ready);
+        primary(p, f, if *ready { "Отменить готовность" } else { "Готов" }, Press::Ready);
     }
 }
 
