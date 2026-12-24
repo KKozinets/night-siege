@@ -33,6 +33,10 @@ const BOX: f32 = 4.0;
 const FLAME: f32 = 5.0;
 const POND: f32 = 6.0;
 const FAR: f32 = 1.0e6;
+/// Отражённый свет: сторона куба в метрах и сколько кубов по высоте.
+const STEP: i32 = 4;
+const ROWS: i32 = 20;
+@if(GLOW) @group(constants::MATERIAL_BIND_GROUP) @binding(122) var glow: texture_3d<f32>;
 
 fn hash(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
@@ -206,6 +210,21 @@ fn march(o: vec3<f32>, d: vec3<f32>, far: f32, wide: f32, spread: f32, steps: i3
 /// Доля солнца в точке: 0 — в тени.
 fn sunlit(o: vec3<f32>, d: vec3<f32>, far: f32, steps: i32) -> f32 {
     return select(0.0, 1.0, march(o, d, far, 0.25, 0.0, steps).t == FAR);
+}
+
+@if(GLOW)
+/// Свет от стен и земли у точки p, a — сколько неба видно: 1 — столько же, сколько в чистом поле.
+fn glow_at(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let q = (p + n * 2.0) / f32(STEP);
+    let size = vec3<f32>(textureDimensions(glow));
+    let y = clamp(q.y, 0.5, f32(ROWS) - 0.5);
+    let k = n * n;
+    let side = select(vec3(1.0, 3.0, 5.0), vec3(0.0, 2.0, 4.0), n >= vec3(0.0)) * f32(ROWS);
+    var sum = vec4(0.0);
+    if k.x > 0.02 { sum += textureSampleLevel(glow, colors_sampler, vec3(q.x, y + side.x, q.z) / size, 0.0) * vec4(1.0, 1.0, 1.0, 2.0) * k.x; }
+    if k.y > 0.02 { sum += textureSampleLevel(glow, colors_sampler, vec3(q.x, y + side.y, q.z) / size, 0.0) * k.y; }
+    if k.z > 0.02 { sum += textureSampleLevel(glow, colors_sampler, vec3(q.x, y + side.z, q.z) / size, 0.0) * vec4(1.0, 1.0, 1.0, 2.0) * k.z; }
+    return vec4(sum.rgb, saturate(sum.a));
 }
 
 fn roofless(c: vec3<i32>) -> bool {

@@ -3,6 +3,7 @@
 //! Весь город лежит в видеопамяти объёмной текстурой, байт на клетку, и лучи идут прямо по ней (`shaders/trace.wesl`).
 //! При входе в партию её собирает фоновый поток и отправляет по куску за кадр, потом уходят только изменённые блоки.
 //! Лужи и мокрый блеск рисует отдельный проход поверх города (`shaders/wet.wesl`), воду и стёкла — их материалы.
+//! Свет, отражённый стенами и землёй, копится в ещё одной объёмной текстуре, по нескольку срезов за кадр (`shaders/glow.wesl`).
 //! Без трассировки ничего этого нет: у материалов на месте сетки точка.
 use crate::{
     Phase,
@@ -34,7 +35,7 @@ use bevy::{
     tasks::AsyncComputeTaskPool,
 };
 use citygen::{Auto, State};
-use std::{collections::HashMap, sync::{Mutex, mpsc::{Receiver, channel}}};
+use std::{collections::HashMap, sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}, mpsc::{Receiver, channel}}};
 use world::{B, Cell, NX, NY, NZ, World};
 
 /// Строка сетки над миром: высота, с которой в столбце открыто небо.
@@ -49,6 +50,11 @@ const SLAB: usize = 16;
 const PER_FRAME: usize = 2;
 /// С этого номера в сетке идут кузова машин по краскам, последний — горелый.
 const CARS: u8 = 200;
+
+/// Объём отражённого света: кубы по 4 м, шесть сторон друг над другом. Числа те же, что в `trace.wesl`.
+const GLOW: [u32; 3] = [NX as u32 / 4, 20 * 6, NZ as u32 / 4];
+/// Срезов отражённого света за кадр: пока он не готов и потом.
+const SLICES: [u32; 2] = [16, 2];
 
 /// Вид блока для луча, те же числа в `trace.wesl`.
 #[derive(Clone, Copy, PartialEq)]
@@ -201,8 +207,9 @@ fn mend(w: &World, codes: &[u8; 256], cars: &Hulls, c: Cell) -> Vec<Patch> {
 fn basin(l: L) -> f32 {
     match l {
         L::Asphalt | L::MarkX | L::MarkZ | L::Walk | L::Paver | L::Granite => 1.0,
-        L::Concrete | L::Panel | L::Metal => 0.8,
+        L::Concrete | L::Panel | L::Metal | L::Roof => 0.85,
         L::Dirt | L::Gravel => 0.55,
+        L::Kerb => 0.2,
         _ => 0.0,
     }
 }
@@ -234,8 +241,9 @@ fn table() -> Vec<Vec4> {
 /// Сетка города для лучей. Пусто, пока трассировка выключена.
 #[derive(Resource, Default)]
 pub struct Rays {
-    /// Сетка и таблица видов.
-    images: Option<[Handle<Image>; 2]>,
+    /// Сетка, таблица видов и отражённый свет.
+    images: Option<[Handle<Image>; 3]>,
+    level: usize,
     codes: Vec<u8>,
     cars: Hulls,
     from: Option<Mutex<Receiver<Vec<Patch>>>>,
@@ -244,11 +252,18 @@ pub struct Rays {
     out: Vec<Patch>,
     facts: Option<Vec<Vec4>>,
     last: Option<(SkyParams, Vec4)>,
+    /// Который раз свет собирают заново и какой из них уже собран.
+    epoch: u32,
+    lit: Arc<AtomicU32>,
 }
 impl Rays {
     /// Город целиком в видеопамяти, или лучей нет.
     pub fn ready(&self) -> bool {
         self.images.is_none() || self.from.is_some() && self.left == 0
+    }
+    /// Отражённый свет собран. Его собирает камера, пока она рисует.
+    pub fn settled(&self) -> bool {
+        self.level < 2 || self.lit.load(Ordering::Relaxed) == self.epoch
     }
     /// Блоки, которые изменились за кадр.
     pub fn touch(&mut self, cells: &[Cell]) {
@@ -265,19 +280,24 @@ fn picture(size: [u32; 3], dimension: TextureDimension, format: TextureFormat, l
     i
 }
 /// Точки вместо сетки и таблицы: материалам без лучей.
-pub fn blank(images: &mut Assets<Image>) -> [Handle<Image>; 2] {
-    [images.add(picture([1; 3], TextureDimension::D3, TextureFormat::R8Uint, 1)), images.add(picture([1; 3], TextureDimension::D2, TextureFormat::Rgba32Float, 1))]
+pub fn blank(images: &mut Assets<Image>) -> [Handle<Image>; 3] {
+    [(TextureDimension::D3, TextureFormat::R8Uint), (TextureDimension::D2, TextureFormat::Rgba32Float), (TextureDimension::D3, TextureFormat::Rgba16Float)].map(|(d, f)| images.add(picture([1; 3], d, f, 1)))
 }
 
 /// Завести или убрать сетку по настройке и показать её материалам.
 fn dress(quality: Res<Quality>, looks: Option<Res<Looks>>, mut rays: ResMut<Rays>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut waters: ResMut<Assets<WaterMaterial>>, eyes: Query<(Entity, Has<Mirror>), With<Eye>>, mut commands: Commands) {
-    let on = quality.trace() > 0;
-    let changed = on != rays.images.is_some();
+    let level = quality.trace();
+    let on = level > 0;
+    let changed = level != rays.level;
     if changed {
         *rays = Rays::default();
         if on {
-            rays.images = Some([images.add(picture([NX as u32, TALL as u32, NZ as u32], TextureDimension::D3, TextureFormat::R8Uint, LEVELS)), images.add(picture([ROW as u32, 3, 1], TextureDimension::D2, TextureFormat::Rgba32Float, 1))]);
+            let mut glow = picture(if level > 1 { GLOW } else { [1; 3] }, TextureDimension::D3, TextureFormat::Rgba16Float, 1);
+            glow.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
+            let cells = picture([NX as u32, TALL as u32, NZ as u32], TextureDimension::D3, TextureFormat::R8Uint, LEVELS);
+            rays.images = Some([cells, picture([ROW as u32, 3, 1], TextureDimension::D2, TextureFormat::Rgba32Float, 1), glow].map(|i| images.add(i)));
             rays.codes = codes().to_vec();
+            rays.level = level;
         }
     }
     for (e, has) in &eyes {
@@ -288,14 +308,14 @@ fn dress(quality: Res<Quality>, looks: Option<Res<Looks>>, mut rays: ResMut<Rays
         }
     }
     let Some(looks) = looks.filter(|l| changed || l.is_changed()) else { return };
-    let [cells, facts] = rays.images.as_ref().unwrap_or(&looks.blank).clone();
+    let shown = rays.images.as_ref().unwrap_or(&looks.blank).clone();
     for h in [&looks.solid, &looks.cut, &looks.clear] {
         if let Some(mut m) = mats.get_mut(h) {
-            m.extension.trace(on, cells.clone(), facts.clone());
+            m.extension.trace(level, shown.clone());
         }
     }
     if let Some(mut m) = waters.get_mut(&looks.water) {
-        m.trace(on, cells, facts);
+        m.trace(on, shown);
     }
 }
 
@@ -321,6 +341,7 @@ fn feed(session: Res<Session>, heaven: Res<Heaven>, air: Res<Gloom>, mut rays: R
             for p in from.try_iter().take(PER_FRAME) {
                 r.out.extend(p);
                 r.left -= 1;
+                r.epoch += u32::from(r.left == 0);
             }
         }
     } else if !r.dirty.is_empty() {
@@ -332,14 +353,18 @@ fn feed(session: Res<Session>, heaven: Res<Heaven>, air: Res<Gloom>, mut rays: R
         }
     }
     let now = (heaven.sky, Vec4::new(air.wet, air.gloom, air.rain, air.flash));
+    // Час перевели или проспали ночь: старый свет не годится.
+    if r.left == 0 && r.last.as_ref().is_some_and(|l| l.0.rows().into_iter().zip(now.0.rows()).any(|(a, b)| (a - b).abs().max_element() > 0.12) || (l.1 - now.1).truncate().abs().max_element() > 0.2) {
+        r.epoch += 1;
+    }
     if r.last.as_ref().is_none_or(|l| !l.0.near(&now.0) || (l.1 - now.1).abs().max_element() > 0.002) {
         r.last = Some(now);
     }
 }
 /// Партия кончилась: следующая соберёт сетку заново.
 fn leave(mut rays: ResMut<Rays>) {
-    let (images, codes) = (rays.images.take(), std::mem::take(&mut rays.codes));
-    *rays = Rays { images, codes, ..default() };
+    let (images, codes, level) = (rays.images.take(), std::mem::take(&mut rays.codes), rays.level);
+    *rays = Rays { images, codes, level, epoch: rays.epoch, lit: rays.lit.clone(), ..default() };
 }
 
 /// Камера с лужами и мокрым блеском.
@@ -353,14 +378,19 @@ struct Mail {
     out: Vec<Patch>,
     facts: Option<Vec<Vec4>>,
     sky: Option<[Vec4; 7]>,
-    /// Сетка, таблица, краски блоков.
-    images: Option<[Handle<Image>; 3]>,
+    /// Сетка, таблица, отражённый свет, краски блоков.
+    images: Option<[Handle<Image>; 4]>,
+    /// Который раз собирать свет, с какого среза и кому сказать, что собран. 0 — не собирать.
+    epoch: u32,
+    seen: u32,
+    turn: u32,
+    lit: Arc<AtomicU32>,
 }
 
 fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
     let colors = main.get_resource::<Looks>().map(|l| l.colors.clone());
     let Some(mut r) = main.get_resource_mut::<Rays>() else { return };
-    let images = r.images.clone().zip(colors).map(|([a, b], c)| [a, b, c]);
+    let images = r.images.clone().zip(colors).map(|([a, b, c], d)| [a, b, c, d]);
     if images != mail.images {
         *mail = Mail { images, ..default() };
     }
@@ -368,6 +398,7 @@ fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
         return;
     }
     let r = &mut *r;
+    (mail.epoch, mail.lit) = (if r.level > 1 && r.left == 0 && r.from.is_some() { r.epoch } else { 0 }, r.lit.clone());
     mail.out.append(&mut r.out);
     if r.facts.is_some() {
         mail.facts = r.facts.take();
@@ -377,8 +408,11 @@ fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
         mail.sky = Some([a, b, c, d, e, f, *air]);
     }
 }
+fn bytes(v: &[Vec4]) -> Vec<u8> {
+    v.iter().flat_map(|v| v.to_array()).flat_map(f32::to_le_bytes).collect()
+}
 fn push(mut mail: ResMut<Mail>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>) {
-    let Some([cells, facts, _]) = mail.images.clone() else { return };
+    let Some([cells, facts, ..]) = mail.images.clone() else { return };
     let (Some(cells), Some(facts)) = (images.get(&cells), images.get(&facts)) else { return };
     let send = |to: &GpuImage, level: u32, [x, y, z]: [u32; 3], size: [u32; 3], texel: u32, data: &[u8]| {
         queue.write_texture(
@@ -388,14 +422,13 @@ fn push(mut mail: ResMut<Mail>, images: Res<RenderAssets<GpuImage>>, queue: Res<
             Extent3d { width: size[0], height: size[1], depth_or_array_layers: size[2] },
         );
     };
-    let bytes = |v: &[Vec4]| v.iter().flat_map(|v| v.to_array()).flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
     for p in mail.out.drain(..) {
         send(cells, p.level, p.at, p.size, 1, &p.data);
     }
     if let Some(t) = mail.facts.take() {
         send(facts, 0, [0; 3], [ROW as u32, 3, 1], 16, &bytes(&t));
     }
-    if let Some(s) = mail.sky.take() {
+    if let Some(s) = mail.sky {
         send(facts, 0, [0, 1, 0], [s.len() as u32, 1, 1], 16, &bytes(&s));
     }
 }
@@ -408,6 +441,7 @@ struct Wet {
     sampler: Sampler,
     full: FullscreenShader,
     shader: Handle<Shader>,
+    glow: Handle<Shader>,
 }
 #[derive(PartialEq, Eq, Hash, Clone)]
 struct WetKey {
@@ -415,10 +449,10 @@ struct WetKey {
     format: TextureFormat,
     step: &'static str,
 }
-/// Проходы по порядку: мутные лучи в половинный кадр, растянуть их, собрать кадр.
-const STEPS: [&str; 3] = ["gloss", "stretch", "fragment"];
+/// Проходы по порядку: мутные лучи в половинный кадр, растянуть их, собрать кадр. Последний — отражённый свет.
+const STEPS: [&str; 4] = ["gloss", "stretch", "fragment", "glow"];
 #[derive(Component)]
-struct WetPipelines([CachedRenderPipelineId; 3]);
+struct WetPipelines([CachedRenderPipelineId; 4]);
 /// Половинные кадры: лучи и растянутые лучи.
 #[derive(Component)]
 struct Halves([CachedTexture; 2]);
@@ -432,6 +466,7 @@ fn init(mut commands: Commands, views: Res<MeshPipelineViewLayouts>, device: Res
                 (0, kind::texture_2d(TextureSampleType::Float { filterable: true })),
                 (1, kind::sampler(SamplerBindingType::Filtering)),
                 (2, kind::texture_2d(TextureSampleType::Float { filterable: true })),
+                (3, kind::uniform_buffer::<Vec4>(false)),
                 (100, kind::texture_2d_array(TextureSampleType::Float { filterable: true })),
                 (101, kind::sampler(SamplerBindingType::Filtering)),
                 (120, kind::texture_3d(TextureSampleType::Uint)),
@@ -440,12 +475,20 @@ fn init(mut commands: Commands, views: Res<MeshPipelineViewLayouts>, device: Res
         ),
     );
     let sampler = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..default() });
-    commands.insert_resource(Wet { views: views.clone(), layout, sampler, full: full.clone(), shader: load_embedded_asset!(server.as_ref(), "shaders/wet.wesl") });
+    commands.insert_resource(Wet { views: views.clone(), layout, sampler, full: full.clone(), shader: load_embedded_asset!(server.as_ref(), "shaders/wet.wesl"), glow: load_embedded_asset!(server.as_ref(), "shaders/glow.wesl") });
 }
 impl SpecializedRenderPipeline for Wet {
     type Key = WetKey;
     fn specialize(&self, key: WetKey) -> RenderPipelineDescriptor {
-        let mut defs: Vec<ShaderDefVal> = ["WET", "SCENE", "TRACE", "SHADOW_FILTER_METHOD_HARDWARE_2X2"].map(Into::into).to_vec();
+        let glow = key.step == "glow";
+        let mut defs: Vec<ShaderDefVal> = vec!["TRACE".into(), "SHADOW_FILTER_METHOD_HARDWARE_2X2".into()];
+        if !glow {
+            defs.extend(["WET".into(), "SCENE".into()]);
+        }
+        // Новый свет подмешивается к старому понемногу.
+        let part = BlendComponent { src_factor: BlendFactor::Constant, dst_factor: BlendFactor::OneMinusConstant, operation: BlendOperation::Add };
+        let blend = glow.then_some(BlendState { color: part, alpha: part });
+        let (shader, entry) = if glow { (self.glow.clone(), "fragment") } else { (self.shader.clone(), key.step) };
         for (flag, name) in [(MeshPipelineViewLayoutKey::DEPTH_PREPASS, "DEPTH_PREPASS"), (MeshPipelineViewLayoutKey::NORMAL_PREPASS, "NORMAL_PREPASS"), (MeshPipelineViewLayoutKey::DISTANCE_FOG, "DISTANCE_FOG")] {
             if key.view.contains(flag) {
                 defs.push(name.into());
@@ -456,7 +499,7 @@ impl SpecializedRenderPipeline for Wet {
             label: Some(format!("wet {}", key.step).into()),
             layout: vec![self.views.get_view_layout(key.view).main_layout, self.layout.clone()],
             vertex: self.full.to_vertex_state(),
-            fragment: Some(FragmentState { shader: self.shader.clone(), shader_defs: defs, entry_point: Some(key.step.into()), targets: vec![Some(ColorTargetState { format: key.format, blend: None, write_mask: ColorWrites::ALL })], ..default() }),
+            fragment: Some(FragmentState { shader, shader_defs: defs, entry_point: Some(entry.into()), targets: vec![Some(ColorTargetState { format: key.format, blend, write_mask: ColorWrites::ALL })], ..default() }),
             ..default()
         }
     }
@@ -478,19 +521,57 @@ fn prepare(mut commands: Commands, cache: Res<PipelineCache>, mut all: ResMut<Sp
         }
     }
 }
-fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves), With<Mirror>>, mail: Res<Mail>, images: Res<RenderAssets<GpuImage>>, cache: Res<PipelineCache>, wet: Res<Wet>, mut ctx: RenderContext) {
+fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves), With<Mirror>>, mut mail: ResMut<Mail>, images: Res<RenderAssets<GpuImage>>, cache: Res<PipelineCache>, wet: Res<Wet>, mut ctx: RenderContext) {
     let (target, group, pipelines, Halves([rays, soft])) = view.into_inner();
-    let [Some(gloss), Some(stretch), Some(last)] = pipelines.0.map(|id| cache.get_render_pipeline(id)) else { return };
-    let Some([Some(cells), Some(facts), Some(colors)]) = mail.images.as_ref().map(|i| i.each_ref().map(|h| images.get(h))) else { return };
+    let [Some(gloss), Some(stretch), Some(last), Some(glow)] = pipelines.0.map(|id| cache.get_render_pipeline(id)) else { return };
+    let Some([Some(cells), Some(facts), Some(light), Some(colors)]) = mail.images.as_ref().map(|i| i.each_ref().map(|h| images.get(h))) else { return };
     let post = target.post_process_write();
     let notes = ctx.diagnostic_recorder();
     let notes = notes.as_deref();
+    if mail.epoch != mail.seen {
+        (mail.seen, mail.turn) = (mail.epoch, 0);
+    }
+    // Молния вспыхивает на миг: этот свет запоминать нельзя.
+    if mail.epoch > 0 && mail.sky.is_none_or(|s| s[6].w < 0.02) {
+        let span = notes.time_span(ctx.command_encoder(), "glow");
+        let (n, first) = (GLOW[2], mail.turn < GLOW[2]);
+        for _ in 0..SLICES[usize::from(!first)] {
+            // Соседние срезы обновляются вразбивку: смена света не идёт полосой.
+            let (z, round) = (mail.turn * 89 % n, mail.turn / n);
+            let turn = ctx.render_device().create_buffer_with_data(&BufferInitDescriptor { label: Some("glow"), contents: &bytes(&[Vec4::new(z as f32, round as f32, 0.0, 0.0)]), usage: BufferUsages::UNIFORM });
+            let own = ctx.render_device().create_bind_group(
+                "glow",
+                &cache.get_bind_group_layout(&wet.layout),
+                &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, &soft.default_view), (3, turn.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view))),
+            );
+            let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+                label: Some("glow"),
+                color_attachments: &[Some(RenderPassColorAttachment { view: &light.texture_view, depth_slice: Some(z), resolve_target: None, ops: Operations { load: LoadOp::Load, store: StoreOp::Store } })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_render_pipeline(glow);
+            pass.set_blend_constant(LinearRgba::gray(if first { 1.0 } else { 0.2 }).with_alpha(if first { 1.0 } else { 0.2 }));
+            pass.set_bind_group(0, &group.main, &group.main_offsets);
+            pass.set_bind_group(1, &own, &[]);
+            pass.draw(0..3, 0..1);
+            drop(pass);
+            mail.turn += 1;
+            if mail.turn == n {
+                mail.lit.store(mail.epoch, Ordering::Relaxed);
+            }
+        }
+        span.end(ctx.command_encoder());
+    }
+    let plain = ctx.render_device().create_buffer_with_data(&BufferInitDescriptor { label: Some("wet"), contents: &[0; 16], usage: BufferUsages::UNIFORM });
     let whole = notes.time_span(ctx.command_encoder(), "wet");
     for (pipeline, from, to) in [(gloss, &soft.default_view, &rays.default_view), (stretch, &rays.default_view, &soft.default_view), (last, &soft.default_view, post.destination)] {
         let own = ctx.render_device().create_bind_group(
             "wet",
             &cache.get_bind_group_layout(&wet.layout),
-            &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, from), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view))),
+            &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, from), (3, plain.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view))),
         );
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("wet"),
@@ -511,6 +592,7 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
 pub fn plugin(app: &mut App) {
     load_shader_library!(app, "shaders/trace.wesl");
     embedded_asset!(app, "shaders/wet.wesl");
+    embedded_asset!(app, "shaders/glow.wesl");
     app.init_resource::<Rays>()
         .add_plugins(ExtractComponentPlugin::<Mirror>::default())
         .add_systems(Update, dress)

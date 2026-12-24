@@ -357,7 +357,7 @@ fn run(
     }
     // Пока ждём движения, кадры идут, а партия стоит.
     let taken = 8 + shot.settle;
-    if n == taken && !crate::canvas::drawn() {
+    if n == taken && !(crate::canvas::drawn() && rays.settled()) {
         return;
     }
     q.wait = Some(n + 1);

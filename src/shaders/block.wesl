@@ -9,6 +9,7 @@ import bevy_pbr::render::{
 @if(!PLAIN) import night_siege::shaders::heaven::rings;
 import night_siege::shaders::trace::{colors, colors_sampler, noise};
 @if(TRACE) import night_siege::shaders::trace::{cone, facts, mirror as reflected};
+@if(GLOW) import night_siege::shaders::trace::{glow_at, sunlit};
 @if(TRACE) import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND};
 @if(PLAIN) import bevy_pbr::render::{
     clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
@@ -298,6 +299,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Свеча и слизь: тёплый свет, уже посчитанный в вершинах. a = 0 — яркость не зависит от экспозиции.
     let warm = vec3(1.0, 0.52, 0.2) * lamp * lamp * 0.9 * corner;
     pbr.material.emissive = vec4(pbr.material.base_color.rgb * (warm + detail.a * vec3(3.0)), 0.0);
+    @if(GLOW) {
+        // Узкая улица темнее поля, а от освещённой стены напротив на неё ложится свет.
+        let out_here = smoothstep(0.55, 0.9, sky);
+        if out_here > 0.0 {
+            let g = glow_at(p, n);
+            pbr.diffuse_occlusion *= mix(1.0, 0.45 + 0.55 * g.a, out_here);
+            pbr.material.emissive += vec4(pbr.material.base_color.rgb * g.rgb * corner * out_here * 0.8, 0.0);
+        }
+    }
     if green {
         // Солнце просвечивает сквозь лист.
         pbr.material.diffuse_transmission = 0.35;
@@ -344,6 +354,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
+    @if(GLOW) {
+        // Дальше карты теней тень солнца находит луч по сетке.
+        let edge = lights.directional_lights[0].cascades[max(lights.directional_lights[0].num_cascades, 1u) - 1u].far_bound;
+        let l = lights.directional_lights[0].direction_to_light;
+        if -dot(vec4(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), in.world_position) > edge && dot(n, l) > 0.0 && sky > 0.4 {
+            let lit = sunlit(p + n * 0.06, l, 300.0, 48);
+            let dim = pbr.material.base_color.rgb * lights.ambient_color.rgb * pbr.diffuse_occlusion * 0.46 * view.exposure + pbr.material.emissive.rgb;
+            out.color = vec4(mix(min(dim, out.color.rgb), out.color.rgb, lit), out.color.a);
+        }
+    }
     out.color = main_pass_post_lighting_processing(pbr, out.color);
     @if(TRACE) {
         if (pbr.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS) != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND {
