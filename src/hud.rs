@@ -258,7 +258,7 @@ fn fallen(s: &Session) -> String {
     let v = s.now();
     let own = &v.people[s.me()];
     if s.phase() == net::Phase::Returning {
-        "Связь пропала, возвращаемся в партию".into()
+        format!("Связь с создателем пропала. Ждём ещё {:.0} с, место в партии останется за вами", s.patience().ceil())
     } else if v.summary.is_some() {
         String::new()
     } else if v.me.down {

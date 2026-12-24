@@ -327,9 +327,20 @@ pub fn play(mut s: ResMut<Session>, mut c: ResMut<Controls>, time: Res<Time<Real
     }
 }
 
+/// Почему партия кончилась для гостя и как в неё вернуться. `over` — уже показан итог, возвращаться некуда.
+fn farewell(why: net::Why, over: bool) -> String {
+    match why {
+        net::Why::Closed if !over => "Создатель закрыл партию. Когда он её продолжит, войдите в его лобби: вещи и место останутся за вами".into(),
+        net::Why::Silent if !over => "Создатель не отвечает две минуты. Когда он снова откроет партию, войдите в его лобби: место осталось за вами".into(),
+        _ => why.to_string(),
+    }
+}
+
 /// Партия ушла с экрана. Если все собираются снова, связь остаётся, иначе закрывается.
 fn back(world: &mut World) {
-    let Some(mut c) = world.remove_resource::<Session>().and_then(Session::into_client) else { return };
+    let Some(s) = world.remove_resource::<Session>() else { return };
+    let over = s.now().summary.is_some();
+    let Some(mut c) = s.into_client() else { return };
     // Кто ушёл и вернулся за партию, в лобби уже не новость.
     c.take_news();
     let phase = c.phase();
@@ -348,7 +359,7 @@ fn back(world: &mut World) {
                 l.forget();
             }
             let mut m = world.resource_mut::<Menu>();
-            m.error = Some(why.to_string());
+            m.error = Some(farewell(why, over));
             m.page = if solo { Page::New } else { Page::Net };
         }
         _ => l.forget(),
@@ -357,7 +368,7 @@ fn back(world: &mut World) {
 
 /// Город построен, и первый снимок пришёл: забрать партию на экран.
 pub fn arrived(l: &mut Lobby) -> Option<Session> {
-    let ok = |c: &Client| c.phase() == net::Phase::Playing && c.view().time > 0.0 && c.city().is_some();
+    let ok = |c: &Client| c.settled() && c.city().is_some();
     if !l.client.as_ref().is_some_and(ok) {
         return None;
     }
@@ -519,6 +530,7 @@ fn write(
     mut l: ResMut<Lobby>,
     mut menu: ResMut<Menu>,
     time: Res<Time<Real>>,
+    (mouse, touches): (Res<ButtonInput<MouseButton>>, Res<Touches>),
     mut shown: Local<Option<Shown>>,
     bodies: Query<(Entity, &Body)>,
     mut mine: Query<&mut Node, (With<Mine>, Without<Body>)>,
@@ -586,7 +598,9 @@ fn write(
         page: menu.page,
         root: bodies.iter().find(|b| *b.1 == Body::List).map(|b| b.0),
     };
-    if shown.as_ref() == Some(&now) {
+    // Пока кнопка нажата, пункты стоят на месте: соседнее лобби, пропавшее в этот миг, отменило бы вход в своё.
+    let held = mouse.pressed(MouseButton::Left) || touches.iter().next().is_some();
+    if held || shown.as_ref() == Some(&now) {
         return;
     }
     for (e, b) in &bodies {
@@ -622,7 +636,7 @@ fn list(p: &mut ChildSpawnerCommands, f: &Fonts, found: &[Found]) {
     // Больше на экран не влезет, да и компьютеров в одной сети столько не бывает.
     for l in found.iter().take(6) {
         let note = if !l.same_version {
-            "другая версия игры".into()
+            "другая версия игры, войти нельзя. Поставьте у всех одну и ту же".into()
         } else if l.yours() {
             if l.open { "ваше место ждёт вас".into() } else { "партия идёт, ваше место свободно".into() }
         } else if !l.open {
@@ -803,9 +817,13 @@ pub fn save_name(l: &Lobby) {
 /// Enter в поле адреса и пункт «Найти».
 #[derive(Event)]
 pub struct Seek;
-fn seek(_: On<Seek>, mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, all: Query<(&Field, &EditableText)>) {
-    if let Some((_, t)) = all.iter().find(|f| *f.0 == Field::Address) {
+fn seek(_: On<Seek>, fonts: Res<Fonts>, mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field, &EditableText)>) {
+    if let Some((e, _, t)) = all.iter().find(|f| *f.1 == Field::Address) {
         menu.error = l.ask(&address(&t.value().to_string())).err();
+        // Щелчок по «Найти» забирает клавиатуру, а ошибку в адресе исправляют сразу. На телефоне фокус закрыл бы ответ клавиатурой.
+        if !fonts.touch {
+            focus.set(e, FocusCause::Navigated);
+        }
     }
 }
 /// Цифра с экранной клавиатуры в конец адреса, None стирает последнюю.
@@ -859,6 +877,44 @@ mod tests {
         let e = q.single(app.world()).unwrap().0;
         app.world_mut().trigger(AcquireFocus { focused_entity: e, window });
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(e));
+    }
+
+    /// После «Найти» клавиатура снова в поле: ошибку в адресе исправляют без лишнего щелчка.
+    #[test]
+    fn seek_returns_the_keyboard() {
+        let mut app = computer("Аня", 1, &Shelf::at(std::env::temp_dir().join("night-siege-seek")));
+        let fonts = Fonts { head: default(), text: default(), hand: default(), touch: false };
+        app.world_mut().commands().spawn(Node::default()).with_children(|p| field(p, &fonts, Field::Address, "", 280.0));
+        app.insert_resource(fonts).init_resource::<InputFocus>().add_observer(seek);
+        app.world_mut().flush();
+        app.world_mut().trigger(Seek);
+        let mut q = app.world_mut().query::<(Entity, &Field)>();
+        let e = q.single(app.world()).unwrap().0;
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(e));
+    }
+
+    /// Пока кнопка мыши нажата, пункты не пересобираются: иначе нажатие терялось бы.
+    #[test]
+    fn list_waits_for_the_mouse() {
+        let mut app = computer("Аня", 1, &Shelf::at(std::env::temp_dir().join("night-siege-hold")));
+        app.insert_resource(Fonts { head: default(), text: default(), hand: default(), touch: false }).init_resource::<ButtonInput<MouseButton>>().init_resource::<Touches>().add_systems(Update, write);
+        let list = app.world_mut().spawn((Body::List, Node::default())).id();
+        let rows = |app: &App| app.world().get::<Children>(list).map_or(0, |c| c.len());
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.update();
+        assert_eq!(rows(&app), 0);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().release(MouseButton::Left);
+        app.update();
+        assert_eq!(rows(&app), 1);
+    }
+
+    #[test]
+    fn farewell_tells_how_to_return() {
+        for why in [net::Why::Closed, net::Why::Silent] {
+            assert!(farewell(why, false).contains("войдите в его лобби"));
+            assert_eq!(farewell(why, true), why.to_string());
+        }
+        assert_eq!(farewell(net::Why::World, false), net::Why::World.to_string());
     }
 
     /// G доходит до сервера: топор из рук ложится на землю, и в сумке его больше нет.
@@ -1015,7 +1071,10 @@ mod tests {
         let now = client(&all[1]).view().me.p;
         assert!((0..3).all(|i| (was[i] - now[i]).abs() < 0.5), "{was:?} и {now:?}");
         assert!(client(&all[1]).view().time > 3.0, "время идёт дальше");
-        drop(all);
+        // В титрах у каждого своё имя, а не «Игрок 2».
+        let s = Session::net(lobby(&mut all[1]).client.take().unwrap());
+        assert_eq!((s.now().name(0), s.now().name(1)), ("Аня".into(), "Боря".into()));
+        drop((s, all));
         assert_eq!(shelf.list().unwrap().len(), 1, "та же ячейка");
         std::fs::remove_dir_all(&dir).unwrap();
     }
