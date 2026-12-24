@@ -395,7 +395,7 @@ fn blows_do_not_lock_a_body() {
     for _ in 0..60 {
         let Game { horde, c, nav, links, boards, rng, events, fx, time, rules, .. } = &mut g;
         let mut env = horde::Env { city: c, nav, links, boards, rng, events, fx, time: *time, tune: &rules.horde };
-        horde.strike(0, 1.0, false, &mut env);
+        horde.strike(0, 1.0, false, 1.0, &mut env);
         let hp = g.players[0].hp;
         run(&mut g, 0.2, Input { yaw, ..Default::default() });
         hits += usize::from(g.players[0].hp < hp - 4.0);

@@ -133,6 +133,7 @@ impl Game {
         let rest = self.bedding(k);
         let me = &mut self.players[k];
         me.asleep = Some(Sleep { t: 0.0, faint, rest });
+        me.blow = None;
         me.act = None;
         me.running = false;
         me.moving = false;

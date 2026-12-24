@@ -1,4 +1,5 @@
 //! Выживший: тело, движение, голод, жажда, силы.
+use crate::arms::Blow;
 use crate::deeds::ledge;
 use crate::*;
 
@@ -131,7 +132,10 @@ pub struct Player {
     pub kick: f32,
     /// Сколько ещё секунд пахнет ульем.
     pub slime: f32,
+    /// Сколько секунд до следующего удара или выстрела.
     pub swing: f32,
+    /// Замах, который ещё не долетел.
+    pub blow: Option<Blow>,
     pub hurt: f32,
     /// Лежит без сил: сколько ещё секунд товарищ может его поднять.
     pub fallen: Option<f32>,
@@ -191,6 +195,7 @@ impl Player {
             kick: 0.0,
             slime: 0.0,
             swing: 0.0,
+            blow: None,
             hurt: 0.0,
             fallen: None,
             down: false,

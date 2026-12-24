@@ -86,6 +86,9 @@ pub struct Weapon {
     pub reach: f32,
     pub damage: f32,
     pub cooldown: f32,
+    /// Холодное: секунд от начала замаха до касания.
+    #[serde(default)]
+    pub lead: f32,
     #[serde(default)]
     pub aim: f32,
     #[serde(default)]
@@ -98,6 +101,9 @@ pub struct Weapon {
     pub stealth: f32,
     #[serde(default)]
     pub thud: f32,
+    /// Холодное: во сколько раз дольше обычного тело приходит в себя после удара.
+    #[serde(default = "whole")]
+    pub daze: f32,
     #[serde(default)]
     pub mag: u32,
     #[serde(default)]

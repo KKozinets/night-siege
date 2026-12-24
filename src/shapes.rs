@@ -68,6 +68,8 @@ enum Form {
     /// Трубка вдоль оси 0..3; во сколько раз дальний конец толще ближнего.
     Tube(usize, f32),
     Ball,
+    /// Клинок вдоль −Z: сечения (z, верх, низ, толщина обуха). Низ — лезвие, скос занимает такую долю высоты.
+    Blade(&'static [[f32; 4]], f32),
 }
 
 /// Простое тело: середина, размер по осям, поворот, краска.
@@ -93,6 +95,10 @@ impl Block {
     pub fn cone(mut self, axis: usize, k: f32) -> Self {
         self.form = Form::Tube(axis, k);
         self
+    }
+    /// Клинок по сечениям от рукояти к острию: z, верх, низ, толщина обуха. grind — какую долю высоты занимает скос к лезвию.
+    pub fn blade(sections: &'static [[f32; 4]], grind: f32, ink: Ink) -> Self {
+        Block { at: Vec3::ZERO, size: Vec3::ONE, turn: Quat::IDENTITY, form: Form::Blade(sections, grind), ink }
     }
     pub fn ball(mut self) -> Self {
         self.form = Form::Ball;
@@ -212,6 +218,31 @@ impl Solid {
                     old = ring;
                 }
             }
+            Form::Blade(cuts, grind) => {
+                // Обух, щека, скос: у каждой полосы свои вершины, чтобы грани были резкими.
+                let edge = Ink { color: b.ink.color.map(|c| (c * 1.6).min(0.7)), rough: b.ink.rough * 0.7, ..b.ink };
+                let line = |s: &mut Self, z: f32, x: f32, y: f32, n: Vec3, ink: Ink| s.push(b.at + b.turn * Vec3::new(x, y, z), b.turn * n, ink);
+                let mid = |c: &[f32; 4]| c[2] + (c[1] - c[2]) * grind;
+                for w in cuts.windows(2) {
+                    let (p, q) = (&w[0], &w[1]);
+                    let up = Vec3::new(0.0, p[0] - q[0], p[1] - q[1]).normalize_or(Vec3::Y);
+                    let top = [(p, -1.0), (p, 1.0), (q, 1.0), (q, -1.0)].map(|(c, x)| line(self, c[0], x * c[3] / 2.0, c[1], up, b.ink));
+                    self.quad(top);
+                    for x in [-1.0f32, 1.0] {
+                        let cheek = [(p, p[1]), (p, mid(p)), (q, mid(q)), (q, q[1])].map(|(c, y)| line(self, c[0], x * c[3] / 2.0, y, Vec3::X * x, b.ink));
+                        self.quad(cheek);
+                        let lean = Vec3::new(x * (mid(p) - p[2]).max(1e-4), -p[3] / 2.0, 0.0).normalize();
+                        let bevel = [(p, 0.5, mid(p)), (p, 0.0, p[2]), (q, 0.0, q[2]), (q, 0.5, mid(q))].map(|(c, k, y)| line(self, c[0], x * c[3] * k, y, lean, edge));
+                        self.quad(bevel);
+                    }
+                }
+                for (c, n) in [(&cuts[0], Vec3::Z), (&cuts[cuts.len() - 1], Vec3::NEG_Z)] {
+                    let v = [(-0.5, c[1]), (0.5, c[1]), (0.5, mid(c)), (0.0, c[2]), (-0.5, mid(c))].map(|(k, y)| line(self, c[0], k * c[3], y, n, b.ink));
+                    for k in 1..4 {
+                        self.tri(v[0], v[k], v[k + 1]);
+                    }
+                }
+            }
             Form::Ball => {
                 const ROWS: usize = 8;
                 const COLS: usize = 12;
@@ -328,5 +359,8 @@ mod tests {
                 assert!((q - p).cross(r - p).dot(p + q + r) > 0.0);
             }
         }
+        // Клинок замкнут и сходится к лезвию.
+        let s = solid(&[Block::blade(&[[0.1, 0.02, -0.02, 0.004], [-0.05, 0.022, -0.02, 0.004], [-0.1, 0.004, -0.002, 0.001]], 0.4, Ink::new([0.4; 3], Stuff::Steel))]);
+        assert!(closed(&s) && s.at.iter().filter(|p| p.y < -0.0199).all(|p| p.x == 0.0));
     }
 }

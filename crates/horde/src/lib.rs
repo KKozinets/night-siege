@@ -439,14 +439,15 @@ impl Horde {
     }
 
     /// Человек ударил тело. stealth — удар оружием без шума: со спины такой убивает сразу.
-    pub fn strike(&mut self, i: usize, dmg: f32, stealth: bool, env: &mut Env) -> Strike {
+    /// daze — во сколько раз дольше обычного тело приходит в себя.
+    pub fn strike(&mut self, i: usize, dmg: f32, stealth: bool, daze: f32, env: &mut Env) -> Strike {
         let b = &mut self.bodies[i];
         // Со спины, пока тело ничего не заметило.
         let quiet = stealth && b.aware < 0.5;
         b.hp -= if quiet { 100.0 } else { dmg };
         // Удар сбивает замах, но не подряд: иначе одно тело в дверях можно было бы держать оглушённым, сколько хватит сил.
         if b.stun <= -body::STEADY || quiet {
-            b.stun = b.stun.max(0.55 * env.tune.breeds.of(b.breed).daze);
+            b.stun = b.stun.max(0.55 * daze * env.tune.breeds.of(b.breed).daze);
         }
         b.aware = b.aware.max(if quiet { 0.0 } else { 0.8 });
         b.asleep = false;

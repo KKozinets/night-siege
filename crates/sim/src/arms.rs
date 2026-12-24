@@ -13,6 +13,58 @@ pub struct Shaft {
     pub by: usize,
 }
 
+/// Замах холодным оружием: пошёл, но ещё не долетел.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Blow {
+    /// Сколько секунд до касания.
+    pub left: f32,
+    /// Сила: 1 у здорового и отдохнувшего.
+    pub force: f32,
+    /// Что было в руках. Сменил оружие — замах пропал.
+    pub with: Option<Item>,
+}
+
+/// Достанет ли удар этим оружием тело с ногами в `foot`: сколько до него вдоль взгляда и на какой высоте от ног касание.
+/// Тело достают в любом месте от голеней до головы: со ступеньки выше грудь дальше, чем голова.
+fn meets(w: &Weapon, o: V3, d: V3, foot: V3) -> Option<(f32, f32)> {
+    [1.1, 1.6, 0.6].into_iter().find_map(|h| {
+        let v: V3 = [foot[0] - o[0], foot[1] + h - o[1], foot[2] - o[2]];
+        let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+        let miss = (v.iter().map(|x| x * x).sum::<f32>() - along * along).max(0.0).sqrt();
+        (along > 0.0 && along < w.reach && miss < w.aim).then_some((along, o[1] + d[1] * along - foot[1]))
+    })
+}
+
+/// Во что упрётся удар: тело (номер, сколько до него вдоль взгляда, высота касания) или блок (клетка, расстояние).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Touch {
+    Body(usize, f32, f32),
+    Block(Cell, f32),
+    Air,
+}
+/// Что достанет удар этим оружием из точки `o` по взгляду `d`. `bodies` — номера и ноги живых тел.
+/// По этому же правилу клиент показывает у прицела, что тело в пределах удара, и ведёт руку до цели.
+pub fn touch(w: &Weapon, world: &World, o: V3, d: V3, bodies: impl Iterator<Item = (usize, V3)>) -> Touch {
+    let mut best: Option<(f32, usize, f32)> = None;
+    for (i, p) in bodies {
+        if math::hypot(p[0] - o[0], p[2] - o[2]) > w.reach + w.aim {
+            continue;
+        }
+        let foot = [p[0], p[1] + ground::lift(&|c| world.get(c), p), p[2]];
+        if let Some((along, h)) = meets(w, o, d, foot)
+            && best.is_none_or(|x| along < x.0)
+        {
+            best = Some((along, i, h));
+        }
+    }
+    let wall = world.ray(o, d, w.reach, |b| b.solid() && !b.rail() && !b.leafy());
+    match (best, wall) {
+        (Some((along, i, h)), wall) if wall.is_none_or(|w| w.2 > along - 0.4) => Touch::Body(i, along, h),
+        (_, Some((c, _, t))) => Touch::Block(c, t),
+        _ => Touch::Air,
+    }
+}
+
 /// Куда попали.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Zone {
@@ -73,14 +125,14 @@ impl Game {
         best
     }
 
-    /// Урон телу от человека k. Возвращает, убито ли оно.
-    pub(crate) fn wound_body(&mut self, k: usize, i: usize, damage: f32, zone: Zone, stealth: f32, melee: bool) -> bool {
+    /// Урон телу от человека k. melee — у холодного: насколько сильнее обычного оно сбивает с толку. Возвращает, убито ли тело.
+    pub(crate) fn wound_body(&mut self, k: usize, i: usize, damage: f32, zone: Zone, stealth: f32, melee: Option<f32>) -> bool {
         let z = self.rules.zones.clone();
         let b = &self.horde.bodies[i];
         let unaware = b.aware < 0.5 && b.mode != Mode::Chase;
         let sure = unaware && stealth > 0.0 && self.rng.chance(stealth);
         let mul = match zone {
-            Zone::Head if melee => z.head_melee,
+            Zone::Head if melee.is_some() => z.head_melee,
             Zone::Head => z.head,
             Zone::Torso => 1.0,
             Zone::Leg => z.leg,
@@ -90,7 +142,7 @@ impl Game {
             Zone::Torso => self.rules.horde.breeds.of(b.breed).torso,
             Zone::Leg => 1.0,
         } * if unaware && stealth > 0.0 { z.back } else { 1.0 };
-        let s = self.hive(|h, env| h.strike(i, damage * mul, sure, env));
+        let s = self.hive(|h, env| h.strike(i, damage * mul, sure, melee.unwrap_or(1.0), env));
         if s.dead {
             self.players[k].kills += 1;
         } else if zone == Zone::Leg {
@@ -105,6 +157,9 @@ impl Game {
 
     /// Ход оружия за кадр: удар, выстрел, натяжение лука.
     pub(crate) fn arms(&mut self, k: usize, dt: f32, i: &Input) {
+        if let Some(force) = landing(&mut self.players[k], dt) {
+            self.connect(k, force);
+        }
         let w = self.players[k].weapon.and_then(|w| self.rules.weapon(w)).cloned();
         match (pull(&mut self.players[k], w.as_ref(), dt, i), &w) {
             (Pull::Busy, _) => return,
@@ -219,64 +274,62 @@ impl Game {
             }
             if let Some((t, i, zone)) = body {
                 let fall = near / near.max(t);
-                self.wound_body(k, i, damage * fall, zone, 0.0, false);
+                self.wound_body(k, i, damage * fall, zone, 0.0, None);
                 return;
             }
             match wall {
                 Some((c, ..)) if self.c.w.get(c) == B::Glass => self.break_glass(c),
-                _ => return,
+                Some((_, _, t)) => {
+                    self.fx.push((Fx::Chip, into(o, d, t)));
+                    return;
+                }
+                None => return,
             }
         }
     }
 
-    /// Удар холодным оружием или кулаком.
+    /// На сколько блоков от себя человек достаёт тем, что в руках: для ботов. Стреляющим без патронов бьют, как кулаком.
+    pub(crate) fn arm(&self, k: usize) -> f32 {
+        let w = self.players[k].weapon.and_then(|w| self.rules.weapon(w)).filter(|w| w.melee());
+        // Целят в грудь, она ниже глаз: по земле выходит чуть меньше.
+        w.unwrap_or(&self.rules.fists).reach - 0.1
+    }
+
+    /// Начать удар холодным оружием или кулаком. Урон наносит `connect`, когда оружие долетит.
     fn blow(&mut self, k: usize, w: Option<Weapon>) {
-        let own = w.is_some();
         let w = w.unwrap_or_else(|| self.rules.fists.clone());
         let me = &mut self.players[k];
-        let (o, d, p) = (me.eye(), me.dir(), me.p);
-        let force = swing(me, &w);
+        swing(me, &w);
+        let p = me.p;
         self.fx.push((Fx::Swing, p));
-        let mut best: Option<(f32, usize, Zone)> = None;
-        for (i, b) in self.horde.bodies.iter().enumerate() {
-            if !b.alive() {
-                continue;
-            }
-            if math::hypot(b.p[0] - o[0], b.p[2] - o[2]) > w.reach + w.aim {
-                continue;
-            }
-            let foot = b.p[1] + ground::lift(&|c| self.c.w.get(c), b.p);
-            // Тело достают в любом месте от голеней до головы: со ступеньки выше грудь дальше, чем голова.
-            for h in [1.1, 1.6, 0.6] {
-                let v: V3 = [b.p[0] - o[0], foot + h - o[1], b.p[2] - o[2]];
-                let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
-                let miss = (v.iter().map(|x| x * x).sum::<f32>() - along * along).max(0.0).sqrt();
-                if along > 0.0 && along < w.reach && miss < w.aim {
-                    if best.is_none_or(|x| along < x.0) {
-                        best = Some((along, i, Zone::at(o[1] + d[1] * along - foot)));
+    }
+
+    /// Оружие долетело: ближайшее тело перед глазами получает удар.
+    fn connect(&mut self, k: usize, force: f32) {
+        let me = &self.players[k];
+        let own = me.weapon.and_then(|i| self.rules.weapon(i)).filter(|w| w.melee()).cloned();
+        let w = own.clone().unwrap_or_else(|| self.rules.fists.clone());
+        let own = own.is_some();
+        let (o, d) = (me.eye(), me.dir());
+        let bodies = self.horde.bodies.iter().enumerate().filter(|b| b.1.alive()).map(|(i, b)| (i, b.p));
+        match touch(&w, &self.c.w, o, d, bodies) {
+            Touch::Body(i, _, h) => {
+                let at = self.horde.bodies[i].p;
+                self.wound_body(k, i, w.damage * force, Zone::at(h), w.stealth, Some(w.daze));
+                if w.thud > 0.0 {
+                    self.noise(at, Sound::Thud, w.thud);
+                }
+                if own {
+                    let t = self.players[k].armed_mut().expect("оружие в руках есть в сумке");
+                    t.wear -= w.wear;
+                    if t.wear <= 0.0 {
+                        self.snap(k);
                     }
-                    break;
                 }
             }
-        }
-        let wall = self.c.w.ray(o, d, w.reach, |b| b.solid() && !b.rail() && !b.leafy());
-        if let Some((_, i, zone)) = best.filter(|b| wall.is_none_or(|w| w.2 > b.0 - 0.4)) {
-            let at = self.horde.bodies[i].p;
-            self.wound_body(k, i, w.damage * force, zone, w.stealth, true);
-            if w.thud > 0.0 {
-                self.noise(at, Sound::Thud, w.thud);
-            }
-            if own {
-                let t = self.players[k].armed_mut().expect("оружие в руках есть в сумке");
-                t.wear -= w.wear;
-                if t.wear <= 0.0 {
-                    self.snap(k);
-                }
-            }
-        } else if let Some((c, ..)) = wall
-            && self.c.w.get(c) == B::Glass
-        {
-            self.break_glass(c);
+            Touch::Block(c, _) if self.c.w.get(c) == B::Glass => self.break_glass(c),
+            Touch::Block(_, t) => self.fx.push((Fx::Knock, into(o, d, t))),
+            Touch::Air => {}
         }
     }
 
@@ -413,7 +466,7 @@ impl Game {
             let odds = self.rules.arrow_break.clone();
             if let Some((_, i, zone)) = self.trace(s.p, d, far) {
                 let at = self.horde.bodies[i].p;
-                self.wound_body(s.by, i, s.damage, zone, s.stealth, false);
+                self.wound_body(s.by, i, s.damage, zone, s.stealth, None);
                 if !self.rng.chance(odds.body) {
                     self.drops.push(Drop { p: at, item: s.item, n: 1, thing: None });
                 }
@@ -480,12 +533,26 @@ fn shoot(me: &mut Player, w: &Weapon) {
     me.swing = w.cooldown;
     me.kick = (me.kick + w.kick).min(0.2);
 }
-/// Замах холодным оружием. Возвращает силу удара: без сил и с больной рукой он слабее и реже.
-fn swing(me: &mut Player, w: &Weapon) -> f32 {
+/// Замах холодным оружием: без сил он дольше, а удар слабее; больная рука тоже бьёт слабее.
+fn swing(me: &mut Player, w: &Weapon) {
     let tired = if me.stamina < w.stamina { 0.6 } else { 1.0 };
     me.swing = w.cooldown / tired;
     me.stamina = (me.stamina - w.stamina).max(0.0);
-    me.health.grip() * tired
+    me.blow = Some(Blow { left: w.lead / tired, force: me.health.grip() * tired, with: me.weapon });
+}
+/// Ход замаха. Сила удара, если оружие в этот шаг долетело.
+fn landing(me: &mut Player, dt: f32) -> Option<f32> {
+    let b = me.blow.filter(|b| b.with == me.weapon).map(|b| Blow { left: b.left - dt, ..b });
+    me.blow = b.filter(|b| b.left > 0.0);
+    b.filter(|b| b.left <= 0.0).map(|b| b.force)
+}
+/// Точка чуть в глубине того, во что упёрся луч: по ней видно и блок, и место на нём.
+fn into(o: V3, d: V3, t: f32) -> V3 {
+    std::array::from_fn(|i| o[i] + d[i] * (t + 0.03))
+}
+/// Долетит ли замах за этот шаг: сервер перед этим ставит тела туда, где их видит бьющий.
+pub fn lands(me: &Player, dt: f32) -> bool {
+    me.blow.is_some_and(|b| b.left - dt <= 0.0)
 }
 
 /// Чем зарядить: выбранным, иначе первым подходящим из сумки.
@@ -513,6 +580,7 @@ fn reloading(me: &Player, r: &Rules) -> Option<Act> {
 
 /// То же, что `Game::arms` делает с самим человеком: замах, отдача, натяжение, начало перезарядки.
 pub(crate) fn recoil(me: &mut Player, r: &Rules, dt: f32, i: &Input) {
+    landing(me, dt);
     let w = me.weapon.and_then(|w| r.weapon(w));
     match (pull(me, w, dt, i), w) {
         (Pull::Busy, _) => return,
@@ -530,7 +598,7 @@ pub(crate) fn recoil(me: &mut Player, r: &Rules, dt: f32, i: &Input) {
         Some((_, t)) if t.jammed => me.swing = 0.3,
         Some((w, t)) if t.load > 0 => shoot(me, w),
         Some((w, _)) if w.ammo.iter().any(|a| me.has(*a) > 0) => me.act = reloading(me, r).or(me.act),
-        Some(_) => _ = swing(me, &r.fists),
-        None => _ = swing(me, w.filter(|w| w.melee()).unwrap_or(&r.fists)),
+        Some(_) => swing(me, &r.fists),
+        None => swing(me, w.filter(|w| w.melee()).unwrap_or(&r.fists)),
     }
 }
