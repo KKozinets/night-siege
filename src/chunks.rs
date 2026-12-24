@@ -4,6 +4,7 @@ use crate::{
     Phase,
     decor::{Trim, tier},
     look::Looks,
+    measure::{Did, tell},
     player::Eye,
     quality::Quality,
     mesher::{Buf, Detail, LEVELS, PAD, Region, S, VAST, build, home_of, vast},
@@ -24,8 +25,13 @@ use world::{B, NX, NZ, World};
 
 /// Сколько столбов чанков ставить за кадр: больше — заметны рывки.
 const PER_FRAME: usize = 6;
-/// И сколько граней: квартал с мебелью весит как десяток пустых, по нескольку таких за кадр видеокарта не проглотит.
-const QUADS_PER_FRAME: usize = 60_000;
+/// Сколько граней отправлять в видеопамять за кадр, пока вокруг игрока пусто: под занавесом рывков не видно.
+const HASTE: usize = 60_000;
+/// И сколько потом, на ходу. Десять тысяч граней — это около миллисекунды рисующего потока, поэтому тяжёлый столб уходит
+/// по сетке за кадр, а на место встаёт весь сразу, когда ушла последняя.
+const CALM: usize = 12_000;
+/// Пусто — это когда нет столба ближе стольких чанков.
+const BARE: i32 = 2;
 
 /// Слой и свет в вершине по байту вместо чисел с плавающей точкой: сетки города втрое легче.
 pub const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
@@ -37,7 +43,33 @@ const KINDS: usize = 7;
 const SODS: [(usize, f32, f32); 3] = [(3, 20.0, 64.0), (5, 48.0, 116.0), (6, 84.0, 180.0)];
 /// Выше этого трава не растёт, м.
 pub const TALL: f32 = 0.9;
-type Ready = [[Option<(Mesh, Aabb)>; KINDS]; LEVELS];
+type Ready = [[Option<(Load, Aabb)>; KINDS]; LEVELS];
+/// Собранная сетка: ещё у нас или уже в пути в видеопамять. Число — сколько в ней граней.
+enum Load {
+    Here(Mesh, usize),
+    Sent(Handle<Mesh>),
+}
+/// Отправить, сколько ещё можно в этот кадр. Отдаёт, всё ли ушло. Одну сетку за кадр отправляет любую, иначе самая большая не ушла бы никогда.
+fn send<'a>(list: impl Iterator<Item = &'a mut (Load, Aabb)>, meshes: &mut Assets<Mesh>, sent: &mut usize, most: usize) -> bool {
+    for (l, _) in list {
+        if let Load::Here(_, n) = l {
+            let n = *n;
+            if *sent > 0 && *sent + n > most {
+                return false;
+            }
+            *sent += n;
+            tell(Did::Meshes, 1);
+            tell(Did::Quads, n);
+            let Load::Here(m, _) = std::mem::replace(l, Load::Sent(Handle::default())) else { unreachable!() };
+            *l = Load::Sent(meshes.add(m));
+        }
+    }
+    true
+}
+fn load(b: Buf) -> Option<(Load, Aabb)> {
+    let n = b.quads();
+    mesh(b).map(|(m, aabb)| (Load::Here(m, n), aabb))
+}
 
 /// Столб чанков: сущности по высоте и виду сетки.
 #[derive(Default)]
@@ -75,7 +107,7 @@ struct Tile {
     close: bool,
     shown: bool,
 }
-type Laid = [Option<(Mesh, Aabb)>; 3];
+type Laid = [Option<(Load, Aabb)>; 3];
 struct Paving {
     key: Key,
     task: Task<(Laid, usize)>,
@@ -87,6 +119,8 @@ pub struct Chunks {
     done: HashMap<Key, Column>,
     tiles: HashMap<Key, Tile>,
     paving: Vec<Paving>,
+    /// Рядом с игроком всё стоит: новое отправляем понемногу.
+    calm: bool,
     /// Скольких плиток вдали ещё нет или они устарели.
     lack: usize,
     /// Граней в плитках.
@@ -179,22 +213,22 @@ fn compute(r: Region, detail: Detail, trim: Trim, rich: bool) -> (Ready, Built) 
     let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads() + m.water.quads() + m.thin.iter().map(Buf::quads).sum::<usize>()).sum();
     let ready = m.map(|m| {
         let [a, b] = m.thin;
-        [m.solid, m.cut, m.clear, m.grass, m.water, a, b].map(mesh)
+        [m.solid, m.cut, m.clear, m.grass, m.water, a, b].map(load)
     });
     (ready, Built { secs: t.elapsed().as_secs_f32(), quads })
 }
 
-fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col: &mut Column, key: Key, ready: Ready, hide: bool) {
+fn place(commands: &mut Commands, looks: &Looks, col: &mut Column, key: Key, ready: Ready, hide: bool) {
     for (level, kinds) in ready.into_iter().enumerate() {
         for (kind, m) in kinds.into_iter().enumerate() {
             let slot = &mut col.parts[level][kind];
-            let Some((m, aabb)) = m else {
+            let Some((Load::Sent(m), aabb)) = m else {
                 if let Some(e) = slot.take() {
                     commands.entity(e).despawn();
                 }
                 continue;
             };
-            let m = Mesh3d(meshes.add(m));
+            let m = Mesh3d(m);
             if let Some(e) = *slot {
                 commands.entity(e).insert((m, aabb));
                 continue;
@@ -219,15 +253,15 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
 }
 
 /// Поставить собранную плитку. Пока её не показали, она спрятана.
-fn lay(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, t: &mut Tile, key: Key, laid: Laid) {
+fn lay(commands: &mut Commands, looks: &Looks, t: &mut Tile, key: Key, laid: Laid) {
     for (kind, (slot, m)) in t.parts.iter_mut().zip(laid).enumerate() {
-        let Some((m, aabb)) = m else {
+        let Some((Load::Sent(m), aabb)) = m else {
             if let Some(e) = slot.take() {
                 commands.entity(e).despawn();
             }
             continue;
         };
-        let m = Mesh3d(meshes.add(m));
+        let m = Mesh3d(m);
         if let Some(e) = *slot {
             commands.entity(e).insert((m, aabb));
             continue;
@@ -246,22 +280,20 @@ fn lay(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, t: &mu
 
 fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>, film: Res<Film>, mut rays: ResMut<crate::trace::Rays>) {
     let (c, reach) = (&mut *chunks, quality.reach());
-    // Готовое: ставим по нескольку столбов за кадр.
-    let (mut placed, mut quads) = (0, 0);
+    // Готовое: отправляем понемногу, ставим по нескольку столбов за кадр.
+    let (mut placed, mut sent, most) = (0, 0, if c.calm { CALM } else { HASTE });
     c.jobs.retain_mut(|j| {
-        if placed >= PER_FRAME {
+        if placed >= PER_FRAME || sent >= most {
             return true;
         }
         if j.ready.is_none() {
             j.ready = check_ready(&mut j.task);
         }
-        // Предел считаем вместе с самим столбом: два тяжёлых за кадр не ставим, один ставим любой.
-        let Some((ready, b)) = j.ready.take_if(|r| placed == 0 || quads + r.1.quads <= QUADS_PER_FRAME) else { return true };
+        let Some((ready, b)) = j.ready.take_if(|r| send(r.0.iter_mut().flatten().flatten(), &mut meshes, &mut sent, most)) else { return true };
         let col = c.done.entry(j.key).or_default();
         (col.detail, col.trim, col.sod) = (j.detail, j.trim, j.sod);
-        place(&mut commands, &mut meshes, &looks, col, j.key, ready, c.tiles.get(&tile_of(j.key)).is_some_and(|t| t.shown));
+        place(&mut commands, &looks, col, j.key, ready, c.tiles.get(&tile_of(j.key)).is_some_and(|t| t.shown));
         placed += 1;
-        quads += b.quads;
         c.built += 1;
         c.secs += b.secs;
         c.worst = c.worst.max(b.secs);
@@ -269,18 +301,21 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         false
     });
     c.paving.retain_mut(|j| {
+        if placed >= PER_FRAME || sent >= most {
+            return true;
+        }
         if j.ready.is_none() {
             j.ready = check_ready(&mut j.task);
         }
-        let Some((laid, n)) = j.ready.take_if(|r| placed < PER_FRAME && (placed == 0 || quads + r.1 <= QUADS_PER_FRAME)) else { return true };
+        let Some((laid, n)) = j.ready.take_if(|r| send(r.0.iter_mut().flatten(), &mut meshes, &mut sent, most)) else { return true };
         if let Some(t) = c.tiles.get_mut(&j.key) {
-            lay(&mut commands, &mut meshes, &looks, t, j.key, laid);
+            lay(&mut commands, &looks, t, j.key, laid);
             placed += 1;
-            quads += n;
             c.far_quads += n;
         }
         false
     });
+    tell(Did::Placed, placed);
 
     let me = session.now().people[session.me()].p;
     let here = ((me[0] as i32).div_euclid(S), (me[2] as i32).div_euclid(S));
@@ -352,6 +387,9 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         }
     }
 
+    let on_map = |k: &Key| (0..NX / S).contains(&k.0) && (0..NZ / S).contains(&k.1);
+    c.calm = foci.iter().all(|h| (-BARE..=BARE).flat_map(|x| (-BARE..=BARE).map(move |z| (h.0 + x, h.1 + z))).all(|k| !on_map(&k) || c.done.contains_key(&k)));
+
     let pool = AsyncComputeTaskPool::get();
     let free = (pool.thread_num() * 2).saturating_sub(c.jobs.len());
     if free == 0 {
@@ -374,8 +412,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         for x in -reach..=reach {
             for z in -reach..=reach {
                 let k = (h.0 + x, h.1 + z);
-                let on_map = (0..NX / S).contains(&k.0) && (0..NZ / S).contains(&k.1);
-                if on_map && x * x + z * z <= reach * reach && !c.done.contains_key(&k) && !busy(&k) {
+                if on_map(&k) && x * x + z * z <= reach * reach && !c.done.contains_key(&k) && !busy(&k) {
                     want.push((true, x * x + z * z, k));
                 }
             }
@@ -392,6 +429,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         let sod = sod(&key, 8.0);
         r.sod = sod;
         let (detail, trim, rich) = (detail(&key, d, NEAR), trim(&key, d, NEAR), quality.trim());
+        tell(Did::Asked, 1);
         c.jobs.push(Job { key, detail, trim, sod, task: pool.spawn(async move { compute(r.fill(&w), detail, trim, rich) }), ready: None });
     }
     if spare == 0 || c.lack == 0 {
@@ -409,7 +447,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         let task = pool.spawn(async move {
             let m = vast(list.into_iter().map(|(w, r)| r.fill(&w)), rich);
             let n = m.iter().map(Buf::quads).sum();
-            (m.map(mesh), n)
+            (m.map(load), n)
         });
         c.paving.push(Paving { key, task, ready: None });
     }
