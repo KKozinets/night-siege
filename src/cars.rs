@@ -675,7 +675,7 @@ pub fn car(a: &Auto, trunk: Mark, lod: Lod) -> Vec<Quad> {
         let (end, over) = (b.hull[2][0] + 0.01, tail[6].min(mid[6]) - 0.05);
         s.k.quads.retain(|q| {
             let all = |f: &dyn Fn(&V3) -> bool| q.at.iter().all(f);
-            !(all(&|p| p[2] < 0.105 && p[2] > tail[0] - 0.01) && q.normal.iter().all(|n| n[2] < -0.85) || all(&|p| p[2] < end && p[1] > over && p[1] < mid[6] + 0.02))
+            !(all(&|p| p[2] < 0.13 && p[2] > tail[0] - 0.01) && q.normal.iter().all(|n| n[2] < -0.85) || all(&|p| p[2] < end && p[1] > over && p[1] < mid[6] + 0.02))
         });
     }
     match a.model {
@@ -1585,6 +1585,21 @@ mod tests {
         println!("граней не больше, издали, просто, вблизи: закрытые {:?}, с открытым багажником {:?}", most[0], most[1]);
         let fits = |m: [usize; 3], top: [usize; 3]| (0..3).all(|i| m[i] < top[i]);
         assert!(fits(most[0], [160, 480, 700]) && fits(most[1], [160, 800, 950]), "{most:?}");
+    }
+
+    /// Сквозь открытые двери фургона, скорой и минибуса видно нутро: поперёк проёма у самых дверей ничего нет.
+    #[test]
+    fn doors_open_onto_space() {
+        for a in all().filter(|a| roomy(a.model) && a.state == State::TrunkOpen && a.along && !a.flip) {
+            for lod in [Lod::Plain, Lod::Full] {
+                let x = a.size().0 as f32 / 2.0;
+                let shut = car(&a, lod).into_iter().find(|q| {
+                    let side = |k: usize, f: fn(f32, f32) -> f32| q.at.iter().map(|p| p[k]).reduce(f).unwrap();
+                    q.normal[0][2].abs() > 0.85 && side(2, f32::max) < 0.3 && side(2, f32::min) > 0.0 && side(0, f32::min) < x - 0.2 && side(0, f32::max) > x + 0.2 && side(1, f32::max) > 1.15 && side(1, f32::min) < 1.95
+                });
+                assert!(shut.is_none(), "{a:?} {lod:?}: {shut:?}");
+            }
+        }
     }
 
     /// Автобус целиком в своих клетках, лица смотрят наружу, в салоне и в проёмах дверей на высоте человека пусто.

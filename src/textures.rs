@@ -1,6 +1,10 @@
 //! Материалы блоков, нарисованные кодом: цвет, рельеф, шероховатость и свечение каждого слоя.
 //! Чужих картинок в игре нет. Каждый слой бесшовный: шум и сетки повторяются на краю.
-use crate::blocks::{ALL, L};
+use crate::{
+    blocks::{ALL, L},
+    grain, squeeze,
+};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, Image, ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor, ImageType},
@@ -14,24 +18,24 @@ fn mips(side: usize) -> usize {
 
 /// Точка материала. h — высота рельефа в долях блока, r — шероховатость, a — непрозрачность, glow — свечение.
 #[derive(Clone, Copy)]
-struct Px {
-    c: [f32; 3],
-    h: f32,
-    r: f32,
-    a: f32,
-    glow: f32,
+pub struct Px {
+    pub c: Rgb,
+    pub h: f32,
+    pub r: f32,
+    pub a: f32,
+    pub glow: f32,
 }
 
-type Rgb = [f32; 3];
+pub type Rgb = [f32; 3];
 
-fn rgb(hex: u32) -> Rgb {
+pub fn rgb(hex: u32) -> Rgb {
     [16, 8, 0].map(|s| (hex >> s & 255) as f32 / 255.0)
 }
-fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let t = t.clamp(0.0, 1.0);
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
-fn mul(a: Rgb, k: f32) -> Rgb {
+pub fn mul(a: Rgb, k: f32) -> Rgb {
     a.map(|v| v * k)
 }
 /// Плавная ступень от a до b.
@@ -39,14 +43,14 @@ pub fn step(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
-fn hash(x: i32, y: i32, s: u32) -> f32 {
+pub fn hash(x: i32, y: i32, s: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ s.wrapping_mul(0xC2B2_AE3D);
     h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
     h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
     ((h ^ (h >> 15)) >> 8) as f32 / (1u32 << 24) as f32
 }
 /// Плавный шум 0..1 с целым числом клеток по сторонам.
-fn noise(u: f32, v: f32, fu: i32, fv: i32, s: u32) -> f32 {
+pub fn noise(u: f32, v: f32, fu: i32, fv: i32, s: u32) -> f32 {
     let (x, y) = (u * fu as f32, v * fv as f32);
     let (i, j) = (x.floor() as i32, y.floor() as i32);
     let (tx, ty) = (step(0.0, 1.0, x - i as f32), step(0.0, 1.0, y - j as f32));
@@ -83,8 +87,49 @@ fn pebbles(u: f32, v: f32, f: i32, s: u32) -> (f32, f32, f32) {
     }
     (a, b, id)
 }
+/// Плитка неправильных кусков: расстояние до ближайшей и второй середины и число куска. fu, fv — кусков по сторонам.
+pub fn cells(u: f32, v: f32, fu: i32, fv: i32, s: u32) -> (f32, f32, f32) {
+    let (x, y) = (u * fu as f32, v * fv as f32);
+    let (i, j) = (x.floor() as i32, y.floor() as i32);
+    let (mut a, mut b, mut id) = (9.0f32, 9.0f32, 0.0);
+    // Ближе этого середина соседней клетки не бывает: дальние соседи отсеиваются без счёта.
+    let near = |f: f32, d: i32| if d < 0 { f + 0.1 } else if d > 0 { 1.1 - f } else { (0.1 - f).max(f - 0.9).max(0.0) };
+    for (di, dj) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+        let (p, q) = (near(x - i as f32, di), near(y - j as f32, dj));
+        if p * p + q * q >= b {
+            continue;
+        }
+        // Одно число на клетку: из него и место середины, и число куска.
+        let h = hash((i + di).rem_euclid(fu), (j + dj).rem_euclid(fv), s);
+        let (dx, dy) = ((i + di) as f32 + 0.1 + 0.8 * h - x, (j + dj) as f32 + 0.1 + 0.8 * (h * 4096.0).fract() - y);
+        let d = dx * dx + dy * dy;
+        if d < a {
+            (b, a, id) = (a, d, h);
+        } else if d < b {
+            b = d;
+        }
+    }
+    (a.sqrt(), b.sqrt(), (id * 64.0).fract())
+}
+/// Трещины по границам кусков, местами: 1 — середина трещины. w — ширина в долях куска, much — какая часть площади потрескалась.
+pub fn cracks(u: f32, v: f32, f: i32, w: f32, much: f32, s: u32) -> f32 {
+    let on = step(1.0 - much, 1.08 - much, fbm(u, v, 3, 3, s + 40));
+    if on <= 0.0 {
+        return 0.0;
+    }
+    let (a, b) = (noise(u, v, f * 4, f * 4, s + 41) - 0.5, noise(u, v, f * 4, f * 4, s + 42) - 0.5);
+    let k = 0.34 / f as f32;
+    let (d, e, _) = cells(u + a * k, v + b * k, f, f, s + 43);
+    step(w, w * 0.25, e - d) * on
+}
+/// Волокно дерева вдоль V и тёмные поры в нём.
+pub fn fibre(u: f32, v: f32, s: u32) -> (f32, f32) {
+    let u = u + (noise(u, v, 9, 3, s) - 0.5) * 0.012;
+    let g = noise(u, v, 170, 5, s + 1) * 0.45 + noise(u, v, 340, 11, s + 2) * 0.35 + noise(u, v, 512, 26, s + 3) * 0.2;
+    (g, step(0.80, 0.93, noise(u, v, 460, 30, s + 4)))
+}
 /// Кладка: сдвиг ряда на полкирпича. Отдаёт место внутри кирпича 0..1 и его случайное число.
-fn courses(u: f32, v: f32, nu: i32, nv: i32, shift: f32, s: u32) -> (f32, f32, f32) {
+pub fn courses(u: f32, v: f32, nu: i32, nv: i32, shift: f32, s: u32) -> (f32, f32, f32) {
     let y = v * nv as f32;
     let row = y.floor() as i32;
     let x = u * nu as f32 + if row & 1 == 1 { shift } else { 0.0 };
@@ -92,11 +137,11 @@ fn courses(u: f32, v: f32, nu: i32, nv: i32, shift: f32, s: u32) -> (f32, f32, f
     (x - x.floor(), y - row as f32, hash(col, row.rem_euclid(nv), s))
 }
 /// Близость к краю клетки: 0 на шве, 1 внутри. w — ширина шва.
-fn inner(x: f32, y: f32, wx: f32, wy: f32) -> f32 {
+pub fn inner(x: f32, y: f32, wx: f32, wy: f32) -> f32 {
     step(0.0, wx, x.min(1.0 - x)) * step(0.0, wy, y.min(1.0 - y))
 }
 /// Прямоугольник с мягким краем.
-fn rect(u: f32, v: f32, r: [f32; 4], soft: f32) -> f32 {
+pub fn rect(u: f32, v: f32, r: [f32; 4], soft: f32) -> f32 {
     step(r[0] - soft, r[0] + soft, u) * (1.0 - step(r[2] - soft, r[2] + soft, u)) * step(r[1] - soft, r[1] + soft, v) * (1.0 - step(r[3] - soft, r[3] + soft, v))
 }
 /// Рябь на воде, м: много волн под разными углами вокруг одного ветра. Числа волн целые, поэтому края сходятся.
@@ -112,17 +157,22 @@ fn ripples(u: f32, v: f32) -> f32 {
     }
     h * 0.5
 }
-fn px(c: Rgb, h: f32, r: f32) -> Px {
+pub fn px(c: Rgb, h: f32, r: f32) -> Px {
     Px { c, h, r, a: 1.0, glow: 0.0 }
 }
 
 /// Лист надписей на машинах: `assets/livery.png` набран шрифтом Oswald.
-fn livery(u: f32, v: f32) -> Rgb {
+/// sharp — слой той же подробности, что лист, и точки берутся как есть.
+pub fn livery(u: f32, v: f32, sharp: bool) -> Rgb {
     static SHEET: std::sync::OnceLock<(usize, Vec<u8>)> = std::sync::OnceLock::new();
     let (side, data) = SHEET.get_or_init(|| {
         let i = Image::from_buffer(include_bytes!("../assets/livery.png"), ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::MAIN_WORLD).expect("надписи зашиты в программу");
         (i.width() as usize, i.data.expect("картинка только что прочитана"))
     });
+    if sharp {
+        let i = ((v * *side as f32) as usize * side + (u * *side as f32) as usize) * 4;
+        return std::array::from_fn(|j| data[i + j] as f32 / 255.0);
+    }
     // Среднее по девяти точкам: слой вдвое мельче листа.
     let at = |v: f32, d: usize| ((v * *side as f32) as usize + d).saturating_sub(1).min(side - 1);
     let mut c = [0.0; 3];
@@ -585,7 +635,7 @@ fn stripe(u: f32, v: f32, t: f32) -> Px {
 }
 
 /// Точка слоя. u вправо, v вниз, обе 0..1.
-fn paint(l: L, u: f32, v: f32) -> Px {
+pub fn paint(l: L, u: f32, v: f32) -> Px {
     match l {
         L::Grass => grass(u, v, rgb(0x3c4f27), rgb(0x647a3e), 1),
         L::Moss => grass(u, v, rgb(0x37502c), rgb(0x5d7a45), 2),
@@ -1358,7 +1408,7 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             let c = mix(mix(rgb(0x1b1917), rgb(0x5e3a24), step(0.46, 0.66, a)), rgb(0x857c70), step(0.64, 0.8, b) * 0.5);
             px(c, 0.004 * b, 0.95)
         }
-        L::Livery => px(mul(livery(u, v), 0.8 + 0.25 * fbm(u, v, 9, 4, 110)), 0.0, 0.45),
+        L::Livery => px(mul(livery(u, v, false), 0.8 + 0.25 * fbm(u, v, 9, 4, 110)), 0.0, 0.45),
         L::CarGlass => {
             let f = fbm(u, v, 4, 4, 94);
             px(mix(rgb(0x141a1d), rgb(0x46504f), f * f), 0.0, 0.08 + 0.3 * f)
@@ -1430,9 +1480,14 @@ fn paint(l: L, u: f32, v: f32) -> Px {
     }
 }
 
-/// Слой целиком со всеми уменьшенными копиями: цвет и свойства.
-fn layer(l: L, side: usize) -> (Vec<u8>, Vec<u8>) {
-    let p: Vec<Px> = (0..side * side).map(|i| paint(l, ((i % side) as f32 + 0.5) / side as f32, ((i / side) as f32 + 0.5) / side as f32)).collect();
+/// С такой стороны слоя у материалов есть мелкая подробность (`grain`).
+const FINE: usize = 1024;
+
+/// Слой целиком со всеми уменьшенными копиями: цвет и свойства. pack — сжать цвет для видеокарты.
+fn layer(l: L, side: usize, pack: bool) -> (Vec<u8>, Vec<u8>) {
+    let fine = side >= FINE;
+    let draw = if fine { grain::rich } else { paint };
+    let p: Vec<Px> = (0..side * side).map(|i| draw(l, ((i % side) as f32 + 0.5) / side as f32, ((i / side) as f32 + 0.5) / side as f32)).collect();
     let h = |x: usize, y: usize| p[(y % side) * side + x % side].h;
     // Наклон поверхности: разница высот на расстоянии в две точки.
     let run = 2.0 * l.span() / side as f32;
@@ -1453,7 +1508,8 @@ fn layer(l: L, side: usize) -> (Vec<u8>, Vec<u8>) {
         let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         // Дырявые слои издали не должны редеть.
         let keep = 1.0 + m as f32 * 0.12;
-        a.extend(col.iter().flat_map(|c| [byte(c[0]), byte(c[1]), byte(c[2]), byte(if l == L::Glass || l == L::Water { c[3] } else { c[3] * keep })]));
+        let all = col.iter().flat_map(|c| [byte(c[0]), byte(c[1]), byte(c[2]), byte(if l == L::Glass || l == L::Water { c[3] } else { c[3] * keep })]);
+        if pack { a.extend(squeeze::pack(n, &all.collect::<Vec<u8>>())) } else { a.extend(all) }
         b.extend(data.iter().flat_map(|c| c.map(byte)));
         if n == 1 {
             break;
@@ -1468,6 +1524,11 @@ fn layer(l: L, side: usize) -> (Vec<u8>, Vec<u8>) {
                     let w = q.map(|c| if alpha { c[3] + 0.01 } else { 1.0 });
                     let sum: f32 = w.iter().sum();
                     let mut o: [f32; 4] = std::array::from_fn(|k| q.iter().zip(w).map(|(c, w)| c[k] * w).sum::<f32>() / sum);
+                    if fine && !alpha {
+                        // Мелкие неровности в уменьшенной копии пропадают: вместо них поверхность грубее, иначе вдали рябит.
+                        let lost: f32 = (0..2).map(|k| q.iter().map(|c| (c[k] - o[k]).powi(2)).sum::<f32>()).sum();
+                        o[2] = (o[2].powi(4) + lost * 2.9).sqrt().sqrt().min(1.0);
+                    }
                     if alpha {
                         o[3] = q.iter().map(|c| c[3]).sum::<f32>() / 4.0;
                     }
@@ -1500,41 +1561,83 @@ fn image(side: usize, data: Vec<u8>, format: TextureFormat) -> Image {
 }
 
 /// Два массива текстур: цвет с непрозрачностью и свойства (наклон по U и V, шероховатость, свечение).
-pub fn paint_all(side: usize) -> (Image, Image) {
+/// pack — видеокарта понимает BC7, и цвет слоёв в 1024 точки можно сжать: он занимает вчетверо меньше.
+pub fn paint_all(side: usize, pack: bool) -> (Image, Image) {
+    let pack = pack && side >= FINE;
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(ALL.len());
-    let step = ALL.len().div_ceil(threads);
-    let parts: Vec<Vec<(Vec<u8>, Vec<u8>)>> = std::thread::scope(|s| {
-        let jobs: Vec<_> = ALL.chunks(step).map(|c| s.spawn(move || c.iter().map(|l| layer(*l, side)).collect())).collect();
-        jobs.into_iter().map(|j| j.join().expect("рисование текстур")).collect()
+    // Слои по сложности разные: поток берёт следующий, как только закончил свой.
+    let next = AtomicUsize::new(0);
+    let work = || std::iter::from_fn(|| Some(next.fetch_add(1, Ordering::Relaxed)).filter(|i| *i < ALL.len())).map(|i| (i, layer(ALL[i], side, pack))).collect::<Vec<_>>();
+    let mut parts: Vec<(usize, (Vec<u8>, Vec<u8>))> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        jobs.into_iter().flat_map(|j| j.join().expect("рисование текстур")).collect()
     });
-    let (mut a, mut b) = (vec![], vec![]);
-    for (c, d) in parts.into_iter().flatten() {
+    parts.sort_by_key(|(i, _)| *i);
+    let mut a = Vec::with_capacity(parts.iter().map(|(_, p)| p.0.len()).sum());
+    let mut b = Vec::with_capacity(parts.iter().map(|(_, p)| p.1.len()).sum());
+    for (_, (c, d)) in parts {
         a.extend(c);
         b.extend(d);
     }
-    (image(side, a, TextureFormat::Rgba8UnormSrgb), image(side, b, TextureFormat::Rgba8Unorm))
+    (image(side, a, if pack { TextureFormat::Bc7RgbaUnormSrgb } else { TextureFormat::Rgba8UnormSrgb }), image(side, b, TextureFormat::Rgba8Unorm))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// LAYERS=папка — все слои картинками, чтобы посмотреть глазами.
+    /// LAYERS=папка — слои картинками, чтобы посмотреть глазами: цвет и рядом тот же слой под косым светом.
+    /// SIDE=1024 — подробность, ONLY=Grass,Brick — только эти слои.
     #[test]
     fn layers_to_files() {
         let Ok(dir) = std::env::var("LAYERS") else { return };
-        for l in ALL {
-            let mut f = b"P6 256 256 255\n".to_vec();
-            f.extend(layer(l, 256).0[..256 * 256 * 4].chunks(4).flat_map(|c| [c[0], c[1], c[2]]));
-            std::fs::write(format!("{dir}/{:03}_{l:?}.ppm", l as u8), f).expect("запись слоя");
-        }
+        let side = std::env::var("SIDE").map_or(256, |v| v.parse().expect("SIDE — число"));
+        let only = std::env::var("ONLY").unwrap_or_default();
+        let all: Vec<L> = ALL.into_iter().filter(|l| only.is_empty() || only.split(',').any(|n| n == format!("{l:?}"))).collect();
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    while let Some(l) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let (a, b) = layer(*l, side, false);
+                        let mut f = format!("P6 {} {side} 255\n", side * 2).into_bytes();
+                        for y in 0..side {
+                            let at = |x: usize| (y * side + x) * 4;
+                            f.extend((0..side).flat_map(|x| if a[at(x) + 3] < 128 { [110, 130, 160] } else { [a[at(x)], a[at(x) + 1], a[at(x) + 2]] }));
+                            f.extend((0..side).flat_map(|x| {
+                                let [sx, sy] = [0, 1].map(|k| (b[at(x) + k] as f32 / 127.5 - 1.0) * 1.7);
+                                let lit = (0.8 + sx * 0.6 - sy * 0.6) / (1.0 + sx * sx + sy * sy).sqrt();
+                                if a[at(x) + 3] < 128 { [110, 130, 160] } else { [0, 1, 2].map(|k| (a[at(x) + k] as f32 * lit.max(0.1) * 1.2) as u8) }
+                            }));
+                        }
+                        std::fs::write(format!("{dir}/{l:?}.ppm"), f).expect("запись слоя");
+                    }
+                });
+            }
+        });
+    }
+
+    /// Сколько рисуются слои самого подробного набора. Запускать отдельно: `--ignored`.
+    #[test]
+    #[ignore]
+    fn fine_layers_are_quick() {
+        let t = std::time::Instant::now();
+        let (a, b) = paint_all(FINE, true);
+        println!("слоёв {}, {:?}, цвет {} МБ, свойства {} МБ", ALL.len(), t.elapsed(), a.data.map_or(0, |d| d.len()) >> 20, b.data.map_or(0, |d| d.len()) >> 20);
+        let next = AtomicUsize::new(0);
+        let mut slow: Vec<(u128, L)> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..8).map(|_| s.spawn(|| std::iter::from_fn(|| ALL.get(next.fetch_add(1, Ordering::Relaxed))).map(|l| (std::time::Instant::now(), layer(*l, FINE, true), l)).map(|(t, _, l)| (t.elapsed().as_millis(), *l)).collect::<Vec<_>>())).collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        slow.sort_by_key(|s| std::cmp::Reverse(s.0));
+        println!("самые долгие, мс: {:?}", &slow[..30]);
     }
 
     /// Размер данных совпадает с тем, что ждёт видеокарта: все слои со всеми уменьшенными копиями.
     #[test]
     fn arrays_are_complete() {
         let side = 256;
-        let (a, b) = paint_all(side);
+        let (a, b) = paint_all(side, true);
         let one: usize = (0..mips(side)).map(|m| (side >> m).pow(2) * 4).sum();
         assert_eq!(a.data.map(|d| d.len()), Some(one * ALL.len()));
         assert_eq!(b.data.map(|d| d.len()), Some(one * ALL.len()));
