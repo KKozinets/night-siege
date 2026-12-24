@@ -634,6 +634,10 @@ fn list(p: &mut ChildSpawnerCommands, f: &Fonts, found: &[Found]) {
         };
         p.spawn(Node { flex_shrink: 0.0, ..row(28.0) }).with_children(|p| {
             let mut e = p.spawn(item(f, l.name.clone(), 32.0, Press::Join(l.addr)));
+            if !f.touch {
+                // В короткое имя трудно попасть мышью, а пояснения так стоят столбцом.
+                e.insert(Node { min_width: px(200), ..default() });
+            }
             if !l.can_join() {
                 e.insert(InteractionDisabled);
             }

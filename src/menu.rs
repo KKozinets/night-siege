@@ -164,7 +164,7 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, (back
         });
         p.spawn((Page::Saves, Inset, full())).with_children(|p| {
             p.spawn(title(&f, "СОХРАНЕНИЯ"));
-            p.spawn((Saved, Scroll, Node { width: px(f.pick(1500.0, 1344.0)), height: px(f.pick(700.0, 520.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(24.0, 8.0)), overflow: Overflow::scroll_y(), ..at(f.left(), f.body()) }));
+            p.spawn((Saved, Scroll, Node { width: px(f.pick(1340.0, 1344.0)), height: px(f.pick(700.0, 520.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(24.0, 8.0)), overflow: Overflow::scroll_y(), ..at(f.left(), f.body()) }));
             p.spawn(low(&f)).with_children(|p| {
                 p.spawn((Label::Error, text(&f, "", TEXT, ALARM)));
                 escape(p, &f, "Назад");
