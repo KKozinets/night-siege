@@ -76,6 +76,8 @@ struct Motion {
     vel: Vec2,
     /// То же числом: на развороте оно до нуля не падает.
     pace: f32,
+    /// Насколько путь идёт вверх или вниз: 1 — ступени.
+    slope: f32,
     /// Насколько это бег, а не шаг, 0..1.
     run: f32,
     /// Высота таза, на какую ногу перенесён вес (1 — левая), разбег рук и толчок вперёд от резкой остановки.
@@ -128,7 +130,7 @@ struct Foot {
 
 impl Motion {
     fn new(at: Vec3, phase: f32) -> Self {
-        Motion { was: at, phase, feet: [Foot::default(); 2], vel: Vec2::ZERO, pace: 0.0, run: 0.0, hip: HIP, sway: 0.0, swing: 0.0, push: 0.0, yaw: f32::NAN, turn: 0.0, side: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hang: 0.0, over: 0.0, rise: 0.0, walk: phase, pound: 0.0, age: 0 }
+        Motion { was: at, phase, feet: [Foot::default(); 2], vel: Vec2::ZERO, pace: 0.0, slope: 0.0, run: 0.0, hip: HIP, sway: 0.0, swing: 0.0, push: 0.0, yaw: f32::NAN, turn: 0.0, side: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hang: 0.0, over: 0.0, rise: 0.0, walk: phase, pound: 0.0, age: 0 }
     }
 }
 
@@ -176,13 +178,15 @@ enum What {
     Turn,
     Back,
     Side,
+    /// Идёт на глаза по настоящей земле, ступеням или склону, мгновения стоят там, где были.
+    Climb,
 }
 impl Strobe {
     /// `fresh,chase,90,1.0,0.07`: кто, что делает, поворот в градусах, первое мгновение, промежуток.
     pub fn named(v: &str) -> Option<Self> {
         let [who, act, turn, from, gap] = v.split(',').collect::<Vec<_>>().try_into().ok()?;
         let breed = if who == "man" { None } else { Some(BREEDS.into_iter().find(|b| format!("{b:?}").to_lowercase() == who)?) };
-        let act = [("walk", What::Walk), ("chase", What::Chase), ("start", What::Start), ("stop", What::Stop), ("turn", What::Turn), ("back", What::Back), ("side", What::Side)].into_iter().find(|a| a.0 == act)?.1;
+        let act = [("walk", What::Walk), ("chase", What::Chase), ("start", What::Start), ("stop", What::Stop), ("turn", What::Turn), ("back", What::Back), ("side", What::Side), ("climb", What::Climb)].into_iter().find(|a| a.0 == act)?.1;
         Some(Strobe { breed, act, turn: turn.parse::<f32>().ok()?.to_radians(), from: from.parse().ok()?, gap: gap.parse().ok()? })
     }
 }
@@ -592,7 +596,7 @@ fn joints(f: &Motion, p: &Pose, tall: Vec3) -> Joints {
     for k in 0..2 {
         let s = if k == 0 { -1.0f32 } else { 1.0 };
         let (to, turn) = local(k);
-        let (mut thigh, mut bend) = leg_to(to - seat - joint(k), turn * Vec3::NEG_Z);
+        let (mut thigh, mut bend) = leg_to(to - seat - joint(k), turn * Vec3::new(0.0, -0.3, -1.0));
         let mut foot = turn * rx(f.feet[k].pitch);
         if f.feet[k].air.is_some() {
             // В воздухе носок висит не дальше, чем пускает щиколотка.
@@ -663,7 +667,7 @@ fn tread(f: &mut Motion, p: &Pose, way: f32, dt: f32, tall: f32, ground: &dyn Fn
     let (speed, run) = (f.pace, f.run);
     let dir = f.vel / speed.max(0.3);
     let low = 1.0 - 0.25 * f.low;
-    let (cycle, duty) = (pair(speed, own.step) * tall * low, duty(speed));
+    let (cycle, duty) = (pair(speed, own.step) * tall * low * (1.0 - 0.42 * f.slope.max(0.0) - 0.55 * (-f.slope).max(0.0)), duty(speed));
     let stand = cycle * duty * soft(speed / 0.5);
     let turn = Quat::from_rotation_y(f.yaw);
     // Опора под тазом в покое: у каждого своя стойка, у присевшего одна нога впереди.
@@ -728,19 +732,23 @@ fn tread(f: &mut Motion, p: &Pose, way: f32, dt: f32, tall: f32, ground: &dyn Fn
                 (foot.air, foot.from, foot.tip) = (Some(0.0), foot.at, foot.pitch);
             }
         }
-        let ahead = 0.44 - 0.10 * run;
+        // Вверх нога ставится далеко впереди, вниз — прямо под собой.
+        let ahead = 0.44 - 0.10 * run + 0.34 * f.slope;
         if let Some(s) = foot.air {
             let left = if u > duty { 1.0 - u + on } else { (1.0 - duty) * (1.0 - s) };
             let s = (s + (1.0 - s) * on / left.max(on).max(1e-5)).min(1.0);
             // Больная нога не забегает вперёд, её подтаскивают.
-            let short = (0.4 * weak * stand).min((0.6 * tall - (1.0 - ahead) * stand).max(0.0));
+            let short = (0.4 * weak * stand * (1.0 - f.slope.max(0.0))).min((0.6 * tall - (1.0 - ahead) * stand).max(0.0));
             let lead = dir * (ahead * stand - short + (1.0 - s) * (1.0 - duty) * cycle * soft(speed / 0.5));
             let mut to = g + Vec3::new(lead.x, 0.0, lead.y);
+            // На склоне земля впереди выше или ниже той, что под телом.
+            to.y = p.at.y + f.slope * (to - p.at).xz().dot(dir);
             to.y = ground(to);
             let high = if p.alive || p.breed == Breed::Fresh { 0.075 } else { 0.05 } * (1.0 - 0.8 * weak) + 0.24 * run;
             let e = soft(s);
             foot.at = foot.from.lerp(to, e) + Vec3::Y * high * tall * (PI * s.powf(0.8)).sin();
-            foot.at.y = foot.at.y.max(mix(foot.from.y, to.y, e)) + (to.y - foot.from.y).max(0.0) * 0.6 * (PI * s).sin();
+            // На ступень нога поднимается раньше, чем идёт вперёд, со ступени опускается позже.
+            foot.at.y += (0.45 * (to.y - foot.from.y)).max(0.12 * (foot.from.y - to.y)) * (PI * s).sin();
             foot.yaw += wrap(faces[k] - foot.yaw) * (dt * 14.0).min(1.0);
             let land = (0.20 - 0.10 * run) * (1.0 - weak) * soft(speed);
             foot.pitch = mix(foot.tip, land, soft(s * 1.15)) - (0.55 * run + 0.25 * weak) * (PI * (s / 0.7).min(1.0)).sin();
@@ -783,6 +791,7 @@ fn pose(f: &mut Motion, p: &mut Pose, dt: f32, ground: &dyn Fn(Vec3) -> f32) -> 
     ease(&mut f.over, f32::from(u8::from(p.ledge && !p.flat)), 7.0);
     let gone = Vec2::new(p.at.x - f.was.x, p.at.z - f.was.z);
     let way = gone.length();
+    let rose = p.at.y - f.was.y;
     f.was = p.at;
     if way >= 1.5 {
         f.feet.iter_mut().for_each(|k| k.at = p.at);
@@ -790,6 +799,7 @@ fn pose(f: &mut Motion, p: &mut Pose, dt: f32, ground: &dyn Fn(Vec3) -> f32) -> 
         let was = f.vel;
         f.vel += (gone / dt - f.vel) * if f.age <= 2 { 1.0 } else { 1.0 - (-14.0 * dt).exp() };
         f.pace += (way / dt - f.pace) * if f.age <= 2 { 1.0 } else { 1.0 - (-14.0 * dt).exp() };
+        ease(&mut f.slope, if way > 0.3 * dt { (rose / way).clamp(-1.0, 1.0) } else { 0.0 }, 6.0);
         // Резко встал — плечи ещё летят вперёд.
         let nose = Vec2::new(-f.yaw.sin(), -f.yaw.cos());
         let slow = if fresh { 0.0 } else { (was - f.vel).dot(nose) / dt };
@@ -1030,23 +1040,43 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             }
         }
         // Каждая стопа ставится на свою ступеньку. Дальним хватает высоты под телом.
-        let (base, near) = (p.at.y, f.lod == 0);
+        let near = f.lod == 0;
         let ground = |q: Vec3| {
             if !near {
-                return base;
+                return q.y;
             }
-            let up = s.rise([q.x, base, q.z]);
-            if up.abs() < 0.7 { base + up } else { base }
+            let w = s.world();
+            let get = |c| w.get(c);
+            // Точка чуть выше пояса: ступень впереди может быть выше той, на которой тело.
+            let from = [q.x, q.y + 0.6, q.z];
+            let Some(y) = world::ground::surface(&get, from) else { return q.y };
+            let stair = world::ground::under(&get, from, 2).is_some_and(|c| w.get(c) == world::B::Stair);
+            // На стену и мебель рядом с телом нога не лезет.
+            if (y - q.y).abs() > if stair { 1.1 } else { 0.55 } {
+                return q.y;
+            }
+            // Лестница нарисована досками по четверти блока, а её склон идёт через их середины.
+            if stair { (y * 4.0).round() / 4.0 } else { y }
+        };
+        let live = |act: &Act, t: f32| {
+            let mut q = act.at(t, &p);
+            if act.what == What::Climb {
+                // Сначала вниз, потом вверх, пока не найдётся земля.
+                let at = q.at;
+                let w = s.world();
+                q.at.y = (0..6).chain((-5..0).rev()).find_map(|d| world::ground::surface(&|c| w.get(c), [at.x, at.y - d as f32, at.z]).filter(|y| (y - at.y + d as f32).abs() < 1.2)).unwrap_or(at.y);
+            }
+            q
         };
         // Проверочная фигура проживает своё движение до нужной секунды и застывает.
         if let (Some(act), 0) = (&act, f.m.age) {
-            f.m.was = act.at(0.0, &p).at;
+            f.m.was = live(act, 0.0).at;
             for k in 0..=(act.until * 60.0) as u32 {
-                pose(&mut f.m, &mut act.at(k as f32 / 60.0, &p), 1.0 / 60.0, &ground);
+                pose(&mut f.m, &mut live(act, k as f32 / 60.0), 1.0 / 60.0, &ground);
             }
         }
         let placed = match &act {
-            Some(act) => pose(&mut f.m, &mut act.at(act.until, &p), 0.0, &ground),
+            Some(act) => pose(&mut f.m, &mut live(act, act.until), 0.0, &ground),
             None => pose(&mut f.m, &mut p, dt, &ground),
         };
         let mut set = |e: Entity, t: Transform| {
@@ -1072,8 +1102,11 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
         let me = &now.people[now.k];
         let ahead = Quat::from_rotation_y(me.yaw);
         for k in 0..10u32 {
-            let off = Vec3::new((k as f32 - 4.5) * 1.15, 0.0, -6.0);
-            let run = s.act != What::Walk;
+            let climb = s.act == What::Climb;
+            if climb && k > 5 {
+                break;
+            }
+            let run = s.act != What::Walk && s.gap < 0.5;
             let breed = s.breed.unwrap_or_default();
             let kind = match breed {
                 Breed::Hurt => 0.55,
@@ -1081,13 +1114,14 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
                 Breed::Heavy => 0.78,
                 _ => 1.0,
             };
-            // Крайние видны под углом: каждую доворачиваем, чтобы все были сняты с одной стороны.
-            let yaw = me.yaw + PI + s.turn + off.x.atan2(off.z) - PI * off.x.signum();
-            let p = Pose { at: Vec3::from(me.p) + ahead * off, yaw, pitch: 0.0, reach: run && s.breed.is_some(), prey: None, flat: false, crawl: false, blow: 0.0, walk: 0.0, crouch: false, stun: false, alive: s.breed.is_none(), breed, lame: false, asleep: false, rung: None, ledge: false, gun: false, armed: false, seed: 6, time: 0.0 };
             let pace = match s.breed {
                 None => if run { 4.4 } else { 1.8 },
                 Some(_) => kind * if run { 2.8 } else { 1.15 },
             };
+            let off = if climb { Vec3::new([-0.8, 0.8][k as usize % 2], 0.0, pace * s.gap * k as f32 - 8.0) } else { Vec3::new((k as f32 - 4.5) * 1.15, 0.0, -6.0) };
+            // Крайние видны под углом: каждую доворачиваем, чтобы все были сняты с одной стороны.
+            let yaw = me.yaw + PI + s.turn + if climb { 0.0 } else { off.x.atan2(off.z) - PI * off.x.signum() };
+            let p = Pose { at: Vec3::from(me.p) + ahead * off, yaw, pitch: 0.0, reach: run && s.breed.is_some(), prey: None, flat: false, crawl: false, blow: 0.0, walk: 0.0, crouch: false, stun: false, alive: s.breed.is_none(), breed, lame: false, asleep: false, rung: None, ledge: false, gun: false, armed: false, seed: 6, time: 0.0 };
             let who = if s.breed.is_none() { Who::Person(90 + 4 * k as usize) } else { Who::Body(SHOW + 26 * k) };
             show(who, breed, p, false, None, 0.0, Some(Act { what: s.act, pace, until: s.from + s.gap * k as f32 }), &mut commands, &mut places);
         }
@@ -1286,6 +1320,14 @@ mod tests {
     }
     /// Тело вида breed делает своё движение secs секунд, 60 кадров в секунду.
     fn play(breed: Option<Breed>, what: What, pace: f32, secs: f32, seed: u32) -> Vec<Seen> {
+        play_on(breed, what, pace, secs, seed, 0.0)
+    }
+    /// Высота ступеней по четверти блока: slope 1 — вверх, -1 — вниз.
+    fn boards(q: Vec3, slope: f32) -> f32 {
+        let along = q.dot(Quat::from_rotation_y(0.7) * Vec3::NEG_Z) * slope;
+        (along * 4.0).round() / 4.0
+    }
+    fn play_on(breed: Option<Breed>, what: What, pace: f32, secs: f32, seed: u32, slope: f32) -> Vec<Seen> {
         let act = Act { what, pace, until: secs };
         let alive = breed.is_none();
         let end = Pose { at: Vec3::ZERO, yaw: 0.7, pitch: 0.0, reach: !alive && pace > 2.0, prey: None, flat: false, crawl: false, blow: 0.0, walk: 0.0, crouch: false, stun: false, alive, breed: breed.unwrap_or_default(), lame: false, asleep: false, rung: None, ledge: false, gun: false, armed: false, seed, time: 0.0 };
@@ -1293,7 +1335,8 @@ mod tests {
         (0..(secs * 60.0) as u32)
             .map(|k| {
                 let mut p = act.at(k as f32 / 60.0, &end);
-                let placed = pose(&mut m, &mut p, 1.0 / 60.0, &|_| 0.0);
+                p.at.y = p.at.dot(Quat::from_rotation_y(0.7) * Vec3::NEG_Z) * slope;
+                let placed = pose(&mut m, &mut p, 1.0 / 60.0, &|q| boards(q, slope));
                 let down = |k: usize, z: f32| {
                     let chain = [Part::Pelvis as usize, Part::ThighL as usize + k, Part::ShinL as usize + k, Part::FootL as usize + k];
                     placed.root.transform_point(chain.iter().rev().fold(Vec3::new(0.0, -ANKLE, z), |v, &i| placed.parts[i].transform_point(v)))
@@ -1304,7 +1347,7 @@ mod tests {
     }
     /// Все, кто ходит, и с какой скоростью: шагом и в погоне.
     fn walkers() -> Vec<(Option<Breed>, f32)> {
-        let mut all = vec![(None, 1.8), (None, 4.4)];
+        let mut all = vec![(None, 1.8), (None, 4.4), (Some(Breed::Hurt), 0.3)];
         for b in BREEDS {
             let k = match b {
                 Breed::Hurt => 0.55,
@@ -1332,6 +1375,26 @@ mod tests {
                             // На плоской стопе не скользит ничего, на носке — носок.
                             let slip = a.toe[k].xz().distance(b.toe[k].xz()).min(a.heel[k].xz().distance(b.heel[k].xz()));
                             assert!(slip < 0.006, "{breed:?} {pace}: опорная нога {k} сдвинулась на {slip}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// На лестнице опорная нога стоит на своей ступени и достаёт до неё, вверх и вниз.
+    #[test]
+    fn feet_keep_to_stairs() {
+        for slope in [1.0, -1.0] {
+            for (breed, pace) in walkers() {
+                let seen = play_on(breed, What::Walk, pace, 4.0, 3, slope);
+                for s in &seen[90..] {
+                    for k in 0..2 {
+                        let foot = &s.m.feet[k];
+                        if foot.air.is_none() {
+                            assert!((foot.at.y - boards(foot.at, slope)).abs() < 0.13, "{breed:?} {pace} {slope}: нога {k} не на ступени: {} и {}", foot.at.y, boards(foot.at, slope));
+                            let gap = s.toe[k].y.min(s.heel[k].y) - foot.at.y;
+                            assert!(gap.abs() < 0.12, "{breed:?} {pace} {slope}: нога {k} не достаёт до ступени на {gap}");
                         }
                     }
                 }
