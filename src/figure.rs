@@ -792,16 +792,19 @@ impl Dress {
 
 /// Кисть под запястьем. curl — насколько согнуты пальцы, 0 — ладонь прямая, 1.6 — кулак. s: −1 левая, 1 правая.
 pub fn hand(l: &mut Lumps, s: f32, skin: Ink, curl: f32, claw: bool) {
+    if !claw {
+        return palm(l, s, skin, curl);
+    }
     l.rod([0.0, -0.205, 0.0], [0.0, -0.25, 0.0], 0.025, 0.026, 0.012, skin);
     l.slab([0.0, -0.288, 0.0], [0.0145, 0.044, 0.04], 0.013, 0.016, skin);
-    let nail = if claw { Ink::new([0.05, 0.04, 0.025], Stuff::Rubber) } else { Ink::new([skin.color[0] * 1.1, skin.color[1] * 1.05, skin.color[2]], Stuff::Flesh).rough(0.35) };
+    let nail = Ink::new([0.05, 0.04, 0.025], Stuff::Rubber);
     // Пальцы сгибаются к ладони, она смотрит на тело.
     for k in 0..4 {
         let z = -0.03 + k as f32 * 0.0195;
         let long = [0.036, 0.041, 0.039, 0.031][k];
-        let spread = (k as f32 - 1.5) * if claw { 0.14 } else { 0.03 };
+        let spread = (k as f32 - 1.5) * 0.14;
         let mut p = [0.0, -0.325, z];
-        let mut a = 0.12 + if claw { (k as f32 * 2.3).sin().abs() * 0.3 } else { 0.0 };
+        let mut a = 0.12 + (k as f32 * 2.3).sin().abs() * 0.3;
         for j in 0..3 {
             let len = long * [1.0, 0.72, 0.6][j];
             let q = [p[0] - s * a.sin() * len, p[1] - a.cos() * len, p[2] + spread * len];
@@ -817,6 +820,67 @@ pub fn hand(l: &mut Lumps, s: f32, skin: Ink, curl: f32, claw: bool) {
     let (b, c) = ([-s * 0.012, -0.295, -0.052], [-s * (0.016 + 0.022 * curl.min(1.0)), -0.328, -0.056 + 0.016 * curl.min(1.0)]);
     l.rod([0.0, -0.262, -0.026], b, 0.0145, 0.0115, 0.01, skin);
     l.rod(b, c, 0.0108, 0.009, 0.004, skin);
+}
+
+/// Кисть живого человека: костяшки, сухожилия, подушечки ладони, ногти. Пальцы раздельные.
+fn palm(l: &mut Lumps, s: f32, skin: Ink, curl: f32) {
+    if !crate::canvas::phone() {
+        l.fine = 0.7;
+    }
+    let nail = Ink::new([skin.color[0] * 1.22, skin.color[1] * 1.2, skin.color[2] * 1.18], Stuff::Flesh).rough(0.3);
+    let red = Ink::new([skin.color[0] * 0.98, skin.color[1] * 0.78, skin.color[2] * 0.74], Stuff::Flesh);
+    l.rod([0.0, -0.238, 0.0], [0.0, -0.258, 0.0], 0.0235, 0.025, 0.012, skin);
+    l.slab([0.0, -0.287, 0.001], [0.0125, 0.042, 0.038], 0.012, 0.018, skin);
+    // Подушечки у большого пальца и под мизинцем.
+    l.ball([-s * 0.010, -0.282, -0.022], [0.013, 0.027, 0.017], 0.010, skin);
+    l.ball([-s * 0.008, -0.284, 0.024], [0.011, 0.030, 0.013], 0.010, skin);
+    let z = |k: usize| -0.0305 + k as f32 * 0.0202;
+    for k in 0..4 {
+        // Сухожилие от запястья к костяшке.
+        l.rod([s * 0.010, -0.258, z(k) * 0.45], [s * 0.0125, -0.318, z(k)], 0.003, 0.0045, 0.009, skin);
+    }
+    for k in 0..4 {
+        let z = z(k);
+        let long = [0.037, 0.042, 0.039, 0.030][k];
+        let thick = [1.0, 1.04, 1.0, 0.86][k];
+        let drop = [0.002, 0.0, 0.002, 0.007][k];
+        let mut p = [s * 0.001, -0.325 + drop, z];
+        // Согнутые пальцы чуть сходятся к середине ладони.
+        let lean = -(k as f32 - 1.4) * 0.05 * curl.min(1.5);
+        let mut a = 0.12_f32;
+        l.ball([s * 0.0045, p[1] + 0.002, z], [0.0098 * thick, 0.0108, 0.0094 * thick], 0.006, skin);
+        for j in 0..3 {
+            let len = long * [1.0, 0.70, 0.58][j];
+            let q = [p[0] - s * a.sin() * len, p[1] - a.cos() * len, p[2] + lean * len];
+            let r = [0.0090, 0.0081, 0.0072][j] * thick;
+            l.rod(p, q, r, r * 0.94, 0.0016, skin);
+            // Наружу от сгиба: там сустав и ноготь.
+            let back = |t: f32, h: f32| [p[0] + (q[0] - p[0]) * t + s * a.cos() * h, p[1] + (q[1] - p[1]) * t - a.sin() * h, p[2] + (q[2] - p[2]) * t];
+            if j < 2 {
+                let c = back(1.0, r * 0.22);
+                l.ball(c, [r * 1.02; 3], 0.003, skin);
+                l.dye(back(1.0, r * 1.1), [0.0055; 3], red).rag(0.002);
+            } else {
+                l.ball(back(0.80, r * 0.80), [0.0024, 0.0068, 0.0050 * thick], 0.0006, nail).tip(0.0, 0.0, -s * a);
+            }
+            p = q;
+            a += curl * [0.75, 0.95, 0.6][j];
+        }
+    }
+    // Большой палец: в кулаке ложится поперёк остальных.
+    let bent = (curl - 1.5).clamp(0.0, 0.5) * 2.0;
+    let mix = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * bent);
+    let k = curl.min(1.0);
+    let b: [f32; 3] = mix([-s * 0.014, -0.292, -0.051], [-s * 0.030, -0.302, -0.047]);
+    let c: [f32; 3] = mix([-s * (0.016 + 0.018 * k), -0.324, -0.058 + 0.012 * k], [-s * 0.043, -0.334, -0.033]);
+    let d: [f32; 3] = mix([-s * (0.020 + 0.030 * k), -0.348, -0.055 + 0.022 * k], [-s * 0.045, -0.345, -0.006]);
+    l.rod([-s * 0.004, -0.262, -0.026], b, 0.0140, 0.0118, 0.010, skin);
+    l.rod(b, c, 0.0108, 0.0098, 0.003, skin);
+    l.ball(c, [0.0104; 3], 0.003, skin);
+    l.rod(c, d, 0.0098, 0.0082, 0.002, skin);
+    let out = if bent > 0.5 { [-s * 0.0072, -0.001, 0.0] } else { [-s * 0.001, -0.002, -0.0070] };
+    let at: [f32; 3] = std::array::from_fn(|i| c[i] + (d[i] - c[i]) * 0.72 + out[i]);
+    l.ball(at, if bent > 0.5 { [0.0024, 0.0052, 0.0075] } else { [0.0055, 0.0075, 0.0024] }, 0.0006, nail);
 }
 
 /// Лужа крови: плоское пятно с неровным краем.

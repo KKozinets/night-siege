@@ -391,6 +391,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         // Запас, чтобы пучки появились ещё под землёй.
         let sod = sod(&key, 8.0);
         r.sod = sod;
+        r.models = quality.models();
         let (detail, trim, rich) = (detail(&key, d, NEAR), trim(&key, d, NEAR), quality.trim());
         c.jobs.push(Job { key, detail, trim, sod, task: pool.spawn(async move { compute(r.fill(&w), detail, trim, rich) }), ready: None });
     }
