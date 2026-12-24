@@ -5,6 +5,7 @@ import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     mesh_functions::get_tag,
 };
+@if(!PLAIN) import bevy_pbr::render::mesh_view_bindings::lights;
 @if(PLAIN) import bevy_pbr::render::{
     clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
     mesh_view_bindings::{view, lights, clustered_lights},
@@ -112,7 +113,7 @@ fn direct(p: vec4<f32>, n: vec3<f32>, at: vec2<f32>, sky: f32) -> vec3<f32> {
     for (var i = 0u; i < lights.n_directional_lights; i++) {
         let k = dot(n, lights.directional_lights[i].direction_to_light);
         if k > 0.0 {
-            var open = smoothstep(0.55, 0.95, sky);
+            var open = smoothstep(0.74, 1.0, sky);
             if (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u && open > 0.0 {
                 open = fetch_directional_shadow(i, p, n, z, at);
             }
@@ -231,7 +232,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     // Под крышей неба меньше, снизу свет слабее.
-    let open = (sky * sky * 0.6 + sky * 0.4) * (0.72 + 0.28 * pbr.N.y) * mix(1.75, 1.0, smoothstep(0.35, 0.95, sky));
+    let open = (sky * sky * 0.6 + sky * 0.4) * (0.72 + 0.28 * pbr.N.y) * mix(1.75, 1.0, smoothstep(0.35, 0.95, sky)) * (1.0 + 0.24 * dot(pbr.N.xz, lights.directional_lights[0].direction_to_light.xz) * sky);
     pbr.diffuse_occlusion *= max(open, 0.03);
     pbr.specular_occlusion *= open * select(1.0, 0.25, soft);
     // Кожа и ткань у края чуть светлее: свет огибает форму.

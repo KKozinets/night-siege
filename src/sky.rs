@@ -67,6 +67,9 @@ struct Beam;
 #[derive(Component)]
 struct Haze;
 
+/// Во сколько раз пыль реже, чем нужно для той же яркости лучей при обычном свете.
+const THIN: f32 = 0.25;
+
 /// Освещение на данный час.
 #[derive(Clone, Copy, Debug)]
 struct Hour {
@@ -114,7 +117,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
         VolumetricLight,
         CascadeShadowConfigBuilder::default().build(),
     ));
-    commands.spawn((Haze, FogVolume { density_factor: 0.0, absorption: 0.02, scattering: 0.5, scattering_asymmetry: 0.72, ..default() }, Transform::from_scale(Vec3::new(160.0, 70.0, 160.0))));
+    commands.spawn((Haze, FogVolume { density_factor: 0.0, absorption: 0.0, scattering: 0.5, scattering_asymmetry: 0.72, ..default() }, Transform::from_scale(Vec3::new(160.0, 70.0, 160.0))));
 }
 
 /// Тени по настройкам: размер карты, дальность, число ступеней.
@@ -163,10 +166,12 @@ fn update(
     at.translation = eye.0.translation();
     **seen = Visibility::Visible;
     heaven.sky = SkyParams { zenith: zenith.extend(if quality.rich() { 5.0 } else { 3.0 }), horizon: edge.extend(1.0), sun: h.sun.extend(h.day.max(h.dusk * 0.8) * (1.0 - hidden)), moon: h.moon.extend(h.night * (1.0 - hidden)), glow: glow.extend((1.0 - light * 1.4).max(0.0) * (1.0 - hidden)), air: Vec4::new(air.cloud, air.fog, 0.0, 0.0) };
-    if let Some(mut m) = mats.get_mut(&dome.0) {
-        m.last = !quality.rich();
-        m.p = heaven.sky;
-    }
+    // Каждая правка материала заново готовит его для видеокарты, а небо за кадр почти не меняется.
+    if mats.get(&dome.0).is_some_and(|m| m.last == quality.rich() || !m.p.near(&heaven.sky))
+        && let Some(mut m) = mats.get_mut(&dome.0) {
+            m.last = !quality.rich();
+            m.p = heaven.sky;
+        }
 
     let (beam, dir) = &mut *beam;
     let (to, lux, color) = if h.day > 0.0 { (h.sun, 15_500.0 * h.day, mix(glow, Vec3::ONE, 0.12)) } else { (h.moon, 120.0 * h.night, Vec3::new(0.62, 0.74, 1.0)) };
@@ -192,9 +197,10 @@ fn update(
     let reach = film.reach.unwrap_or((quality.reach() * S) as f32);
     // Пыль в воздухе: гуще на заре, ночью её освещает только луна.
     haze.0.translation = eye.0.translation().with_y(33.0);
-    haze.1.density_factor = (0.008 + 0.02 * h.dusk) * (1.0 - hidden);
+    // Пыли мало, а светит она сильно: густая гасила бы даль и всё небо на заре.
+    haze.1.density_factor = (0.008 + 0.02 * h.dusk) * (1.0 - hidden) * THIN;
     haze.1.light_tint = Color::WHITE;
-    haze.1.light_intensity = 0.5;
+    haze.1.light_intensity = 0.5 / THIN;
     if let Some(v) = &mut eye.2 {
         v.ambient_intensity = 0.0;
     }

@@ -81,6 +81,11 @@ fn tilt(n: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
     return normalize(n + cross(vec3(0.0, 1.0, 0.0), n) * d.x - vec3(0.0, d.y, 0.0));
 }
 
+/// Небо со стороны солнца светлее: стены, на которые солнце не попадает, различаются между собой, и дом остаётся объёмным.
+fn toward(n: vec3<f32>, sky: f32, gloom: f32) -> f32 {
+    return 1.0 + 0.24 * dot(n.xz, lights.directional_lights[0].direction_to_light.xz) * sky * (1.0 - 0.8 * gloom);
+}
+
 @if(PLAIN)
 /// Весь прямой свет в точке, без бликов: солнце, лампы и фонарики. sky — сколько неба видно, под крышу солнце не попадает.
 fn direct(p: vec4<f32>, n: vec3<f32>, at: vec2<f32>, sky: f32) -> vec3<f32> {
@@ -89,7 +94,8 @@ fn direct(p: vec4<f32>, n: vec3<f32>, at: vec2<f32>, sky: f32) -> vec3<f32> {
     for (var i = 0u; i < lights.n_directional_lights; i++) {
         let k = dot(n, lights.directional_lights[i].direction_to_light);
         if k > 0.0 {
-            var open = smoothstep(0.55, 0.95, sky);
+            // Без карты теней солнце держится там, где видно всё небо: под кроной и навесом его почти нет.
+            var open = smoothstep(0.74, 1.0, sky);
             if (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u && open > 0.0 {
                 open = fetch_directional_shadow(i, p, n, z, at);
             }
@@ -163,7 +169,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let warm = vec3(1.0, 0.52, 0.2) * lamp * lamp * 0.9 * corner;
     let glow = select(0.0, 3.0, abs(layer - rich.y) < 0.5) + select(0.0, 0.35, abs(layer - rich.z) < 0.5);
     // 0.46 — столько рассеянного света отдаёт шершавая поверхность в стандартном материале.
-    let light = (sun + lights.ambient_color.rgb * open * 0.46) * view.exposure;
+    let light = (sun + lights.ambient_color.rgb * open * toward(n, sky, air.y) * 0.46) * view.exposure;
     var c = vec4(color.rgb * (light + warm + glow), color.a);
     if water || glass {
         // Стекло и вода отражают небо, под острым углом сильнее.
@@ -283,7 +289,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // В комнате глаз привыкает: там рассеянного света больше, чем дал бы один просвет.
     let used = mix(1.75, 1.0, smoothstep(0.35, 0.95, sky));
     let hue = mix(vec3(0.76, 0.66, 0.55), vec3(1.0, 1.02, 1.06), top);
-    pbr.diffuse_occlusion *= max(open * hue * used, vec3(0.03));
+    pbr.diffuse_occlusion *= max(open * hue * used * toward(n, sky, air.y), vec3(0.03));
     pbr.specular_occlusion *= open;
     // Свеча и слизь: тёплый свет, уже посчитанный в вершинах. a = 0 — яркость не зависит от экспозиции.
     let warm = vec3(1.0, 0.52, 0.2) * lamp * lamp * 0.9 * corner;
@@ -301,8 +307,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let high = (0.45 + 0.55 * lights.ambient_color.rgb / max(max(lights.ambient_color.r, lights.ambient_color.g), max(lights.ambient_color.b, 0.0001))) * dot(fog.base_color.rgb, vec3(0.3, 0.5, 0.2)) * 0.62;
         let k = sqrt(saturate(up.y));
         let cloud = 0.85 + 0.3 * noise(vec3(up.xz / (abs(up.y) + 0.25) * 2.0 + p.xz * 0.05, 1.0));
-        // Низко над землёй отражаются дома и заборы, а не небо.
-        let bank = 0.35 + 0.65 * smoothstep(0.02, 0.22, up.y);
+        // Низко над землёй отражаются дома и деревья, а не небо.
+        let bank = 0.28 + 0.72 * smoothstep(0.1, 0.8, up.y);
         let shine = edge * pool * smoothstep(0.4, 1.0, sky);
         pbr.material.base_color = vec4(pbr.material.base_color.rgb * (1.0 - shine) * (1.0 - 0.35 * pool), pbr.material.base_color.a);
         pbr.material.emissive += vec4(mix(fog.base_color.rgb, high, k) * cloud * bank * shine, 0.0);
