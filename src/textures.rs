@@ -1306,9 +1306,10 @@ pub fn paint(l: L, u: f32, v: f32) -> Px {
         }
         L::Slime => {
             let f = fbm(u, v, 5, 4, 75);
-            let vein = step(0.06, 0.0, (fbm(u, v, 4, 4, 76) - 0.5).abs());
-            let mut p = px(mix(mix(rgb(0x2c2a16), rgb(0x59602a), f), rgb(0x9fae3f), vein * 0.8), vein * 0.05 + f * 0.05, 0.15);
-            p.glow = vein * 0.35 + f * 0.08;
+            // Бурая плёнка с тонкими прожилками: живое и мокрое, а не краска.
+            let vein = step(0.035, 0.0, (fbm(u, v, 6, 4, 76) - 0.5).abs()) * step(0.35, 0.65, fbm(u, v, 5, 3, 79));
+            let mut p = px(mix(mix(rgb(0x33200f), rgb(0x6b5426), f), rgb(0x8a6a34), vein * 0.7), vein * 0.02 + f * 0.05, 0.3);
+            p.glow = vein * 0.03;
             p
         }
         L::Cloth => {

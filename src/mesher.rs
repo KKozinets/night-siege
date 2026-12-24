@@ -3,6 +3,7 @@
 use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home::{self, Mark}, kit::Quad, relief::{self, Shell}, shore};
 use citygen::{Auto, City, Rect, State};
 use std::collections::HashMap;
+use crate::textures::swirl;
 use world::*;
 
 /// Сторона чанка.
@@ -526,7 +527,7 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, deta
                     c[na] += depth;
                     c[ua] += u;
                     c[va] += v;
-                    let b = r.get(c);
+                    let b = clean(r, c);
                     let window = dull(c);
                     if !(full(b) || window) || slim(c) || k.carved(c) || dir == 2 && k.split(c) {
                         continue;
@@ -544,15 +545,134 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, deta
                     if !fine && own.0 < DEEP && own.1 == 0 && f[1] < NY {
                         continue;
                     }
-                    let layer = if window { L::Glass } else if k.painted(c) && b == B::Mark { L::Asphalt } else { rooms.coat(r, b, dir, c).unwrap_or_else(|| face(b, dir, c, &|c| r.get(c))) };
+                    let layer = if window { L::Glass } else if k.painted(c) && b == B::Mark { L::Asphalt } else { rooms.coat(r, b, dir, c).unwrap_or_else(|| face(b, dir, c, &|c| clean(r, c))) };
                     let (sky, lamp, ao) = if fine { corners(r, l, f, ua, va) } else { even(own) };
-                    let glow = if b == B::Slime { [240; 4] } else { lamp };
-                    mask[(v * size[ua] + u) as usize] = Key { layer: layer as u8 + 1, sky, lamp: glow, ao };
+                    mask[(v * size[ua] + u) as usize] = Key { layer: layer as u8 + 1, sky, lamp, ao };
                     any = true;
                 }
             }
             if any {
                 merge((size[ua], size[va]), &mut mask, |u, v, w, h, key| out(Face { dir, depth, u, v, w, h, key }));
+            }
+        }
+    }
+}
+
+/// Чем была клетка, пока её не залило слизью: пол и стена под потёками остаются такими же, как рядом.
+fn clean(r: &Region, c: Cell) -> B {
+    let b = r.get(c);
+    if b != B::Slime {
+        return b;
+    }
+    // Пол или стена, видно по тому, есть ли опора под ногами рядом: над полом пусто, над стеной тоже стена.
+    let wall = full(r.get(up(c)));
+    let near = (1..4i32).flat_map(|n| (-n..=n).flat_map(move |x| [(x, -n), (x, n), (-n, x), (n, x)]));
+    let same = |x: &B| full(*x) && *x != B::Slime && (wall || x.floor());
+    if wall {
+        return [up(c), add(c, [0, -1, 0])].map(|c| r.get(c)).into_iter().find(|b| same(b) && !b.floor()).unwrap_or(B::Wallpaper);
+    }
+    near.map(|(x, z)| r.get(add(c, [x, 0, z]))).find(same).unwrap_or(B::Floor)
+}
+fn up(c: Cell) -> Cell {
+    add(c, [0, 1, 0])
+}
+
+/// Потёки слизи поверх пола и стен: выпуклая плёнка с рваным краем, который не знает о клетках.
+fn slime(r: &Region, l: &Light, level: usize, detail: Detail, m: &mut ChunkMesh) {
+    let y0 = level as i32 * S;
+    let n = if detail.fine() { 14usize } else { 5 };
+    for z in r.z..r.z + S {
+        for x in r.x..r.x + S {
+            for y in y0..(y0 + S).min(NY) {
+                let c = [x, y, z];
+                if r.get(c) != B::Slime {
+                    continue;
+                }
+                let o = [(x - r.x) as f32, (y - y0) as f32, (z - r.z) as f32];
+                for (dir, d) in DIRS.iter().enumerate() {
+                    let f = add(c, *d);
+                    if dir == 3 || full(r.get(f)) || !detail.fine() && l.of(r, f).0 < DEEP && l.of(r, f).1 == 0 {
+                        continue;
+                    }
+                    let (na, ua, va) = axes(dir);
+                    // Залита ли клетка (i, j) вокруг этой в плоскости грани.
+                    let wet: [[f32; 3]; 3] = std::array::from_fn(|j| {
+                        std::array::from_fn(|i| {
+                            let mut q = c;
+                            q[ua] += i as i32 - 1;
+                            q[va] += j as i32 - 1;
+                            f32::from(r.get(q) == B::Slime && !full(r.get(add(q, *d))))
+                        })
+                    });
+                    // Толщина плёнки: в середине залитых клеток большая, к сухим сходит на нет, шум рвёт край.
+                    let thick = |a: f32, b: f32| {
+                        let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+                        let side = |t: f32| if t < 0.5 { (0usize, t + 0.5) } else { (1, t - 0.5) };
+                        let ((i, s), (j, t)) = (side(a), side(b));
+                        let (s, t) = (ease(s), ease(t));
+                        let row = |j: usize| wet[j][i] + (wet[j][i + 1] - wet[j][i]) * s;
+                        let own = row(j) + (row(j + 1) - row(j)) * t;
+                        let (u, v) = ((c[ua] as f32 + a) / 16.0, (c[va] as f32 + b) / 16.0);
+                        let s = (na as u32) * 31 + 5;
+                        let blot = swirl(u, v, 14, s) * 0.5 + swirl(u, v, 31, s + 1) * 0.33 + swirl(u, v, 67, s + 2) * 0.17;
+                        // На стене слизь стекает: пятна вытянуты вниз.
+                        let run = if dir / 2 == 1 { 0.0 } else { (swirl(u, 0.37, 58, s + 3) - 0.5) * 0.5 };
+                        own - 0.74 + (blot - 0.5) * 1.9 + run
+                    };
+                    let step = 1.0 / n as f32;
+                    let h: Vec<f32> = (0..(n + 1) * (n + 1)).map(|k| thick((k % (n + 1)) as f32 * step, (k / (n + 1)) as f32 * step)).collect();
+                    let out = if dir.is_multiple_of(2) { 1.0 } else { -1.0 };
+                    let base = if dir.is_multiple_of(2) { 1.0 } else { 0.0 };
+                    // Плавно от нуля: капля у края круче, дальше почти ровно.
+                    let rise = |t: f32| 0.006 + 0.05 * (t.max(0.0) * 2.2).min(1.0).sqrt() * (0.35 + 0.65 * t.clamp(0.0, 1.0));
+                    let (sky, lamp, ao) = corners(r, l, f, ua, va);
+                    let blend = |v: [u8; 4], a: f32, b: f32| {
+                        let v = v.map(f32::from);
+                        let (p, q) = (v[0] + (v[1] - v[0]) * a, v[3] + (v[2] - v[3]) * a);
+                        p + (q - p) * b
+                    };
+                    let spot = |a: f32, b: f32, t: f32| -> (V3, V3, [f32; 2], [u8; 4]) {
+                        let mut p = [0.0; 3];
+                        (p[na], p[ua], p[va]) = (base + out * rise(t), a, b);
+                        let p: V3 = std::array::from_fn(|i| p[i] + o[i]);
+                        let e = 0.06;
+                        let (du, dv) = (rise(thick(a + e, b)) - rise(thick(a - e, b)), rise(thick(a, b + e)) - rise(thick(a, b - e)));
+                        let mut q = [0.0; 3];
+                        (q[na], q[ua], q[va]) = (out, -du / (2.0 * e), -dv / (2.0 * e));
+                        let len = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt();
+                        (p, q.map(|v| v / len), spread_uv(p, dir, L::Slime.span()), [blend(sky, a, b) as u8, blend(lamp, a, b) as u8, (blend(ao, a, b) * 85.0) as u8, L::Slime as u8])
+                    };
+                    for j in 0..n {
+                        for i in 0..n {
+                            let at = |k: usize| (i + usize::from(k == 1 || k == 2), j + usize::from(k >= 2));
+                            let h4: [f32; 4] = std::array::from_fn(|k| h[at(k).1 * (n + 1) + at(k).0]);
+                            if h4.iter().all(|h| *h <= 0.0) {
+                                continue;
+                            }
+                            // Многоугольник там, где плёнка есть: углы и точки, где она кончается.
+                            let mut ring4 = vec![];
+                            for k in ring(dir).into_iter().zip(ring(dir).into_iter().cycle().skip(1)) {
+                                let (p, q) = (at(k.0), at(k.1));
+                                let (a, b) = (h4[k.0], h4[k.1]);
+                                let place = |p: (usize, usize)| (p.0 as f32 * step, p.1 as f32 * step);
+                                let (pa, pb) = (place(p), place(q));
+                                if a > 0.0 {
+                                    ring4.push((pa.0, pa.1, a));
+                                }
+                                if (a > 0.0) != (b > 0.0) {
+                                    // Доля от меньшего номера к большему: у соседних квадратов точка одна и та же.
+                                    let t = a / (a - b);
+                                    ring4.push((pa.0 + (pb.0 - pa.0) * t, pa.1 + (pb.1 - pa.1) * t, 0.0));
+                                }
+                            }
+                            let all: Vec<_> = ring4.into_iter().map(|(a, b, t)| spot(a, b, t)).collect();
+                            for k in (1..all.len().saturating_sub(1)).step_by(2) {
+                                let v = [all[0], all[k], all[k + 1], all[(k + 2).min(all.len() - 1)]];
+                                m.solid.patch(v.map(|v| v.0), v.map(|v| v.1), v.map(|v| v.2), v.map(|v| v.3));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1178,6 +1298,7 @@ pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; 
     std::array::from_fn(|level| {
         let mut m = ChunkMesh::default();
         faces(r, &l, &k, &rooms, level, detail, &shut, |f| emit(&mut m, f));
+        slime(r, &l, level, detail, &mut m);
         shapes(r, &l, &k, level, detail, trim, lite, &shut, &mut m);
         autos(r, &l, level, if !fine { Lod::Far } else if r.models && matches!(trim, Trim::Full(_)) { Lod::Rich } else if rich { Lod::Full } else { Lod::Plain }, &mut m);
         relief::build(r, &l, &k, level, detail, rich, &mut m);

@@ -97,7 +97,11 @@ impl Block {
         self.at = at.into();
         self
     }
-    /// Больше граней у трубок.
+    pub fn lift(mut self, y: f32) -> Self {
+        self.at.y += y;
+        self
+    }
+    /// Больше граней у трубок и шаров.
     pub fn round(mut self) -> Self {
         self.round = true;
         self
@@ -274,20 +278,19 @@ impl Solid {
                 }
             }
             Form::Ball => {
-                const ROWS: usize = 8;
-                const COLS: usize = 12;
+                let (rows, cols) = if b.round { (16, 28) } else { (8, 12) };
                 let mut old: Vec<u32> = vec![];
-                for r in 0..=ROWS {
-                    let (sr, cr) = (r as f32 / ROWS as f32 * TAU / 2.0).sin_cos();
-                    let ring: Vec<u32> = (0..COLS)
+                for r in 0..=rows {
+                    let (sr, cr) = (r as f32 / rows as f32 * TAU / 2.0).sin_cos();
+                    let ring: Vec<u32> = (0..cols)
                         .map(|i| {
-                            let (s, c) = (i as f32 / COLS as f32 * TAU).sin_cos();
+                            let (s, c) = (i as f32 / cols as f32 * TAU).sin_cos();
                             let n = Vec3::new(c * sr, cr, s * sr);
                             put(self, n * b.size * 0.5, n / b.size.max(Vec3::splat(1e-4)), 1.0)
                         })
                         .collect();
                     for i in 0..old.len() {
-                        let j = (i + 1) % COLS;
+                        let j = (i + 1) % cols;
                         self.quad([old[i], old[j], ring[j], ring[i]]);
                     }
                     old = ring;

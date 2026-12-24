@@ -152,6 +152,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let sky = f32(tag & 255u) / 255.0;
     let flash = f32((tag >> 8u) & 255u) / 255.0;
     let seed = f32((tag >> 16u) & 255u);
+    let sought = f32((tag >> 24u) & 1u);
     // Место точки в самой модели: рисунок не плывёт, когда рука двигается.
     let q = vec3(in.uv, in.uv_b.x);
     let stuff = i32(in.uv_b.y + 0.5);
@@ -240,7 +241,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if soft {
         pbr.diffuse_occlusion *= 1.0 + rim * 0.7;
     }
-    pbr.material.emissive = vec4(vec3(0.5, 0.03, 0.015) * flash * (0.35 + rim), 0.0);
+    pbr.material.emissive = vec4(vec3(0.5, 0.03, 0.015) * flash * (0.35 + rim) + (c * 0.35 + vec3(0.30, 0.27, 0.20) * rim) * sought, 0.0);
 
     var out: FragmentOutput;
     @if(PLAIN)

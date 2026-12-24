@@ -246,6 +246,12 @@ impl Game {
             mid(self.nav.cells[spots[k % spots.len()] as usize])
         };
         self.players.push(Player { yaw: self.open_side(p), ..Player::new(p, &self.rules) });
+        for (i, n) in self.rules.loot.carry.clone() {
+            self.gain(k, i, n);
+            if self.players[k].weapon.is_none() && self.rules.weapon(i).is_some_and(|w| w.equip) {
+                self.players[k].weapon = Some(i);
+            }
+        }
         self.read_letter(k);
         self.horde.join();
         self.say(k, self.goal().to_string());

@@ -157,6 +157,10 @@ pub fn tag(sky: f32, flash: f32, seed: u8) -> MeshTag {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u32;
     MeshTag::new(byte(sky) | byte(flash) << 8 | u32::from(seed) << 16)
 }
+/// Та же метка у вещи, которую ищут: её край светлее, и на полу она не теряется.
+pub fn sought(t: MeshTag) -> MeshTag {
+    MeshTag::new(t.value | 1 << 24)
+}
 
 /// Простые текстуры в настройках делают простыми и фигуры.
 fn simple(quality: Res<Quality>, skin: Res<ModelSkin>, mut all: ResMut<Assets<ModelMaterial>>) {
