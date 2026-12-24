@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use world::*;
 
 const DAY: f32 = 24.0 * HOUR;
-const DT: f32 = 0.05;
+/// Шаг как в настоящей партии: `net::HZ` раз в секунду.
+const DT: f32 = 1.0 / 30.0;
 
 #[derive(Clone)]
 struct Args {
@@ -154,7 +155,7 @@ fn play(seed: u64, a: &Args) -> Row {
             r.at.push((now, g.time));
         }
         n += 1;
-        if a.saves && g.end.is_none() && (now != was || n.is_multiple_of(1200)) {
+        if a.saves && g.end.is_none() && (now != was || n.is_multiple_of(1800)) {
             match reload(&g, &mind) {
                 Ok(x) => (g, mind) = x,
                 Err(e) => {
@@ -164,7 +165,7 @@ fn play(seed: u64, a: &Args) -> Row {
                 }
             }
         }
-        if a.log && n.is_multiple_of(if now == Stage::Gather { 100 } else { 20 }) {
+        if a.log && n.is_multiple_of(if now == Stage::Gather { 150 } else { 30 }) {
             for (k, p) in g.players.iter().enumerate() {
                 println!("{:5.0} {} {k}: {} «{}» hp {:.0} вода {:.0} силы {:.0} груз {:.0}, гонятся {}, {}; рядом {}", g.time, stage_name(now), place(&g, k), p.log.back().map_or("", |l| l.1.as_str()), p.hp, p.water, p.stamina, p.kg(&g.rules), g.horde.hunted(), bots[k].plan(), close(&g, k));
             }

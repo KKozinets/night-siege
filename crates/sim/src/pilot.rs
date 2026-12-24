@@ -115,7 +115,9 @@ impl Pilot {
         }
         let door = *g.c.field.armory.last()?;
         let boxes = g.c.boxes.iter().filter(|b| b.1 == citygen::Kind::Army && matches!(g.c.w.get(b.0), B::Locker | B::Crate) && flat(core(b.0), core(door)) < 7.5);
-        boxes.map(|b| b.0).filter(|c| !g.opened.contains(c) && !self.shut.contains(c)).min_by(|a, b| dist(mid(*a), me.p).total_cmp(&dist(mid(*b), me.p)))
+        // Что осталось в открытом шкафу, он видел: за автоматом и патронами возвращается, когда выложит лишнее.
+        let left = |c: &Cell| g.loot.get(c).is_some_and(|v| v.iter().any(|i| *i == Item::Rifle && me.has(Item::Rifle) == 0 || *i == Item::Ammo545));
+        boxes.map(|b| b.0).filter(|c| (!g.opened.contains(c) || left(c)) && !self.shut.contains(c)).min_by(|a, b| dist(mid(*a), me.p).total_cmp(&dist(mid(*b), me.p)))
     }
 
     /// Ближний ящик, где ещё лежит ключ от оружейной.
@@ -248,11 +250,12 @@ impl Pilot {
         let me = &g.players[k];
         let take = match self.want {
             Some(w) => flat(mid(w.1), me.p) < 6.0 && me.room(&g.rules) - me.litres(&g.rules) < g.rules.item(item_of(w.0)).l,
-            None => g.stage() == Stage::Clear && self.armory(g, k).is_some_and(|c| flat(core(c), me.p) < 6.0) && me.room(&g.rules) - me.litres(&g.rules) < if me.has(Item::Rifle) > 0 { 2.0 } else { 6.0 },
+            None => g.stage() == Stage::Clear && self.armory(g, k).is_some_and(|c| flat(core(c), me.p) < 6.0) && me.room(&g.rules) - me.litres(&g.rules) < if me.has(Item::Rifle) > 0 { 2.0 } else { g.rules.item(Item::Rifle).l + 1.0 },
         };
         if take {
             let kept = |i: Item| Some(i) == me.weapon || matches!(i, Item::Bandage | Item::Medkit | Item::Backpack | Item::Magneto | Item::Jacket | Item::Vest | Item::Rifle | Item::Ammo545);
-            i.drop = ALL_ITEMS.into_iter().filter(|i| me.has(*i) > 0 && !kept(*i) && g.rules.item(*i).l > 0.0).max_by(|a, b| g.rules.item(*a).l.total_cmp(&g.rules.item(*b).l)).map(|i| (i, 1));
+            let spare = |i: Item| if matches!(i, Item::Rifle | Item::Bandage | Item::Medkit) { me.has(i) > 2 - u32::from(i == Item::Rifle) } else { me.has(i) > 0 };
+            i.drop = ALL_ITEMS.into_iter().filter(|i| spare(*i) && (!kept(*i) || matches!(i, Item::Rifle | Item::Bandage | Item::Medkit) || Some(*i) == me.weapon && me.has(Item::Rifle) > 0 && *i != Item::Rifle && g.rules.weapon(*i).is_some_and(|w| w.gun())) && g.rules.item(*i).l > 0.0).max_by(|a, b| g.rules.item(*a).l.total_cmp(&g.rules.item(*b).l)).map(|i| (i, 1));
         }
         i
     }

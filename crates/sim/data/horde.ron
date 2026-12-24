@@ -36,7 +36,7 @@
         (name: "поликлиника", room: 60.0),
         (name: "полиция", room: 55.0, breed: Some(Police)),
         (name: "опорный пункт", room: 80.0, breed: Some(Police)),
-        (name: "войсковая часть", room: 110.0, breed: Some(Soldier)),
+        (name: "войсковая часть", room: 150.0, breed: Some(Soldier)),
         (name: "стадион", room: 60.0),
         (name: "автовокзал", room: 70.0),
         (name: "вокзал", room: 45.0),
