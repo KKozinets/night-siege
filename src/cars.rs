@@ -1687,7 +1687,7 @@ mod tests {
         for (along, flip) in [(true, false), (true, true), (false, false), (false, true)] {
             let a = Auto { at: [0, 9, 0], model: Model::Bus, state: State::Whole, paint: 1, along, flip, yaw: 0 };
             let (w, d) = a.size();
-            for (lod, most) in [(Lod::Far, 160), (Lod::Plain, 1100), (Lod::Full, 1300), (Lod::Rich, 5500)] {
+            for (lod, most) in [(Lod::Far, 160), (Lod::Plain, 1100), (Lod::Full, 1300), (Lod::Rich, 6000)] {
                 let v = car(&a, lod);
                 assert!(v.len() < most, "{lod:?}: {}", v.len());
                 for q in &v {

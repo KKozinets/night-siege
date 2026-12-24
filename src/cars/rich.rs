@@ -515,11 +515,11 @@ impl Shop {
                 s.put([wall(k, u[0], v[0], -0.03), wall(k, u[1], v[0], -0.03), wall(k, u[1], v[1], -0.03), wall(k, u[0], v[1], -0.03)], [back; 4], lining);
                 s.quads.last_mut().expect("только что добавлен").gain = 0.95;
             };
+            // Задние двери распахнуты. У пикапа откинут только борт, стенка кабины на месте.
+            if k == 0 && self.up && l[1] < 1.5 {
+                continue;
+            }
             if panes.is_empty() {
-                if self.up {
-                    // Задние двери фургона распахнуты.
-                    continue;
-                }
                 sheet(&mut self.k, [u0, u1], [0.0, EAVE]);
                 continue;
             }
