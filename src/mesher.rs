@@ -958,9 +958,6 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                         let (h, w) = (if b == B::Grass { 0.30 + 0.34 * rnd.f() + 0.16 * patch.max(0.0) } else { 0.2 + 0.2 * rnd.f() }, 0.36 + 0.14 * rnd.f());
                         let (at, turn) = ([rnd.f(), rnd.f()], rnd.f() * tau);
                         let tier = if r.sod == 0 { 0.0 } else { rnd.f() };
-                        if r.sod == 1 && tier < THICK {
-                            continue;
-                        }
                         // Корни уходят в землю.
                         let mid = [o[0] + at[0], o[1] + 0.96 + k.lift(c, at[0], at[1]), o[2] + at[1]];
                         if k.lost(r, c, at[0], at[1]) {
@@ -971,6 +968,10 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                             let (sx, sz) = (a.cos() * w, a.sin() * w);
                             // Верх пучка чуть завален.
                             let (lx, lz) = ((rnd.f() - 0.5) * 0.2, (rnd.f() - 0.5) * 0.2);
+                            // Случайные числа уже взяты: редкие пучки стоят на тех же местах, есть густые или нет.
+                            if r.sod == 1 && tier < THICK {
+                                continue;
+                            }
                             let p = [[mid[0] - sx, mid[1], mid[2] - sz], [mid[0] + sx, mid[1], mid[2] + sz], [mid[0] + sx + lx, mid[1] + h, mid[2] + sz + lz], [mid[0] - sx + lx, mid[1] + h, mid[2] - sz + lz]];
                             let tint = |t: u8| [sky * 20, lamp * 20, t, L::Tuft as u8];
                             leaf(to, p, [0.0, 1.0, 0.0], [tint(120), tint(120), tint(255), tint(255)]);
@@ -1188,6 +1189,19 @@ pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; 
 pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    /// Редкая трава не двигается, когда рядом появляется густая, и вся ниже, чем её опускают под землю.
+    #[test]
+    fn thin_grass_stays() {
+        let lawn = |sod| Region { sod, ..region(|c| if c[1] < 8 { B::Dirt } else if c[1] == 8 { B::Grass } else { B::Air }) };
+        let [far, near] = [1, 2].map(|sod| build(&lawn(sod), Detail::Trees, Trim::None, true).map(|m| (m.grass, m.thin)));
+        assert!(far[0].0.is_empty() && !near[0].0.is_empty());
+        for k in 0..2 {
+            assert!(!near[0].1[k].is_empty());
+            assert_eq!(far[0].1[k].pos, near[0].1[k].pos);
+        }
+        assert!(near[0].1.iter().chain([&near[0].0]).flat_map(|b| &b.pos).all(|p| p[1] < 9.0 + crate::chunks::TALL - 0.06));
+    }
 
     /// Столб 0,0 с запасом: блоки задаёт f по координатам мира.
     pub(crate) fn region(f: impl Fn(Cell) -> B) -> Region {
