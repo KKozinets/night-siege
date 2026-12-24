@@ -178,9 +178,13 @@ fn chart(d: vec3<f32>) -> vec2<f32> {
     let r = 1.0 - pow(asin(clamp(d.y, 0.0, 1.0)) * 0.63662, 0.75);
     return 0.5 + 0.5 * r * d.xz / max(length(d.xz), 0.0001);
 }
-/// Куда смотреть на карте, снятой раньше: с тех пор облака снесло на shift, м. Высота их середины одна на всех.
-fn adrift(d: vec3<f32>, shift: vec2<f32>) -> vec3<f32> {
-    let far = 1300.0 / (d.y + 0.045);
+/// Докуда до облаков в стороне d, м. Над головой видно их низ, у горизонта бока. gray — сила туч: дождевые ниже.
+fn afar(d: vec3<f32>, gray: f32) -> f32 {
+    return mix(mix(1300.0, 1060.0, d.y * d.y), mix(1000.0, 720.0, d.y * d.y), gray) / (d.y + 0.045);
+}
+/// Куда смотреть на карте, снятой раньше: с тех пор облака снесло на shift, м.
+fn adrift(d: vec3<f32>, shift: vec2<f32>, gray: f32) -> vec3<f32> {
+    let far = afar(d, gray);
     return normalize(vec3(d.x * far + shift.x, d.y * far, d.z * far + shift.y));
 }
 
@@ -190,7 +194,7 @@ struct Vault {
     band: vec4<f32>,
     /// x, y: когда сняты слои, z, w: ветер, м/с.
     wind: vec4<f32>,
-    /// Воздух, как в heaven.wesl: дымка, слой, верх слоя, начало; потом дальность, сила туч.
+    /// Воздух, как в heaven.wesl: дымка, слой, верх слоя, начало; потом дальность, сила туч, когда облака появились.
     air: vec4<f32>,
     more: vec4<f32>,
     /// Молния: откуда светит, w — сила. И зарница за горизонтом.
@@ -205,9 +209,10 @@ struct Vault {
 /// Облака с карты в стороне d: свет солнца, свет неба, отсвет молнии и сколько неба видно насквозь. Картой заведует mist.rs.
 fn aloft(d: vec3<f32>, v: Vault, clouds: texture_2d_array<f32>, s: sampler, time: f32) -> vec4<f32> {
     let k = saturate((time - v.band.z) / max(v.band.w, 0.001));
-    let a = textureSampleLevel(clouds, s, chart(adrift(d, v.wind.zw * (time - v.wind.x))), i32(v.band.x), 0.0);
-    let b = textureSampleLevel(clouds, s, chart(adrift(d, v.wind.zw * (time - v.wind.y))), i32(v.band.y), 0.0);
-    return mix(a, b, k);
+    let a = textureSampleLevel(clouds, s, chart(adrift(d, v.wind.zw * (time - v.wind.x), v.more.y)), i32(v.band.x), 0.0);
+    let b = textureSampleLevel(clouds, s, chart(adrift(d, v.wind.zw * (time - v.wind.y), v.more.y)), i32(v.band.y), 0.0);
+    // В начале партии карты ещё нет: облака проступают на чистом небе.
+    return mix(vec4(0.0, 0.0, 0.0, 1.0), mix(a, b, k), saturate((time - v.more.z) / 1.5));
 }
 /// Положить облака m поверх неба c.
 fn laid(c: vec3<f32>, d: vec3<f32>, m: vec4<f32>, sky: Sky, vault: Vault) -> vec3<f32> {

@@ -258,21 +258,24 @@ fn lay(commands: &mut Commands, l: &Litter, haul: &sim::Haul, skin: &ModelSkin, 
         commands.entity(root).add_child(*e);
     }
     // След волочения: две царапины, которые тянутся за вещью.
-    let mark = commands.spawn((Mesh3d(meshes.add(scratches(l.kind))), MeshMaterial3d(scrape.clone()), NotShadowCaster, Transform::from_xyz(0.0, 0.012, 0.0).with_scale(Vec3::new(1e-3, 1.0, 1.0)), Visibility::Hidden)).id();
+    let mark = commands.spawn((Transform::from_xyz(0.0, 0.012, 0.0).with_scale(Vec3::new(1e-3, 1.0, 1.0)), Visibility::Hidden)).id();
+    if let Some(m) = scratches(l.kind) {
+        commands.entity(mark).insert((Mesh3d(meshes.add(m)), MeshMaterial3d(scrape.clone()), NotShadowCaster));
+    }
     commands.entity(root).add_child(mark);
     let sound = commands.spawn((Din { what: Hum::Haul(noise_of(l.kind)), loud: 0.0, pitch: 1.0, reach: 11.0 }, Transform::default())).id();
     commands.entity(root).add_child(sound);
     (Thing { kind: l.kind, root, parts: all, base, way: by.length(), far: haul.far, walk: haul.walk, done: 0.0, x: 0.0, v: 0.0, heave: 0.0, free: None, dodge: 0.0, rest: false, puff: 0.0, mark }, root)
 }
-/// Полоски длиной 1 вдоль X: где вещь касается бетона.
-fn scratches(k: Junk) -> Mesh {
+/// Полоски длиной 1 вдоль X: где вещь касается бетона. None — вещь бетон не царапает.
+fn scratches(k: Junk) -> Option<Mesh> {
     let lines: &[(f32, f32)] = match k {
         Junk::Car => &[(-0.68, 0.13), (0.68, 0.13), (0.10, 0.03)],
         Junk::Hedgehog => &[(-0.5, 0.035), (0.2, 0.03), (0.55, 0.04)],
         Junk::Mast => &[(-0.15, 0.03), (0.15, 0.03), (-0.21, 0.02)],
         Junk::Sheet => &[(-0.7, 0.02), (-0.4, 0.02), (0.1, 0.02), (0.6, 0.03)],
         Junk::Crates => &[(-0.72, 0.05), (-0.12, 0.04), (0.16, 0.05), (0.76, 0.04)],
-        _ => &[],
+        _ => return None,
     };
     let (mut pos, mut index) = (vec![], vec![]);
     for (z, w) in lines {
@@ -281,7 +284,7 @@ fn scratches(k: Junk) -> Mesh {
         index.extend([0, 1, 2, 0, 2, 3].map(|i| i + k));
     }
     let n = pos.len();
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; n]).with_inserted_indices(Indices::U32(index))
+    Some(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; n]).with_inserted_indices(Indices::U32(index)))
 }
 
 impl Thing {

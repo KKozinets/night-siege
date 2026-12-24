@@ -534,6 +534,8 @@ pub struct Loot {
     pub duty: Duty,
     pub key: KeySpot,
     pub start: Vec<Item>,
+    /// Что у человека с собой в начале и сколько.
+    pub carry: Vec<(Item, u32)>,
 }
 
 /// Насколько человек заметен для тел: смысл чисел описан в data/sight.ron.

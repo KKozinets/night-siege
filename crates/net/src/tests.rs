@@ -801,6 +801,12 @@ fn everything_on_screen_arrives() {
     let k = cs[0].view().k;
     inside.ask(move |g| {
         g.horde.bodies.clear();
+        // Стартовый набор второго мешал бы увидеть, что к нему не попало чужое.
+        for p in &mut g.players {
+            p.bag.fill(0);
+            p.things.clear();
+            p.weapon = None;
+        }
         for i in ALL_ITEMS {
             let t = g.rules.tracked(i).then(|| Thing { wear: 0.5, load: 3, ..Thing::new(i) });
             g.players[k].put(i, 1, t);
@@ -819,7 +825,7 @@ fn everything_on_screen_arrives() {
     let same = |v: &View, w: &Player| v.me.bag == w.bag && v.me.things == w.things && v.me.weapon == w.weapon && v.me.toss == w.toss;
     let real = move |inside: &Inside| inside.ask(move |g| g.players[k].clone());
     let was = real(&inside);
-    wait(&mut cs, "вещи и раны дошли", |cs| same(cs[0].view(), &was) && cs[0].view().me.health.wounds.len() == 1);
+    wait(&mut cs, "вещи и раны дошли", |cs| same(cs[0].view(), &was) && cs[1].view().me.things.is_empty() && cs[0].view().me.health.wounds.len() == 1);
     let v = cs[0].view();
     assert!(v.me.health.germ > 22.0 && v.me.tired > 62.0);
     assert!((v.me.kg(cs[0].rules()) - was.kg(cs[0].rules())).abs() < 1e-3);
@@ -1200,7 +1206,9 @@ fn guests_find_the_reopened_party() {
     wait(&mut cs, "гость сам вернулся в лобби", |cs| cs[1].phase() == Phase::Lobby && cs[0].members().iter().all(|m| m.here));
     cs.push(guest(port, "Вера", 3));
     begin(&mut cs);
-    wait(&mut cs, "своё при своих", |cs| cans(cs) == [0, 5, 0]);
+    // У создателя и у новенькой только то, с чем выходят все.
+    let kit = Rules::standard().loot.carry.iter().filter(|c| c.0 == Item::Can).map(|c| c.1).sum::<u32>();
+    wait(&mut cs, "своё при своих", |cs| cans(cs) == [kit, 5, kit]);
     assert!(dist(cs[2].view().me.p, far) < 12.0, "новый человек рядом с создателем: {:?}", cs[2].view().me.p);
 }
 

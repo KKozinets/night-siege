@@ -38,6 +38,8 @@ pub struct Lumps {
     /// Складки ткани: глубина в метрах.
     pub fold: f32,
     pub seed: f32,
+    /// Во сколько раз мельче сетка вблизи: у кисти пальцы тоньше шага обычной. 0 — как просили.
+    pub fine: f32,
 }
 
 fn hash(p: Vec3) -> f32 {
@@ -177,7 +179,8 @@ impl Lumps {
         let (mut sum, mut n) = (Vec3::from(ink.color), 1.0);
         for q in [a, -a, b, -b] {
             let near = self.ink(p + q);
-            if near.stuff == ink.stuff {
+            // У кисти край перчатки ложится мягко, без зубцов по клеткам.
+            if near.stuff == ink.stuff || self.fine > 0.0 {
                 sum += Vec3::from(near.color);
                 n += 1.0;
             }
@@ -188,6 +191,7 @@ impl Lumps {
 
     /// Гладкая сетка с шагом step метров.
     pub fn mesh(&self, step: f32) -> Solid {
+        let step = if self.fine > 0.0 && step < 0.0068 { step * self.fine } else { step };
         let (lo, hi) = self.all.iter().filter(|c| c.deed == Deed::Add).map(Clay::bounds).fold((Vec3::MAX, Vec3::MIN), |(a, b), (lo, hi)| (a.min(lo), b.max(hi)));
         let (lo, hi) = (lo - Vec3::splat(step * 2.0), hi + Vec3::splat(step * 2.0));
         let n = ((hi - lo) / step).ceil().as_ivec3() + IVec3::ONE;

@@ -490,9 +490,6 @@ fn loading(i: Item, t: f32, jammed: bool) -> Load {
 
 /// Перекладины через четверть блока, первая на этой высоте; стоят на столько от середины клетки к стене. См. `B::Ladder` в `blocks`.
 const RUNG: (f32, f32, f32) = (0.25, 0.1175, 0.175);
-/// Ближе к лестнице глаза не подпускаем: иначе перекладины проходят сквозь камеру.
-const AWAY: f32 = 0.50;
-
 /// За что держатся: точка на оси лестницы или верёвки на высоте ног, сторона стены, верёвка ли это.
 #[derive(Clone, Copy)]
 pub struct Climb {
@@ -514,13 +511,6 @@ pub fn climb(w: &world::World, p: Vec3, look: Vec3) -> Option<Climb> {
     Some(Climb { axis: middle(cell(p.into())) + wall * RUNG.2, wall, rope: false })
 }
 impl Climb {
-    /// На сколько отодвинуть глаза, чтобы лестница была перед ними, а не в них.
-    pub fn retreat(&self, eye: Vec3) -> Vec3 {
-        let gap = (self.axis - eye).dot(self.wall);
-        let side = self.wall.cross(Vec3::Y);
-        let off = (self.axis - eye).dot(side);
-        -self.wall * (AWAY - gap).clamp(0.0, 0.7) + side * off * if self.rope { 0.0 } else { 0.6 }
-    }
     /// Где кисть k держится за перекладину n.
     fn grip(&self, k: usize, n: i32) -> Vec3 {
         let side = self.wall.cross(Vec3::Y) * if self.rope { 0.0 } else { sign(k) * 0.165 };
@@ -654,8 +644,11 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, skin: Res<Mod
     }
     for i in ALL_ITEMS {
         let Some(p) = parts(i) else { continue };
-        for part in PARTS.into_iter().filter(|k| !p.of(*k).is_empty()) {
-            made.push((commands.spawn(Held(i, part)).id(), meshes.add(solid(p.of(part)).mesh())));
+        for part in PARTS {
+            let own: Vec<Block> = p.iter().filter(|b| b.part == part as u8).copied().collect();
+            if !own.is_empty() {
+                made.push((commands.spawn(Held(i, part)).id(), meshes.add(solid(&own).mesh())));
+            }
         }
     }
     let cord = [Block::new([0.0, 0.0, -0.5], [0.0035, 0.0035, 1.0], Ink::new([0.5, 0.48, 0.42], Stuff::Cloth)).tube(2)];

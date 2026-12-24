@@ -14,7 +14,7 @@ pub type BlockMaterial = ExtendedMaterial<StandardMaterial, BlockLook>;
 /// Какой шейдер собирать: простой для слабых видеокарт (одна выборка текстуры, свет без бликов), полный или полный с лучами.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Plain {
-    Plain,
+    Simple,
     Rich,
     Trace,
     /// Ещё и отражённый свет.
@@ -22,7 +22,7 @@ pub enum Plain {
 }
 fn plain(on: Plain, d: &mut RenderPipelineDescriptor) {
     let names: &[&str] = match on {
-        Plain::Plain => &["PLAIN"],
+        Plain::Simple => &["PLAIN"],
         Plain::Rich => &[],
         Plain::Trace => &["TRACE"],
         Plain::Glow => &["TRACE", "GLOW"],
@@ -72,7 +72,7 @@ impl BlockLook {
 impl From<&BlockLook> for Plain {
     fn from(l: &BlockLook) -> Self {
         match l.traced {
-            _ if l.rich.x < 0.5 => Plain::Plain,
+            _ if l.rich.x < 0.5 => Plain::Simple,
             0 => Plain::Rich,
             1 => Plain::Trace,
             _ => Plain::Glow,
@@ -133,7 +133,7 @@ pub struct ModelLook {
 }
 impl From<&ModelLook> for Plain {
     fn from(l: &ModelLook) -> Self {
-        if l.plain { Plain::Plain } else { Plain::Rich }
+        if l.plain { Plain::Simple } else { Plain::Rich }
     }
 }
 impl MaterialExtension for ModelLook {
@@ -156,6 +156,10 @@ impl FromWorld for ModelSkin {
 pub fn tag(sky: f32, flash: f32, seed: u8) -> MeshTag {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u32;
     MeshTag::new(byte(sky) | byte(flash) << 8 | u32::from(seed) << 16)
+}
+/// Та же метка у вещи, которую ищут: её край светлее, и на полу она не теряется.
+pub fn sought(t: MeshTag) -> MeshTag {
+    MeshTag::new(t.value | 1 << 24)
 }
 
 /// Простые текстуры в настройках делают простыми и фигуры.

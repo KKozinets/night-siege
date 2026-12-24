@@ -246,6 +246,17 @@ impl Game {
             mid(self.nav.cells[spots[k % spots.len()] as usize])
         };
         self.players.push(Player { yaw: self.open_side(p), ..Player::new(p, &self.rules) });
+        // Своя случайность: износ ножа не должен менять остальную партию.
+        let mut rng = Rng::new(self.setup.seed ^ 0xCA44 ^ (k as u64) << 32);
+        for (i, n) in self.rules.loot.carry.clone() {
+            for _ in 0..n {
+                let t = item::found(i, &self.rules, &mut rng);
+                self.players[k].put(i, 1, t);
+            }
+            if self.players[k].weapon.is_none() && self.rules.weapon(i).is_some_and(|w| w.equip) {
+                self.players[k].weapon = Some(i);
+            }
+        }
         self.read_letter(k);
         self.horde.join();
         self.say(k, self.goal().to_string());

@@ -61,7 +61,7 @@ pub struct Vault {
     phase: Vec4,
 }
 impl Vault {
-    fn near(&self, b: &Vault) -> bool {
+    pub fn near(&self, b: &Vault) -> bool {
         let all = |s: &Vault| [s.air, s.more, s.bolt, s.sheet, s.beam, s.phase];
         self.band == b.band && self.wind == b.wind && all(self).into_iter().zip(all(b)).all(|(a, b)| (a - b).abs().cmple(Vec4::splat(0.0008) + b.abs() * 0.004).all())
     }
@@ -256,7 +256,7 @@ fn update(
             band: Vec4::new(a as f32, b as f32, vane.began, FADE),
             wind: Vec4::new(vane.taken[a as usize], vane.taken[b as usize], DRIFT.x, DRIFT.y),
             air: weave.vec(),
-            more: Vec4::new(reach, air.cloud, 0.0, 0.0),
+            more: Vec4::new(reach, air.cloud, if vane.ready() { vane.since } else { f32::MAX }, 0.0),
             bolt: air.from.extend(air.flash),
             sheet: air.sheet,
             beam: beam.extend(0.99982),
@@ -266,7 +266,9 @@ fn update(
         Vault::default()
     };
     heaven.vault = vault;
-    let look = (grand && vane.ready()).then(|| fabric.clouds.clone());
+    // Шейдер с облаками собирается сразу, под занавесом: пока его нет, купола в кадре не было бы вовсе.
+    // Карта облаков создаётся заново, а материал держит прежнюю: `more.z` меняется, когда она готова, и он берёт новую.
+    let look = grand.then(|| fabric.clouds.clone());
     if mats.get(&dome.0).is_some_and(|m| m.last == quality.rich() || m.clouds != look || !m.p.near(&heaven.sky) || !m.v.near(&vault))
         && let Some(mut m) = mats.get_mut(&dome.0) {
             m.last = !quality.rich();

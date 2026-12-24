@@ -587,7 +587,10 @@ fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, act
                 None => (String::new(), BONE),
             },
             Label::Spare => (me.ammo.filter(|a| a.0.is_some()).map(|a| a.1.to_string()).unwrap_or_default(), c.0),
-            Label::Pick(k) => hud.picks.get(k).map_or((String::new(), BONE), |p| (format!("×{}", p.n), BONE.with_alpha(fade(p.left)))),
+            Label::Pick(k) => hud.picks.get(k).map_or((String::new(), BONE), |p| {
+                let worn = p.item.is_some_and(|i| s.worn(i) && me.bag.get(i as usize) == Some(&p.n));
+                (if worn { "надето".into() } else { format!("×{}", p.n) }, BONE.with_alpha(fade(p.left)))
+            }),
             Label::Line(k) => lines.get(k).map_or((String::new(), BONE), |l| (if f.touch { crate::touch::say(l.0) } else { set.keys.say(l.0) }, BONE.with_alpha(round(l.1)))),
             // Цифр на телефоне нет, ячейку просто нажимают.
             Label::Digit(_) if f.touch => (String::new(), DIM),

@@ -844,7 +844,7 @@ mod tests {
         let mut g = sim::Game::start(setup, rules).unwrap();
         g.players[0].put(sim::Item::Axe, 1, Some(sim::Thing::new(sim::Item::Axe)));
         g.players[0].weapon = Some(sim::Item::Axe);
-        g.players[0].put(sim::Item::Can, 3, None);
+        g.players[0].bag[sim::Item::Can as usize] = 3;
         let once = std::sync::Mutex::new(Some(g));
         let hosting = net::Hosting { setup, resume: Some(net::Resume { seats: vec![], open: std::sync::Arc::new(move |_| once.lock().unwrap().take().ok_or("партию уже забрали".into())) }), ..default() };
         let mut c = Client::solo("Один", hosting).unwrap();

@@ -98,6 +98,8 @@ pub struct Vane {
     pub taken: [f32; 3],
     /// Начало перехода между первыми двумя.
     pub began: f32,
+    /// Когда облака появились в первый раз.
+    pub since: f32,
     row: u32,
     sent: u32,
     shot: CloudParams,
@@ -178,7 +180,7 @@ fn puffs(n: usize) -> Vec<u8> {
 }
 
 pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let smooth = |mode: ImageAddressMode| ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: mode.clone(), address_mode_v: mode.clone(), address_mode_w: mode, mag_filter: ImageFilterMode::Linear, min_filter: ImageFilterMode::Linear, ..default() });
+    let smooth = |mode: ImageAddressMode| ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: mode, address_mode_v: mode, address_mode_w: mode, mag_filter: ImageFilterMode::Linear, min_filter: ImageFilterMode::Linear, ..default() });
     // Пока набор не включён, картинки крошечные.
     let mut noise = Image::new_fill(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D3, &[128; 4], TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
     noise.sampler = smooth(ImageAddressMode::Repeat);
@@ -419,6 +421,10 @@ fn weave(
         // Слой готов: он приходит, прежний уходит, самый старый пойдёт под новый счёт. После рывка старые слои не нужны.
         let [a, b, c] = vane.order;
         vane.order = if vane.whole { [c, c, (c + 1) % 3] } else { [b, c, a] };
+        if !vane.ready {
+            // Снимок ждать не должен.
+            vane.since = if still.is_some() { now - 10.0 } else { now };
+        }
         (vane.began, vane.ready, vane.busy) = (now, true, false);
     } else if !vane.busy && (now >= vane.began + FADE || now < vane.began) {
         due = true;

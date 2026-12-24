@@ -65,8 +65,13 @@ impl City {
         }
     }
 
+    /// Клетки у двери квартиры: в квартире и на площадке. None — по стенам уже не понять, где кто.
+    /// roofed — есть ли над клеткой крыша: в готовом городе это знает игра.
+    pub fn sides(&self, door: Cell, roofed: impl Fn(Cell) -> bool) -> Option<(Cell, Cell)> {
+        self.home_of(door, roofed).map(|h| (h.within, h.hall))
+    }
     /// Квартира за дверью: та сторона, откуда не выйти на лестницу и к чужим дверям.
-    fn home_of(&self, door: Cell) -> Option<Home> {
+    fn home_of(&self, door: Cell, roofed: impl Fn(Cell) -> bool) -> Option<Home> {
         let mut best: Option<Home> = None;
         for (dx, dz) in SIDES {
             let within = [door[0] + dx, door[1], door[2] + dz];
@@ -80,7 +85,7 @@ impl City {
                 k += 1;
                 for (x, z) in SIDES {
                     let n = [c[0] + x, c[1], c[2] + z];
-                    if self.w.get(n) == B::Stair || n != door && self.flats.contains_key(&n) || self.w.stand(n) && !self.roofed(n[0], n[2]) {
+                    if self.w.get(n) == B::Stair || n != door && self.flats.contains_key(&n) || self.w.stand(n) && !roofed(n) {
                         out = true;
                     } else if self.w.stand(n) && cells.len() < 420 && seen.insert(n) {
                         cells.push(n);
@@ -107,7 +112,7 @@ impl City {
         }
         let mut doors: Vec<Cell> = self.flats.keys().copied().filter(|c| r.has(c[0], c[2]) && self.place_at(*c) == Some(i)).collect();
         doors.sort_unstable();
-        let mut homes: Vec<Home> = doors.into_iter().filter_map(|d| self.home_of(d)).collect();
+        let mut homes: Vec<Home> = doors.into_iter().filter_map(|d| self.home_of(d, |c| self.roofed(c[0], c[2]))).collect();
         homes.retain(|h| !h.cells.contains(&self.start) && !h.cells.iter().any(|c| self.nests.contains(c)));
         for h in &homes {
             self.shut_home(h, odds);

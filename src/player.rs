@@ -1,7 +1,7 @@
 //! Глаза игрока: камера между шагами партии и фонарик. Руки и оружие — в `hands`.
 use crate::{
     Phase,
-    hands::{Moves, climb},
+    hands::Moves,
     input::Controls,
     session::Session,
 };
@@ -23,8 +23,20 @@ pub struct Rig {
     low: f32,
     pub bob: f32,
     pub time: f32,
-    /// На лестнице глаза чуть отходят от перекладин.
-    back: Vec3,
+    /// Насколько глаза отведены от пожарной лестницы.
+    off: Vec3,
+}
+
+/// На лестнице тело прижато к стене, и глаза оказались бы между перекладинами и кладкой.
+/// Отводит их внутри той же клетки, чтобы лестница была перед лицом.
+fn aside(p: [f32; 3], get: &impl Fn(world::Cell) -> world::B) -> Vec3 {
+    let Some(c) = [STAND, 0.1].map(|y| world::cell([p[0], p[1] + y, p[2]])).into_iter().find(|c| get(*c) == world::B::Ladder) else { return Vec3::ZERO };
+    let d = world::TURNS[crate::blocks::ladder(c, get)];
+    let n = if d[0] == 0 { 2 } else { 0 };
+    let sign = d[n] as f32;
+    // Расстояние от стены за лестницей.
+    let far = if sign > 0.0 { p[n] - c[n] as f32 } else { (c[n] + 1) as f32 - p[n] };
+    Vec3::new(d[0] as f32, 0.0, d[2] as f32) * (0.78 - far).max(0.0)
 }
 
 /// Высота глаз стоя, сидя и лёжа, как в `sim::Player::eye`.
@@ -80,12 +92,14 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, hands: Res<Moves>, time: Res<Ti
     p.y += STAND - rig.low + rig.lag + (rig.time * 1.0).sin().abs() * bob - bob * 0.5;
     let look = Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch, (rig.time * 0.5).sin() * bob * 0.12);
     let side = look * Vec3::X * (rig.time * 0.5).cos() * bob * 0.6;
-    let back = climb(s.world(), now.p.into(), look * Vec3::NEG_Z).map_or(Vec3::ZERO, |l| l.retreat(p));
-    rig.back = rig.back.lerp(back, 1.0 - (-10.0 * dt).exp());
+    let w = s.world();
+    let off = aside(now.p, &|c| w.get(c));
+    // Первый кадр камеры ставит глаза сразу.
+    rig.off = if dt > 0.0 { rig.off.lerp(off, 1.0 - (-14.0 * dt).exp()) } else { off };
+    p += rig.off;
     // Отдача и удар толкают взгляд, но прицел сразу возвращается на место.
     let push = hands.head.at;
     let look = look * Quat::from_euler(EulerRot::YXZ, push.y, push.x, push.z);
-    p += rig.back;
     // Мёртвый смотрит с пола вбок.
     **eye = if now.down { Transform::from_translation(Vec3::from(now.p) + Vec3::Y * (0.35 + lift)).with_rotation(Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch * 0.3, 1.2)) } else { Transform::from_translation(p + side).with_rotation(look) };
 }
@@ -105,4 +119,26 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, setup)
         .add_systems(OnEnter(Phase::Play), |mut rig: ResMut<Rig>| *rig = Rig::default())
         .add_systems(Update, (camera, torch).chain().run_if(in_state(Phase::Play)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use world::B;
+
+    /// Прижатый к стене на лестнице смотрит на неё снаружи, и глаза не уходят в соседнюю клетку.
+    #[test]
+    fn eyes_stay_outside_the_ladder() {
+        for d in world::TURNS {
+            // Лестница в клетке [5, y, 5], стена позади неё.
+            let get = |c: world::Cell| if c[0] == 5 && c[2] == 5 { B::Ladder } else if c[0] == 5 - d[0] && c[2] == 5 - d[2] { B::Brick } else { B::Air };
+            for far in [0.3, 0.5, 0.9] {
+                let p = [5.5 + d[0] as f32 * (far - 0.5), 9.0, 5.5 + d[2] as f32 * (far - 0.5)];
+                let e = Vec3::from(p) + aside(p, &get);
+                let out = (e.x - 5.5) * d[0] as f32 + (e.z - 5.5) * d[2] as f32 + 0.5;
+                assert!((0.77..0.95).contains(&out), "{d:?} {far}: {out}");
+            }
+        }
+        assert_eq!(aside([5.5, 9.0, 5.5], &|_| B::Air), Vec3::ZERO);
+    }
 }
