@@ -94,8 +94,9 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     commands.spawn(veil(Sheet::List)).with_children(|p| {
         p.spawn(crate::screens::frame(&f)).with_children(|p| {
             p.spawn(title(&f, "ПОБЕГ"));
-            page(p, &f, Node { width: px(f.pick(600.0, 540.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(4.0, 0.0)), ..at(f.left(), f.pick(168.0, f.body())) }, Body::Rows, |_| {});
-            page(p, &f, Node { width: px(f.pick(1000.0, 760.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(18.0, 14.0)), ..at(f.pick(800.0, 640.0), f.pick(176.0, f.body())) }, Body::Page, |_| {});
+            page(p, &f, Node { width: px(f.pick(600.0, 540.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(4.0, 0.0)), ..at(f.left(), f.body()) }, Body::Rows, |_| {});
+            page(p, &f, Node { width: px(f.pick(1000.0, 760.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(18.0, 14.0)), ..at(f.pick(800.0, 640.0), f.body()) }, Body::Page, |_| {});
+            p.spawn(crate::menu::low(&f)).with_children(|p| escape(p, &f, "Закрыть"));
         });
     });
     // Строка цели и направление.
@@ -103,7 +104,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
         let node = Node { position_type: PositionType::Absolute, display: Display::None, ..row(12.0) };
         // Под пальцы это кнопка, и выглядит она как остальные кнопки поверх игры. На компьютере — полоса, как под сообщениями.
         let node = if f.touch { Node { left: px(36), top: px(112), max_width: px(400), min_height: px(TAP), padding: UiRect::axes(px(14), px(6)), border: UiRect::all(px(2)), ..node } } else { Node { left: px(50), top: px(36), max_width: px(640), padding: UiRect::axes(px(14), px(7)), align_items: AlignItems::FlexStart, ..node } };
-        let (line, back) = if f.touch { (BONE.with_alpha(0.45), INK.with_alpha(0.4)) } else { (Color::NONE, INK.with_alpha(0.45)) };
+        let (line, back) = if f.touch { (BONE.with_alpha(0.45), INK.with_alpha(0.7)) } else { (Color::NONE, INK.with_alpha(PLATE)) };
         p.spawn((Goal, node, BorderColor::all(line), BackgroundColor(back), FocusPolicy::Pass, Pickable::IGNORE)).with_children(|p| {
             if !f.touch {
                 p.spawn((Cap, Node::default())).with_child(cap(&f, Action::List, BONE));
@@ -115,7 +116,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
         });
     });
     commands.spawn((Way, Node { position_type: PositionType::Absolute, align_items: AlignItems::Center, display: Display::None, ..column(2.0) }, UiTransform::default(), FocusPolicy::Pass, Pickable::IGNORE, GlobalZIndex(1))).with_children(|p| {
-        p.spawn((Far, stencil(&f, "", 24.0, 500, BONE), shade()));
+        p.spawn((Far, stencil(&f, "", 24.0, 500, BONE), Node { padding: UiRect::axes(px(10), px(2)), ..default() }, BackgroundColor(INK.with_alpha(PLATE)), shade()));
     });
 }
 
@@ -259,7 +260,7 @@ fn right(s: &Session, q: &Quest, pick: Pick) -> Page {
 
 /// Письмо без кавычек, в которых оно стоит среди записок.
 fn letter(s: &Session) -> String {
-    s.city().field.letter.trim_start_matches('«').trim_end_matches('.').trim_end_matches('»').into()
+    crate::screens::bare(&s.city().field.letter).into()
 }
 
 /// Лист бумаги с написанным от руки.
@@ -391,7 +392,7 @@ fn goal(
         aim.0.0 = now;
     }
     let bright = *news > 0.0 || look || f.touch;
-    aim.1.set_if_neq(TextColor(if bright { BONE } else { BONE.with_alpha(0.62) }));
+    aim.1.set_if_neq(TextColor(if bright { BONE } else { DIM }));
     key.iter_mut().for_each(|mut n| show(&mut n, *news > 0.0 || look));
     let say = if look {
         let to = q.target(v.k, own.p);

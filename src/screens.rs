@@ -52,9 +52,9 @@ enum Body {
 /// Слова сервера на паузе: сохранено ли, отвечает ли модель.
 #[derive(Component)]
 struct Said;
-/// Выход в меню на паузе. Хранит партию создатель, поэтому у гостя пункт про сохранение не говорит.
+/// Выход на паузе: в меню или из игры. Хранит партию создатель, поэтому у гостя пункт про сохранение не говорит.
 #[derive(Component)]
-struct Exit;
+struct Exit(&'static str);
 #[derive(Component)]
 struct SleepClock;
 /// Раненая часть тела: под курсором предлагает лекарство.
@@ -106,22 +106,26 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             p.spawn((Body::Tag, Node { flex_direction: FlexDirection::Column, row_gap: px(16), width: px(420), ..at(930.0, BODY) }));
             p.spawn((Body::Man, Node { width: px(420), height: px(690), ..at(1390.0, 176.0) }));
             p.spawn((Body::Levels, Node { width: px(420), justify_content: JustifyContent::SpaceBetween, ..at(1390.0, 880.0) }));
+            // Над обычным местом стоит состояние, поэтому ниже.
+            p.spawn(Node { bottom: px(34), ..crate::menu::low(&f) }).with_children(|p| escape(p, &f, "Закрыть"));
         });
     });
     commands.spawn(veil(Sheet::Journal, 3)).with_children(|p| {
         p.spawn(frame(&f)).with_children(|p| {
             p.spawn(title(&f, "ЗАПИСКИ"));
-            p.spawn((Body::Notes, Scroll, Node { width: px(f.pick(520.0, 470.0)), height: f.pick(px(780), auto()), bottom: f.pick(auto(), px(0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(22.0, 0.0)), overflow: Overflow::scroll_y(), ..at(f.left(), f.body()) }));
+            p.spawn((Body::Notes, Scroll, Node { width: px(f.pick(520.0, 470.0)), height: f.pick(px(730), auto()), bottom: f.pick(auto(), px(0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(22.0, 0.0)), overflow: Overflow::scroll_y(), ..at(f.left(), f.body()) }));
             page(p, &f, Node { width: px(f.pick(860.0, 830.0)), flex_direction: FlexDirection::Column, row_gap: px(24), ..at(f.pick(760.0, 560.0), f.body()) }, Body::Page, |_| {});
+            p.spawn(crate::menu::low(&f)).with_children(|p| escape(p, &f, "Закрыть"));
         });
     });
     commands.spawn(veil(Sheet::Pause, 4)).with_children(|p| {
         p.spawn(title(&f, "ПАУЗА"));
         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(26.0, 8.0)), ..at(f.left(), f.body()) }).with_children(|p| {
-            for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Настройки", Press::Settings), ("", Press::Leave), ("Выйти из игры", Press::Quit)] {
-                let mut e = p.spawn(item(&f, t, ITEM, press));
-                if press == Press::Leave {
-                    e.insert(Exit);
+            for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Настройки", Press::Settings), ("в меню", Press::Leave), ("из игры", Press::Quit)] {
+                let exit = matches!(press, Press::Leave | Press::Quit);
+                let mut e = p.spawn(item(&f, if exit { "" } else { t }, ITEM, press));
+                if exit {
+                    e.insert(Exit(t));
                 }
             }
             // На телефоне под пунктами места нет, слова стоят справа от них.
@@ -130,7 +134,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
         });
     });
     commands.spawn(veil(Sheet::Help, 4)).with_children(|p| help(p, &f, &icons));
-    commands.spawn(veil(Sheet::Settings, 4)).with_children(|p| crate::settings::sheet(p, &f));
+    commands.spawn(veil(Sheet::Settings, 4)).with_children(|p| crate::settings::sheet(p, &f, Press::Help));
     commands.spawn((Sheet::Sleep, Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, flex_direction: FlexDirection::Column, row_gap: px(24), ..full() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.94)), GlobalZIndex(3), Visibility::Hidden)).with_children(|p| {
         p.spawn((SleepClock, stencil(&f, "", 84.0, 500, BONE)));
         p.spawn(row(12.0)).with_children(|p| {
@@ -434,7 +438,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
                     p.spawn(text(&f, "Пока ни одной. Записки лежат в ящиках и шкафах", TEXT, BONE));
                     return;
                 };
-                p.spawn((Node { width: percent(100), min_height: px(f.pick(520.0, 460.0)), padding: f.pick(UiRect::axes(px(72), px(60)), UiRect::axes(px(56), px(48))), flex_shrink: 0.0, ..default() }, ImageNode { image: icons.paper.clone(), image_mode: NodeImageMode::Stretch, visual_box: VisualBox::BorderBox, ..default() })).with_child(written(&f, n.0.clone(), 42.0));
+                p.spawn((Node { width: percent(100), min_height: px(f.pick(520.0, 460.0)), padding: f.pick(UiRect::axes(px(72), px(60)), UiRect::axes(px(56), px(48))), flex_shrink: 0.0, ..default() }, ImageNode { image: icons.paper.clone(), image_mode: NodeImageMode::Stretch, visual_box: VisualBox::BorderBox, ..default() })).with_child(written(&f, bare(&n.0), 42.0));
                 if !now.2.is_empty() {
                     p.spawn(text(&f, capital(&now.2), TEXT, BONE));
                 }
@@ -459,11 +463,11 @@ fn said(l: Res<crate::lobby::Lobby>, s: Res<Session>, mut t: Single<&mut Text, W
     t.set_if_neq(Text(all.join("\n")));
 }
 
-fn exit(s: Res<Session>, all: Query<&Children, With<Exit>>, mut texts: Query<&mut Text>) {
-    let label = if s.pausable() || s.can_gather() { "Сохранить и выйти в меню" } else { "Выйти в меню" };
-    for k in all.iter().flatten() {
-        if let Ok(mut t) = texts.get_mut(*k) {
-            t.set_if_neq(Text(label.into()));
+fn exit(s: Res<Session>, all: Query<(&Exit, &Children)>, mut texts: Query<&mut Text>) {
+    let what = if s.pausable() || s.can_gather() { "Сохранить и выйти" } else { "Выйти" };
+    for (to, kids) in &all {
+        if let Some(mut t) = kids.first().and_then(|k| texts.get_mut(*k).ok()) {
+            t.set_if_neq(Text(format!("{what} {}", to.0)));
         }
     }
 }
@@ -475,6 +479,21 @@ fn clock(h: f32) -> String {
 fn num(v: f32) -> String {
     let s = format!("{v:.1}").replace('.', ",");
     s.strip_suffix(",0").map(String::from).unwrap_or(s)
+}
+
+/// Записка без кавычек, в которых её приводят. Чужие слова с кавычками внутри и «Журнал КПП: «…»» остаются как есть.
+pub fn bare(s: &str) -> &str {
+    let Some(inner) = s.trim_end_matches('.').strip_prefix('«').and_then(|t| t.strip_suffix('»')) else { return s };
+    let mut depth = 0;
+    let whole = inner.chars().all(|c| {
+        depth += match c {
+            '«' => 1,
+            '»' => -1,
+            _ => 0,
+        };
+        depth >= 0
+    });
+    if whole { inner } else { s }
 }
 
 /// Первые слова записки для списка.
@@ -775,6 +794,16 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Кавычки снимаются, только когда в них вся записка.
+    #[test]
+    fn note_loses_outer_quotes() {
+        assert_eq!(bare("«Лида, я в 2-й. Женя»."), "Лида, я в 2-й. Женя");
+        assert_eq!(bare("«Андрюха, «Ниву» не трогай»."), "Андрюха, «Ниву» не трогай");
+        for s in ["Журнал КПП: «05:40. Тихо».", "«Нива» ушла, осталась «Лада».", "Ключ у Гали."] {
+            assert_eq!(bare(s), s);
+        }
+    }
 
     #[test]
     fn note_opens_with_whole_words() {
