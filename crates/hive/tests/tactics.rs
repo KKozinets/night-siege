@@ -76,15 +76,16 @@ fn enter(g: &mut Game, place: usize, most: f32) -> (Vec<usize>, Option<f32>) {
 fn storm_works_in_real_houses() {
     let run = |crafts: Crafts| each(&[1, 4], |seed| {
         let (g, _) = quiet(seed, 1, crafts);
-        let list: Vec<usize> = (0..g.c.places.len()).filter(|&p| g.c.places[p].kind == Kind::Flat && gates(&g.c, &g.nav, &g.links, p).len() >= 2).collect();
+        let list: Vec<usize> = (0..g.c.places.len()).filter(|&p| g.c.places[p].kind == Kind::Flat && g.c.place_at(g.c.start) != Some(p) && gates(&g.c, &g.nav, &g.links, p).len() >= 2).collect();
+        // Дом, где стоит сам человек, не годится: стая бросит обыск ради погони.
         let pick: Vec<usize> = list.iter().copied().step_by((list.len() / 2).max(1)).take(2).collect();
         pick.into_iter().map(|p| {
             let (mut g, k) = quiet(seed, 1, crafts);
             let doors = gates(&g.c, &g.nav, &g.links, p);
             stand(&mut g, k[0], doors[0].post);
             command(&mut g, &Order::new(k[0], Act::Search, format!("{}", p + 1))).expect("дом штурмуют");
-            // Восемь тел проходят подъезды по порядку: на этаж уходит не больше минуты.
-            let most = g.c.places[p].floors as f32 * 60.0;
+            // Восемь тел проходят подъезды по порядку: на этаж уходит не больше минуты, ещё минута на подвал и чердак.
+            let most = (g.c.places[p].floors + 1) as f32 * 60.0;
             let (by, done) = enter(&mut g, p, most);
             let left = if let horde::Task::Search { left, total } = &g.horde.groups[k[0]].task { (left.len(), *total) } else { (0, 0) };
             (seed, p + 1, g.c.places[p].floors, by, done, left)
