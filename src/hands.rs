@@ -806,7 +806,7 @@ fn hand(
                 m.head.push(match met {
                     Met::Air => Vec3::new(-0.25, 0.0, 0.35 * side) * heavy,
                     Met::Body => Vec3::new(-1.0, 0.25 * side, 0.9 * side) * heavy,
-                    Met::Wall => Vec3::new(0.9, -0.4 * side, -1.0 * side) * heavy,
+                    Met::Wall => Vec3::new(0.9, -0.4 * side, -side) * heavy,
                 }, 15.0);
             }
         }

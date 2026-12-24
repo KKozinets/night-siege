@@ -57,6 +57,10 @@ fn smash(g: &mut Game) {
     let was = g.nav.cells.len();
     g.players[0].p = mid(at);
     g.step(DT, &[Input { yaw: -std::f32::consts::FRAC_PI_2, attack: true, ..Default::default() }]);
+    // Замах долетает не сразу.
+    while g.players[0].blow.is_some() {
+        g.step(DT, &[Input { yaw: -std::f32::consts::FRAC_PI_2, ..Default::default() }]);
+    }
     assert!(g.nav.cells.len() > was, "окно разбито, в граф добавлена клетка");
 }
 fn bytes(g: &Game) -> Vec<u8> {
