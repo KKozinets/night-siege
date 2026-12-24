@@ -408,9 +408,9 @@ fn hive_puts_the_lights_out() {
     let run = |day: u32, motor: bool| {
         let mut g = party(1);
         let at = g.c.field.gen_set[0];
-        // Одна стая в двух десятках клеток от генератора, на виду у него; человек далеко.
+        // Стая из четырёх в двух десятках клеток от генератора, на виду у него; человек далеко. Одного мотор мог увести в сторону.
         let mut all = Game::new(5).horde.bodies;
-        all.truncate(1);
+        all.truncate(4);
         g.horde.bodies.append(&mut all);
         let from = horde::around(&g.nav, g.nav.snap(at).unwrap(), 900, 1).into_iter().find(|&n| {
             let (p, q) = (mid(g.nav.cells[n as usize]), mid(at));
@@ -420,10 +420,12 @@ fn hive_puts_the_lights_out() {
         if !motor {
             g.rules.story.lamps.noise = 0.0;
         }
-        g.horde.put(0, mid(g.nav.cells[from as usize]), from, 0);
-        let b = &mut g.horde.bodies[0];
-        (b.mode, b.target, b.sees, b.aware) = (horde::Mode::Duty, None, false, 0.0);
-        let k = b.group;
+        let k = g.horde.bodies[0].group;
+        for i in 0..4 {
+            g.horde.put(i, mid(g.nav.cells[from as usize]), from, k);
+            let b = &mut g.horde.bodies[i];
+            (b.mode, b.target, b.sees, b.aware) = (horde::Mode::Duty, None, false, 0.0);
+        }
         let spots = horde::around(&g.nav, if motor { g.nav.snap(at).unwrap() } else { from }, 6, 2);
         let Game { horde, rng, .. } = &mut g;
         horde.order(rng, k, horde::Task::Go, "сюда".into(), spots, None);
