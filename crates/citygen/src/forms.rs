@@ -115,7 +115,7 @@ impl City {
             p = p.mirror(w);
         }
         // Холл девять на девять со стенами, крылья разной длины.
-        let wing = |c: &mut City, n: i32| c.r.range((n - 9 - 9).max(6), (n - 9 - 6).min(9) + 1);
+        let wing = |c: &mut City, n: i32| c.r.range((n - 9 - 12).max(7), (n - 9 - 7).min(12) + 1);
         let (u0, v0) = (wing(self, w), if tee { 0 } else { wing(self, d) });
         let (u1, v1) = (u0 + 8, v0 + 8);
         // Переднее и заднее крыло бывают шире холла, каждое по-своему: иначе во всех башнях города одна и та же квартира.
@@ -217,7 +217,7 @@ impl City {
         let m = d / 2;
         let gate = w / 2 - 1;
         // На улицу квартиры всех этажей делятся одинаково: эркеры встают друг на друга.
-        let street = self.cut(10, w - 11, look, w);
+        let (street, cut) = (self.cut(10, w - 11, look, w), self.r.chance(0.5));
         for f in 0..floors {
             let y = G + 1 + f * FLOOR;
             for (a, b) in [((1, 6), (w - 2, 6)), ((1, d - 7), (w - 2, d - 7)), ((6, 7), (6, d - 8)), ((w - 7, 7), (w - 7, d - 8))] {
@@ -226,11 +226,14 @@ impl City {
             let mut units: Vec<(Rect, (i32, i32), (i32, i32))> = vec![];
             for back in [false, true] {
                 let (v0, v1, line, dir) = if back { (d - 6, d - 2, d - 7, (0, 1)) } else { (1, 5, 6, (0, -1)) };
-                let (a, b) = if f == 0 && !back {
+                if back || f > 0 && !cut {
+                    units.push((Rect::new(1, v0, w - 2, v1), (self.r.range(7, w - 7), line), dir));
+                    continue;
+                }
+                let (a, b) = if f == 0 {
                     (gate - 1, gate + 2)
                 } else {
-                    let c = if back { self.cut(10, w - 11, look, w) } else { street };
-                    (c, c)
+                    (street, street)
                 };
                 self.inner_wall(p, y, (a, v0), (a, v1));
                 self.inner_wall(p, y, (b, v0), (b, v1));
@@ -328,7 +331,6 @@ impl City {
         self.mass(p, (w, d), floors, look, false, |_, _| true);
         let pier = |along: bool, k: i32| !along || !look.panes.at(k, w);
         let (wall, cu) = (d - 4, w - 3);
-        let small = self.r.chance(0.4);
         for f in 0..floors {
             let y = G + 1 + f * FLOOR;
             self.inner_wall(p, y, (cu - 1, 1), (cu - 1, wall));
@@ -345,14 +347,14 @@ impl City {
             }
             let mut a = 1;
             while a < cu - 1 {
-                let n = if small { self.r.range(5, 7) } else { self.r.range(6, 11) };
+                let n = self.r.range(9, 15);
                 let mut b = a + n - 1;
-                if cu - 2 - b < 6 {
+                if cu - 2 - b < 9 {
                     b = cu - 2;
                 } else {
                     // Стена между квартирами встаёт в простенок.
                     b += (0..3).find(|k| !look.panes.at(b + 1 + k, w)).unwrap_or(0);
-                    if cu - 2 - b < 6 {
+                    if cu - 2 - b < 9 {
                         b = cu - 2;
                     }
                 }

@@ -3,6 +3,7 @@
 //! Планировка чертится в своих осях: s — от входной двери вглубь, t — поперёк. Стены комнат по возможности встают
 //! в простенки между окнами. Мебель ставится так, чтобы комната оставалась проходимой, а к ящикам был подход.
 //! В каждой квартире есть где спать: сначала ставится кровать, потом остальное.
+use crate::chambers::ROOMY;
 use crate::city::*;
 use world::*;
 
@@ -98,6 +99,11 @@ fn tall(b: B) -> bool {
     b.high() || matches!(b, B::Fridge | B::Wardrobe | B::Shelf)
 }
 
+/// Самая узкая комната при такой глубине: площадь не меньше `ROOMY`, и пройти мимо мебели можно.
+pub(crate) fn least(deep: i32) -> i32 {
+    ((ROOMY + deep - 1) / deep.max(1)).max(3)
+}
+
 /// Делит n клеток на комнаты со стенами между ними: начало и конец каждой. Короче least не бывает, длиннее most — если иначе никак.
 pub(crate) fn segments(r: &mut Rng, n: i32, least: i32, most: i32, ok: impl Fn(i32) -> bool) -> Vec<(i32, i32)> {
     let (mut out, mut at) = (vec![], 0);
@@ -155,17 +161,47 @@ impl City {
         self.dress(p, y, area, e.more, &rooms, kind);
     }
 
-    /// Комнаты квартиры вместе с частями за углом. Санузел есть всегда: если все комнаты большие, его выгораживают в углу.
+    /// Комнаты квартиры вместе с частями за углом. Тесных комнат не бывает: чертёж, в котором такая вышла, стирают
+    /// и чертят другой. Если не вышло ни разу, комнаты идут одна за другой, а в самом малом доме комната одна.
     fn plan(&mut self, p: Pen, y: i32, area: Rect, e: Entry) -> Vec<Room> {
-        let mut rooms = self.lay(p, y, area, e);
-        for r in e.more {
-            self.attach(p, y, &mut rooms, *r, e);
+        let all = e.more.iter().fold(area, |a, r| Rect::new(a.x0.min(r.x0), a.z0.min(r.z0), a.x1.max(r.x1), a.z1.max(r.z1)));
+        let cells: Vec<[i32; 3]> = (all.x0 - 1..=all.x1 + 1).flat_map(|u| (all.z0 - 1..=all.z1 + 1).flat_map(move |v| (0..3).map(move |h| [u, y + h, v]))).collect();
+        let was: Vec<B> = cells.iter().map(|c| self.look(p, c[0], c[1], c[2])).collect();
+        for n in 0..40 {
+            let mut rooms = match n {
+                0..30 => self.lay(p, y, area, e),
+                30..39 => self.suite(p, y, area, e),
+                _ => vec![Room::new(area, vec![e.at])],
+            };
+            for r in e.more {
+                self.attach(p, y, &mut rooms, *r, e, n < 39);
+            }
+            // Санузел выгораживают, если под него нет комнаты поменьше.
+            let mut sizes: Vec<i32> = rooms.iter().filter(|r| r.role != Role::Hall).map(|r| r.r.w() * r.r.d()).collect();
+            sizes.sort();
+            if n < 39 && (sizes.len() < 3 || sizes[0] > 20) {
+                self.nook(p, y, &mut rooms);
+            }
+            self.mend(p, y, &mut rooms, e);
+            if n == 39 || self.spacious(p, y, &rooms) {
+                return rooms;
+            }
+            for (c, b) in cells.iter().zip(&was) {
+                if self.look(p, c[0], c[1], c[2]) != *b {
+                    self.put(p, c[0], c[1], c[2], *b);
+                }
+            }
         }
-        if rooms.iter().all(|r| r.role == Role::Hall || r.r.w() * r.r.d() > 11) {
-            self.nook(p, y, &mut rooms);
-        }
-        self.mend(p, y, &mut rooms, e);
-        rooms
+        unreachable!("последний чертёж годится любой")
+    }
+
+    /// В каждой комнате хватает места, и ни одна не уже трёх клеток, а прихожая двух.
+    fn spacious(&self, p: Pen, y: i32, rooms: &[Room]) -> bool {
+        rooms.iter().all(|rm| {
+            let r = rm.r;
+            let n = (r.x0..=r.x1).flat_map(|u| (r.z0..=r.z1).map(move |v| (u, v))).filter(|c| rm.has(*c) && self.void(p, y, *c)).count() as i32;
+            n >= ROOMY && r.w().min(r.d()) >= if rm.role == Role::Hall { 2 } else { 3 }
+        })
     }
 
     /// Срезанный угол дома может съесть комнату, через которую шла дверь. Отрезанным комнатам пробивают другую.
@@ -197,7 +233,7 @@ impl City {
     }
 
     /// Дверь из готовых комнат в часть квартиры за стеной. Большую часть делит дальше.
-    fn attach(&mut self, p: Pen, y: i32, rooms: &mut Vec<Room>, r: Rect, e: Entry) {
+    fn attach(&mut self, p: Pen, y: i32, rooms: &mut Vec<Room>, r: Rect, e: Entry, split: bool) {
         let mut can = vec![];
         for u in r.x0..=r.x1 {
             for v in r.z0..=r.z1 {
@@ -222,7 +258,7 @@ impl City {
         let arch = self.r.chance(0.3);
         self.way(p, y, wall, arch);
         rooms[i].keep.push(n);
-        if r.w() * r.d() > 48 {
+        if split && r.w() * r.d() > 48 {
             let more = self.suite(p, y, r, Entry { at: s, ..e });
             rooms.extend(more);
         } else {
@@ -249,7 +285,7 @@ impl City {
         let mut can = vec![];
         for (i, rm) in rooms.iter().enumerate().filter(|(_, r)| r.role != Role::Hall && r.not.is_none()) {
             let r = rm.r;
-            for (n, m) in [(2, 3), (3, 2), (2, 2), (3, 3)] {
+            for (n, m) in [(3, 4), (4, 3), (4, 4), (3, 5), (5, 3)] {
                 if r.w() < n + 3 || r.d() < m + 3 {
                     continue;
                 }
@@ -262,7 +298,7 @@ impl City {
                     // Двери с обеих сторон, между ними стена.
                     let doors: Vec<_> = (c.x0..=c.x1).map(|u| ((u, wv), (0, wv - if near { c.z1 } else { c.z0 }))).chain((c.z0..=c.z1).map(|v| ((wu, v), (wu - if left { c.x1 } else { c.x0 }, 0)))).filter(|(w, d)| self.void(p, y, step(*w, *d)) && r.has(w.0 + d.0, w.1 + d.1)).collect();
                     if clear && !doors.is_empty() && self.whole(p, y, rm, zone) {
-                        can.push((lit, r.w() * r.d() < 24, i, c, (wu, wv), doors));
+                        can.push((lit, r.w() * r.d() < 44, i, c, (wu, wv), doors));
                     }
                 }
             }
@@ -294,7 +330,7 @@ impl City {
         list.sort_by_key(|&i| rooms[i].r.w() * rooms[i].r.d());
         let n = list.len();
         for (k, &i) in list.iter().enumerate() {
-            let small = rooms[i].r.w() * rooms[i].r.d() < 7;
+            let small = rooms[i].r.w() * rooms[i].r.d() < 16;
             rooms[i].role = match (up, n - 1 - k) {
                 (true, 0) => Role::Sleep,
                 (true, _) if k == 0 => Role::Bath,
@@ -385,16 +421,16 @@ impl City {
         // Комната по бокам коридора: стена и хотя бы три клетки.
         let side = (t0 - 1).max(wide - 2 - t0);
         let mut ways = vec![];
-        if len >= 5 && side >= 3 {
+        if len >= 6 && side >= 4 {
             ways.extend(if side <= 10 { &[0, 0, 0, 0][..] } else { &[0] });
         }
-        if len >= 6 && wide >= 9 {
+        if len >= 6 && wide >= 8 {
             ways.extend([1, 1, 1]);
         }
         if len.max(wide) >= 7 && len.min(wide) >= 3 && !e.shared {
             ways.push(2);
         }
-        if len >= 5 && wide >= 5 && len * wide <= 54 && !e.shared {
+        if len >= 7 && wide >= 7 && len * wide <= 72 && !e.shared {
             ways.push(3);
         }
         // Большая кухня-гостиная у входа, спальни за ней. В новых домах чаще.
@@ -432,6 +468,9 @@ impl City {
         } else if c0 == c1 && wide - 1 - c1 >= 5 {
             c1 += 1;
         }
+        if c0 == c1 && c0 >= 5 {
+            c0 -= 1;
+        }
         // Проход до середины широкой прихожей не нужен: лишнее достаётся комнатам.
         if c1 - c0 > 2 && c0 == 0 && t0 < 2 {
             c1 = c1.min(2.max(t0));
@@ -440,7 +479,7 @@ impl City {
         let mut out = vec![];
         // Комната в конце во всю ширину.
         let mut stop = len - 1;
-        let ends: Vec<i32> = (4..=6).filter(|n| len - 1 - n >= 4).map(|n| len - 1 - n).collect();
+        let ends: Vec<i32> = (3..=6).filter(|n| n * wide >= ROOMY && len - 1 - n >= 6).map(|n| len - 1 - n).collect();
         let through = |c: &City, s: i32| (c0..=c1).filter(|&t| c.void(p, y, ax.at(s - 1, t)) && c.void(p, y, ax.at(s + 1, t))).collect::<Vec<i32>>();
         let ends: Vec<i32> = ends.into_iter().filter(|&s| !through(self, s).is_empty()).collect();
         if !ends.is_empty() && self.r.chance(0.65) {
@@ -471,9 +510,7 @@ impl City {
                 continue;
             }
             // Чем глубже комната, тем она может быть уже.
-            let least = if far >= 6 { 3 } else { 4 };
-            let most = if e.shared { 5 } else { 7 };
-            let parts = segments(&mut self.r, stop + 1, least.min(stop + 1), most, pier);
+            let parts = segments(&mut self.r, stop + 1, least(far).min(stop + 1), 7, pier);
             for (i, &(a, b)) in parts.iter().enumerate() {
                 if i > 0 {
                     for t in near.min(t_far)..=near.max(t_far) {
@@ -505,7 +542,7 @@ impl City {
         let cuts: Vec<i32> = (len - 6..=len - 4).filter(|&s| s >= 5).collect();
         let good: Vec<i32> = cuts.iter().copied().filter(|s| pier(*s)).collect();
         let s = self.r.pick(if good.is_empty() { &cuts } else { &good });
-        let parts = segments(&mut self.r, wide, 3, 6, split);
+        let parts = segments(&mut self.r, wide, least(len - 1 - s), 7, split);
         if parts.iter().any(|q| through(self, s, *q).is_empty()) {
             return self.suite(p, y, ax.rect(0, 0, len - 1, wide - 1), e);
         }
@@ -532,7 +569,7 @@ impl City {
         let pier = |s: i32| (e.pier)(along, if along { ax.at(s, 0).0 } else { ax.at(s, 0).1 });
         let split = |t: i32| (e.pier)(across, if across { ax.at(0, t).0 } else { ax.at(0, t).1 });
         // Стены гостиной: между ними от трёх до пяти клеток, по бокам не меньше трёх.
-        let mut can: Vec<(i32, i32)> = (3..t0).flat_map(|a| (t0 + 1..wide - 3).map(move |b| (a, b))).filter(|(a, b)| (4..=6).contains(&(b - a))).collect();
+        let mut can: Vec<(i32, i32)> = (3..t0).flat_map(|a| (t0 + 1..wide - 3).map(move |b| (a, b))).filter(|(a, b)| (4..=7).contains(&(b - a))).collect();
         if can.is_empty() {
             return self.suite(p, y, ax.rect(0, 0, len - 1, wide - 1), e);
         }
@@ -543,7 +580,7 @@ impl City {
         let mut out = vec![];
         for (wall, near, far) in [(l, l - 1, 0), (r, r + 1, wide - 1)] {
             (0..len).for_each(|s| self.partition(p, y, ax.at(s, wall)));
-            for (i, &(a, b)) in segments(&mut self.r, len, 3, 7, pier).iter().enumerate() {
+            for (i, &(a, b)) in segments(&mut self.r, len, least((far - near).abs() + 1), 7, pier).iter().enumerate() {
                 if i > 0 {
                     (near.min(far)..=near.max(far)).for_each(|t| self.partition(p, y, ax.at(a - 1, t)));
                 }
@@ -566,11 +603,11 @@ impl City {
     fn across(&mut self, p: Pen, y: i32, ax: Axes, (len, wide): (i32, i32), t0: i32, e: Entry) -> Vec<Room> {
         let along = ax.b.0 != 0;
         let pier = |t: i32| (e.pier)(along, if along { ax.at(0, t).0 } else { ax.at(0, t).1 });
-        let deep = if len >= 7 { 2 } else { 1 };
+        let deep = 2;
         let mut hall = Room { r: ax.rect(0, 0, deep - 1, wide - 1), keep: vec![ax.at(0, t0)], role: Role::Hall, not: None };
         (0..wide).for_each(|t| self.partition(p, y, ax.at(deep, t)));
         let mut out = vec![];
-        for (i, &(a, b)) in segments(&mut self.r, wide, if len >= 9 { 3 } else { 4 }, if e.shared { 5 } else { 7 }, pier).iter().enumerate() {
+        for (i, &(a, b)) in segments(&mut self.r, wide, least(len - deep - 1), 7, pier).iter().enumerate() {
             if i > 0 {
                 (deep + 1..len).for_each(|s| self.partition(p, y, ax.at(s, a - 1)));
             }
@@ -590,7 +627,7 @@ impl City {
 
     /// Одна большая комната и ванная в углу.
     fn open_plan(&mut self, p: Pen, y: i32, ax: Axes, (len, wide): (i32, i32), t0: i32, e: Entry) -> Vec<Room> {
-        let (n, m) = (2, self.r.range(2, 4).min(wide - 2));
+        let (n, m) = self.r.pick(&[(3, 4), (4, 3)]);
         // Угол подальше от двери, у входа или в глубине.
         let low = t0 > m || (t0 >= wide - 1 - m && t0 != 0);
         let near = self.r.chance(0.5);
@@ -623,12 +660,12 @@ impl City {
             let (w, d) = (rm.r.w(), rm.r.d());
             let wide = w > d || (w == d && self.r.chance(0.5));
             let len = w.max(d);
-            let edge = if len >= 9 { 4 } else { 3 };
+            let edge = least(w.min(d)).max(if len >= 9 { 4 } else { 3 });
             let cut: Vec<i32> = (edge..len - edge)
                 .map(|i| if wide { rm.r.x0 + i } else { rm.r.z0 + i })
                 .filter(|&c| rm.keep.iter().all(|k| (if wide { k.0 } else { k.1 }) != c))
                 .collect();
-            if len < 7 || w * d < 26 || cut.is_empty() || (w * d < 42 && self.r.chance(0.35)) {
+            if len < 7 || w * d < 32 || cut.is_empty() || (w * d < 56 && self.r.chance(0.5)) {
                 done.push(rm);
                 continue;
             }
@@ -710,7 +747,7 @@ impl City {
             let area = rooms[i].r.w() * rooms[i].r.d();
             rooms[i].role = if n == 0 {
                 Role::Sleep
-            } else if area < 7 {
+            } else if area < 16 && self.r.chance(0.4) {
                 Role::Pantry
             } else {
                 self.r.pick(&[Role::Kids, Role::Kids, Role::Study, Role::Sleep])

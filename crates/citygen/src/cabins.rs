@@ -37,12 +37,12 @@ impl Odd {
     /// Дом вдоль улицы и вглубь.
     fn size(self, r: &mut Rng) -> (i32, i32) {
         match self {
-            Odd::Barn => (r.range(5, 7) * 2 + 1, r.range(13, 18)),
-            Odd::Modern => (r.range(14, 19), r.range(12, 15)),
-            Odd::Tent => (r.range(6, 8) * 2 + 1, r.range(11, 15)),
-            Odd::Double => (r.range(17, 22), r.range(10, 13)),
-            Odd::Wagon => (r.range(9, 13), 5),
-            Odd::Shell => (r.range(10, 15), r.range(9, 13)),
+            Odd::Barn => (r.range(6, 8) * 2 + 1, r.range(14, 19)),
+            Odd::Modern => (r.range(16, 22), r.range(13, 16)),
+            Odd::Tent => (r.range(7, 9) * 2 + 1, r.range(12, 16)),
+            Odd::Double => (r.range(19, 25), r.range(11, 15)),
+            Odd::Wagon => (r.range(10, 14), 5),
+            Odd::Shell => (r.range(13, 17), r.range(12, 16)),
         }
     }
 }
@@ -353,7 +353,7 @@ impl City {
 
     fn brick_box(&mut self, p: Pen, (w, d): (i32, i32), look: &Look) -> (i32, i32) {
         let y = G + 1;
-        let (mid, back) = (self.r.range(4, w - 4), self.r.range(4, d - 3));
+        let (mid, back) = (self.r.range(5, w - 5), self.r.range(6, d - 4));
         let door = if mid > w / 2 { self.r.range(1, mid - 1) } else { self.r.range(mid + 2, w - 1) };
         // Второй этаж начали с дальнего края: плита над задней частью и два ряда кирпича.
         for u in 0..w {

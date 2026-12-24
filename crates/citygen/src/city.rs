@@ -593,7 +593,7 @@ impl City {
                 break;
             }
             let (x, z) = (self.r.range(12, NX - 26), self.r.range(12, NZ - 26));
-            let r = Rect::new(x, z, x + self.r.range(8, 11), z + self.r.range(8, 10));
+            let r = Rect::new(x, z, x + self.r.range(10, 13), z + self.r.range(9, 12));
             let near = Rect::new(r.x0 - 3, r.z0 - 3, r.x1 + 3, r.z1 + 3);
             if (x > a - 16 && x < e + 4 && z > a - 16 && z < e + 4) || !self.free(near) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| base.near(x, z, 8))) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| self.w.get([x, G, z]) != B::Grass)) {
                 continue;
@@ -668,11 +668,11 @@ impl City {
     fn lots(&mut self, r: Rect, face: u8, street: &str) {
         {
             let mut u = 0;
-            while r.w() - u >= 16 {
+            while r.w() - u >= 18 {
                 // Чем богаче посёлок, тем шире участки.
-                let mut w = [self.r.range(16, 20), self.r.range(17, 23), self.r.range(21, 27)][self.rich.min(2) as usize].min(r.w() - u);
-                if r.w() - u - w < 16 {
-                    w = (r.w() - u).min(26);
+                let mut w = [self.r.range(18, 23), self.r.range(20, 26), self.r.range(24, 30)][self.rich.min(2) as usize].min(r.w() - u);
+                if r.w() - u - w < 18 {
+                    w = (r.w() - u).min(29);
                 }
                 let lot = Rect::new(r.x0 + u, r.z0, r.x0 + u + w - 1, r.z1);
                 if self.free(lot) {
@@ -705,9 +705,9 @@ impl City {
         self.last = style;
         let big = i32::from(style == Villa::Manor);
         let (w, d) = match rich {
-            0 => (self.r.range(11, 14), self.r.range(10, 12)),
-            2 => (self.r.range(14 + big, 20 + big), self.r.range(12, 16)),
-            _ => (self.r.range(11 + 2 * big, 17 + big), self.r.range(10 + big, 15)),
+            0 => (self.r.range(13, 16), self.r.range(11, 14)),
+            2 => (self.r.range(17 + big, 23 + big), self.r.range(14, 18)),
+            _ => (self.r.range(14 + 2 * big, 20 + big), self.r.range(12 + big, 17)),
         };
         let (w, d) = (w.min(lw - 3), d.min(ld - 7));
         // Богатый дом стоит дальше от улицы, если участок глубокий.

@@ -12,6 +12,7 @@
 mod army;
 mod autos;
 mod cabins;
+mod chambers;
 mod check;
 mod city;
 mod civic;
@@ -49,6 +50,7 @@ mod villa;
 
 pub use army::UNIT;
 pub use autos::*;
+pub use chambers::*;
 pub use check::*;
 pub use city::*;
 pub use civic::Civic;
