@@ -216,7 +216,7 @@ impl Act {
         let far = self.path(self.until).0;
         let (way, yaw) = self.path(t);
         let home = Quat::from_rotation_y(end.yaw);
-        let blow = if self.what == What::Stop && (2.0..2.5).contains(&t) { (t - 2.0) * 2.0 } else { end.blow };
+        let blow = if self.what == What::Stop && (2.0..2.5).contains(&t) { (t - 2.0) * if end.alive { 4.0 } else { 2.0 } } else { end.blow };
         Pose { at: end.at + home * Vec3::new(way.x - far.x, 0.0, way.y - far.y), yaw: end.yaw + yaw, blow, time: end.time + t, ..*end }
     }
     /// Пройденное от начала и поворот. Партия идёт шагами по тридцатой секунды.

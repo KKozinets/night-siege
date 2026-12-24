@@ -1311,7 +1311,7 @@ mod tests {
         let mut s = Session::here(sim::Setup::new(3, &sim::Rules::standard())).expect("город");
         s.stage(&Stage { body: Some(5.0), say: Some("старые слова".into()), ..default() });
         let eye = Vec3::from(s.now().people[0].p) + Vec3::Y * 1.6;
-        app.insert_resource(s).insert_resource(Settings::default()).insert_resource(News::default()).init_resource::<crate::finale::Film>();
+        app.insert_resource(s).insert_resource(Settings::default()).insert_resource(News::default()).init_resource::<crate::finale::Film>().init_resource::<crate::hands::Moves>();
         app.world_mut().spawn((Eye, Transform::from_translation(eye), SpatialListener::new(0.3)));
         app.update();
         app.insert_state(Phase::Play);
