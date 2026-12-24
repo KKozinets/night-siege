@@ -167,7 +167,7 @@ fn play(seed: u64, a: &Args) -> Row {
         }
         if a.log && n.is_multiple_of(if now == Stage::Gather { 150 } else { 30 }) {
             for (k, p) in g.players.iter().enumerate() {
-                println!("{:5.0} {} {k}: {} «{}» hp {:.0} вода {:.0} силы {:.0} груз {:.0}, гонятся {}, {}; рядом {}", g.time, stage_name(now), place(&g, k), p.log.back().map_or("", |l| l.1.as_str()), p.hp, p.water, p.stamina, p.kg(&g.rules), g.horde.hunted(), bots[k].plan(), close(&g, k));
+                println!("{:5.0} {} {k}: {} «{}» hp {:.0} вода {:.0} силы {:.0} груз {:.0} патронов {}, гонятся {}, {}; рядом {}", g.time, stage_name(now), place(&g, k), p.log.back().map_or("", |l| l.1.as_str()), p.hp, p.water, p.stamina, p.kg(&g.rules), p.has(Item::Ammo545), g.horde.hunted(), bots[k].plan(), close(&g, k));
             }
         }
     }
