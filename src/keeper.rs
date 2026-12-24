@@ -1,76 +1,15 @@
 //! Что делает компьютер создателя партии: разум улья, автосохранение, рекорды.
 //! Всё это живёт на сервере, гостям по сети о разуме не приходит ничего, кроме слов, которые говорят тела (U-13).
-use hive::{Claude, Limit, Local, Mind, Model};
+use hive::Mind;
 use net::Hosting;
 use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf, Slot};
 use sim::{End, Game, Mode, Rules, Setup, Summary};
-use std::{
-    sync::{Arc, Mutex, MutexGuard},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Дольше ждать нет смысла: приказ устареет (U-08).
-pub const WAIT: Duration = Duration::from_secs(20);
 /// На таком расстоянии слышно, что говорят тела.
 pub const EARSHOT: f32 = 30.0;
 /// Память улья в сохранении.
 const BLOCK: &str = "hive";
-
-/// Кто думает за улей.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Head {
-    /// Правила в коде.
-    #[default]
-    Own,
-    /// Модель на своём компьютере.
-    Local,
-    Claude,
-}
-/// Выбор создателя партии. Хранится только на его компьютере.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Brain {
-    pub head: Head,
-    pub url: String,
-    pub model: String,
-}
-impl Brain {
-    /// Три строки: кто, адрес, имя модели.
-    pub fn parse(s: &str) -> Self {
-        // Блокнот иногда ставит в начало файла невидимый знак.
-        let mut l = s.trim_start_matches('\u{feff}').lines().map(|l| l.trim().to_string());
-        let head = match l.next().as_deref() {
-            Some("local") => Head::Local,
-            Some("claude") => Head::Claude,
-            _ => Head::Own,
-        };
-        Brain { head, url: l.next().unwrap_or_default(), model: l.next().unwrap_or_default() }
-    }
-    pub fn text(&self) -> String {
-        let head = match self.head {
-            Head::Own => "own",
-            Head::Local => "local",
-            Head::Claude => "claude",
-        };
-        format!("{head}\n{}\n{}\n", self.url, self.model)
-    }
-    /// Что надо знать о выбранном разуме.
-    pub fn about(&self) -> String {
-        match self.head {
-            Head::Own => "Правила внутри игры. Ничего ставить не нужно, интернет не нужен".into(),
-            Head::Local if self.url.is_empty() => "Нужна программа с моделью на этом компьютере: LM Studio или Ollama".into(),
-            Head::Local => format!("Модель {} по адресу {}", self.model, self.url),
-            Head::Claude if std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty()) => "Ключ найден. Партия тратит деньги с вашего счёта Anthropic, не больше доллара".into(),
-            Head::Claude => "Нет ключа: задайте переменную окружения ANTHROPIC_API_KEY. Без неё думают правила внутри игры".into(),
-        }
-    }
-    fn model(&self) -> Result<Option<Box<dyn Model>>, String> {
-        Ok(match self.head {
-            Head::Own => None,
-            Head::Local => Some(Box::new(Local::new([self.url.as_str()], &self.model, WAIT))),
-            Head::Claude => Some(Box::new(Claude::from_env()?)),
-        })
-    }
-}
 
 /// Сохранения, новые сверху; те, что не открыть, — в конце: о них игрок должен знать и может их удалить.
 pub fn saves() -> Vec<Slot> {
@@ -93,8 +32,6 @@ pub fn ago(at: u64) -> String {
 /// Что видно создателю на паузе.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Report {
-    /// Кто думал последним и как быстро, или почему модель молчит.
-    pub mind: String,
     /// Когда сохранено или почему не вышло.
     pub save: String,
     /// Карта улья для отладки, см. `debug`.
@@ -161,7 +98,7 @@ pub fn speak(g: &mut Game, v: &str) {
 
 /// Какую партию держать. Сохраняется и одиночная, и сетевая: раз в `AUTO_EVERY` секунд, на паузе и при выходе.
 /// `load` — ячейка и описание сохранения, с которого продолжаем.
-pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<(String, Meta)>, shelf: Shelf, report: &Shared) -> Hosting {
+pub fn hosting(name: &str, setup: Setup, lan: bool, load: Option<(String, Meta)>, shelf: Shelf, report: &Shared) -> Hosting {
     *lock(report) = Report::default();
     let desk = Arc::new(Mutex::new(Desk { slot: load.as_ref().map(|l| l.0.clone()), ..Desk::default() }));
     let resume = load.map(|(slot, meta)| {
@@ -196,30 +133,17 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
             }
         })
     };
-    let (brain, report) = (brain.clone(), report.clone());
+    #[cfg(feature = "dev")]
+    let report = report.clone();
     let mind: net::MakeMind = Box::new(move |g| {
-        let (model, mut trouble) = match brain.model() {
-            Ok(m) => (m, None),
-            Err(e) => (None, Some(e)),
-        };
         let mut d = lock(&desk);
         d.saved = g.lived;
-        let mut m = match d.memory.take() {
-            // Память не подошла: партия важнее, улей начнёт поиск заново.
-            Some(b) => Mind::restore(g, model, &b).unwrap_or_else(|e| {
-                trouble = Some(e);
-                begin(g, brain.model().unwrap_or(None))
-            }),
-            None => begin(g, model),
-        };
-        if brain.head == Head::Local {
-            // Своя модель бесплатна, обрывать её посреди долгой партии незачем.
-            m.limit = Limit { requests: u32::MAX, tokens: u64::MAX, usd: f64::MAX };
-        }
-        d.mind = Some(m);
+        // Память не подошла: партия важнее, улей начнёт поиск заново.
+        d.mind = Some(d.memory.take().and_then(|b| Mind::restore(g, None, &b).ok()).unwrap_or_else(|| Mind::new(g)));
         drop(d);
-        let (desk, report, head) = (desk.clone(), report.clone(), brain.head);
-        let mut turns = None;
+        let desk = desk.clone();
+        #[cfg(feature = "dev")]
+        let report = report.clone();
         #[cfg(feature = "dev")]
         let mut probe = crate::debug::Probe::default();
         Box::new(move |g| {
@@ -243,42 +167,10 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
                     g.say(k, format!("День {}. {l}", g.day));
                 }
             }
-            let now = (m.turns, m.fails);
-            if turns != Some(now) {
-                turns = Some(now);
-                let text = describe(head, m, trouble.as_deref());
-                lock(&report).mind = text;
-            }
         })
     });
     Hosting { name: name.into(), setup, mind: Some(mind), resume, keep: Some(keep), ..Default::default() }
 }
-fn begin(g: &Game, model: Option<Box<dyn Model>>) -> Mind {
-    match model {
-        Some(m) => Mind::with_model(g, m),
-        None => Mind::new(g),
-    }
-}
-
-/// Кто сейчас думает за улей. Самих мыслей здесь нет: создатель тоже играет.
-fn describe(head: Head, m: &Mind, trouble: Option<&str>) -> String {
-    let who = match head {
-        Head::Own => return String::new(),
-        Head::Local => "Своя модель",
-        Head::Claude => "Claude",
-    };
-    if let Some(e) = trouble {
-        format!("{who} не подключается, улей ведут правила игры: {e}")
-    } else if m.fails > 0 {
-        format!("{who} не отвечает, улей ведут правила игры: {}", m.error)
-    } else if m.turns.0 == 0 {
-        format!("{who} думает над первым ходом")
-    } else {
-        let cost = if head == Head::Claude { format!(". Партия стоила примерно ${}", format!("{:.2}", m.spend().usd).replace('.', ",")) } else { String::new() };
-        format!("Улей ведёт {}, последний ответ за {:.0} с{cost}", if head == Head::Local { "ваша модель" } else { "Claude" }, m.took.max(1.0))
-    }
-}
-
 /// Записать итог в таблицу рекордов и сказать, чем он стал.
 pub fn score(s: &Summary, span: impl Fn(f64) -> String) -> Option<String> {
     let path = Records::path();
@@ -300,14 +192,6 @@ pub fn score(s: &Summary, span: impl Fn(f64) -> String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn brain_survives_the_file() {
-        let b = Brain { head: Head::Local, url: "http://127.0.0.1:1234/v1".into(), model: "qwen3-14b".into() };
-        assert_eq!(Brain::parse(&b.text()), b);
-        assert_eq!(Brain::parse(""), Brain::default());
-        assert_eq!(Brain::parse("мусор"), Brain::default());
-    }
 
     /// Слова улья доходят только до того, рядом с кем есть тело.
     #[test]

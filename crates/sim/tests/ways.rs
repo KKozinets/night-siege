@@ -456,6 +456,45 @@ fn rope_goes_down_the_wall() {
     assert_eq!((g.players[0].has(Item::Rope), g.c.w.blocks().filter(|b| b.1 == B::Rope).count()), (1, 0));
 }
 
+/// С крыши машины спрыгивают, а не проваливаются: пока ноги держит край, глаза остаются наверху, дальше человек падает.
+#[test]
+fn leaving_a_car_is_a_fall() {
+    let mut w = World::empty();
+    for x in 0..24 {
+        for z in 0..8 {
+            w.set([x, 20, z], B::Asphalt);
+            for y in 21..23 {
+                if (4..8).contains(&x) {
+                    w.set([x, y, z], B::CarBody);
+                }
+            }
+        }
+    }
+    let rules = Rules::standard();
+    for (dt, run, hop) in [(DT, false, false), (DT, true, false), (DT, true, true), (1.0 / 60.0, false, false), (1.0 / 60.0, true, true)] {
+        let mut me = Player::new([6.5, 23.0, 4.5], &rules);
+        let eye = |p: &Player| p.p[1] + p.lift;
+        let (mut was, mut left, mut t) = (eye(&me), None, 0.0);
+        while t < 3.0 {
+            let i = Input { yaw: -std::f32::consts::FRAC_PI_2, go: [0.0, 1.0], run, jump: hop && me.p[0] > 7.5 && me.ground, ..Default::default() };
+            walk(&mut me, &w, &rules, dt, &i, &mut vec![]);
+            t += dt;
+            let now = eye(&me);
+            // Быстрее свободного падения с двух блоков и прыжка глаза не опускаются.
+            assert!(was - now <= 13.0 * dt, "шаг {dt}, бегом {run}, прыжком {hop}: глаза упали с {was} до {now} у x = {}", me.p[0]);
+            if !me.ground && left.is_none() {
+                left = Some(t);
+            }
+            if me.ground && left.is_some() && now < 21.1 {
+                break;
+            }
+            was = now;
+        }
+        let fall = t - left.expect("сошёл с машины");
+        assert!((0.3..1.2).contains(&fall) && (eye(&me) - 21.0).abs() < 0.01, "падал {fall} с, стоит на {}", eye(&me));
+    }
+}
+
 /// По воде шаги слышно дальше.
 #[test]
 fn wading_is_loud() {
@@ -545,4 +584,118 @@ fn armory_keys_are_where_the_note_says() {
             assert!(g.players[0].journal.iter().any(|n| n.0.contains("«Оружейная»")));
         }
     }
+}
+
+/// Бегом вниз по лестнице человек держится ступеней: не летит над ними и не цепляет головой перекрытие.
+#[test]
+fn running_downstairs_keeps_to_the_steps() {
+    let g = game(5);
+    let w = &g.c.w;
+    let get = |c: Cell| w.get(c);
+    let stair = |c: Cell| get(c) == B::Stair;
+    // Верхние ступени маршей не короче трёх: ниже по ходу лежат следующие.
+    let tops: Vec<(Cell, (i32, i32), i32)> = w
+        .blocks()
+        .filter(|b| b.1 == B::Stair)
+        .filter_map(|(c, _)| {
+            let d = SIDES.into_iter().find(|d| stair([c[0] + d.0, c[1] - 1, c[2] + d.1]) && !stair([c[0] - d.0, c[1] + 1, c[2] - d.1]))?;
+            let n = (1..).take_while(|n| stair([c[0] + d.0 * n, c[1] - n, c[2] + d.1 * n])).count() as i32 + 1;
+            (n >= 3).then_some((c, d, n))
+        })
+        .collect();
+    assert!(tops.len() > 50, "маршей {}", tops.len());
+    let rules = Rules::standard();
+    let (mut flown, mut stuck, mut jerk) = (0, 0, 0.0f32);
+    for (c, d, n) in &tops {
+        for dt in [1.0 / 30.0, 1.0 / 60.0] {
+            let mut me = Player::new(mid_of([c[0], c[1] + 1, c[2]], 0.0), &rules);
+            let yaw = math::atan2(-d.0 as f32, -d.1 as f32);
+            let along = |p: &Player| (p.p[0] - c[0] as f32 - 0.5) * d.0 as f32 + (p.p[2] - c[2] as f32 - 0.5) * d.1 as f32;
+            let i = Input { yaw, go: [0.0, 1.0], run: true, ..Default::default() };
+            let mut was = me.p[1] + me.lift;
+            let (mut air, mut slow) = (false, false);
+            for k in 0..(3.0 / dt) as i32 {
+                let from = along(&me);
+                walk(&mut me, w, &rules, dt, &i, &mut vec![]);
+                let now = me.p[1] + me.lift;
+                if along(&me) > *n as f32 - 1.0 {
+                    break;
+                }
+                if k > 0 {
+                    jerk = jerk.max((was - now) / dt);
+                }
+                was = now;
+                air |= !me.ground;
+                slow |= along(&me) - from < 5.0 * dt;
+            }
+            flown += i32::from(air);
+            stuck += i32::from(slow);
+        }
+    }
+    // Вверх глаза поднимаются по скату, а не рывком на блок.
+    let mut hop = 0.0f32;
+    for (c, d, n) in &tops {
+        for dt in [1.0 / 30.0, 1.0 / 60.0] {
+            let low = [c[0] + d.0 * (n - 1), c[1] - n + 2, c[2] + d.1 * (n - 1)];
+            let mut me = Player::new(mid_of(low, 0.0), &rules);
+            let i = Input { yaw: math::atan2(d.0 as f32, d.1 as f32), go: [0.0, 1.0], run: true, ..Default::default() };
+            walk(&mut me, w, &rules, dt, &Input { go: [0.0; 2], ..i }, &mut vec![]);
+            let mut was = me.p[1] + me.lift;
+            for _ in 0..(2.0 / dt) as i32 {
+                walk(&mut me, w, &rules, dt, &i, &mut vec![]);
+                let now = me.p[1] + me.lift;
+                if cell(me.p)[1] > c[1] {
+                    break;
+                }
+                hop = hop.max((now - was).abs() / dt);
+                was = now;
+            }
+        }
+    }
+    println!("вверх до {hop:.1} блока в секунду");
+    assert!(hop < 12.0, "рывок вверх {hop}");
+    println!("маршей {}, летел {flown}, упёрся {stuck}, глаза вниз до {jerk:.1} блока в секунду", tops.len());
+    assert!(flown == 0 && stuck == 0 && jerk < 12.0, "маршей {}, летел {flown}, упёрся {stuck}, рывок {jerk}", tops.len());
+}
+
+/// По холмам глаза идут по скату: ни вверх, ни вниз их не дёргает на ступеньках блоков.
+#[test]
+fn eyes_glide_over_hills() {
+    let g = game(5);
+    let w = &g.c.w;
+    let get = |c: Cell| w.get(c);
+    let rules = Rules::standard();
+    let dt = 1.0 / 30.0;
+    let spots: Vec<Cell> = w
+        .blocks()
+        .filter(|(c, b)| matches!(b, B::Grass | B::Dirt | B::Sand | B::Gravel) && world::ground::top(&get, *c) && !world::ground::level_around(&get, *c))
+        .map(|b| b.0)
+        .enumerate()
+        .filter(|(k, _)| k % 37 == 0)
+        .map(|c| c.1)
+        .collect();
+    assert!(spots.len() > 200, "склонов {}", spots.len());
+    let (mut steps, mut bad) = (0, vec![]);
+    for c in &spots {
+        for turn in 0..8 {
+            let mut me = Player::new(mid_of([c[0], c[1] + 1, c[2]], 0.0), &rules);
+            let i = Input { yaw: turn as f32 * std::f32::consts::TAU / 8.0, go: [0.0, 1.0], run: true, ..Default::default() };
+            walk(&mut me, w, &rules, dt, &Input { go: [0.0; 2], ..i }, &mut vec![]);
+            let ground = |p: &Player| world::ground::surface(&get, p.p);
+            let mut was = (me.p, me.p[1] + me.lift, me.ground, ground(&me));
+            for _ in 0..45 {
+                walk(&mut me, w, &rules, dt, &i, &mut vec![]);
+                let now = me.p[1] + me.lift;
+                steps += 1;
+                // Бордюры, камни и обрывы — настоящие ступени, их сглаживает камера.
+                let real = was.3.zip(ground(&me)).is_none_or(|(a, b)| (a - b).abs() / dt > 6.0) || was.3.is_some_and(|s| (s - was.1).abs() > 0.05);
+                if (now - was.1).abs() / dt > 7.0 && !real {
+                    bad.push((now - was.1, was.0, was.2, me.p, me.ground));
+                }
+                was = (me.p, now, me.ground, ground(&me));
+            }
+        }
+    }
+    // Остаются углы бордюров: там ступень настоящая, хотя под серединой тела её ещё не видно.
+    assert!(bad.len() * 10000 < steps, "рывков {} на {steps} шагов: {:?}", bad.len(), bad[0]);
 }

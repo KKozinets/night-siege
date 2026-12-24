@@ -5,7 +5,6 @@ use crate::{
     Menu, Phase, Quit,
     icons::{Glyph, Icons, PAD},
     input::Controls,
-    keeper::Head,
     keys::{Action, Keys, Rebind},
     lobby::{Lobby, Seek, save_name},
     menu::Page,
@@ -121,8 +120,6 @@ pub enum Press {
     /// Сменить клавишу действия, вернуть все обычные.
     Bind(Action),
     Restore,
-    /// Кто думает за зомби.
-    Think(Head),
     /// Графика: на вариант дальше или ближе.
     Graphic(Opt, i32),
     /// Выйти в главное меню. Партию создателя при этом сохраняет сервер.
@@ -353,7 +350,6 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
             rebind.forget();
             set.rebind(Keys::default());
         }
-        Press::Think(h) => l.think(h),
         Press::Graphic(o, by) => quality.shift(o, by),
         Press::Leave | Press::Again => {
             menu.shuffle();

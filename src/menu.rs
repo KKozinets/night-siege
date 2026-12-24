@@ -327,7 +327,7 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
             Press::Size(v) => v == s.size,
             Press::Aim(a) => a == s.aim,
             // Разум отмечает экран настроек: он бывает и на паузе.
-            Press::Think(_) | Press::Tab(_) => continue,
+            Press::Tab(_) => continue,
             _ => false,
         };
         if on && !was {

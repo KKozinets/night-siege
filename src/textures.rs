@@ -201,10 +201,46 @@ fn foliage(u: f32, v: f32, a: Rgb, b: Rgb, f: i32, hole: f32, s: u32) -> Px {
 }
 fn grass(u: f32, v: f32, a: Rgb, b: Rgb, s: u32) -> Px {
     let patch = fbm(u, v, 4, 4, s);
-    let blade = noise(u, v, 128, 64, s + 3) * 0.5 + noise(u, v, 64, 128, s + 4) * 0.5;
+    let grain = noise(u, v, 128, 128, s + 3);
     let dry = step(0.56, 0.72, fbm(u, v, 5, 3, s + 6));
-    let c = mix(mix(a, b, patch), rgb(0x8c7f4a), dry * 0.45);
-    px(mul(c, 0.55 + 0.75 * blade), blade * 0.02, 0.95)
+    // Лежащие стебли двух размеров, между ними тёмная земля.
+    let (lie, id) = stems(u, v, 26, s + 11).max(stems(u, v, 40, s + 17));
+    let c = mix(mix(a, b, patch * 0.6 + id * 0.4), rgb(0x8c7f4a), dry * 0.35 + 0.35 * step(0.80, 0.84, (id * 7.0).fract()));
+    let soil = mix(mul(a, 0.62), rgb(0x3a3222), 0.35);
+    px(mul(mix(soil, c, 0.35 + 0.65 * lie), 0.82 + 0.3 * grain), lie * 0.02 + grain * 0.004, 0.95)
+}
+/// Стебли, лежащие как попало: насколько точка на стебле и случайное число верхнего из них.
+fn stems(u: f32, v: f32, f: i32, s: u32) -> Stem {
+    let (x, y) = (u * f as f32, v * f as f32);
+    let (i, j) = (x.floor() as i32, y.floor() as i32);
+    let mut top = Stem(0.0, 0.0);
+    for dj in -1..=1 {
+        for di in -1..=1 {
+            let (p, q) = ((i + di).rem_euclid(f), (j + dj).rem_euclid(f));
+            let id = hash(p, q, s);
+            if id < top.1 {
+                continue;
+            }
+            let (px, py) = (x - (i + di) as f32 - hash(p, q, s + 1), y - (j + dj) as f32 - hash(p, q, s + 2));
+            let (cx, cy) = (hash(p, q, s + 3) - 0.5, hash(p, q, s + 4) - 0.5);
+            let l = (cx * cx + cy * cy).sqrt().max(0.01);
+            let (along, off) = ((px * cx + py * cy) / l, (py * cx - px * cy) / l);
+            // Стебель чуть изогнут и сходит на нет к концам.
+            let t = along / 0.85;
+            let wide = 0.13 * (1.0 - t * t);
+            let d = (off - 0.12 * t * t).abs();
+            if d < wide {
+                top = Stem(1.0 - 0.6 * d / wide, id);
+            }
+        }
+    }
+    top
+}
+struct Stem(f32, f32);
+impl Stem {
+    fn max(self, other: Stem) -> (f32, f32) {
+        if self.0 >= other.0 { (self.0, self.1) } else { (other.0 * 0.8, other.1) }
+    }
 }
 /// Дверное полотно на два блока: y от 0 внизу до 2 наверху.
 fn door(u: f32, y: f32, c: Rgb, s: u32) -> Px {
@@ -1077,21 +1113,25 @@ fn paint(l: L, u: f32, v: f32) -> Px {
             p
         }
         L::Tuft => {
-            // Стебли дугой от корня: у каждого свой рост, наклон и цвет, часть сухая.
+            // Стебли веером из одного корня: у каждого свой рост, наклон и цвет, часть сухая.
+            // Корни на разной высоте, поэтому снизу нет ровного среза.
             let mut p = px(rgb(0x4a6031), 0.0, 0.9);
             p.a = 0.0;
             let y = 1.0 - v;
-            for k in 0..22 {
+            for k in 0..30 {
                 let r = |j: i32| hash(k, j, 170);
-                let (root, tall, lean) = (0.5 + (r(0) - 0.5) * 0.62, 0.42 + 0.56 * r(1), (r(2) - 0.5) * 0.9);
-                if y > tall {
+                let out = r(0) - 0.5;
+                let (root, foot) = (0.5 + out * 0.42, 0.09 * r(6) + 0.10 * out.abs());
+                // Крайние стебли ниже и сильнее отклонены наружу.
+                let (tall, lean) = ((0.98 - 0.55 * r(1)) * (1.0 - 0.5 * out.abs()), out * 0.75 + (r(2) - 0.5) * 0.4);
+                if y > tall || y < foot {
                     continue;
                 }
-                let t = y / tall;
-                let d = (u - root - lean * t * t * tall * 0.75).abs();
-                if d < 0.017 * (1.0 - t).powf(0.7) + 0.003 {
-                    let dry = step(0.62, 0.8, r(3));
-                    p.c = mul(mix(mix(rgb(0x2a3c1b), rgb(0x627a42), t * 0.8 + r(4) * 0.2), rgb(0x8a7c52), dry * 0.85), 0.8 + 0.35 * r(5));
+                let t = (y - foot) / (tall - foot);
+                let d = (u - root - lean * (0.3 * t + 0.7 * t * t) * tall * 0.75).abs();
+                if d < 0.014 * (1.0 - t).powf(0.6) * (0.55 + 0.45 * (t * 4.0).min(1.0)) + 0.003 {
+                    let dry = step(0.74, 0.86, r(3));
+                    p.c = mul(mix(mix(rgb(0x33462a), rgb(0x647c42), t * 0.8 + r(4) * 0.2), rgb(0x837a50), dry * 0.6), 0.84 + 0.28 * r(5));
                     p.a = 1.0;
                 }
             }

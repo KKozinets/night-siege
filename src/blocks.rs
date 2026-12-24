@@ -524,11 +524,25 @@ pub fn braced(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
     let door = |c: Cell| (0..4).find(|&k| is_door(get(add(c, TURNS[(k + 2) % 4]))));
     door(c).or_else(|| door(add(c, [0, -1, 0]))).unwrap_or_else(|| facing(c, get))
 }
+/// Какой стороной висит лестница: спиной к стене, которая идёт вдоль неё дольше всего. Сторона одна на всю высоту,
+/// иначе у угла дома и мимо окон куски лестницы поворачиваются в разные стороны.
+pub fn ladder(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
+    let on = |y: i32| get([c[0], y, c[2]]) == B::Ladder;
+    let low = (0..c[1]).rev().take_while(|&y| on(y)).last().unwrap_or(c[1]);
+    let high = (c[1]..world::NY).take_while(|&y| on(y)).last().unwrap_or(c[1]);
+    let wall = |k: usize| (low..=high).filter(|&y| full(get(add([c[0], y, c[2]], TURNS[(k + 2) % 4])))).count();
+    (0..4).max_by_key(|&k| (wall(k), 4 - k)).unwrap_or(0)
+}
 /// Дверь и окно стоят вдоль стены. true — стена идёт вдоль X.
 pub fn wall_along_x(c: Cell, get: &impl Fn(Cell) -> B, same: impl Fn(B) -> bool) -> bool {
+    // Обе половины двери стоят одинаково, даже когда сверху по бокам окна, а не стена.
+    let half = [1, -1].map(|y| add(c, [0, y, 0])).into_iter().find(|h| is_door(get(c)) && is_door(get(*h)));
     let n = |d: Cell| {
-        let b = get(add(c, d));
-        i32::from(full(b)) * 2 + i32::from(same(b))
+        let score = |c: Cell| {
+            let b = get(add(c, d));
+            i32::from(full(b)) * 2 + i32::from(same(b) || pane(b))
+        };
+        score(c) + half.map_or(0, score)
     };
     n([1, 0, 0]) + n([-1, 0, 0]) >= n([0, 0, 1]) + n([0, 0, -1])
 }
@@ -777,10 +791,19 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             s.sheets.push(Sheet { a: [0.02, 0.95 - j], b: [0.98 - j, 0.05], y, layer: L::Bloom });
         }
         B::Ladder => {
-            // Висит на стене: спиной к ближайшему целому блоку.
-            let k = (0..4).find(|&k| full(get(add(c, TURNS[(k + 2) % 4])))).unwrap_or(0);
-            let line = [([0.1, 0.12], [0.9, 0.12]), ([0.12, 0.1], [0.12, 0.9]), ([0.1, 0.88], [0.9, 0.88]), ([0.88, 0.1], [0.88, 0.9])][k];
-            s.sheets.push(Sheet { a: line.0, b: line.1, y: [0.0, 1.0], layer: L::Ladder });
+            // Две стойки и четыре перекладины. Стоит дальше карнизов и отливов, к стене прикреплена скобами.
+            let k = ladder(c, get);
+            for x in [0.2, 0.75] {
+                s.pieces.push(brick([x, 0.0, 0.30], [x + 0.05, 1.0, 0.35], L::Metal).turn(k));
+            }
+            for y in [0.1, 0.35, 0.6, 0.85] {
+                s.pieces.push(brick([0.25, y, 0.31], [0.75, y + 0.035, 0.34], L::Metal).turn(k));
+            }
+            if c[1] % 3 == 0 && full(get(add(c, TURNS[(k + 2) % 4]))) {
+                for x in [0.205, 0.755] {
+                    s.pieces.push(brick([x, 0.47, 0.0], [x + 0.04, 0.51, 0.30], L::Metal).turn(k));
+                }
+            }
         }
         B::Crop => {
             let j = (hash(c) & 15) as f32 / 100.0;

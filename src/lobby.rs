@@ -3,7 +3,7 @@
 use crate::{
     Phase,
     input::Controls,
-    keeper::{self, Brain, Head, Shared, label},
+    keeper::{self, Shared, label},
     menu::{Menu, Page, fields, low},
     session::Session,
     ui::*,
@@ -21,7 +21,6 @@ use sim::{Input, Rules, Setup};
 use std::{
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, Mutex},
 };
 
 /// Сколько секунд ждать ответа по введённому адресу, прежде чем сказать, что там пусто.
@@ -51,10 +50,6 @@ pub struct Lobby {
     news: String,
     /// Пропуск на своё место в партии, из которой выбросило.
     ticket: Option<Ticket>,
-    /// Кто думает за улей в партиях, которые создаёт этот игрок.
-    pub brain: Brain,
-    /// Поиск модели на этом компьютере.
-    probe: Arc<Mutex<Probe>>,
     /// Куда сохраняются партии, которые он создаёт.
     shelf: Shelf,
     /// Что сервер на этом компьютере говорит создателю.
@@ -72,31 +67,6 @@ fn keep(name: &str, text: &str) {
     }
 }
 
-/// Кто думает за улей: файл рядом с игрой, иначе в профиле.
-fn brain_file() -> PathBuf {
-    let near = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("brain.txt")));
-    near.filter(|p| p.exists()).unwrap_or_else(|| file("brain.txt"))
-}
-fn choice() -> Brain {
-    std::fs::read_to_string(brain_file()).map(|t| Brain::parse(&t)).unwrap_or_default()
-}
-
-/// Чем занят поиск модели и что он нашёл.
-#[derive(Default)]
-struct Probe {
-    busy: bool,
-    said: String,
-    found: Option<(String, String)>,
-}
-/// Модель отвечает: какая и успевает ли.
-fn verdict(model: &str, r: Result<f32, String>) -> String {
-    match r {
-        Ok(s) if s <= keeper::WAIT.as_secs_f32() => format!("{model}: ответ за {s:.0} с, годится"),
-        Ok(s) => format!("{model}: ответ за {s:.0} с, это долго. Нужно не больше {} с, иначе думают правила внутри игры", keeper::WAIT.as_secs()),
-        Err(e) => format!("{model} не годится: {e}. Пока думают правила внутри игры"),
-    }
-}
-
 /// Номер игрока придумывается один раз на этом компьютере.
 fn identity() -> u64 {
     let old = std::fs::read_to_string(file("player.txt")).ok().and_then(|t| u64::from_str_radix(t.trim(), 16).ok());
@@ -111,62 +81,7 @@ impl Lobby {
     pub fn new() -> Self {
         let name = std::fs::read_to_string(file("name.txt")).ok().or_else(|| std::env::var("USERNAME").ok()).unwrap_or_default();
         let ticket = std::fs::read_to_string(file("ticket.txt")).ok().and_then(|t| t.parse().ok());
-        Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, brain: choice(), probe: default(), shelf: Shelf::default(), report: default() }
-    }
-    /// Кто будет думать за улей в следующей партии.
-    pub fn think(&mut self, h: Head) {
-        self.brain.head = h;
-        self.keep_brain();
-        if h == Head::Local {
-            self.hunt();
-        }
-    }
-    fn keep_brain(&self) {
-        let path = brain_file();
-        if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, self.brain.text())) {
-            warn!("{}: {e}", path.display());
-        }
-    }
-    /// Найти модель и спросить её о чём-нибудь. Идёт в стороне: ответа ждут долго.
-    fn hunt(&mut self) {
-        let mut p = keeper::lock(&self.probe);
-        if p.busy {
-            return;
-        }
-        (p.busy, p.said) = (true, "Ищу модель на этом компьютере".into());
-        drop(p);
-        let (probe, old) = (self.probe.clone(), (self.brain.url.clone(), self.brain.model.clone()));
-        std::thread::spawn(move || {
-            // Адрес, вписанный руками, может быть и на другом компьютере: он важнее найденного.
-            let known = (!old.0.is_empty()).then(|| hive::Local::check(&old.0, &old.1, keeper::WAIT * 2)).filter(Result::is_ok).map(|r| (old.clone(), r));
-            let Some((url, model)) = known.as_ref().map(|k| k.0.clone()).or_else(|| hive::Local::find(&hive::PORTS)) else {
-                *keeper::lock(&probe) = Probe { said: "Модель не отвечает. Запустите LM Studio или Ollama, загрузите модель и нажмите ещё раз".into(), ..default() };
-                return;
-            };
-            let r = match known {
-                Some((_, r)) => r,
-                None => {
-                    let mut p = keeper::lock(&probe);
-                    (p.said, p.found) = (format!("Нашлась {model}, проверяю ответ"), Some((url.clone(), model.clone())));
-                    drop(p);
-                    hive::Local::check(&url, &model, keeper::WAIT * 2)
-                }
-            };
-            let mut p = keeper::lock(&probe);
-            (p.busy, p.said) = (false, verdict(&model, r));
-        });
-    }
-    /// Что показать под выбором разума. Найденная модель сразу запоминается.
-    pub fn thinker(&mut self) -> String {
-        let (found, said) = {
-            let mut p = keeper::lock(&self.probe);
-            (p.found.take(), p.said.clone())
-        };
-        if let Some((url, model)) = found {
-            (self.brain.url, self.brain.model) = (url, model);
-            self.keep_brain();
-        }
-        if self.brain.head == Head::Local && !said.is_empty() { said } else { self.brain.about() }
+        Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, shelf: Shelf::default(), report: default() }
     }
     fn begin(&mut self, c: std::io::Result<Client>, solo: bool) -> Result<(), String> {
         // Прошлая связь закрывается раньше, чем начнётся новая.
@@ -193,7 +108,7 @@ impl Lobby {
         self.begin(Client::host(&self.name, self.hosting(setup, true, None)), false)
     }
     fn hosting(&self, setup: Setup, lan: bool, load: Option<(String, Meta)>) -> Hosting {
-        keeper::hosting(&self.name, setup, &self.brain, lan, load, self.shelf.clone(), &self.report)
+        keeper::hosting(&self.name, setup, lan, load, self.shelf.clone(), &self.report)
     }
     pub fn join(&mut self, addr: SocketAddr) -> Result<(), String> {
         self.guest();
@@ -966,7 +881,7 @@ mod tests {
     #[test]
     fn keys_move_the_player() {
         let setup = Setup::new(1, &Rules::standard());
-        let hosting = keeper::hosting("Один", setup, &Brain::default(), false, None, Shelf::at(std::env::temp_dir().join("night-siege-keys")), &Shared::default());
+        let hosting = keeper::hosting("Один", setup, false, None, Shelf::at(std::env::temp_dir().join("night-siege-keys")), &Shared::default());
         let mut c = Client::solo("Один", hosting).unwrap();
         let t = Instant::now();
         while !(c.phase() == net::Phase::Playing && c.view().time > 0.0) {
@@ -1000,7 +915,7 @@ mod tests {
 
     /// Меню одного компьютера без окна: связь, лобби и загрузка, как в игре.
     fn computer(name: &str, id: u64, shelf: &Shelf) -> App {
-        let l = Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.into(), id, told: None, news: String::new(), ticket: None, brain: Brain::default(), probe: default(), shelf: shelf.clone(), report: default() };
+        let l = Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.into(), id, told: None, news: String::new(), ticket: None, shelf: shelf.clone(), report: default() };
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin)).insert_state(Phase::Menu).insert_resource(l).insert_resource(Menu::new(5)).add_systems(Update, drive);
         app

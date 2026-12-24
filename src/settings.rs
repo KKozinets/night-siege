@@ -1,9 +1,7 @@
 //! Экран настроек, один для главного меню и паузы: звук, управление и графика.
 //! Громкости и управление живут здесь и хранятся в `settings.txt` в папке игры, графика — в `quality`.
 use crate::{
-    keeper::Head,
     keys::Keys,
-    lobby::Lobby,
     quality::{Opt, Quality},
     ui::*,
 };
@@ -225,7 +223,6 @@ enum Value {
     Sound(Group),
     Knob(Knob),
     Graphic(Opt),
-    Mind,
 }
 
 /// Вкладка настроек.
@@ -235,8 +232,6 @@ pub enum Tab {
     Sound,
     Hands,
     Graphic,
-    /// Кто думает за зомби. На телефоне модель не запустить, и вкладки там нет.
-    Mind,
 }
 /// Лист вкладки.
 #[derive(Component)]
@@ -249,10 +244,7 @@ pub struct Open(pub Tab);
 pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts, keys: Press) {
     p.spawn(title(f, "НАСТРОЙКИ"));
     p.spawn(Node { column_gap: px(48), ..at(f.pick(LEFT + 370.0, 360.0), f.pick(TOP + 12.0, 16.0)) }).with_children(|p| {
-        for (t, tab) in [("Звук", Tab::Sound), ("Управление", Tab::Hands), ("Графика", Tab::Graphic), ("Зомби", Tab::Mind)] {
-            if f.touch && tab == Tab::Mind {
-                continue;
-            }
+        for (t, tab) in [("Звук", Tab::Sound), ("Управление", Tab::Hands), ("Графика", Tab::Graphic)] {
             // Без наименьшей ширины: иначе после короткого слова промежуток больше, чем после длинного.
             p.spawn(item(f, t, 36.0, Press::Tab(tab))).insert(Node { min_height: px(f.pick(0.0, TAP)), align_items: AlignItems::Center, ..default() });
         }
@@ -304,27 +296,16 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts, keys: Press) {
     };
     list(p, Tab::Graphic, &mut |p| {
         if f.touch {
-            // Окна и его развёртки на телефоне нет.
-            return graphic(p, &mut Opt::ALL.into_iter().filter(|o| !matches!(o, Opt::Window | Opt::Sync)));
+            // Окна, его развёртки и дорогих картинок на телефоне нет.
+            return graphic(p, &mut Opt::ALL.into_iter().filter(|o| !matches!(o, Opt::Window | Opt::Sync | Opt::Trace | Opt::Sky | Opt::Models)));
         }
-        // Слева то, из чего складывается картинка, справа камера и окно.
+        // Два столбца поровну: слева мир, справа подробности, камера и окно.
         p.spawn(Node { column_gap: px(120), ..default() }).with_children(|p| {
             for right in [false, true] {
-                p.spawn(Node { width: px(700), ..column(16.0) }).with_children(|p| graphic(p, &mut Opt::ALL.into_iter().filter(|o| (*o as usize >= Opt::Fov as usize) == right)));
+                p.spawn(Node { width: px(700), ..column(16.0) }).with_children(|p| graphic(p, &mut Opt::ALL.into_iter().filter(|o| (*o as usize >= Opt::Textures as usize) == right)));
             }
         });
     });
-    if !f.touch {
-        list(p, Tab::Mind, &mut |p| {
-            p.spawn(text(f, "Кто думает за зомби со следующей партии", TEXT, DIM));
-            p.spawn(row(40.0)).with_children(|p| {
-                for (t, h) in [("Игра", Head::Own), ("Своя модель", Head::Local), ("Claude", Head::Claude)] {
-                    p.spawn(item(f, t, 32.0, Press::Think(h)));
-                }
-            });
-            p.spawn(Node { max_width: px(900), ..default() }).with_child((Value::Mind, text(f, "", TEXT, BONE)));
-        });
-    }
     p.spawn(crate::menu::low(f)).with_children(|p| escape(p, f, "Назад"));
 }
 
@@ -369,20 +350,12 @@ fn ends(mut commands: Commands, set: Res<Settings>, quality: Res<Quality>, all: 
     }
 }
 
-fn write(mut commands: Commands, set: Res<Settings>, quality: Res<Quality>, mut l: ResMut<Lobby>, mut all: Query<(&Value, &mut Text)>, heads: Query<(Entity, &Press, Has<Chosen>)>) {
-    for (e, p, was) in &heads {
-        let Press::Think(h) = *p else { continue };
-        if (h == l.brain.head) != was {
-            let mut e = commands.entity(e);
-            if was { e.remove::<Chosen>() } else { e.insert(Chosen) };
-        }
-    }
+fn write(set: Res<Settings>, quality: Res<Quality>, mut all: Query<(&Value, &mut Text)>) {
     for (v, mut t) in &mut all {
         let new = match *v {
             Value::Sound(g) => set.shown(g),
             Value::Knob(k) => set.set(k),
             Value::Graphic(o) => o.values()[quality.get(o)].into(),
-            Value::Mind => l.bypass_change_detection().thinker(),
         };
         if t.0 != new {
             t.0 = new;

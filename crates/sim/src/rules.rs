@@ -790,7 +790,7 @@ impl Rules {
         if let Some(j) = citygen::JUNK.iter().find(|j| !story.junk.contains_key(j)) {
             return Err(format!("story.ron: нет {j:?}"));
         }
-        if let Some(a) = crate::AIMS.iter().find(|a| !modes.goals.contains_key(a) || !modes.aims.contains_key(a)) {
+        if let Some(a) = crate::AIMS.iter().chain([&Aim::Car]).find(|a| !modes.goals.contains_key(a) || !modes.aims.contains_key(a)) {
             return Err(format!("modes.ron: нет режима {a:?}"));
         }
         if let Some(d) = DIFFICULTIES.iter().find(|d| !modes.levels.contains_key(d)) {

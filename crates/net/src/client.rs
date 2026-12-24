@@ -290,6 +290,8 @@ pub struct Client {
     // Предсказание
     pred: Player,
     prev: V3,
+    /// Сдвиг глаз (`Player::lift`) на том же тике, что и `prev`.
+    rise: f32,
     /// Остаток сглаживаемого расхождения.
     off: V3,
     acc: f32,
@@ -378,6 +380,7 @@ impl Client {
             built: None,
             pred: me.clone(),
             prev: [0.0; 3],
+            rise: 0.0,
             off: [0.0; 3],
             acc: 0.0,
             held: Input::default(),
@@ -868,7 +871,7 @@ impl Client {
             self.held = Input { attack: input.attack, ..Move::new(&self.held).again().input() };
             self.moves.push_back((self.next, m));
             self.next += 1;
-            self.prev = self.pred.p;
+            (self.prev, self.rise) = (self.pred.p, self.pred.lift);
             if let Some(b) = &self.built
                 && self.view.summary.is_none() && self.view.flight.is_none() {
                     let mut made = vec![];
@@ -910,7 +913,7 @@ impl Client {
         while self.moves.front().is_some_and(|m| m.0 <= s.ack) {
             self.moves.pop_front();
         }
-        let was = self.pred.p;
+        let (was, stood) = (self.pred.p, self.pred.lift);
         s.me.put(&mut self.pred, &self.rules);
         if let Some(b) = &self.built
             && self.view.summary.is_none() && self.view.flight.is_none() {
@@ -921,9 +924,10 @@ impl Client {
         let diff: V3 = std::array::from_fn(|i| was[i] - self.pred.p[i]);
         let miss = dist(was, self.pred.p);
         if first || miss > JUMP {
-            self.prev = self.pred.p;
+            (self.prev, self.rise) = (self.pred.p, self.pred.lift);
             self.off = [0.0; 3];
         } else {
+            self.rise -= stood - self.pred.lift;
             // Картинка остаётся на месте и плавно съезжает к верному месту.
             for i in 0..3 {
                 self.prev[i] -= diff[i];
@@ -948,6 +952,8 @@ impl Client {
         v.me = self.pred.clone();
         (v.me.log, v.me.journal) = (log, journal);
         v.me.p = std::array::from_fn(|i| self.prev[i] + (self.pred.p[i] - self.prev[i]) * k + self.off[i]);
+        // На ступеньке высота ног и сдвиг глаз скачут навстречу друг другу: порознь их показывать нельзя, взгляд дёргается.
+        v.me.lift = self.rise + (self.pred.lift - self.rise) * k;
         if !v.me.down {
             (v.me.yaw, v.me.pitch) = (input.yaw, input.pitch);
         }

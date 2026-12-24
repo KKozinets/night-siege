@@ -43,7 +43,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "game/Night Siege"
-          cp target/dist/night-siege.exe dist/* "game/Night Siege/"
+          cp target/dist/night-siege.exe "game/Night Siege/"
           exe="game/Night Siege/night-siege.exe"
           if grep -aqiE 'vcruntime140|msvcp140' "$exe"; then echo "::error::exe просит Visual C++"; exit 1; fi
           echo "exe: $(($(stat -c %s "$exe") / 1000000)) МБ, sha256 $(sha256sum "$exe" | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -151,7 +151,6 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     "sound" => Tab::Sound,
                     "hands" => Tab::Hands,
                     "graphic" => Tab::Graphic,
-                    "mind" => Tab::Mind,
                     v => return Err(format!("--tab: sound, hands или graphic, а не {v}")),
                 };
                 continue;

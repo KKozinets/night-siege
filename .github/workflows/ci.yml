@@ -41,7 +41,9 @@ jobs:
         # Упавшие тесты видны прямо на странице запуска, без журнала.
         run: |
           code=0
-          cargo test --release --workspace --exclude night-siege --no-fail-fast 2>&1 | tee tests.txt || code=1
+          cargo test --release --workspace --exclude night-siege --exclude net --no-fail-fast 2>&1 | tee tests.txt || code=1
+          # Сеть идёт в настоящем времени: рядом с другими тестами, которые строят города, сервер здесь отстаёт на полсекунды.
+          cargo test --release -p net --no-fail-fast -- --test-threads 1 2>&1 | tee -a tests.txt || code=1
           grep -aA1 'panicked at' tests.txt | grep -v '^--$' | tr -d '\r' | paste -sd' ' | cut -c1-900 | sed '/./s/^/::error::/' || true
           exit $code
 
@@ -125,7 +127,7 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
       - name: Папка с игрой
         shell: bash
-        run: mkdir -p "game/Night Siege" && cp target/dist/night-siege.exe dist/* "game/Night Siege/"
+        run: mkdir -p "game/Night Siege" && cp target/dist/night-siege.exe "game/Night Siege/"
       - uses: actions/upload-artifact@v4
         with:
           name: night-siege

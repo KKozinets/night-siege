@@ -86,9 +86,6 @@ pub struct Hud {
     row: f32,
     /// Выстрел был только что: виден разброс.
     fired: f32,
-    /// Заметность, к которой привыкли.
-    seen: f32,
-    eye: f32,
     act: Option<f32>,
     /// Клавишу отпустили раньше времени: подсказка скажет держать.
     early: f32,
@@ -101,7 +98,7 @@ impl Hud {
     /// Начать с этого места: то, что уже есть, новостью не считается.
     pub fn reset(&mut self, me: &Me) {
         let gauges = [me.hp, me.food, me.water, me.stamina].map(|v| Gauge { mark: v, left: 0.0 });
-        *self = Hud { gauges, signs: me.signs.iter().map(|s| (s.mark, s.bad, 0.0)).collect(), bag: me.bag.clone(), notes: me.journal.len(), weapon: me.weapon, seen: me.visible, said: me.log.last().map_or(0.0, |l| l.0), ..default() };
+        *self = Hud { gauges, signs: me.signs.iter().map(|s| (s.mark, s.bad, 0.0)).collect(), bag: me.bag.clone(), notes: me.journal.len(), weapon: me.weapon, said: me.log.last().map_or(0.0, |l| l.0), ..default() };
     }
     /// Показать ряд быстрых клавиш.
     pub fn row(&mut self) {
@@ -141,11 +138,6 @@ impl Hud {
             self.row = ROW;
         }
         self.fired = if swing > 0.0 && me.ammo.is_some() { 0.8 } else { self.fired - dt };
-        self.eye -= dt;
-        if (me.visible - self.seen).abs() > 0.3 {
-            (self.seen, self.eye) = (me.visible, 2.5);
-        }
-        self.seen += (me.visible - self.seen).clamp(-dt * 0.05, dt * 0.05);
         self.early -= dt;
         let act = me.act.as_ref().map(|a| a.1);
         if self.act.is_some_and(|a| a < 0.9) && act.is_none() {
@@ -242,7 +234,8 @@ fn lines(v: &View) -> Vec<(&str, f32)> {
     // Про своё падение говорит крупная строка со счётом секунд.
     let shown = ["Нашли: ", "Взяли: ", "Готово: ", "Хочется ", "Воды нет", "Еды нет", "Вы упали"];
     let mut out: Vec<(&str, f32)> = vec![];
-    for (at, t) in v.me.log.iter().rev() {
+    // Слова зомби только слышно, на экране их нет.
+    for (at, t) in v.me.log.iter().rev().filter(|l| crate::keeper::words(&l.1).is_none()) {
         let alpha = fade(at + KEEP + 0.5 - v.time);
         // Про клавишу записок говорит первая записка, дальше хватает знака.
         let known = shown.iter().any(|s| t.starts_with(s)) || t.starts_with("Нашли записку") && v.me.journal.len() > 1;
@@ -356,10 +349,6 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             }
         });
         root.spawn(middle()).with_child((Part::Ring, Pic::Ring, picture(84.0), image(&icons.ring)));
-        let eye = |p: &mut ChildSpawnerCommands| _ = p.spawn((Part::Eye, Pic::Eye, picture(50.0), image(&icons.eye)));
-        if !f.touch {
-            root.spawn(Node { padding: UiRect::top(px(110)), ..middle() }).with_children(|p| eye(p));
-        }
         // Справа от прицела на телефоне кнопки, поэтому подсказка под ним.
         let tips = Node { position_type: PositionType::Absolute, top: percent(50), ..column(f.pick(4.0, 6.0)) };
         let tips = if f.touch { Node { width: percent(100), align_items: AlignItems::Center, margin: UiRect::top(px(42)), ..tips } } else { Node { left: percent(50), align_items: AlignItems::FlexStart, margin: UiRect { left: px(36), top: px(-23), ..default() }, ..tips } };
@@ -411,8 +400,9 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
                 if f.touch {
                     p.spawn((Part::Split, Node { width: px(1), height: px(44), margin: UiRect::horizontal(px(4)), ..default() }, BackgroundColor(BONE.with_alpha(0.25))));
                     signs(p);
-                    eye(p);
                 }
+                // Глаз виден, пока человек пригнулся или лежит: чем шире открыт, тем он заметнее.
+                p.spawn((Part::Eye, Pic::Eye, picture(44.0), image(&icons.eye)));
             });
             root.spawn((Part::Ammo, Node { position_type: PositionType::Absolute, right: px(f.pick(64.0, 44.0)), bottom: px(f.pick(48.0, 20.0)), align_items: AlignItems::Baseline, ..row(14.0) })).with_children(|p| {
                 if f.touch {
@@ -482,7 +472,7 @@ fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, acts: Res<ButtonIn
             Part::All => game,
             Part::Dot => !me.down && v.people[s.me()].fallen.is_none(),
             Part::Ring => me.act.is_some() || me.draw > 0.0,
-            Part::Eye => !me.down && (look || hud.eye > 0.0 || v.people[s.me()].crouch || v.people[s.me()].prone),
+            Part::Eye => !me.down && (look || v.people[s.me()].crouch || v.people[s.me()].prone),
             Part::Tip(k) => k < tips,
             Part::Gauge(k) => gauge(k),
             Part::Level(k) => {
@@ -724,7 +714,7 @@ mod tests {
             h.step(&m, 0.0, 0.1);
         }
         assert!((0..4).all(|k| h.gauges[k].alpha(80.0, 0.0) == 0.0));
-        assert!(h.picks.is_empty() && h.row <= 0.0 && h.eye <= 0.0 && h.signs.is_empty());
+        assert!(h.picks.is_empty() && h.row <= 0.0 && h.signs.is_empty());
     }
 
     /// Удар показывает здоровье на несколько секунд, а ниже порога знак остаётся.

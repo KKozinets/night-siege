@@ -1,8 +1,8 @@
 //! Брошенные машины из гладких поверхностей: кузов по сечениям, салон со стойками, колёса, фары, надписи.
 //! Чертёж: x поперёк, y от земли, z от кормы к носу, левый борт на +X. Какая машина где стоит, решает `citygen::autos`.
 use crate::blocks::{L, hash};
-use crate::decor::paint::{BLACK, BLUE, BROWN, CHROME, CREAM, GREY, MUSTARD, RED, STEEL};
-use crate::kit::{DOWN, FRONT, Ink, Kit, LEFT, Out, Quad, RIGHT, TOP, cross, dot, sub, unit};
+use crate::decor::paint::{BLACK, BLUE, BROWN, CHROME, CREAM, GREY, MUSTARD, NAVY, OLIVE, RED, STEEL, TEAL};
+use crate::kit::{BACK, DOWN, FRONT, Ink, Kit, LEFT, Out, Quad, RIGHT, TOP, cross, dot, sub, unit};
 use citygen::{Auto, Model, State};
 use std::f32::consts::TAU;
 use world::V3;
@@ -509,6 +509,15 @@ pub fn car(a: &Auto, up: bool, lod: Lod) -> Vec<Quad> {
     let wide = mid[3];
     s.hull(b);
     s.cabin(b);
+    let hollow = up && near && matches!(a.model, Model::Van | Model::Ambulance | Model::Minibus);
+    if hollow {
+        // Задней стенки и перекрытия под окнами нет: сквозь открытые двери виден кузов.
+        let (end, over) = (b.hull[2][0] + 0.01, tail[6].min(mid[6]) - 0.05);
+        s.k.quads.retain(|q| {
+            let all = |f: &dyn Fn(&V3) -> bool| q.at.iter().all(f);
+            !(all(&|p| p[2] < 0.105 && p[2] > tail[0] - 0.01) && q.normal.iter().all(|n| n[2] < -0.85) || all(&|p| p[2] < end && p[1] > over && p[1] < mid[6] + 0.02))
+        });
+    }
     match a.model {
         Model::Truck => truck(&mut s, a, seed),
         Model::Pickup => bed(&mut s, up),
@@ -872,7 +881,7 @@ fn truck(s: &mut Shop, a: &Auto, seed: u32) {
     let (cx, frame, near) = (s.cx, s.trim, s.lod > Lod::Far);
     s.k.slab([cx - 0.5, 0.55, 0.06], [cx + 0.5, 0.86, 5.3], frame, TOP);
     let wall = if s.burnt { frame } else { Ink::Tex(L::CarE) };
-    s.k.soft([cx - 1.42, 0.86, 0.06], [cx + 1.42, 2.98, 5.02], if near { 0.03 } else { 0.0 }, wall, 0);
+    s.k.soft([cx - 1.42, 0.86, 0.06], [cx + 1.42, 2.98, 5.02], if near { 0.03 } else { 0.0 }, wall, if near && s.up { BACK } else { 0 });
     if near {
         // Брызговики и бак под рамой.
         for side in [-1.0f32, 1.0] {
@@ -909,6 +918,96 @@ fn bed(s: &mut Shop, down: bool) {
         s.k.slab([cx - 0.82, 0.55, 0.08], [cx + 0.82, 1.0, 0.15], ink, DOWN | LEFT | RIGHT);
     }
     s.k.flat([[cx - 0.8, 0.67, 0.1], [cx + 0.8, 0.67, 0.1], [cx + 0.8, 0.67, 1.95], [cx - 0.8, 0.67, 1.95]], [0.0, 1.0, 0.0], s.trim);
+}
+
+/// Рамка вокруг задних дверей: внутренний и наружный край — вынос, низ, верх; `top` — вынос наружного края наверху.
+fn rim(s: &mut Shop, z: f32, [[x, y0, y1], [wide, low, high]]: [V3; 2], top: f32) {
+    let (cx, ink) = (s.cx, s.paint);
+    for side in [-1.0f32, 1.0] {
+        s.k.flat([[cx + side * x, low, z], [cx + side * wide, low, z], [cx + side * top.max(x), high, z], [cx + side * x, high, z]], [0.0, 0.0, -1.0], ink);
+    }
+    for (a, b) in [(low, y0), (y1, high)] {
+        s.k.sheet_back([cx - x, a], [cx + x, b], z, ink);
+    }
+}
+
+/// Кузов изнутри: пол, рёбра на стенках и то, что в нём везли. Свет для него считает `mesher::autos` по `gain`.
+fn hold(s: &mut Shop, a: &Auto, half: f32, [y0, y1]: [f32; 2], [z0, z1]: [f32; 2]) {
+    let (cx, from, seed) = (s.cx, s.k.quads.len(), hash(a.at));
+    let or = |ink: Ink| if s.burnt { s.trim } else { ink };
+    let (wall, floor, rib) = (or(Ink::Flat(GREY)), or(Ink::Tex(L::WoodD)), or(Ink::Flat(STEEL)));
+    let (l, r) = (cx - half, cx + half);
+    s.k.flat([[l, y0, z0], [r, y0, z0], [r, y0, z1], [l, y0, z1]], [0.0, 1.0, 0.0], floor);
+    s.k.flat([[l, y1, z0], [r, y1, z0], [r, y1, z1], [l, y1, z1]], [0.0, -1.0, 0.0], wall);
+    s.k.sheet_back([l, y0], [r, y1], z1, wall);
+    for side in [-1.0f32, 1.0] {
+        s.strip(-side, -half, [z0, z1], [y0, y1], wall);
+        // Рёбра через полметра и доска, чтобы груз не бил в стенку.
+        let x = cx + side * half;
+        let bar = |t: f32| if side > 0.0 { [x - t, x] } else { [x, x + t] };
+        let n = ((z1 - z0) / 0.55) as usize;
+        for i in 1..n {
+            let z = z0 + (z1 - z0) * i as f32 / n as f32;
+            let [a, b] = bar(0.03);
+            s.k.slab([a, y0, z - 0.025], [b, y1, z + 0.025], rib, TOP | DOWN | if side > 0.0 { RIGHT } else { LEFT });
+        }
+        let [a, b] = bar(0.045);
+        s.k.slab([a, y0 + 0.5, z0 + 0.03], [b, y0 + 0.62, z1], floor, FRONT | if side > 0.0 { RIGHT } else { LEFT });
+    }
+    if !s.burnt {
+        let box_ = Ink::Whole(L::Carton);
+        match a.model {
+            Model::Ambulance => {
+                // Носилки на колёсах и шкафчик с красным крестом на стенке.
+                let (x, z) = (cx + 0.12, z1 - 1.36);
+                s.k.slab([x, y0 + 0.42, z], [x + 0.54, y0 + 0.48, z + 1.3], Ink::Flat(STEEL), 0);
+                s.k.soft([x + 0.02, y0 + 0.48, z + 0.02], [x + 0.52, y0 + 0.56, z + 1.28], 0.02, Ink::Flat(TEAL), DOWN);
+                s.k.soft([x + 0.08, y0 + 0.56, z + 0.95], [x + 0.46, y0 + 0.63, z + 1.24], 0.02, Ink::Flat(CREAM), DOWN);
+                for (x, z) in [(x + 0.03, z + 0.12), (x + 0.48, z + 0.12), (x + 0.03, z + 1.12), (x + 0.48, z + 1.12)] {
+                    s.k.slab([x, y0, z], [x + 0.03, y0 + 0.42, z + 0.03], Ink::Flat(STEEL), TOP | DOWN);
+                }
+                s.k.slab([l, y0, z1 - 0.95], [l + 0.34, y0 + 1.0, z1], Ink::Flat(CREAM), LEFT | FRONT | DOWN);
+                for (a, b) in [([0.14, 0.62], [0.20, 0.82]), ([0.07, 0.69], [0.27, 0.75])] {
+                    s.k.sheet_back([l + a[0], y0 + a[1]], [l + b[0], y0 + b[1]], z1 - 0.956, Ink::Flat(RED));
+                }
+            }
+            Model::Minibus => {
+                // Спинки заднего ряда: проём за ними закрыт.
+                for i in 0..3 {
+                    let w = half * 2.0 / 3.0;
+                    let x = l + w * i as f32;
+                    s.k.soft([x + 0.03, y0 + 0.1, z1 - 0.62], [x + w - 0.03, y0 + 0.98, z1 - 0.48], 0.03, Ink::Flat(NAVY), 0);
+                }
+                s.k.slab([l + 0.1, y0, z0 + 0.45], [l + 0.62, y0 + 0.34, z0 + 0.85], box_, DOWN);
+                s.k.soft([r - 0.62, y0, z0 + 0.4], [r - 0.12, y0 + 0.3, z0 + 0.72], 0.06, Ink::Flat(OLIVE), DOWN);
+            }
+            _ => {
+                // Поддон с коробками у передней стенки, часть рассыпалась к дверям.
+                let big = a.model == Model::Truck;
+                let (w, deep, high) = if big { (0.62, 0.55, 0.46) } else { (0.46, 0.42, 0.36) };
+                let rows = if big { 4 } else { 3 };
+                let z = z1 - deep - 0.06;
+                s.k.slab([l + 0.06, y0, z - 0.03], [r - 0.06, y0 + 0.13, z1 - 0.03], Ink::Side(L::Wood), DOWN | FRONT);
+                for i in 0..rows {
+                    let tall = 1 + (seed >> (i * 2) & 3).min(if big { 2 } else { 1 });
+                    let x = l + 0.08 + i as f32 * ((half - 0.08) * 2.0 / rows as f32);
+                    for j in 0..tall {
+                        let (y, d) = (y0 + 0.13 + j as f32 * high, (seed >> (i + j * 3) & 3) as f32 * 0.02);
+                        s.k.slab([x, y, z + d], [x + w - 0.04, y + high - 0.01, z + d + deep - 0.06], box_, DOWN | FRONT);
+                    }
+                }
+                let z = z0 + (z1 - z0) * 0.42;
+                s.k.slab([r - 0.12 - w, y0, z], [r - 0.12, y0 + high, z + deep], box_, DOWN);
+                if big {
+                    s.k.slab([r - 0.2 - w * 0.8, y0 + high, z + 0.05], [r - 0.2, y0 + high * 1.8, z + deep - 0.05], box_, DOWN);
+                    s.k.slab([l + 0.14, y0, z - 1.0], [l + 0.14 + w, y0 + high, z - 1.0 + deep], box_, DOWN);
+                    // Бочка у стенки.
+                    s.k.lathe(l + 0.42, z + 0.75, &[(0.27, y0), (0.27, y0 + 0.28), (0.285, y0 + 0.3), (0.27, y0 + 0.32), (0.27, y0 + 0.8), (0.0, y0 + 0.8)], 12, Ink::Flat(BLUE));
+                }
+            }
+        }
+    }
+    s.k.quads[from..].iter_mut().for_each(|q| q.gain = 0.95);
 }
 
 /// Открытые двери и багажники: проём темнеет, створка отходит на петлях.
@@ -959,7 +1058,16 @@ fn open(s: &mut Shop, a: &Auto, b: &Body) {
         Model::Pickup => {}
         Model::Van | Model::Ambulance | Model::Minibus | Model::Truck => {
             let (half, y) = if a.model == Model::Truck { (1.38, [0.92, 2.92]) } else { (b.top[0], [b.hull[0][1] + 0.14, b.roof - 0.1]) };
-            s.k.sheet_back([cx - half, y[0]], [cx + half, y[1]], 0.02, dark);
+            if s.lod == Lod::Far {
+                s.k.sheet_back([cx - half, y[0]], [cx + half, y[1]], 0.02, dark);
+            } else if a.model == Model::Truck {
+                rim(s, 0.062, [[1.34, 0.96, 2.88], [1.395, 0.885, 2.955]], 1.395);
+                hold(s, a, 1.34, [0.96, 2.88], [0.062, 4.9]);
+            } else {
+                let (half, low, high) = (b.top[0] - 0.02, b.hull[0][1] + 0.16, b.roof - 0.1);
+                rim(s, 0.05, [[half, low, high], [b.low[0] - 0.005, b.hull[0][1] + 0.02, b.roof]], b.top[0]);
+                hold(s, a, half, [low, high], [0.05, b.hull[2][0]]);
+            }
             for side in [-1.0f32, 1.0] {
                 let x = cx + side * half;
                 s.leaf([x, 0.02], [x + side * half * 0.28, 0.02 - half * 0.96], y, [side * 0.96, 0.0, 0.28], None);

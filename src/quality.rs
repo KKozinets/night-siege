@@ -33,8 +33,13 @@ pub enum Opt {
     Shadows,
     Corners,
     Rays,
+    /// Трассировка лучей по сетке блоков.
+    Trace,
+    /// Небо, облака, туман и гроза.
+    Sky,
     Grass,
     Textures,
+    Models,
     Edges,
     // Дальше то, что от набора не зависит.
     Fov,
@@ -42,8 +47,10 @@ pub enum Opt {
     Window,
     Sync,
     Rate,
+    /// Число кадров в секунду на экране.
+    Meter,
 }
-const N: usize = Opt::Rate as usize + 1;
+const N: usize = Opt::Meter as usize + 1;
 /// Строк в наборе, вместе с самим набором.
 const SET: usize = Opt::Edges as usize + 1;
 /// Номер варианта «Свой» у набора.
@@ -53,7 +60,7 @@ impl Opt {
     /// Все строки в том порядке, в каком их показывать.
     pub const ALL: [Opt; N] = {
         use Opt::*;
-        [Preset, Scale, View, Shadows, Corners, Rays, Grass, Textures, Edges, Fov, Bright, Window, Sync, Rate]
+        [Preset, Scale, View, Shadows, Corners, Rays, Trace, Sky, Grass, Textures, Models, Edges, Fov, Bright, Window, Sync, Rate, Meter]
     };
     /// Название строки.
     pub fn name(self) -> &'static str {
@@ -64,14 +71,18 @@ impl Opt {
             Opt::Shadows => "Тени",
             Opt::Corners => "Затенение углов",
             Opt::Rays => "Лучи света",
+            Opt::Trace => "Трассировка лучей",
+            Opt::Sky => "Небо и погода",
             Opt::Grass => "Трава",
             Opt::Textures => "Текстуры",
+            Opt::Models => "Модели",
             Opt::Edges => "Сглаживание",
             Opt::Fov => "Угол обзора",
             Opt::Bright => "Яркость",
             Opt::Window => "Окно",
             Opt::Sync => "Вертикальная синхронизация",
             Opt::Rate => "Предел кадров в секунду",
+            Opt::Meter => "Счётчик FPS",
         }
     }
     /// Варианты по порядку.
@@ -79,24 +90,29 @@ impl Opt {
         match self {
             Opt::Preset => &["Низкое", "Среднее", "Высокое", "Предельное", "Своё"],
             Opt::Scale => &["Авто", "50%", "70%", "85%", "100%"],
-            Opt::View => &["128 м", "160 м", "224 м", "288 м", "352 м"],
+            Opt::View => &["128 м", "160 м", "224 м", "288 м", "352 м", "512 м", "1024 м"],
             Opt::Shadows => &["Нет", "Грубые", "Чёткие", "Подробные"],
             Opt::Corners => &["Нет", "Среднее", "Сильное"],
             Opt::Rays => &["Нет", "Есть"],
+            Opt::Trace => &["Нет", "Отражения", "Отражения и свет"],
+            Opt::Sky => &["Простые", "Объёмные"],
             Opt::Grass => &["Нет", "Рядом", "Далеко"],
-            Opt::Textures => &["Простые", "Обычные", "Подробные"],
+            Opt::Textures => &["Простые", "Обычные", "Подробные", "Предельные"],
+            Opt::Models => &["Обычные", "Подробные"],
             Opt::Edges => &["Нет", "Быстрое", "Плавное"],
             Opt::Fov => &["60°", "65°", "70°", "75°", "80°", "85°"],
             Opt::Bright => &["Темнее", "Чуть темнее", "Обычная", "Чуть светлее", "Светлее"],
             Opt::Window => &["Обычное", "Весь экран"],
             Opt::Sync => &["Нет", "Есть"],
             Opt::Rate => &["30", "60", "120", "Нет"],
+            Opt::Meter => &["Нет", "Есть"],
         }
     }
     /// Что стоит знать при выборе. Пусто — название говорит само.
     pub fn about(self) -> &'static str {
         match self {
             Opt::Textures => "Сменятся в следующей партии. С простыми нет бликов и свечения, зато кадров больше.",
+            Opt::Trace => "Вода, лужи и стёкла отражают весь город. Нужна мощная видеокарта.",
             Opt::Scale => "Меньше — больше кадров. Надписи остаются чёткими.",
             Opt::Sync => "Без неё кадров больше, но картинка рвётся при повороте.",
             _ => "",
@@ -104,17 +120,18 @@ impl Opt {
     }
     /// Имя в файле.
     pub fn key(self) -> &'static str {
-        ["preset", "scale", "distance", "shadows", "corners", "rays", "grass", "surface", "edges", "fov", "bright", "window", "sync", "rate"][self as usize]
+        ["preset", "scale", "distance", "shadows", "corners", "rays", "trace", "sky", "grass", "surface", "models", "edges", "fov", "bright", "window", "sync", "rate", "meter"][self as usize]
     }
 }
 
-/// Наборы: чёткость, дальность, тени, углы, лучи, трава, текстуры, сглаживание.
+/// Наборы: чёткость, дальность, тени, углы, лучи, трассировка, небо, трава, текстуры, модели, сглаживание.
 const PRESETS: [[usize; SET - 1]; OWN] = [
     // Без теней: на простом наборе они стоят почти столько же, сколько весь остальной кадр.
-    [0, 0, 0, 0, 0, 0, 0, 0],
-    [4, 2, 2, 1, 0, 1, 1, 1],
-    [4, 3, 2, 2, 1, 2, 2, 1],
-    [4, 4, 3, 2, 1, 2, 2, 1],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [4, 2, 2, 1, 0, 0, 0, 1, 1, 0, 1],
+    [4, 3, 2, 2, 1, 0, 0, 2, 2, 0, 1],
+    // Для мощной видеокарты: всё, что умеет игра.
+    [4, 5, 3, 2, 1, 2, 1, 2, 3, 1, 1],
 ];
 
 /// Выбранные варианты, по номеру строки.
@@ -140,7 +157,7 @@ impl Quality {
     }
     /// Набор по номеру, остальное по умолчанию.
     pub fn preset(k: usize) -> Self {
-        let mut q = Quality([2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 1, if cfg!(target_os = "android") { 1 } else { 3 }]);
+        let mut q = Quality([2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 1, if cfg!(target_os = "android") { 1 } else { 3 }, 0]);
         q.set(Opt::Preset, k);
         q
     }
@@ -176,12 +193,12 @@ impl Quality {
 
     /// Дальность прорисовки в чанках.
     pub fn reach(&self) -> i32 {
-        [4, 5, 7, 9, 11][self.get(Opt::View)]
+        [4, 5, 7, 9, 11, 16, 32][self.get(Opt::View)]
     }
     /// Квадрат расстояния в чанках, до которого строить со всей мебелью и плавным светом. Дальше сетки проще.
     /// При самой малой дальности это чанк игрока и восемь вокруг.
     pub fn fine(&self) -> i32 {
-        [2, 4, 9, 9, 16][self.get(Opt::View)]
+        [2, 4, 9, 9, 16, 16, 16][self.get(Opt::View)]
     }
     /// Доля стороны экрана, None — подбирается сама.
     pub fn part(&self) -> Option<f32> {
@@ -202,13 +219,26 @@ impl Quality {
     pub fn rays(&self) -> bool {
         self.get(Opt::Rays) == 1
     }
+    /// Лучи по сетке блоков: 0 — нет, 1 — отражения в воде, лужах и стекле, 2 — ещё отражённый свет и тени.
+    /// На телефоне и без подробных текстур их нет: простой шейдер их не умеет.
+    pub fn trace(&self) -> usize {
+        if crate::canvas::phone() || !self.rich() { 0 } else { self.get(Opt::Trace) }
+    }
+    /// Объёмные облака, стелющийся туман, разряды молний, густой ливень.
+    pub fn grand(&self) -> bool {
+        !crate::canvas::phone() && self.rich() && self.get(Opt::Sky) == 1
+    }
+    /// Подробные модели людей, зомби, машин и мебели.
+    pub fn models(&self) -> bool {
+        !crate::canvas::phone() && self.get(Opt::Models) == 1
+    }
     /// На сколько чанков вокруг растёт трава. None — нигде.
     pub fn grass(&self) -> Option<i32> {
         [None, Some(1), Some(3)][self.get(Opt::Grass)]
     }
     /// Сторона слоя текстуры, точек.
     pub fn texels(&self) -> usize {
-        [256, 256, 512][self.get(Opt::Textures)]
+        [256, 256, 512, 1024][self.get(Opt::Textures)]
     }
     /// Пятна, потёки и зерно поверх текстур: они дороже самих текстур.
     pub fn rich(&self) -> bool {
@@ -237,6 +267,12 @@ impl Quality {
             if let (Some(o), Ok(v)) = (Opt::ALL.iter().find(|o| o.key() == k), v.trim().parse()) {
                 q.set(*o, v);
             }
+        }
+        // Файл прошлой версии: в наборе с тех пор прибавилось строк, но выбрал игрок именно набор.
+        if !s.lines().any(|l| l.starts_with("trace "))
+            && let Some(k) = s.lines().find_map(|l| l.strip_prefix("preset ")?.trim().parse().ok()).filter(|k| *k < OWN)
+        {
+            q.set(Opt::Preset, k);
         }
         q
     }
@@ -363,7 +399,7 @@ mod tests {
         q.shift(Opt::View, 1);
         assert_eq!(q.get(Opt::Preset), 2);
         q.shift(Opt::Preset, 5);
-        assert_eq!((q.get(Opt::Preset), q.reach()), (3, 11));
+        assert_eq!((q.get(Opt::Preset), q.reach()), (3, 16));
         q.shift(Opt::Fov, 1);
         assert_eq!(q.get(Opt::Preset), 3);
     }

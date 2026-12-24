@@ -1156,10 +1156,18 @@ impl City {
             self.wallside(p, y, rm, *b, kind);
         }
     }
-    /// Стол и стулья вокруг.
+    /// Стол и стулья вокруг. Посреди комнаты он стоит только в просторной, в остальных у стены.
+    /// Перед дверью и в узком проходе между вещами его не бывает.
     pub(crate) fn table(&mut self, p: Pen, y: i32, rm: &Room, chairs: i32) -> bool {
         let r = rm.r;
-        let can = (r.x0..=r.x1).flat_map(|u| (r.z0..=r.z1).map(move |v| [(u, v)])).collect();
+        let wide = r.w().min(r.d()) >= 5;
+        let busy = |c: &City, s: (i32, i32)| !r.has(s.0, s.1) || c.look(p, s.0, y, s.1) != B::Air;
+        let mut can: Vec<[(i32, i32); 1]> = if wide { (r.x0..=r.x1).flat_map(|u| (r.z0..=r.z1).map(move |v| [(u, v)])).collect() } else { Self::rim(rm).into_iter().map(|s| [s]).collect() };
+        can.retain(|&[s]| {
+            let [a, b] = [((1, 0), (-1, 0)), ((0, 1), (0, -1))].map(|(d, e)| [busy(self, step(s, d)), busy(self, step(s, e))]);
+            let gate = |a: [bool; 2], b: [bool; 2]| a == [true; 2] && b == [false; 2];
+            !gate(a, b) && !gate(b, a) && rm.keep.iter().all(|k| (k.0 - s.0).abs() + (k.1 - s.1).abs() > 1)
+        });
         if !self.first(p, y, rm, B::Table, can) {
             return false;
         }

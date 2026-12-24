@@ -681,9 +681,22 @@ fn autos(r: &Region, l: &Light, level: usize, lod: Lod, m: &mut ChunkMesh) {
         // Свет берётся в клетке под каждой вершиной: длинная машина стоит и в тени, и под фонарём.
         let mut lit: Vec<(Cell, [V3; 8])> = vec![];
         let quads = cars::car(a, *up, lod);
+        // Свет в кузов идёт через открытые задние двери и гаснет вглубь.
+        let rear = a.cell(a.model.wide() / 2, -1, 1);
+        let inside = cube_light(r, l, rear);
+        let long = a.model.long() as f32;
+        let depth = |p: V3| {
+            let z = if a.along { p[2] } else { p[0] };
+            if a.flip { long - z } else { z }
+        };
         m.solid.room(quads.len());
         for q in &quads {
             let tint = std::array::from_fn(|i| {
+                if q.gain < 1.0 {
+                    let t = mix(&inside, [0.5; 3], q.layer);
+                    let k = q.gain * (1.0 - 0.13 * depth(q.at[i])).clamp(0.3, 1.0);
+                    return [(t[0] as f32 * k) as u8, (t[1] as f32 * k) as u8, 225, t[3]];
+                }
                 let near: V3 = std::array::from_fn(|k| q.at[i][k] + q.normal[i][k] * 0.02);
                 let cell = near.map(|v| v.floor() as i32);
                 let c = add(a.at, [cell[0], cell[1].max(0), cell[2]]);
@@ -915,7 +928,8 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                     for _ in 0..count {
                         let (h, w) = (if b == B::Grass { 0.30 + 0.34 * rnd.f() + 0.16 * patch.max(0.0) } else { 0.2 + 0.2 * rnd.f() }, 0.36 + 0.14 * rnd.f());
                         let (at, turn) = ([rnd.f(), rnd.f()], rnd.f() * tau);
-                        let mid = [o[0] + at[0], o[1] + 1.0 + k.lift(c, at[0], at[1]), o[2] + at[1]];
+                        // Корни уходят в землю.
+                        let mid = [o[0] + at[0], o[1] + 0.96 + k.lift(c, at[0], at[1]), o[2] + at[1]];
                         if k.lost(r, c, at[0], at[1]) {
                             continue;
                         }

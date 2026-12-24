@@ -314,6 +314,16 @@ pub(crate) fn fits(w: &World, me: &Player) -> bool {
     !hits(w, me, me.p)
 }
 
+/// На сколько блоков нарисованная земля может опуститься за один шаг человека.
+const CLIFF: f32 = 0.6;
+
+/// Нарисованная земля, на которой стоит человек, раньше стоявший на высоте was. Если она далеко внизу под центром тела,
+/// это край крыши или машины, а ноги ещё на нём: склон и лестница так резко не уходят.
+fn tread(w: &World, p: V3, was: f32) -> Option<f32> {
+    let own = w.get(cell([p[0], p[1] - 0.5, p[2]])).solid();
+    ground::surface(&|c| w.get(c), p).filter(|s| own || was - s < CLIFF)
+}
+
 /// Движение и силы одного человека за шаг. Зависит только от него самого, блоков и ввода, без случайных чисел:
 /// сетевой клиент предсказывает своё движение этой же функцией, а сервер его проверяет.
 /// Голод, раны и болезни считает `Game`: их клиент получает готовыми.
@@ -349,7 +359,7 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
             me.crouch = i.crouch;
         }
     }
-    let pos = me.p;
+    let (pos, stood) = (me.p, me.lift);
     let wet = w.get(cell([pos[0], pos[1] + 0.6, pos[2]])) == B::Water;
     me.wet = wet;
     let len = (i.go[0].powi(2) + i.go[1].powi(2)).sqrt();
@@ -428,6 +438,12 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
         if i.jump && !vault && me.ground && !me.crouch && me.stamina > s.jump_min {
             me.vy = 7.4;
             me.stamina -= s.jump;
+        } else if me.ground && me.moving {
+            // Вниз по лестнице и склону сходит, а не падает с каждой ступени: иначе бегущий летит над ними и цепляет потолок.
+            let under = |y: f32| [me.p[0], me.p[1] - y, me.p[2]];
+            if tread(w, me.p, pos[1] + stood).is_some() && !hits(w, me, under(0.05)) && !hits(w, me, under(1.0)) && hits(w, me, under(1.05)) {
+                me.p = under(1.0);
+            }
         }
         me.vy = (me.vy - 22.0 * dt).max(-30.0);
     }
@@ -451,7 +467,7 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
         me.p = np;
     }
     // Идущий держится нарисованной земли, и сходя со ступеньки тоже. В прыжке сдвиг тает, у земли появляется снова.
-    let land = ground::surface(&|c| w.get(c), me.p).filter(|s| me.ground || me.vy <= 0.0 && me.p[1] + me.lift - s < 0.12);
+    let land = if me.ground { tread(w, me.p, pos[1] + stood) } else { ground::surface(&|c| w.get(c), me.p).filter(|s| me.vy <= 0.0 && me.p[1] + me.lift - s < 0.12) };
     match land {
         Some(s) if !wet => me.lift = s - me.p[1],
         _ => me.lift -= me.lift * (dt * 6.0).min(1.0),

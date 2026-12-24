@@ -183,7 +183,7 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, time: Res<Time>, mut rig: ResMu
     let was = rig.feet.replace((now.p[1], lift)).unwrap_or((now.p[1], lift));
     let (up, tilt) = (now.p[1] + lift - was.0 - was.1, lift - was.1);
     // На склоне шаг на ступеньку и сдвиг земли гасят друг друга, остаётся только ход по скату.
-    if dt > 0.0 && ((0.08..1.3).contains(&up) && up / dt > 7.0 || tilt.abs() > 0.08 && (0.08..1.3).contains(&up.abs())) {
+    if dt > 0.0 && (0.08..1.3).contains(&up.abs()) && up.abs() / dt > 7.0 && (up > 0.0 || tilt.abs() > 0.08) {
         rig.lag -= up;
     }
     p.y += lift;

@@ -377,7 +377,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
             rebuild(Body::Tag, &mut |p| match (&need, &tag.0) {
                 (Some(n), _) => _ = p.spawn(text(&f, format!("Чтобы вылечить, нужен предмет: {n}"), TEXT, BONE)),
                 (_, Some(r)) => label(p, &f, &icons, &set, r),
-                _ => _ = p.spawn(text(&f, "Сумка пуста. Вещи лежат в шкафах, ящиках и холодильниках", TEXT, BONE)),
+                _ => _ = p.spawn(text(&f, "Сумка пуста", TEXT, BONE)),
             });
             shown.tag = Some(tag);
         }
@@ -459,7 +459,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
 fn said(l: Res<crate::lobby::Lobby>, s: Res<Session>, mut t: Single<&mut Text, With<Said>>) {
     let r = crate::keeper::lock(&l.report);
     let guest = if s.pausable() || s.can_gather() { "" } else { "Партию сохраняет создатель. Если выйдете, ваши вещи и место в ней останутся" };
-    let all: Vec<&str> = [guest, r.save.as_str(), r.mind.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+    let all: Vec<&str> = [guest, r.save.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
     t.set_if_neq(Text(all.join("\n")));
 }
 

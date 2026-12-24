@@ -414,7 +414,7 @@ impl Game {
         self.c.w.set(at, B::Air);
         self.fx.push((Fx::Loot, mid(at)));
         if !self.take_keys(k, at) {
-            self.say(k, "Под ковриком ничего нет");
+            self.say(k, "Пусто");
         }
     }
     /// Забрать ключи, которые лежали в этом месте. Каждый ключ в городе один: место обыскивают один раз.

@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 11;
+pub const PROTO: u16 = 12;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -268,6 +268,7 @@ pub fn air(a: Air) -> [u8; 3] {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Me {
     p: V3,
+    lift: f32,
     vy: f32,
     /// Здоровье, еда, вода, силы, слизь, замах, вспышка боли, путь до звука шага, усталость, тепло, мокрая одежда, натяжение лука, увод ствола.
     v: [f32; 13],
@@ -294,6 +295,7 @@ impl Me {
     pub fn new(p: &Player) -> Self {
         Me {
             p: p.p,
+            lift: p.lift,
             vy: p.vy,
             v: [p.hp, p.food, p.water, p.stamina, p.slime, p.swing, p.hurt, p.step, p.tired, p.heat, p.soaked, p.draw, p.kick],
             flags: flags(p, true),
@@ -307,6 +309,7 @@ impl Me {
     }
     pub fn put(&self, p: &mut Player, r: &Rules) {
         p.p = self.p;
+        p.lift = self.lift;
         p.vy = self.vy;
         [p.hp, p.food, p.water, p.stamina, p.slime, p.swing, p.hurt, p.step, p.tired, p.heat, p.soaked, p.draw, p.kick] = self.v;
         set_flags(p, self.flags);

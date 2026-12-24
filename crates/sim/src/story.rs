@@ -374,7 +374,7 @@ impl Game {
                         format!("Самолёту не хватает: {}. Места отмечены на карте", lack.join(", "))
                     }
                     Stage::Clear => format!("На полосе ещё лежит хлам, вещей: {}. Уберите его, иначе не разбежаться", self.story.cleared.iter().filter(|c| !**c).count()),
-                    Stage::Ready => format!("Держите E: запустить мотор. Через {:.0} минут взлёт, а до него сюда придёт весь город", r.motor.warm / 60.0),
+                    Stage::Ready => format!("Держите E: запустить мотор. Взлёт через {:.0} минут, на шум сойдутся зомби", r.motor.warm / 60.0),
                     Stage::Siege => format!("До взлёта {:.0} с. Будьте здесь, самолёт уйдёт сам", (1.0 - self.story.warm) * r.motor.warm),
                     Stage::Board | Stage::Flown => return None,
                 }
