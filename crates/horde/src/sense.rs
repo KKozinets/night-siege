@@ -378,7 +378,8 @@ impl Horde {
         let mut heard: Vec<(f32, f32, usize)> = near.into_iter().filter_map(|(i, far)| echo.way(&env.city.w, self.bodies[i].p).filter(|&d| d < far).map(|d| (d, far - d, i))).collect();
         self.echo = echo;
         heard.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
-        let Some(n) = env.nav.snap(cell(at)).filter(|_| !heard.is_empty()) else { return };
+        // Посреди реки и над котлованом встать негде: на такой шум выходят к краю, туда, где его услышал ближайший.
+        let Some(n) = heard.first().map(|h| env.nav.snap(cell(at)).unwrap_or(self.bodies[h.2].node)) else { return };
         let Acts { check, run, gather, .. } = law.act;
         let mut sent = 0;
         // Сходятся к месту, но не в одну точку.
@@ -392,6 +393,10 @@ impl Horde {
             if !matches!(b.mode, Mode::Duty | Mode::Look { lost: false, .. }) {
                 continue;
             }
+            // Кто идёт гасить свет, на другой шум не сворачивает: между генератором и самолётом так и бегали бы без толку.
+            if matches!(b.mode, Mode::Look { at, .. } if self.at_lamp(at)) {
+                continue;
+            }
             // Засада и сторожа с места не сходят, но улью о шуме передадут.
             if self.deaf(i) {
                 continue;
@@ -402,7 +407,9 @@ impl Horde {
             if sent < act.most {
                 // Мимо дома может оказаться крыша без лестницы: туда дорогу искали бы по всему кварталу и не нашли.
                 let near = if blur < 3 { None } else { env.nav.snap(k).filter(|&g| env.links[g as usize] != FAR) };
-                let goal = near.unwrap_or(ways[sent % ways.len()]);
+                // При штурме на мотор прожекторов идут прямо к нему: он гудит без остановки, и мимо не проскочить.
+                let motor = self.lamps.iter().find(|l| self.rush && dist(mid(l.at), at) < 3.0).map(|l| l.node);
+                let goal = motor.or(near).unwrap_or(ways[sent % ways.len()]);
                 self.leave(i);
                 let b = &mut self.bodies[i];
                 b.check(goal, 6.0, false);
