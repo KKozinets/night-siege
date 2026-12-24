@@ -98,6 +98,8 @@ pub struct Vane {
     pub taken: [f32; 3],
     /// Начало перехода между первыми двумя.
     pub began: f32,
+    /// Когда облака появились в первый раз.
+    pub since: f32,
     row: u32,
     sent: u32,
     shot: CloudParams,
@@ -419,6 +421,10 @@ fn weave(
         // Слой готов: он приходит, прежний уходит, самый старый пойдёт под новый счёт. После рывка старые слои не нужны.
         let [a, b, c] = vane.order;
         vane.order = if vane.whole { [c, c, (c + 1) % 3] } else { [b, c, a] };
+        if !vane.ready {
+            // Снимок ждать не должен.
+            vane.since = if still.is_some() { now - 10.0 } else { now };
+        }
         (vane.began, vane.ready, vane.busy) = (now, true, false);
     } else if !vane.busy && (now >= vane.began + FADE || now < vane.began) {
         due = true;
