@@ -402,11 +402,11 @@ fn questions_stay_inside_the_time_limit() {
     let more = || Some((200, claude_asks(&[("house", json!({ "number": 12 }))])));
     let done = || Some((200, claude(&orders(), "end_turn")));
     let d = desk();
-    let (url, got) = slow_server(vec![more(), done(), done()], Duration::from_millis(800));
-    let mut m = Claude::new(&url, KEY, Duration::from_secs(2));
+    let (url, got) = slow_server(vec![more(), done(), done()], Duration::from_millis(1600));
+    let mut m = Claude::new(&url, KEY, Duration::from_secs(4));
     // На второй круг и ответ после него времени уже нет.
     assert!(m.talk("правила", "донесение", &d).text.is_ok());
-    // На вопрос и ответ хватает: по 0,8 с из двух.
+    // На вопрос и ответ хватает: по 1,6 с из четырёх.
     assert!(m.talk("правила", "донесение", &d).text.is_ok());
     let choice: Vec<Value> = got.try_iter().map(|q| q.1["tool_choice"]["type"].clone()).collect();
     assert_eq!(choice, ["auto", "none", "auto"]);
