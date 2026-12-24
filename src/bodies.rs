@@ -45,10 +45,23 @@ struct Figure {
     set: usize,
     /// Какие сейчас части: 0 — самые подробные.
     lod: usize,
-    /// Место в прошлом кадре: шаг считается по пройденному пути, поэтому ноги не скользят.
-    was: Vec3,
     /// Высота ног и сдвиг земли под ними в прошлом кадре.
     foot: Option<(f32, f32)>,
+    /// Ранение прошлого кадра: вспышка бывает один раз.
+    hit: bool,
+    flash: f32,
+    /// Сколько неба видно, и к чему это число идёт.
+    sky: f32,
+    sky_to: f32,
+    mark: u32,
+    m: Motion,
+}
+
+/// Плавные величины движения: от кадра к кадру их ведёт `pose`.
+#[derive(Clone)]
+struct Motion {
+    /// Место в прошлом кадре: шаг считается по пройденному пути, поэтому ноги не скользят.
+    was: Vec3,
     phase: f32,
     /// Поворот тела догоняет настоящий, и как быстро оно сейчас вертится.
     yaw: f32,
@@ -66,22 +79,20 @@ struct Figure {
     follow: f32,
     jolt: f32,
     blow: f32,
-    /// Ранение прошлого кадра: вспышка бывает один раз.
-    hit: bool,
-    flash: f32,
     /// Висит на лестнице и переваливается через подоконник, 0..1, и пройденная по лестнице высота.
     hang: f32,
     over: f32,
     rise: f32,
-    /// Сколько неба видно, и к чему это число идёт.
-    sky: f32,
-    sky_to: f32,
-    mark: u32,
     /// Фаза партии в прошлом кадре и сколько ещё ломают.
     walk: f32,
     pound: f32,
     /// Кадров с появления: первые позы ставим сразу, иначе старые трупы падали бы заново.
     age: u32,
+}
+impl Motion {
+    fn new(at: Vec3, phase: f32) -> Self {
+        Motion { was: at, phase, yaw: f32::NAN, turn: 0.0, side: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hang: 0.0, over: 0.0, rise: 0.0, walk: phase, pound: 0.0, age: 0 }
+    }
 }
 
 #[derive(Resource)]
@@ -100,9 +111,90 @@ struct Crowd {
 
 /// Проверочный снимок: все наряды и движения рядами перед глазами. В игре его нет.
 #[derive(Resource, Default)]
-pub struct Parade(pub u8);
+pub struct Parade(pub u8, pub Option<Strobe>);
 /// С этого числа в `Parade` — виды зомби в ряд: что они делают, прибавляется к нему.
 pub const KINDS: u8 = 3;
+
+/// Раскадровка: одно тело в десять разных мгновений одного движения, стоит рядом с самим собой.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Strobe {
+    /// None — человек.
+    breed: Option<Breed>,
+    act: What,
+    /// Как повёрнуто к глазам, радианы: 0 — лицом, четверть круга — боком.
+    turn: f32,
+    /// Первое мгновение и сколько между соседними, секунды.
+    from: f32,
+    gap: f32,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum What {
+    Walk,
+    Chase,
+    /// Стоит секунду и срывается с места.
+    Start,
+    /// На второй секунде добегает и бьёт.
+    Stop,
+    /// На второй секунде поворачивает направо, назад, идёт боком.
+    Turn,
+    Back,
+    Side,
+}
+impl Strobe {
+    /// `fresh,chase,90,1.0,0.07`: кто, что делает, поворот в градусах, первое мгновение, промежуток.
+    pub fn named(v: &str) -> Option<Self> {
+        let [who, act, turn, from, gap] = v.split(',').collect::<Vec<_>>().try_into().ok()?;
+        let breed = if who == "man" { None } else { Some(BREEDS.into_iter().find(|b| format!("{b:?}").to_lowercase() == who)?) };
+        let act = [("walk", What::Walk), ("chase", What::Chase), ("start", What::Start), ("stop", What::Stop), ("turn", What::Turn), ("back", What::Back), ("side", What::Side)].into_iter().find(|a| a.0 == act)?.1;
+        Some(Strobe { breed, act, turn: turn.parse::<f32>().ok()?.to_radians(), from: from.parse().ok()?, gap: gap.parse().ok()? })
+    }
+}
+
+/// Движение проверочной фигуры по секундам, как его показывает партия.
+struct Act {
+    what: What,
+    /// С какой скоростью идёт и на какой секунде застыть.
+    pace: f32,
+    until: f32,
+}
+impl Act {
+    /// Поза на этой секунде. end — поза в последнее мгновение, там фигура и стоит.
+    fn at(&self, t: f32, end: &Pose) -> Pose {
+        let (far, _, _) = self.path(self.until, end);
+        let (way, yaw, speed) = self.path(t, end);
+        let home = Quat::from_rotation_y(end.yaw);
+        let blow = if self.what == What::Stop && (2.0..2.5).contains(&t) { (t - 2.0) * 2.0 } else { 0.0 };
+        Pose { at: end.at + home * Vec3::new(way.x - far.x, 0.0, way.y - far.y), yaw: end.yaw + yaw, speed, blow, time: end.time + t, ..*end }
+    }
+    /// Пройденное от начала, поворот и скорость. Партия идёт шагами по тридцатой секунды, скорость клиент сглаживает.
+    fn path(&self, t: f32, end: &Pose) -> (Vec2, f32, f32) {
+        let (mut at, mut was, mut yaw, mut speed) = (Vec2::ZERO, Vec2::ZERO, 0.0f32, 0.0f32);
+        let ticks = t * 30.0;
+        for k in 0..=ticks as u32 {
+            was = at;
+            let now = k as f32 / 30.0;
+            let late = now >= 2.0;
+            let go = match self.what {
+                What::Start => now >= 1.0,
+                What::Stop => !late,
+                _ => true,
+            };
+            let to = match self.what {
+                What::Turn if late => -FRAC_PI_2,
+                What::Back if late => PI,
+                What::Side if late => -0.9,
+                _ => 0.0,
+            };
+            // Боком лицо остаётся на жертве.
+            let face = if self.what == What::Side { 0.0 } else { to };
+            yaw += (face - yaw).clamp(-9.0 / 30.0, 9.0 / 30.0);
+            let v = if go { self.pace } else { 0.0 };
+            speed += (v - speed) * if end.alive { 1.0 } else { 0.28 };
+            at += Vec2::new(-to.sin(), -to.cos()) * v / 30.0;
+        }
+        (was + (at - was) * ticks.fract(), yaw, speed)
+    }
+}
 
 /// Фонарик другого игрока.
 #[derive(Component)]
@@ -193,7 +285,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, bree
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
     commands.entity(id(ForeR)).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
-    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, lod: LODS - 1, was: at, foot: None, phase, yaw: f32::NAN, turn: 0.0, side: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hit: false, flash: 0.0, hang: 0.0, over: 0.0, rise: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, walk: phase, pound: 0.0, age: 0 }
+    Figure { root, parts, held, pool: None, spill: 0.0, weapon: None, set, lod: LODS - 1, foot: None, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, m: Motion::new(at, phase) }
 }
 
 /// Что фигура делает сейчас.
@@ -282,7 +374,7 @@ fn arm_to(to: Vec3, pole: Vec3) -> (Quat, Quat) {
     (up, up.inverse() * low)
 }
 
-fn joints(f: &Figure, p: &Pose) -> Joints {
+fn joints(f: &Motion, p: &Pose) -> Joints {
     use Part::*;
     let r = |k: u32| trait_of(p.seed, k);
     let mut t = [Quat::IDENTITY; PARTS];
@@ -454,7 +546,14 @@ fn joints(f: &Figure, p: &Pose) -> Joints {
     Joints { turn: t, hip, gun: hold }
 }
 
-fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform>) {
+/// Куда поставить фигуру и её части.
+struct Placed {
+    root: Transform,
+    parts: [Transform; PARTS],
+    gun: Option<Quat>,
+}
+
+fn pose(f: &mut Motion, p: &mut Pose, dt: f32) -> Placed {
     f.age = f.age.saturating_add(1);
     let fresh = f.age <= 2;
     let ease = |a: &mut f32, b: f32, k: f32| *a += (b - *a) * if fresh { 1.0 } else { 1.0 - (-k * dt).exp() };
@@ -525,14 +624,6 @@ fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform
     f.jolt *= (-6.0 * dt).exp();
 
     let j = joints(f, p);
-    let mut set = |e: Entity, t: Transform| {
-        if let Ok(mut place) = places.get_mut(e) {
-            *place = t;
-        }
-    };
-    if let Some(q) = j.gun {
-        set(f.held, Transform::from_xyz(0.0, -GRIP, 0.0).with_rotation(q));
-    }
     // Нечётные падают ничком. Тело ложится серединой на прежнее место.
     let face_down = p.crawl || trait_of(p.seed, 14) >= 0.5;
     let back = if face_down { -1.0 } else { 1.0 };
@@ -543,7 +634,7 @@ fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform
     // Сначала оседает на колени, потом валится.
     let sink = (f.fall * (1.0 - f.fall) * 4.0) * 0.22;
     let shift = turn * Vec3::new(0.0, 0.125 * f.fall, back * -0.85 * f.fall);
-    set(f.root, Transform::from_translation(p.at + shift).with_rotation(turn * Quat::from_rotation_x(back * FRAC_PI_2 * f.fall)).with_scale(Vec3::new(tall * own.girth, tall, tall * own.girth)));
+    let root = Transform::from_translation(p.at + shift).with_rotation(turn * Quat::from_rotation_x(back * FRAC_PI_2 * f.fall)).with_scale(Vec3::new(tall * own.girth, tall, tall * own.girth));
     let place = |k: usize| -> Vec3 {
         use figure::ALL;
         match ALL[k] {
@@ -557,9 +648,7 @@ fn pose(f: &mut Figure, p: &mut Pose, dt: f32, places: &mut Query<&mut Transform
             Part::ShinL | Part::ShinR => Vec3::Y * -THIGH,
         }
     };
-    for k in 0..PARTS {
-        set(f.parts[k], Transform::from_translation(place(k)).with_rotation(j.turn[k]));
-    }
+    Placed { root, parts: std::array::from_fn(|k| Transform::from_translation(place(k)).with_rotation(j.turn[k])), gun: j.gun }
 }
 
 /// Стена за лестницей, на которой держится стоящий в p: куда к ней повернуться. None — стоит на полу.
@@ -618,10 +707,12 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
     let eye = if cast.is_some() { sight.translation() } else { Vec3::from(now.people[s.me()].p) };
     let near = |p: [f32; 3]| Vec3::from(p).distance_squared(eye) < FAR * FAR;
     let c = &mut *crowd;
+    // Новый снимок — новые фигуры.
+    let anew = parade.is_changed();
     c.all.retain(|who, f| {
         let keep = match *who {
-            Who::Body(i) => (if cast.is_some() { bodies.iter().find(|b| b.id == i) } else { now.body(i) }).is_some_and(|b| near(b.p)) || parade.0 > 0 && i >= SHOW,
-            Who::Person(k) => persons.get(k).is_some_and(|p| p.here) || parade.0 > 0 && k >= 90,
+            Who::Body(i) => (if cast.is_some() { bodies.iter().find(|b| b.id == i) } else { now.body(i) }).is_some_and(|b| near(b.p)) || parade.0 > 0 && i >= SHOW && !anew,
+            Who::Person(k) => persons.get(k).is_some_and(|p| p.here) || parade.0 > 0 && k >= 90 && !anew,
         };
         if !keep {
             if let Some(e) = f.pool {
@@ -632,7 +723,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
         keep
     });
 
-    let mut show = |who: Who, breed: Breed, mut p: Pose, hit: bool, held: Option<Item>, phase: f32, commands: &mut Commands, places: &mut Query<&mut Transform>| {
+    let mut show = |who: Who, breed: Breed, mut p: Pose, hit: bool, held: Option<Item>, phase: f32, act: Option<Act>, commands: &mut Commands, places: &mut Query<&mut Transform>| {
         let f = c.all.entry(who).or_insert_with(|| spawn(commands, &w, &skin, who, breed, p.at, phase));
         // Ноги на нарисованной земле. Шаг на ступеньку и сдвиг земли гасят друг друга, остальное догоняем плавно.
         let (y, to) = (p.at.y, s.rise(p.at.into()));
@@ -643,13 +734,13 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
         f.foot = Some((y, lift));
         p.at.y += lift;
         if hit && !f.hit {
-            (f.flash, f.jolt) = (1.0, 1.0);
+            (f.flash, f.m.jolt) = (1.0, 1.0);
         } else {
             f.flash = (f.flash - dt * 5.0).max(0.0);
         }
         f.hit = hit;
         // Небо над головой проверяем не каждый кадр, у разных тел в разные кадры.
-        if f.sky < 0.0 || (f.age + p.seed).is_multiple_of(9) {
+        if f.sky < 0.0 || (f.m.age + p.seed).is_multiple_of(9) {
             f.sky_to = sky_at(&s, p.at);
         }
         f.sky = if f.sky < 0.0 { f.sky_to } else { f.sky + (f.sky_to - f.sky) * (1.0 - (-5.0 * dt).exp()) };
@@ -684,17 +775,60 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
                 }
             }
         }
-        pose(f, &mut p, dt, places);
+        // Проверочная фигура проживает своё движение до нужной секунды и застывает.
+        if let (Some(act), 0) = (&act, f.m.age) {
+            f.m.was = act.at(0.0, &p).at;
+            for k in 0..=(act.until * 60.0) as u32 {
+                pose(&mut f.m, &mut act.at(k as f32 / 60.0, &p), 1.0 / 60.0);
+            }
+        }
+        let placed = match &act {
+            Some(act) => pose(&mut f.m, &mut act.at(act.until, &p), 0.0),
+            None => pose(&mut f.m, &mut p, dt),
+        };
+        let mut set = |e: Entity, t: Transform| {
+            if let Ok(mut place) = places.get_mut(e) {
+                *place = t;
+            }
+        };
+        set(f.root, placed.root);
+        f.parts.into_iter().zip(placed.parts).for_each(|(e, t)| set(e, t));
+        if let Some(q) = placed.gun {
+            set(f.held, Transform::from_xyz(0.0, -GRIP, 0.0).with_rotation(q));
+        }
         // Кровь растекается секунд десять.
-        if p.flat && !p.alive && f.fall >= 1.0 && f.spill < 1.0 {
-            f.spill = if f.age <= 3 { 1.0 } else { (f.spill + dt * 0.1).min(1.0) };
+        if p.flat && !p.alive && f.m.fall >= 1.0 && f.spill < 1.0 {
+            f.spill = if f.m.age <= 3 { 1.0 } else { (f.spill + dt * 0.1).min(1.0) };
             let e = *f.pool.get_or_insert_with(|| commands.spawn((Mesh3d(w.pools[p.seed as usize % 3].clone()), MeshMaterial3d(skin.0.clone()), mark.clone(), NotShadowCaster)).id());
             let size = 0.25 + 0.75 * f.spill.sqrt();
             commands.entity(e).insert(Transform::from_translation(p.at + Vec3::Y * 0.008).with_rotation(Quat::from_rotation_y(p.yaw)).with_scale(Vec3::new(size, 1.0, size)));
         }
     };
 
-    if parade.0 >= KINDS {
+    if let Some(s) = parade.1 {
+        let me = &now.people[now.k];
+        let ahead = Quat::from_rotation_y(me.yaw);
+        for k in 0..10u32 {
+            let off = Vec3::new((k as f32 - 4.5) * 1.15, 0.0, -6.0);
+            let run = s.act != What::Walk;
+            let breed = s.breed.unwrap_or_default();
+            let kind = match breed {
+                Breed::Hurt => 0.55,
+                Breed::Fresh if run => 1.5,
+                Breed::Heavy => 0.78,
+                _ => 1.0,
+            };
+            // Крайние видны под углом: каждую доворачиваем, чтобы все были сняты с одной стороны.
+            let yaw = me.yaw + PI + s.turn + off.x.atan2(off.z) - PI * off.x.signum();
+            let p = Pose { at: Vec3::from(me.p) + ahead * off, yaw, pitch: 0.0, speed: 0.0, reach: run && s.breed.is_some(), prey: None, flat: false, crawl: false, blow: 0.0, walk: 0.0, crouch: false, stun: false, alive: s.breed.is_none(), breed, lame: false, asleep: false, rung: None, ledge: false, gun: false, armed: false, seed: 6, time: 0.0 };
+            let pace = match s.breed {
+                None => if run { 4.4 } else { 1.8 },
+                Some(_) => kind * if run { 2.8 } else { 1.15 },
+            };
+            let who = if s.breed.is_none() { Who::Person(90 + 4 * k as usize) } else { Who::Body(SHOW + 26 * k) };
+            show(who, breed, p, false, None, 0.0, Some(Act { what: s.act, pace, until: s.from + s.gap * k as f32 }), &mut commands, &mut places);
+        }
+    } else if parade.0 >= KINDS {
         // Все виды в ряд за одним делом: стоят, идут, гонятся, лезут в окно, висят на лестнице.
         let me = &now.people[s.me()];
         let turn = Quat::from_rotation_y(me.yaw);
@@ -746,7 +880,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
                 seed: 2 * k as u32,
                 time: 1.0 + k as f32,
             };
-            show(Who::Body(SHOW + 2 * k as u32), breed, p, false, None, 1.1, &mut commands, &mut places);
+            show(Who::Body(SHOW + 2 * k as u32), breed, p, false, None, 1.1, None, &mut commands, &mut places);
         }
     } else if parade.0 > 0 {
         // Ряды: шаг по фазам, погоня по фазам, удар от замаха до конца, лежащие, люди с оружием.
@@ -787,7 +921,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             };
             // Номер подобран так, чтобы наряды шли по порядку: 7 · 2 ≡ 1 по модулю 13. Последние в ряду в форме.
             let who = if person { Who::Person(90 + k as usize) } else { Who::Body(SHOW + k * 2 % 13 + 13 * k) };
-            show(who, breed, p, false, person.then_some([Item::Axe, Item::Rifle, Item::Bat, Item::Shotgun, Item::Machete, Item::Pistol, Item::Crowbar, Item::Carbine][col as usize]), col as f32 * TAU / 8.0, &mut commands, &mut places);
+            show(who, breed, p, false, person.then_some([Item::Axe, Item::Rifle, Item::Bat, Item::Shotgun, Item::Machete, Item::Pistol, Item::Crowbar, Item::Carbine][col as usize]), col as f32 * TAU / 8.0, None, &mut commands, &mut places);
         }
     }
     // Глаза живых: на них смотрят те, кто гонится.
@@ -818,7 +952,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             seed: b.id,
             time: now.time,
         };
-        show(Who::Body(b.id), b.breed, p, b.hit, None, b.walk, &mut commands, &mut places);
+        show(Who::Body(b.id), b.breed, p, b.hit, None, b.walk, None, &mut commands, &mut places);
     }
     for (k, b) in persons.iter().enumerate().filter(|(k, p)| (cast.is_some() || *k != s.me()) && p.here) {
         let p = Pose {
@@ -845,7 +979,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin): (Res<Wardrobe>, R
             seed: k as u32,
             time: now.time,
         };
-        show(Who::Person(k), Breed::Plain, p, false, b.weapon, 0.0, &mut commands, &mut places);
+        show(Who::Person(k), Breed::Plain, p, false, b.weapon, 0.0, None, &mut commands, &mut places);
     }
     for (l, mut spot) in &mut lamps {
         let on = now.people.get(l.0).is_some_and(|p| p.light && !p.down);
