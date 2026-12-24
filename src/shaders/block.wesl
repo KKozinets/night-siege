@@ -266,7 +266,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // На улице стены грязнее у земли и под дождевыми потёками, внутри дома дождя нет.
         let open = smoothstep(0.75, 0.95, sky);
         if abs(n.y) < 0.5 {
-            let along = p.x * abs(n.z) + p.z * abs(n.x);
+            let along = select(p.x, p.z, abs(n.x) > abs(n.z));
             let run = noise(vec3(along * 2.6, p.y * 0.16, 4.0)) * noise(vec3(along * 7.0, p.y * 0.35, 9.0));
             let foot = 1.0 - smoothstep(0.1, 1.9, p.y - 9.0 + (noise(p * 1.4) - 0.5) * 1.4);
             let dirt = clamp(smoothstep(0.26, 0.62, run) * 0.55 + max(foot, 0.0) * 0.5, 0.0, 0.8) * open;
