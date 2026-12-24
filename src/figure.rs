@@ -47,8 +47,8 @@ pub const LEG: f32 = 0.09;
 pub const GRIP: f32 = 0.315;
 
 type C = [f32; 3];
-const BLOOD: Ink = Ink::new([0.085, 0.005, 0.004], Stuff::Wet).rough(0.3);
-const DRY: Ink = Ink::new([0.055, 0.010, 0.007], Stuff::Cloth);
+const BLOOD: Ink = Ink::new([0.058, 0.006, 0.004], Stuff::Wet).rough(0.3);
+const DRY: Ink = Ink::new([0.038, 0.011, 0.007], Stuff::Cloth);
 const MEAT: Ink = Ink::new([0.17, 0.018, 0.014], Stuff::Wet).rough(0.25);
 const BONE: Ink = Ink::new([0.42, 0.35, 0.24], Stuff::Flesh);
 const PIT: Ink = Ink::new([0.012, 0.004, 0.004], Stuff::Wet).rough(0.5);

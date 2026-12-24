@@ -187,8 +187,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if mid > 0.0 {
                 let bend = noise(q * 9.0 + seed * 1.7) * 2.2;
                 let crease = 1.0 - abs(noise(vec3(q.x * 21.0 + bend, q.y * 13.0 - bend, q.z * 21.0) + seed) * 2.0 - 1.0);
-                h += crease * crease * 0.0042 * mid;
-                c *= mix(1.0, 0.70 + 0.42 * crease, mid);
+                h += crease * crease * 0.0085 * mid;
+                c *= mix(1.0, 0.60 + 0.52 * crease, mid);
                 let soil = smoothstep(0.50, 0.78, noise(q * 13.0 + seed * 2.3) * 0.65 + noise(q * 41.0) * 0.35);
                 c = mix(c, c * vec3(0.50, 0.43, 0.34) + vec3(0.006, 0.005, 0.003), soil * 0.75 * mid);
             }

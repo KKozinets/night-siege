@@ -297,7 +297,7 @@ fn near_at(p: vec3<f32>, n: vec3<f32>, up: vec3<f32>) -> vec4<f32> {
 fn indoors(c: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
     let full = max(dot(base, vec3(0.3333)), 0.00001);
     let k = clamp(dot(c, vec3(0.3333)) / full, 0.003, 1.0);
-    return c * pow(k, -0.5) + base * 0.03;
+    return c * pow(k, -0.5) * mix(1.45, 1.0, k) + base * 0.03;
 }
 
 fn roofless(c: vec3<i32>) -> bool {
