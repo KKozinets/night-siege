@@ -91,8 +91,8 @@ pub struct Place {
     pub out: f32,
     /// Куда светит заря: по земле, на солнце.
     pub sun: Vec3,
-    /// Откуда сбоку снимают разбег: сколько метров вправо от полосы.
-    bank: f32,
+    /// Откуда сбоку снимают разбег: сколько метров вправо от полосы и на какой высоте.
+    bank: (f32, f32),
     /// Вечер вместо утра.
     pub dusk: bool,
     pub seed: u64,
@@ -205,23 +205,24 @@ impl Place {
         let over = (0..=60).map(|k| pass(yard, k as f32 / 10.0)).flat_map(|p| [(0.0, 0.0), (5.0, 0.0), (-5.0, 0.0), (0.0, 5.0), (0.0, -5.0)].map(|(x, z)| top(w, p.x + x, p.z + z))).fold(roof + 8.0, |a, h| a.max(h + 5.0));
         // Круг над домом выше всего, что стоит под самолётом и под камерой снаружи круга.
         let ring = (0..180).map(|k| Vec2::from_angle(k as f32 * std::f32::consts::TAU / 180.0)).flat_map(|d| [68.0, 74.0, 80.0, 87.0].map(|r| top(w, mid.x + d.x * r, mid.z + d.y * r))).fold(roof + 34.0, |a, h| a.max(h + 6.0));
-        let mut p = Place { bank: 0.0, over, ring, strip, park, rise, climb, home, roof, name, yard, wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 };
+        let mut p = Place { bank: (0.0, 1.4), over, ring, strip, park, rise, climb, home, roof, name, yard, wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 };
         p.bank = p.bank(w);
         p
     }
 
     /// Место камеры сбоку от разбега на секунде s.
-    fn beside(&self, bank: f32, s: f32) -> Vec3 {
-        (self.fly(Shot::Side, s).at + self.strip.dir * (7.5 - 2.4 * s) + right(self.strip.dir) * bank).with_y(self.strip.from.y + 1.4)
+    fn beside(&self, (bank, high): (f32, f32), s: f32) -> Vec3 {
+        (self.fly(Shot::Side, s).at + self.strip.dir * (7.5 - 2.4 * s) + right(self.strip.dir) * bank).with_y(self.strip.from.y + high)
     }
     /// Против солнца, шагах в шестнадцати. У полосы растут деревья: берём место, откуда они меньше всего закрывают самолёт.
-    fn bank(&self, w: &World) -> f32 {
+    /// Отдаёт вынос вбок и высоту: выше роста человека поднимаемся, только если внизу мешает забор.
+    fn bank(&self, w: &World) -> (f32, f32) {
         let lit = if self.sun.dot(right(self.strip.dir)) > 0.0 { -1.0 } else { 1.0 };
-        let cost = |bank: f32| {
+        let cost = |(bank, high): (f32, f32)| {
             // Шаг мелкий: на ходу камера проскакивала тонкий забор между пробами.
             let shut = (0..150).map(|k| {
                 let s = k as f32 * 0.04;
-                let (eye, to) = (self.beside(bank, s), self.fly(Shot::Side, s).at + Vec3::Y * 2.2);
+                let (eye, to) = (self.beside((bank, high), s), self.fly(Shot::Side, s).at + Vec3::Y * 2.2);
                 let c = world::cell(eye.into());
                 let tight = (-1..=1).any(|x| (-1..=1).any(|z| w.get([c[0] + x, c[1], c[2] + z]) != B::Air));
                 let stuck = w.get(c) != B::Air || w.get([c[0], c[1] + 1, c[2]]) != B::Air;
@@ -229,9 +230,10 @@ impl Place {
                 let blind = k % 5 == 0 && w.ray(eye.into(), d.normalize().into(), d.length() - 2.0, |b| b != B::Air).is_some();
                 f32::from(stuck) * 100.0 + f32::from(tight) * 0.6 + f32::from(blind)
             }).sum::<f32>();
-            shut + (bank.abs() - 16.5).abs() * 0.2 + if bank * lit > 0.0 { 0.0 } else { 4.0 }
+            shut + (bank.abs() - 16.5).abs() * 0.2 + if bank * lit > 0.0 { 0.0 } else { 4.0 } + (high - 1.4) * 6.0
         };
-        (0..=28).flat_map(|k| [1.0, -1.0].map(|side| side * lit * (10.0 + k as f32 * 0.5))).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or(16.5 * lit)
+        let spots = |high: f32| (0..=28).flat_map(move |k| [1.0, -1.0].map(|side| (side * lit * (10.0 + k as f32 * 0.5), high)));
+        [1.4, 2.4, 3.4].into_iter().flat_map(spots).map(|b| (cost(b), b)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or((16.5 * lit, 1.4), |b| b.1)
     }
 
     /// Точка полосы: вдоль, вправо, вверх.

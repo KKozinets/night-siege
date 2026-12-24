@@ -68,6 +68,8 @@ enum Form {
     /// Трубка вдоль оси 0..3; во сколько раз дальний конец толще ближнего.
     Tube(usize, f32),
     Ball,
+    /// Гладкое тело по сечениям вдоль Z: z, низ, верх, полуширина внизу и вверху, скругление. Место и поворот — от начала модели.
+    Loft(&'static [[f32; 6]]),
 }
 
 /// Простое тело: середина, размер по осям, поворот, краска.
@@ -78,11 +80,31 @@ pub struct Block {
     turn: Quat,
     form: Form,
     ink: Ink,
+    /// Круглое без видимых граней: у того, что держат перед глазами.
+    round: bool,
 }
 impl Block {
     pub fn new(at: [f32; 3], size: [f32; 3], ink: impl Into<Ink>) -> Self {
         let size = Vec3::from(size);
-        Block { at: at.into(), size, turn: Quat::IDENTITY, form: Form::Bar((size.min_element() * 0.22).min(0.012)), ink: ink.into() }
+        Block { at: at.into(), size, turn: Quat::IDENTITY, form: Form::Bar((size.min_element() * 0.22).min(0.012)), ink: ink.into(), round: false }
+    }
+    /// Тело по сечениям вдоль Z, см. `Form::Loft`.
+    pub fn loft(rows: &'static [[f32; 6]], ink: impl Into<Ink>) -> Self {
+        Block { at: Vec3::ZERO, size: Vec3::ONE, turn: Quat::IDENTITY, form: Form::Loft(rows), ink: ink.into(), round: false }
+    }
+    /// Перенести начало.
+    pub fn at(mut self, at: [f32; 3]) -> Self {
+        self.at = at.into();
+        self
+    }
+    pub fn lift(mut self, y: f32) -> Self {
+        self.at.y += y;
+        self
+    }
+    /// Больше граней у трубок и шаров.
+    pub fn round(mut self) -> Self {
+        self.round = true;
+        self
     }
     /// Круглая вдоль оси 0..3.
     pub fn tube(mut self, axis: usize) -> Self {
@@ -180,6 +202,7 @@ impl Solid {
                 let (ru, rw, half) = (b.size[u] * 0.5, b.size[w] * 0.5, b.size[axis] * 0.5);
                 let thick = ru.max(rw);
                 let sides = if thick < 0.012 { 5 } else if thick < 0.03 { 7 } else if thick < 0.07 { 9 } else if thick < 0.25 { 12 } else { 16 };
+                let sides = if !b.round { sides } else if thick < 0.006 { 8 } else if thick < 0.012 { 12 } else { 20 };
                 let lip = (thick * 0.25).min(half * 0.5).min(0.01);
                 // Торец, фаска, стенка, фаска, торец.
                 let rings = [(-half, 1.0, 0.8, -1.0), (-half, 1.0, 0.86, -0.7), (-half + lip, 1.0, 1.0, 0.0), (half - lip, k, 1.0, 0.0), (half, k, 0.86, 0.7), (half, k, 0.8, 1.0)];
@@ -212,21 +235,62 @@ impl Solid {
                     old = ring;
                 }
             }
+            Form::Loft(rows) => {
+                const N: usize = 16;
+                // Скруглённый прямоугольник против часовой стрелки, по четыре точки на угол, вместе с направлением наружу.
+                let ring = |[z, y0, y1, w0, w1, r]: [f32; 6]| -> [(Vec3, Vec3); N] {
+                    std::array::from_fn(|i| {
+                        let (q, t) = (i / 4, (i % 4) as f32 / 3.0);
+                        let (sx, up) = ([1.0, 1.0, -1.0, -1.0][q], q == 1 || q == 2);
+                        let w = if up { w1 } else { w0 };
+                        let r = r.min(w).min((y1 - y0) * 0.5);
+                        let (s, c) = ((q as f32 - 1.0 + t) * TAU / 4.0).sin_cos();
+                        (Vec3::new(sx * (w - r) + c * r, if up { y1 - r } else { y0 + r } + s * r, z), Vec3::new(c, s, 0.0))
+                    })
+                };
+                let all: Vec<[(Vec3, Vec3); N]> = rows.iter().map(|r| ring(*r)).collect();
+                let ids: Vec<Vec<u32>> = (0..all.len())
+                    .map(|i| {
+                        let (a, c) = (&all[i.saturating_sub(1)], &all[(i + 1).min(all.len() - 1)]);
+                        (0..N)
+                            .map(|j| {
+                                let (p, n) = all[i][j];
+                                // Наклон вдоль тела и по кругу вместе дают нормаль.
+                                let along = c[j].0 - a[j].0;
+                                let n = (n - along * n.dot(along) / along.length_squared().max(1e-12)).normalize_or(n);
+                                put(self, p, n, 0.92 + 0.08 * n.y)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                for w in ids.windows(2) {
+                    for j in 0..N {
+                        let k = (j + 1) % N;
+                        self.quad([w[0][j], w[0][k], w[1][k], w[1][j]]);
+                    }
+                }
+                for (row, other) in [(&all[0], &all[1]), (&all[all.len() - 1], &all[all.len() - 2])] {
+                    let n = Vec3::Z * (row[0].0.z - other[0].0.z).signum();
+                    let cap: Vec<u32> = row.iter().map(|(p, _)| put(self, *p, n, 0.95)).collect();
+                    for j in 1..N - 1 {
+                        self.tri(cap[0], cap[j], cap[j + 1]);
+                    }
+                }
+            }
             Form::Ball => {
-                const ROWS: usize = 8;
-                const COLS: usize = 12;
+                let (rows, cols) = if b.round { (16, 28) } else { (8, 12) };
                 let mut old: Vec<u32> = vec![];
-                for r in 0..=ROWS {
-                    let (sr, cr) = (r as f32 / ROWS as f32 * TAU / 2.0).sin_cos();
-                    let ring: Vec<u32> = (0..COLS)
+                for r in 0..=rows {
+                    let (sr, cr) = (r as f32 / rows as f32 * TAU / 2.0).sin_cos();
+                    let ring: Vec<u32> = (0..cols)
                         .map(|i| {
-                            let (s, c) = (i as f32 / COLS as f32 * TAU).sin_cos();
+                            let (s, c) = (i as f32 / cols as f32 * TAU).sin_cos();
                             let n = Vec3::new(c * sr, cr, s * sr);
                             put(self, n * b.size * 0.5, n / b.size.max(Vec3::splat(1e-4)), 1.0)
                         })
                         .collect();
                     for i in 0..old.len() {
-                        let j = (i + 1) % COLS;
+                        let j = (i + 1) % cols;
                         self.quad([old[i], old[j], ring[j], ring[i]]);
                     }
                     old = ring;
@@ -318,7 +382,7 @@ mod tests {
 
     #[test]
     fn bodies_are_closed_and_fit() {
-        for b in [Block::new([0.0; 3], [0.2, 0.1, 0.3], [0.5; 3]), Block::new([0.0; 3], [0.2, 0.1, 0.3], [0.5; 3]).tube(2), Block::new([0.0; 3], [0.2, 0.1, 0.3], [0.5; 3]).ball()] {
+        for b in [Block::new([0.0; 3], [0.2, 0.1, 0.3], [0.5; 3]), Block::new([0.0; 3], [0.2, 0.1, 0.3], [0.5; 3]).tube(2), Block::new([0.0; 3], [0.2, 0.1, 0.3], [0.5; 3]).ball(), Block::loft(&[[-0.15, -0.03, 0.02, 0.04, 0.06, 0.01], [0.0, -0.05, 0.05, 0.1, 0.08, 0.02], [0.15, -0.04, 0.05, 0.03, 0.02, 0.005]], [0.5; 3])] {
             let s = solid(&[b]);
             assert!(closed(&s));
             assert!(s.at.iter().all(|p| p.x.abs() <= 0.1001 && p.y.abs() <= 0.0501 && p.z.abs() <= 0.1501));

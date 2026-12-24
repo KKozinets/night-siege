@@ -17,7 +17,9 @@ import bevy_pbr::render::{
     view_transformations::{position_ndc_to_world, depth_ndc_to_view_z},
 };
 import night_siege::shaders::heaven::{Sky, dome, overcast, rings, noise2};
+@if(GRAND) import night_siege::shaders::heaven::{Vault, aloft, laid};
 @if(TRACE) import night_siege::shaders::trace::{cone, mirror as traced};
+@if(TRACE && GRAND) import night_siege::shaders::trace::heaven;
 @if(TRACE && SCENE) import night_siege::shaders::trace::{reach, screen};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Sky;
@@ -26,6 +28,10 @@ import night_siege::shaders::heaven::{Sky, dome, overcast, rings, noise2};
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var details_sampler: sampler;
 /// x: слой воды в массиве. y: сила ветра. z: выключенная тень.
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> knob: vec4<f32>;
+/// Карта облаков набора «Предельное», та же, что у купола неба.
+@if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(4) var<uniform> vault: Vault;
+@if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(5) var clouds: texture_2d_array<f32>;
+@if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(6) var clouds_sampler: sampler;
 
 /// Сколько света гаснет на метр: красный первым, вода в реке мутная.
 const MURK: vec3<f32> = vec3(1.28, 1.10, 1.52);
@@ -272,6 +278,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         mirror = mix(mirror, sky.horizon.rgb * 0.9, 0.35 * sky.air.x);
     }
     @if(!PLAIN) {
+        @if(GRAND)
+        mirror = laid(mirror, r, aloft(r, vault, clouds, clouds_sampler, t), sky, vault);
+        @if(!GRAND)
         mirror = overcast(mirror, r, sky, t, 3);
         let moon = max(dot(r, sky.moon.xyz), 0.0);
         mirror += vec3(0.75, 0.82, 0.95) * pow(moon, 300.0) * 0.5 * sky.moon.w;
@@ -281,8 +290,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     mirror *= smoothstep(0.15, 0.9, light_sky);
     mirror += light * 0.05 * (1.0 - smoothstep(0.15, 0.9, light_sky));
 
+    @if(TRACE && GRAND)
+    let above = mirror;
     @if(TRACE)
     mirror = traced(p + vec3(0.0, 0.03, 0.0), r, cone() * dist, soft, 96);
+    @if(TRACE && GRAND) {
+        // Луч ушёл в небо и принёс прежние плоские облака: вместо них те, что над головой.
+        let flat_sky = heaven(r);
+        mirror = mix(above, mirror, smoothstep(0.0005, 0.004, distance(mirror, flat_sky)));
+    }
 
     // Толща: путь луча под водой, мутный цвет и дно сквозь неё.
     var deep = max(in.uv.x, 0.0);

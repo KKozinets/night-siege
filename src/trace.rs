@@ -236,8 +236,8 @@ fn table() -> Vec<Vec4> {
     for (k, l) in paints.iter().enumerate() {
         t[CARS as usize + k] = cell(Seen { top: *l as u8, side: *l as u8, ..seen(B::CarBody) });
     }
-    debug_assert!(LAYERS < 255);
-    ALL.iter().enumerate().for_each(|(k, l)| t[ROW * 2 + k] = Vec4::new(l.span() as f32, basin(*l), paint(*l), 0.0));
+    const { assert!(LAYERS < 255) };
+    ALL.iter().enumerate().for_each(|(k, l)| t[ROW * 2 + k] = Vec4::new(l.span(), basin(*l), paint(*l), 0.0));
     t
 }
 

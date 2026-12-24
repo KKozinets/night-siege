@@ -98,4 +98,6 @@
     key: (block: Wardrobe, min: 60, max: 230),
     // Немного вещей в ближайших к старту ящиках, по одной в каждом.
     start: [Water, Can, Knife, Bandage, Bottle, Boards],
+    // С чем выходит каждый: нож, чем перевязаться и подлечиться, еда и вода на первый день.
+    carry: [(Knife, 1), (Bandage, 2), (Medkit, 1), (Painkiller, 1), (Can, 2), (Water, 1)],
 )

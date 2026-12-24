@@ -1732,7 +1732,7 @@ fn stair(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B) {
         for (s, x) in [(0, 1.0), (1, 0.0)] {
             if open[s] && make == Flight::Concrete {
                 let n = [if s == 0 { 1.0 } else { -1.0 }, 0.0, 0.0];
-                let low = |z: f32| (z - 0.2).max(0.0);
+                let low = |z: f32| if first { (z - 0.2).max(0.0) } else { z - 0.2 };
                 k.flat([[x, low(z), z], [x, low(z + 0.25), z + 0.25], [x, y - 0.03, z + 0.25], [x, y - 0.03, z]], n, riser);
             }
         }
@@ -1743,10 +1743,9 @@ fn stair(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B) {
         Flight::Concrete => Ink::Tex(L::Ceiling),
         Flight::Steel => Ink::Flat(IRON),
     };
-    if !first {
-        k.flat([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.2], [0.0, 0.0, 0.2]], [0.0, -1.0, 0.0], ink);
-    }
-    k.flat([[0.0, 0.0, 0.2], [1.0, 0.0, 0.2], [1.0, 0.8, 1.0], [0.0, 0.8, 1.0]], [0.0, -1.0, 1.0], ink);
+    // Прошлая клетка марша кончается на 0,2 ниже этой: без хвоста вниз между клетками видно насквозь.
+    let (y, z) = if first { (0.0, 0.2) } else { (-0.2, 0.0) };
+    k.flat([[0.0, y, z], [1.0, y, z], [1.0, 0.8, 1.0], [0.0, 0.8, 1.0]], [0.0, -1.0, 1.0], ink);
     // Торец верхней ступени.
     if last && !full(get(add(c, ahead))) {
         k.sheet([0.0, 0.8], [1.0, 1.0], 1.0, riser);

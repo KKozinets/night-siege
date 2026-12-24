@@ -66,8 +66,8 @@ pub fn deed(p: &Player, r: &Rules, i: Item, time: f32, helps: bool) -> Option<De
     let water = p.has(Item::RawWater) > 0;
     match i {
         Item::Silencer => is(if p.armed().is_some_and(|t| t.muffler.is_some()) { "Снять глушитель" } else { "Надеть на оружие" }, p.weapon.and_then(|w| r.weapon(w)).is_some_and(|w| w.muffle)),
-        Item::Burner => is("Вскипятить воду", water),
-        Item::Tablets => is("Обеззаразить воду", water),
+        Item::Burner => is(if water { "Вскипятить воду" } else { "Вскипятить: нет сырой воды" }, water),
+        Item::Tablets => is(if water { "Обеззаразить воду" } else { "Обеззаразить: нет сырой воды" }, water),
         Item::Bandage | Item::Medkit => match wound {
             Some(w) => Some(Deed { text: format!("Перевязать {w}"), ready: true }),
             None => is(if i == Item::Medkit { "Подлечиться" } else { "Перевязать" }, helps),
@@ -77,7 +77,13 @@ pub fn deed(p: &Player, r: &Rules, i: Item, time: f32, helps: bool) -> Option<De
         Item::Painkiller => is("Заглушить боль", helps),
         Item::Antibiotic | Item::Charcoal => is("Принять", helps),
         _ if s.secs <= 0.0 => None,
-        _ if s.cook => is("Сварить", p.has(Item::Burner) > 0 && (water || p.has(Item::Water) > 0)),
+        // Чего не хватает, сказано сразу: по серой кнопке этого не понять.
+        _ if s.cook => match (p.has(Item::Burner) > 0, water || p.has(Item::Water) > 0) {
+            (true, true) => is("Сварить", true),
+            (false, true) => is("Сварить: нет горелки", false),
+            (true, false) => is("Сварить: нет воды", false),
+            (false, false) => is("Сварить: нет горелки и воды", false),
+        },
         _ => {
             let bad = p.pick_thing(i, time).is_some_and(|k| p.things[k].rotten(time));
             let what = if s.water > s.food { "Выпить" } else { "Съесть" };
@@ -180,6 +186,18 @@ mod tests {
     }
 
     /// Бинт называет ту рану, которую перевяжет партия: сначала кровящую.
+    #[test]
+    fn deed_says_what_cooking_lacks() {
+        let r = Rules::standard();
+        let mut p = Player::new([0.0; 3], &r);
+        p.put(Item::Grain, 1, None);
+        let say = |p: &Player| deed(p, &r, Item::Grain, 0.0, true).map(|d| (d.text, d.ready));
+        assert_eq!(say(&p), Some(("Сварить: нет горелки и воды".into(), false)));
+        p.put(Item::Water, 1, None);
+        assert_eq!(say(&p), Some(("Сварить: нет горелки".into(), false)));
+        p.put(Item::Burner, 1, None);
+        assert_eq!(say(&p), Some(("Сварить".into(), true)));
+    }
     #[test]
     fn deed_names_the_wound() {
         let r = Rules::standard();

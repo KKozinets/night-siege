@@ -8,6 +8,8 @@ use citygen::{Auto, Model, State};
 use std::f32::consts::TAU;
 use world::V3;
 
+mod rich;
+
 /// Насколько подробно рисовать.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Lod {
@@ -16,6 +18,8 @@ pub enum Lod {
     /// Телефон и слабая видеокарта: без ручек и дворников, колёса грубее.
     Plain,
     Full,
+    /// «Подробные» модели в десятке метров: гладкий кузов с арками, фары с отражателем, салон за стёклами.
+    Rich,
 }
 
 /// Краски в порядке номеров из `citygen::autos`.
@@ -334,6 +338,8 @@ struct Shop {
     /// Багажник открыт.
     up: bool,
     cut: Cut,
+    /// Обвод кузова у ближней ступени: по нему ложатся полосы и швы.
+    skin: Option<rich::Skin>,
 }
 impl Shop {
     /// Надпись: углы от нижнего левого против часовой стрелки, как их видит читающий.
@@ -355,8 +361,17 @@ impl Shop {
         let (a, b) = (self.cx - dir * half, self.cx + dir * half);
         self.print([[a, y[0], z], [b, y[0], z], [b, y[1], z], [a, y[1], z]], [0.0, 0.0, dir], s);
     }
-    /// Полоса на борту по длине кузова.
+    /// Полоса на борту по длине кузова. Вблизи огибает его и не заходит на арки.
     fn strip(&mut self, side: f32, x: f32, z: [f32; 2], y: [f32; 2], ink: Ink) {
+        match &self.skin {
+            Some(k) if x > 0.0 => {
+                let off = x - k.wide();
+                self.band(side, off, z, y, ink);
+            }
+            _ => self.strip_flat(side, x, z, y, ink),
+        }
+    }
+    fn strip_flat(&mut self, side: f32, x: f32, z: [f32; 2], y: [f32; 2], ink: Ink) {
         let x = self.cx + side * x;
         self.k.flat([[x, y[0], z[0]], [x, y[0], z[1]], [x, y[1], z[1]], [x, y[1], z[0]]], [side, 0.0, 0.0], ink);
     }
@@ -530,7 +545,7 @@ impl Shop {
         let steps: &[f32] = match self.lod {
             Lod::Far => &[0.0, 1.0],
             Lod::Plain => &[0.0, 0.2, 0.8, 1.0],
-            Lod::Full => &[0.0, 0.12, 0.5, 0.88, 1.0],
+            _ => &[0.0, 0.12, 0.5, 0.88, 1.0],
         };
         let bulge = |t: f32| 1.0 - (2.0 * t - 1.0).powi(4);
         let row = |u: f32| steps.iter().map(|&v| [cx - t[0] + 2.0 * t[0] * v, b.roof - 0.002 + 0.05 * bulge(u) * bulge(v), mix(t[1], t[2], u)]).collect();
@@ -543,7 +558,7 @@ impl Shop {
         let n = match self.lod {
             Lod::Far => 8,
             Lod::Plain => 10,
-            Lod::Full => 14,
+            _ => 14,
         };
         let black = Ink::Flat(BLACK);
         let tire = if self.burnt { self.trim } else { Ink::Tex(L::Tire) };
@@ -641,7 +656,8 @@ pub fn car(a: &Auto, trunk: Mark, lod: Lod) -> Vec<Quad> {
     if a.model == Model::Bus {
         return bus(a, lod);
     }
-    let b = body(a.model);
+    let (fancy, own) = (lod == Lod::Rich, rich::body(a.model));
+    let b = if fancy { &own } else { body(a.model) };
     let seed = hash(a.at);
     let (w, long) = (a.model.wide() as f32, a.model.long() as f32);
     let burnt = a.state == State::Burnt;
@@ -663,12 +679,23 @@ pub fn car(a: &Auto, trunk: Mark, lod: Lod) -> Vec<Quad> {
             Model::Hatch | Model::Wagon | Model::Jeep => Cut::Gate,
             _ => Cut::No,
         },
+        skin: fancy.then(|| rich::Skin::new(b)),
     };
     let (cx, near) = (s.cx, lod > Lod::Far);
     let (tail, nose, mid) = (b.hull[0], b.hull[b.hull.len() - 1], *b.mid());
     let wide = mid[3];
-    s.hull(b);
-    s.cabin(b);
+    if fancy {
+        // У сгоревшей фары выбиты, но дыры на месте.
+        let tray = [[-0.755, 0.62, 0.755, 9.0]];
+        s.shell(b, [&rich::holes(b), if a.model == Model::Pickup && up { &tray } else { &[] }]);
+        s.house(b);
+        if s.cut != Cut::Gate {
+            s.cockpit(b, matches!(a.model, Model::Van | Model::Ambulance | Model::Minibus | Model::Truck));
+        }
+    } else {
+        s.hull(b);
+        s.cabin(b);
+    }
     let hollow = up && near && matches!(a.model, Model::Van | Model::Ambulance | Model::Minibus);
     if hollow {
         // Задней стенки и перекрытия под окнами нет: сквозь открытые двери виден кузов.
@@ -680,6 +707,7 @@ pub fn car(a: &Auto, trunk: Mark, lod: Lod) -> Vec<Quad> {
     }
     match a.model {
         Model::Truck => truck(&mut s, a, seed),
+        Model::Pickup if fancy => rich::tray(&mut s, b, trunk),
         Model::Pickup => bed(&mut s, b, trunk),
         _ => {}
     }
@@ -687,6 +715,8 @@ pub fn car(a: &Auto, trunk: Mark, lod: Lod) -> Vec<Quad> {
     // Колёса сняли: машина стоит на кирпичах или лежит на днище.
     let off = a.state == State::Stripped;
     let bricks = off && seed & 1 == 0;
+    // Колёса при ударе не мнутся.
+    let mut rigid = vec![];
     let rim = or(match a.model {
         Model::Limo => Ink::Flat(CHROME),
         _ if b.old => Ink::Tex(L::Enamel),
@@ -694,7 +724,15 @@ pub fn car(a: &Auto, trunk: Mark, lod: Lod) -> Vec<Quad> {
     });
     for side in [-1.0f32, 1.0] {
         for z in b.axles {
-            s.wheel(cx + side * (wide + 0.045), z, side, b.wheel, (!off, z > tail[0]), rim);
+            if fancy {
+                // Под рамой грузовика колесо стоит снаружи, в арке — вровень с бортом.
+                let x = cx + side * if z > tail[0] { wide - 0.014 } else { wide + 0.045 };
+                let from = s.k.quads.len();
+                s.tyre(x, z, side, b.wheel, !off, matches!(a.model, Model::Limo | Model::Hatch | Model::Jeep), rim);
+                rigid.push(from..s.k.quads.len());
+            } else {
+                s.wheel(cx + side * (wide + 0.045), z, side, b.wheel, (!off, z > tail[0]), rim);
+            }
             if bricks && near {
                 // Под рамой грузовика верх кладки открыт.
                 let x = cx + side * (wide - 0.3);
@@ -708,11 +746,13 @@ pub fn car(a: &Auto, trunk: Mark, lod: Lod) -> Vec<Quad> {
     let low = nose[1] - 0.06;
     let truck = a.model == Model::Truck;
     let (back, back_half, back_y) = if truck { (0.05, 1.3, 0.5) } else { (tail[0], tail[3] + 0.03, tail[1] - 0.06) };
-    if near {
+    if near && !fancy {
         s.k.soft([cx - nose[3] - 0.03, low, nose[0] - 0.08], [cx + nose[3] + 0.03, low + 0.14, nose[0] + 0.05], 0.02, bar, 0);
         s.k.soft([cx - back_half, back_y, back - 0.04], [cx + back_half, back_y + 0.14, back + 0.08], 0.02, bar, 0);
     }
-    if !burnt {
+    if fancy {
+        rich::lights(&mut s, a, b, seed);
+    } else if !burnt {
         let y = (nose[1] + nose[5]) * 0.5 + 0.06;
         for side in [-1.0f32, 1.0] {
             // У разбитой машины одна фара выбита.
@@ -753,7 +793,9 @@ pub fn car(a: &Auto, trunk: Mark, lod: Lod) -> Vec<Quad> {
             s.front(-1.0, 0.24, [back_y + 0.015, back_y + 0.125], back - 0.054, plate);
         }
     }
-    if near {
+    if fancy {
+        rich::details(&mut s, a, b);
+    } else if near {
         details(&mut s, a, b);
     }
     if !burnt {
@@ -763,7 +805,14 @@ pub fn car(a: &Auto, trunk: Mark, lod: Lod) -> Vec<Quad> {
 
     let mut all = s.k.quads;
     if a.state == State::Smashed {
-        crumple(&mut all, long, w / 2.0, seed);
+        let mut k = 0;
+        let (mut parts, still): (Vec<Quad>, Vec<Quad>) = all.into_iter().partition(|_| {
+            k += 1;
+            !rigid.iter().any(|r| r.contains(&(k - 1)))
+        });
+        crumple(&mut parts, long, w / 2.0, seed, fancy);
+        parts.extend(still);
+        all = parts;
     }
     // Без колёс и на сгоревших шинах кузов ниже.
     let sink = match a.state {
@@ -812,7 +861,7 @@ fn bus(a: &Auto, lod: Lod) -> Vec<Quad> {
     const EAVE: f32 = 2.56;
     let (near, seed) = (lod > Lod::Far, hash(a.at));
     let (paint, dark, light) = (Ink::Tex(PAINTS[a.paint as usize % PAINTS.len()]), Ink::Tex(L::Plastic), Ink::Flat(CREAM));
-    let mut s = Shop { k: Kit::default(), lod, cx: CX, paint, trim: dark, glass: Ink::Tex(L::CarGlass), burnt: false, smashed: false, up: false, cut: Cut::No };
+    let mut s = Shop { k: Kit::default(), lod, cx: CX, paint, trim: dark, glass: Ink::Tex(L::CarGlass), burnt: false, smashed: false, up: false, cut: Cut::No, skin: None };
     let (z0, z1) = (0.06, LONG - 0.06);
     let doors = citygen::BUS_DOORS.map(|l| l as f32);
 
@@ -875,7 +924,15 @@ fn bus(a: &Auto, lod: Lod) -> Vec<Quad> {
         }
         // Колёса между дверью и кормой, внутри — кожух.
         for z in [1.75, 6.75] {
-            s.wheel(CX + side * (OUT + 0.05), z, side, 0.47, (true, true), Ink::Tex(L::Tin));
+            if lod == Lod::Rich {
+                // Тёмный зазор кольцом вокруг шины и отбортовка в краске.
+                let c = [CX + side * (OUT + 0.004), 0.47, z];
+                rich::spin(&mut s.k, c, 0, side, &[[0.0, 0.55], [0.0, 0.44]], 32, false, Ink::Flat(BLACK));
+                rich::spin(&mut s.k, c, 0, side, &[[0.0, 0.585], [0.016, 0.575], [0.018, 0.55], [0.0, 0.545]], 32, true, paint);
+                s.tyre(CX + side * (OUT + 0.05), z, side, 0.47, true, false, Ink::Tex(L::Tin));
+            } else {
+                s.wheel(CX + side * (OUT + 0.05), z, side, 0.47, (true, true), Ink::Tex(L::Tin));
+            }
             if near {
                 let (lo, hi) = x(1.52, IN);
                 s.k.slab([lo, 0.0, z - 0.6], [hi, 0.98, z + 0.6], dark, DOWN | if side > 0.0 { RIGHT } else { LEFT });
@@ -947,7 +1004,7 @@ fn details(s: &mut Shop, a: &Auto, b: &Body) {
         for z in b.door {
             s.strip(side, wide + 0.006, [z, z + 0.014], [r[1] + 0.12, b.belt - 0.12], Ink::Flat(BLACK));
         }
-        if s.lod == Lod::Full && !burnt {
+        if s.lod >= Lod::Full && !burnt {
             s.strip(side, wide + 0.014, [b.door[0] + 0.08, b.door[0] + 0.22], [b.belt - 0.2, b.belt - 0.17], if b.old { chrome } else { Ink::Flat(GREY) });
         }
         if a.model == Model::Limo && !burnt {
@@ -1119,7 +1176,7 @@ fn arch(s: &mut Shop, b: &Body, x: f32, y: f32, ink: Ink) {
 
 /// Коврик и вещи на полу багажника: half — полуширина между арками, y — пол, z — от порога до спинки.
 fn stuff(s: &mut Shop, trunk: Mark, half: f32, y: f32, [z0, z1]: [f32; 2]) {
-    let (cx, mid, full) = (s.cx, (z0 + z1) / 2.0, s.lod == Lod::Full);
+    let (cx, mid, full) = (s.cx, (z0 + z1) / 2.0, s.lod >= Lod::Full);
     if s.cut != Cut::No {
         // Из обобранной машины коврик вытащили и бросили как попало.
         let (sin, cos) = (if trunk == Mark::Bare { 0.16f32 } else { 0.0 }).sin_cos();
@@ -1515,7 +1572,7 @@ fn open(s: &mut Shop, a: &Auto, b: &Body, trunk: Mark) {
 }
 
 /// Смятый перёд: металл уходит назад и вверх складками. Сдвиг зависит только от места, поэтому кузов не рвётся.
-fn crumple(all: &mut [Quad], long: f32, cx: f32, seed: u32) {
+fn crumple(all: &mut [Quad], long: f32, cx: f32, seed: u32, smooth: bool) {
     let from = long * 0.74;
     // Удар пришёлся в один из углов.
     let side = if seed >> 13 & 1 == 0 { 1.0 } else { -1.0 };
@@ -1523,13 +1580,35 @@ fn crumple(all: &mut [Quad], long: f32, cx: f32, seed: u32) {
         if q.at.iter().all(|p| p[2] < from) {
             continue;
         }
-        q.at = q.at.map(|p| {
+        let push = |p: V3| {
             let t = ((p[2] - from) / (long - from)).clamp(0.0, 1.0);
             let hit = 0.55 + 0.45 * side * (p[0] - cx).clamp(-1.0, 1.0);
             let fold = (p[2] * 11.0 + p[0] * 3.0).sin() * 0.05 + (p[0] * 8.0 - p[2] * 5.0).sin() * 0.04;
-            let up = if p[1] > 0.55 { 0.24 * t * (1.6 - t) * hit } else { 0.0 };
+            // Вблизи видно, что между бампером и капотом металл тянется, а не рвётся ступенью.
+            let high = if smooth { ((p[1] - 0.3) / 0.6).clamp(0.0, 1.0) } else { f32::from(u8::from(p[1] > 0.55)) };
+            let up = 0.24 * t * (1.6 - t) * hit * high;
             [p[0] + fold * 0.5 * t, (p[1] + up + fold * t * 0.7).max(0.0), p[2] - t * t * 0.55 * hit * (1.0 + fold)]
-        });
+        };
+        let was = *q;
+        q.at = q.at.map(push);
+        if smooth {
+            // Нормаль поворачивается вместе с металлом: вмятины гладкие, без граней.
+            q.normal = std::array::from_fn(|i| {
+                let (p, n) = (was.at[i], was.normal[i]);
+                let e = unit(cross(n, if n[1].abs() > 0.8 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }));
+                let f = cross(n, e);
+                let slope = |d: V3| sub(push(std::array::from_fn(|k| p[k] + d[k] * 0.004)), push(std::array::from_fn(|k| p[k] - d[k] * 0.004)));
+                let m = unit(cross(slope(e), slope(f)));
+                if dot(m, m) > 0.5 { m } else { n }
+            });
+            // На складке нормаль могла уйти за лицо самого куска.
+            let k = cross(sub(q.at[2], q.at[0]), sub(q.at[3], q.at[1]));
+            if q.normal.iter().any(|n| dot(k, *n) < 0.0) {
+                let n = unit(k);
+                q.normal = [n; 4];
+            }
+            continue;
+        }
         let n = unit(cross(sub(q.at[2], q.at[0]), sub(q.at[3], q.at[1])));
         if dot(n, n) > 0.5 {
             q.normal = [n; 4];
@@ -1556,7 +1635,7 @@ mod tests {
             let (w, d) = a.size();
             let top = *a.model.profile().iter().max().unwrap() as f32;
             let gap = if matches!(a.state, State::DoorOpen | State::TrunkOpen) { 1.4 } else { 0.12 };
-            for lod in [Lod::Far, Lod::Plain, Lod::Full] {
+            for lod in [Lod::Far, Lod::Plain, Lod::Full, Lod::Rich] {
                 let p: Vec<V3> = car(&a, lod).iter().flat_map(|q| q.at).collect();
                 let far = p.iter().find(|p| !((-gap..=w as f32 + gap).contains(&p[0]) && (-gap..=d as f32 + gap).contains(&p[2]) && (0.0..top + 0.5).contains(&p[1])));
                 assert!(far.is_none(), "{a:?} {lod:?}: {far:?}");
@@ -1569,9 +1648,9 @@ mod tests {
     /// Лица смотрят наружу, чисел NaN нет, издали граней в несколько раз меньше. Открытых багажников в городе десятки, им дано больше.
     #[test]
     fn faces_and_budget() {
-        let mut most = [[0; 3]; 2];
+        let mut most = [[0; 4]; 2];
         for a in all() {
-            for (i, lod) in [Lod::Far, Lod::Plain, Lod::Full].into_iter().enumerate() {
+            for (i, lod) in [Lod::Far, Lod::Plain, Lod::Full, Lod::Rich].into_iter().enumerate() {
                 let v = car(&a, lod);
                 for q in &v {
                     assert!(q.at.iter().chain(&q.normal).flatten().all(|v| v.is_finite()));
@@ -1582,16 +1661,16 @@ mod tests {
                 *m = v.len().max(*m);
             }
         }
-        println!("граней не больше, издали, просто, вблизи: закрытые {:?}, с открытым багажником {:?}", most[0], most[1]);
-        let fits = |m: [usize; 3], top: [usize; 3]| (0..3).all(|i| m[i] < top[i]);
-        assert!(fits(most[0], [160, 480, 700]) && fits(most[1], [160, 800, 950]), "{most:?}");
+        println!("граней не больше, издали, просто, вблизи, подробные: закрытые {:?}, с открытым багажником {:?}", most[0], most[1]);
+        let fits = |m: [usize; 4], top: [usize; 4]| (0..4).all(|i| m[i] < top[i]);
+        assert!(fits(most[0], [160, 480, 700, 10500]) && fits(most[1], [160, 800, 950, 10500]), "{most:?}");
     }
 
     /// Сквозь открытые двери фургона, скорой и минибуса видно нутро: поперёк проёма у самых дверей ничего нет.
     #[test]
     fn doors_open_onto_space() {
         for a in all().filter(|a| roomy(a.model) && a.state == State::TrunkOpen && a.along && !a.flip) {
-            for lod in [Lod::Plain, Lod::Full] {
+            for lod in [Lod::Plain, Lod::Full, Lod::Rich] {
                 let x = a.size().0 as f32 / 2.0;
                 let shut = car(&a, lod).into_iter().find(|q| {
                     let side = |k: usize, f: fn(f32, f32) -> f32| q.at.iter().map(|p| p[k]).reduce(f).unwrap();
@@ -1608,7 +1687,7 @@ mod tests {
         for (along, flip) in [(true, false), (true, true), (false, false), (false, true)] {
             let a = Auto { at: [0, 9, 0], model: Model::Bus, state: State::Whole, paint: 1, along, flip, yaw: 0 };
             let (w, d) = a.size();
-            for (lod, most) in [(Lod::Far, 160), (Lod::Plain, 1100), (Lod::Full, 1300)] {
+            for (lod, most) in [(Lod::Far, 160), (Lod::Plain, 1100), (Lod::Full, 1300), (Lod::Rich, 6000)] {
                 let v = car(&a, lod);
                 assert!(v.len() < most, "{lod:?}: {}", v.len());
                 for q in &v {

@@ -21,6 +21,8 @@ pub enum Gate {
     /// Перегородка и дощатая стена.
     Partition,
     Planking,
+    /// Запертая дверь со стороны хозяев: замок открывают рукой.
+    Bolt,
 }
 /// Чем открывают.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -55,8 +57,11 @@ impl Game {
         let me = &self.players[k];
         if let Some((c, b)) = self.target(k) {
             match b {
-                B::Locked => return Some((self.door_base(c), Gate::Lock)),
-                B::SteelLocked => return Some((self.door_base(c), Gate::Steel)),
+                B::Locked | B::SteelLocked => {
+                    let at = self.door_base(c);
+                    let gate = if self.within(k, at) { Gate::Bolt } else if b == B::Locked { Gate::Lock } else { Gate::Steel };
+                    return Some((at, gate));
+                }
                 B::Prop => {
                     let at = self.prop_base(c);
                     if self.parked(at) {
@@ -114,6 +119,7 @@ impl Game {
         let head = match gate {
             Gate::Lock => self.c.flats.get(&at).map_or("Дверь заперта".into(), |n| format!("Квартира {n} заперта")),
             Gate::Steel if all.is_empty() => return Some(format!("{}. Нужен ключ или отмычка, иначе только взрывчатка", door("Железная дверь на замке"))),
+            Gate::Bolt => "Дверь заперта на замок".into(),
             Gate::Bars if all.is_empty() => return Some("Окно за решёткой. Нужна монтировка или кувалда".into()),
             Gate::Bars => "Окно за решёткой".into(),
             Gate::Steel => door("Железная дверь на замке"),
@@ -221,6 +227,21 @@ impl Game {
             self.passage(&[at]);
         }
         self.fx.push((Fx::Door, mid(at)));
+    }
+
+    /// Игрок стоит за этой дверью со стороны хозяев: в квартире, а не на площадке, или в доме, а не на улице.
+    fn within(&self, k: usize, door: Cell) -> bool {
+        let p = self.players[k].p;
+        let near = |a: Cell, b: Cell| dist(p, mid(a)) < dist(p, mid(b));
+        if self.c.flats.contains_key(&door) {
+            return self.c.sides(door, |c| self.roofed(c)).is_some_and(|(within, hall)| near(within, hall));
+        }
+        // У прочих дверей с улицы дом там, где крыша. Будку на крыше запирали от жильцов, она не в счёт.
+        door[1] == G + 1
+            && SIDES.iter().any(|(x, z)| {
+                let (a, b) = ([door[0] + x, door[1], door[2] + z], [door[0] - x, door[1], door[2] - z]);
+                self.c.w.stand(a) && self.c.w.stand(b) && self.roofed(a) && !self.roofed(b) && near(a, b)
+            })
     }
 
     // Шкаф у двери.

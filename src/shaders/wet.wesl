@@ -73,7 +73,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let v = eye / far;
     var n = normal(at);
     let nv = max(dot(n, v), 0.0);
-    let clear = clearness(far);
+    let clear = clearness(p);
     let wet = damp(was.a);
     if wet > 0.0 {
         let size = vec2<f32>(textureDimensions(half_texture));

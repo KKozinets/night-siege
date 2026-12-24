@@ -3,7 +3,7 @@
 // Отражение сначала ищут на экране: там есть люди, фонарик и точный цвет. Чего на экране нет, рисует сетка.
 import bevy_pbr::render::{
     mesh_view_bindings::{view, lights, globals, fog},
-    mesh_view_types::{FOG_MODE_LINEAR, FOG_MODE_EXPONENTIAL, FOG_MODE_EXPONENTIAL_SQUARED},
+    mesh_view_types::{FOG_MODE_LINEAR, FOG_MODE_EXPONENTIAL, FOG_MODE_EXPONENTIAL_SQUARED, FOG_MODE_ATMOSPHERIC},
     view_transformations::position_world_to_clip,
 };
 @if(SCENE) import bevy_pbr::render::{
@@ -11,7 +11,7 @@ import bevy_pbr::render::{
     view_transformations::depth_ndc_to_view_z,
 };
 @if(SCENE && !WET) import bevy_pbr::render::mesh_view_bindings::{view_transmission_texture, view_transmission_sampler};
-import night_siege::shaders::heaven::{Sky, dome, overcast};
+import night_siege::shaders::heaven::{Air, Sky, dome, murk, overcast, veil};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var colors: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var colors_sampler: sampler;
@@ -69,8 +69,17 @@ fn heaven(d: vec3<f32>) -> vec3<f32> {
     return overcast(dome(up, sky), up, sky, globals.time, 4) + vec3(0.75, 0.82, 0.95) * (smoothstep(0.99955, 0.9997, moon) * 1.4 + pow(moon, 300.0) * 0.12) * sky.moon.w;
 }
 
-/// Сколько света доходит с такого расстояния сквозь туман.
-fn clearness(far: f32) -> f32 {
+/// Воздух «Предельного» лежит в полях обычного тумана: какое где, см. `Weave::fog` в mist.rs.
+fn weave() -> Air {
+    return Air(fog.be.x, fog.be.y, fog.be.z, fog.directional_light_exponent, fog.directional_light_color.a);
+}
+/// Сколько света доходит от точки p сквозь туман.
+fn clearness(p: vec3<f32>) -> f32 {
+    let far = distance(p, view.world_position.xyz);
+    if fog.mode == FOG_MODE_ATMOSPHERIC {
+        let a = weave();
+        return exp(-murk(view.world_position.xyz, p, a, globals.time)) * (1.0 - smoothstep(a.reach * 0.80, a.reach * 0.99, far));
+    }
     var a = 0.0;
     if fog.mode == FOG_MODE_LINEAR {
         a = 1.0 - saturate((fog.be.y - far) / (fog.be.y - fog.be.x));
@@ -85,10 +94,13 @@ fn clearness(far: f32) -> f32 {
 }
 /// Туман между глазами и точкой p, как у всего остального в кадре.
 fn haze(c: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
+    if fog.mode == FOG_MODE_ATMOSPHERIC {
+        return veil(c, view.world_position.xyz, p, weave(), sky_now(), globals.time);
+    }
     let way = p - view.world_position.xyz;
-    let far = length(way);
+    let far = max(length(way), 0.001);
     let sun = pow(max(dot(way / far, lights.directional_lights[0].direction_to_light), 0.0), fog.directional_light_exponent) * lights.directional_lights[0].color.rgb * view.exposure;
-    return mix(fog.base_color.rgb + sun * fog.directional_light_color.rgb * fog.directional_light_color.a, c, clearness(far));
+    return mix(fog.base_color.rgb + sun * fog.directional_light_color.rgb * fog.directional_light_color.a, c, clearness(p));
 }
 /// Ширина точки экрана на расстоянии метра.
 fn cone() -> f32 {
@@ -379,7 +391,7 @@ fn mirror(p: vec3<f32>, d: vec3<f32>, wide: f32, soft: f32, steps: i32) -> vec3<
     }
     if h.pane < min(h.t, FAR) {
         // Окно: за стеклом комната, на стекле небо.
-        let edge = pow(1.0 - abs(dot(d, h.pane_n)), 4.0);
+        let edge = pow(saturate(1.0 - abs(dot(d, h.pane_n))), 4.0);
         let up = reflect(d, h.pane_n);
         c = mix(c * 0.75, haze(heaven(up), p + d * h.pane), 0.16 + 0.75 * edge);
     }

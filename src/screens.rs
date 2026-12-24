@@ -339,7 +339,7 @@ struct Shown {
     cargo: Option<Cargo>,
     rows: Option<Vec<Row>>,
     tag: Option<(Option<Row>, Option<Part>)>,
-    wounds: Option<(Vec<Wound>, Option<Part>)>,
+    wounds: Option<(Vec<Wound>, Option<Part>, Vec<Item>)>,
     levels: Option<[u32; 4]>,
     state: Option<(u32, u32, Vec<Sign>)>,
     notes: Option<(Vec<String>, usize, String)>,
@@ -367,8 +367,8 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
         let rows = s.rows();
         let tag = (rows.iter().find(|r| Some(r.item) == point.item).cloned(), point.part);
         if shown.rows.as_ref() != Some(&rows) {
-            rebuild(Body::Grid, &mut |p| grid(p, &f, &icons, &rows));
-            shown.rows = Some(rows);
+            rebuild(Body::Grid, &mut |p| grid(p, &f, &icons, &if f.touch { rows.clone() } else { spare(&rows) }));
+            shown.rows = Some(rows.clone());
         }
         if shown.tag.as_ref() != Some(&tag) {
             let wound = tag.1.and_then(|p| worst(s.wounds(), p));
@@ -381,9 +381,9 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
             });
             shown.tag = Some(tag);
         }
-        let wounds = (s.wounds().to_vec(), point.part);
+        let wounds = (s.wounds().to_vec(), point.part, rows.iter().filter(|r| r.worn).map(|r| r.item).collect::<Vec<_>>());
         if shown.wounds.as_ref() != Some(&wounds) {
-            rebuild(Body::Man, &mut |p| if f.touch { hurts(p, &f, &wounds.0, wounds.1) } else { man(p, &f, &wounds.0) });
+            rebuild(Body::Man, &mut |p| if f.touch { hurts(p, &f, &wounds.0, wounds.1) } else { man(p, &f, &icons, &wounds.0, &wounds.2) });
             shown.wounds = Some(wounds);
         }
         let levels = [me.hp, me.food, me.water, me.stamina].map(|v| v.max(0.0).ceil() as u32);
@@ -533,6 +533,14 @@ fn load(p: &mut ChildSpawnerCommands, f: &Fonts, c: &Cargo) {
     });
 }
 
+/// Что лежит в самой сумке: надетое показано на фигуре, в ячейках только запасное.
+fn spare(rows: &[Row]) -> Vec<Row> {
+    rows.iter().cloned().map(|mut r| {
+        r.n -= u32::from(r.worn);
+        r
+    }).filter(|r| r.n > 0).collect()
+}
+
 fn grid(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, rows: &[Row]) {
     let cells = rows.len().div_ceil(COLS).max(ROWS) * COLS;
     let side = cell(f).0;
@@ -546,6 +554,10 @@ fn grid(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, rows: &[Row]) {
             p.spawn((Node { position_type: PositionType::Absolute, left: px(8), top: px(8), ..picture(side - 16.0) }, ImageNode { color: if r.rotten { Color::srgb(0.62, 0.5, 0.42) } else { Color::srgb(0.93, 0.93, 0.93) }, image: icons.item(r.item), ..default() }));
             if r.n > 1 {
                 p.spawn(Node { position_type: PositionType::Absolute, right: px(8), bottom: px(3), ..default() }).with_child((stencil(f, r.n.to_string(), 24.0, 500, BONE), shade()));
+            }
+            // Одежду и сумки надевают сами, как только взяли: иначе ищут, чем бы их надеть.
+            if r.worn && f.touch {
+                p.spawn(Node { position_type: PositionType::Absolute, left: px(8), top: px(3), ..default() }).with_child((stencil(f, "надето", 22.0, 500, BONE), shade()));
             }
             if let Some(v) = r.left {
                 p.spawn((Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(v * 100.0), height: px(4), ..default() }, BackgroundColor(if r.rotten || v < 0.15 { RED } else { DIM })));
@@ -673,7 +685,7 @@ fn state(w: &Wound) -> (&'static str, bool) {
 }
 
 /// Силуэт из брусков, как тела в игре. Рана закрашивает часть тела.
-fn man(p: &mut ChildSpawnerCommands, f: &Fonts, wounds: &[Wound]) {
+fn man(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, wounds: &[Wound], worn: &[Item]) {
     const K: f32 = 1.05;
     for part in PARTS {
         let [x, y, w, h] = limb(part).map(|v| v * K);
@@ -707,6 +719,19 @@ fn man(p: &mut ChildSpawnerCommands, f: &Fonts, wounds: &[Wound]) {
                 p.spawn((text(f, what, 23.0, if bad { ALARM } else { DIM }), TextLayout::no_wrap()));
             }
         });
+    }
+    // Поверх частей тела, но меньше них: по краю видно рану и можно щёлкнуть по ней.
+    for &i in worn {
+        let [x, y, side] = place(i).map(|v| v * K);
+        p.spawn((Press::Thing(i), Back(0.0), Hovered::default(), Node { width: px(side), height: px(side), ..at(x, y) }, BackgroundColor(Color::NONE))).with_child((picture(side), ImageNode { color: Color::srgb(0.93, 0.93, 0.93), image: icons.item(i), ..default() }));
+    }
+}
+/// Где на фигуре надетая вещь: лево, верх, сторона. Рюкзак рядом с плечом, иначе он закрыл бы куртку.
+fn place(i: Item) -> [f32; 3] {
+    match i {
+        Item::Backpack => [40.0, 18.0, 92.0],
+        Item::Vest => [164.0, 252.0, 72.0],
+        _ => [152.0, 133.0, 96.0],
     }
 }
 
@@ -817,6 +842,19 @@ mod tests {
         assert_eq!((num(18.0), num(14.25), weight(0.012)), ("18".into(), "14,2".into(), "0,01".into()));
     }
 
+    /// Всё, что надевают, видно на фигуре и не накладывается друг на друга.
+    #[test]
+    fn worn_things_have_their_places() {
+        let r = sim::Rules::standard();
+        let worn: Vec<Item> = sim::ALL_ITEMS.into_iter().filter(|i| r.item(*i).room > 0.0 || r.item(*i).warm > 0.0).collect();
+        assert!(worn.len() > 1);
+        for (k, a) in worn.iter().enumerate() {
+            for b in &worn[k + 1..] {
+                let ([ax, ay, a1], [bx, by, b1]) = (place(*a), place(*b));
+                assert!(ax + a1 <= bx || bx + b1 <= ax || ay + a1 <= by || by + b1 <= ay, "{a:?} {b:?}");
+            }
+        }
+    }
     /// Рисунок симметричен, части не налезают друг на друга.
     #[test]
     fn limbs_do_not_overlap() {

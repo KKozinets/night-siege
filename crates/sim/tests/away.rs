@@ -7,6 +7,12 @@ const DT: f32 = 0.05;
 fn two() -> Game {
     let mut g = Game::new(5);
     g.join().unwrap();
+    // Карманы пусты: вещи каждая проверка даёт сама.
+    for p in &mut g.players {
+        p.bag.fill(0);
+        p.things.clear();
+        p.weapon = None;
+    }
     g
 }
 fn run(g: &mut Game, secs: f32) {

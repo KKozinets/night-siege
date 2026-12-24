@@ -3,7 +3,7 @@
 use crate::{
     arms::weapon,
     props::blocks,
-    shapes::solid,
+    shapes::{Block, Ink, Stuff, solid},
     textures::{fbm, step},
 };
 use bevy::{
@@ -154,11 +154,32 @@ fn srgb(c: f32) -> u8 {
     (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8
 }
 
-/// Портрет предмета: прямоугольная проекция, тёплый свет слева сверху, холодный справа.
+/// Как вещество выглядит на портрете: цвет точки с рисунком, сила блика и его острота.
+fn grain(ink: &Ink, p: Vec3) -> ([f32; 3], f32, f32) {
+    let noise = |f: f32, s: u32| fbm(p.x + p.z * 0.61, p.y + p.z * 0.37, f as i32, 3, s) - 0.5;
+    let (k, shine) = match ink.stuff {
+        // Нить основы и утка.
+        Stuff::Cloth => (1.0 + 0.07 * ((p.x + p.y * 0.3) * 1500.0).sin() * ((p.z + p.y * 0.7) * 1500.0).sin() + noise(26.0, 3) * 0.3, 0.03),
+        Stuff::Wood => (1.0 + 0.16 * ((p.z + p.y) * 420.0 + noise(5.0, 5) * 14.0).sin() + noise(40.0, 6) * 0.22, 0.1),
+        Stuff::Steel => (1.0 + noise(60.0, 7) * 0.16, 0.95),
+        Stuff::Rubber => (1.0, 0.16),
+        _ => (1.0 + noise(34.0, 9) * 0.12, 0.42),
+    };
+    let gloss = (1.0 - ink.rough).clamp(0.02, 0.95);
+    (ink.color.map(|c| (c * 1.7 + 0.022).min(1.0) * k), shine * gloss, 4.0 + 90.0 * gloss * gloss)
+}
+
+/// Портрет предмета: прямоугольная проекция, тёплый свет слева сверху, холодный справа, блики по веществу, тень в щелях.
 fn portrait(i: Item) -> Image {
-    // Оружие показываем сбоку и кладём по диагонали: так оно занимает весь квадрат.
-    let view = if weapon(i).is_some() { Quat::from_rotation_z(0.55) * Quat::from_rotation_x(0.28) * Quat::from_rotation_y(-0.32 + PI / 2.0) } else { Quat::from_rotation_x(0.5) * Quat::from_rotation_y(-0.6) };
-    let all = solid(&blocks(i));
+    // Оружие показываем сбоку и кладём по диагонали: так оно занимает весь квадрат. Длинное тоже, иначе от него остаётся полоска.
+    let view = match i {
+        _ if weapon(i).is_some() => Quat::from_rotation_z(0.55) * Quat::from_rotation_x(0.28) * Quat::from_rotation_y(-0.32 + PI / 2.0),
+        Item::Arrow | Item::Bolt | Item::Boards | Item::Splint | Item::Silencer => Quat::from_rotation_z(0.55) * Quat::from_rotation_x(0.75) * Quat::from_rotation_y(-0.25),
+        // Лежит на полу: смотрим почти сверху.
+        Item::Jacket | Item::Vest | Item::Snare | Item::Key | Item::Pick | Item::Rope | Item::Tourniquet => Quat::from_rotation_x(1.12) * Quat::from_rotation_y(-0.22),
+        _ => Quat::from_rotation_x(0.42) * Quat::from_rotation_y(-0.55),
+    };
+    let all = solid(&blocks(i).into_iter().map(Block::round).collect::<Vec<_>>());
     let (lo, hi) = all.at.iter().map(|p| view * *p).fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
 
     const FINE: usize = 3;
@@ -166,19 +187,13 @@ fn portrait(i: Item) -> Image {
     // Поле вокруг предмета 8%.
     let scale = n as f32 / ((hi.x - lo.x).max(hi.y - lo.y) * 1.08);
     let mid = (lo + hi) / 2.0;
+    // Глубина и номер треугольника с местом внутри него: красим потом, только то, что видно.
     let mut depth = vec![f32::MIN; n * n];
-    let mut color = vec![[0.0f32; 3]; n * n];
-    let (warm, cool) = (Vec3::new(-2.0, 4.0, 3.0).normalize(), Vec3::new(3.0, 1.0, 2.0).normalize());
-    for t in all.index.chunks(3) {
-        let t = [0, 1, 2].map(|k| t[k] as usize);
-        let p = t.map(|i| {
-            let q = (view * all.at[i] - mid) * scale;
+    let mut face = vec![(0u32, 0.0f32, 0.0f32); n * n];
+    for (id, t) in all.index.chunks(3).enumerate() {
+        let p = [0, 1, 2].map(|k| {
+            let q = (view * all.at[t[k] as usize] - mid) * scale;
             Vec3::new(q.x + n as f32 / 2.0, n as f32 / 2.0 - q.y, q.z)
-        });
-        let lit = t.map(|i| {
-            let normal = view * all.normal[i];
-            let (a, b) = (normal.dot(warm).max(0.0) * 3.4, normal.dot(cool).max(0.0) * 1.1);
-            Vec3::from_array(std::array::from_fn(|k| (all.ink[i].color[k] * 1.5 + 0.02).min(1.0) * (0.9 + a * [1.0, 0.871, 0.716][k] + b * [0.392, 0.552, 0.745][k]) / PI))
         });
         let (a, b) = p.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
         let (u, v) = (p[1] - p[0], p[2] - p[0]);
@@ -192,24 +207,60 @@ fn portrait(i: Item) -> Image {
                 let (s, t) = ((d.x * v.y - d.y * v.x) / det, (u.x * d.y - u.y * d.x) / det);
                 let z = p[0].z + u.z * s + v.z * t;
                 if s >= 0.0 && t >= 0.0 && s + t <= 1.0 && z > depth[y * n + x] {
-                    let c = lit[0] + (lit[1] - lit[0]) * s + (lit[2] - lit[0]) * t;
-                    (depth[y * n + x], color[y * n + x]) = (z, c.to_array());
+                    (depth[y * n + x], face[y * n + x]) = (z, (id as u32, s, t));
                 }
             }
         }
     }
     let seen = |x: i32, y: i32| (0..n as i32).contains(&x) && (0..n as i32).contains(&y) && depth[y as usize * n + x as usize] > f32::MIN;
+    let (warm, cool) = (Vec3::new(-2.0, 4.0, 3.0).normalize(), Vec3::new(3.0, 1.0, 2.0).normalize());
+    let half = [warm, cool].map(|l| (l + Vec3::Z).normalize());
+    let color = |at: usize, open: f32| {
+        let (id, s, t) = face[at];
+        let v = [0, 1, 2].map(|k| all.index[id as usize * 3 + k] as usize);
+        let mix = |f: &dyn Fn(usize) -> Vec3| f(v[0]) * (1.0 - s - t) + f(v[1]) * s + f(v[2]) * t;
+        let normal = (view * mix(&|k| all.normal[k])).normalize_or(Vec3::Z);
+        let ink = Ink { color: mix(&|k| Vec3::from(all.ink[k].color)).to_array(), ..all.ink[v[0]] };
+        let (base, shine, sharp) = grain(&ink, mix(&|k| all.at[k]));
+        let (a, b) = (normal.dot(warm).max(0.0) * 3.5, normal.dot(cool).max(0.0) * 1.15);
+        let gleam = [normal.dot(half[0]), normal.dot(half[1])].map(|d| d.max(0.0).powf(sharp) * shine);
+        // Скользящий свет по краю отделяет тёмное от тёмного фона.
+        let edge = (1.0 - normal.z.max(0.0)).powi(3) * 0.13;
+        let up = 0.75 + 0.35 * normal.y;
+        std::array::from_fn::<f32, 3, _>(|k| {
+            let light = (up + a * [1.0, 0.871, 0.716][k] + b * [0.392, 0.552, 0.745][k]) / PI;
+            let gloss = gleam[0] * [0.8, 0.72, 0.6][k] + gleam[1] * [0.16, 0.22, 0.3][k];
+            (base[k] * light + gloss) * open + edge * [0.5, 0.6, 0.72][k]
+        })
+    };
+    // Насколько точка открыта: соседи, которые торчат к нам, её затеняют.
+    let open = |x: i32, y: i32| {
+        let z = depth[y as usize * n + x as usize];
+        let mut shut = 0.0;
+        for k in 0..16 {
+            let (s, c) = (k as f32 * 2.4).sin_cos();
+            let r = 5.0 + k as f32 * 2.6;
+            let (px, py) = (x + (c * r) as i32, y + (s * r) as i32);
+            if seen(px, py) {
+                let up = (depth[py as usize * n + px as usize] - z) / r;
+                // Далёкое впереди не прижато к точке и тени не даёт.
+                shut += step(0.25, 1.4, up) * (1.0 - step(5.0, 14.0, up));
+            }
+        }
+        1.0 - 0.72 * (shut / 9.0f32).min(1.0)
+    };
     let around: [(i32, i32); 8] = std::array::from_fn(|k| (k as f32 / 8.0 * TAU).sin_cos()).map(|(s, c)| ((c * 7.0) as i32, (s * 7.0) as i32));
     let mut px = vec![];
     for y in 0..SIDE {
         for x in 0..SIDE {
             // Тонкая полупрозрачная кромка отделяет предмет и от светлых обоев, и от ночи.
             let (mut sum, mut hit, mut rim) = ([0.0; 3], 0.0f32, 0.0f32);
+            let mut shade = None;
             for k in 0..FINE * FINE {
                 let (fx, fy) = ((x * FINE + k % FINE) as i32, (y * FINE + k / FINE) as i32);
                 if seen(fx, fy) {
-                    let c = color[fy as usize * n + fx as usize];
-                    (0..3).for_each(|i| sum[i] += c[i]);
+                    let c = color(fy as usize * n + fx as usize, *shade.get_or_insert_with(|| open(fx, fy)));
+                    (0..3).for_each(|i| sum[i] += c[i].min(1.0));
                     hit += 1.0;
                 } else {
                     rim += around.iter().filter(|d| seen(fx + d.0, fy + d.1)).count() as f32 / 8.0;
@@ -220,6 +271,24 @@ fn portrait(i: Item) -> Image {
         }
     }
     image(SIDE, SIDE, px)
+}
+/// Все портреты сразу, на всех ядрах: по одному они задержали бы запуск.
+fn portraits() -> Vec<Image> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get()).min(12);
+    let mut all: Vec<(usize, Image)> = std::thread::scope(|s| {
+        let hands: Vec<_> = (0..cores).map(|_| s.spawn(|| {
+            let mut mine = vec![];
+            loop {
+                let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(i) = ALL_ITEMS.get(k) else { return mine };
+                mine.push((k, portrait(*i)));
+            }
+        })).collect();
+        hands.into_iter().flat_map(|h| h.join().expect("портрет нарисован")).collect()
+    });
+    all.sort_by_key(|p| p.0);
+    all.into_iter().map(|p| p.1).collect()
 }
 
 type P = (f32, f32);
@@ -420,7 +489,7 @@ impl FromWorld for Icons {
     fn from_world(w: &mut World) -> Self {
         let mut a = w.resource_mut::<Assets<Image>>();
         Icons {
-            items: ALL_ITEMS.map(|i| a.add(portrait(i))).into(),
+            items: portraits().into_iter().map(|p| a.add(p)).collect(),
             base: GLYPHS.map(|g| a.add(sign(g, false))).into(),
             fill: GLYPHS.map(|g| a.add(sign(g, true))).into(),
             ring: a.add(ring()),
@@ -445,8 +514,13 @@ mod tests {
     /// Значок есть у каждого предмета и знака, виден и не залил весь квадрат.
     #[test]
     fn every_icon_is_drawn() {
-        for i in ALL_ITEMS {
-            assert!((0.02..0.9).contains(&cover(&portrait(i))), "{i:?}: {}", cover(&portrait(i)));
+        let all = portraits();
+        for (i, p) in ALL_ITEMS.into_iter().zip(&all) {
+            assert!((0.02..0.9).contains(&cover(p)), "{i:?}: {}", cover(p));
+        }
+        // Лист всех картинок, чтобы посмотреть глазами: ICONS=путь к файлу с сырыми точками.
+        if let Ok(to) = std::env::var("ICONS") {
+            std::fs::write(to, all.iter().flat_map(|p| p.data.clone().unwrap()).collect::<Vec<u8>>()).unwrap();
         }
         for (k, g) in GLYPHS.into_iter().enumerate() {
             assert_eq!(g as usize, k);

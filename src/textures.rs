@@ -49,14 +49,50 @@ pub fn hash(x: i32, y: i32, s: u32) -> f32 {
     h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
     ((h ^ (h >> 15)) >> 8) as f32 / (1u32 << 24) as f32
 }
+thread_local! {
+    /// Рисуется слой «Предельного»: круглый шум берёт наклоны, а не высоты в клетках. У того пятна и края выходили
+    /// квадратными, на слое в 1024 точки это видно. Прежние слои не меняются.
+    static ROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 /// Плавный шум 0..1 с целым числом клеток по сторонам.
 pub fn noise(u: f32, v: f32, fu: i32, fv: i32, s: u32) -> f32 {
+    if fu == fv && fu < 300 && ROUND.get() {
+        return slopes(u, v, fu, fv, s);
+    }
     let (x, y) = (u * fu as f32, v * fv as f32);
     let (i, j) = (x.floor() as i32, y.floor() as i32);
     let (tx, ty) = (step(0.0, 1.0, x - i as f32), step(0.0, 1.0, y - j as f32));
     let h = |a: i32, b: i32| hash((i + a).rem_euclid(fu), (j + b).rem_euclid(fv), s);
     let (p, q) = (h(0, 0) + (h(1, 0) - h(0, 0)) * tx, h(0, 1) + (h(1, 1) - h(0, 1)) * tx);
     p + (q - p) * ty
+}
+/// Шум наклонами с тем же разбросом, что у `noise`: пороги, подобранные под него, годятся и здесь.
+pub fn slopes(u: f32, v: f32, fu: i32, fv: i32, s: u32) -> f32 {
+    let (x, y) = (u * fu as f32, v * fv as f32);
+    let (i, j) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - i as f32, y - j as f32);
+    let at = |a: i32, b: i32| {
+        let h = hash((i + a).rem_euclid(fu), (j + b).rem_euclid(fv), s);
+        (h * 2.0 - 1.0) * (fx - a as f32) + ((h * 4096.0).fract() * 2.0 - 1.0) * (fy - b as f32)
+    };
+    let ease = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (tx, ty) = (ease(fx), ease(fy));
+    let (p, q) = (at(0, 0) + (at(1, 0) - at(0, 0)) * tx, at(0, 1) + (at(1, 1) - at(0, 1)) * tx);
+    (0.5 + (p + (q - p) * ty) * 1.05).clamp(0.0, 1.0)
+}
+/// Шум наклонами, 0..1: пятна без прямых сторон, в отличие от `noise`, у которого они тянутся вдоль клеток.
+pub fn swirl(u: f32, v: f32, f: i32, s: u32) -> f32 {
+    let (x, y) = (u * f as f32, v * f as f32);
+    let (i, j) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - i as f32, y - j as f32);
+    let at = |a: i32, b: i32| {
+        let h = hash((i + a).rem_euclid(f), (j + b).rem_euclid(f), s);
+        (h * 2.0 - 1.0) * (fx - a as f32) + ((h * 4096.0).fract() * 2.0 - 1.0) * (fy - b as f32)
+    };
+    let ease = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (tx, ty) = (ease(fx), ease(fy));
+    let (p, q) = (at(0, 0) + (at(1, 0) - at(0, 0)) * tx, at(0, 1) + (at(1, 1) - at(0, 1)) * tx);
+    (0.5 + (p + (q - p) * ty) * 0.92).clamp(0.0, 1.0)
 }
 /// Сумма октав шума, 0..1, в среднем 0.5.
 pub fn fbm(u: f32, v: f32, f: i32, oct: u32, s: u32) -> f32 {
@@ -89,9 +125,14 @@ fn pebbles(u: f32, v: f32, f: i32, s: u32) -> (f32, f32, f32) {
 }
 /// Плитка неправильных кусков: расстояние до ближайшей и второй середины и число куска. fu, fv — кусков по сторонам.
 pub fn cells(u: f32, v: f32, fu: i32, fv: i32, s: u32) -> (f32, f32, f32) {
+    let (a, b, id, _) = pair(u, v, fu, fv, s);
+    (a, b, id)
+}
+/// То же и ещё число, общее у двух соседних кусков: одно на всю их границу.
+fn pair(u: f32, v: f32, fu: i32, fv: i32, s: u32) -> (f32, f32, f32, f32) {
     let (x, y) = (u * fu as f32, v * fv as f32);
     let (i, j) = (x.floor() as i32, y.floor() as i32);
-    let (mut a, mut b, mut id) = (9.0f32, 9.0f32, 0.0);
+    let (mut a, mut b, mut id, mut next) = (9.0f32, 9.0f32, 0.0, 0.0);
     // Ближе этого середина соседней клетки не бывает: дальние соседи отсеиваются без счёта.
     let near = |f: f32, d: i32| if d < 0 { f + 0.1 } else if d > 0 { 1.1 - f } else { (0.1 - f).max(f - 0.9).max(0.0) };
     for (di, dj) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
@@ -104,12 +145,12 @@ pub fn cells(u: f32, v: f32, fu: i32, fv: i32, s: u32) -> (f32, f32, f32) {
         let (dx, dy) = ((i + di) as f32 + 0.1 + 0.8 * h - x, (j + dj) as f32 + 0.1 + 0.8 * (h * 4096.0).fract() - y);
         let d = dx * dx + dy * dy;
         if d < a {
-            (b, a, id) = (a, d, h);
+            (b, next, a, id) = (a, id, d, h);
         } else if d < b {
-            b = d;
+            (b, next) = (d, h);
         }
     }
-    (a.sqrt(), b.sqrt(), (id * 64.0).fract())
+    (a.sqrt(), b.sqrt(), (id * 64.0).fract(), ((id + next) * 512.0).fract())
 }
 /// Трещины по границам кусков, местами: 1 — середина трещины. w — ширина в долях куска, much — какая часть площади потрескалась.
 pub fn cracks(u: f32, v: f32, f: i32, w: f32, much: f32, s: u32) -> f32 {
@@ -118,9 +159,17 @@ pub fn cracks(u: f32, v: f32, f: i32, w: f32, much: f32, s: u32) -> f32 {
         return 0.0;
     }
     let (a, b) = (noise(u, v, f * 4, f * 4, s + 41) - 0.5, noise(u, v, f * 4, f * 4, s + 42) - 0.5);
-    let k = 0.34 / f as f32;
-    let (d, e, _) = cells(u + a * k, v + b * k, f, f, s + 43);
-    step(w, w * 0.25, e - d) * on
+    // На подробном слое сдвиг меньше: у шума наклонами он круче, и от трещины отрывались колечки.
+    let k = if ROUND.get() { 0.24 } else { 0.34 } / f as f32;
+    let (d, e, _, edge) = pair(u + a * k, v + b * k, f, f, s + 43);
+    // Крупная трещина идёт не по всякой границе, иначе она замыкается в петли. У мелкой сетки границ нет только местами.
+    let gone = if f < 24 { 0.46 } else { 0.12 };
+    if edge < gone || e - d > w {
+        return 0.0;
+    }
+    // Одна нитка шире другой, и по длине она то расходится, то сходит на нет.
+    let wide = w * (0.45 + 0.55 * (edge - gone) / (1.0 - gone)) * (0.35 + 1.1 * noise(u, v, f * 3, f * 3, s + 44)).min(1.0);
+    step(wide, wide * 0.25, e - d) * on
 }
 /// Волокно дерева вдоль V и тёмные поры в нём.
 pub fn fibre(u: f32, v: f32, s: u32) -> (f32, f32) {
@@ -208,6 +257,10 @@ fn board(u: f32, v: f32) -> Px {
     }
     px(c, grain * 0.004, 0.8)
 }
+/// Трещина вдоль линии уровня шума: 0 — в ней. Такие линии замыкаются в петли, поэтому на подробных слоях их нет: там `cracks`.
+fn rift(w: f32, x: f32) -> f32 {
+    if ROUND.get() { 1.0 } else { step(0.0, w, (x - 0.5).abs()) }
+}
 /// Обои: рисунок поверх бумаги, выцветшие пятна и грязь.
 fn paper(u: f32, v: f32, base: Rgb, print: Rgb, k: f32, s: u32) -> Px {
     let worn = fbm(u, v, 3, 4, s);
@@ -220,7 +273,7 @@ fn plaster(u: f32, v: f32, c: Rgb, s: u32) -> Px {
     let blot = fbm(u, v, 3, 4, s + 7);
     // Кое-где штукатурка отвалилась и виден серый слой.
     let off = step(0.73, 0.75, fbm(u, v, 5, 5, s + 21));
-    let crack = step(0.0, 0.012, (fbm(u, v, 3, 5, s + 33) - 0.5).abs());
+    let crack = rift(0.012, fbm(u, v, 3, 5, s + 33));
     let col = mix(mul(c, 0.93 + 0.12 * blot), rgb(0x8d8880), off * 0.8);
     px(mul(col, (0.92 + 0.14 * grain) * (0.72 + 0.28 * crack)), grain * 0.004 - off * 0.02 - (1.0 - crack) * 0.006, 0.92)
 }
@@ -681,7 +734,7 @@ pub fn paint(l: L, u: f32, v: f32) -> Px {
             let (x, y, id) = courses(u, v, 4, 4, 0.0, 14);
             let k = inner(x, y, 0.04, 0.04);
             let f = fbm(u, v, 24, 3, 15);
-            let broken = if id > 0.86 { step(0.0, 0.03, (fbm(u, v, 5, 4, 16) - 0.5).abs()) } else { 1.0 };
+            let broken = if id > 0.86 { rift(0.03, fbm(u, v, 5, 4, 16)) } else { 1.0 };
             px(mul(mix(rgb(0x4e4c46), rgb(0x99958b), k * broken), 0.72 + 0.2 * f + 0.2 * id), k * 0.014 + f * 0.003 + id * 0.004, 0.9)
         }
         L::Concrete => concrete(u, v, rgb(0x96938c), 17),
@@ -689,12 +742,13 @@ pub fn paint(l: L, u: f32, v: f32) -> Px {
             // Панель 2 на 2 метра: крошка и промазанные чёрным швы.
             let c = if l == L::Panel { rgb(0xa9a59a) } else { rgb(0x848f97) };
             let (d, e, id) = pebbles(u, v, 56, 18);
-            let stone = step(0.0, 0.25, e - d);
+            // На подробном слое крошку сеет `grain`: здешние куски встали бы под ней мозаикой.
+            let stone = if ROUND.get() { 0.4 } else { step(0.0, 0.25, e - d) };
             let seam = inner(u, v, 0.012, 0.012);
             let tar = inner(u, v, 0.03, 0.03);
             let drip = step(0.55, 0.8, noise(u, v, 26, 2, 19)) * (1.0 - v) * 0.12;
             let blot = fbm(u, v, 3, 4, 20);
-            let k = (0.92 + 0.1 * blot) * (0.85 + 0.2 * id * stone) * (1.0 - drip);
+            let k = (0.92 + 0.1 * blot) * (0.85 + 0.2 * if ROUND.get() { 0.5 } else { id } * stone) * (1.0 - drip);
             px(mul(mix(rgb(0x3a3835), mul(c, k), 0.35 + 0.65 * tar), 0.3 + 0.7 * seam), seam * 0.02 + stone * 0.003, 0.93)
         }
         L::Brick | L::BrickY | L::BrickW | L::Clinker => {
@@ -1007,8 +1061,8 @@ pub fn paint(l: L, u: f32, v: f32) -> Px {
             let filler = step(0.52, 0.58, fbm(u, v, 3, 4, 168)) * 0.6;
             let rag = step(0.655, 0.665, fbm(u, v, 4, 6, 169));
             let trowel = noise(u, v, 6, 40, 174);
-            let old = paint(L::PaperC, u, v);
-            let c = mix(mix(mul(rgb(0x98928a), 0.8 + 0.35 * f), rgb(0xc2bfb6), filler), mul(old.c, 0.9), rag);
+            let bare = mix(mul(rgb(0x98928a), 0.8 + 0.35 * f), rgb(0xc2bfb6), filler);
+            let c = if rag > 0.0 { mix(bare, mul(paint(L::PaperC, u, v).c, 0.9), rag) } else { bare };
             px(c, f * 0.004 + filler * 0.004 + rag * 0.004 + trowel * 0.002, 0.92)
         }
         L::Paint => {
@@ -1252,9 +1306,10 @@ pub fn paint(l: L, u: f32, v: f32) -> Px {
         }
         L::Slime => {
             let f = fbm(u, v, 5, 4, 75);
-            let vein = step(0.06, 0.0, (fbm(u, v, 4, 4, 76) - 0.5).abs());
-            let mut p = px(mix(mix(rgb(0x2c2a16), rgb(0x59602a), f), rgb(0x9fae3f), vein * 0.8), vein * 0.05 + f * 0.05, 0.15);
-            p.glow = vein * 0.35 + f * 0.08;
+            // Бурая плёнка с тонкими прожилками: живое и мокрое, а не краска.
+            let vein = step(0.035, 0.0, (fbm(u, v, 6, 4, 76) - 0.5).abs()) * step(0.35, 0.65, fbm(u, v, 5, 3, 79));
+            let mut p = px(mix(mix(rgb(0x33200f), rgb(0x6b5426), f), rgb(0x8a6a34), vein * 0.7), vein * 0.02 + f * 0.05, 0.3);
+            p.glow = vein * 0.03;
             p
         }
         L::Cloth => {
@@ -1487,6 +1542,7 @@ const FINE: usize = 1024;
 fn layer(l: L, side: usize, pack: bool) -> (Vec<u8>, Vec<u8>) {
     let fine = side >= FINE;
     let draw = if fine { grain::rich } else { paint };
+    ROUND.set(fine);
     let p: Vec<Px> = (0..side * side).map(|i| draw(l, ((i % side) as f32 + 0.5) / side as f32, ((i / side) as f32 + 0.5) / side as f32)).collect();
     let h = |x: usize, y: usize| p[(y % side) * side + x % side].h;
     // Наклон поверхности: разница высот на расстоянии в две точки.

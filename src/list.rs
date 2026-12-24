@@ -120,9 +120,15 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
     });
 }
 
-/// Письмо этой партии уже отдали.
-#[derive(Resource, Default)]
-struct Given(bool);
+/// Отдали ли письмо этой партии.
+#[derive(Resource, Default, PartialEq)]
+enum Given {
+    #[default]
+    New,
+    /// Партия только началась: письмо ждёт, пока уйдёт занавес и закроют паузу.
+    Due,
+    Done,
+}
 
 fn enter(mut escape: ResMut<Escape>, mut picked: ResMut<Picked>, mut given: ResMut<Given>) {
     (*escape, *picked, *given) = default();
@@ -132,16 +138,17 @@ fn leave(mut sheets: Query<&mut Visibility, With<Sheet>>, mut lines: Query<&mut 
     lines.iter_mut().for_each(|mut n| show(&mut n, false));
 }
 
-fn open(acts: Res<ButtonInput<Action>>, s: Res<Session>, mut screen: ResMut<Screen>, mut picked: ResMut<Picked>, escape: Res<Escape>, auto: Option<Res<Shots>>, mut given: ResMut<Given>, mut sheets: Query<(&Sheet, &mut Visibility)>) {
+fn open(acts: Res<ButtonInput<Action>>, s: Res<Session>, mut screen: ResMut<Screen>, mut picked: ResMut<Picked>, escape: Res<Escape>, auto: Option<Res<Shots>>, mut given: ResMut<Given>, curtain: Query<(), With<crate::canvas::Curtain>>, mut sheets: Query<(&Sheet, &mut Visibility)>) {
     let v = s.now();
     let free = v.summary.is_none() && !v.me.asleep;
     if escape.now.is_some() {
         // Письмо дают один раз за партию, и только в самом её начале.
-        if !given.0 {
-            given.0 = true;
-            if v.time < FRESH && auto.is_none() && *screen == Screen::Game {
-                *screen = Screen::Letter;
-            }
+        if *given == Given::New {
+            *given = if v.time < FRESH && auto.is_none() { Given::Due } else { Given::Done };
+        }
+        // Под занавесом письмо закрыли бы вслепую: клавишей или уйдя в другое окно.
+        if *given == Given::Due && curtain.is_empty() && *screen == Screen::Game {
+            (*given, *screen) = (Given::Done, Screen::Letter);
         }
         if acts.just_pressed(Action::List) && free {
             *screen = match *screen {
@@ -437,4 +444,33 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, (follow, open, fill, goal).chain().run_if(in_state(Phase::Play)))
         .add_systems(Update, way.after(camera).run_if(in_state(Phase::Play)))
         .add_observer(press);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Закрытое под занавесом или на паузе письмо не пропадает: его дают, когда город уже видно.
+    #[test]
+    fn letter_waits_for_the_curtain() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<Action>>().init_resource::<Picked>().init_resource::<Escape>().init_resource::<Given>().init_resource::<Time>().init_resource::<Screen>();
+        app.insert_resource(Session::here(sim::Setup::new(3, &sim::Rules::standard())).expect("город"));
+        app.add_systems(Update, (follow, open).chain());
+        let curtain = app.world_mut().spawn(crate::canvas::Curtain::default()).id();
+        let screen = |app: &mut App| {
+            app.update();
+            *app.world().resource::<Screen>()
+        };
+        assert!(screen(&mut app) == Screen::Game);
+        // Ушли в другое окно, пока строился город.
+        *app.world_mut().resource_mut::<Screen>() = Screen::Pause;
+        app.world_mut().despawn(curtain);
+        assert!(screen(&mut app) == Screen::Pause);
+        *app.world_mut().resource_mut::<Screen>() = Screen::Game;
+        assert!(screen(&mut app) == Screen::Letter);
+        // Второй раз не дают.
+        *app.world_mut().resource_mut::<Screen>() = Screen::Game;
+        assert!(screen(&mut app) == Screen::Game);
+    }
 }

@@ -315,7 +315,16 @@ fn window(x: &Ctx, c: Cell, out: &mut Out) {
         }
     }
     if q.h == 2 && (0..q.w).all(|a| glass(a, 0) && glass(a, 1)) {
-        q.bar(out, dir, (0, w), (Q - 3, Q + 4), (-Q / 2 - 4, -Q / 2 + 4), L::Trim, g, &[q.axis * 2, q.axis * 2 + 1]);
+        // Поперечина уходит вместе со створкой: в распахнутом столбце её нет.
+        let shut = |a: &i32| x.get(far(c, e, *a)) != B::Sash;
+        let mut a = 0;
+        while a < q.w {
+            let n = (a..q.w).take_while(shut).count() as i32;
+            if n > 0 {
+                q.bar(out, dir, (a * Q, (a + n) * Q), (Q - 3, Q + 4), (-Q / 2 - 4, -Q / 2 + 4), L::Trim, g, &[q.axis * 2, q.axis * 2 + 1]);
+            }
+            a += n.max(1);
+        }
     }
     if !q.framed(x) || q.h > 3 {
         return;

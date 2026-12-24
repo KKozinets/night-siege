@@ -18,6 +18,23 @@ use std::{
 
 /// Микросекунд работы за последний кадр: партия и сцена, потом подготовка рисования.
 static WORK: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// Что стройка города сделала с прошлого замеренного кадра: по нему видно, отчего кадр вышел долгим.
+#[derive(Clone, Copy)]
+pub enum Did {
+    /// Сеток и граней ушло в видеопамять.
+    Meshes,
+    Quads,
+    /// Столбов и плиток встало на место.
+    Placed,
+    /// Заказано сборок.
+    Asked,
+}
+static DID: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+pub fn tell(what: Did, n: usize) {
+    DID[what as usize].fetch_add(n as u64, Relaxed);
+}
+/// Сколько самых долгих кадров показать.
+const WORST: usize = 8;
 #[derive(Resource)]
 struct Began(Instant);
 #[derive(Resource)]
@@ -33,10 +50,13 @@ pub struct Meter<'w, 's> {
     nodes: Query<'w, 's, &'static InheritedVisibility, With<Node>>,
     moved: Query<'w, 's, (), Changed<Transform>>,
     kept: Local<'s, Vec<[f32; 2]>>,
+    /// Когда замерен кадр и что в нём построено.
+    long: Local<'s, Vec<(Instant, [u64; 4])>>,
 }
 impl Meter<'_, '_> {
     /// Запомнить кадр: сколько работал процессор.
     pub fn note(&mut self) {
+        self.long.push((Instant::now(), std::array::from_fn(|k| DID[k].swap(0, Relaxed))));
         self.kept.push([0, 1].map(|k| WORK[k].load(Relaxed) as f32 / 1000.0));
     }
     pub fn report(&mut self, eye: &Camera) -> String {
@@ -50,6 +70,15 @@ impl Meter<'_, '_> {
             v.get(v.len() / 2).copied().unwrap_or(0.0)
         };
         let mut s = format!("замер: видно сеток {}, вызовов около {calls}, столбов {columns}; процессор: сцена {:.2} мс, рисование {:.2} мс", seen.len(), half(0, &self.kept), half(1, &self.kept));
+        // Работа кадра видна по длине этого же и следующего: рисование идёт на кадр позже.
+        let mut long: Vec<_> = self.long.windows(2).enumerate().map(|(k, w)| ((w[1].0 - w[0].0).as_secs_f32() * 1000.0, k, w[0].1, w[1].1, self.kept.get(k + 1).copied().unwrap_or_default())).collect();
+        long.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (ms, k, was, did, cpu) in long.iter().take(WORST) {
+            s += &format!("\nзамер: долгий кадр {k}: {ms:.1} мс, сцена {:.1}, рисование {:.1}; сеток, граней, поставлено, заказано {did:?}, кадром раньше {was:?}", cpu[0], cpu[1]);
+        }
+        let sum = self.long.iter().fold([0; 4], |a, v| std::array::from_fn(|k| a[k] + v.1[k]));
+        s += &format!("\nзамер: за всё время сеток, граней, поставлено, заказано {sum:?}\nзамер");
+        self.long.clear();
         self.kept.clear();
         s += &format!("; узлов интерфейса {}, из них на виду {}, сдвинуто за кадр {}", self.nodes.iter().len(), self.nodes.iter().filter(|v| v.get()).count(), self.moved.iter().count());
         // Треугольники всего, кроме города: сетки города живут только в видеопамяти.

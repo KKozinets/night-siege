@@ -7,7 +7,7 @@ import bevy_pbr::render::{
 @if(TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
 
 import night_siege::shaders::heaven::{Sky, dome, overcast, hash2, noise2};
-@if(GRAND) import night_siege::shaders::heaven::{Air, Vault, veil, aloft, laid};
+@if(GRAND) import night_siege::shaders::heaven::{Air, Vault, veil, afar, aloft, laid};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Sky;
 
@@ -103,12 +103,19 @@ fn grand(d: vec3<f32>) -> vec3<f32> {
     }
     if d.y > 0.001 {
         var m = aloft(d, vault, clouds, clouds_sampler, time);
-        // Мелкие клочья по краям: на карте их не удержать, точка карты крупнее точки экрана.
-        let spot = d * (1300.0 / (d.y + 0.045)) + vec3(vault.wind.z, 0.0, vault.wind.w) * time;
-        let rag = textureSampleLevel(puffs, puffs_sampler, spot / 640.0, 0.0).b * 0.6 + textureSampleLevel(puffs, puffs_sampler, spot / 210.0, 0.0).b * 0.4;
-        let whole = 1.0 - m.a;
-        let torn = saturate(whole - (0.72 - rag) * 2.4 * whole * m.a * smoothstep(0.03, 0.15, d.y));
-        m = vec4(m.rgb * torn / max(whole, 0.0001), 1.0 - torn);
+        if m.a < 0.995 {
+            // Мелкие клочья по краям: на карте их не удержать, точка карты крупнее точки экрана.
+            let spot = d * afar(d, vault.more.y) + vec3(vault.wind.z, 0.0, vault.wind.w) * time;
+            let near = smoothstep(0.03, 0.15, d.y);
+            // Мельче точки экрана комков не нужно: у горизонта они сложились бы в штриховку.
+            let grade = vec3(0.42, 0.34 * smoothstep(0.10, 0.34, d.y), 0.24 * smoothstep(0.25, 0.60, d.y));
+            let rag = dot(vec3(textureSampleLevel(puffs, puffs_sampler, spot / 640.0, 0.0).b, textureSampleLevel(puffs, puffs_sampler, spot.zyx / 210.0, 0.0).b, textureSampleLevel(puffs, puffs_sampler, spot / 62.0, 0.0).b), grade) / dot(grade, vec3(1.0));
+            let whole = 1.0 - m.a;
+            let torn = saturate(whole - (0.66 - rag) * 3.4 * mix(0.25, 1.0, smoothstep(0.08, 0.45, whole)) * whole * m.a * near);
+            // Те же комки видны и на самом облаке.
+            m = vec4(m.rgb * (1.0 + (rag - 0.55) * 0.55 * near * whole), m.a);
+            m = vec4(m.rgb * torn / max(whole, 0.0001), 1.0 - torn);
+        }
         c = laid(c, d, m, sky, vault);
     }
     // Туман у земли закрывает низ неба так же, как дома.
