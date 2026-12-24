@@ -27,7 +27,7 @@ use bevy::{
         render_asset::RenderAssets,
         render_resource::{binding_types as kind, *},
         renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
-        texture::GpuImage,
+        texture::{CachedTexture, GpuImage, TextureCache},
         view::{ExtractedView, ViewTarget},
     },
     shader::{ShaderDefVal, load_shader_library},
@@ -197,6 +197,24 @@ fn mend(w: &World, codes: &[u8; 256], cars: &Hulls, c: Cell) -> Vec<Patch> {
     out
 }
 
+/// Держится ли на слое лужа: на асфальте и плитке целиком, на земле и крыше меньше.
+fn basin(l: L) -> f32 {
+    match l {
+        L::Asphalt | L::MarkX | L::MarkZ | L::Walk | L::Paver | L::Granite => 1.0,
+        L::Concrete | L::Panel | L::Metal => 0.8,
+        L::Dirt | L::Gravel => 0.55,
+        _ => 0.0,
+    }
+}
+/// Насколько слой блестит краской машины или её стеклом.
+fn paint(l: L) -> f32 {
+    match l {
+        L::CarA | L::CarB | L::CarC | L::CarD | L::CarE | L::CarF | L::CarG | L::CarH => 0.6,
+        L::CarGlass => 1.0,
+        _ => 0.0,
+    }
+}
+
 /// Сколько чисел в строке таблицы.
 const ROW: usize = 256;
 /// Таблица целиком: виды блоков, пустая строка под небо, сколько клеток занимает рисунок слоя.
@@ -209,7 +227,7 @@ fn table() -> Vec<Vec4> {
         t[CARS as usize + k] = cell(Seen { top: *l as u8, side: *l as u8, ..seen(B::CarBody) });
     }
     debug_assert!(LAYERS < 255);
-    ALL.iter().enumerate().for_each(|(k, l)| t[ROW * 2 + k].x = l.span() as f32);
+    ALL.iter().enumerate().for_each(|(k, l)| t[ROW * 2 + k] = Vec4::new(l.span() as f32, basin(*l), paint(*l), 0.0));
     t
 }
 
@@ -395,9 +413,15 @@ struct Wet {
 struct WetKey {
     view: MeshPipelineViewLayoutKey,
     format: TextureFormat,
+    step: &'static str,
 }
+/// Проходы по порядку: мутные лучи в половинный кадр, растянуть их, собрать кадр.
+const STEPS: [&str; 3] = ["gloss", "stretch", "fragment"];
 #[derive(Component)]
-struct WetPipeline(CachedRenderPipelineId);
+struct WetPipelines([CachedRenderPipelineId; 3]);
+/// Половинные кадры: лучи и растянутые лучи.
+#[derive(Component)]
+struct Halves([CachedTexture; 2]);
 
 fn init(mut commands: Commands, views: Res<MeshPipelineViewLayouts>, device: Res<RenderDevice>, full: Res<FullscreenShader>, server: Res<AssetServer>) {
     let layout = BindGroupLayoutDescriptor::new(
@@ -407,6 +431,7 @@ fn init(mut commands: Commands, views: Res<MeshPipelineViewLayouts>, device: Res
             (
                 (0, kind::texture_2d(TextureSampleType::Float { filterable: true })),
                 (1, kind::sampler(SamplerBindingType::Filtering)),
+                (2, kind::texture_2d(TextureSampleType::Float { filterable: true })),
                 (100, kind::texture_2d_array(TextureSampleType::Float { filterable: true })),
                 (101, kind::sampler(SamplerBindingType::Filtering)),
                 (120, kind::texture_3d(TextureSampleType::Uint)),
@@ -428,52 +453,59 @@ impl SpecializedRenderPipeline for Wet {
         }
         defs.push(ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 1));
         RenderPipelineDescriptor {
-            label: Some("wet".into()),
+            label: Some(format!("wet {}", key.step).into()),
             layout: vec![self.views.get_view_layout(key.view).main_layout, self.layout.clone()],
             vertex: self.full.to_vertex_state(),
-            fragment: Some(FragmentState { shader: self.shader.clone(), shader_defs: defs, targets: vec![Some(ColorTargetState { format: key.format, blend: None, write_mask: ColorWrites::ALL })], ..default() }),
+            fragment: Some(FragmentState { shader: self.shader.clone(), shader_defs: defs, entry_point: Some(key.step.into()), targets: vec![Some(ColorTargetState { format: key.format, blend: None, write_mask: ColorWrites::ALL })], ..default() }),
             ..default()
         }
     }
 }
-fn prepare(mut commands: Commands, cache: Res<PipelineCache>, mut all: ResMut<SpecializedRenderPipelines<Wet>>, wet: Res<Wet>, keys: Res<ViewKeyCache>, views: Query<(Entity, &ExtractedView), With<Mirror>>) {
+fn prepare(mut commands: Commands, cache: Res<PipelineCache>, mut all: ResMut<SpecializedRenderPipelines<Wet>>, wet: Res<Wet>, keys: Res<ViewKeyCache>, views: Query<(Entity, &ExtractedView), With<Mirror>>, mut textures: ResMut<TextureCache>, device: Res<RenderDevice>) {
     for (e, view) in &views {
         let Some(key) = keys.get(&view.retained_view_entity) else { continue };
         let view_key = MeshPipelineViewLayoutKey::from(*key);
         if view_key.contains(MeshPipelineViewLayoutKey::DEPTH_PREPASS | MeshPipelineViewLayoutKey::NORMAL_PREPASS) {
-            let id = all.specialize(&cache, &wet, WetKey { view: view_key, format: view.target_format });
-            commands.entity(e).insert(WetPipeline(id));
+            let ids = STEPS.map(|step| all.specialize(&cache, &wet, WetKey { view: view_key, format: if step == "fragment" { view.target_format } else { TextureFormat::Rgba16Float }, step }));
+            let size = Extent3d { width: view.viewport.z.div_ceil(2).max(1), height: view.viewport.w.div_ceil(2).max(1), depth_or_array_layers: 1 };
+            let halves = ["wet gloss", "wet stretch"].map(|label| {
+                let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
+                textures.get(&device, TextureDescriptor { label: Some(label), size, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: TextureFormat::Rgba16Float, usage, view_formats: &[] })
+            });
+            commands.entity(e).insert((WetPipelines(ids), Halves(halves)));
         } else {
-            commands.entity(e).remove::<WetPipeline>();
+            commands.entity(e).remove::<WetPipelines>();
         }
     }
 }
-fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipeline), With<Mirror>>, mail: Res<Mail>, images: Res<RenderAssets<GpuImage>>, cache: Res<PipelineCache>, wet: Res<Wet>, mut ctx: RenderContext) {
-    let (target, group, pipeline) = view.into_inner();
-    let Some(pipeline) = cache.get_render_pipeline(pipeline.0) else { return };
+fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves), With<Mirror>>, mail: Res<Mail>, images: Res<RenderAssets<GpuImage>>, cache: Res<PipelineCache>, wet: Res<Wet>, mut ctx: RenderContext) {
+    let (target, group, pipelines, Halves([rays, soft])) = view.into_inner();
+    let [Some(gloss), Some(stretch), Some(last)] = pipelines.0.map(|id| cache.get_render_pipeline(id)) else { return };
     let Some([Some(cells), Some(facts), Some(colors)]) = mail.images.as_ref().map(|i| i.each_ref().map(|h| images.get(h))) else { return };
     let post = target.post_process_write();
-    let own = ctx.render_device().create_bind_group(
-        "wet",
-        &cache.get_bind_group_layout(&wet.layout),
-        &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view))),
-    );
     let notes = ctx.diagnostic_recorder();
     let notes = notes.as_deref();
-    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-        label: Some("wet"),
-        color_attachments: &[Some(RenderPassColorAttachment { view: post.destination, depth_slice: None, resolve_target: None, ops: Operations::default() })],
-        depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    });
-    let span = notes.pass_span(&mut pass, "wet");
-    pass.set_render_pipeline(pipeline);
-    pass.set_bind_group(0, &group.main, &group.main_offsets);
-    pass.set_bind_group(1, &own, &[]);
-    pass.draw(0..3, 0..1);
-    span.end(&mut pass);
+    let whole = notes.time_span(ctx.command_encoder(), "wet");
+    for (pipeline, from, to) in [(gloss, &soft.default_view, &rays.default_view), (stretch, &rays.default_view, &soft.default_view), (last, &soft.default_view, post.destination)] {
+        let own = ctx.render_device().create_bind_group(
+            "wet",
+            &cache.get_bind_group_layout(&wet.layout),
+            &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, from), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view))),
+        );
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("wet"),
+            color_attachments: &[Some(RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: Operations::default() })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_render_pipeline(pipeline);
+        pass.set_bind_group(0, &group.main, &group.main_offsets);
+        pass.set_bind_group(1, &own, &[]);
+        pass.draw(0..3, 0..1);
+    }
+    whole.end(ctx.command_encoder());
 }
 
 pub fn plugin(app: &mut App) {

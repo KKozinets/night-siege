@@ -118,8 +118,8 @@ fn face(layer: i32, p: vec3<f32>, n: vec3<f32>, wide: f32) -> vec4<f32> {
     return textureSampleLevel(colors, colors_sampler, unroll(p, n) / span, layer, lod);
 }
 
-/// Луч из o в сторону d не дальше far. wide — ширина точки экрана в начале луча, м.
-fn march(o: vec3<f32>, d: vec3<f32>, far: f32, wide: f32, steps: i32) -> Hit {
+/// Луч из o в сторону d не дальше far. wide — ширина точки экрана в начале луча, м, spread — насколько она растёт за метр.
+fn march(o: vec3<f32>, d: vec3<f32>, far: f32, wide: f32, spread: f32, steps: i32) -> Hit {
     var out = Hit(FAR, 0u, vec3(0.0, 1.0, 0.0), vec3(0), FAR, vec3(0.0));
     let safe = select(d, vec3(1.0e-6), abs(d) < vec3(1.0e-6));
     let inv = 1.0 / safe;
@@ -135,7 +135,6 @@ fn march(o: vec3<f32>, d: vec3<f32>, far: f32, wide: f32, steps: i32) -> Hit {
     }
     var c = vec3<i32>(floor(o + safe * t + sign(safe) * axis * 0.002));
     var level = 1u;
-    let spread = cone();
     for (var i = 0; i < steps; i++) {
         if c.y < 0 || c.y >= TOP || c.x < 0 || c.z < 0 || c.x >= WIDE || c.z >= WIDE || t > far {
             return out;
@@ -206,7 +205,7 @@ fn march(o: vec3<f32>, d: vec3<f32>, far: f32, wide: f32, steps: i32) -> Hit {
 
 /// Доля солнца в точке: 0 — в тени.
 fn sunlit(o: vec3<f32>, d: vec3<f32>, far: f32, steps: i32) -> f32 {
-    return select(0.0, 1.0, march(o, d, far, 0.25, steps).t == FAR);
+    return select(0.0, 1.0, march(o, d, far, 0.25, 0.0, steps).t == FAR);
 }
 
 fn roofless(c: vec3<i32>) -> bool {
@@ -226,7 +225,7 @@ fn openness(cell: vec3<i32>, n: vec3<f32>) -> f32 {
 }
 
 /// Свет и цвет того, во что попал луч из o. Без тумана.
-fn paint(h: Hit, o: vec3<f32>, d: vec3<f32>, wide: f32) -> vec3<f32> {
+fn paint(h: Hit, o: vec3<f32>, d: vec3<f32>, wide: f32, spread: f32) -> vec3<f32> {
     let look = textureLoad(facts, vec2(i32(h.block), 0), 0);
     let p = o + d * h.t;
     let sun = lights.directional_lights[0].direction_to_light;
@@ -236,7 +235,7 @@ fn paint(h: Hit, o: vec3<f32>, d: vec3<f32>, wide: f32) -> vec3<f32> {
     if look.y == POND {
         return heaven(reflect(d, vec3(0.0, 1.0, 0.0))) * 0.45;
     }
-    let color = face(max(layer_of(look, h.n), 0), p, h.n, wide + cone() * h.t).rgb;
+    let color = face(max(layer_of(look, h.n), 0), p, h.n, wide + spread * h.t).rgb;
     let air = air_now();
     let s = openness(h.cell, h.n);
     // Кровля нарисована скатом, а в сетке она лежит ступенями: светим её как скат.
@@ -268,6 +267,17 @@ fn frame(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(view_transmission_texture, view_transmission_sampler, uv, 0.0).rgb;
 }
 @if(SCENE)
+/// Кадр, размытый вверх и вниз на far экрана: так его растягивает мелкая рябь.
+fn smear(uv: vec2<f32>, far: f32) -> vec3<f32> {
+    if far * view.main_pass_viewport.w < 0.7 {
+        return frame(uv);
+    }
+    var sum = frame(uv) * 0.3;
+    sum += (frame(uv + vec2(0.0, far * 0.45)) + frame(uv - vec2(0.0, far * 0.45))) * 0.23;
+    sum += (frame(uv + vec2(0.0, far)) + frame(uv - vec2(0.0, far))) * 0.12;
+    return sum;
+}
+@if(SCENE)
 /// Место точки мира на экране, z — глубина вдоль взгляда, м.
 fn screen(p: vec3<f32>) -> vec3<f32> {
     let c = position_world_to_clip(p);
@@ -287,7 +297,7 @@ fn rim(uv: vec2<f32>) -> f32 {
 }
 @if(SCENE)
 /// Луч по экрану не дальше far: люди, машины и всё, чего нет в сетке. a — насколько верить.
-fn glide(p: vec3<f32>, d: vec3<f32>, far: f32) -> vec4<f32> {
+fn glide(p: vec3<f32>, d: vec3<f32>, far: f32, soft: f32) -> vec4<f32> {
     let count = 28;
     let long = min(far, 90.0);
     var was = 0.0;
@@ -310,7 +320,7 @@ fn glide(p: vec3<f32>, d: vec3<f32>, far: f32) -> vec4<f32> {
             let q = screen(p + d * hi);
             // Луч прошёл за силуэтом, а не упёрся в него: ищем дальше.
             if q.z - reach(q.xy) < 0.12 + 0.02 * hi {
-                return vec4(frame(q.xy), rim(q.xy));
+                return vec4(smear(q.xy, soft * hi / q.z * view.clip_from_view[1][1] * 0.5), rim(q.xy));
             }
         }
         was = t;
@@ -318,12 +328,13 @@ fn glide(p: vec3<f32>, d: vec3<f32>, far: f32) -> vec4<f32> {
     return vec4(0.0);
 }
 
-/// Что отражается в зеркале: луч из p в сторону d. wide — ширина точки экрана на зеркале, м.
-fn mirror(p: vec3<f32>, d: vec3<f32>, wide: f32, steps: i32) -> vec3<f32> {
-    let h = march(p, d, 700.0, wide, steps);
+/// Что отражается в зеркале: луч из p в сторону d. wide — ширина точки экрана на зеркале, м, soft — насколько зеркало мутит, радиан.
+fn mirror(p: vec3<f32>, d: vec3<f32>, wide: f32, soft: f32, steps: i32) -> vec3<f32> {
+    let spread = cone() + soft;
+    let h = march(p, d, 700.0, wide, spread, steps);
     var near = vec4(0.0);
     @if(SCENE) {
-        near = glide(p, d, min(h.t, h.pane) + 1.0);
+        near = glide(p, d, min(h.t, h.pane) + 1.0, soft);
         if near.a > 0.995 {
             return near.rgb;
         }
@@ -338,11 +349,11 @@ fn mirror(p: vec3<f32>, d: vec3<f32>, wide: f32, steps: i32) -> vec3<f32> {
             let s = screen(at);
             if s.z > 0.1 && all(s.xy > vec2(0.0)) && all(s.xy < vec2(1.0)) && abs(s.z - reach(s.xy)) < 0.35 + 0.012 * s.z {
                 sure = rim(s.xy);
-                c = frame(s.xy);
+                c = smear(s.xy, soft * h.t / s.z * view.clip_from_view[1][1] * 0.5);
             }
         }
         if sure < 0.995 {
-            c = mix(haze(paint(h, p, d, wide), at), c, sure);
+            c = mix(haze(paint(h, p, d, wide, spread), at), c, sure);
         }
     } else {
         c = heaven(d);

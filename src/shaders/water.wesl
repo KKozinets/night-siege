@@ -213,6 +213,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     if rain > 0.01 && dist < DROPS_FAR {
         slope += rings(p.xz, t, rain, DROPS) * 0.8 * (1.0 - smoothstep(DROPS_FAR * 0.4, DROPS_FAR, dist));
     }
+    // С лучами видно каждую волну: вдали мелкую рябь заменяет мутность зеркала, иначе отражение рябит точками.
+    var soft = 0.0;
+    @if(TRACE) {
+        let still = mix(0.62, 0.26, smoothstep(6.0, 70.0, dist));
+        soft = length(vec2(0.012, wind * 0.05)) * (1.0 - still);
+        slope *= still;
+    }
     var n = normalize(vec3(-slope.x, 1.0, -slope.y));
     if flat < 0.5 {
         n = normalize(in.world_normal + vec3(slope.x, 0.0, slope.y));
@@ -253,7 +260,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     // Отражение: небо с облаками, у горизонта берег. Под крышей отражается комната, то есть полумрак.
     let nv = max(dot(n, v), 0.0);
     // Дальняя рябь под острым углом видна передним скатом: зеркало там слабее, чем у гладкой воды.
-    let edge = 0.02 + 0.98 * pow(1.0 - nv, 5.0) / (1.0 + 3.0 * rough);
+    var edge = 0.02 + 0.98 * pow(1.0 - nv, 5.0) / (1.0 + 3.0 * rough);
+    @if(TRACE) {
+        edge = 0.04 + 0.96 * pow(1.0 - nv, 3.8);
+    }
     var r = reflect(-v, n);
     r.y = abs(r.y) + 0.004;
     r = normalize(r);
@@ -272,7 +282,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     mirror += light * 0.05 * (1.0 - smoothstep(0.15, 0.9, light_sky));
 
     @if(TRACE)
-    mirror = traced(p + vec3(0.0, 0.03, 0.0), r, cone() * dist, 96);
+    mirror = traced(p + vec3(0.0, 0.03, 0.0), r, cone() * dist, soft, 96);
 
     // Толща: путь луча под водой, мутный цвет и дно сквозь неё.
     var deep = max(in.uv.x, 0.0);

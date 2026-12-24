@@ -8,6 +8,7 @@ import bevy_pbr::render::{
 @if(!PLAIN) import bevy_pbr::render::mesh_view_bindings::{view, lights};
 @if(!PLAIN) import night_siege::shaders::heaven::rings;
 import night_siege::shaders::trace::{colors, colors_sampler, noise};
+@if(TRACE) import night_siege::shaders::trace::{cone, facts, mirror as reflected};
 @if(TRACE) import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND};
 @if(PLAIN) import bevy_pbr::render::{
     clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
@@ -187,6 +188,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Асфальт, два слоя разметки и тротуар идут подряд.
     let street = f32(layer) > special.z - 0.5 && f32(layer) < more.z + 0.5;
     let green = f32(layer) > more.x - 0.5;
+    // Где держатся лужи: с лучами ещё на плитке, крышах и утоптанной земле.
+    var basin = select(0.0, 1.0, street);
+    // Краска и стекло машин.
+    var paint = 0.0;
+    @if(TRACE) {
+        let kind = textureLoad(facts, vec2(layer, 2), 0);
+        basin = kind.y;
+        paint = kind.z;
+    }
     let p = in.world_position.xyz;
     let n = pbr.world_normal;
     let far = length(fwidth(p));
@@ -211,6 +221,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var blot = 0.5;
     // Лужа: насколько эта точка под водой.
     var pool = 0.0;
+    // Мокро без лужи.
+    var damp = 0.0;
     if rich.x > 0.5 {
         blot = noise(p * 0.17) * 0.5 + noise(p * 0.55 + 7.0) * 0.3 + noise(p * 1.9 + 3.0) * 0.2;
     }
@@ -232,19 +244,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let dirt = clamp(smoothstep(0.26, 0.62, run) * 0.55 + max(foot, 0.0) * 0.5, 0.0, 0.8) * open;
             c = mix(c, c * vec3(0.42, 0.39, 0.33), dirt);
             rough = mix(rough, 0.95, dirt);
-        } else if street && n.y > 0.5 {
+        } else if basin > 0.0 && n.y > 0.5 {
             // Лужи и мокрый асфальт в низинах.
             let low = noise(p * 0.23 + 11.0) * 0.62 + noise(p * 0.9) * 0.28 + noise(p * 3.1) * 0.10;
             // В дождь мокрое всё, а луж больше.
             let wet = max(smoothstep(0.62, 0.74, low), air.x) * open;
-            let brim = 0.755 - 0.17 * air.x;
+            var brim = 0.755 - 0.17 * air.x;
+            @if(TRACE) {
+                // На земле и крышах луж меньше, на скате воды нет.
+                brim += (1.0 - basin) * 0.12 + 0.6 * smoothstep(0.999, 0.985, n.y);
+            }
             pool = smoothstep(brim, brim + 0.012, low) * open;
+            damp = wet * smoothstep(0.9, 0.98, n.y);
             c *= 1.0 - 0.45 * wet;
             // Край лужи темнее: там асфальт напитался водой.
             c *= 1.0 - 0.25 * smoothstep(brim - 0.05, brim, low) * open;
             rough = mix(mix(rough, 0.55, wet), 0.07, pool);
             slope *= 1.0 - pool;
             let away = distance(p, view.world_position.xyz);
+            @if(!TRACE)
             if pool > 0.0 && air.z > 0.0 && away < 22.0 {
                 slope += rings(p.xz, globals.time, air.z, 2) * pool * 0.7 * (1.0 - smoothstep(9.0, 22.0, away));
             }
@@ -256,7 +274,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         c *= 1.0 - 0.6 * air.y;
         pbr.specular_occlusion *= 1.0 - air.y;
     }
-    if air.x > 0.0 && !water && !glass && !(street && rich.x > 0.5) && n.y > 0.5 {
+    if air.x > 0.0 && !water && !glass && !(basin > 0.0 && rich.x > 0.5) && n.y > 0.5 {
         // Мокрые крыши, земля и трава темнее.
         let wet = air.x * smoothstep(0.75, 0.95, sky);
         c *= 1.0 - 0.3 * wet;
@@ -309,8 +327,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let edge = pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 4.0);
         let up = reflect(-pbr.V, pbr.N);
         let cloud = 0.75 + 0.5 * noise(vec3(up.xz / (abs(up.y) + 0.25) * 2.0 + p.xz * 0.05, 1.0));
-        let shine = clamp(edge * 0.85 + 0.05, 0.0, 1.0) * smoothstep(0.4, 1.0, sky) * cloud;
-        pbr.material.emissive += vec4(fog.base_color.rgb * shine * (1.0 - 0.4 * air.y), 0.0);
+        var shine = clamp(edge * 0.85 + 0.05, 0.0, 1.0) * smoothstep(0.4, 1.0, sky) * cloud;
+        var over = fog.base_color.rgb * (1.0 - 0.4 * air.y);
+        @if(TRACE) {
+            // В окне улица напротив. Стёкла чуть неровные, у каждого свой наклон.
+            shine = clamp(edge * 0.9 + 0.12, 0.0, 1.0) * smoothstep(0.4, 1.0, sky);
+            let pane = floor(p * 0.999 - n * 0.1);
+            let bend = (vec3(noise(pane * 1.7 + p * 0.35), noise(pane * 2.3 + 5.0), noise(pane * 1.9 + p * 0.31 + 9.0)) - 0.5) * 0.02;
+            let out_n = normalize(pbr.world_normal + bend);
+            let away = distance(p, view.world_position.xyz);
+            over = reflected(p + pbr.world_normal * 0.03, reflect(-pbr.V, out_n), cone() * away, 0.004, 56);
+        }
+        pbr.material.emissive += vec4(over * shine, 0.0);
         pbr.material.base_color.a = max(pbr.material.base_color.a, shine);
     }
 
@@ -320,7 +348,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     @if(TRACE) {
         if (pbr.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS) != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND {
             // Сколько здесь блестит, узнает wet.wesl: числа там же.
-            out.color.a = select(1.0, 0.3 * (1.0 - pool), pool > 0.0);
+            out.color.a = 1.0;
+            if pool > 0.004 {
+                out.color.a = 0.3 * (1.0 - pool);
+            } else if paint > 0.0 {
+                out.color.a = 0.5 - 0.2 * paint * (1.0 - 0.7 * smoothstep(0.3, 0.7, rough));
+            } else if damp > 0.0 {
+                out.color.a = 1.0 - 0.4 * damp;
+            }
         }
     }
     return out;
