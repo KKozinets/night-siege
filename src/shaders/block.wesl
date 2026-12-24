@@ -9,7 +9,7 @@ import bevy_pbr::render::{
 @if(!PLAIN) import night_siege::shaders::heaven::rings;
 import night_siege::shaders::trace::{colors, colors_sampler, noise};
 @if(TRACE) import night_siege::shaders::trace::{cells, cone, facts, mirror as reflected};
-@if(GLOW) import night_siege::shaders::trace::{glow_at, sunlit};
+@if(GLOW) import night_siege::shaders::trace::{glow_at, indoors, near_at, sunlit};
 @if(TRACE) import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND};
 @if(PLAIN) import bevy_pbr::render::{
     clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
@@ -240,6 +240,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // Краска вершины здесь несёт свет, а не цвет: оттенок, который она дала затенению углов, убираем.
     pbr.diffuse_occlusion = vec3(pbr.diffuse_occlusion.g);
+    let nook = pbr.diffuse_occlusion.g;
     let sky = in.color.r * 255.0 / 240.0;
     let lamp = in.color.g * 255.0 / 240.0;
     var rough = detail.b;
@@ -335,6 +336,33 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             pbr.diffuse_occlusion *= mix(1.0, 0.6 + 0.4 * g.a, out_here);
             pbr.material.emissive += vec4(pbr.material.base_color.rgb * g.rgb * corner * out_here * 1.3, 0.0);
         }
+        // В комнате свет приходит из окон, от пятна солнца на полу и от стен, а не поровну отовсюду.
+        let inside = 1.0 - smoothstep(0.86, 0.99, sky);
+        if inside > 0.0 && !water {
+            let r = near_at(p, n, pbr.N);
+            let k = r.a * inside;
+            if k > 0.0 {
+                let base = lights.ambient_color.rgb * 0.46 * view.exposure;
+                let light = indoors(r.rgb, base) * nook * nook * (0.45 + 0.55 * corner);
+                pbr.diffuse_occlusion *= 1.0 - k;
+                pbr.specular_occlusion *= 1.0 - k;
+                pbr.material.emissive += vec4(pbr.material.base_color.rgb * light * k, 0.0);
+                // Крашеный пол, плитка и лак ловят свет окна.
+                let gloss = 1.0 - clamp(rough, 0.0, 1.0);
+                let r_dir = reflect(-pbr.V, pbr.N);
+                let edge = 0.035 + 0.965 * pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 5.0);
+                let far_room = near_at(p, n, r_dir);
+                pbr.material.emissive += vec4(indoors(far_room.rgb, base) * edge * gloss * gloss * far_room.a * nook * k * 1.6, 0.0);
+            }
+        }
+    }
+    @if(GLOW)
+    if green {
+        // У каждого дерева и лужайки свой оттенок: рядом стоят тёмное и желтоватое.
+        let own = noise(vec3(p.x * 0.11, 0.0, p.z * 0.11));
+        let hue = mix(vec3(0.64, 0.76, 0.70), vec3(1.00, 0.92, 0.72), own);
+        pbr.material.base_color = vec4(pbr.material.base_color.rgb * hue, pbr.material.base_color.a);
+        pbr.material.emissive = vec4(pbr.material.emissive.rgb * hue, 0.0);
     }
     if green {
         // Солнце просвечивает сквозь лист.

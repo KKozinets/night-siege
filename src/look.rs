@@ -126,14 +126,25 @@ impl Looks {
 
 /// Материал фигур, оружия и вещей: один на всех, различия лежат в вершинах и в метке экземпляра.
 pub type ModelMaterial = ExtendedMaterial<StandardMaterial, ModelLook>;
-#[derive(Asset, AsBindGroup, TypePath, Clone, Default)]
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
 #[bind_group_data(Plain)]
 pub struct ModelLook {
+    /// Небо этого кадра и отражённый свет, см. `trace`. Без лучей там точки.
+    #[texture(121, sample_type = "float", filterable = false)]
+    facts: Handle<Image>,
+    #[texture(122, dimension = "3d")]
+    glow: Handle<Image>,
+    lit: bool,
     pub plain: bool,
+}
+impl ModelLook {
+    pub fn trace(&mut self, level: usize, [_, facts, glow]: [Handle<Image>; 3]) {
+        (self.lit, self.facts, self.glow) = (level > 1, facts, glow);
+    }
 }
 impl From<&ModelLook> for Plain {
     fn from(l: &ModelLook) -> Self {
-        if l.plain { Plain::Simple } else { Plain::Rich }
+        if l.plain { Plain::Simple } else if l.lit { Plain::Glow } else { Plain::Rich }
     }
 }
 impl MaterialExtension for ModelLook {
@@ -149,7 +160,9 @@ impl MaterialExtension for ModelLook {
 pub struct ModelSkin(pub Handle<ModelMaterial>);
 impl FromWorld for ModelSkin {
     fn from_world(w: &mut World) -> Self {
-        ModelSkin(w.resource_mut::<Assets<ModelMaterial>>().add(ModelMaterial::default()))
+        let [_, facts, glow] = crate::trace::blank(&mut w.resource_mut::<Assets<Image>>());
+        let look = ModelLook { facts, glow, lit: false, plain: false };
+        ModelSkin(w.resource_mut::<Assets<ModelMaterial>>().add(ModelMaterial { base: default(), extension: look }))
     }
 }
 /// Метка экземпляра: сколько неба видно (0..1), вспышка раны (0..1), номер для своего оттенка (0 — без оттенка).

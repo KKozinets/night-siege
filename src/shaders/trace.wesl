@@ -37,6 +37,10 @@ const FAR: f32 = 1.0e6;
 const STEP: i32 = 4;
 const ROWS: i32 = 20;
 @if(GLOW) @group(constants::MATERIAL_BIND_GROUP) @binding(122) var glow: texture_3d<f32>;
+/// Ближний объём лежит в той же текстуре справа от дальнего: клетки по метру вокруг глаз, см. near.wesl.
+const NEAR_X: i32 = 64;
+const NEAR_Y: i32 = 24;
+const WIDE_GLOW: i32 = WIDE / STEP;
 
 fn hash(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
@@ -229,14 +233,71 @@ fn sunlit(o: vec3<f32>, d: vec3<f32>, far: f32, steps: i32) -> f32 {
 fn glow_at(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let q = (p + n * 2.0) / f32(STEP);
     let size = vec3<f32>(textureDimensions(glow));
+    // Последняя точка по X граничит с ближним объёмом, его сюда подмешивать нельзя.
+    let x = clamp(q.x, 0.5, f32(WIDE_GLOW) - 0.5);
     let y = clamp(q.y, 0.5, f32(ROWS) - 0.5);
     let k = n * n;
     let side = select(vec3(1.0, 3.0, 5.0), vec3(0.0, 2.0, 4.0), n >= vec3(0.0)) * f32(ROWS);
     var sum = vec4(0.0);
-    if k.x > 0.02 { sum += textureSampleLevel(glow, colors_sampler, vec3(q.x, y + side.x, q.z) / size, 0.0) * vec4(1.0, 1.0, 1.0, 2.0) * k.x; }
-    if k.y > 0.02 { sum += textureSampleLevel(glow, colors_sampler, vec3(q.x, y + side.y, q.z) / size, 0.0) * k.y; }
-    if k.z > 0.02 { sum += textureSampleLevel(glow, colors_sampler, vec3(q.x, y + side.z, q.z) / size, 0.0) * vec4(1.0, 1.0, 1.0, 2.0) * k.z; }
+    if k.x > 0.02 { sum += textureSampleLevel(glow, colors_sampler, vec3(x, y + side.x, q.z) / size, 0.0) * vec4(1.0, 1.0, 1.0, 2.0) * k.x; }
+    if k.y > 0.02 { sum += textureSampleLevel(glow, colors_sampler, vec3(x, y + side.y, q.z) / size, 0.0) * k.y; }
+    if k.z > 0.02 { sum += textureSampleLevel(glow, colors_sampler, vec3(x, y + side.z, q.z) / size, 0.0) * vec4(1.0, 1.0, 1.0, 2.0) * k.z; }
     return vec4(sum.rgb, saturate(sum.a));
+}
+
+@if(GLOW)
+/// Где в текстуре клетка c ближнего объёма, сторона n.
+fn near_slot(c: vec3<i32>, n: vec3<f32>) -> vec3<i32> {
+    let a = abs(n);
+    var side = select(select(4, 0, a.x > 0.5), 2, a.y > 0.5);
+    if n.x + n.y + n.z < 0.0 {
+        side += 1;
+    }
+    return vec3(WIDE_GLOW + (c.x & (NEAR_X - 1)), ((c.y % NEAR_Y) + NEAR_Y) % NEAR_Y + side * NEAR_Y, c.z & (NEAR_X - 1));
+}
+@if(GLOW)
+/// Свет в комнате у точки p с гранью, которая смотрит в сторону n. up — нормаль с рельефом.
+/// a — насколько ближний объём здесь годится: вдали от глаз и пока он не собран — ноль.
+fn near_at(p: vec3<f32>, n: vec3<f32>, up: vec3<f32>) -> vec4<f32> {
+    let here = textureLoad(facts, vec2(8, 1), 0);
+    if here.w < 0.5 {
+        return vec4(0.0);
+    }
+    let off = abs(p - here.xyz - 0.5) / vec3(f32(NEAR_X), f32(NEAR_Y), f32(NEAR_X)) * 2.0;
+    let sure = 1.0 - smoothstep(0.70, 0.92, max(off.x, max(off.y, off.z)));
+    if sure <= 0.0 {
+        return vec4(0.0);
+    }
+    let q = p + n * 0.5 - 0.5;
+    let i = floor(q);
+    let f = q - i;
+    let k = up * up;
+    let s = select(vec3(-1.0), vec3(1.0), up >= vec3(0.0));
+    var sum = vec4(0.0);
+    for (var j = 0; j < 8; j++) {
+        let o = vec3(j & 1, (j >> 1u) & 1, j >> 2u);
+        let e = mix(1.0 - f, f, vec3<f32>(o));
+        let w = e.x * e.y * e.z;
+        if w < 0.004 {
+            continue;
+        }
+        let c = vec3<i32>(i) + o;
+        // В стене света нет: такая клетка не в счёт, и сквозь стену он не просачивается.
+        var got = vec4(0.0);
+        if k.x > 0.03 { got += textureLoad(glow, near_slot(c, vec3(s.x, 0.0, 0.0)), 0) * k.x; }
+        if k.y > 0.03 { got += textureLoad(glow, near_slot(c, vec3(0.0, s.y, 0.0)), 0) * k.y; }
+        if k.z > 0.03 { got += textureLoad(glow, near_slot(c, vec3(0.0, 0.0, s.z)), 0) * k.z; }
+        sum += got * w;
+    }
+    return vec4(sum.rgb / max(sum.a, 0.0001), sure * smoothstep(0.0, 0.02, sum.a));
+}
+
+@if(GLOW)
+/// Глаз в комнате привыкает к полутьме: слабый свет виден сильнее, у окна почти как есть. base — свет под открытым небом.
+fn indoors(c: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
+    let full = max(dot(base, vec3(0.3333)), 0.00001);
+    let k = dot(c, vec3(0.3333)) / full;
+    return c * mix(3.2, 1.0, smoothstep(0.0, 1.0, k)) + base * 0.025;
 }
 
 fn roofless(c: vec3<i32>) -> bool {
