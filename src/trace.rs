@@ -682,7 +682,7 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
                 Extent3d { width: NEAR[0], height: NEAR[1], depth_or_array_layers: 1 },
             );
             mail.lap += 1;
-            if mail.lap % NEAR[2] == 0 && let Ok(mut n) = mail.near.lock() {
+            if mail.lap.is_multiple_of(NEAR[2]) && let Ok(mut n) = mail.near.lock() {
                 *n = (mail.leaps, mail.lap / NEAR[2]);
             }
         }
@@ -751,7 +751,7 @@ mod tests {
         let text = include_str!("shaders/trace.wesl");
         assert!(text.contains(&format!("const NEAR_X: i32 = {};", NEAR[0])) && text.contains(&format!("const NEAR_Y: i32 = {};", NEAR[1] / 6)) && NEAR[0] == NEAR[2]);
         // Клетка мира ищет своё место по остатку: высота мира делится на высоту объёма.
-        assert!(NEAR[0].is_power_of_two() && NY as u32 % (NEAR[1] / 6) == 0 && NEAR[2] <= GLOW[2]);
+        assert!(NEAR[0].is_power_of_two() && (NY as u32).is_multiple_of(NEAR[1] / 6) && NEAR[2] <= GLOW[2]);
         let seen: std::collections::HashSet<u32> = (0..NEAR[2]).map(|k| k * 27 % NEAR[2]).collect();
         assert_eq!(seen.len(), NEAR[2] as usize);
     }
