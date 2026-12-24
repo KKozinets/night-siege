@@ -7,7 +7,7 @@ use crate::{
     quality::{Opt, Quality},
     ui::*,
 };
-use bevy::{prelude::*, ui_widgets::Activate};
+use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
 use std::path::PathBuf;
 
 /// Ручка громкости. Общая действует на все остальные.
@@ -228,13 +228,15 @@ enum Value {
     Mind,
 }
 
-/// Вкладка настроек под пальцами.
+/// Вкладка настроек.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tab {
     #[default]
     Sound,
     Hands,
     Graphic,
+    /// Кто думает за зомби. На телефоне модель не запустить, и вкладки там нет.
+    Mind,
 }
 /// Лист вкладки.
 #[derive(Component)]
@@ -243,79 +245,86 @@ struct Leaf(Tab);
 #[derive(Resource, Default)]
 pub struct Open(pub Tab);
 
-/// Содержимое экрана настроек: слева звук и управление, справа графика. Под пальцами это три вкладки.
-pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts) {
+/// Содержимое экрана настроек по вкладкам. `keys` ведёт туда, где меняют клавиши: из меню и с паузы это разные страницы.
+pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts, keys: Press) {
     p.spawn(title(f, "НАСТРОЙКИ"));
-    if f.touch {
-        p.spawn(Node { column_gap: px(48), ..at(360.0, 16.0) }).with_children(|p| {
-            for (t, tab) in [("Звук", Tab::Sound), ("Управление", Tab::Hands), ("Графика", Tab::Graphic)] {
-                p.spawn(item(f, t, 36.0, Press::Tab(tab)));
+    p.spawn(Node { column_gap: px(48), ..at(f.pick(LEFT + 370.0, 360.0), f.pick(TOP + 12.0, 16.0)) }).with_children(|p| {
+        for (t, tab) in [("Звук", Tab::Sound), ("Управление", Tab::Hands), ("Графика", Tab::Graphic), ("Зомби", Tab::Mind)] {
+            if f.touch && tab == Tab::Mind {
+                continue;
             }
-        });
-    }
-    let list = |p: &mut ChildSpawnerCommands, tab: Tab, left: f32, head: &str, rows: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
-        if f.touch {
-            // Запас снизу: на загнутом углу экрана до последней строки не дотянуться.
-            page(p, f, Node { width: px(1344), flex_direction: FlexDirection::Column, row_gap: px(12), ..at(f.left(), f.body()) }, Leaf(tab), rows);
-            return;
+            // Без наименьшей ширины: иначе после короткого слова промежуток больше, чем после длинного.
+            p.spawn(item(f, t, 36.0, Press::Tab(tab))).insert(Node { min_height: px(f.pick(0.0, TAP)), align_items: AlignItems::Center, ..default() });
         }
-        // Строки графики должны уместиться на экране без прокрутки.
-        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(7), ..at(left, BODY - 32.0) }).with_children(|p| {
-            p.spawn((Node { margin: UiRect::bottom(px(4)), ..default() }, children![stencil(f, head, 32.0, 500, BONE)]));
-            rows(p);
-        });
+    });
+    let list = |p: &mut ChildSpawnerCommands, tab: Tab, rows: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
+        // Запас снизу: на загнутом углу экрана до последней строки не дотянуться.
+        page(p, f, Node { width: px(f.pick(1680.0, 1344.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(16.0, 12.0)), ..at(f.left(), f.body()) }, Leaf(tab), rows);
     };
     let line = || Node { flex_shrink: 0.0, ..row(0.0) };
-    let name = |p: &mut ChildSpawnerCommands, width: f32, s: &str| {
-        p.spawn(Node { width: px(f.pick(width, 400.0)), flex_shrink: 0.0, ..default() }).with_child((text(f, s, TEXT, DIM), TextLayout::no_wrap()));
+    let name = |p: &mut ChildSpawnerCommands, s: &str| {
+        p.spawn(Node { width: px(f.pick(370.0, 400.0)), flex_shrink: 0.0, ..default() }).with_child((text(f, s, TEXT, DIM), TextLayout::no_wrap()));
     };
-    let knobs = |p: &mut ChildSpawnerCommands| {
+    list(p, Tab::Sound, &mut |p| {
+        for g in GROUPS {
+            p.spawn(line()).with_children(|p| {
+                name(p, g.name());
+                steps(p, f, Value::Sound(g), f.pick(230.0, 260.0), Press::Volume(g, -1), Press::Volume(g, 1));
+            });
+        }
+    });
+    list(p, Tab::Hands, &mut |p| {
         // Мыши у телефона нет, у компьютера нет пальца.
         for k in KNOBS.into_iter().filter(|k| if f.touch { *k != Knob::Mouse } else { !matches!(k, Knob::Finger | Knob::Buttons) }) {
             p.spawn(line()).with_children(|p| {
-                name(p, 220.0, k.name());
-                steps(p, f, Value::Knob(k), f.pick(150.0, 260.0), Press::Knob(k, -1), Press::Knob(k, 1));
+                name(p, k.name());
+                steps(p, f, Value::Knob(k), f.pick(230.0, 260.0), Press::Knob(k, -1), Press::Knob(k, 1));
             });
         }
-    };
-    let head = |p: &mut ChildSpawnerCommands, s: &str| {
-        p.spawn((Node { margin: UiRect::new(Val::ZERO, Val::ZERO, px(26), px(4)), ..default() }, children![stencil(f, s, 32.0, 500, BONE)]));
-    };
-    if f.touch {
-        list(p, Tab::Hands, LEFT, "", &mut |p| knobs(p));
-    }
-    list(p, Tab::Sound, LEFT, "Звук", &mut |p| {
-        for g in GROUPS {
-            p.spawn(line()).with_children(|p| {
-                name(p, 220.0, g.name());
-                steps(p, f, Value::Sound(g), f.pick(150.0, 260.0), Press::Volume(g, -1), Press::Volume(g, 1));
-            });
-        }
-        // На телефоне модель не запустить.
         if !f.touch {
-            head(p, "Управление");
-            knobs(p);
-            head(p, "Кто думает за зомби со следующей партии");
-            p.spawn(row(34.0)).with_children(|p| {
-                for (t, h) in [("Игра", Head::Own), ("Своя модель", Head::Local), ("Claude", Head::Claude)] {
-                    p.spawn(item(f, t, 30.0, Press::Think(h)));
-                }
-            });
-            p.spawn(Node { max_width: px(520), ..default() }).with_child((Value::Mind, text(f, "", 22.0, DIM)));
+            p.spawn(Node { margin: UiRect::top(px(18)), ..default() }).with_child(item(f, "Сменить клавиши", 32.0, keys));
         }
     });
-    list(p, Tab::Graphic, 760.0, "Графика", &mut |p| {
-        // Окна и его развёртки на телефоне нет.
-        for o in Opt::ALL.into_iter().filter(|o| !f.touch || !matches!(o, Opt::Window | Opt::Sync)) {
+    let graphic = |p: &mut ChildSpawnerCommands, all: &mut dyn Iterator<Item = Opt>| {
+        for o in all {
+            let about = o.about().trim_end_matches('.');
+            let note = |p: &mut ChildSpawnerCommands, node: Node| _ = p.spawn(node).with_child(text(f, about, 24.0, DIM));
             p.spawn(line()).with_children(|p| {
-                name(p, 350.0, o.name());
+                name(p, o.name());
                 steps(p, f, Value::Graphic(o), f.pick(230.0, 260.0), Press::Graphic(o, -1), Press::Graphic(o, 1));
-                if !o.about().is_empty() {
-                    p.spawn(Node { margin: UiRect::left(px(24)), max_width: px(f.pick(380.0, 470.0)), ..default() }).with_child(text(f, o.about().trim_end_matches('.'), 22.0, DIM));
+                if f.touch && !about.is_empty() {
+                    note(p, Node { margin: UiRect::left(px(24)), max_width: px(470), ..default() });
                 }
             });
+            // Под мышью два столбца, и справа от ступеней места нет: пояснение под своей строкой.
+            if !f.touch && !about.is_empty() {
+                note(p, Node { max_width: px(660), margin: UiRect::top(px(-8)), flex_shrink: 0.0, ..default() });
+            }
         }
+    };
+    list(p, Tab::Graphic, &mut |p| {
+        if f.touch {
+            // Окна и его развёртки на телефоне нет.
+            return graphic(p, &mut Opt::ALL.into_iter().filter(|o| !matches!(o, Opt::Window | Opt::Sync)));
+        }
+        // Слева то, из чего складывается картинка, справа камера и окно.
+        p.spawn(Node { column_gap: px(120), ..default() }).with_children(|p| {
+            for right in [false, true] {
+                p.spawn(Node { width: px(700), ..column(16.0) }).with_children(|p| graphic(p, &mut Opt::ALL.into_iter().filter(|o| (*o as usize >= Opt::Fov as usize) == right)));
+            }
+        });
     });
+    if !f.touch {
+        list(p, Tab::Mind, &mut |p| {
+            p.spawn(text(f, "Кто думает за зомби со следующей партии", TEXT, DIM));
+            p.spawn(row(40.0)).with_children(|p| {
+                for (t, h) in [("Игра", Head::Own), ("Своя модель", Head::Local), ("Claude", Head::Claude)] {
+                    p.spawn(item(f, t, 32.0, Press::Think(h)));
+                }
+            });
+            p.spawn(Node { max_width: px(900), ..default() }).with_child((Value::Mind, text(f, "", TEXT, BONE)));
+        });
+    }
     p.spawn(crate::menu::low(f)).with_children(|p| escape(p, f, "Назад"));
 }
 
@@ -335,6 +344,27 @@ fn tabs(mut commands: Commands, open: Res<Open>, mut leaves: Query<(&Leaf, &mut 
                 if was { e.remove::<Chosen>() } else { e.insert(Chosen) };
             }
             _ => {}
+        }
+    }
+}
+
+/// «−» и «+» у края тускнеют: дальше крутить некуда.
+fn ends(mut commands: Commands, set: Res<Settings>, quality: Res<Quality>, all: Query<(Entity, &Press, Has<InteractionDisabled>)>) {
+    for (e, p, was) in &all {
+        let last = match *p {
+            Press::Volume(g, by) => set.sound[g as usize] == if by < 0 { 0 } else { MOST },
+            Press::Knob(k, by) => k.step(set.knobs[k as usize], by) == set.knobs[k as usize],
+            Press::Graphic(o, by) => {
+                let mut to = *quality;
+                to.shift(o, by);
+                to.get(o) == quality.get(o)
+            }
+            _ => continue,
+        };
+        if last && !was {
+            commands.entity(e).insert(InteractionDisabled);
+        } else if !last && was {
+            commands.entity(e).remove::<InteractionDisabled>();
         }
     }
 }
@@ -361,7 +391,7 @@ fn write(mut commands: Commands, set: Res<Settings>, quality: Res<Quality>, mut 
 }
 
 pub fn plugin(app: &mut App) {
-    app.insert_resource(Settings::load()).init_resource::<Open>().add_systems(Update, (write, tabs)).add_observer(turn);
+    app.insert_resource(Settings::load()).init_resource::<Open>().add_systems(Update, (write, tabs, ends)).add_observer(turn);
 }
 
 #[cfg(test)]
