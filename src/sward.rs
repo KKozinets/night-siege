@@ -208,25 +208,25 @@ pub fn sprig(u: f32, v: f32) -> Px {
     static ALL: OnceLock<Meadow> = OnceLock::new();
     let m = ALL.get_or_init(|| {
         let mut all = vec![];
-        for k in 0..11 {
+        for k in 0..15 {
             let r = |j: i32| hash(k, j, 350);
-            let a = (k as f32 + r(0) * 0.8) / 11.0 * TAU;
-            let (dir, long, bend) = (arrow(a), 0.34 + 0.10 * r(1), (r(2) - 0.5) * 0.4);
-            all.push(Blade { at: [0.5, 0.5], dir, long, wide: 0.0055, bend, ink: rgb(0x55432f), top: 0.35, form: Form::Stem });
-            for j in 0..15 {
-                let q = |i: i32| hash(k * 16 + j, i, 351);
+            let a = (k as f32 + r(0) * 0.8) / 15.0 * TAU;
+            let (dir, long, bend) = (arrow(a), 0.30 + 0.16 * r(1), (r(2) - 0.5) * 0.4);
+            all.push(Blade { at: [0.5, 0.5], dir, long, wide: 0.0045, bend, ink: rgb(0x4a3a29), top: 0.35, form: Form::Stem });
+            for j in 0..19 {
+                let q = |i: i32| hash(k * 32 + j, i, 351);
                 let side = if j % 2 == 0 { 1.0 } else { -1.0 };
-                let t = 0.12 + j as f32 * 0.063;
+                let t = 0.12 + j as f32 * 0.050;
                 let at: [f32; 2] = std::array::from_fn(|i| 0.5 + dir[i] * long * t + [-dir[1], dir[0]][i] * bend * long * t * t);
                 let g = a + side * (0.55 + 0.75 * q(0)) + bend * t;
-                let c = mix(rgb(0x3c5825), rgb(0x7f9a48), q(1));
-                let c = if q(2) > 0.93 { mix(c, rgb(0xb09a42), 0.8) } else { c };
-                all.push(Blade { at, dir: arrow(g), long: 0.062 + 0.030 * q(3), wide: 0.0145 + 0.007 * q(4), bend: (q(5) - 0.5) * 0.5, ink: mul(c, 0.72 + 0.45 * t), top: 0.4 + 0.6 * q(6), form: Form::Saw });
+                let c = mix(rgb(0x3a5424), rgb(0x6c8640), q(1));
+                let c = if q(2) > 0.965 { mix(c, rgb(0x9a8a3e), 0.7) } else { c };
+                all.push(Blade { at, dir: arrow(g), long: 0.046 + 0.022 * q(3), wide: 0.0110 + 0.0055 * q(4), bend: (q(5) - 0.5) * 0.5, ink: mul(c, 0.72 + 0.45 * t), top: 0.4 + 0.6 * q(6), form: Form::Saw });
             }
         }
         Meadow::new(40, all, false)
     });
-    let Some(Hit { b, t, w }) = m.at(u, v) else { return void(0x4c6b28) };
+    let Some(Hit { b, t, w }) = m.at(u, v) else { return void(0x47622a) };
     if b.form == Form::Stem {
         return px(mul(b.ink, 0.75 + 0.35 * w), 0.004, 0.95);
     }
@@ -247,7 +247,7 @@ pub enum Crown {
 pub fn crown(u: f32, v: f32, kind: Crown) -> Px {
     static ALL: [OnceLock<Meadow>; 3] = [const { OnceLock::new() }; 3];
     let (a, b) = match kind {
-        Crown::Leaves => (rgb(0x3b5a24), rgb(0x86a048)),
+        Crown::Leaves => (rgb(0x33501f), rgb(0x69813c)),
         Crown::Pine => (rgb(0x213a27), rgb(0x4d7048)),
         Crown::Hedge => (rgb(0x2c4322), rgb(0x587539)),
     };

@@ -8,7 +8,7 @@
 use crate::{
     Phase,
     blocks::{ALL, L, LAYERS, face, full, leafy, lets_light},
-    look::{BlockMaterial, Looks},
+    look::{BlockMaterial, Looks, ModelMaterial, ModelSkin},
     player::Eye,
     quality::Quality,
     session::Session,
@@ -55,6 +55,14 @@ const CARS: u8 = 200;
 const GLOW: [u32; 3] = [NX as u32 / 4, 20 * 6, NZ as u32 / 4];
 /// Срезов отражённого света за кадр: пока он не готов и потом.
 const SLICES: [u32; 2] = [16, 2];
+/// Свет в комнатах: клетки по метру вокруг глаз, шесть сторон друг над другом. Лежит в той же текстуре справа от дальнего.
+const NEAR: [u32; 3] = [64, 24 * 6, 64];
+/// Срезов ближнего света за кадр: после рывка (вход, загрузка, снимок) и обычно. Круг идёт полсекунды.
+const LAPS: [u32; 2] = [16, 2];
+/// Сколько кругов нужно, чтобы свет в комнате устоялся.
+const CALM: u32 = 8;
+/// На столько клеток глаза за кадр сами не уходят: это рывок.
+const LEAP: i32 = 12;
 
 /// С такой вспышки свет считается молнией.
 const FLASH: f32 = 0.02;
@@ -263,16 +271,28 @@ pub struct Rays {
     /// С какого раза свет относится к этой партии и сколько кадров его ждём.
     first: u32,
     waited: u32,
+    /// Клетка глаз, сколько раз они перескочили на новое место и сколько кругов ближнего света с тех пор готово.
+    here: IVec3,
+    leaps: u32,
+    near: Arc<Mutex<(u32, u32)>>,
 }
 impl Rays {
     /// Город целиком в видеопамяти, или лучей нет.
     pub fn ready(&self) -> bool {
         self.images.is_none() || self.from.is_some() && self.left == 0
     }
+    /// Проверка без видеокарты: дальний отражённый свет там собирается минутами, без него снимок готов сразу.
+    fn quick() -> bool {
+        cfg!(feature = "dev") && std::env::var_os("NIGHT_SIEGE_QUICK").is_some()
+    }
     /// Отражённый свет собран. Его собирает камера, пока она рисует.
     pub fn settled(&self) -> bool {
         // Пока сверкает молния, свет не собирается. Не собрался за полтысячи кадров — обходимся без него.
-        self.level < 2 || self.waited > 500 || self.last.is_some_and(|l| l.1.w > FLASH) || self.lit.load(Ordering::Relaxed) == self.epoch
+        self.level < 2 || self.waited > 500 || self.last.is_some_and(|l| l.1.w > FLASH) || (Self::quick() || self.lit.load(Ordering::Relaxed) == self.epoch) && self.laps() >= if Self::quick() { 4 } else { CALM }
+    }
+    /// Сколько кругов прошёл ближний свет на этом месте.
+    fn laps(&self) -> u32 {
+        self.near.lock().map_or(CALM, |n| if n.0 == self.leaps { n.1 } else { 0 })
     }
     /// Блоки, которые изменились за кадр.
     pub fn touch(&mut self, cells: &[Cell]) {
@@ -294,14 +314,14 @@ pub fn blank(images: &mut Assets<Image>) -> [Handle<Image>; 3] {
 }
 
 /// Завести или убрать сетку по настройке и показать её материалам.
-fn dress(quality: Res<Quality>, looks: Option<Res<Looks>>, mut rays: ResMut<Rays>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut waters: ResMut<Assets<WaterMaterial>>, eyes: Query<(Entity, Has<Mirror>), With<Eye>>, mut commands: Commands) {
+fn dress(quality: Res<Quality>, looks: Option<Res<Looks>>, mut rays: ResMut<Rays>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut waters: ResMut<Assets<WaterMaterial>>, (skin, mut models): (Res<ModelSkin>, ResMut<Assets<ModelMaterial>>), eyes: Query<(Entity, Has<Mirror>), With<Eye>>, mut commands: Commands) {
     let level = quality.trace();
     let on = level > 0;
     let changed = level != rays.level;
     if changed {
         *rays = Rays::default();
         if on {
-            let mut glow = picture(if level > 1 { GLOW } else { [1; 3] }, TextureDimension::D3, TextureFormat::Rgba16Float, 1);
+            let mut glow = picture(if level > 1 { [GLOW[0] + NEAR[0], GLOW[1].max(NEAR[1]), GLOW[2]] } else { [1; 3] }, TextureDimension::D3, TextureFormat::Rgba16Float, 1);
             glow.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
             let cells = picture([NX as u32, TALL as u32, NZ as u32], TextureDimension::D3, TextureFormat::R8Uint, LEVELS);
             rays.images = Some([cells, picture([ROW as u32, 3, 1], TextureDimension::D2, TextureFormat::Rgba32Float, 1), glow].map(|i| images.add(i)));
@@ -323,17 +343,25 @@ fn dress(quality: Res<Quality>, looks: Option<Res<Looks>>, mut rays: ResMut<Rays
             m.extension.trace(level, shown.clone());
         }
     }
+    if let Some(mut m) = models.get_mut(&skin.0) {
+        m.extension.trace(level, shown.clone());
+    }
     if let Some(mut m) = waters.get_mut(&looks.water) {
         m.trace(on, shown);
     }
 }
 
 /// Собрать сетку новой партии, потом отправлять изменения.
-fn feed(session: Res<Session>, heaven: Res<Heaven>, air: Res<Gloom>, mut rays: ResMut<Rays>) {
+fn feed(session: Res<Session>, heaven: Res<Heaven>, air: Res<Gloom>, eye: Single<&GlobalTransform, With<Eye>>, mut rays: ResMut<Rays>) {
     let r = &mut *rays;
     if r.images.is_none() {
         return;
     }
+    let here = eye.translation().floor().as_ivec3();
+    if (here - r.here).abs().max_element() > LEAP {
+        r.leaps += 1;
+    }
+    r.here = here;
     let codes: [u8; 256] = r.codes.as_slice().try_into().expect("таблица на 256 видов");
     if r.from.is_none() {
         // Копия мира делит с партией общие страницы, поэтому почти ничего не весит.
@@ -364,11 +392,12 @@ fn feed(session: Res<Session>, heaven: Res<Heaven>, air: Res<Gloom>, mut rays: R
             r.out.extend(mend(w, &codes, &r.cars, c));
         }
     }
-    r.waited = if r.lit.load(Ordering::Relaxed) == r.epoch { 0 } else { r.waited + 1 };
+    r.waited = if r.lit.load(Ordering::Relaxed) == r.epoch && r.laps() >= CALM { 0 } else { r.waited + 1 };
     let now = (heaven.sky, Vec4::new(air.wet, air.gloom, air.rain, air.flash));
     // Час перевели или проспали ночь: старый свет не годится.
     if r.left == 0 && now.1.w <= FLASH && r.calm.as_ref().is_some_and(|l| l.0.rows().into_iter().zip(now.0.rows()).any(|(a, b)| (a - b).abs().max_element() > 0.12) || (l.1 - now.1).truncate().abs().max_element() > 0.2) {
         r.epoch += 1;
+        r.leaps += 1;
     }
     if now.1.w <= FLASH {
         r.calm = Some(now);
@@ -380,7 +409,7 @@ fn feed(session: Res<Session>, heaven: Res<Heaven>, air: Res<Gloom>, mut rays: R
 /// Партия кончилась: следующая соберёт сетку заново.
 fn leave(mut rays: ResMut<Rays>) {
     let (images, codes, level) = (rays.images.take(), std::mem::take(&mut rays.codes), rays.level);
-    *rays = Rays { images, codes, level, epoch: rays.epoch, lit: rays.lit.clone(), ..default() };
+    *rays = Rays { images, codes, level, epoch: rays.epoch, lit: rays.lit.clone(), leaps: rays.leaps + 1, near: rays.near.clone(), ..default() };
 }
 
 /// Камера с лужами и мокрым блеском.
@@ -393,7 +422,7 @@ struct Mirror;
 struct Mail {
     out: Vec<Patch>,
     facts: Option<Vec<Vec4>>,
-    sky: Option<[Vec4; 8]>,
+    sky: Option<[Vec4; 9]>,
     /// Сетка, таблица, отражённый свет, краски блоков.
     images: Option<[Handle<Image>; 4]>,
     /// Который раз собирать свет, с какого среза и кому сказать, что собран. 0 — не собирать.
@@ -401,6 +430,13 @@ struct Mail {
     seen: u32,
     turn: u32,
     lit: Arc<AtomicU32>,
+    /// Ближний свет: где глаза, который это рывок и какой уже начат, какой срез на очереди и где были глаза, когда каждый срез рисовали.
+    here: IVec3,
+    leaps: u32,
+    begun: Option<u32>,
+    lap: u32,
+    drawn: Vec<Option<IVec3>>,
+    near: Arc<Mutex<(u32, u32)>>,
 }
 
 fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
@@ -415,6 +451,7 @@ fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
     }
     let r = &mut *r;
     (mail.epoch, mail.lit) = (if r.level > 1 && r.left == 0 && r.from.is_some() { r.epoch } else { 0 }, r.lit.clone());
+    (mail.here, mail.leaps, mail.near) = (r.here, r.leaps, r.near.clone());
     mail.out.append(&mut r.out);
     if r.facts.is_some() {
         mail.facts = r.facts.take();
@@ -423,7 +460,7 @@ fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
         let [a, b, c, d, e, f] = s.rows();
         // Пока отражённый свет этой партии не собран целиком, блоки рисуются без него.
         let lit = r.first > 0 && r.lit.load(Ordering::Relaxed) >= r.first;
-        mail.sky = Some([a, b, c, d, e, f, *air, Vec4::splat(f32::from(u8::from(lit)))]);
+        mail.sky = Some([a, b, c, d, e, f, *air, Vec4::splat(f32::from(u8::from(lit))), r.here.as_vec3().extend(f32::from(u8::from(r.laps() > 0)))]);
     }
 }
 fn bytes(v: &[Vec4]) -> Vec<u8> {
@@ -460,6 +497,10 @@ struct Wet {
     full: FullscreenShader,
     shader: Handle<Shader>,
     glow: Handle<Shader>,
+    near: Handle<Shader>,
+    /// Срез ближнего света до отправки на место и точка вместо отражённого света там, где он сам рисуется.
+    slice: Texture,
+    none: TextureView,
 }
 #[derive(PartialEq, Eq, Hash, Clone)]
 struct WetKey {
@@ -467,10 +508,10 @@ struct WetKey {
     format: TextureFormat,
     step: &'static str,
 }
-/// Проходы по порядку: мутные лучи в половинный кадр, растянуть их, собрать кадр. Последний — отражённый свет.
-const STEPS: [&str; 4] = ["gloss", "stretch", "fragment", "glow"];
+/// Проходы по порядку: мутные лучи в половинный кадр, растянуть их, собрать кадр. Последние — отражённый свет, дальний и ближний.
+const STEPS: [&str; 5] = ["gloss", "stretch", "fragment", "glow", "near"];
 #[derive(Component)]
-struct WetPipelines([CachedRenderPipelineId; 4]);
+struct WetPipelines([CachedRenderPipelineId; STEPS.len()]);
 /// Половинные кадры: лучи и растянутые лучи.
 #[derive(Component)]
 struct Halves([CachedTexture; 2]);
@@ -484,29 +525,48 @@ fn init(mut commands: Commands, views: Res<MeshPipelineViewLayouts>, device: Res
                 (0, kind::texture_2d(TextureSampleType::Float { filterable: true })),
                 (1, kind::sampler(SamplerBindingType::Filtering)),
                 (2, kind::texture_2d(TextureSampleType::Float { filterable: true })),
-                (3, kind::uniform_buffer::<Vec4>(false)),
+                (3, kind::uniform_buffer::<[Vec4; 3]>(false)),
                 (100, kind::texture_2d_array(TextureSampleType::Float { filterable: true })),
                 (101, kind::sampler(SamplerBindingType::Filtering)),
                 (120, kind::texture_3d(TextureSampleType::Uint)),
                 (121, kind::texture_2d(TextureSampleType::Float { filterable: false })),
+                (122, kind::texture_3d(TextureSampleType::Float { filterable: true })),
             ),
         ),
     );
     let sampler = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..default() });
-    commands.insert_resource(Wet { views: views.clone(), layout, sampler, full: full.clone(), shader: load_embedded_asset!(server.as_ref(), "shaders/wet.wesl"), glow: load_embedded_asset!(server.as_ref(), "shaders/glow.wesl") });
+    let make = |label, size: [u32; 3], dimension, usage| {
+        let size = Extent3d { width: size[0], height: size[1], depth_or_array_layers: size[2] };
+        device.create_texture(&TextureDescriptor { label: Some(label), size, mip_level_count: 1, sample_count: 1, dimension, format: TextureFormat::Rgba16Float, usage, view_formats: &[] })
+    };
+    let slice = make("near", [NEAR[0], NEAR[1], 1], TextureDimension::D2, TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC);
+    let none = make("no glow", [1; 3], TextureDimension::D3, TextureUsages::TEXTURE_BINDING).create_view(&default());
+    commands.insert_resource(Wet {
+        views: views.clone(),
+        layout,
+        sampler,
+        full: full.clone(),
+        shader: load_embedded_asset!(server.as_ref(), "shaders/wet.wesl"),
+        glow: load_embedded_asset!(server.as_ref(), "shaders/glow.wesl"),
+        near: load_embedded_asset!(server.as_ref(), "shaders/near.wesl"),
+        slice,
+        none,
+    });
 }
 impl SpecializedRenderPipeline for Wet {
     type Key = WetKey;
     fn specialize(&self, key: WetKey) -> RenderPipelineDescriptor {
-        let glow = key.step == "glow";
+        let (glow, near) = (key.step == "glow", key.step == "near");
         let mut defs: Vec<ShaderDefVal> = vec!["TRACE".into(), "SHADOW_FILTER_METHOD_HARDWARE_2X2".into()];
-        if !glow {
-            defs.extend(["WET".into(), "SCENE".into()]);
+        match (glow, near) {
+            (true, _) => {}
+            (_, true) => defs.push("GLOW".into()),
+            _ => defs.extend(["WET".into(), "SCENE".into()]),
         }
         // Новый свет подмешивается к старому понемногу.
         let part = BlendComponent { src_factor: BlendFactor::Constant, dst_factor: BlendFactor::OneMinusConstant, operation: BlendOperation::Add };
         let blend = glow.then_some(BlendState { color: part, alpha: part });
-        let (shader, entry) = if glow { (self.glow.clone(), "fragment") } else { (self.shader.clone(), key.step) };
+        let (shader, entry) = if glow { (self.glow.clone(), "fragment") } else if near { (self.near.clone(), "fragment") } else { (self.shader.clone(), key.step) };
         for (flag, name) in [(MeshPipelineViewLayoutKey::DEPTH_PREPASS, "DEPTH_PREPASS"), (MeshPipelineViewLayoutKey::NORMAL_PREPASS, "NORMAL_PREPASS"), (MeshPipelineViewLayoutKey::DISTANCE_FOG, "DISTANCE_FOG")] {
             if key.view.contains(flag) {
                 defs.push(name.into());
@@ -541,7 +601,7 @@ fn prepare(mut commands: Commands, cache: Res<PipelineCache>, mut all: ResMut<Sp
 }
 fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves), With<Mirror>>, mut mail: ResMut<Mail>, images: Res<RenderAssets<GpuImage>>, cache: Res<PipelineCache>, wet: Res<Wet>, mut ctx: RenderContext) {
     let (target, group, pipelines, Halves([rays, soft])) = view.into_inner();
-    let [Some(gloss), Some(stretch), Some(last), Some(glow)] = pipelines.0.map(|id| cache.get_render_pipeline(id)) else { return };
+    let [Some(gloss), Some(stretch), Some(last), Some(glow), Some(near)] = pipelines.0.map(|id| cache.get_render_pipeline(id)) else { return };
     let Some([Some(cells), Some(facts), Some(light), Some(colors)]) = mail.images.as_ref().map(|i| i.each_ref().map(|h| images.get(h))) else { return };
     let post = target.post_process_write();
     let notes = ctx.diagnostic_recorder();
@@ -553,14 +613,14 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
     if mail.epoch > 0 && mail.sky.is_none_or(|s| s[6].w <= FLASH) {
         let span = notes.time_span(ctx.command_encoder(), "glow");
         let (n, first) = (GLOW[2], mail.turn < GLOW[2]);
-        for _ in 0..SLICES[usize::from(!first)] {
+        for _ in 0..if Rays::quick() { 0 } else { SLICES[usize::from(!first)] } {
             // Соседние срезы обновляются вразбивку: смена света не идёт полосой.
             let (z, round) = (mail.turn * 89 % n, mail.turn / n);
-            let turn = ctx.render_device().create_buffer_with_data(&BufferInitDescriptor { label: Some("glow"), contents: &bytes(&[Vec4::new(z as f32, round as f32, 0.0, 0.0)]), usage: BufferUsages::UNIFORM });
+            let turn = ctx.render_device().create_buffer_with_data(&BufferInitDescriptor { label: Some("glow"), contents: &bytes(&[Vec4::new(z as f32, round as f32, 0.0, 0.0), Vec4::ZERO, Vec4::ZERO]), usage: BufferUsages::UNIFORM });
             let own = ctx.render_device().create_bind_group(
                 "glow",
                 &cache.get_bind_group_layout(&wet.layout),
-                &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, &soft.default_view), (3, turn.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view))),
+                &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, &soft.default_view), (3, turn.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view), (122, &wet.none))),
             );
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("glow"),
@@ -570,6 +630,8 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            // Справа лежит ближний свет.
+            pass.set_viewport(0.0, 0.0, GLOW[0] as f32, GLOW[1] as f32, 0.0, 1.0);
             pass.set_render_pipeline(glow);
             pass.set_blend_constant(LinearRgba::gray(if first { 1.0 } else { 0.2 }).with_alpha(if first { 1.0 } else { 0.2 }));
             pass.set_bind_group(0, &group.main, &group.main_offsets);
@@ -582,14 +644,57 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
             }
         }
         span.end(ctx.command_encoder());
+        let span = notes.time_span(ctx.command_encoder(), "near");
+        if mail.begun != Some(mail.leaps) {
+            (mail.begun, mail.lap, mail.drawn) = (Some(mail.leaps), 0, vec![None; NEAR[2] as usize]);
+        }
+        let target = wet.slice.create_view(&default());
+        // Дальний свет нужен первым: без него материалы ближним не пользуются.
+        for _ in 0..LAPS[usize::from(mail.lap >= NEAR[2] * CALM)] {
+            let (z, round) = (mail.lap * 27 % NEAR[2], mail.lap / NEAR[2]);
+            let here = mail.here;
+            let was = mail.drawn[z as usize].replace(here);
+            // Первые круги складываются поровну, потом новый свет подмешивается понемногу.
+            let part = (1.0 / (round as f32 + 1.0)).max(0.12);
+            let turn = [Vec4::new(z as f32, (round % 4096) as f32, part, GLOW[0] as f32), here.as_vec3().extend(1.0), was.map_or(Vec4::ZERO, |w| w.as_vec3().extend(1.0))];
+            let turn = ctx.render_device().create_buffer_with_data(&BufferInitDescriptor { label: Some("near"), contents: &bytes(&turn), usage: BufferUsages::UNIFORM });
+            let own = ctx.render_device().create_bind_group(
+                "near",
+                &cache.get_bind_group_layout(&wet.layout),
+                &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, &soft.default_view), (3, turn.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view), (122, &light.texture_view))),
+            );
+            let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+                label: Some("near"),
+                color_attachments: &[Some(RenderPassColorAttachment { view: &target, depth_slice: None, resolve_target: None, ops: Operations::default() })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_render_pipeline(near);
+            pass.set_bind_group(0, &group.main, &group.main_offsets);
+            pass.set_bind_group(1, &own, &[]);
+            pass.draw(0..3, 0..1);
+            drop(pass);
+            ctx.command_encoder().copy_texture_to_texture(
+                wet.slice.as_image_copy(),
+                TexelCopyTextureInfo { texture: &light.texture, mip_level: 0, origin: Origin3d { x: GLOW[0], y: 0, z }, aspect: TextureAspect::All },
+                Extent3d { width: NEAR[0], height: NEAR[1], depth_or_array_layers: 1 },
+            );
+            mail.lap += 1;
+            if mail.lap.is_multiple_of(NEAR[2]) && let Ok(mut n) = mail.near.lock() {
+                *n = (mail.leaps, mail.lap / NEAR[2]);
+            }
+        }
+        span.end(ctx.command_encoder());
     }
-    let plain = ctx.render_device().create_buffer_with_data(&BufferInitDescriptor { label: Some("wet"), contents: &[0; 16], usage: BufferUsages::UNIFORM });
+    let plain = ctx.render_device().create_buffer_with_data(&BufferInitDescriptor { label: Some("wet"), contents: &[0; 48], usage: BufferUsages::UNIFORM });
     let whole = notes.time_span(ctx.command_encoder(), "wet");
     for (pipeline, from, to) in [(gloss, &soft.default_view, &rays.default_view), (stretch, &rays.default_view, &soft.default_view), (last, &soft.default_view, post.destination)] {
         let own = ctx.render_device().create_bind_group(
             "wet",
             &cache.get_bind_group_layout(&wet.layout),
-            &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, from), (3, plain.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view))),
+            &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, from), (3, plain.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view), (122, &wet.none))),
         );
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("wet"),
@@ -611,6 +716,7 @@ pub fn plugin(app: &mut App) {
     load_shader_library!(app, "shaders/trace.wesl");
     embedded_asset!(app, "shaders/wet.wesl");
     embedded_asset!(app, "shaders/glow.wesl");
+    embedded_asset!(app, "shaders/near.wesl");
     app.init_resource::<Rays>()
         .add_plugins(ExtractComponentPlugin::<Mirror>::default())
         .add_systems(Update, dress)
@@ -637,6 +743,17 @@ mod tests {
         assert_eq!(BLOCKS.len(), B::Crossbar as usize + 1);
         let codes = codes();
         assert!(BLOCKS.len() < CARS as usize && BLOCKS.iter().all(|b| !full(*b) || codes[*b as usize] != 0));
+    }
+
+    /// Размеры ближнего света в шейдере и здесь одни и те же, а за круг проходит каждый срез.
+    #[test]
+    fn near_light_matches_the_shader() {
+        let text = include_str!("shaders/trace.wesl");
+        assert!(text.contains(&format!("const NEAR_X: i32 = {};", NEAR[0])) && text.contains(&format!("const NEAR_Y: i32 = {};", NEAR[1] / 6)) && NEAR[0] == NEAR[2]);
+        // Клетка мира ищет своё место по остатку: высота мира делится на высоту объёма.
+        assert!(NEAR[0].is_power_of_two() && (NY as u32).is_multiple_of(NEAR[1] / 6) && NEAR[2] <= GLOW[2]);
+        let seen: std::collections::HashSet<u32> = (0..NEAR[2]).map(|k| k * 27 % NEAR[2]).collect();
+        assert_eq!(seen.len(), NEAR[2] as usize);
     }
 
     /// Правка блока даёт ту же сетку, что и сборка заново.

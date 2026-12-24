@@ -6,6 +6,8 @@ import bevy_pbr::render::{
     mesh_functions::get_tag,
 };
 @if(!PLAIN) import bevy_pbr::render::mesh_view_bindings::lights;
+@if(GLOW) import bevy_pbr::render::mesh_view_bindings::view;
+@if(GLOW) import night_siege::shaders::trace::{indoors, near_at};
 @if(PLAIN) import bevy_pbr::render::{
     clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
     mesh_view_bindings::{view, lights, clustered_lights},
@@ -179,6 +181,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let thread = 1.0 - smoothstep(0.0003, 0.0009, wide);
             h = (sin(w.x + w.z) * sin(w.y)) * 0.00010 * thread + noise(q * 60.0) * 0.0012 * near;
         }
+        @if(GLOW) {
+            // Мятая ткань: заломы и грязь видно шагов с пятнадцати, а не только вплотную.
+            let mid = 1.0 - smoothstep(0.006, 0.020, wide);
+            if mid > 0.0 {
+                let bend = noise(q * 9.0 + seed * 1.7) * 2.2;
+                let crease = 1.0 - abs(noise(vec3(q.x * 21.0 + bend, q.y * 13.0 - bend, q.z * 21.0) + seed) * 2.0 - 1.0);
+                h += crease * crease * 0.0085 * mid;
+                c *= mix(1.0, 0.60 + 0.52 * crease, mid);
+                let soil = smoothstep(0.50, 0.78, noise(q * 13.0 + seed * 2.3) * 0.65 + noise(q * 41.0) * 0.35);
+                c = mix(c, c * vec3(0.50, 0.43, 0.34) + vec3(0.006, 0.005, 0.003), soil * 0.75 * mid);
+            }
+        }
     } else if stuff == 2 {
         // Кожа: пятна, поры, вены.
         let vein = 1.0 - smoothstep(0.0, 0.09, abs(noise(q * 21.0 + seed) - 0.5));
@@ -228,10 +242,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.material.perceptual_roughness = clamp(rough, 0.09, 1.0);
     pbr.material.metallic = metal;
     pbr.material.reflectance = vec3(select(0.4, 0.22, soft));
-    if near > 0.0 && h != 0.0 {
+    if h != 0.0 {
         pbr.N = bump(pbr.N, in.world_position.xyz, h);
     }
 
+    let nook = pbr.diffuse_occlusion.g;
     // Под крышей неба меньше, снизу свет слабее.
     let open = (sky * sky * 0.6 + sky * 0.4) * (0.72 + 0.28 * pbr.N.y) * mix(1.75, 1.0, smoothstep(0.35, 0.95, sky)) * (1.0 + 0.24 * dot(pbr.N.xz, lights.directional_lights[0].direction_to_light.xz) * sky);
     pbr.diffuse_occlusion *= max(open, 0.03);
@@ -241,7 +256,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if soft {
         pbr.diffuse_occlusion *= 1.0 + rim * 0.7;
     }
-    pbr.material.emissive = vec4(vec3(0.5, 0.03, 0.015) * flash * (0.35 + rim) + (c * 0.35 + vec3(0.30, 0.27, 0.20) * rim) * sought, 0.0);
+    var room = vec3(0.0);
+    @if(GLOW) {
+        // В комнате фигура освещена окном, как и всё вокруг: сторона к свету светлее, спина в тени.
+        let inside = 1.0 - smoothstep(0.86, 0.99, sky);
+        if inside > 0.0 {
+            let r = near_at(in.world_position.xyz, normalize(in.world_normal), pbr.N);
+            let k = r.a * inside;
+            let base = lights.ambient_color.rgb * 0.46 * view.exposure;
+            room = c * (1.0 - metal * 0.2) * indoors(r.rgb, base) * nook * (1.0 + rim * select(0.0, 0.7, soft)) * k;
+            pbr.diffuse_occlusion *= 1.0 - k;
+        }
+    }
+    pbr.material.emissive = vec4(room + vec3(0.5, 0.03, 0.015) * flash * (0.35 + rim) + (c * 0.35 + vec3(0.30, 0.27, 0.20) * rim) * sought, 0.0);
 
     var out: FragmentOutput;
     @if(PLAIN)

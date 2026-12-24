@@ -59,6 +59,11 @@ pub fn noise(p: Vec3) -> f32 {
     mix(side(0.0), side(1.0), t.z) * 2.0 - 1.0
 }
 
+/// Край пятна: крупные языки, вытянутые вниз, и немного мелкой рвани. Ровная мелкая рябь выглядела камуфляжем.
+fn stain(p: Vec3, seed: f32) -> f32 {
+    noise(p * Vec3::new(27.0, 10.0, 27.0) + seed) * 0.95 + noise(p * 68.0 + seed) * 0.22
+}
+
 impl Clay {
     fn far(&self, p: Vec3) -> f32 {
         match self.lump {
@@ -164,7 +169,15 @@ impl Lumps {
             match c.deed {
                 Deed::Add if e <= best.0 + 0.0015 => best = (e, c.ink),
                 Deed::Cut if e < 0.0035 => best = (-0.01, c.ink),
-                Deed::Dye if e + noise(p * 55.0 + self.seed) * c.rag < 0.0 => best = (best.0, c.ink),
+                // Полосы и карманы ровные, а кровь впиталась: к краю пятна она светлеет до цвета ткани.
+                Deed::Dye if c.rag == 0.0 && e < 0.0 => best = (best.0, c.ink),
+                Deed::Dye if c.rag > 0.0 => {
+                    let k = (-(e + stain(p, self.seed) * c.rag) / 0.026).clamp(0.0, 1.0);
+                    let k = k * k * (3.0 - 2.0 * k);
+                    let under = best.1;
+                    let color = std::array::from_fn(|i| under.color[i] + (c.ink.color[i] - under.color[i]) * k * 0.94);
+                    best.1 = Ink { color, ..if k > 0.6 { c.ink } else { under } };
+                }
                 _ => {}
             }
         }
