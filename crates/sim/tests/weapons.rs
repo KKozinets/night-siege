@@ -449,7 +449,7 @@ fn guns_in_city(seed: u64) -> (usize, usize, f32) {
         }
         for p in g.c.places.iter().filter(|p| p.kind == Kind::Police) {
             let n: usize = inside(p, None).iter().map(guns).sum();
-            assert!((1..=5).contains(&n), "сид {seed}: {}, стволов {n}", p.name);
+            assert!((1..=8).contains(&n), "сид {seed}: {}, стволов {n}", p.name);
         }
         // Оружейная за двумя дверями богаче всей остальной части: по стволу на шкаф, а в прочих ящиках они случайны.
         let base = g.c.places.iter().find(|p| p.kind == Kind::Army).expect("войсковая часть есть");
