@@ -106,9 +106,9 @@ fn vertex(@location(0) v: vec3<f32>) -> Out {
         let to = p - eye;
         let far = length(to);
         let right = normalize(vec3(-to.z, 0.0, to.x));
-        let size = 0.045 + 0.045 * dice(n + turn, 6.0);
+        let size = 0.020 + 0.028 * dice(n + turn, 6.0);
         let q = p + right * v.x * size + vec3(0.0, 1.0, 0.0) * (v.y * size * 1.15 + 0.004);
-        return Out(view.clip_from_world * vec4(q, 1.0), v.xy, vec4(lit(p), smoothstep(20.0, 12.0, far) * 0.6), vec2(age, dice(n + turn, 7.0)));
+        return Out(view.clip_from_world * vec4(q, 1.0), v.xy, vec4(lit(p), smoothstep(20.0, 12.0, far) * 0.38), vec2(age, dice(n + turn, 7.0)));
     }
     n -= rain.count.y;
     // Струйки: где крыша соседней клетки заметно выше, с её края капает.
@@ -158,7 +158,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
             let h = fract(in.age.y * (7.3 + f32(i) * 5.1));
             let vx = (f32(i) - 2.0) * 0.36 + (h - 0.5) * 0.3;
             let c = vec2(vx * t, (1.3 + 1.6 * h) * t - 2.6 * t * t);
-            let d = (in.uv - c) / vec2(0.10, 0.12);
+            let d = (in.uv - c) / vec2(0.13, 0.15);
             s = max(s, exp(-dot(d, d) * 1.6));
         }
         let ring = vec2(in.uv.x / (0.25 + 0.65 * t), (in.uv.y - 0.04) / 0.10);
