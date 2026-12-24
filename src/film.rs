@@ -81,6 +81,8 @@ pub struct Place {
     pub roof: f32,
     /// Высота, на которой самолёт проходит над двором: выше всех крыш на своём пути.
     pub over: f32,
+    /// То же для круга над домом.
+    pub ring: f32,
     pub name: String,
     /// Откуда дом видно с земли и куда смотреть.
     yard: (Vec3, Vec3),
@@ -201,7 +203,9 @@ impl Place {
         let park = (at, Quat::from_rotation_y(yaw) * Vec3::NEG_Z);
         let yard = yard(w, r, home, roof, sun);
         let over = (0..=60).map(|k| pass(yard, k as f32 / 10.0)).flat_map(|p| [(0.0, 0.0), (5.0, 0.0), (-5.0, 0.0), (0.0, 5.0), (0.0, -5.0)].map(|(x, z)| top(w, p.x + x, p.z + z))).fold(roof + 8.0, |a, h| a.max(h + 5.0));
-        let mut p = Place { bank: 0.0, over, strip, park, rise, climb, home, roof, name, yard, wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 };
+        // Круг над домом выше всего, что стоит под самолётом и под камерой снаружи круга.
+        let ring = (0..180).map(|k| Vec2::from_angle(k as f32 * std::f32::consts::TAU / 180.0)).flat_map(|d| [68.0, 74.0, 80.0, 87.0].map(|r| top(w, mid.x + d.x * r, mid.z + d.y * r))).fold(roof + 34.0, |a, h| a.max(h + 6.0));
+        let mut p = Place { bank: 0.0, over, ring, strip, park, rise, climb, home, roof, name, yard, wall, out, sun, dusk, seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 };
         p.bank = p.bank(w);
         p
     }
@@ -214,15 +218,16 @@ impl Place {
     fn bank(&self, w: &World) -> f32 {
         let lit = if self.sun.dot(right(self.strip.dir)) > 0.0 { -1.0 } else { 1.0 };
         let cost = |bank: f32| {
-            let shut = (0..30).map(|k| {
-                let s = k as f32 * 0.2;
+            // Шаг мелкий: на ходу камера проскакивала тонкий забор между пробами.
+            let shut = (0..150).map(|k| {
+                let s = k as f32 * 0.04;
                 let (eye, to) = (self.beside(bank, s), self.fly(Shot::Side, s).at + Vec3::Y * 2.2);
                 let c = world::cell(eye.into());
                 let tight = (-1..=1).any(|x| (-1..=1).any(|z| w.get([c[0] + x, c[1], c[2] + z]) != B::Air));
                 let stuck = w.get(c) != B::Air || w.get([c[0], c[1] + 1, c[2]]) != B::Air;
                 let d = to - eye;
-                let blind = w.ray(eye.into(), d.normalize().into(), d.length() - 2.0, |b| b != B::Air).is_some();
-                f32::from(stuck) * 100.0 + f32::from(tight) * 3.0 + f32::from(blind)
+                let blind = k % 5 == 0 && w.ray(eye.into(), d.normalize().into(), d.length() - 2.0, |b| b != B::Air).is_some();
+                f32::from(stuck) * 100.0 + f32::from(tight) * 0.6 + f32::from(blind)
             }).sum::<f32>();
             shut + (bank.abs() - 16.5).abs() * 0.2 + if bank * lit > 0.0 { 0.0 } else { 4.0 }
         };
@@ -273,7 +278,7 @@ impl Place {
                 let (r, w) = (74.0, 0.40);
                 // Круг против часовой стрелки, если смотреть сверху: дом слева под крылом.
                 let a = self.sun.z.atan2(self.sun.x) + 1.9 - w * s;
-                let at = self.home.with_y(self.roof + 34.0) + Vec3::new(a.cos(), 0.0, a.sin()) * r;
+                let at = self.home.with_y(self.ring) + Vec3::new(a.cos(), 0.0, a.sin()) * r;
                 let d = Vec3::new(a.sin(), 0.0, -a.cos());
                 Fly { at, yaw: heading(d), pitch: 0.04, roll: 0.46, speed: r * w }
             }
