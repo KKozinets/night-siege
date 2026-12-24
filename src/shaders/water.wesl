@@ -216,8 +216,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     // С лучами видно каждую волну: вдали мелкую рябь заменяет мутность зеркала, иначе отражение рябит точками.
     var soft = 0.0;
     @if(TRACE) {
-        let still = mix(0.62, 0.26, smoothstep(6.0, 70.0, dist));
-        soft = length(vec2(0.012, wind * 0.05)) * (1.0 - still);
+        let still = mix(0.5, 0.24, smoothstep(4.0, 60.0, dist));
+        soft = length(vec2(0.024, wind * 0.05)) * (1.0 - still);
         slope *= still;
     }
     var n = normalize(vec3(-slope.x, 1.0, -slope.y));

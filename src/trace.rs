@@ -56,6 +56,9 @@ const GLOW: [u32; 3] = [NX as u32 / 4, 20 * 6, NZ as u32 / 4];
 /// Срезов отражённого света за кадр: пока он не готов и потом.
 const SLICES: [u32; 2] = [16, 2];
 
+/// С такой вспышки свет считается молнией.
+const FLASH: f32 = 0.02;
+
 /// Вид блока для луча, те же числа в `trace.wesl`.
 #[derive(Clone, Copy, PartialEq)]
 enum Sort {
@@ -252,9 +255,14 @@ pub struct Rays {
     out: Vec<Patch>,
     facts: Option<Vec<Vec4>>,
     last: Option<(SkyParams, Vec4)>,
+    /// Небо последнего кадра без молнии.
+    calm: Option<(SkyParams, Vec4)>,
     /// Который раз свет собирают заново и какой из них уже собран.
     epoch: u32,
     lit: Arc<AtomicU32>,
+    /// С какого раза свет относится к этой партии и сколько кадров его ждём.
+    first: u32,
+    waited: u32,
 }
 impl Rays {
     /// Город целиком в видеопамяти, или лучей нет.
@@ -263,7 +271,8 @@ impl Rays {
     }
     /// Отражённый свет собран. Его собирает камера, пока она рисует.
     pub fn settled(&self) -> bool {
-        self.level < 2 || self.lit.load(Ordering::Relaxed) == self.epoch
+        // Пока сверкает молния, свет не собирается. Не собрался за полтысячи кадров — обходимся без него.
+        self.level < 2 || self.waited > 500 || self.last.is_some_and(|l| l.1.w > FLASH) || self.lit.load(Ordering::Relaxed) == self.epoch
     }
     /// Блоки, которые изменились за кадр.
     pub fn touch(&mut self, cells: &[Cell]) {
@@ -341,7 +350,10 @@ fn feed(session: Res<Session>, heaven: Res<Heaven>, air: Res<Gloom>, mut rays: R
             for p in from.try_iter().take(PER_FRAME) {
                 r.out.extend(p);
                 r.left -= 1;
-                r.epoch += u32::from(r.left == 0);
+                if r.left == 0 {
+                    r.epoch += 1;
+                    r.first = r.epoch;
+                }
             }
         }
     } else if !r.dirty.is_empty() {
@@ -352,10 +364,14 @@ fn feed(session: Res<Session>, heaven: Res<Heaven>, air: Res<Gloom>, mut rays: R
             r.out.extend(mend(w, &codes, &r.cars, c));
         }
     }
+    r.waited = if r.lit.load(Ordering::Relaxed) == r.epoch { 0 } else { r.waited + 1 };
     let now = (heaven.sky, Vec4::new(air.wet, air.gloom, air.rain, air.flash));
     // Час перевели или проспали ночь: старый свет не годится.
-    if r.left == 0 && r.last.as_ref().is_some_and(|l| l.0.rows().into_iter().zip(now.0.rows()).any(|(a, b)| (a - b).abs().max_element() > 0.12) || (l.1 - now.1).truncate().abs().max_element() > 0.2) {
+    if r.left == 0 && now.1.w <= FLASH && r.calm.as_ref().is_some_and(|l| l.0.rows().into_iter().zip(now.0.rows()).any(|(a, b)| (a - b).abs().max_element() > 0.12) || (l.1 - now.1).truncate().abs().max_element() > 0.2) {
         r.epoch += 1;
+    }
+    if now.1.w <= FLASH {
+        r.calm = Some(now);
     }
     if r.last.as_ref().is_none_or(|l| !l.0.near(&now.0) || (l.1 - now.1).abs().max_element() > 0.002) {
         r.last = Some(now);
@@ -377,7 +393,7 @@ struct Mirror;
 struct Mail {
     out: Vec<Patch>,
     facts: Option<Vec<Vec4>>,
-    sky: Option<[Vec4; 7]>,
+    sky: Option<[Vec4; 8]>,
     /// Сетка, таблица, отражённый свет, краски блоков.
     images: Option<[Handle<Image>; 4]>,
     /// Который раз собирать свет, с какого среза и кому сказать, что собран. 0 — не собирать.
@@ -405,7 +421,9 @@ fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
     }
     if let Some((s, air)) = &r.last {
         let [a, b, c, d, e, f] = s.rows();
-        mail.sky = Some([a, b, c, d, e, f, *air]);
+        // Пока отражённый свет этой партии не собран целиком, блоки рисуются без него.
+        let lit = r.first > 0 && r.lit.load(Ordering::Relaxed) >= r.first;
+        mail.sky = Some([a, b, c, d, e, f, *air, Vec4::splat(f32::from(u8::from(lit)))]);
     }
 }
 fn bytes(v: &[Vec4]) -> Vec<u8> {
@@ -532,7 +550,7 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
         (mail.seen, mail.turn) = (mail.epoch, 0);
     }
     // Молния вспыхивает на миг: этот свет запоминать нельзя.
-    if mail.epoch > 0 && mail.sky.is_none_or(|s| s[6].w < 0.02) {
+    if mail.epoch > 0 && mail.sky.is_none_or(|s| s[6].w <= FLASH) {
         let span = notes.time_span(ctx.command_encoder(), "glow");
         let (n, first) = (GLOW[2], mail.turn < GLOW[2]);
         for _ in 0..SLICES[usize::from(!first)] {

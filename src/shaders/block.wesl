@@ -256,7 +256,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 brim += (1.0 - basin) * 0.12 + 0.6 * smoothstep(0.999, 0.985, n.y);
             }
             pool = smoothstep(brim, brim + 0.012, low) * open;
-            damp = wet * smoothstep(0.9, 0.98, n.y);
+            damp = wet * smoothstep(0.9, 0.98, n.y) * mix(0.35, 1.0, air.x);
             c *= 1.0 - 0.45 * wet;
             // Край лужи темнее: там асфальт напитался водой.
             c *= 1.0 - 0.25 * smoothstep(brim - 0.05, brim, low) * open;
@@ -301,11 +301,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.material.emissive = vec4(pbr.material.base_color.rgb * (warm + detail.a * vec3(3.0)), 0.0);
     @if(GLOW) {
         // Узкая улица темнее поля, а от освещённой стены напротив на неё ложится свет.
-        let out_here = smoothstep(0.55, 0.9, sky);
+        // Пока свет не собран, картинка та же, что с одними отражениями.
+        let out_here = smoothstep(0.55, 0.9, sky) * textureLoad(facts, vec2(7, 1), 0).x;
         if out_here > 0.0 {
             let g = glow_at(p, n);
-            pbr.diffuse_occlusion *= mix(1.0, 0.45 + 0.55 * g.a, out_here);
-            pbr.material.emissive += vec4(pbr.material.base_color.rgb * g.rgb * corner * out_here * 0.8, 0.0);
+            pbr.diffuse_occlusion *= mix(1.0, 0.6 + 0.4 * g.a, out_here);
+            pbr.material.emissive += vec4(pbr.material.base_color.rgb * g.rgb * corner * out_here * 1.3, 0.0);
         }
     }
     if green {
