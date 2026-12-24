@@ -523,3 +523,26 @@ fn keys_are_a_secret_of_the_party() {
         }
     }
 }
+
+/// Ключ от оружейной лежит там, где сказано в записке: дома у Лизуна и в штабе. Подходит к обеим дверям.
+#[test]
+fn armory_keys_are_where_the_note_says() {
+    for seed in 1..=6 {
+        let mut g = game(seed);
+        g.horde.bodies.clear();
+        let spots = g.c.field.keys.clone();
+        assert_eq!(spots.len(), 2, "сид {seed}: {spots:?}");
+        let magneto: Vec<Cell> = g.c.field.relics.iter().filter(|r| matches!(r.room, citygen::Room::Flat(_))).map(|r| r.at).collect();
+        assert!(magneto.iter().any(|m| spots.iter().any(|s| m[1] == s[1] && (m[0] - s[0]).abs() + (m[2] - s[2]).abs() < 14)), "сид {seed}: ключ рядом с магнето");
+        assert!(spots.iter().any(|s| g.c.notes.get(s).is_some_and(|n| n.0.contains("второй"))), "сид {seed}: записка лежит вместе с ключом");
+        for at in spots {
+            g.players[0].keys.clear();
+            let by = SIDES.iter().map(|(x, z)| [at[0] + x, at[1], at[2] + z]).find(|c| g.c.w.stand(*c) && g.c.w.get(*c) == B::Air).expect("к ящику можно подойти");
+            stand(&mut g, by);
+            let i = aim(&mut g, mid_of(at, 0.4));
+            (0..200).for_each(|_| g.step(0.05, &[Input { hold: true, ..i }]));
+            assert!(g.c.field.armory.iter().all(|d| g.players[0].keys.contains(d)), "сид {seed}: ящик {at:?}");
+            assert!(g.players[0].journal.iter().any(|n| n.0.contains("«Оружейная»")));
+        }
+    }
+}

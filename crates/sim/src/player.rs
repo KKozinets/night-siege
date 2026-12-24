@@ -359,6 +359,8 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
     me.running = me.moving && i.run && can_run && !eating && !me.crouch && !wet && me.stamina > n.stamina.run_min;
     // За верёвку держатся: с неё сходят на подоконник, балкон или землю, а не в пустоту.
     let held = !me.ground && [0.5, -0.5].iter().any(|y| w.get(cell([pos[0], pos[1] + y, pos[2]])) == B::Rope);
+    // С верха лестницы шагает на уступ рядом: на бортик крыши или край площадки.
+    let rung = [0.5, -0.5].iter().any(|y| w.get(cell([pos[0], pos[1] + y, pos[2]])) == B::Ladder);
     let speed = slow * if wet { 1.9 } else if me.prone { 0.8 } else if me.crouch { 1.6 } else if me.running { 5.6 } else { 3.2 };
     let s = &n.stamina;
     let use_up = if me.running { s.run } else if wet { s.swim } else if me.moving { s.walk } else { s.rest };
@@ -377,7 +379,7 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
             }
             if !hits(w, me, n) {
                 me.p = n;
-            } else if me.ground || wet {
+            } else if me.ground || wet || rung {
                 // На ступеньку заходит сам.
                 n[1] = (n[1] + 0.02).floor() + 1.0;
                 let mut up = me.p;

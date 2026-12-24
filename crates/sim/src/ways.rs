@@ -419,7 +419,20 @@ impl Game {
     }
     /// Забрать ключи, которые лежали в этом месте. Каждый ключ в городе один: место обыскивают один раз.
     pub(crate) fn take_keys(&mut self, k: usize, at: Cell) -> bool {
-        let Some(doors) = self.keys.get(&at).cloned() else { return false };
+        let Some(mut doors) = self.keys.get(&at).cloned() else { return false };
+        let army = self.c.field.armory.clone();
+        if doors.iter().any(|d| army.contains(d)) {
+            doors.retain(|d| !army.contains(d));
+            let me = &mut self.players[k];
+            if !me.keys.contains(&army[0]) {
+                me.journal.push(("Ключ с биркой «Оружейная». Подходит к обеим дверям, войсковая часть".into(), Some(army[0])));
+                me.keys.extend(&army);
+            }
+            self.say(k, "Нашли ключ с биркой «Оружейная»");
+            if doors.is_empty() {
+                return true;
+            }
+        }
         let name = |g: &Game, d: Cell| g.c.place_at(d).map_or(String::new(), |p| g.c.places[p].name.clone());
         let (say, note) = if let [d] = doors[..] {
             let (n, floor) = (self.c.flats.get(&d).copied().unwrap_or(0), (d[1] - G - 1) / FLOOR + 1);

@@ -14,7 +14,7 @@
         (block: Locker, places: [Police], items: [(Pistol, 0.13), (Pistol45, 0.04), (Revolver, 0.03), (Rifle, 0.008), (Ammo, 0.35), (Ammo45, 0.12), (Ammo545, 0.08), (Silencer, 0.02), (Grenade, 0.02), (Vest, 0.1), (Tourniquet, 0.1)]),
         // Войсковая часть. Железные шкафы стоят только в оружейной, остальное по казарме, ангару и вышкам.
         // Патронов много намеренно: без двухсот последнюю осаду одному не выстоять (hive --bin story -- 1 24 --siege 1 --circle --rounds 200).
-        (block: Locker, places: [Army], items: [(Rifle, 0.55), (Carbine, 0.3), (Pistol, 0.4), (MachineGun, 0.05), (Ammo545, 0.9), (Ammo545, 0.8), (Ammo545, 0.8), (Ammo545, 0.7), (Ammo762, 0.5), (Ammo762, 0.4), (Ammo762, 0.4), (Ammo, 0.5), (Grenade, 0.35), (Vest, 0.35), (Silencer, 0.05)]),
+        (block: Locker, places: [Army], items: [(Rifle, 0.55), (Carbine, 0.3), (Pistol, 0.4), (MachineGun, 0.05), (Ammo545, 0.9), (Ammo545, 0.9), (Ammo545, 0.9), (Ammo545, 0.8), (Ammo545, 0.8), (Ammo545, 0.8), (Ammo762, 0.5), (Ammo762, 0.4), (Ammo762, 0.4), (Ammo, 0.5), (Grenade, 0.35), (Vest, 0.35), (Silencer, 0.05)]),
         (block: Crate, places: [Army], items: [(Ammo545, 0.35), (Ammo545, 0.25), (Ammo762, 0.25), (Rifle, 0.05), (Carbine, 0.03), (Grenade, 0.06), (Vest, 0.05), (Boards, 0.1), (Can, 0.1), (Crowbar, 0.03), (Rope, 0.06), (Charge, 0.03)]),
         (block: Cabinet, places: [Army], items: [(Pistol, 0.02), (Ammo, 0.07), (Can, 0.06), (Rusk, 0.07), (Water, 0.06), (Bottle, 0.08), (Knife, 0.03), (Tourniquet, 0.05)]),
         (block: Wardrobe, places: [Army], items: [(Jacket, 0.15), (Vest, 0.12), (Backpack, 0.1), (SleepBag, 0.05)]),

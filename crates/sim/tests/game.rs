@@ -215,3 +215,23 @@ fn door_opens_from_the_ladder() {
     g.players[0].yaw = world::math::atan2(-side.0 as f32, -side.1 as f32);
     assert_eq!(g.target(0).map(|t| t.1), Some(B::Door), "лестница у {at:?}");
 }
+
+/// С верха лестницы шагают на уступ рядом: иначе у бортика крыши или края подвала человек висел бы на месте.
+#[test]
+fn ladder_top_leads_onto_a_ledge() {
+    let mut g = Game::new(5);
+    g.horde.bodies.clear();
+    let at = world::cell(g.players[0].p);
+    // Чистое место: пол, лестница в три блока и рядом стена той же высоты.
+    for x in -2..=2 {
+        for z in -2..=2 {
+            g.c.w.put(at[0] + x, at[1] - 1, at[2] + z, B::Concrete);
+            (0..7).for_each(|y| g.c.w.put(at[0] + x, at[1] + y, at[2] + z, if y < 4 && z < 0 { B::Concrete } else { B::Air }));
+        }
+    }
+    (0..3).for_each(|y| g.c.w.put(at[0], at[1] + y, at[2], B::Ladder));
+    g.players[0].p = mid(at);
+    (0..80).for_each(|_| g.step(0.05, &[Input { go: [0.0, 1.0], ..Default::default() }]));
+    let p = g.players[0].p;
+    assert!(p[1] >= at[1] as f32 + 4.0 && p[2] < at[2] as f32, "залез на {p:?}, лестница у {at:?}");
+}
