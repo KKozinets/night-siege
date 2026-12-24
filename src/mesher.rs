@@ -925,7 +925,7 @@ fn crown(r: &Region, c: Cell) -> (V3, f32) {
     let len = (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt().max(0.01);
     (out.map(|v| v / len), n as f32 / 124.0)
 }
-/// Ветки одной клетки кроны на «Подробных» моделях: гуще, мельче и с общим светом кроны.
+/// Ветки одной клетки кроны: свет на них общий, от всей кроны. На «Подробных» моделях веток больше, и они мельче.
 fn boughs(r: &Region, c: Cell, o: V3, pine: bool, inner: bool, (sky, lamp): (u8, u8), rnd: &mut Rng, m: &mut ChunkMesh) {
     let tau = std::f32::consts::TAU;
     let (n, dense) = crown(r, c);
@@ -933,11 +933,13 @@ fn boughs(r: &Region, c: Cell, o: V3, pine: bool, inner: bool, (sky, lamp): (u8,
     let over = (1..8).take_while(|k| leafy(r.get([c[0], c[1] + k, c[2]]))).count() as f32;
     let deep = ((dense - 0.30) / 0.62).clamp(0.0, 1.0);
     let shade = (255.0 * (1.0 - 0.80 * deep * deep) * (1.0 - 0.085 * over)).clamp(26.0, 255.0);
-    let (layer, count, size) = match (pine, inner) {
-        (false, true) => (L::Sprig, 1, 1.6),
-        (false, false) => (L::Sprig, 4, 1.55),
-        (true, true) => (L::Twig, 1, 1.5),
-        (true, false) => (L::Twig, 5, 1.7),
+    let (layer, count, size) = match (pine, inner, r.models) {
+        (false, true, _) => (L::Sprig, 1, 1.55),
+        (false, false, true) => (L::Sprig, 4, 1.55),
+        (false, false, false) => (L::Sprig, 3, 1.75),
+        (true, true, _) => (L::Twig, 1, 1.5),
+        (true, false, true) => (L::Twig, 5, 1.7),
+        (true, false, false) => (L::Twig, 4, 1.8),
     };
     for k in 0..count {
         let a = tau * (k as f32 / count as f32 * 0.5 + rnd.f() * 0.3);
@@ -990,32 +992,7 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                         let v = l.of(r, [x + d[0], y + d[1], z + d[2]]);
                         (sky, lamp) = (sky.max(v.0), lamp.max(v.1));
                     }
-                    if r.models {
-                        boughs(r, c, o, b == B::Pine, open.is_empty(), (sky, lamp), &mut rnd, m);
-                        continue;
-                    }
-                    let out: V3 = std::array::from_fn(|i| open.iter().map(|d| d[i] as f32).sum::<f32>() + if i == 1 { 0.7 } else { 0.0 });
-                    let len = (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt().max(0.01);
-                    let n = out.map(|v| v / len);
-                    let (layer, count, size) = match (b == B::Pine, open.is_empty()) {
-                        (false, true) => (L::Sprig, 1, 1.5),
-                        (false, false) => (L::Sprig, 3, 1.75),
-                        (true, true) => (L::Twig, 1, 1.5),
-                        (true, false) => (L::Twig, 4, 1.8),
-                    };
-                    for k in 0..count {
-                        let a = tau * (k as f32 / count as f32 * 0.5 + rnd.f() * 0.3);
-                        let tilt = if b == B::Pine { 0.9 + rnd.f() * 0.4 } else { (rnd.f() - 0.5) * 1.5 };
-                        let w = size * (0.85 + 0.3 * rnd.f()) * 0.5;
-                        let side = [a.cos() * w, 0.0, a.sin() * w];
-                        let up = [-a.sin() * tilt.sin() * w, tilt.cos() * w, a.cos() * tilt.sin() * w];
-                        let mid: V3 = std::array::from_fn(|i| o[i] + 0.5 + (rnd.f() - 0.5) * 0.35);
-                        let p = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(s, t)| -> V3 { std::array::from_fn(|i| mid[i] + side[i] * s + up[i] * t) });
-                        // Внутри кроны и снизу темнее.
-                        let shade = if open.is_empty() { 90 } else { 190 };
-                        let tint = |low: bool| [sky * 20, lamp * 20, if low { shade } else { shade + 60 }, layer as u8];
-                        leaf(&mut m.cut, p, n, [tint(true), tint(true), tint(false), tint(false)]);
-                    }
+                    boughs(r, c, o, b == B::Pine, open.is_empty(), (sky, lamp), &mut rnd, m);
                 } else if let Some(a) = linen(r, c) {
                     // В самой ткани темно: для света это сплошной блок.
                     let (sky, lamp) = DIRS.iter().map(|d| l.of(r, add(c, *d))).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
@@ -1246,8 +1223,8 @@ fn grove(r: &Region, l: &Light, level: usize, dusk: bool, m: &mut ChunkMesh) {
                         // Свет берём снаружи кроны.
                         let c = std::array::from_fn(|i| (p[i] + n[i] * 1.6 + o[i] as f32).floor() as i32);
                         let (sky, lamp) = l.of(r, c);
-                        // У подробных крон вблизи низ в тени: вдали он такой же.
-                        let (mid, part) = if r.models { (150.0, 105.0) } else { (175.0, 80.0) };
+                        // Низ кроны в тени, как у веток вблизи.
+                        let (mid, part) = (150.0, 105.0);
                         [sky * 20, lamp * 20, ((mid + part * n[1].clamp(-1.0, 1.0)) * if dusk { 0.7 } else { 1.0 }) as u8, layer as u8]
                     });
                     let dir = a * 2 + usize::from(!p);

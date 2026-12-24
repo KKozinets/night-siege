@@ -288,7 +288,7 @@ impl Rays {
     /// Отражённый свет собран. Его собирает камера, пока она рисует.
     pub fn settled(&self) -> bool {
         // Пока сверкает молния, свет не собирается. Не собрался за полтысячи кадров — обходимся без него.
-        self.level < 2 || self.waited > 500 || self.last.is_some_and(|l| l.1.w > FLASH) || (Self::quick() || self.lit.load(Ordering::Relaxed) == self.epoch) && self.laps() >= CALM
+        self.level < 2 || self.waited > 500 || self.last.is_some_and(|l| l.1.w > FLASH) || (Self::quick() || self.lit.load(Ordering::Relaxed) == self.epoch) && self.laps() >= if Self::quick() { 4 } else { CALM }
     }
     /// Сколько кругов прошёл ближний свет на этом месте.
     fn laps(&self) -> u32 {
@@ -743,6 +743,17 @@ mod tests {
         assert_eq!(BLOCKS.len(), B::Crossbar as usize + 1);
         let codes = codes();
         assert!(BLOCKS.len() < CARS as usize && BLOCKS.iter().all(|b| !full(*b) || codes[*b as usize] != 0));
+    }
+
+    /// Размеры ближнего света в шейдере и здесь одни и те же, а за круг проходит каждый срез.
+    #[test]
+    fn near_light_matches_the_shader() {
+        let text = include_str!("shaders/trace.wesl");
+        assert!(text.contains(&format!("const NEAR_X: i32 = {};", NEAR[0])) && text.contains(&format!("const NEAR_Y: i32 = {};", NEAR[1] / 6)) && NEAR[0] == NEAR[2]);
+        // Клетка мира ищет своё место по остатку: высота мира делится на высоту объёма.
+        assert!(NEAR[0].is_power_of_two() && NY as u32 % (NEAR[1] / 6) == 0 && NEAR[2] <= GLOW[2]);
+        let seen: std::collections::HashSet<u32> = (0..NEAR[2]).map(|k| k * 27 % NEAR[2]).collect();
+        assert_eq!(seen.len(), NEAR[2] as usize);
     }
 
     /// Правка блока даёт ту же сетку, что и сборка заново.

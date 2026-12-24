@@ -181,6 +181,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let thread = 1.0 - smoothstep(0.0003, 0.0009, wide);
             h = (sin(w.x + w.z) * sin(w.y)) * 0.00010 * thread + noise(q * 60.0) * 0.0012 * near;
         }
+        @if(GLOW) {
+            // Мятая ткань: заломы и грязь видно шагов с пятнадцати, а не только вплотную.
+            let mid = 1.0 - smoothstep(0.006, 0.020, wide);
+            if mid > 0.0 {
+                let bend = noise(q * 9.0 + seed * 1.7) * 2.2;
+                let crease = 1.0 - abs(noise(vec3(q.x * 21.0 + bend, q.y * 13.0 - bend, q.z * 21.0) + seed) * 2.0 - 1.0);
+                h += crease * crease * 0.0042 * mid;
+                c *= mix(1.0, 0.70 + 0.42 * crease, mid);
+                let soil = smoothstep(0.50, 0.78, noise(q * 13.0 + seed * 2.3) * 0.65 + noise(q * 41.0) * 0.35);
+                c = mix(c, c * vec3(0.50, 0.43, 0.34) + vec3(0.006, 0.005, 0.003), soil * 0.75 * mid);
+            }
+        }
     } else if stuff == 2 {
         // Кожа: пятна, поры, вены.
         let vein = 1.0 - smoothstep(0.0, 0.09, abs(noise(q * 21.0 + seed) - 0.5));
@@ -230,7 +242,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.material.perceptual_roughness = clamp(rough, 0.09, 1.0);
     pbr.material.metallic = metal;
     pbr.material.reflectance = vec3(select(0.4, 0.22, soft));
-    if near > 0.0 && h != 0.0 {
+    if h != 0.0 {
         pbr.N = bump(pbr.N, in.world_position.xyz, h);
     }
 
