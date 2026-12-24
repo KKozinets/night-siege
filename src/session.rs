@@ -234,6 +234,8 @@ pub struct Stage {
     pub hold: Option<Item>,
     /// Заколотить все окна вокруг.
     pub planks: bool,
+    /// Распахнуть их.
+    pub ajar: bool,
     /// Уснуть.
     pub sleep: bool,
     /// Закончить партию.
@@ -577,14 +579,14 @@ impl Session {
             }
             p.weapon = Some(i);
         }
-        if s.planks {
+        if let Some(to) = [(s.planks, world::B::Planks), (s.ajar, world::B::Sash)].into_iter().find(|v| v.0).map(|v| v.1) {
             let c = world::cell(at);
             for x in -8..=8 {
                 for y in 0..=3 {
                     for z in -8..=8 {
                         let q = [c[0] + x, c[1] + y, c[2] + z];
                         if g.c.w.get(q) == world::B::Glass {
-                            g.c.w.set(q, world::B::Planks);
+                            g.c.w.set(q, to);
                         }
                     }
                 }
