@@ -11,13 +11,21 @@ use bevy::{
 
 pub type BlockMaterial = ExtendedMaterial<StandardMaterial, BlockLook>;
 
-/// Простой шейдер для слабых видеокарт: одна выборка текстуры, свет без бликов.
+/// Какой шейдер собирать: простой для слабых видеокарт (одна выборка текстуры, свет без бликов), полный или полный с лучами.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(transparent)]
-pub struct Plain(bool);
+pub enum Plain {
+    Plain,
+    Rich,
+    Trace,
+}
 fn plain(on: Plain, d: &mut RenderPipelineDescriptor) {
-    if let (Plain(true), Some(f)) = (on, &mut d.fragment) {
-        f.shader_defs.push("PLAIN".into());
+    let name = match on {
+        Plain::Plain => "PLAIN",
+        Plain::Rich => return,
+        Plain::Trace => "TRACE",
+    };
+    if let Some(f) = &mut d.fragment {
+        f.shader_defs.push(name.into());
     }
 }
 
@@ -41,15 +49,24 @@ pub struct BlockLook {
     /// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт.
     #[uniform(107)]
     air: Vec4,
+    /// Сетка города для лучей и таблица видов, см. `trace`.
+    #[texture(120, dimension = "3d", sample_type = "u_int")]
+    cells: Handle<Image>,
+    #[texture(121, sample_type = "float", filterable = false)]
+    facts: Handle<Image>,
+    traced: bool,
 }
 impl BlockLook {
     pub fn weather(&mut self, wet: f32, gloom: f32, rain: f32) {
         self.air = Vec4::new(wet, gloom, rain, 0.0);
     }
+    pub fn trace(&mut self, on: bool, cells: Handle<Image>, facts: Handle<Image>) {
+        (self.traced, self.cells, self.facts) = (on, cells, facts);
+    }
 }
 impl From<&BlockLook> for Plain {
     fn from(l: &BlockLook) -> Self {
-        Plain(l.rich.x < 0.5)
+        if l.rich.x < 0.5 { Plain::Plain } else if l.traced { Plain::Trace } else { Plain::Rich }
     }
 }
 impl MaterialExtension for BlockLook {
@@ -81,16 +98,19 @@ pub struct Looks {
     pub cut: Handle<BlockMaterial>,
     pub clear: Handle<BlockMaterial>,
     pub water: Handle<WaterMaterial>,
+    pub colors: Handle<Image>,
+    /// Точки на месте сетки для лучей, когда лучей нет.
+    pub blank: [Handle<Image>; 2],
 }
 
 impl Looks {
     pub fn new(colors: Image, details: Image, quality: &Quality, images: &mut Assets<Image>, all: &mut Assets<BlockMaterial>, waters: &mut Assets<WaterMaterial>) -> Self {
         let (side, rich) = (colors.width() as usize, quality.rich());
-        let details = images.add(details);
-        let water = waters.add(WaterMaterial::new(details.clone(), Kind::of(quality)));
-        let look = BlockLook { colors: images.add(colors), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, 0.0), air: Vec4::ZERO };
+        let (colors, details, blank) = (images.add(colors), images.add(details), crate::trace::blank(images));
+        let water = waters.add(WaterMaterial::new(colors.clone(), details.clone(), blank.clone(), Kind::of(quality)));
+        let look = BlockLook { colors: colors.clone(), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, 0.0), air: Vec4::ZERO, cells: blank[0].clone(), facts: blank[1].clone(), traced: false };
         let mut make = |alpha_mode: AlphaMode| all.add(ExtendedMaterial { base: StandardMaterial { alpha_mode, ..default() }, extension: look.clone() });
-        Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend), water }
+        Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend), water, colors, blank }
     }
 }
 
@@ -103,7 +123,7 @@ pub struct ModelLook {
 }
 impl From<&ModelLook> for Plain {
     fn from(l: &ModelLook) -> Self {
-        Plain(l.plain)
+        if l.plain { Plain::Plain } else { Plain::Rich }
     }
 }
 impl MaterialExtension for ModelLook {

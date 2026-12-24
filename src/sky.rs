@@ -22,10 +22,13 @@ pub struct SkyParams {
     pub air: Vec4,
 }
 impl SkyParams {
+    /// Все числа подряд, в порядке `heaven.wesl`.
+    pub fn rows(&self) -> [Vec4; 6] {
+        [self.zenith, self.horizon, self.sun, self.moon, self.glow, self.air]
+    }
     /// Разницы на глаз нет.
     pub fn near(&self, b: &SkyParams) -> bool {
-        let all = |s: &SkyParams| [s.zenith, s.horizon, s.sun, s.moon, s.glow, s.air];
-        all(self).into_iter().zip(all(b)).all(|(a, b)| (a - b).abs().cmple(Vec4::splat(0.0015) + b.abs() * 0.004).all())
+        self.rows().into_iter().zip(b.rows()).all(|(a, b)| (a - b).abs().cmple(Vec4::splat(0.0015) + b.abs() * 0.004).all())
     }
 }
 

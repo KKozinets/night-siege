@@ -163,7 +163,7 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
     }
 }
 
-fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>, film: Res<Film>) {
+fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>, film: Res<Film>, mut rays: ResMut<crate::trace::Rays>) {
     let (c, reach) = (&mut *chunks, quality.reach());
     // Готовое: ставим по нескольку столбов за кадр.
     let (mut placed, mut quads) = (0, 0);
@@ -195,7 +195,9 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     let reach = if film.on { reach.min(6) } else { reach };
     let far = |k: &Key| foci.iter().map(|h| (k.0 - h.0).pow(2) + (k.1 - h.1).pow(2)).min().unwrap_or(i32::MAX);
     // Блок мог измениться, пока столб собирается: тогда он соберётся ещё раз.
-    for d in session.take_dirty() {
+    let dirty = session.take_dirty();
+    rays.touch(&dirty);
+    for d in dirty {
         c.stale.extend(touched(d[0], d[2]).filter(|k| c.done.contains_key(k) || c.jobs.iter().any(|j| j.key == *k)));
     }
     // Обысканный ящик света не меняет: перестраиваем один его столб. Машина рисуется в столбе своего угла.

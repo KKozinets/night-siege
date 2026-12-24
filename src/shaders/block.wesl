@@ -7,6 +7,8 @@ import bevy_pbr::render::{
 };
 @if(!PLAIN) import bevy_pbr::render::mesh_view_bindings::{view, lights};
 @if(!PLAIN) import night_siege::shaders::heaven::rings;
+import night_siege::shaders::trace::{colors, colors_sampler, noise};
+@if(TRACE) import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND};
 @if(PLAIN) import bevy_pbr::render::{
     clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
     mesh_view_bindings::{view, lights, clustered_lights},
@@ -17,8 +19,6 @@ import bevy_pbr::render::{
     shadows::{fetch_directional_shadow, fetch_spot_shadow},
 };
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var colors: texture_2d_array<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(101) var colors_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var details: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var details_sampler: sampler;
 /// Номера слоёв: вода, стекло, асфальт, посевы.
@@ -30,20 +30,6 @@ import bevy_pbr::render::{
 /// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт.
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var<uniform> air: vec4<f32>;
 
-fn hash(p: vec3<f32>) -> f32 {
-    let q = fract(p * 0.1031);
-    let r = q + dot(q, q.zyx + 31.32);
-    return fract((r.x + r.y) * r.z);
-}
-/// Плавный шум по месту в мире: пятна грязи, которые не повторяются вместе с текстурой.
-fn noise(p: vec3<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let t = f * f * (3.0 - 2.0 * f);
-    let a = mix(mix(hash(i), hash(i + vec3(1.0, 0.0, 0.0)), t.x), mix(hash(i + vec3(0.0, 1.0, 0.0)), hash(i + vec3(1.0, 1.0, 0.0)), t.x), t.y);
-    let b = mix(mix(hash(i + vec3(0.0, 0.0, 1.0)), hash(i + vec3(1.0, 0.0, 1.0)), t.x), mix(hash(i + vec3(0.0, 1.0, 1.0)), hash(i + vec3(1.0, 1.0, 1.0)), t.x), t.y);
-    return mix(a, b, t.z);
-}
 /// Второй грунт в клетке: номер слоя и его доля лежат вместо развёртки. Числа те же, что в relief.rs.
 const MIXED: f32 = 4096.0;
 struct Ground {
@@ -309,7 +295,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let cloud = 0.85 + 0.3 * noise(vec3(up.xz / (abs(up.y) + 0.25) * 2.0 + p.xz * 0.05, 1.0));
         // Низко над землёй отражаются дома и деревья, а не небо.
         let bank = 0.28 + 0.72 * smoothstep(0.1, 0.8, up.y);
-        let shine = edge * pool * smoothstep(0.4, 1.0, sky);
+        var shine = edge * pool * smoothstep(0.4, 1.0, sky);
+        @if(TRACE) {
+            // С лучами отражение кладёт wet.wesl, здесь только мокрое дно.
+            shine = 0.0;
+        }
         pbr.material.base_color = vec4(pbr.material.base_color.rgb * (1.0 - shine) * (1.0 - 0.35 * pool), pbr.material.base_color.a);
         pbr.material.emissive += vec4(mix(fog.base_color.rgb, high, k) * cloud * bank * shine, 0.0);
     }
@@ -327,5 +317,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
     out.color = main_pass_post_lighting_processing(pbr, out.color);
+    @if(TRACE) {
+        if (pbr.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS) != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND {
+            // Сколько здесь блестит, узнает wet.wesl: числа там же.
+            out.color.a = select(1.0, 0.3 * (1.0 - pool), pool > 0.0);
+        }
+    }
     return out;
 }
