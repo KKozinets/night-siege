@@ -782,6 +782,7 @@ fn hand(
             m.kick.step(r.rate, t);
             m.twist.step(r.rate * 0.8, t);
             m.head.step(15.0, t);
+            m.fired = t < 0.05 && i != Item::Crossbow;
         } else {
             m.swing = Some(Swing { t, lead: w.lead, full: w.cooldown, way: n % strikes(held).len(), ..default() });
         }
@@ -1015,7 +1016,9 @@ fn hand(
                         // Цевьё ходит вместе с рукой.
                         look.hands[0] = grips(i)[0].map(|g| Fist { at: g.at + Vec3::Z * travel(i) * slide, ..g }.on(&tool));
                     }
-                    if fired && let Some((at, size)) = port(i) {
+                    // Дробовик выбрасывает гильзу, когда цевьё дошло назад, остальные — сразу.
+                    let out = if i == Item::Shotgun { (m.shot - dt..m.shot).contains(&0.2) } else { fired || m.still.is_some() && m.fired };
+                    if out && let Some((at, size)) = port(i) {
                         let world = |v: Vec3| eye.transform_point(tool.transform_point(v));
                         let way = eye.rotation * tool.rotation * Vec3::new(1.6 + 0.5 * m.turn, 1.3, 0.35);
                         m.brass = Some((world(at), way, size));
