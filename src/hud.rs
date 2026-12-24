@@ -346,7 +346,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             p.spawn((Node { width: px(6), height: px(6), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(BONE), Outline::new(px(1.5), px(0), Color::srgba(0.0, 0.0, 0.0, 0.45))));
             for way in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
                 let size = Vec2::splat(2.0) + way.abs() * 9.0;
-                p.spawn((Tick(way), Node { position_type: PositionType::Absolute, width: px(size.x), height: px(size.y), ..default() }, UiTransform::default(), BackgroundColor(BONE), Visibility::Hidden));
+                p.spawn((Tick(way), Node { position_type: PositionType::Absolute, width: px(size.x), height: px(size.y), ..default() }, UiTransform::default(), BackgroundColor(BONE), Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.45)), Visibility::Hidden));
             }
         });
         root.spawn(middle()).with_child((Part::Ring, Pic::Ring, picture(84.0), image(&icons.ring)));

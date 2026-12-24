@@ -1331,7 +1331,9 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             seed: k as u32,
             time: now.time,
         };
-        show(Who::Person(k), Breed::Plain, p, false, b.weapon, 0.0, None, &mut c.all, &mut commands, &mut places);
+        // На лестнице руки заняты перекладинами, оружие убрано.
+        let held = b.weapon.filter(|_| p.rung.is_none());
+        show(Who::Person(k), Breed::Plain, p, false, held, 0.0, None, &mut c.all, &mut commands, &mut places);
     }
     for (l, mut spot) in &mut lamps {
         let on = now.people.get(l.0).is_some_and(|p| p.light && !p.down);

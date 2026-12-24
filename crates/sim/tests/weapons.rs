@@ -530,8 +530,8 @@ fn blow_lands_when_the_weapon_arrives() {
 #[test]
 fn weapons_reach_differently() {
     let far = |w: Option<Item>| {
-        (0..60).map(|n| 1.0 + n as f32 * 0.05).take_while(|d| {
-            let mut g = field(&[(0.0, -*d)]);
+        let hits = |d: f32| {
+            let mut g = field(&[(0.0, -d)]);
             if let Some(w) = w {
                 give(&mut g, w, 1);
             }
@@ -540,7 +540,13 @@ fn weapons_reach_differently() {
             let i = aim(&g, 0, 1.1);
             blow(&mut g, i);
             g.horde.bodies[0].hp < 1000.0
-        }).last().unwrap()
+        };
+        let (mut near, mut out) = (1.0, 4.0);
+        for _ in 0..6 {
+            let d = (near + out) / 2.0;
+            if hits(d) { near = d } else { out = d }
+        }
+        near
     };
     let all: Vec<f32> = [None, Some(Item::Knife), Some(Item::Crowbar), Some(Item::Axe), Some(Item::Bat), Some(Item::Sledge)].into_iter().map(far).collect();
     assert!(all.windows(2).all(|w| w[1] >= w[0] + 0.1), "{all:?}");

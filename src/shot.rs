@@ -346,7 +346,6 @@ fn run(
         point.item = shot.point;
         (picked.0, focus.0) = (shot.pick.map(Pick::Task), shot.find);
         (parade.0, parade.1, moves.still) = (shot.parade, shot.strobe, shot.swing);
-        s.busy(shot.busy);
         let me = s.now().people[s.me()];
         info!("снимок {} с места {:?}, yaw {:.2}, pitch {:.2}", shot.path.display(), me.p, me.yaw, me.pitch);
         (c.yaw, c.pitch, c.light) = (me.yaw, me.pitch, shot.light);
@@ -362,6 +361,7 @@ fn run(
             (i.crouch, i.crawl, i.attack) = (shot.crouch, shot.crawl, shot.attack);
             s.step(1.0 / 30.0, i);
         }
+        s.busy(shot.busy);
         q.wait = Some(0);
         return;
     };
