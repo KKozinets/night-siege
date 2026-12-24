@@ -264,7 +264,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let r = near_at(in.world_position.xyz, normalize(in.world_normal), pbr.N);
             let k = r.a * inside;
             let base = lights.ambient_color.rgb * 0.46 * view.exposure;
-            room = c * (1.0 - metal * 0.6) * indoors(r.rgb, base) * nook * (1.0 + rim * select(0.0, 0.7, soft)) * k;
+            room = c * (1.0 - metal * 0.2) * indoors(r.rgb, base) * nook * (1.0 + rim * select(0.0, 0.7, soft)) * k;
             pbr.diffuse_occlusion *= 1.0 - k;
         }
     }
