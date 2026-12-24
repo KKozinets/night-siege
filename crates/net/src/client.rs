@@ -311,6 +311,8 @@ pub struct Client {
     /// Брошенное и стрелы из последнего снимка.
     flights: [Vec<Flight>; 2],
     view: View,
+    /// Сумка этой партии уже пришла. После возвращения её присылают заново.
+    packed: bool,
     fx: Vec<(Fx, V3)>,
     news: Vec<News>,
     traffic: Traffic,
@@ -391,6 +393,7 @@ impl Client {
             ghosts: BTreeMap::new(),
             flights: [vec![], vec![]],
             view: View::new(0, me),
+            packed: false,
             fx: vec![],
             news: vec![],
             traffic: Traffic::default(),
@@ -408,6 +411,14 @@ impl Client {
 
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+    /// Партию можно показывать: пришли и первый снимок, и сумка. Раньше сумка пуста, а люди стоят в углу карты.
+    pub fn settled(&self) -> bool {
+        self.phase == Phase::Playing && self.view.time > 0.0 && self.packed
+    }
+    /// Связь пропала: сколько секунд ещё ждём сервер.
+    pub fn patience(&self) -> f32 {
+        if self.phase == Phase::Returning { RETURN.saturating_sub(self.since.elapsed()).as_secs_f32() } else { 0.0 }
     }
     /// Игроки лобби и партии по номерам.
     pub fn members(&self) -> &[Member] {
@@ -755,6 +766,7 @@ impl Client {
                 let stock = v.stock + 1;
                 *v = View { stock, ..View::new(k as usize, me.clone()) };
                 self.pred = me;
+                self.packed = false;
                 v.others = names.into_iter().enumerate().filter(|n| n.0 != v.k).map(|(k, name)| Mate { k, name, here: true, player: Player::new([0.0; 3], &self.rules) }).collect();
                 self.mates = v.others.iter().map(|_| Track::new()).collect();
                 self.ghosts.clear();
@@ -798,6 +810,7 @@ impl Client {
                 self.pred.bag = [0; ITEMS];
                 bag.into_iter().for_each(|(i, n)| self.pred.bag[i as usize] = n);
                 (self.pred.weapon, self.pred.toss) = (weapon, toss);
+                self.packed = true;
             }
             Msg::Things(p) => p.apply(&mut self.pred.things),
             Msg::Drops(p) => p.apply(&mut v.drops),

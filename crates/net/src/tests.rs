@@ -468,8 +468,15 @@ fn drop_and_return() {
     cut.store(true, Ordering::Relaxed);
     wait(&mut cs, "обрыв замечен", |cs| cs[1].phase() == Phase::Returning && !cs[0].view().others[0].here);
     inside.ask(|g| (700..900).for_each(|x| g.c.w.set([x, 65, 70], B::Brick)));
+    let left = cs[1].patience();
+    assert!(left > 100.0 && left <= 120.0 && cs[0].patience() == 0.0 && !cs[1].settled(), "ждём ещё {left}");
     cut.store(false, Ordering::Relaxed);
-    wait(&mut cs, "вернулся сам", back);
+    wait(&mut cs, "вернулся сам", |cs| {
+        // Показывать нечего, пока не пришла сумка: иначе игра объявит старые вещи находками.
+        let v = cs[1].view();
+        assert!(!cs[1].settled() || v.me.has(Item::Can) == 7 && v.me.journal.len() == 2, "сумка ещё не пришла");
+        cs[1].settled() && back(cs)
+    });
     wait(&mut cs, "видит новые изменения", |cs| changed(&cs[1], 899) && same_worlds(cs) && cs[0].view().others[0].here);
     // После возвращения управление работает.
     let from = cs[1].view().me.p;
@@ -1257,6 +1264,8 @@ fn party_survives_a_dropped_connection() {
 fn boxes_are_a_secret_of_the_server() {
     use sim::Item;
     let inside = Inside::default();
+    // До сервера: пока этот поток строит партию, Аня молчит, и сервер через 8 с счёл бы её пропавшей и встал.
+    let guess = Game::new(8).loot;
     let s = Server::start(Hosting { secret: None, ..inside.hosting("тайник", 8) }).unwrap();
     let mut cs = vec![join(&s, "Аня")];
     wait(&mut cs, "создатель в лобби", |cs| cs[0].phase() == Phase::Lobby);
@@ -1290,7 +1299,6 @@ fn boxes_are_a_secret_of_the_server() {
         cs[0].phase() == Phase::Playing && f.last.is_some()
     });
 
-    let guess = Game::new(8).loot;
     let real = inside.ask(|g| g.loot.clone());
     let same = real.iter().filter(|(c, v)| guess[*c] == **v).count();
     assert_eq!(real.len(), guess.len(), "ящики стоят на тех же местах");
