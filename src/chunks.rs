@@ -404,7 +404,9 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     let mut world: Option<Arc<World>> = None;
     let mut plot = |k: Key| {
         let w = world.get_or_insert_with(|| Arc::new(session.world().clone())).clone();
-        (w, Region::plot(k.0 * S, k.1 * S).graded(session.city()).with(&session.city().cars).marked(session.marks()))
+        let mut r = Region::plot(k.0 * S, k.1 * S).graded(session.city()).with(&session.city().cars).marked(session.marks());
+        r.models = quality.models();
+        (w, r)
     };
     let busy = |k: &Key| c.jobs.iter().any(|j| j.key == *k);
     // Сначала перестройка того, что уже видно, потом новое по близости.
@@ -433,7 +435,6 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         // Запас, чтобы пучки появились ещё под землёй.
         let sod = sod(&key, 8.0);
         r.sod = sod;
-        r.models = quality.models();
         let (detail, trim, rich) = (detail(&key, d, NEAR), trim(&key, d, NEAR), quality.trim());
         tell(Did::Asked, 1);
         c.jobs.push(Job { key, detail, trim, sod, task: pool.spawn(async move { compute(r.fill(&w), detail, trim, rich) }), ready: None });
