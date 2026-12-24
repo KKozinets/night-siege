@@ -255,6 +255,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if rich.x > 0.5 {
         blot = noise(p * 0.17) * 0.5 + noise(p * 0.55 + 7.0) * 0.3 + noise(p * 1.9 + 3.0) * 0.2;
     }
+    @if(TRACE)
+    if textureLoad(facts, vec2(layer, 2), 0).w > 0.5 && abs(n.y) < 0.5 {
+        // Обои надорваны по стыкам полос, где как: одна стена почти целая, с другой свисают лоскуты.
+        let along = select(p.x, p.z, abs(n.x) > abs(n.z));
+        let seam = abs(fract(along * 2.0 + 0.5) - 0.5) * 0.5;
+        let w = p + vec3(0.0, noise(p * 9.0) * 0.05, 0.0);
+        let k = noise(w * vec3(2.3, 1.5, 2.3)) * 0.50 + noise(w * 5.6 + 4.0) * 0.30 + noise(w * 15.0 + 9.0) * 0.20 + 0.10 * smoothstep(0.09, 0.0, seam);
+        let brink = mix(0.67, 0.86, noise(p * 0.37 + 21.0)) + 0.4 * smoothstep(0.85, 0.99, sky);
+        let torn = smoothstep(brink, brink + 0.008, k);
+        let lip = smoothstep(brink - 0.018, brink - 0.004, k) - torn;
+        let bare = vec3(0.300, 0.272, 0.230) * (0.62 + 0.55 * noise(p * 60.0) + 0.25 * noise(p * 7.0));
+        color = vec4(mix(mix(color.rgb, vec3(0.60, 0.555, 0.455), lip * 0.8), bare, torn), color.a);
+        // Отставший край отбрасывает тень на стену под собой.
+        color = vec4(color.rgb * (1.0 - 0.45 * torn * smoothstep(brink + 0.045, brink + 0.008, k)), color.a);
+    }
     var c = color.rgb * (0.62 + 0.76 * blot);
     if rich.x > 0.5 && !water && !glass && !green {
         // Мелкое зерно вблизи: точки текстуры не видно, даже если подойти вплотную.

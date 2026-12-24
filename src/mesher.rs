@@ -1148,6 +1148,25 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
     }
 }
 
+/// Ветка поверх гладкого облака кроны: край дерева вдали рваный, как у ветвистых рядом. Только «Подробные» модели.
+fn tuft(ring: [(V3, V3); 4], tint: [[u8; 4]; 4], pine: bool, h: u32, m: &mut ChunkMesh) {
+    let r = |k: u32| (h >> (k * 6) & 63) as f32 / 63.0 - 0.5;
+    let sum = |f: fn(&(V3, V3)) -> V3| -> V3 { std::array::from_fn(|i| ring.iter().map(|v| f(v)[i]).sum::<f32>() / 4.0) };
+    let (mid, n) = (sum(|v| v.0), crate::kit::unit(sum(|v| v.1)));
+    // Лист стоит ребром к облаку и торчит из него наружу.
+    let lean = crate::kit::unit([n[0] + r(0) * 0.9, n[1] + 0.25 + r(1) * 0.7, n[2] + r(2) * 0.9]);
+    let side = crate::kit::unit(crate::kit::cross(lean, [r(3), 0.35, r(4)]));
+    let w = 1.25 + 0.5 * r(1);
+    let p = [(-1.0, -0.75), (1.0, -0.75), (1.0, 1.25), (-1.0, 1.25)].map(|(a, b): (f32, f32)| -> V3 { std::array::from_fn(|i| mid[i] + side[i] * a * w + lean[i] * b * w * 0.8) });
+    let layer = if pine { L::Twig } else { L::Sprig } as u8;
+    let ink = tint.map(|t| [t[0], t[1], (f32::from(t[2]) * (0.92 + 0.2 * r(2))).min(255.0) as u8, layer]);
+    let normal = p.map(|q| crate::kit::unit(std::array::from_fn(|i| n[i] + (q[i] - mid[i]) / w * 0.35)));
+    const UV: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+    m.cut.patch(p, normal, UV, ink);
+    let back = [1, 0, 3, 2];
+    m.cut.patch(back.map(|i| p[i]), back.map(|i| normal[i]), back.map(|i| UV[i]), back.map(|i| ink[i]));
+}
+
 /// Деревья вдали: крона — гладкое облако по сетке вдвое крупнее блоков, ствол — четыре грани на всю высоту.
 /// Граней меньше, чем у кубов листвы, а ступенек на краю нет. dusk — кроны темнее: теней там уже нет, а рядом листья затеняют друг друга.
 fn grove(r: &Region, l: &Light, level: usize, dusk: bool, m: &mut ChunkMesh) {
@@ -1229,6 +1248,9 @@ fn grove(r: &Region, l: &Light, level: usize, dusk: bool, m: &mut ChunkMesh) {
                     });
                     let dir = a * 2 + usize::from(!p);
                     m.cut.patch(ring.map(|v| v.0), ring.map(|v| v.1), ring.map(|v| spread_uv(v.0, dir, layer.span())), tint);
+                    if r.models && !dusk {
+                        tuft(ring, tint, pine, hash([inner[0] * 3 + a as i32, inner[1], inner[2]]), m);
+                    }
                 }
             }
         }

@@ -350,7 +350,7 @@ impl Rooms {
                     for h in 0..if near { FLOOR } else { 0 } {
                         let b = r.get(up(c, h));
                         if home::redone(b) {
-                            out(up(c, h), home::furnish(b, up(c, h), &get, self.style(r, c).or_else(|| TURNS.iter().find_map(|d| self.style(r, add(c, *d)))), r.mark(up(c, h))));
+                            out(up(c, h), home::furnish(b, up(c, h), &get, self.style(r, c).or_else(|| TURNS.iter().find_map(|d| self.style(r, add(c, *d)))), r.mark(up(c, h)), r.models));
                         }
                     }
                     if let Some(s) = self.style(r, c) {
@@ -908,7 +908,7 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
                 }).collect()
             };
             k.skin(&[row(0.16, 0.0), row(0.16, 0.03), row(0.14, 0.042), row(0.132, 0.03)], Out::To([0.0, 0.0, 1.0]), ink);
-            k.sheet([0.36, 1.81], [0.64, 2.09], 0.02, Ink::Art(8));
+            k.dial([0.5, 1.95, 0.02], 0.14, 16, 8);
         }
         What::Trace => {
             // Обои под картиной не выцвели. Лист той же стены чуть светлее.
