@@ -37,6 +37,10 @@ fn house(near: Near) -> House {
     // Окно, с одной стороны которого комната, с другой улица.
     let mut found = None;
     'all: for p in &g.c.places {
+        // В ратуше, школе и магазине есть внутренние ходы, которые закрыть нечем.
+        if !matches!(p.kind, citygen::Kind::Flat | citygen::Kind::Village) {
+            continue;
+        }
         // Стая придёт снаружи, поэтому внутри никого быть не должно.
         if g.horde.bodies.iter().any(|b| p.r.has(cell(b.p)[0], cell(b.p)[2])) {
             continue;
@@ -143,7 +147,7 @@ fn siege(h: &mut House, max: f32) -> Option<f32> {
         // Проверяем доски, а не здоровье.
         g.players[0].hp = 1000.0;
         g.step(DT, &[Input::default()]);
-        assert!(g.end.is_none(), "партия кончилась раньше осады");
+        assert!(g.end.is_none(), "партия кончилась раньше осады: {:?} {:?} {:?} {:?}", g.end, g.players[0].p, g.players[0].log, h.win);
         g.events.clear();
         // Считаем от момента, когда первое тело оказалось у окна.
         if came.is_none() && ids[..8].iter().any(|i| dist(g.horde.bodies[*i].p, o) < 2.0) {
