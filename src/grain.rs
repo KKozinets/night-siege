@@ -77,19 +77,22 @@ fn brickwork(u: f32, v: f32, [a, b, m]: [u32; 3], s: u32) -> Px {
     let hole = pores(u, v, 230, 0.10, s + 5) * 0.8;
     let rough = swirl(u, v, 110, s + 11) * 0.6 + swirl(u, v, 260, s + 12) * 0.4;
     let brick = mul(tone, (0.62 + 0.30 * g + 0.10 * press + 0.12 * sand + 0.22 * rough) * (1.0 - 0.45 * hole) * (0.82 + 0.18 * round));
-    let lime = mul(m, (0.58 + 0.34 * g + 0.30 * sand) * (1.0 - 0.25 * pores(u, v, 210, 0.3, s + 6)));
+    // Раствор считаем только там, где он виден.
+    let seam = k < 1.0;
+    let lime = mul(m, (0.58 + 0.34 * g + 0.30 * sand) * if seam { 1.0 - 0.25 * pores(u, v, 210, 0.3, s + 6) } else { 1.0 });
     // Белёсый налёт соли пятнами.
     let salt = step(0.60, 0.80, fbm(u, v, 5, 4, s + 7)) * noise(u, v, 200, 200, s + 8);
     let c = mix(mix(lime, brick, k), rgb(0xb5afa4), salt * 0.22);
     // Раствор местами затёрт на кирпич, местами выкрошился.
-    let smear = step(0.63, 0.80, swirl(u, v, 17, s + 14)) * step(0.024, 0.008, dx.min(dy)) * k * (0.5 + 0.5 * sand);
+    let brink = step(0.024, 0.008, dx.min(dy)) * k;
+    let smear = if brink > 0.0 { step(0.63, 0.80, swirl(u, v, 17, s + 14)) * brink * (0.5 + 0.5 * sand) } else { 0.0 };
     let c = mix(c, lime, smear * 0.65);
-    let lost = step(0.60, 0.78, swirl(u, v, 23, s + 15)) * (1.0 - k);
+    let (lost, lumpy) = if seam { (step(0.60, 0.78, swirl(u, v, 23, s + 15)) * (1.0 - k), swirl(u, v, 90, s + 16)) } else { (0.0, 0.0) };
     let c = mul(c, 1.0 - 0.45 * lost);
     let split = cracks(u, v, 5, 0.007, 0.16, s + 9);
     // Штука стоит не вровень с соседней и чуть развёрнута.
     let tilt = ((own * 17.0).fract() - 0.5) * (x - 0.5) * 0.010 + ((id * 23.0).fract() - 0.5) * (y - 0.5) * 0.006;
-    px(mul(c, (0.90 + 0.16 * fbm(u, v, 3, 4, 23)) * (1.0 - 0.6 * split)), k * (0.009 + 0.005 * own + tilt) + (1.0 - k) * (sand * 0.0012 + swirl(u, v, 90, s + 16) * 0.0030) - lost * 0.004 + smear * 0.0015 + round * 0.003 + g * 0.002 + sand * 0.0007 + rough * 0.0022 - hole * 0.0020 - split * 0.005, 0.92 - 0.08 * k)
+    px(mul(c, (0.90 + 0.16 * fbm(u, v, 3, 4, 23)) * (1.0 - 0.6 * split)), k * (0.009 + 0.005 * own + tilt) + (1.0 - k) * (sand * 0.0012 + lumpy * 0.0030) - lost * 0.004 + smear * 0.0015 + round * 0.003 + g * 0.002 + sand * 0.0007 + rough * 0.0022 - hole * 0.0020 - split * 0.005, 0.92 - 0.08 * k)
 }
 
 /// Камень, бетон, штукатурка: песок, раковины, волосяные трещины поверх рисунка слоя.
@@ -97,7 +100,8 @@ fn stony(mut p: Px, u: f32, v: f32, share: f32, s: u32) -> Px {
     let sand = noise(u, v, 512, 512, s) * 0.6 + noise(u, v, 256, 256, s + 1) * 0.4;
     // Крупных раковин единицы и только местами: ровная россыпь точек смотрелась сыром.
     let some = step(0.42, 0.72, slopes(u, v, 6, 6, s + 7));
-    let hole = (pores(u, v, 70, share * 0.35, s + 2) * some).max(pores(u, v, 210, share * 0.8, s + 3) * (0.25 + 0.45 * some));
+    let big = if some > 0.0 { pores(u, v, 70, share * 0.35, s + 2) * some } else { 0.0 };
+    let hole = big.max(pores(u, v, 210, share * 0.8, s + 3) * (0.25 + 0.45 * some));
     let hair = cracks(u, v, 6, 0.012, 0.42, s + 4).max(cracks(u, v, 19, 0.030, 0.26, s + 5) * 0.7);
     p.c = mul(p.c, (0.88 + 0.24 * sand) * (1.0 - 0.34 * hole) * (1.0 - 0.45 * hair) * (0.94 + 0.12 * fbm(u, v, 11, 3, s + 6)));
     p.h += sand * 0.0016 - hole * 0.0040 - hair * 0.006;

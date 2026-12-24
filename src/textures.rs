@@ -1061,8 +1061,8 @@ pub fn paint(l: L, u: f32, v: f32) -> Px {
             let filler = step(0.52, 0.58, fbm(u, v, 3, 4, 168)) * 0.6;
             let rag = step(0.655, 0.665, fbm(u, v, 4, 6, 169));
             let trowel = noise(u, v, 6, 40, 174);
-            let old = paint(L::PaperC, u, v);
-            let c = mix(mix(mul(rgb(0x98928a), 0.8 + 0.35 * f), rgb(0xc2bfb6), filler), mul(old.c, 0.9), rag);
+            let bare = mix(mul(rgb(0x98928a), 0.8 + 0.35 * f), rgb(0xc2bfb6), filler);
+            let c = if rag > 0.0 { mix(bare, mul(paint(L::PaperC, u, v).c, 0.9), rag) } else { bare };
             px(c, f * 0.004 + filler * 0.004 + rag * 0.004 + trowel * 0.002, 0.92)
         }
         L::Paint => {
