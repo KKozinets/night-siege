@@ -74,7 +74,7 @@ pub fn redone(b: B) -> bool {
 }
 
 /// Мебель в клетке. Кровать и ванна рисуются целиком из клетки изголовья, шкаф и холодильник — из нижней.
-pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, mark: Mark) -> Vec<Quad> {
+pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, mark: Mark, fine: bool) -> Vec<Quad> {
     let kind = room.map_or(Use::Public, |r| r.kind);
     // Одно число на комнату, чтобы гарнитур был один, и своё у каждой вещи.
     let set = room.map_or(0, |r| r.key) >> 7;
@@ -84,7 +84,7 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
     if below && matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Prop | B::Mail) {
         return vec![];
     }
-    let mut k = Kit::new(0);
+    let mut k = Kit { fine, ..Kit::new(0) };
     match b {
         B::Bed => match lying(c, b, get) {
             Lie::Head(turn) => {
@@ -365,7 +365,7 @@ fn bed(k: &mut Kit, kind: Use, h: u32) {
             let w = Ink::Tex([L::Sofa, L::SofaB, L::SofaC][(h >> 6) as usize % 3]);
             k.soft([0.02, 0.06, 0.02], [0.98, 0.34, 1.96], 0.03, w, 0);
             for i in 0..3 {
-                k.soft([0.02 + 0.32 * i as f32, 0.30, 0.0], [0.34 + 0.32 * i as f32, 0.98, 0.10], 0.035, w, 0);
+                k.cushion([0.02 + 0.32 * i as f32, 0.30, 0.0], [0.34 + 0.32 * i as f32, 0.98, 0.10], 0.035, w, 0);
             }
             for (x, z) in [(0.06, 0.06), (0.88, 0.06), (0.06, 1.86), (0.88, 1.86)] {
                 k.slab([x, 0.0, z], [x + 0.06, 0.07, z + 0.06], Ink::Flat(DARK), TOP | DOWN);
@@ -405,7 +405,7 @@ fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, set: u32) {
         0 => {
             // Мягкий: пухлые подушки и валики подлокотников.
             k.slab([if l { 0.02 } else { 0.0 }, 0.09, 0.08], [if r { 0.98 } else { 1.0 }, 0.27, 0.90], cloth, if r { 0 } else { RIGHT } | if l { 0 } else { LEFT });
-            k.soft([x0 + 0.005, 0.25, 0.22], [x1 - 0.005, 0.45, 0.94], 0.055, cloth, DOWN);
+            k.cushion([x0 + 0.005, 0.25, 0.22], [x1 - 0.005, 0.45, 0.94], 0.055, cloth, DOWN);
             let back = |y: f32, z: f32| vec![[x0 + 0.005, y, z], [x0 + 0.05, y, z + 0.03], [0.5, y, z + 0.055], [x1 - 0.05, y, z + 0.03], [x1 - 0.005, y, z]];
             k.skin(&[back(0.40, 0.27), back(0.56, 0.30), back(0.78, 0.24), back(0.90, 0.13), back(0.90, 0.02)], Out::To([0.0, 0.5, 1.0]), cloth);
             k.slab([x0, 0.27, 0.0], [x1, 0.88, 0.14], cloth, FRONT | TOP);
@@ -421,8 +421,8 @@ fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, set: u32) {
         1 => {
             // Лёгкий, с деревянными подлокотниками, на ножках.
             k.soft([0.0, 0.22, 0.08], [1.0, 0.29, 0.88], 0.01, wood, if r { 0 } else { RIGHT } | if l { 0 } else { LEFT });
-            k.soft([x0.min(0.1) + 0.005, 0.28, 0.18], [x1.max(0.9) - 0.005, 0.42, 0.92], 0.035, cloth, DOWN);
-            k.soft([x0.min(0.1) + 0.005, 0.38, 0.05], [x1.max(0.9) - 0.005, 0.86, 0.21], 0.04, cloth, 0);
+            k.cushion([x0.min(0.1) + 0.005, 0.28, 0.18], [x1.max(0.9) - 0.005, 0.42, 0.92], 0.035, cloth, DOWN);
+            k.cushion([x0.min(0.1) + 0.005, 0.38, 0.05], [x1.max(0.9) - 0.005, 0.86, 0.21], 0.04, cloth, 0);
             for (on, a) in [(l, 0.02), (r, 0.92)] {
                 if on {
                     k.soft([a, 0.56, 0.06], [a + 0.06, 0.60, 0.92], 0.012, wood, 0);
@@ -435,8 +435,8 @@ fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, set: u32) {
         _ => {
             // Диван-книжка: ровная спинка, строчка, ящик под сиденьем.
             k.slab([if l { 0.02 } else { 0.0 }, 0.05, 0.08], [if r { 0.98 } else { 1.0 }, 0.26, 0.86], wood, if r { 0 } else { RIGHT } | if l { 0 } else { LEFT });
-            k.soft([0.004, 0.26, 0.16], [0.996, 0.44, 0.94], 0.03, cloth, DOWN);
-            k.soft([0.004, 0.38, 0.03], [0.996, 0.92, 0.20], 0.03, cloth, 0);
+            k.cushion([0.004, 0.26, 0.16], [0.996, 0.44, 0.94], 0.03, cloth, DOWN);
+            k.cushion([0.004, 0.38, 0.03], [0.996, 0.92, 0.20], 0.03, cloth, 0);
             for (on, a) in [(l, 0.0), (r, 0.88)] {
                 if on {
                     k.soft([a, 0.04, 0.03], [a + 0.12, 0.58, 0.95], 0.03, cloth, DOWN);
@@ -448,6 +448,19 @@ fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, set: u32) {
         // Подушка, прислонённая к спинке.
         let x = 0.36 + (own >> 4 & 7) as f32 * 0.04;
         let ink = Ink::Flat([MUSTARD, TEAL, BRICK, CREAM][(own >> 7) as usize & 3]);
+        if k.fine {
+            // Пухлая, уголки вытянуты, бока вогнуты, чехол из ткани.
+            let rows: Vec<Vec<V3>> = (0..=8).map(|i| (0..=8).map(|j| {
+                let (u, v) = (j as f32 / 4.0 - 1.0, i as f32 / 4.0 - 1.0);
+                let h = ((1.0 - u.powi(4)) * (1.0 - v.powi(4))).sqrt();
+                let (a, b) = (u * (1.0 - 0.09 * (1.0 - v * v)), v * (1.0 - 0.09 * (1.0 - u * u)));
+                [x + a * 0.20 + b * 0.03, 0.61 + b * 0.19 - a * 0.03, 0.335 - b * 0.06 + h * 0.10]
+            }).collect()).collect();
+            k.skin(&rows, Out::To([0.0, 0.0, 1.0]), Ink::Tex(cover(own >> 7)));
+            let back: Vec<Vec<V3>> = rows.iter().map(|r| r.iter().map(|p| [p[0], p[1], 0.335 - (p[1] - 0.61) * 0.31]).collect()).collect();
+            k.skin(&back, Out::To([0.0, 0.0, -1.0]), Ink::Tex(cover(own >> 7)));
+            return;
+        }
         let rows: Vec<Vec<V3>> = (0..=4).map(|i| (0..=4).map(|j| {
             let (u, v) = (j as f32 / 2.0 - 1.0, i as f32 / 2.0 - 1.0);
             let h = (1.0 - u.powi(4)) * (1.0 - v.powi(4));
@@ -1841,7 +1854,7 @@ mod tests {
                             B::Air
                         }
                     };
-                    let v = furnish(b, at, &get, None, Mark::Shut);
+                    let v = furnish(b, at, &get, None, Mark::Shut, false);
                     assert!(!v.is_empty(), "{b:?} пропал");
                     for q in &v {
                         for p in q.at {
@@ -1877,9 +1890,9 @@ mod tests {
                                 B::Air
                             }
                         };
-                        let shut = furnish(b, at, &get, None, Mark::Shut);
+                        let shut = furnish(b, at, &get, None, Mark::Shut, false);
                         for mark in [Mark::Empty, Mark::Kept, Mark::Bare] {
-                            let v = furnish(b, at, &get, None, mark);
+                            let v = furnish(b, at, &get, None, mark, false);
                             assert!(v != shut, "{b:?} {mark:?} выглядит закрытым");
                             for p in v.iter().flat_map(|q| q.at) {
                                 let q = [p[0] - 0.5, p[2] - 0.5];
@@ -1898,11 +1911,11 @@ mod tests {
     fn bed_has_one_head() {
         for wall in [-1, 2] {
             let get = |c: Cell| if c == [0, 0, 0] || c == [1, 0, 0] { B::Bed } else if c == [wall, 0, 0] { B::Brick } else { B::Air };
-            let drawn = [0, 1].map(|x| !furnish(B::Bed, [x, 0, 0], &get, None, Mark::Shut).is_empty());
+            let drawn = [0, 1].map(|x| !furnish(B::Bed, [x, 0, 0], &get, None, Mark::Shut, false).is_empty());
             // Изголовье у стены.
             assert_eq!(drawn, [wall < 0, wall > 0]);
         }
         let half = |c: Cell| if c == [1, 0, 0] { B::Bed } else { B::Air };
-        assert!(!furnish(B::Bed, [1, 0, 0], &half, None, Mark::Shut).is_empty());
+        assert!(!furnish(B::Bed, [1, 0, 0], &half, None, Mark::Shut, false).is_empty());
     }
 }

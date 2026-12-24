@@ -214,6 +214,10 @@ fn mend(w: &World, codes: &[u8; 256], cars: &Hulls, c: Cell) -> Vec<Patch> {
     out
 }
 
+/// Обои: надрывы на них рисует шейдер по месту в мире.
+fn hung(l: L) -> bool {
+    matches!(l, L::PaperA | L::PaperB | L::PaperC | L::PaperD | L::PaperE | L::PaperF | L::PaperG | L::PaperH | L::PaperI | L::PaperJ)
+}
 /// Держится ли на слое лужа: на асфальте и плитке целиком, на земле и крыше меньше.
 fn basin(l: L) -> f32 {
     match l {
@@ -245,7 +249,7 @@ fn table() -> Vec<Vec4> {
         t[CARS as usize + k] = cell(Seen { top: *l as u8, side: *l as u8, ..seen(B::CarBody) });
     }
     const { assert!(LAYERS < 255) };
-    ALL.iter().enumerate().for_each(|(k, l)| t[ROW * 2 + k] = Vec4::new(l.span(), basin(*l), paint(*l), 0.0));
+    ALL.iter().enumerate().for_each(|(k, l)| t[ROW * 2 + k] = Vec4::new(l.span(), basin(*l), paint(*l), f32::from(hung(*l))));
     t
 }
 

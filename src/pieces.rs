@@ -137,8 +137,8 @@ fn armchair(k: &mut Kit, wood: Ink, cloth: Ink, h: u32) {
         0 => {
             // Глубокое, с высокими подлокотниками.
             k.slab([0.10, 0.08, 0.10], [0.90, 0.26, 0.86], cloth, TOP);
-            k.soft([0.23, 0.24, 0.20], [0.77, 0.45, 0.88], 0.045, cloth, DOWN);
-            k.soft([0.14, 0.26, 0.05], [0.86, 0.96, 0.25], 0.05, cloth, DOWN);
+            k.cushion([0.23, 0.24, 0.20], [0.77, 0.45, 0.88], 0.045, cloth, DOWN);
+            k.cushion([0.14, 0.26, 0.05], [0.86, 0.96, 0.25], 0.05, cloth, DOWN);
             for x in [0.08, 0.77] {
                 k.soft([x, 0.08, 0.08], [x + 0.15, 0.62, 0.88], 0.045, cloth, DOWN);
             }
@@ -146,7 +146,7 @@ fn armchair(k: &mut Kit, wood: Ink, cloth: Ink, h: u32) {
         }
         1 => {
             // Лёгкое, на деревянной раме.
-            k.soft([0.20, 0.33, 0.20], [0.80, 0.45, 0.84], 0.03, cloth, 0);
+            k.cushion([0.20, 0.33, 0.20], [0.80, 0.45, 0.84], 0.03, cloth, 0);
             let row = |y: f32, z: f32| -> Vec<V3> { (0..=4).map(|i| { let u = i as f32 / 2.0 - 1.0; [0.5 + u * 0.3, y, z + 0.03 * (1.0 - u * u)] }).collect() };
             k.skin(&[row(0.42, 0.26), row(0.7, 0.21), row(0.98, 0.13)], Out::To([0.0, 0.2, 1.0]), cloth);
             k.skin(&[row(0.42, 0.18), row(0.7, 0.13), row(0.98, 0.07)], Out::To([0.0, 0.0, -1.0]), cloth);
@@ -1417,7 +1417,7 @@ mod tests {
                             B::Air
                         }
                     };
-                    let v = furnish(b, at, &get, None, Mark::Shut);
+                    let v = furnish(b, at, &get, None, Mark::Shut, false);
                     assert!(!v.is_empty(), "{b:?} пропал");
                     most = most.max(v.len());
                     let long = |a: usize| (right[a].min(0) as f32 * i32::from(two.is_some()) as f32, right[a].max(0) as f32 * i32::from(two.is_some()) as f32);
@@ -1426,10 +1426,10 @@ mod tests {
                         assert!(fine(0, p[0]) && fine(2, p[2]) && p[1] > -0.01 && p[1] < 3.01, "{b:?} поворот {n}: {p:?}");
                     }
                     if let Some(t) = two {
-                        assert!(furnish(b, t, &get, None, Mark::Shut).is_empty(), "{b:?} нарисован дважды");
+                        assert!(furnish(b, t, &get, None, Mark::Shut, false).is_empty(), "{b:?} нарисован дважды");
                     }
                     if b.high() {
-                        assert!(furnish(b, add(at, [0, 1, 0]), &get, None, Mark::Shut).is_empty(), "{b:?} нарисован дважды");
+                        assert!(furnish(b, add(at, [0, 1, 0]), &get, None, Mark::Shut, false).is_empty(), "{b:?} нарисован дважды");
                     }
                     let rough: Vec<Piece> = far(b, at, &get).into_iter().chain(b.high().then(|| far(b, add(at, [0, 1, 0]), &get)).into_iter().flatten()).collect();
                     assert!(!rough.is_empty() && rough.iter().all(|p| (0..3).all(|i| p.lo[i] > -1e-4 && p.hi[i] < 1.0 + 1e-4 && p.lo[i] < p.hi[i])), "{b:?} издали");
