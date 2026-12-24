@@ -37,7 +37,8 @@ pub struct Region {
     /// Машины, которые заходят в столб или в запас.
     cars: Vec<Auto>,
     /// Открыт ли багажник у каждой из них.
-    trunks: Vec<bool>,
+    /// Что видно по багажнику каждой машины.
+    trunks: Vec<Mark>,
     /// Дома рядом и достаток их квартала: 0 бедно, 1 обычно, 2 богато.
     homes: Vec<(Rect, u8)>,
     marks: Vec<(Cell, Mark)>,
@@ -76,13 +77,13 @@ impl Region {
     pub fn with(mut self, cars: &[Auto]) -> Self {
         let near = |v: i32, n: i32, from: i32| v < from + S + PAD && v + n > from - PAD;
         self.cars = cars.iter().filter(|a| near(a.at[0], a.size().0, self.x) && near(a.at[2], a.size().1, self.z)).copied().collect();
-        self.trunks = self.cars.iter().map(|a| a.state == State::TrunkOpen).collect();
+        self.trunks = self.cars.iter().map(|a| if a.state == State::TrunkOpen { Mark::Bare } else { Mark::Shut }).collect();
         self
     }
     /// С обысканными ящиками. Зовут после `with`: открытый багажник тоже обысканный.
     pub fn marked(mut self, marks: &Marks) -> Self {
         let find = |c: Cell| marks.get(&home_of(c)).and_then(|l| l.iter().find(|m| m.0 == c));
-        self.trunks = self.cars.iter().map(|a| find(a.cell(0, 0, 0)).is_some()).collect();
+        self.trunks = self.cars.iter().map(|a| find(a.cell(0, 0, 0)).map_or(Mark::Shut, |m| m.1)).collect();
         self.marks = marks.get(&(self.x.div_euclid(S), self.z.div_euclid(S))).cloned().unwrap_or_default();
         self
     }
@@ -681,8 +682,9 @@ fn autos(r: &Region, l: &Light, level: usize, lod: Lod, m: &mut ChunkMesh) {
         // Свет берётся в клетке под каждой вершиной: длинная машина стоит и в тени, и под фонарём.
         let mut lit: Vec<(Cell, [V3; 8])> = vec![];
         let quads = cars::car(a, *up, lod);
-        // Свет в кузов идёт через открытые задние двери и гаснет вглубь.
-        let rear = a.cell(a.model.wide() / 2, -1, 1);
+        // Свет внутрь идёт через открытые задние двери, а под крышку багажника сверху, и гаснет вглубь: в легковой быстрее.
+        let rear = a.cell(a.model.wide() / 2, if a.model.profile()[0] == 1 { 0 } else { -1 }, 1);
+        let fade = if cars::roomy(a.model) { 0.13 } else { 0.3 };
         let inside = cube_light(r, l, rear);
         let long = a.model.long() as f32;
         let depth = |p: V3| {
@@ -694,7 +696,7 @@ fn autos(r: &Region, l: &Light, level: usize, lod: Lod, m: &mut ChunkMesh) {
             let tint = std::array::from_fn(|i| {
                 if q.gain < 1.0 {
                     let t = mix(&inside, [0.5; 3], q.layer);
-                    let k = q.gain * (1.0 - 0.13 * depth(q.at[i])).clamp(0.3, 1.0);
+                    let k = q.gain * (1.0 - fade * depth(q.at[i])).clamp(0.3, 1.0);
                     return [(t[0] as f32 * k) as u8, (t[1] as f32 * k) as u8, 225, t[3]];
                 }
                 let near: V3 = std::array::from_fn(|k| q.at[i][k] + q.normal[i][k] * 0.02);
