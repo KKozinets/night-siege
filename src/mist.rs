@@ -33,13 +33,13 @@ use bevy::{
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use world::{NX, NY, NZ, World};
 
-/// Сторона карты облаков, точек, и сколько строк считается за раз.
-const CHART: u32 = 3072;
-const ROWS: u32 = 64;
+/// Сторона карты облаков, точек. Считается она долями: доля — восемь строк на полкарты.
+const CHART: u32 = 2048;
+const PARTS: u32 = CHART / 8 * 2;
 /// Секунд, за которые один слой карты сменяет другой.
-pub const FADE: f32 = 2.5;
+pub const FADE: f32 = 6.0;
 /// Ветер на высоте облаков, м/с.
-pub const DRIFT: Vec2 = Vec2::new(11.0, 4.5);
+pub const DRIFT: Vec2 = Vec2::new(5.5, 2.3);
 /// Сторона карты крыш вокруг глаз, клеток.
 pub const ROOFS: usize = 128;
 pub const LAMPS: usize = 4;
@@ -74,6 +74,8 @@ pub struct Mist {
     cloud: CloudParams,
     /// Номер куска карты, который пора посчитать. Ноль — работы нет.
     job: u32,
+    /// Сколько в нём долей.
+    parts: u32,
 }
 /// Последний посчитанный кусок: пока видеокарта не взяла один, следующий не даём.
 static DONE: AtomicU32 = AtomicU32::new(0);
@@ -413,7 +415,7 @@ fn weave(
     }
     let jump = !vane.ready || (vane.shot.air.x - g.cloud).abs() > 0.2 || vane.shot.sun.distance(want.sun) > if still.is_some() { 0.003 } else { 0.2 };
     let mut due = jump && !(vane.busy && vane.whole) && (still.is_some() || !vane.ready || !vane.busy);
-    if vane.busy && vane.row >= CHART {
+    if vane.busy && vane.row >= PARTS {
         // Слой готов: он приходит, прежний уходит, самый старый пойдёт под новый счёт. После рывка старые слои не нужны.
         let [a, b, c] = vane.order;
         vane.order = if vane.whole { [c, c, (c + 1) % 3] } else { [b, c, a] };
@@ -428,10 +430,12 @@ fn weave(
         let k = vane.order[2] as usize;
         vane.taken[k] = now;
     }
-    if vane.busy && vane.row < CHART {
-        let rows = if vane.whole { CHART } else { ROWS };
-        m.cloud = CloudParams { job: UVec4::new(vane.order[2], vane.row, rows, CHART), ..vane.shot };
-        vane.row += rows;
+    if vane.busy && vane.row < PARTS {
+        // Вся карта сразу заняла бы видеокарту на полсекунды, и драйвер счёл бы её зависшей. Снимку нужно быстрее, чем игре.
+        let n = if !vane.whole { 1 } else if still.is_some() { 64 } else { 4 };
+        m.cloud = CloudParams { job: UVec4::new(vane.order[2], vane.row / 2 * 8, vane.row % 2 * CHART / 2, CHART), ..vane.shot };
+        m.parts = n;
+        vane.row += n;
         vane.sent = vane.sent.wrapping_add(1).max(1);
         m.job = vane.sent;
     }
@@ -532,7 +536,7 @@ fn clouds(view: ViewQuery<&Mist>, loom: Res<Loom>, cache: Res<PipelineCache>, fa
     let span = diagnostics.pass_span(&mut pass, "clouds");
     pass.set_pipeline(line);
     pass.set_bind_group(0, &group, &[]);
-    pass.dispatch_workgroups(CHART / 8, m.cloud.job.z / 8, 1);
+    pass.dispatch_workgroups(CHART / 8 / if m.parts > 1 { 1 } else { 2 }, m.parts.div_ceil(2), 1);
     span.end(&mut pass);
     drop(pass);
     DONE.store(m.job, Relaxed);

@@ -5,7 +5,7 @@ struct Cloud {
     sun: vec4<f32>,
     /// x: насколько небо закрыто. y, z: снос ветром, м.
     air: vec4<f32>,
-    /// Слой карты, первая строка, сколько строк, сторона карты.
+    /// Слой карты, первая строка, первый столбец, сторона карты.
     job: vec4<u32>,
 }
 @group(0) @binding(0) var<uniform> cloud: Cloud;
@@ -14,7 +14,7 @@ struct Cloud {
 @group(0) @binding(3) var result: texture_storage_2d_array<rgba16float, write>;
 
 const GROUND: f32 = 400000.0;
-const STEPS: i32 = 72;
+const STEPS: i32 = 52;
 
 fn low() -> f32 { return mix(950.0, 560.0, cloud.air.x); }
 fn deep() -> f32 { return mix(900.0, 1500.0, cloud.air.x); }
@@ -46,8 +46,14 @@ fn density(p: vec3<f32>, fine: bool) -> f32 {
         return 0.0;
     }
     let top = mix(0.30, 1.0, cover * cover);
-    let sag = gray * 0.16 * at(vec3(q.xy / 2900.0, 0.12)).g;
+    var sag = 0.0;
+    if gray > 0.0 && h < 0.35 {
+        sag = gray * 0.16 * at(vec3(q.xy / 2900.0, 0.12)).g;
+    }
     let shape = smoothstep(sag, sag + 0.05 + 0.10 * gray, h) * smoothstep(top, top * 0.30, h);
+    if shape <= 0.0 {
+        return 0.0;
+    }
     let big = at(vec3(q.xy, q.z * 1.15) / 3300.0);
     let lump = big.r * 0.70 + big.g * 0.30;
     var d = saturate((lump - (1.0 - cover * shape * mix(0.86, 1.0, gray))) / max(cover * shape, 0.05)) * min(cover * 1.6, 1.0);
@@ -66,7 +72,7 @@ fn lobe(c: f32, g: f32) -> f32 {
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let px = vec2(id.x, id.y + cloud.job.y);
+    let px = id.xy + cloud.job.zy;
     let uv = (vec2<f32>(px) + 0.5) / f32(cloud.job.w) * 2.0 - 1.0;
     let r = length(uv);
     if r > 1.02 {
@@ -88,7 +94,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     var air = 0.0;
     var bolt = 0.0;
     var mean = 0.0;
-    for (var i = 0; i < STEPS && through > 0.01; i++) {
+    for (var i = 0; i < STEPS && through > 0.02; i++) {
         let t = a + (f32(i) + 0.25 + 0.5 * seed) * step;
         let p = d * t;
         let k = density(p, true);
@@ -99,10 +105,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         var shade = 0.0;
         var s = 34.0;
         var way = 0.0;
-        for (var j = 0; j < 6; j++) {
-            shade += density(p + cloud.sun.xyz * (way + s * 0.5), j < 2) * s;
+        for (var j = 0; j < 5 && shade < 9.0; j++) {
+            shade += density(p + cloud.sun.xyz * (way + s * 0.5), j < 1) * s;
             way += s;
-            s *= 1.75;
+            s *= 2.0;
         }
         let lit = look.x * exp(-shade) + 0.45 * look.y * exp(-shade * 0.36) + 0.20 * look.z * exp(-shade * 0.11);
         let h = saturate((high(p) - low()) / deep());
