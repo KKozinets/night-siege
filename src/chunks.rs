@@ -4,6 +4,7 @@ use crate::{
     Phase,
     decor::{Trim, tier},
     look::Looks,
+    player::Eye,
     quality::Quality,
     mesher::{Buf, Detail, LEVELS, PAD, Region, S, VAST, build, home_of, vast},
     finale::Film,
@@ -30,8 +31,12 @@ const QUADS_PER_FRAME: usize = 60_000;
 pub const TINT: MeshVertexAttribute = MeshVertexAttribute { format: VertexFormat::Unorm8x4, ..Mesh::ATTRIBUTE_COLOR };
 
 type Key = (i32, i32);
-/// Видов сеток в чанке: сплошное, дырявое, прозрачное, трава, вода.
-const KINDS: usize = 5;
+/// Видов сеток в чанке: сплошное, дырявое, прозрачное, трава, вода, два яруса редкой травы.
+const KINDS: usize = 7;
+/// Ярусы травы «Очень далеко»: вид сетки, с какого расстояния начинает уходить в землю и где её уже не видно, м.
+const SODS: [(usize, f32, f32); 3] = [(3, 20.0, 64.0), (5, 48.0, 116.0), (6, 84.0, 180.0)];
+/// Выше этого трава не растёт, м.
+const TALL: f32 = 0.9;
 type Ready = [[Option<(Mesh, Aabb)>; KINDS]; LEVELS];
 
 /// Столб чанков: сущности по высоте и виду сетки.
@@ -40,12 +45,14 @@ struct Column {
     parts: [[Option<Entity>; KINDS]; LEVELS],
     detail: Detail,
     trim: Trim,
+    sod: u8,
 }
 
 struct Job {
     key: Key,
     detail: Detail,
     trim: Trim,
+    sod: u8,
     task: Task<(Ready, Built)>,
     /// Собрано, но в этот кадр уже не поместилось.
     ready: Option<(Ready, Built)>,
@@ -169,8 +176,11 @@ pub fn mesh(b: Buf) -> Option<(Mesh, Aabb)> {
 fn compute(r: Region, detail: Detail, trim: Trim, rich: bool) -> (Ready, Built) {
     let t = Instant::now();
     let m = build(&r, detail, trim, rich);
-    let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads() + m.water.quads()).sum();
-    let ready = m.map(|m| [mesh(m.solid), mesh(m.cut), mesh(m.clear), mesh(m.grass), mesh(m.water)]);
+    let quads = m.iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads() + m.grass.quads() + m.water.quads() + m.thin.iter().map(Buf::quads).sum::<usize>()).sum();
+    let ready = m.map(|m| {
+        let [a, b] = m.thin;
+        [m.solid, m.cut, m.clear, m.grass, m.water, a, b].map(mesh)
+    });
     (ready, Built { secs: t.elapsed().as_secs_f32(), quads })
 }
 
@@ -191,9 +201,11 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
             }
             let at = Transform::from_xyz((key.0 * S) as f32, (level as i32 * S) as f32, (key.1 * S) as f32);
             let mut e = commands.spawn((m, aabb, at));
-            match [&looks.solid, &looks.cut, &looks.clear, &looks.cut].get(kind) {
-                Some(look) => e.insert(MeshMaterial3d((*look).clone())),
-                None => e.insert(MeshMaterial3d(looks.water.clone())),
+            match kind {
+                0 => e.insert(MeshMaterial3d(looks.solid.clone())),
+                2 => e.insert(MeshMaterial3d(looks.clear.clone())),
+                4 => e.insert(MeshMaterial3d(looks.water.clone())),
+                _ => e.insert(MeshMaterial3d(looks.cut.clone())),
             };
             if kind >= 2 {
                 e.insert(NotShadowCaster);
@@ -246,7 +258,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         // Предел считаем вместе с самим столбом: два тяжёлых за кадр не ставим, один ставим любой.
         let Some((ready, b)) = j.ready.take_if(|r| placed == 0 || quads + r.1.quads <= QUADS_PER_FRAME) else { return true };
         let col = c.done.entry(j.key).or_default();
-        (col.detail, col.trim) = (j.detail, j.trim);
+        (col.detail, col.trim, col.sod) = (j.detail, j.trim, j.sod);
         place(&mut commands, &mut meshes, &looks, col, j.key, ready, c.tiles.get(&tile_of(j.key)).is_some_and(|t| t.shown));
         placed += 1;
         quads += b.quads;
@@ -314,9 +326,13 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         _ if lush.is_some_and(|g| d <= g * g) => Detail::Lush,
         true if quality.rich() || gap(me, *k) < room => Detail::Fine,
         true => Detail::Mid,
-        false if d <= TREES => Detail::Trees,
+        false if d <= TREES || vast_on => Detail::Trees,
         false => Detail::Far,
     };
+    let meadow = quality.meadow();
+    // slack — насколько дальше нужного трава ещё терпима.
+    let sod = |k: &Key, slack: f32| if meadow { SODS.map(|s| u8::from(gap(me, *k) < s.2 + slack)) } else { [0; 3] };
+    let sod = |k: &Key, slack: f32| sod(k, slack)[0] + sod(k, slack)[2];
     // Мелочи в комнатах видны только вблизи и на своём этаже с соседними.
     let level = tier(me[1] as i32);
     let trim = |k: &Key, d: i32, room: f32| match (gap(me, *k) < room, quality.rich()) {
@@ -329,7 +345,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     for (k, col) in &c.done {
         let d = far(k);
         let back = ((d as f32).sqrt() - 1.0).max(0.0).powi(2) as i32;
-        if col.detail < detail(k, d, NEAR) || col.detail > detail(k, back, NEAR + SLACK) || !fits(col.trim, trim(k, d, NEAR), trim(k, back, NEAR + SLACK), me[1]) {
+        if col.detail < detail(k, d, NEAR) || col.detail > detail(k, back, NEAR + SLACK) || col.sod < sod(k, 0.0) || col.sod > sod(k, 24.0) || !fits(col.trim, trim(k, d, NEAR), trim(k, back, NEAR + SLACK), me[1]) {
             c.stale.insert(*k);
         }
     }
@@ -369,9 +385,12 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     let spare = free.saturating_sub(want.len()).min(pool.thread_num() * 2 - c.paving.len().min(pool.thread_num() * 2));
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
-        let (w, r) = plot(key);
+        let (w, mut r) = plot(key);
+        // Запас, чтобы пучки появились ещё под землёй.
+        let sod = sod(&key, 8.0);
+        r.sod = sod;
         let (detail, trim, rich) = (detail(&key, d, NEAR), trim(&key, d, NEAR), quality.trim());
-        c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r.fill(&w), detail, trim, rich) }), ready: None });
+        c.jobs.push(Job { key, detail, trim, sod, task: pool.spawn(async move { compute(r.fill(&w), detail, trim, rich) }), ready: None });
     }
     if spare == 0 || c.lack == 0 {
         return;
@@ -391,6 +410,37 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
             (m.map(mesh), n)
         });
         c.paving.push(Paving { key, task, ready: None });
+    }
+}
+
+/// На сколько трава яруса ушла в землю на расстоянии d, м.
+fn sunk((_, from, to): (usize, f32, f32), d: f32) -> f32 {
+    let t = ((d - from) / (to - from)).clamp(0.0, 1.0);
+    TALL * t * t * (3.0 - 2.0 * t)
+}
+/// Трава «Очень далеко» редеет без границы: каждый ярус столба опущен и чуть наклонён так, что уходит в землю тем глубже, чем дальше от глаз.
+fn sink(chunks: Res<Chunks>, quality: Res<Quality>, eye: Single<&Transform, With<Eye>>, mut all: Query<&mut Transform, Without<Eye>>) {
+    let on = quality.meadow();
+    if !on && !quality.is_changed() {
+        return;
+    }
+    let me = eye.translation;
+    let side = S as f32;
+    for (k, col) in &chunks.done {
+        for (level, kinds) in col.parts.iter().enumerate() {
+            for s in SODS {
+                let Some(mut t) = kinds[s.0].and_then(|e| all.get_mut(e).ok()) else { continue };
+                let base = Vec3::new(k.0 as f32, level as f32, k.1 as f32) * side;
+                let at = |x: f32, z: f32| if on { sunk(s, (base.x + x * side - me.x).hypot(base.z + z * side - me.z)) } else { 0.0 };
+                let (a, b, c, d) = (at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0), at(1.0, 1.0));
+                let (gx, gz) = ((b + d - a - c) / 2.0 / side, (c + d - a - b) / 2.0 / side);
+                let low = (a + b + c + d) / 4.0 - (gx + gz) * side / 2.0;
+                let want = Transform { translation: base - Vec3::Y * low, rotation: Quat::from_rotation_arc(Vec3::Y, Vec3::new(gx, 1.0, gz).normalize()), scale: Vec3::ONE };
+                if want.translation.distance_squared(t.translation) > 1e-6 {
+                    *t = want;
+                }
+            }
+        }
     }
 }
 
@@ -457,7 +507,7 @@ fn clear(mut commands: Commands, mut chunks: ResMut<Chunks>) {
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Chunks>().add_systems(Update, update.run_if(in_state(Phase::Play))).add_systems(OnExit(Phase::Play), clear);
+    app.init_resource::<Chunks>().add_systems(Update, (update, sink).chain().run_if(in_state(Phase::Play))).add_systems(OnExit(Phase::Play), clear);
 }
 
 #[cfg(test)]

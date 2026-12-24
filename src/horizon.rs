@@ -28,8 +28,9 @@ pub const FAR: f32 = 9000.0;
 const PART: f32 = 1024.0;
 /// Поля и рощи складываются из таких квадратов, м.
 const LOT: i32 = 64;
-/// На таком расстоянии от стены деревья ещё отбрасывают тень.
+/// На таком расстоянии от стены деревья ещё отбрасывают тень, а до такого стоят ветками, как в городе.
 const SHADED: f32 = 110.0;
+const BOUGHS: f32 = 260.0;
 
 fn hash(x: i32, z: i32, salt: u32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77) ^ salt.wrapping_mul(0xC2B2_AE3D);
@@ -244,16 +245,17 @@ fn field(rim: &Rim, i: i32, j: i32) -> Field {
     let (i, j) = (i.rem_euclid(4) / 2, j.rem_euclid(4) / 2);
     let strip = if hash(a, b, rim.salt) & 1 == 0 { i } else { j + 2 };
     match dice(a * 5 + strip, b * 7 + strip, rim.salt + 9) {
-        r if r < 0.44 => Field::Meadow,
-        r if r < 0.72 => Field::Plough,
+        r if r < 0.52 => Field::Meadow,
+        r if r < 0.70 => Field::Plough,
         _ => Field::Fallow,
     }
 }
 
 const SOLID: u8 = 0;
 const WATER: u8 = 1;
-/// Деревья, которые отбрасывают тень.
+/// Ветки: те, что отбрасывают тень, и те, что нет.
 const TREES: u8 = 2;
+const BRUSH: u8 = 3;
 /// Куски картинки по месту и виду. Вершины отсчитаны от угла куска.
 #[derive(Default)]
 struct Parts(BTreeMap<(i32, i32, u8), Buf>);
@@ -267,10 +269,10 @@ impl Parts {
         self.0.entry((x as i32, z as i32, kind)).or_default().patch(q.map(|q| std::array::from_fn(|i| q.0[i] - o[i])), q.map(|q| q.1), q.map(|q| q.2), q.map(|q| q.3));
     }
     /// Плоская грань, развёртка по ней самой. Обход против часовой стрелки, если смотреть со стороны n.
-    fn flat(&mut self, p: [V3; 4], n: V3, layer: L, ao: u8) {
+    fn flat(&mut self, p: [V3; 4], n: V3, layer: L, sky: u8) {
         let s = layer.span();
         let uv = |p: V3| if n[1].abs() > 0.5 { [p[0] / s, p[2] / s] } else { [(p[0] * n[2].abs() + p[2] * n[0].abs()) / s, -p[1] / s] };
-        self.put(SOLID, p.map(|p| (p, n, uv(p), [240, 0, ao, layer as u8])));
+        self.put(SOLID, p.map(|p| (p, n, uv(p), [sky, 0, 255, layer as u8])));
     }
 }
 
@@ -290,10 +292,9 @@ fn ground(rim: &Rim, out: &mut Parts) {
                 };
                 let n = [normal(u, v), normal(u, v + s), normal(u + s, v + s), normal(u + s, v)];
                 let kind = field(rim, u.div_euclid(LOT), v.div_euclid(LOT));
-                // Песок у самой воды.
-                let sand = outside(p[0][0], p[0][2]) < 700.0 && p.iter().any(|p| p[1] < POND + 0.35);
-                let layer = if sand { L::Sand } else { kind.layer() };
-                let light = [if kind.wood() { 150 } else { 240 }, 0, 255, layer as u8];
+                let layer = kind.layer();
+                // Под лесом темно, пашня глуше луга.
+                let light = [if kind.wood() { 120 } else if kind == Field::Plough { 170 } else { 240 }, 0, 255, layer as u8];
                 out.put(SOLID, std::array::from_fn(|k| (p[k], n[k], [p[k][0] / layer.span(), p[k][2] / layer.span()], light)));
             }
         }
@@ -313,6 +314,15 @@ fn canopy(x: f32, z: f32, wide: f32, salt: u32) -> f32 {
     top
 }
 
+/// Опушка неровная: край леса сдвинут туда-сюда, у соседних квадратов одинаково.
+fn ragged(rim: &Rim, u: f32, v: f32) -> [f32; 2] {
+    let [x, z] = rim.bend(u, v);
+    // Мелкая волна только там, где клетка полога мельче неё.
+    let fine = 1.0 - smooth(250.0, 900.0, outside(u, v));
+    let push = |salt: u32| (noise(u / 28.0, v / 28.0, rim.salt + salt) - 0.5) * 11.0 * fine + (noise(u / 140.0, v / 140.0, rim.salt + salt + 1) - 0.5) * 40.0;
+    [x + push(40), z + push(42)]
+}
+
 /// Лес сплошным пологом, у опушки стеной до земли. Внутри никто не бывает.
 fn woods(rim: &Rim, out: &mut Parts) {
     let (e, n) = (RINGS[RINGS.len() - 1].1 / LOT, NX / LOT);
@@ -326,10 +336,22 @@ fn woods(rim: &Rim, out: &mut Parts) {
         let (step, wide) = if d < 420.0 { (4.0, 8.0) } else if d < 1000.0 { (8.0, 12.0) } else if d < 2200.0 { (16.0, 24.0) } else { (32.0, 44.0) };
         let m = (LOT as f32 / step) as i32;
         // Сосны выше.
-        let (layer, grow) = if kind == Field::Pines { (L::Pine as u8, 1.35) } else { (L::Leaves as u8, 1.0) };
+        let pines = kind == Field::Pines;
+        // Листва слоем `Hedge`, он темнее `Leaves`: рядом кроны затеняют сами себя, а здесь теней уже нет.
+        let (grow, layer) = if pines { (1.35, L::Pine as u8) } else { (1.0, L::Hedge as u8) };
+        let near = |a: i32, b: i32| field(rim, i + a, j + b).wood();
+        // Насколько узел у края леса: там полог ниже.
+        let open: [bool; 9] = std::array::from_fn(|k| !near(k as i32 % 3 - 1, k as i32 / 3 - 1));
         let top = |u: f32, v: f32| -> V3 {
-            let [x, z] = rim.bend(u, v);
-            [x, rim.high(x, z) + canopy(x, z, wide, rim.salt + 20) * grow, z]
+            let [x, z] = ragged(rim, u, v);
+            let (a, b) = (((u - u0) / LOT as f32).clamp(0.0, 1.0), ((v - v0) / LOT as f32).clamp(0.0, 1.0));
+            let to = (0..9).filter(|k| open[*k as usize]).map(|k| {
+                let (di, dj) = (k % 3 - 1, k / 3 - 1);
+                let far = |d: i32, a: f32| if d < 0 { a } else if d > 0 { 1.0 - a } else { 0.0 };
+                far(di, a).max(far(dj, b)) * LOT as f32
+            });
+            let edge = smooth(0.0, 15.0, to.fold(99.0, f32::min));
+            [x, rim.high(x, z) + canopy(x, z, wide, rim.salt + 20) * grow * (0.62 + 0.38 * edge), z]
         };
         let point = |a: i32, b: i32| -> Dot {
             let (u, v) = (u0 + a as f32 * step, v0 + b as f32 * step);
@@ -339,7 +361,9 @@ fn woods(rim: &Rim, out: &mut Parts) {
             let lean = [h & 63, h >> 6 & 63].map(|v| (v as f32 / 63.0 - 0.5) * 0.7);
             // В просветах между кронами темнее.
             let deep = (((l + r + f + k) / 4.0 - p[1]).max(0.0) / 3.0).min(1.0);
-            (p, Vec3::new((l - r) / step + lean[0], 1.0, (f - k) / step + lean[1]).normalize().into(), [p[0] / 2.0, p[2] / 2.0], [(236.0 - 70.0 * deep) as u8, 0, (235.0 - 130.0 * deep) as u8, layer])
+            // Лес не одного тона: где-то старше, где-то реже.
+            let tone = 0.55 + 0.45 * noise(p[0] / 75.0, p[2] / 75.0, rim.salt + 24) + 0.2 * (dice(p[0] as i32, p[2] as i32, 6) - 0.5);
+            (p, Vec3::new((l - r) / step + lean[0], 1.0, (f - k) / step + lean[1]).normalize().into(), [p[0] / 2.0, p[2] / 2.0], [(238.0 - 60.0 * deep) as u8, 0, ((240.0 - 130.0 * deep) * tone) as u8, layer])
         };
         let grid: Vec<Dot> = (0..=m).flat_map(|b| (0..=m).map(move |a| (a, b))).map(|(a, b)| point(a, b)).collect();
         let at = |a: i32, b: i32| grid[(b * (m + 1) + a) as usize];
@@ -347,7 +371,7 @@ fn woods(rim: &Rim, out: &mut Parts) {
             out.put(SOLID, [at(a, b), at(a, b + 1), at(a + 1, b + 1), at(a + 1, b)]);
         }
         for (di, dj) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-            if field(rim, i + di, j + dj).wood() {
+            if near(di, dj) {
                 continue;
             }
             let n = Vec3::new(di as f32, 0.0, dj as f32);
@@ -364,18 +388,72 @@ fn woods(rim: &Rim, out: &mut Parts) {
                     let p = [q.0[0], rim.high(q.0[0], q.0[2]) - 2.0, q.0[2]];
                     (p, n.into(), uv(p), [150, 0, 60, layer])
                 };
-                let high = |q: Dot| (q.0, (n + Vec3::Y * 0.5 + Vec3::from(q.1) * 0.4).normalize().into(), uv(q.0), [215, 0, 190, layer]);
+                let high = |q: Dot| (q.0, (n + Vec3::Y * 0.5 + Vec3::from(q.1) * 0.4).normalize().into(), uv(q.0), [215, 0, 150, layer]);
                 out.put(SOLID, [low(a), low(b), high(b), high(a)]);
+            }
+            // Перед опушкой стоят отдельные деревья, стены леса за ними не видно.
+            let every = if d < BOUGHS { 5.0 } else if d < 1300.0 { 9.0 } else { continue };
+            for k in 0..(LOT as f32 / every) as i32 {
+                let r = |n: u32| dice(i * 97 + k, j * 89 + di * 3 + dj, rim.salt + 50 + n);
+                let (s, o) = ((k as f32 + r(0)) * every, 1.0 - 5.0 * r(1));
+                let (u, v) = match (di, dj) {
+                    (-1, _) => (u0 + o, v0 + s),
+                    (1, _) => (u0 + LOT as f32 - o, v0 + s),
+                    (_, -1) => (u0 + s, v0 + o),
+                    _ => (u0 + s, v0 + LOT as f32 - o),
+                };
+                let [x, z] = ragged(rim, u, v);
+                tree(out, [x, rim.high(x, z) - 0.3, z], (8.0 + 5.0 * r(2)) * grow, pines, i * 31 + j * 7 + k, d);
             }
         }
     }
 }
 
-/// Отдельное дерево: крона неровным шаром или конусом и ствол.
-fn tree(out: &mut Parts, at: V3, size: f32, pine: bool, salt: i32, near: bool) {
-    let kind = if near { TREES } else { SOLID };
-    let layer = if pine { L::Pine } else { L::Leaves } as u8;
-    let (round, rows) = if near { (8, 5) } else { (6, 4) };
+/// Дерево ветками, как в городе вблизи.
+fn boughs(out: &mut Parts, at: V3, size: f32, pine: bool, salt: i32, kind: u8) {
+    let count = if pine { 64 } else { 58 };
+    for k in 0..count {
+        let r = |n: i32| dice(salt * 7 + n, k, 21);
+        let turn = k as f32 * 2.4 + r(0);
+        let (s, c) = turn.sin_cos();
+        let t = (k as f32 + 0.5) / count as f32;
+        // Ель сужается кверху, у лиственного ветки по шару, часть — внутри него.
+        let (mid, n) = if pine {
+            let wide = 0.25 * size * (1.0 - t).powf(0.8) * (0.55 + 0.45 * r(1));
+            ([at[0] + c * wide, at[1] + size * (0.17 + 1.02 * t), at[2] + s * wide], Vec3::new(c, 0.7, s))
+        } else {
+            let (y, deep) = (1.0 - 2.0 * t, 0.62 + 0.38 * r(1).sqrt());
+            let flat = (1.0 - y * y).sqrt() * deep;
+            ([at[0] + c * flat * size * 0.33, at[1] + size * (0.62 + 0.33 * y * deep), at[2] + s * flat * size * 0.33], Vec3::new(c * flat, y * 0.8 + 0.5, s * flat))
+        };
+        let n: V3 = n.normalize_or(Vec3::Y).into();
+        let half = size * if pine { 0.115 } else { 0.125 } * (0.85 + 0.4 * r(2));
+        // Плоскость ветки: у ели лапа свисает наружу, у лиственного стоит как попало.
+        let (side, up) = if pine {
+            (Vec3::new(-s, 0.0, c), Vec3::new(c, -0.45 - 0.3 * r(3), s).normalize())
+        } else {
+            let (a, tilt) = (r(3) * TAU, (r(4) - 0.5) * 1.8);
+            (Vec3::new(a.cos(), 0.0, a.sin()), Vec3::new(-a.sin() * tilt.sin(), tilt.cos(), a.cos() * tilt.sin()))
+        };
+        let dot = |a: f32, b: f32| -> Dot {
+            let p = Vec3::from(mid) + (side * a + up * b) * half;
+            let high = ((p.y - at[1]) / size).clamp(0.2, 1.0);
+            (p.into(), n, [(a + 1.0) / 2.0, (1.0 - b) / 2.0], [(170.0 + 70.0 * high) as u8, 0, (60.0 + 185.0 * high) as u8, if pine { L::Twig } else { L::Sprig } as u8])
+        };
+        let q = [dot(-1.0, -1.0), dot(1.0, -1.0), dot(1.0, 1.0), dot(-1.0, 1.0)];
+        out.put(kind, q);
+        out.put(kind, [q[1], q[0], q[3], q[2]]);
+    }
+}
+
+/// Отдельное дерево в d метрах от стены: рядом ветками, вдали крона неровным шаром или конусом.
+fn tree(out: &mut Parts, at: V3, size: f32, pine: bool, salt: i32, d: f32) {
+    let kind = if d < SHADED { TREES } else if d < BOUGHS { BRUSH } else { SOLID };
+    if kind != SOLID {
+        boughs(out, at, size, pine, salt, kind);
+    }
+    let layer = if pine { L::Pine } else { L::Hedge } as u8;
+    let (round, rows) = if d < 700.0 { (7, 5) } else { (5, 4) };
     let (foot, tall, wide) = if pine { (0.16 * size, 1.1 * size, 0.24 * size) } else { (0.24 * size, 0.76 * size, 0.36 * size) };
     let point = |a: i32, b: i32| -> Dot {
         let t = b as f32 / rows as f32;
@@ -384,9 +462,9 @@ fn tree(out: &mut Parts, at: V3, size: f32, pine: bool, salt: i32, near: bool) {
         let turn = (a as f32 + 0.5 * (b & 1) as f32) / round as f32;
         let (s, c) = (turn * TAU).sin_cos();
         let p = [at[0] + c * r, at[1] + foot + t * tall, at[2] + s * r];
-        (p, Vec3::new(c, (t - 0.35) * 1.6, s).normalize().into(), [turn * wide * 3.0, -t * tall / 2.0], [(180.0 + 60.0 * t) as u8, 0, (110.0 + 145.0 * t) as u8, layer])
+        (p, Vec3::new(c, (t - 0.35) * 1.6, s).normalize().into(), [turn * wide * 3.0, -t * tall / 2.0], [(180.0 + 60.0 * t) as u8, 0, (70.0 + 120.0 * t) as u8, layer])
     };
-    for (a, b) in (0..rows * round).map(|k| (k % round, k / round)) {
+    for (a, b) in (0..rows * round).filter(|_| kind == SOLID).map(|k| (k % round, k / round)) {
         out.put(kind, [point(a + 1, b), point(a, b), point(a, b + 1), point(a + 1, b + 1)]);
     }
     let r = 0.022 * size;
@@ -429,7 +507,7 @@ fn trees(rim: &Rim, out: &mut Parts) {
             continue;
         }
         let pine = noise(x / 480.0, z / 480.0, rim.salt + 7) > 0.55;
-        tree(out, [x, rim.high(x, z) - 0.3, z], 9.0 + 6.0 * dice(u, v, rim.salt + 14), pine, u * 3 + v, d < SHADED);
+        tree(out, [x, rim.high(x, z) - 0.3, z], 9.0 + 6.0 * dice(u, v, rim.salt + 14), pine, u * 3 + v, d);
     }
 }
 
@@ -451,7 +529,7 @@ fn roads(rim: &Rim, out: &mut Parts) {
                 on(rim, u, v).map_or([0.0; 3], |p| [p[0], p[1] + lift, p[2]])
             };
             for (a, b, layer) in [(-4.6, -3.4, L::Gravel), (-3.4, 3.4, L::Asphalt), (3.4, 4.6, L::Gravel)] {
-                out.flat(face_up(side, [p(t + 0.01, a), p(t + 0.01, b), p(t + s, b), p(t + s, a)]), [0.0, 1.0, 0.0], layer, 255);
+                out.flat(face_up(side, [p(t, a), p(t, b), p(t + s, b), p(t + s, a)]), [0.0, 1.0, 0.0], layer, 225);
             }
             t += s;
         }
@@ -482,7 +560,7 @@ fn house(out: &mut Parts, o: V3, [w, d]: [f32; 2], turn: bool, wall: L, roof: L)
     };
     for s in [-1.0f32, 1.0] {
         // Длинная стена, торец с фронтоном, скат.
-        out.flat([at(s * w, -2.0, s * d), at(s * w, -2.0, -s * d), at(s * w, eave, -s * d), at(s * w, eave, s * d)], way(s, 0.0, 0.0), wall, 235);
+        out.flat([at(s * w, -2.0, s * d), at(s * w, -2.0, -s * d), at(s * w, eave, -s * d), at(s * w, eave, s * d)], way(s, 0.0, 0.0), wall, 225);
         out.flat([at(-s * w, -2.0, s * d), at(s * w, -2.0, s * d), at(s * w, eave, s * d), at(-s * w, eave, s * d)], way(0.0, 0.0, s), wall, 235);
         out.flat([at(-s * w, eave, s * d), at(s * w, eave, s * d), at(0.0, top, s * d), at(0.0, top, s * d)], way(0.0, 0.0, s), wall, 235);
         let (x, y, z) = (s * (w + 0.5), eave - 0.4, s * (d + 0.5));
@@ -496,9 +574,40 @@ fn house(out: &mut Parts, o: V3, [w, d]: [f32; 2], turn: bool, wall: L, roof: L)
     }
 }
 
-/// Зеркало реки лентой: края спрятаны в берегах.
+/// Точка нарисованной земли под местом (x, z).
+fn under(rim: &Rim, x: f32, z: f32) -> Option<V3> {
+    let (mut u, mut v) = (x, z);
+    for _ in 0..4 {
+        let [a, b] = rim.bend(u, v);
+        (u, v) = (u + x - a, v + z - b);
+    }
+    on(rim, u, v)
+}
+
+/// Зеркало реки лентой: края спрятаны в берегах. Вдоль воды полоса песка по самой земле.
 fn water(rim: &Rim, out: &mut Parts) {
     for s in &rim.streams {
+        // Дальше полосу не разглядеть, а клетка земли крупнее её самой.
+        let mut t = 0.0f32;
+        while t < 760.0 {
+            let long = if t < 190.0 { 2.0 } else { 6.0 };
+            let line = |t: f32, side: f32, r: f32| {
+                let shift = 1.6 * (noise(t / 7.0, side * 9.0, rim.salt + 60) - 0.5) * r.clamp(0.0, 1.0);
+                // Поперёк русла, а не вдоль края: на наклонном полоса иначе сузится.
+                let k = (s.mid(t + 4.0) - s.mid((t - 4.0).max(0.0))) / 8.0;
+                let off = side * (s.wide(t) + r + shift) * (1.0 + k * k).sqrt();
+                let [x, z] = beside(s.side, t, s.mid(t) + off);
+                under(rim, x, z).map_or([x, POND - 1.0, z], |p| [x, p[1] + 0.05 + t * 0.0006, z])
+            };
+            for side in [-1.0f32, 1.0] {
+                for (a, b) in [(-1.6, 0.2), (0.2, 2.0), (2.0, 3.6)] {
+                    let q = [line(t, side, a), line(t, side, b), line(t + long, side, b), line(t + long, side, a)];
+                    let q = if side < 0.0 { [q[1], q[0], q[3], q[2]] } else { q };
+                    out.flat(face_up(s.side, q), [0.0, 1.0, 0.0], L::Sand, 215);
+                }
+            }
+            t += long;
+        }
         let mut t = 0.0f32;
         while t < RINGS[RINGS.len() - 1].1 as f32 - 200.0 {
             let long = 8.0 + t * 0.02;
@@ -555,7 +664,11 @@ fn build(mut commands: Commands, mut h: ResMut<Horizon>, s: Res<Session>, q: Res
     h.task = None;
     for ((x, z, kind), (m, aabb)) in ready {
         let mut e = commands.spawn((Beyond, Mesh3d(meshes.add(m)), aabb, Transform::from_xyz(x as f32 * PART, 0.0, z as f32 * PART)));
-        if kind == WATER { e.insert(MeshMaterial3d(looks.water.clone())) } else { e.insert(MeshMaterial3d(looks.solid.clone())) };
+        match kind {
+            WATER => e.insert(MeshMaterial3d(looks.water.clone())),
+            SOLID => e.insert(MeshMaterial3d(looks.solid.clone())),
+            _ => e.insert(MeshMaterial3d(looks.cut.clone())),
+        };
         if kind != TREES {
             e.insert(NotShadowCaster);
         }
@@ -600,7 +713,8 @@ mod tests {
             let quads: usize = parts.0.values().map(Buf::quads).sum();
             println!("номер {seed}: граней {quads}, кусков {}, {:.0} мс, вода {:?}", parts.0.len(), t.elapsed().as_secs_f32() * 1000.0, rim.streams);
             assert!(quads < 700_000);
-            for ((x, z, kind), b) in &parts.0 {
+            // Ветки видны с двух сторон, у них лица нет.
+            for ((x, z, kind), b) in parts.0.iter().filter(|p| p.0.2 < TREES) {
                 let o = Vec3::new(*x as f32 * PART, 0.0, *z as f32 * PART);
                 for t in b.index.chunks(3) {
                     let [p, q, r] = [t[0], t[1], t[2]].map(|i| Vec3::from(b.pos[i as usize]));

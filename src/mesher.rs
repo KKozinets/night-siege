@@ -41,6 +41,8 @@ pub struct Region {
     /// Дома рядом и достаток их квартала: 0 бедно, 1 обычно, 2 богато.
     homes: Vec<(Rect, u8)>,
     marks: Vec<(Cell, Mark)>,
+    /// Трава «Очень далеко»: 0 — не здесь, 1 — только редкие пучки, которые видно издалека, 2 — вся.
+    pub sod: u8,
 }
 
 pub(crate) fn at(x: i32, y: i32, z: i32) -> usize {
@@ -55,7 +57,7 @@ impl Region {
     }
     /// Место столба пока без блоков: их снимает с копии мира `fill` уже в фоне.
     pub fn plot(x: i32, z: i32) -> Self {
-        Region { x, z, b: vec![], cars: vec![], trunks: vec![], homes: vec![], marks: vec![] }
+        Region { x, z, b: vec![], cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0 }
     }
     pub fn fill(mut self, w: &World) -> Self {
         let mut b = Vec::with_capacity((W * W * NY) as usize);
@@ -309,6 +311,8 @@ pub struct ChunkMesh {
     pub cut: Buf,
     pub clear: Buf,
     pub grass: Buf,
+    /// Редкие пучки травы «Очень далеко», второй и третий ярус: они остаются, когда густой `grass` уже ушёл в землю.
+    pub thin: [Buf; 2],
     /// Её вершины несут своё, см. `shore`.
     pub water: Buf,
 }
@@ -775,6 +779,9 @@ fn leaf(b: &mut Buf, p: [V3; 4], n: V3, tint: [[u8; 4]; 4]) {
     b.quad(back.map(|i| p[i]), n, back.map(|i| UV[i]), back.map(|i| tint[i]));
 }
 
+/// Доля пучков травы «Очень далеко», которые растут только рядом.
+const THICK: f32 = 0.62;
+
 /// Деревья и трава вблизи: ветки вместо кубов листвы, круглые стволы, пучки травы.
 /// `lite` — простой набор: в глубине кроны веток нет, стволы гранёные.
 fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: bool, m: &mut ChunkMesh) {
@@ -933,6 +940,7 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                     // Густо на газонах пятнами, редко в щелях плитки и на гравии.
                     let patch = ((x as f32 * 0.21).sin() + (z as f32 * 0.17 + 1.3).sin() + (x as f32 * 0.09 - z as f32 * 0.13).sin()) / 3.0;
                     let count = match b {
+                        B::Grass if r.sod > 0 => (4.2 + patch * 2.6 + rnd.f()) as i32,
                         B::Grass => (2.4 + patch * 2.2 + rnd.f()) as i32,
                         B::Moss | B::Dirt => i32::from(rnd.chance(0.35)),
                         B::Gravel => i32::from(rnd.chance(0.07)),
@@ -949,18 +957,23 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                     for _ in 0..count {
                         let (h, w) = (if b == B::Grass { 0.30 + 0.34 * rnd.f() + 0.16 * patch.max(0.0) } else { 0.2 + 0.2 * rnd.f() }, 0.36 + 0.14 * rnd.f());
                         let (at, turn) = ([rnd.f(), rnd.f()], rnd.f() * tau);
+                        let tier = if r.sod == 0 { 0.0 } else { rnd.f() };
+                        if r.sod == 1 && tier < THICK {
+                            continue;
+                        }
                         // Корни уходят в землю.
                         let mid = [o[0] + at[0], o[1] + 0.96 + k.lift(c, at[0], at[1]), o[2] + at[1]];
                         if k.lost(r, c, at[0], at[1]) {
                             continue;
                         }
+                        let to = if tier < THICK { &mut m.grass } else { &mut m.thin[usize::from(tier > 0.82)] };
                         for a in [turn, turn + tau / 4.0] {
                             let (sx, sz) = (a.cos() * w, a.sin() * w);
                             // Верх пучка чуть завален.
                             let (lx, lz) = ((rnd.f() - 0.5) * 0.2, (rnd.f() - 0.5) * 0.2);
                             let p = [[mid[0] - sx, mid[1], mid[2] - sz], [mid[0] + sx, mid[1], mid[2] + sz], [mid[0] + sx + lx, mid[1] + h, mid[2] + sz + lz], [mid[0] - sx + lx, mid[1] + h, mid[2] - sz + lz]];
                             let tint = |t: u8| [sky * 20, lamp * 20, t, L::Tuft as u8];
-                            leaf(&mut m.grass, p, [0.0, 1.0, 0.0], [tint(120), tint(120), tint(255), tint(255)]);
+                            leaf(to, p, [0.0, 1.0, 0.0], [tint(120), tint(120), tint(255), tint(255)]);
                         }
                     }
                 }
@@ -970,8 +983,8 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
 }
 
 /// Деревья вдали: крона — гладкое облако по сетке вдвое крупнее блоков, ствол — четыре грани на всю высоту.
-/// Граней меньше, чем у кубов листвы, а ступенек на краю нет.
-fn grove(r: &Region, l: &Light, level: usize, m: &mut ChunkMesh) {
+/// Граней меньше, чем у кубов листвы, а ступенек на краю нет. dusk — кроны темнее: теней там уже нет, а рядом листья затеняют друг друга.
+fn grove(r: &Region, l: &Light, level: usize, dusk: bool, m: &mut ChunkMesh) {
     const N: usize = (S / 2) as usize + 3;
     // Сколько листвы в кубике 2×2×2, при котором в нём уже крона.
     const EDGE: f32 = 0.32;
@@ -1039,12 +1052,12 @@ fn grove(r: &Region, l: &Light, level: usize, m: &mut ChunkMesh) {
                     let ring = if p { ring } else { [ring[1], ring[0], ring[3], ring[2]] };
                     let inner = base(if p { g } else { e });
                     let pine = (0..8).filter(|k| r.get([inner[0] + (k & 1), inner[1] + (k >> 1 & 1), inner[2] + (k >> 2 & 1)]) == B::Pine).count() > 0;
-                    let layer = if pine { L::Pine } else { L::Leaves };
+                    let layer = if pine { L::Pine } else if dusk && hash(inner.map(|v| v >> 2)) & 7 > 0 { L::Hedge } else { L::Leaves };
                     let tint = ring.map(|(p, n)| {
                         // Свет берём снаружи кроны.
                         let c = std::array::from_fn(|i| (p[i] + n[i] * 1.6 + o[i] as f32).floor() as i32);
                         let (sky, lamp) = l.of(r, c);
-                        [sky * 20, lamp * 20, (175.0 + 80.0 * n[1].clamp(-1.0, 1.0)) as u8, layer as u8]
+                        [sky * 20, lamp * 20, ((175.0 + 80.0 * n[1].clamp(-1.0, 1.0)) * if dusk { 0.7 } else { 1.0 }) as u8, layer as u8]
                     });
                     let dir = a * 2 + usize::from(!p);
                     m.cut.patch(ring.map(|v| v.0), ring.map(|v| v.1), ring.map(|v| spread_uv(v.0, dir, layer.span())), tint);
@@ -1160,9 +1173,9 @@ pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; 
         relief::build(r, &l, &k, level, detail, rich, &mut m);
         shore::build(r, &l, level, detail, lite, &mut m);
         if detail > Detail::Far {
-            plants(r, &l, &k, level, detail == Detail::Lush, lite, &mut m);
+            plants(r, &l, &k, level, detail == Detail::Lush || r.sod > 0, lite, &mut m);
         } else {
-            grove(r, &l, level, &mut m);
+            grove(r, &l, level, detail == Detail::Vast, &mut m);
         }
         if trim != Trim::None {
             finish(r, &l, &rooms, level, trim, &mut m);
@@ -1184,7 +1197,7 @@ pub(crate) mod tests {
                 b.extend((0..NY).map(|y| f([x, y, z])));
             }
         }
-        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], homes: vec![], marks: vec![] }
+        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0 }
     }
     fn list(r: &Region, level: usize) -> Vec<Face> {
         let l = Light::new(r);
@@ -1288,7 +1301,7 @@ pub(crate) mod tests {
             let edge = c[0].rem_euclid(9) == 0 || c[2].rem_euclid(9) == 0;
             if c[1] <= 8 || c[1] % 4 == 0 && c[1] < 40 { B::Floor } else if c[1] < 40 && edge && c[1] % 4 != 2 { B::Brick } else { B::Air }
         };
-        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], homes: vec![], marks: vec![] }, region(house)] {
+        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0 }, region(house)] {
             for level in 0..LEVELS {
                 let v = list(&r, level);
                 let c = cells(&v);
