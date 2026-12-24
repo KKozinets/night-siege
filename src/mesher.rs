@@ -44,6 +44,8 @@ pub struct Region {
     marks: Vec<(Cell, Mark)>,
     /// Трава «Очень далеко»: 0 — не здесь, 1 — только редкие пучки, которые видно издалека, 2 — вся.
     pub sod: u8,
+    /// «Подробные» модели: вблизи машины рисуются со всеми деталями.
+    pub models: bool,
 }
 
 pub(crate) fn at(x: i32, y: i32, z: i32) -> usize {
@@ -58,7 +60,7 @@ impl Region {
     }
     /// Место столба пока без блоков: их снимает с копии мира `fill` уже в фоне.
     pub fn plot(x: i32, z: i32) -> Self {
-        Region { x, z, b: vec![], cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0 }
+        Region { x, z, b: vec![], cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0, models: false }
     }
     pub fn fill(mut self, w: &World) -> Self {
         let mut b = Vec::with_capacity((W * W * NY) as usize);
@@ -1177,7 +1179,7 @@ pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; 
         let mut m = ChunkMesh::default();
         faces(r, &l, &k, &rooms, level, detail, &shut, |f| emit(&mut m, f));
         shapes(r, &l, &k, level, detail, trim, lite, &shut, &mut m);
-        autos(r, &l, level, if !fine { Lod::Far } else if rich { Lod::Full } else { Lod::Plain }, &mut m);
+        autos(r, &l, level, if !fine { Lod::Far } else if r.models && matches!(trim, Trim::Full(_)) { Lod::Rich } else if rich { Lod::Full } else { Lod::Plain }, &mut m);
         relief::build(r, &l, &k, level, detail, rich, &mut m);
         shore::build(r, &l, level, detail, lite, &mut m);
         if detail > Detail::Far {
@@ -1218,7 +1220,7 @@ pub(crate) mod tests {
                 b.extend((0..NY).map(|y| f([x, y, z])));
             }
         }
-        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0 }
+        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0, models: false }
     }
     fn list(r: &Region, level: usize) -> Vec<Face> {
         let l = Light::new(r);
@@ -1322,7 +1324,7 @@ pub(crate) mod tests {
             let edge = c[0].rem_euclid(9) == 0 || c[2].rem_euclid(9) == 0;
             if c[1] <= 8 || c[1] % 4 == 0 && c[1] < 40 { B::Floor } else if c[1] < 40 && edge && c[1] % 4 != 2 { B::Brick } else { B::Air }
         };
-        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0 }, region(house)] {
+        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0, models: false }, region(house)] {
             for level in 0..LEVELS {
                 let v = list(&r, level);
                 let c = cells(&v);
