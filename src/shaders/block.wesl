@@ -8,7 +8,7 @@ import bevy_pbr::render::{
 @if(!PLAIN) import bevy_pbr::render::mesh_view_bindings::{view, lights};
 @if(!PLAIN) import night_siege::shaders::heaven::rings;
 import night_siege::shaders::trace::{colors, colors_sampler, noise};
-@if(TRACE) import night_siege::shaders::trace::{cone, facts, mirror as reflected};
+@if(TRACE) import night_siege::shaders::trace::{cells, cone, facts, mirror as reflected};
 @if(GLOW) import night_siege::shaders::trace::{glow_at, sunlit};
 @if(TRACE) import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND};
 @if(PLAIN) import bevy_pbr::render::{
@@ -55,6 +55,31 @@ fn ground(uv: vec2<f32>, layer: i32, p: vec3<f32>) -> Ground {
         return Ground(code >> 2u, layer, by, own, 1.0 - k);
     }
     return Ground(layer, code >> 2u, own, by, k);
+}
+/// Где ниже: туда стекает вода. Шум повёрнут и сдвинут сам собой, иначе края луж идут по его клеткам, как по линейке.
+fn hollow(p: vec3<f32>) -> f32 {
+    let r = vec2(0.80 * p.x - 0.60 * p.z, 0.60 * p.x + 0.80 * p.z);
+    let w = vec2(noise(vec3(r * 0.71, 3.0)), noise(vec3(r * 0.71 + 19.0, 8.0))) - 0.5;
+    let q = r + w * 2.2;
+    let s = vec2(0.28 * q.x - 0.96 * q.y, 0.96 * q.x + 0.28 * q.y);
+    return noise(vec3(q * 0.23 + 11.0, 0.5)) * 0.60 + noise(vec3(s * 0.9, 1.5)) * 0.27 + noise(vec3((r + w * 0.5) * 3.1, 2.5)) * 0.10 + noise(vec3(s * 11.0, 4.5)) * 0.03;
+}
+@if(TRACE)
+/// Как держит воду земля вокруг точки, плавно от клетки к клетке: у травы и бордюра лужа сходит на нет, а не обрывается по шву.
+fn bowl(p: vec3<f32>, own: f32) -> f32 {
+    let y = i32(floor(p.y - 0.1));
+    let q = p.xz - 0.5;
+    let i = floor(q);
+    let f = q - i;
+    var k = vec4(own);
+    for (var n = 0; n < 4; n++) {
+        let c = vec2<i32>(i) + vec2(n & 1, n >> 1u);
+        let look = textureLoad(facts, vec2(i32(textureLoad(cells, vec3(c.x, y, c.y), 0).r), 0), 0);
+        if look.y == 1.0 {
+            k[n] = textureLoad(facts, vec2(i32(look.x) & 255, 2), 0).y;
+        }
+    }
+    return min(own, mix(mix(k.x, k.y, f.x), mix(k.z, k.w, f.x), f.y));
 }
 /// Наклон нормали по осям развёртки: вправо и вниз по грани.
 fn tilt(n: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
@@ -247,15 +272,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             rough = mix(rough, 0.95, dirt);
         } else if basin > 0.0 && n.y > 0.5 {
             // Лужи и мокрый асфальт в низинах.
-            let low = noise(p * 0.23 + 11.0) * 0.62 + noise(p * 0.9) * 0.28 + noise(p * 3.1) * 0.10;
+            let low = hollow(p);
             // В дождь мокрое всё, а луж больше.
             let wet = max(smoothstep(0.62, 0.74, low), air.x) * open;
             var brim = 0.755 - 0.17 * air.x;
             @if(TRACE) {
                 // На земле и крышах луж меньше, на скате воды нет.
-                brim += (1.0 - basin) * 0.12 + 0.6 * smoothstep(0.999, 0.985, n.y);
+                brim += (1.0 - basin) * 0.12 + (basin - bowl(p, basin)) * 0.5 + 0.6 * smoothstep(0.999, 0.985, n.y);
             }
-            pool = smoothstep(brim, brim + 0.012, low) * open;
+            pool = smoothstep(brim, brim + 0.022, low) * open;
             damp = wet * smoothstep(0.9, 0.98, n.y) * mix(0.35, 1.0, air.x);
             c *= 1.0 - 0.45 * wet;
             // Край лужи темнее: там асфальт напитался водой.

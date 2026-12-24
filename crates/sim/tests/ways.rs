@@ -725,3 +725,18 @@ fn branches_do_not_stop_a_climber() {
     }
     assert!(tried > 100, "склонов под елями {tried}");
 }
+
+/// Из квартиры выходят рукой: замок отпирают изнутри тихо, а с площадки та же дверь по-прежнему заперта.
+#[test]
+fn locks_open_by_hand_from_inside() {
+    let mut g = game(5);
+    for (b, out) in [(B::Locked, Gate::Lock), (B::SteelLocked, Gate::Steel)] {
+        let (door, hall, home) = flat(&g, b);
+        stand(&mut g, hall);
+        aim(&mut g, mid_of(door, 1.0));
+        assert_eq!(g.gate(0), Some((door, out)), "с площадки");
+        stand(&mut g, home);
+        force(&mut g, door, 1.0, Gate::Bolt, By::Hands);
+        assert!(g.c.w.get(door).latched(), "дверь закрыта, но не заперта: {:?}", g.c.w.get(door));
+    }
+}

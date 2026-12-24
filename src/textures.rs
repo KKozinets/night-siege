@@ -58,6 +58,20 @@ pub fn noise(u: f32, v: f32, fu: i32, fv: i32, s: u32) -> f32 {
     let (p, q) = (h(0, 0) + (h(1, 0) - h(0, 0)) * tx, h(0, 1) + (h(1, 1) - h(0, 1)) * tx);
     p + (q - p) * ty
 }
+/// Шум наклонами, 0..1: пятна без прямых сторон, в отличие от `noise`, у которого они тянутся вдоль клеток.
+pub fn swirl(u: f32, v: f32, f: i32, s: u32) -> f32 {
+    let (x, y) = (u * f as f32, v * f as f32);
+    let (i, j) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - i as f32, y - j as f32);
+    let at = |a: i32, b: i32| {
+        let (n, m) = (hash((i + a).rem_euclid(f), (j + b).rem_euclid(f), s) * std::f32::consts::TAU).sin_cos();
+        n * (fx - a as f32) + m * (fy - b as f32)
+    };
+    let ease = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (tx, ty) = (ease(fx), ease(fy));
+    let (p, q) = (at(0, 0) + (at(1, 0) - at(0, 0)) * tx, at(0, 1) + (at(1, 1) - at(0, 1)) * tx);
+    (0.5 + (p + (q - p) * ty) * 0.75).clamp(0.0, 1.0)
+}
 /// Сумма октав шума, 0..1, в среднем 0.5.
 pub fn fbm(u: f32, v: f32, f: i32, oct: u32, s: u32) -> f32 {
     let (mut sum, mut amp, mut all) = (0.0, 1.0, 0.0);

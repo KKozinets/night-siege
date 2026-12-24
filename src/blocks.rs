@@ -685,8 +685,21 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             let inside = |k: usize| indoors(add(c, TURNS[k]), get).is_some();
             let far = if along { inside(0) || !inside(2) } else { inside(1) || !inside(3) };
             let (from, to) = if far { (0.5, 1.0) } else { (0.0, 0.5) };
-            for x in [0.03, 0.97] {
-                s.sheets.push(if along { Sheet { a: [x, from], b: [x, to], y: [0.0, 1.0], layer: L::Glass } } else { Sheet { a: [from, x], b: [to, x], y: [0.0, 1.0], layer: L::Glass } });
+            // Створка одна на всю высоту окна: обвязка сверху и снизу только у крайних клеток, между стёклами тонкий горбылёк.
+            let (foot, head) = (if below == b { 0.012 } else { 0.06 }, if above == b { 0.988 } else { 0.94 });
+            let (a, e) = (from + 0.012, to - 0.012);
+            for (x, w) in [(0.035, 0.02), (0.965, 0.02)] {
+                let mut bar = |y: [f32; 2], z: [f32; 2]| {
+                    let p = brick([x - w, y[0], z[0]], [x + w, y[1], z[1]], L::Trim);
+                    // Поворот вокруг середины клетки: вдоль Z комната остаётся с той же стороны.
+                    s.pieces.push(if along { p } else { Piece { lo: [p.lo[2], p.lo[1], p.lo[0]], hi: [p.hi[2], p.hi[1], p.hi[0]], ..p } });
+                };
+                bar([0.0, 1.0], [a, a + 0.05]);
+                bar([0.0, 1.0], [e - 0.05, e]);
+                bar([0.0, foot], [a + 0.05, e - 0.05]);
+                bar([head, 1.0], [a + 0.05, e - 0.05]);
+                let (a, e) = (a + 0.05, e - 0.05);
+                s.sheets.push(if along { Sheet { a: [x, a], b: [x, e], y: [foot, head], layer: L::Glass } } else { Sheet { a: [a, x], b: [e, x], y: [foot, head], layer: L::Glass } });
             }
         }
         B::Welded => {

@@ -765,7 +765,12 @@ fn sheet(s: &Sheet, o: V3, light: &[[f32; 3]; 8], m: &mut ChunkMesh) {
     let n = [-d[1] / len, 0.0, d[0] / len];
     let wide = if s.layer == L::Crop { 1.0 } else { len };
     let q = [[s.a[0], s.y[0], s.a[1]], [s.b[0], s.y[0], s.b[1]], [s.b[0], s.y[1], s.b[1]], [s.a[0], s.y[1], s.a[1]]];
-    let uv = [[0.0, 1.0], [wide, 1.0], [wide, 0.0], [0.0, 0.0]];
+    let uv = if s.layer == L::Glass && len < 0.9 {
+        // Стекло распахнутой створки: её рама собрана из брусков, с картинки берём одну середину.
+        [[0.1, 0.9], [0.5, 0.9], [0.5, 0.1], [0.1, 0.1]]
+    } else {
+        [[0.0, 1.0], [wide, 1.0], [wide, 0.0], [0.0, 0.0]]
+    };
     let tint = q.map(|q| mix(light, q, s.layer));
     let p: [V3; 4] = q.map(|q| std::array::from_fn(|i| q[i] + o[i]));
     let back = [1, 0, 3, 2];

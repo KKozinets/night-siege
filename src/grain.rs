@@ -3,7 +3,7 @@
 //! щебень асфальта, поры и сколы кирпича, волокно, нити, царапины. Растения — в `sward`.
 use crate::blocks::L;
 use crate::sward::{self, Crown, scratch};
-use crate::textures::{Px, Rgb, cells, courses, cracks, fbm, fibre, hash, inner, livery, mix, mul, noise, paint, px, rect, rgb, step};
+use crate::textures::{Px, Rgb, cells, courses, cracks, fbm, fibre, hash, inner, livery, mix, mul, noise, paint, px, rect, rgb, step, swirl};
 use std::f32::consts::{PI, TAU};
 
 /// Раковины: круглые ямки разного размера. share — у какой доли клеток она есть. Отдаёт глубину 0..1.
@@ -60,25 +60,27 @@ fn stripe(u: f32, v: f32, t: f32) -> Px {
 /// Кирпич: скруглённые края со сколами, поры, пережжённые и бледные штуки, утопленный раствор.
 fn brickwork(u: f32, v: f32, [a, b, m]: [u32; 3], s: u32) -> Px {
     let (a, b, m): (Rgb, Rgb, Rgb) = (rgb(a), rgb(b), rgb(m));
-    let (wu, wv) = ((noise(u, v, 90, 90, s) - 0.5) * 0.0018, (noise(u, v, 90, 90, s + 1) - 0.5) * 0.0018);
+    let (wu, wv) = ((swirl(u, v, 60, s) - 0.5) * 0.0022, (swirl(u, v, 60, s + 1) - 0.5) * 0.0022);
     let (x, y, id) = courses(u + wu, v + wv, 8, 24, 0.5, 21);
     // До края кирпича, метры: штука 25 на 8 сантиметров.
     let (dx, dy) = (x.min(1.0 - x) * 0.25, y.min(1.0 - y) * 0.0833);
-    let q = (0.013 - dx).max(0.0).hypot((0.013 - dy).max(0.0)) + step(0.66, 0.84, noise(u, v, 64, 64, s + 2)) * 0.007;
-    let (k, round) = (step(0.0095, 0.0060, q), step(0.0, 0.010, 0.013 - q));
+    let q = (0.013 - dx).max(0.0).hypot((0.013 - dy).max(0.0)) + step(0.68, 0.92, swirl(u, v, 38, s + 2)) * 0.0045 + (swirl(u, v, 150, s + 10) - 0.5) * 0.0022;
+    let (k, round) = (step(0.0100, 0.0062, q), step(0.0, 0.010, 0.013 - q));
     let own = (id * 13.0).fract();
     let tone = mix(a, b, id);
     let tone = if own > 0.93 { mul(tone, 0.66) } else if own < 0.07 { mix(tone, m, 0.35) } else { tone };
     let (g, sand) = (fbm(u, v, 40, 3, 22), noise(u, v, 512, 512, s + 3));
     let press = noise(u, v, 34, 460, s + 4);
-    let hole = pores(u, v, 170, 0.30, s + 5);
-    let brick = mul(tone, (0.70 + 0.34 * g + 0.10 * press + 0.12 * sand) * (1.0 - 0.45 * hole) * (0.82 + 0.18 * round));
+    // Обожжённая глина шершавая, а не дырявая: раковины мелкие и редкие.
+    let hole = pores(u, v, 230, 0.10, s + 5) * 0.8;
+    let rough = swirl(u, v, 110, s + 11) * 0.6 + swirl(u, v, 260, s + 12) * 0.4;
+    let brick = mul(tone, (0.62 + 0.30 * g + 0.10 * press + 0.12 * sand + 0.22 * rough) * (1.0 - 0.45 * hole) * (0.82 + 0.18 * round));
     let lime = mul(m, (0.58 + 0.34 * g + 0.30 * sand) * (1.0 - 0.25 * pores(u, v, 210, 0.3, s + 6)));
     // Белёсый налёт соли пятнами.
     let salt = step(0.60, 0.80, fbm(u, v, 5, 4, s + 7)) * noise(u, v, 200, 200, s + 8);
     let c = mix(mix(lime, brick, k), rgb(0xb5afa4), salt * 0.22);
-    let split = cracks(u, v, 7, 0.016, 0.34, s + 9);
-    px(mul(c, (0.90 + 0.16 * fbm(u, v, 3, 4, 23)) * (1.0 - 0.6 * split)), k * (0.010 + 0.004 * own) + round * 0.003 + g * 0.003 + sand * 0.0007 - hole * 0.0028 - split * 0.007, 0.92 - 0.08 * k)
+    let split = cracks(u, v, 5, 0.007, 0.16, s + 9);
+    px(mul(c, (0.90 + 0.16 * fbm(u, v, 3, 4, 23)) * (1.0 - 0.6 * split)), k * (0.010 + 0.004 * own) + round * 0.003 + g * 0.002 + sand * 0.0007 + rough * 0.0022 - hole * 0.0020 - split * 0.005, 0.92 - 0.08 * k)
 }
 
 /// Камень, бетон, штукатурка: песок, раковины, волосяные трещины поверх рисунка слоя.
