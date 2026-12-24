@@ -200,7 +200,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
             p.spawn((Field, RelativeCursorPosition::default(), Node { overflow: Overflow::clip(), ..place })).with_children(|p| {
                 p.spawn((Town, Node { position_type: PositionType::Absolute, ..default() }, ImageNode { image_mode: NodeImageMode::Stretch, ..default() }));
                 for k in 0..MAX_PLAYERS {
-                    p.spawn((Plate(k), ZIndex(2), Node { position_type: PositionType::Absolute, height: px(plate(&f)), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(INK.with_alpha(0.86)), children![(text(&f, "", 22.0, BONE), TextLayout::no_wrap())]));
+                    p.spawn((Plate(k), ZIndex(2), Node { position_type: PositionType::Absolute, height: px(plate(&f)), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(INK), children![(text(&f, "", 22.0, BONE), TextLayout::no_wrap())]));
                 }
                 for k in 0..MAX_PLAYERS {
                     p.spawn((Node { position_type: PositionType::Absolute, ..default() }, UiTransform::from_translation(Val2::percent(-50, -50)), Pin(k), ZIndex(3))).with_children(|p| arrow(p, &a, PIN, BONE, Point(MAX_PLAYERS + k)));
@@ -211,7 +211,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
     commands.spawn((Over, full(), FocusPolicy::Pass, GlobalZIndex(1), Visibility::Hidden)).with_children(|p| {
         for k in 0..MAX_PLAYERS {
             p.spawn((Tag(k), Node { position_type: PositionType::Absolute, align_items: AlignItems::Center, ..column(2.0) })).with_children(|p| {
-                p.spawn((Words(k), stencil(&f, "", 21.0, 500, BONE), shade()));
+                p.spawn((Words(k), stencil(&f, "", 21.0, 500, BONE), Node { padding: UiRect::axes(px(8), px(1)), ..default() }, BackgroundColor::default(), shade()));
                 arrow(p, &a, 20.0, BONE, Point(k));
             });
         }
@@ -451,6 +451,9 @@ fn people(mut commands: Commands, s: Res<Session>, chart: Res<Chart>, f: Res<Fon
     *shown = lines;
 }
 
+/// Угол справа внизу, где на телефоне кнопки: метка у края экрана встаёт над ним.
+const BUTTONS: Vec2 = Vec2::new(420.0, 470.0);
+
 /// Где на экране метка: место, куда указывает стрелка (0 — вниз, на голову) и за краем ли она.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Mark {
@@ -482,7 +485,8 @@ fn clear(at: Vec2, size: Vec2) -> f32 {
     0.3 + 0.7 * ((at - size / 2.0).length() / 130.0 - 0.4).clamp(0.0, 1.0)
 }
 
-fn tags(s: Res<Session>, eye: Single<&Transform, With<Eye>>, quality: Res<Quality>, window: Single<&Window>, scale: Res<UiScale>, mut tags: Query<(&Tag, &mut Node, &mut UiTransform), Without<Point>>, mut words: Query<(&Words, &mut Text, &mut TextColor, &mut TextShadow)>, mut points: Query<(&Point, &mut UiTransform, &mut ImageNode, &Children), Without<Tag>>, mut fills: Query<&mut ImageNode, Without<Point>>) {
+#[allow(clippy::too_many_arguments)]
+fn tags(s: Res<Session>, f: Res<Fonts>, eye: Single<&Transform, With<Eye>>, quality: Res<Quality>, window: Single<&Window>, scale: Res<UiScale>, mut tags: Query<(&Tag, &mut Node, &mut UiTransform), Without<Point>>, mut words: Query<(&Words, &mut Text, &mut TextColor, &mut TextShadow, &mut BackgroundColor)>, mut points: Query<(&Point, &mut UiTransform, &mut ImageNode, &Children), Without<Tag>>, mut fills: Query<&mut ImageNode, Without<Point>>) {
     let v = s.now();
     let size = window.size() / scale.0;
     let half = (quality.fov() / 2.0).tan();
@@ -490,7 +494,10 @@ fn tags(s: Res<Session>, eye: Single<&Transform, With<Eye>>, quality: Res<Qualit
         let p = v.people.get(k).filter(|p| k != v.k && alive(p))?;
         let top = if p.fallen.is_some() || p.prone { 0.9 } else if p.crouch { 1.6 } else { 2.15 };
         let to = eye.rotation.inverse() * (Vec3::from(p.p) + Vec3::Y * top - eye.translation);
-        let m = mark(to, size, half);
+        let mut m = mark(to, size, half);
+        if f.touch && m.out && m.at.x > size.x - BUTTONS.x {
+            m.at.y = m.at.y.min(size.y - BUTTONS.y);
+        }
         let color = if p.fallen.is_some() { ALARM } else { BONE };
         Some((m, color.with_alpha(if m.out { 0.85 } else { clear(m.at, size) }), to.length()))
     });
@@ -502,7 +509,7 @@ fn tags(s: Res<Session>, eye: Single<&Transform, With<Eye>>, quality: Res<Qualit
         // Остриё на голове, у края — серединой.
         shift.set_if_neq(UiTransform::from_translation(Val2::percent(-50, if m.out { -50 } else { -100 })));
     }
-    for (w, mut t, mut c, mut dark) in &mut words {
+    for (w, mut t, mut c, mut dark, mut back) in &mut words {
         let Some((_, color, far)) = at(w.0) else { continue };
         let name = v.name(w.0);
         // Вплотную число только мешает.
@@ -510,6 +517,7 @@ fn tags(s: Res<Session>, eye: Single<&Transform, With<Eye>>, quality: Res<Qualit
         if c.0 != color {
             c.0 = color;
             dark.color.set_alpha(color.alpha() * 0.75);
+            back.0 = INK.with_alpha(color.alpha() * crate::ui::PLATE);
         }
     }
     for (p, mut turn, mut base, kids) in &mut points {
