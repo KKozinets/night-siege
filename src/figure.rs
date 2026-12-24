@@ -21,16 +21,23 @@ pub enum Part {
     ThighR,
     ShinL,
     ShinR,
+    /// Стопы отдельны только вблизи: поодаль ботинок сидит на голени.
+    FootL,
+    FootR,
 }
-pub const PARTS: usize = Part::ShinR as usize + 1;
+pub const PARTS: usize = Part::FootR as usize + 1;
+/// Частей без стоп.
+pub const BODY: usize = Part::FootL as usize;
 pub const ALL: [Part; PARTS] = {
     use Part::*;
-    [Pelvis, Chest, Head, ArmL, ArmR, ForeL, ForeR, ThighL, ThighR, ShinL, ShinR]
+    [Pelvis, Chest, Head, ArmL, ArmR, ForeL, ForeR, ThighL, ThighR, ShinL, ShinR, FootL, FootR]
 };
 
 /// Размеры скелета, метры.
 pub const HIP: f32 = 0.90;
 pub const THIGH: f32 = 0.42;
+/// От колена до щиколотки. Ниже стопа.
+pub const CALF: f32 = 0.40;
 pub const SPINE: f32 = 0.13;
 pub const NECK: f32 = 0.42;
 pub const SHOULDER: [f32; 2] = [0.178, 0.338];
@@ -220,7 +227,8 @@ impl Dress {
     fn legs(&self) -> Ink {
         Ink::new(self.legs, if self.legs == self.skin { Stuff::Flesh } else { Stuff::Cloth })
     }
-    fn part(&self, p: Part) -> Lumps {
+    /// whole — голень вместе с ботинком.
+    fn part(&self, p: Part, whole: bool) -> Lumps {
         let mut l = Lumps::new(self.seed * 13.7 + p as usize as f32);
         l.fold = if self.alive { 0.0035 } else { 0.0045 };
         match p {
@@ -230,7 +238,14 @@ impl Dress {
             Part::ArmL | Part::ArmR => self.arm(&mut l, if p == Part::ArmL { -1.0 } else { 1.0 }),
             Part::ForeL | Part::ForeR => self.fore(&mut l, if p == Part::ForeL { -1.0 } else { 1.0 }),
             Part::ThighL | Part::ThighR => self.thigh(&mut l, if p == Part::ThighL { -1.0 } else { 1.0 }),
-            Part::ShinL | Part::ShinR => self.shin(&mut l, if p == Part::ShinL { -1.0 } else { 1.0 }),
+            Part::ShinL | Part::ShinR => {
+                let s = if p == Part::ShinL { -1.0 } else { 1.0 };
+                self.shin(&mut l, s);
+                if whole {
+                    self.foot(&mut l, s, 0.0);
+                }
+            }
+            Part::FootL | Part::FootR => self.foot(&mut l, if p == Part::FootL { -1.0 } else { 1.0 }, CALF),
         }
         l
     }
@@ -731,7 +746,6 @@ impl Dress {
                 Leg::Cast => {
                     let plaster = Ink::new([0.55, 0.54, 0.50], Stuff::Paint).rough(0.95);
                     l.rod([0.0, 0.01, 0.0], [0.0, -0.40, 0.010], 0.071, 0.062, 0.006, plaster).rag(0.003);
-                    l.rod([0.0, -0.40, 0.012], [0.0, -0.435, -0.055], 0.058, 0.050, 0.02, plaster);
                     l.dye([0.03, -0.10, -0.05], [0.05, 0.07, 0.05], DRY).rag(0.04);
                 }
                 Leg::Torn => {
@@ -740,27 +754,37 @@ impl Dress {
                 }
             }
         }
+    }
+
+    /// Ботинок или босая ступня. up — на сколько начало части ниже колена.
+    fn foot(&self, l: &mut Lumps, s: f32, up: f32) {
+        let skin = self.skin();
+        let at = |x: f32, y: f32, z: f32| [x, y + up, z];
+        if self.leg == Leg::Cast && s > 0.0 {
+            l.rod(at(0.0, -0.40, 0.012), at(0.0, -0.435, -0.055), 0.058, 0.050, 0.02, Ink::new([0.55, 0.54, 0.50], Stuff::Paint).rough(0.95));
+        }
         match self.shoes {
             Some(c) => {
                 let shoe = Ink::new(c, Stuff::Rubber).rough(0.55);
-                l.rod([0.0, -0.375, 0.012], [0.0, -0.43, 0.012], 0.046, 0.044, 0.01, shoe);
-                l.ball([0.0, -0.43, -0.055], [0.044, 0.04, 0.105], 0.03, shoe);
-                l.ball([0.0, -0.435, 0.022], [0.041, 0.043, 0.05], 0.02, shoe);
-                l.slab([0.0, -0.467, -0.03], [0.045, 0.013, 0.125], 0.012, 0.004, SOLE);
+                l.rod(at(0.0, -0.375, 0.012), at(0.0, -0.43, 0.012), 0.046, 0.044, 0.01, shoe);
+                l.ball(at(0.0, -0.43, -0.055), [0.044, 0.04, 0.105], 0.03, shoe);
+                l.ball(at(0.0, -0.435, 0.022), [0.041, 0.043, 0.05], 0.02, shoe);
+                l.slab(at(0.0, -0.467, -0.03), [0.045, 0.013, 0.125], 0.012, 0.004, SOLE);
                 // Шнурки.
                 for k in 0..4 {
-                    let z = -0.03 - k as f32 * 0.018;
-                    l.rod([-0.018, -0.392 - k as f32 * 0.006, z], [0.018, -0.392 - k as f32 * 0.006, z], 0.0035, 0.0035, 0.0, SOLE.dim(3.0));
+                    let (y, z) = (-0.392 - k as f32 * 0.006, -0.03 - k as f32 * 0.018);
+                    l.rod(at(-0.018, y, z), at(0.018, y, z), 0.0035, 0.0035, 0.0, SOLE.dim(3.0));
                 }
             }
             None => {
-                l.rod([0.0, -0.41, 0.015], [0.0, -0.452, -0.08], 0.033, 0.024, 0.03, skin);
-                l.ball([0.0, -0.445, 0.025], [0.029, 0.03, 0.032], 0.02, skin);
+                l.ball(at(0.0, -0.405, 0.012), [0.032, 0.034, 0.033], 0.02, skin);
+                l.rod(at(0.0, -0.41, 0.015), at(0.0, -0.452, -0.08), 0.033, 0.024, 0.03, skin);
+                l.ball(at(0.0, -0.445, 0.025), [0.029, 0.03, 0.032], 0.02, skin);
                 for k in 0..5 {
                     let x = (k as f32 - 2.0) * 0.0145;
-                    l.rod([x * 0.9, -0.462, -0.085], [x, -0.467, -0.118 + (k as f32 - if s < 0.0 { 4.0 } else { 0.0 }).abs() * 0.005], 0.0095, 0.008, 0.005, skin);
+                    l.rod(at(x * 0.9, -0.462, -0.085), at(x, -0.467, -0.118 + (k as f32 - if s < 0.0 { 4.0 } else { 0.0 }).abs() * 0.005), 0.0095, 0.008, 0.005, skin);
                 }
-                l.dye([0.0, -0.47, -0.03], [0.06, 0.03, 0.14], Ink::new([0.05, 0.04, 0.028], Stuff::Flesh)).rag(0.03);
+                l.dye(at(0.0, -0.47, -0.03), [0.06, 0.03, 0.14], Ink::new([0.05, 0.04, 0.028], Stuff::Flesh)).rag(0.03);
             }
         }
     }
@@ -818,14 +842,17 @@ pub fn pool(seed: f32) -> Solid {
 
 /// Подробностей у фигуры: вблизи, поодаль и вдали.
 pub const LODS: usize = 3;
-/// Наряд целиком: части вблизи, поодаль и вдали.
+/// Наряд целиком: части вблизи, поодаль и вдали. Стопы пустые везде, кроме ближних.
 pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
     let d = &ALL_DRESS[set];
     [0, 1, 2].map(|lod| {
         ALL.map(|p| {
+            if lod > 0 && matches!(p, Part::FootL | Part::FootR) {
+                return Solid::default();
+            }
             if lod == 2 {
                 // Дальше полусотни метров треугольник такого размера меньше точки экрана.
-                return d.part(p).mesh(match p {
+                return d.part(p, true).mesh(match p {
                     Part::Head | Part::ForeL | Part::ForeR => 0.03,
                     Part::Pelvis | Part::Chest => 0.05,
                     _ => 0.04,
@@ -837,7 +864,7 @@ pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
                 Part::Pelvis | Part::Chest => 0.0098,
                 _ => 0.0092,
             } * if crate::canvas::phone() { 1.35 } else { 1.0 };
-            d.part(p).mesh(if lod == 1 { step * 2.3 } else { step })
+            d.part(p, lod > 0).mesh(if lod == 1 { step * 2.3 } else { step })
         })
     })
 }
@@ -851,14 +878,18 @@ mod tests {
     fn parts_fit_a_person() {
         for set in 0..SETS {
             let all = body(set);
-            for part in all[1].iter().chain(&all[2]) {
+            for part in all[1][..BODY].iter().chain(&all[2][..BODY]).chain(&all[0][BODY..]) {
                 assert!(part.at.len() > 40);
                 assert!(part.at.iter().all(|p| p.abs().max_element() < 0.6));
             }
             let faces = |lod: usize| all[lod].iter().map(|p| p.index.len() / 3).sum::<usize>();
             assert!(faces(2) * 3 < faces(1) && faces(1) * 3 < faces(0), "наряд {set}: {} {} {}", faces(0), faces(1), faces(2));
         }
-        let foot = body(0)[0][Part::ShinL as usize].at.iter().fold(9.0f32, |a, p| a.min(p.y));
-        assert!((HIP - THIGH + foot).abs() < 0.02, "подошва на {}", HIP - THIGH + foot);
+        // Подошва на одной высоте и у отдельной стопы, и у голени с ботинком.
+        let all = body(0);
+        let low = |s: &Solid| s.at.iter().fold(9.0f32, |a, p| a.min(p.y));
+        for foot in [low(&all[0][Part::FootL as usize]) - CALF, low(&all[1][Part::ShinL as usize])] {
+            assert!((HIP - THIGH + foot).abs() < 0.02, "подошва на {}", HIP - THIGH + foot);
+        }
     }
 }
