@@ -80,7 +80,9 @@ impl Horde {
             let p = mid(nav.cells[s.node as usize]);
             let d = nearest(humans, p);
             let seen = || humans.iter().any(|h| h.alive && [1.6, 0.8].iter().any(|y| w.sees(h.eye, [p[0], p[1] + y, p[2]])));
-            let near = d < NEAR && (d < HERE || !seen());
+            // На чужой этаж не попасть, не потеряв его из виду: там ждать можно сколько угодно.
+            let here = || humans.iter().any(|h| h.alive && dist(h.p, p) < HERE && (h.p[1] - p[1]).abs() < 3.0);
+            let near = d < NEAR && (here() || !seen());
             if near {
                 up.push(*s);
             }
