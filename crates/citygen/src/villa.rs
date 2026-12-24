@@ -2,6 +2,7 @@
 //!
 //! Части (`Vol`) — прямоугольники с общими стенами. Внутри главной прихожая с лестницей и комнаты, остальные части
 //! становятся комнатами той же семьи или гаражом со своими воротами.
+use crate::chambers::ROOMY;
 use crate::city::*;
 use crate::houses::*;
 use crate::roofs::*;
@@ -78,7 +79,7 @@ impl City {
         };
 
         // Из чего сложен дом. Фасад главной части стоит на строке z0, перед ней крыло или веранда.
-        let k = self.r.range(3, 5);
+        let k = self.r.range(4, 6);
         let (mut vols, mut veranda) = (vec![], None);
         let vol = |r: Rect, floors: i32, top: Top| Vol { r, floors, top, car: false };
         let main_top = look.top;
@@ -93,7 +94,7 @@ impl City {
             // Рядом с гаражом главной части нужно не меньше десяти клеток: прихожая и комната.
             3 if w < 15 => 1,
             // Крылья в обе стороны и пристройки с двух боков требуют места.
-            6 if d < 14 => 0,
+            6 if d < 16 => 0,
             7 if w < 20 => if w < 15 { 1 } else { 3 },
             s => s,
         };
@@ -108,18 +109,18 @@ impl City {
             // Крыло во двор.
             1 => {
                 let aw = self.r.range(6, (w / 2).max(6) + 2);
-                let md = (d - 3).clamp(8, 10);
+                let md = (d - 4).clamp(9, 11);
                 vols.push(vol(Rect::new(0, 0, w - 1, md - 1), floors, main_top));
-                if d - md >= 3 {
+                if d - md >= 4 {
                     vols.push(vol(Rect::new(w - aw, md - 1, w - 1, d - 1), self.r.range(1, floors + 1), Top::Across));
                 }
             }
-            // Неглубокий выступ посередине.
+            // Выступ посередине.
             2 => {
-                let aw = self.r.range(5, 8);
-                let a = self.r.range(5, (w - aw - 1).max(6));
-                vols.push(vol(Rect::new(0, 2, w - 1, d - 1), floors, main_top));
-                vols.push(vol(Rect::new(a, 0, (a + aw - 1).min(w - 1), 2), floors, Top::Across));
+                let aw = self.r.range(6, 9);
+                let a = self.r.range(5, (w - aw - 1).max(6)).min(w - aw);
+                vols.push(vol(Rect::new(0, 4, w - 1, d - 1), floors, main_top));
+                vols.push(vol(Rect::new(a, 0, a + aw - 1, 4), floors, Top::Across));
             }
             // Низкая пристройка сбоку: гараж или кухня.
             3 => {
@@ -131,7 +132,7 @@ impl City {
             }
             // Два крыла по бокам парадного входа.
             4 => {
-                let aw = self.r.range(5, 7);
+                let aw = self.r.range(6, 8);
                 vols.push(vol(Rect::new(0, k, w - 1, d - 1), 2, main_top));
                 let n = self.r.range(1, 3);
                 vols.push(vol(Rect::new(0, 0, aw - 1, k), n, Top::Across));
@@ -141,7 +142,7 @@ impl City {
             // Уступами: крыло к улице с одного края, крыло во двор с другого.
             6 => {
                 let (aw, bw) = (self.r.range(6, (w / 2).max(6) + 1), self.r.range(6, (w / 2).max(6) + 1));
-                let md = d - k - 3;
+                let md = d - k - 4;
                 vols.push(vol(Rect::new(0, k, w - 1, k + md - 1), floors, main_top));
                 vols.push(vol(Rect::new(w - aw, 0, w - 1, k), self.r.range(1, floors + 1), Top::Across));
                 vols.push(vol(Rect::new(0, k + md - 1, bw - 1, d - 1), self.r.range(1, floors + 1), Top::Across));
@@ -162,7 +163,13 @@ impl City {
                 veranda = Some(Rect::new(0, 0, w - 1, 2));
             }
         }
+        // Крыло, в котором не встанет комната, не строят.
         let main = vols[0].r;
+        let mut first = true;
+        vols.retain(|v| {
+            let q = within(v.r);
+            std::mem::take(&mut first) || v.car || q.w().min(q.d()) >= 3 && q.w() * q.d() >= ROOMY
+        });
         if main.d() >= 13 {
             look.soft = true;
         }
@@ -416,7 +423,7 @@ impl City {
 
     /// Открытая веранда под своим скатом: дощатый пол, столбы, перила, ступени напротив двери.
     fn veranda(&mut self, p: Pen, q: Rect, y: i32, door: i32, look: &Look, foot: &dyn Fn(i32, i32) -> bool) {
-        let gate = door.clamp(q.x0 + 1, q.x1 - 1);
+        let gate = door.clamp(q.x0 + 1, (q.x1 - 1).max(q.x0 + 1));
         for u in q.x0..=q.x1 {
             for v in q.z0..=q.z1 {
                 (G..y - 1).for_each(|h| self.put(p, u, h, v, B::Dirt));

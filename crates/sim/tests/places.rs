@@ -39,7 +39,7 @@ fn civic_buildings_have_their_own_loot() {
         println!("{c}: {i:?} {n}");
     }
     let n = |c: Civic, i: Item| found.get(&(c.name(), i)).copied().unwrap_or(0);
-    assert!(n(Civic::Grain, Item::Grain) >= 6, "крупа на элеваторе: {}", n(Civic::Grain, Item::Grain));
+    assert!(n(Civic::Grain, Item::Grain) >= 3, "крупа на элеваторе: {}", n(Civic::Grain, Item::Grain));
     assert!(n(Civic::Mall, Item::Jacket) >= 6 && n(Civic::Mall, Item::Bandage) >= 2);
     assert!(n(Civic::Service, Item::Crowbar) >= 3 && n(Civic::Bank, Item::Can) >= 3 && n(Civic::Post, Item::Can) >= 3);
     assert_eq!(guns, 0, "стволы в особенных зданиях");

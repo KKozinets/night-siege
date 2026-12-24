@@ -12,6 +12,7 @@
 mod army;
 mod autos;
 mod cabins;
+mod chambers;
 mod check;
 mod city;
 mod civic;
@@ -49,6 +50,7 @@ mod villa;
 
 pub use army::UNIT;
 pub use autos::*;
+pub use chambers::*;
 pub use check::*;
 pub use city::*;
 pub use civic::Civic;
@@ -62,4 +64,4 @@ pub use roads::{Bridge, Road, Streets, WAYS, Way, streets};
 
 /// Версия генератора города. Поднимай, когда меняются эталоны в crates/citygen/tests/world.rs: тогда игрок
 /// со старой сборкой и старое сохранение получат понятный отказ сразу, а не после постройки мира.
-pub const GEN: u32 = 7;
+pub const GEN: u32 = 8;

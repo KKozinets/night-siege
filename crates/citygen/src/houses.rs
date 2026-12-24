@@ -638,8 +638,8 @@ impl City {
             _ => self.r.pick(&[B::BrickW, B::WoodD, B::Brick]),
         };
         let panes = self.r.pick(&[Panes::Small, Panes::Pair, Panes::Mixed, Panes::Wide]);
-        // Веранда: передние два ряда застеклены.
-        let porch = if d >= 9 && self.r.chance(0.4) { 2 } else { 0 };
+        // Веранда: передние три ряда застеклены.
+        let porch = if d >= 11 && self.r.chance(0.5) { 3 } else { 0 };
         let framed = self.r.chance(0.5);
         for u in 0..w {
             for v in 0..d {
@@ -770,12 +770,12 @@ impl City {
             for (v0, v1, wv, near) in [(1, c - 2, c - 1, c - 2), (c + 3, d - 2, c + 2, c + 3)] {
                 let mut u = 1;
                 while u < w - 1 {
-                    let mut n = if !flat { self.r.range(6, 12) } else if dorm { self.r.range(5, 7) } else { self.r.range(7, 14) };
+                    let mut n = if !flat { self.r.range(6, 12) } else if dorm { self.r.range(7, 10) } else { self.r.range(11, 17) };
                     if u == 1 {
                         // Дверь первой комнаты — за лестницей.
                         n = n.max(7);
                     }
-                    if w - 1 - (u + n) < 6 {
+                    if w - 1 - (u + n) < if flat { 8 } else { 6 } {
                         n = w - 1 - u;
                     }
                     let mut end = u + n - 2 + (u + n == w - 1) as i32;
