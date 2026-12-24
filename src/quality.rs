@@ -96,7 +96,7 @@ impl Opt {
             Opt::Rays => &["Нет", "Есть"],
             Opt::Trace => &["Нет", "Отражения", "Отражения и свет"],
             Opt::Sky => &["Простые", "Объёмные"],
-            Opt::Grass => &["Нет", "Рядом", "Далеко"],
+            Opt::Grass => &["Нет", "Рядом", "Далеко", "Очень далеко"],
             Opt::Textures => &["Простые", "Обычные", "Подробные", "Предельные"],
             Opt::Models => &["Обычные", "Подробные"],
             Opt::Edges => &["Нет", "Быстрое", "Плавное"],
@@ -131,7 +131,7 @@ const PRESETS: [[usize; SET - 1]; OWN] = [
     [4, 2, 2, 1, 0, 0, 0, 1, 1, 0, 1],
     [4, 3, 2, 2, 1, 0, 0, 2, 2, 0, 1],
     // Для мощной видеокарты: всё, что умеет игра.
-    [4, 5, 3, 2, 1, 2, 1, 2, 3, 1, 1],
+    [4, 6, 3, 2, 1, 2, 1, 3, 3, 1, 1],
 ];
 
 /// Выбранные варианты, по номеру строки.
@@ -195,6 +195,10 @@ impl Quality {
     pub fn reach(&self) -> i32 {
         [4, 5, 7, 9, 11, 16, 32][self.get(Opt::View)]
     }
+    /// Докуда вообще что-то видно, м: на самой большой дальности за городом ещё поля и холмы.
+    pub fn sight(&self) -> f32 {
+        if self.reach() >= 32 { 4500.0 } else { (self.reach() * crate::mesher::S) as f32 }
+    }
     /// Квадрат расстояния в чанках, до которого строить со всей мебелью и плавным светом. Дальше сетки проще.
     /// При самой малой дальности это чанк игрока и восемь вокруг.
     pub fn fine(&self) -> i32 {
@@ -232,9 +236,13 @@ impl Quality {
     pub fn models(&self) -> bool {
         !crate::canvas::phone() && self.get(Opt::Models) == 1
     }
-    /// На сколько чанков вокруг растёт трава. None — нигде.
+    /// На сколько чанков вокруг растёт трава. None — нигде или по-своему, см. `meadow`.
     pub fn grass(&self) -> Option<i32> {
-        [None, Some(1), Some(3)][self.get(Opt::Grass)]
+        [None, Some(1), Some(3), None][self.get(Opt::Grass)]
+    }
+    /// Трава до 180 м, рядом гуще, вдаль плавно редеет.
+    pub fn meadow(&self) -> bool {
+        self.get(Opt::Grass) == 3
     }
     /// Сторона слоя текстуры, точек.
     pub fn texels(&self) -> usize {
@@ -399,7 +407,7 @@ mod tests {
         q.shift(Opt::View, 1);
         assert_eq!(q.get(Opt::Preset), 2);
         q.shift(Opt::Preset, 5);
-        assert_eq!((q.get(Opt::Preset), q.reach()), (3, 16));
+        assert_eq!((q.get(Opt::Preset), q.reach()), (3, 32));
         q.shift(Opt::Fov, 1);
         assert_eq!(q.get(Opt::Preset), 3);
     }

@@ -1,5 +1,5 @@
 //! Небо, солнце, луна и туман по часам партии.
-use crate::{Phase, mesher::S, player::Eye, quality::Quality, session::Session, weather::{Gloom, Painted}};
+use crate::{Phase, player::Eye, quality::Quality, session::Session, weather::{Gloom, Painted}};
 use bevy::{
     asset::embedded_asset,
     camera::Exposure,
@@ -103,7 +103,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     let look = mats.add(SkyMaterial { p: default(), last: false });
     commands.spawn((
         Dome(look.clone()),
-        Mesh3d(meshes.add(Sphere::new(900.0).mesh().ico(3).expect("сфера неба"))),
+        Mesh3d(meshes.add(Sphere::new(crate::horizon::FAR).mesh().ico(3).expect("сфера неба"))),
         MeshMaterial3d(look),
         // Наизнанку: видно изнутри.
         Transform::from_scale(Vec3::new(-1.0, 1.0, 1.0)),
@@ -194,7 +194,7 @@ fn update(
     // Доля рассеянного света та же, что в шейдерах блоков и воды.
     heaven.light = (Vec3::new(color.x, color.y, color.z) * lux * to.y.max(0.0) / PI + Vec3::new(sky.x, sky.y, sky.z) / bright * ambient.brightness * 0.46) * Exposure::default().exposure();
 
-    let reach = film.reach.unwrap_or((quality.reach() * S) as f32);
+    let reach = film.reach.unwrap_or(quality.sight());
     // Пыль в воздухе: гуще на заре, ночью её освещает только луна.
     haze.0.translation = eye.0.translation().with_y(33.0);
     // Пыли мало, а светит она сильно: густая гасила бы даль и всё небо на заре.

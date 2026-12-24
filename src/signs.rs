@@ -464,7 +464,8 @@ fn hang(mut commands: Commands, s: Res<Session>, mut meshes: ResMut<Assets<Mesh>
 fn near(s: Res<Session>, q: Res<Quality>, mut parts: Query<(&Part, &mut Visibility)>) {
     let p = s.now().people[s.me()].p;
     let me = Vec2::new(p[0], p[2]);
-    let far = ((q.reach() - 1) * S) as f32;
+    // Дальше табличка меньше точки экрана.
+    let far = ((q.reach().min(14) - 1) * S) as f32;
     for (part, mut v) in &mut parts {
         let on = part.0.contains(me) || me.distance(me.clamp(part.0.min, part.0.max)) < far - PART as f32 * 0.5;
         v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
