@@ -54,17 +54,19 @@ impl City {
         if !self.r.chance([0.3, 0.35, 0.4][rich]) {
             return false;
         }
-        let kind = self.r.pick([
-            &[Odd::Wagon, Odd::Double, Odd::Wagon, Odd::Shell, Odd::Double, Odd::Tent][..],
-            &[Odd::Barn, Odd::Tent, Odd::Double, Odd::Tent, Odd::Shell, Odd::Modern, Odd::Double],
-            &[Odd::Barn, Odd::Modern, Odd::Modern, Odd::Barn, Odd::Modern, Odd::Shell],
-        ][rich]);
         let p = Pen::new(lot, face);
         let (lw, ld) = if face < 2 { (lot.w(), lot.d()) } else { (lot.d(), lot.w()) };
-        let (w, d) = kind.size(&mut self.r);
-        if w > lw - 3 || d > ld - 7 {
-            return false;
-        }
+        // Какой дом не встал на участок, тому ищут замену поменьше.
+        let fit = (0..4).find_map(|_| {
+            let kind = self.r.pick([
+                &[Odd::Wagon, Odd::Double, Odd::Wagon, Odd::Shell, Odd::Double, Odd::Tent][..],
+                &[Odd::Barn, Odd::Tent, Odd::Double, Odd::Tent, Odd::Shell, Odd::Modern, Odd::Double],
+                &[Odd::Barn, Odd::Modern, Odd::Modern, Odd::Barn, Odd::Modern, Odd::Shell],
+            ][rich]);
+            let (w, d) = kind.size(&mut self.r);
+            (w <= lw - 3 && d <= ld - 7).then_some((kind, w, d))
+        });
+        let Some((kind, w, d)) = fit else { return false };
         let (u0, v0) = (self.r.range(1, lw - w), self.r.range(4, 6));
         let house = Rect::new(u0, v0, u0 + w - 1, v0 + d - 1);
         let r = p.rect((house.x0, house.z0), (house.x1, house.z1));

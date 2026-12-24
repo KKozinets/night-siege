@@ -60,6 +60,8 @@ pub fn chambers(c: &City) -> Vec<Chamber> {
                         free += i32::from(c.w.get([x, y, z]).pass());
                         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                             let (a, b) = (x + dx, z + dz);
+                            // Проём марша, который пришёл снизу.
+                            stairs |= r.has(a, b) && c.w.get([a, y, b]) == B::Air && matches!(c.w.get([a, y - 1, b]), B::Air | B::Stair);
                             stairs |= c.w.get([a, y, b]) == B::Stair || c.flats.contains_key(&[a, y, b]) && out_of(c, [x, y, z], [a, y, b]);
                             if r.has(a, b) && !seen[id(a, b)] && floor(a, b) {
                                 seen[id(a, b)] = true;

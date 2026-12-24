@@ -423,7 +423,7 @@ impl City {
 
     /// Открытая веранда под своим скатом: дощатый пол, столбы, перила, ступени напротив двери.
     fn veranda(&mut self, p: Pen, q: Rect, y: i32, door: i32, look: &Look, foot: &dyn Fn(i32, i32) -> bool) {
-        let gate = door.clamp(q.x0 + 1, q.x1 - 1);
+        let gate = door.clamp(q.x0 + 1, (q.x1 - 1).max(q.x0 + 1));
         for u in q.x0..=q.x1 {
             for v in q.z0..=q.z1 {
                 (G..y - 1).for_each(|h| self.put(p, u, h, v, B::Dirt));

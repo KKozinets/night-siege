@@ -86,6 +86,13 @@ impl City {
             let b = self.r.pick(&[B::Crate, B::Shelf, B::Crate, B::WoodD]);
             self.wallside(p, y, &rm, b, Kind::Yard);
         }
+        // На ящик или доски в углу между двумя полками не взобраться: заваливаем до верха.
+        for (u, v) in [(room.x0, room.z0), (room.x0, room.z1), (room.x1, room.z0), (room.x1, room.z1)] {
+            let tall = |c: &City, a: i32, b: i32| c.look(p, a, y, b) != B::Air && c.look(p, a, y + 1, b) != B::Air;
+            if self.look(p, u, y, v) != B::Air && self.look(p, u, y + 1, v) == B::Air && tall(self, u + if u == room.x0 { 1 } else { -1 }, v) && tall(self, u, v + if v == room.z0 { 1 } else { -1 }) {
+                self.put(p, u, y + 1, v, B::WoodD);
+            }
+        }
     }
     /// Будка над выходом на крышу: стены по краю прямоугольника, крыша, дверь.
     pub(crate) fn booth(&mut self, p: Pen, y: i32, a: (i32, i32), b: (i32, i32), door: (i32, i32), wall: B) {

@@ -203,7 +203,8 @@ impl City {
     }
     fn in_flat(&mut self, w: i32, d: i32, own: bool, set: impl Fn(&mut City, Spot) -> Option<Cell>) -> Option<Cell> {
         self.some(|p| p.kind == Kind::Flat).into_iter().find_map(|i| {
-            let (_, cells, _) = self.flat_of(i, 0)?;
+            // Где начинается партия, пол остаётся свободным.
+            let (_, cells, _) = self.flat_of(i, 0).filter(|f| !f.1.contains(&self.start))?;
             self.staged(&cells, w, d, own, &set)
         })
     }
@@ -225,7 +226,7 @@ impl City {
     /// n вещей вдоль стен одной комнаты, не в ванной и не в кухне: за каждой глухая стена, окна и проходы свободны.
     fn by_walls(&mut self, b: B, n: usize) -> Option<Cell> {
         self.some(|p| p.kind == Kind::Flat).into_iter().find_map(|i| {
-            let (_, cells, _) = self.flat_of(i, 0)?;
+            let (_, cells, _) = self.flat_of(i, 0).filter(|f| !f.1.contains(&self.start))?;
             let firm = |c: Cell| { let b = self.w.get(c); b == B::Wallpaper || b.bearing() };
             let wall = |c: &Cell| {
                 let by = |h: i32| SIDES.map(|(x, z)| [c[0] + x, c[1] + h, c[2] + z]);
