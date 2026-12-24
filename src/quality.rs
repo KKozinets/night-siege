@@ -317,17 +317,25 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     if let Projection::Perspective(p) = &mut *lens {
         p.fov = q.fov();
     }
-    grade.global.exposure = q.exposure() + 0.12;
+    grade.global.exposure = q.exposure() + if q.grand() { 0.2 } else { 0.12 };
     grade.global.post_saturation = 1.04;
     // Больше контраста — и ночью с фонариком тени становятся сплошь чёрными.
     (grade.midtones.contrast, grade.highlights.contrast) = (1.02, 1.03);
+    if q.grand() {
+        // Контраст по частям даёт в тумане ступеньку яркости, поэтому здесь одна кривая на все тона.
+        grade.global.post_saturation = 1.12;
+        (grade.midtones.contrast, grade.highlights.contrast) = (1.0, 1.0);
+        (grade.shadows.gamma, grade.midtones.gamma, grade.highlights.gamma) = (0.94, 0.94, 0.94);
+    } else {
+        (grade.shadows.gamma, grade.midtones.gamma, grade.highlights.gamma) = (1.0, 1.0, 1.0);
+    }
     let mut e = commands.entity(e);
     // Ламп в кадре единицы, поэтому клеток для них в десять раз меньше обычного: каждую процессор обходит и отправляет видеокарте.
     e.insert(ClusterConfig::FixedZ { total: 384, z_slices: 6, z_config: ClusterZConfig::default(), dynamic_resizing: true });
     e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, VolumetricFog, DepthPrepass, NormalPrepass, MotionVectorPrepass)>().remove::<ScreenSpaceTransmission>();
     // Широкий диапазон яркости и свечение — это вдвое больший кадр и десяток проходов. Простому набору яркость сжимает шейдер.
     if q.rich() {
-        e.insert((Hdr, Bloom { intensity: 0.09, ..Bloom::NATURAL }, ShadowFilteringMethod::Gaussian));
+        e.insert((Hdr, Bloom { intensity: if q.grand() { 0.07 } else { 0.09 }, ..Bloom::NATURAL }, ShadowFilteringMethod::Gaussian));
     } else {
         // Край тени по четырём соседним точкам карты вместо девяти выборок.
         e.insert(ShadowFilteringMethod::Hardware2x2);
@@ -346,7 +354,8 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
             e.insert(ScreenSpaceTransmission::default());
         }
     }
-    if q.rays() {
+    // На «Предельном» лучи считает свой проход, см. `mist`.
+    if q.rays() && !q.grand() {
         e.insert(VolumetricFog { ambient_intensity: 0.0, step_count: RAY_STEPS, jitter: 60.0 / RAY_STEPS as f32, ..default() });
     }
 }
