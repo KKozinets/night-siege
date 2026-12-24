@@ -295,7 +295,8 @@ impl City {
             for d in &NEAR[..4] {
                 let n = (seen[k].0 + d.0, seen[k].1 + d.1);
                 let b = self.look(p, n.0, y, n.1);
-                if cells.contains(&n) && !seen.contains(&n) && (b == B::Air || b.door()) {
+                // Сквозь мебель тоже: угол за шкафом остаётся углом комнаты.
+                if cells.contains(&n) && !seen.contains(&n) && b != B::Wallpaper {
                     seen.push(n);
                 }
             }

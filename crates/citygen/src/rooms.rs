@@ -1049,6 +1049,10 @@ impl City {
 
     /// Предмет к стене.
     pub(crate) fn wallside(&mut self, p: Pen, y: i32, rm: &Room, b: B, kind: Kind) -> bool {
+        // Жилую комнату не заставляют: половина пола остаётся свободной.
+        if matches!(kind, Kind::Flat | Kind::Village) && self.spare_cells(p, y, rm) * 2 <= rm.r.w() * rm.r.d() {
+            return false;
+        }
         let mut can = Self::rim(rm);
         can.retain(|&s| self.look(p, s.0, y, s.1) == B::Air && !(tall(b) && self.window(p, y, s)));
         for _ in 0..24 {

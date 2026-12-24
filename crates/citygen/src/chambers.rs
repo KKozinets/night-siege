@@ -24,7 +24,7 @@ pub struct Chamber {
 
 /// Стена, окно или дверь: за ней другая комната.
 fn edge(b: B) -> bool {
-    b.partition() || b.bearing() || b.door() || b.sealed() || matches!(b, B::Glass | B::Grate | B::Planks | B::Sash | B::Fence | B::Iron | B::Rail | B::Prop | B::Roof | B::RoofR)
+    b.partition() || b.bearing() || b.door() || b.sealed() || matches!(b, B::Glass | B::Grate | B::Planks | B::Sash | B::Fence | B::Iron | B::Rail | B::Roof | B::RoofR)
 }
 
 /// Все помещения надземных этажей зданий, под крышей.
@@ -40,10 +40,10 @@ pub fn chambers(c: &City) -> Vec<Chamber> {
                 let b = c.w.get([x, y, z]);
                 // У низкой мебели стены выше нет, у шкафа тоже: стена видна по виду блока.
                 let low = c.w.get([x, y - 1, z]);
-                // Штабель досок не выше пояса — вещь, а не перегородка.
-                let wall = edge(b) && !(b.planking() && c.w.get([x, y + 1, z]) == B::Air);
+                // Штабель досок и головешки не выше пояса — вещь, а не стена.
+                let wall = edge(b) && !((b.planking() || b == B::Burnt) && c.w.get([x, y + 1, z]) == B::Air);
                 // Пол бывает прогоревшим, в слизи или под водой.
-                !wall && (low.floor() || b == B::Crop || matches!(low, B::Slime | B::Burnt | B::Moss | B::Concrete)) && (y + 1..y + 3 * FLOOR).any(|h| c.w.get([x, h, z]) != B::Air)
+                !wall && (low.floor() || b == B::Crop || matches!(low, B::Slime | B::Burnt | B::Moss)) && (y + 1..y + 3 * FLOOR).any(|h| c.w.get([x, h, z]) != B::Air)
             };
             let mut seen = vec![false; n];
             for z in r.z0..=r.z1 {
@@ -66,6 +66,10 @@ pub fn chambers(c: &City) -> Vec<Chamber> {
                                 q.push((a, b));
                             }
                         }
+                    }
+                    // Одна клетка — дно лифтовой шахты или место за трубой, это не комната.
+                    if q.len() == 1 {
+                        continue;
                     }
                     let (x0, x1) = (q.iter().map(|a| a.0).min().unwrap_or(x), q.iter().map(|a| a.0).max().unwrap_or(x));
                     let (z0, z1) = (q.iter().map(|a| a.1).min().unwrap_or(z), q.iter().map(|a| a.1).max().unwrap_or(z));
