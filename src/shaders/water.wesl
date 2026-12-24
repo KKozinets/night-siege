@@ -17,6 +17,8 @@ import bevy_pbr::render::{
     view_transformations::{position_ndc_to_world, depth_ndc_to_view_z},
 };
 import night_siege::shaders::heaven::{Sky, dome, overcast, rings, noise2};
+@if(TRACE) import night_siege::shaders::trace::{cone, mirror as traced};
+@if(TRACE && SCENE) import night_siege::shaders::trace::{reach, screen};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Sky;
 /// Наклоны мелкой ряби: тот же массив свойств, что у блоков.
@@ -140,18 +142,18 @@ fn far_bank(d: vec3<f32>, c: vec3<f32>, light: vec3<f32>) -> vec3<f32> {
     return mix(c, mix(light * vec3(0.10, 0.12, 0.09), sky.horizon.rgb, 0.35), k * 0.7);
 }
 
-@if(SCENE)
+@if(SCENE && !TRACE)
 fn screen(p: vec3<f32>) -> vec3<f32> {
     let c = position_world_to_clip(p);
     return vec3(c.xy / c.w * vec2(0.5, -0.5) + 0.5, c.w);
 }
-@if(SCENE)
+@if(SCENE && !TRACE)
 /// Сколько до того, что нарисовано в точке экрана, м вдоль взгляда.
 fn reach(uv: vec2<f32>) -> f32 {
     let d = textureLoad(depth_prepass_texture, vec2<i32>(uv * view.main_pass_viewport.zw), 0);
     return select(-depth_ndc_to_view_z(d), 1.0e6, d <= 0.0);
 }
-@if(SCENE)
+@if(SCENE && !TRACE)
 /// Отражение по экрану: луч идёт растущими шагами, пока не зайдёт за нарисованное. a — насколько ему верить.
 fn trace(p: vec3<f32>, d: vec3<f32>, seed: f32) -> vec4<f32> {
     var step = 0.35;
@@ -211,6 +213,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     if rain > 0.01 && dist < DROPS_FAR {
         slope += rings(p.xz, t, rain, DROPS) * 0.8 * (1.0 - smoothstep(DROPS_FAR * 0.4, DROPS_FAR, dist));
     }
+    // С лучами видно каждую волну: вдали мелкую рябь заменяет мутность зеркала, иначе отражение рябит точками.
+    var soft = 0.0;
+    @if(TRACE) {
+        let still = mix(0.5, 0.24, smoothstep(4.0, 60.0, dist));
+        soft = length(vec2(0.024, wind * 0.05)) * (1.0 - still);
+        slope *= still;
+    }
     var n = normalize(vec3(-slope.x, 1.0, -slope.y));
     if flat < 0.5 {
         n = normalize(in.world_normal + vec3(slope.x, 0.0, slope.y));
@@ -251,7 +260,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     // Отражение: небо с облаками, у горизонта берег. Под крышей отражается комната, то есть полумрак.
     let nv = max(dot(n, v), 0.0);
     // Дальняя рябь под острым углом видна передним скатом: зеркало там слабее, чем у гладкой воды.
-    let edge = 0.02 + 0.98 * pow(1.0 - nv, 5.0) / (1.0 + 3.0 * rough);
+    var edge = 0.02 + 0.98 * pow(1.0 - nv, 5.0) / (1.0 + 3.0 * rough);
+    @if(TRACE) {
+        edge = 0.04 + 0.96 * pow(1.0 - nv, 3.8);
+    }
     var r = reflect(-v, n);
     r.y = abs(r.y) + 0.004;
     r = normalize(r);
@@ -264,9 +276,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         let moon = max(dot(r, sky.moon.xyz), 0.0);
         mirror += vec3(0.75, 0.82, 0.95) * pow(moon, 300.0) * 0.5 * sky.moon.w;
     }
+    @if(!TRACE)
     mirror = far_bank(r, mirror, light / max(open, 0.2));
     mirror *= smoothstep(0.15, 0.9, light_sky);
     mirror += light * 0.05 * (1.0 - smoothstep(0.15, 0.9, light_sky));
+
+    @if(TRACE)
+    mirror = traced(p + vec3(0.0, 0.03, 0.0), r, cone() * dist, soft, 96);
 
     // Толща: путь луча под водой, мутный цвет и дно сквозь неё.
     var deep = max(in.uv.x, 0.0);
@@ -275,6 +291,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var under = vec3(0.0);
     @if(SCENE) {
         let seed = fract(52.9829189 * fract(dot(floor(in.position.xy), vec2(0.06711056, 0.00583715))));
+        @if(!TRACE)
         if dist < 160.0 && light_sky > 0.2 {
             let hit = trace(p + vec3(0.0, 0.03, 0.0), r, seed);
             mirror = mix(mirror, hit.rgb, hit.a * (1.0 - smoothstep(110.0, 160.0, dist)));
