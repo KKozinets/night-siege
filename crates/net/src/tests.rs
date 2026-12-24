@@ -936,21 +936,27 @@ fn sleep_runs_time_and_stays_in_step() {
     assert!((0.7..1.4).contains(&one), "спит один, время обычное: {one}");
     let (at, before) = (cs[0].view().me.p, cs[0].traffic());
     spin(&mut cs, 0.4, lie(1), |_| false);
-    let mut seen: Map<u16, V3> = Map::default();
-    let mut jump = 0f32;
+    let mut seen: Map<u16, (V3, Instant)> = Map::default();
+    // Сдвиг тела и то, насколько он больше пути, который тело успевает пройти за это время.
+    let (mut jump, mut extra) = (0f32, 0f32);
     let all = pace(&mut cs, 2.0, &mut |c| {
+        let now = Instant::now();
         for b in &c.view().bodies {
-            jump = jump.max(seen.insert(b.id, b.p).map_or(0.0, |p| dist(p, b.p)));
+            if let Some((p, t)) = seen.insert(b.id, (b.p, now)) {
+                let d = dist(p, b.p);
+                jump = jump.max(d);
+                extra = extra.max(d - 1.4 * (now - t).as_secs_f32() / DT);
+            }
         }
     });
     let st = s.stats();
-    println!("во сне время идёт в {all:.1} раза быстрее, худший сдвиг тела за кадр {jump:.2}, тик {:?}, худший {:?}", st.tick_avg, st.tick_max);
+    println!("во сне время идёт в {all:.1} раза быстрее, худший сдвиг тела за кадр {jump:.2}, сверх пути {extra:.2}, тик {:?}, худший {:?}", st.tick_avg, st.tick_max);
     let fast = cs[0].rules().needs.sleep.fast as f32;
     assert!(all > fast * 0.6 && all < fast * 1.3, "спят все: {all}");
     assert!(cs[0].view().sun < 0.05 && cs[0].view().hint.is_none());
     // Идущее по приказу тело проходит за тик ускоренного времени до 1,4 блока. Там, где обновления становятся реже, на экране
-    // может выйти три таких тика сразу, но не больше.
-    assert!(jump > 0.0 && jump < 4.3, "тело сдвинулось на {jump}");
+    // может выйти три таких тика сразу, но не больше. Долгий кадр на занятой машине показывает и больший путь, это не скачок.
+    assert!(jump > 0.0 && extra < 4.3, "тело сдвинулось на {jump}, из них лишних {extra}");
     let after = cs[0].traffic();
     assert_eq!(after.fixes, before.fixes, "спящий лежит на месте: {after:?}");
     assert!(dist(at, cs[0].view().me.p) < 0.01);
