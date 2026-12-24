@@ -37,17 +37,26 @@ fn idle(b: &Body) -> bool {
     b.path.is_empty() && b.want.is_none() && b.mode != Mode::Chase && !b.asleep && b.stun <= 0.0
 }
 
-/// Тело переступает в сторону, если там есть пол и нет стены.
-fn shuffle(w: &World, nav: &Nav, b: &mut Body, v: [f32; 2]) {
+/// Тело переступает в сторону, если там есть пол и нет стены. Упёрлось одним боком — идёт вдоль стены в полный шаг,
+/// иначе на крыльце и у косяка двое так и стоят друг в друге.
+fn shuffle(w: &World, nav: &Nav, b: &mut Body, v: [f32; 2], step: f32) {
+    let along = |k: f32| if k < 0.0 { -step } else { step };
+    if !(shift(w, nav, b, [v[0] * step, v[1] * step]) || shift(w, nav, b, [0.0, along(v[1])])) {
+        shift(w, nav, b, [along(v[0]), 0.0]);
+    }
+}
+fn shift(w: &World, nav: &Nav, b: &mut Body, v: [f32; 2]) -> bool {
     let p = [b.p[0] + v[0], b.p[1], b.p[2] + v[1]];
     let m = mid(nav.cells[b.node as usize]);
     let clear = [[-HALF, -HALF], [HALF, -HALF], [HALF, HALF], [-HALF, HALF]].iter().all(|o| {
         let c = cell([p[0] + o[0], p[1] + 0.1, p[2] + o[1]]);
         w.get(c) == B::Air && w.stand(c)
     });
-    if clear && (p[0] - m[0]).abs() < STRAY && (p[2] - m[2]).abs() < STRAY {
+    let fits = clear && (p[0] - m[0]).abs() < STRAY && (p[2] - m[2]).abs() < STRAY;
+    if fits {
         b.p = p;
     }
+    fits
 }
 
 fn push(w: &World, nav: &Nav, bodies: &mut [Body], i: usize, j: usize, dt: f32) {
@@ -64,9 +73,9 @@ fn push(w: &World, nav: &Nav, bodies: &mut [Body], i: usize, j: usize, dt: f32) 
         }
         // Стоящие расходятся сами. Кто стоит ровно на соседе, выбирает сторону по номеру.
         let v = if l > 0.06 { [v[0] / l, v[1] / l] } else { [math::cos(i as f32 * 2.4), math::sin(i as f32 * 2.4)] };
-        for (n, s) in [(i, SHUFFLE), (j, -SHUFFLE)] {
+        for (n, s) in [(i, 1.0), (j, -1.0)] {
             if idle(&bodies[n]) {
-                shuffle(w, nav, &mut bodies[n], [v[0] * s * dt, v[1] * s * dt]);
+                shuffle(w, nav, &mut bodies[n], [v[0] * s, v[1] * s], SHUFFLE * dt);
             }
         }
     }

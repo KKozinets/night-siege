@@ -243,7 +243,7 @@ impl Game {
     pub fn looking_at_drop(&self, k: usize) -> Option<usize> {
         let me = &self.players[k];
         let (o, d) = (me.eye(), me.dir());
-        let wall = self.c.w.ray(o, d, 3.0, |b| b.solid()).map_or(3.0, |r| r.2) + 0.6;
+        let wall = self.c.w.ray(o, d, 3.0, |b| b.solid() && !b.leafy()).map_or(3.0, |r| r.2) + 0.6;
         (0..self.drops.len())
             .filter_map(|n| {
                 let q = self.drops[n].p;

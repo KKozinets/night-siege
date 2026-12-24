@@ -188,7 +188,7 @@ fn open(w: &World, a: V3, b: V3) -> bool {
     let (from, to) = ([a[0], a[1] + 1.2, a[2]], [b[0], b[1] + 1.0, b[2]]);
     let d: V3 = std::array::from_fn(|k| to[k] - from[k]);
     let l = dist(from, to);
-    l < 0.3 || w.ray(from, d.map(|v| v / l), l, |b| b.solid() && !b.rail()).is_none()
+    l < 0.3 || w.ray(from, d.map(|v| v / l), l, |b| b.solid() && !b.rail() && !b.leafy()).is_none()
 }
 
 impl Horde {

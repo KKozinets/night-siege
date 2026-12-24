@@ -234,6 +234,10 @@ impl B {
         matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers | B::SteelOpen | B::Mat | B::Remains | B::Puddle | B::Sash | B::Rope | B::Grate)
             || matches!(self, B::Torchere | B::Crib | B::Toys | B::Bike | B::Trainer | B::Ironing | B::Bags | B::Easel | B::Guitar | B::Laundry | B::Drip | B::Wheelchair | B::Rocker | B::PingPong | B::Crossbar)
     }
+    /// Ветви с листвой или хвоей: голову, руку и пулю они не держат.
+    pub fn leafy(self) -> bool {
+        matches!(self, B::Leaves | B::Pine)
+    }
     /// Решётчатый забор: сквозь него видно, стреляют и достают руками.
     pub fn rail(self) -> bool {
         matches!(self, B::Fence | B::Iron | B::Picket)

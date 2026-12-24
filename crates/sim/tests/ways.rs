@@ -699,3 +699,29 @@ fn eyes_glide_over_hills() {
     // Остаются углы бордюров: там ступень настоящая, хотя под серединой тела её ещё не видно.
     assert!(bad.len() * 10000 < steps, "рывков {} на {steps} шагов: {:?}", bad.len(), bad[0]);
 }
+
+/// На ступень склона под елью человек поднимается с ходу: нижние ветви у головы его не держат.
+#[test]
+fn branches_do_not_stop_a_climber() {
+    let g = game(5);
+    let w = &g.c.w;
+    let rules = Rules::standard();
+    let mut tried = 0;
+    for (c, _) in w.blocks().filter(|(c, b)| *b == B::Pine && c[0] > 1 && c[2] > 1 && c[0] < world::NX - 2 && c[2] < world::NZ - 2) {
+        // Человек стоит под ветвью, впереди земля на блок выше.
+        let feet = [c[0], c[1] - 2, c[2]];
+        let ahead = [feet[0], feet[1], feet[2] - 1];
+        let up = |d: i32| w.get([ahead[0], ahead[1] + d, ahead[2]]);
+        if !w.stand(feet) || up(0) != B::Grass || up(1) != B::Air || !matches!(up(2), B::Air | B::Pine) {
+            continue;
+        }
+        let mut me = Player::new(mid_of(feet, 0.0), &rules);
+        let go = Input { go: [0.0, 1.0], ..Default::default() };
+        for _ in 0..12 {
+            walk(&mut me, w, &rules, 1.0 / 30.0, &go, &mut vec![]);
+        }
+        assert!(me.p[2] < feet[2] as f32 && me.p[1] > feet[1] as f32 + 0.9, "у {feet:?} не поднялся: {:?}", me.p);
+        tried += 1;
+    }
+    assert!(tried > 100, "склонов под елями {tried}");
+}
