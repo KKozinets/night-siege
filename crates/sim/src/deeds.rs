@@ -339,6 +339,8 @@ fn carry_on(me: &mut Player, w: &World, r: &Rules, dt: f32, i: &Input) -> Option
         me.stamina -= r.needs.stamina.vault;
     }
     let a = me.act.filter(|a| a.job.auto())?;
+    // Руки заняты другим: начатый замах пропал.
+    me.blow = None;
     // Прервать можно ударом, новым действием или шагом; удар по игроку прерывает сам.
     let go = i.go[0].abs() + i.go[1].abs() > 0.1;
     let hit = me.hurt > 0.9;

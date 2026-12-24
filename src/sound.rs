@@ -2,10 +2,11 @@
 use crate::{
     Phase,
     echo::{Clip, RATE, Room, Wall, pack},
-    effects::News,
+    effects::{News, metal},
+    hands::{Cue, Moves, tone},
     keeper,
     player::Eye,
-    session::{Session, View, Walker},
+    session::{Session, View, Walker, melee},
     settings::{Group, Settings},
     voice,
 };
@@ -99,10 +100,13 @@ enum Kind {
     /// По гравию и обломкам, по ковру.
     Gravel,
     Rug,
+    /// Удар или пуля в камень, дерево и в железо.
+    Knock,
+    Tink,
 }
-const ALL: [Kind; 51] = {
+const ALL: [Kind; 53] = {
     use Kind::*;
-    [Step, Soft, Plank, Door, Glass, Shot, Swing, Hit, Hurt, Loot, Nail, Pound, Crash, Spotted, Engine, Drink, Bow, Reload, Click, Blast, Ignite, Pop, Trap, Alarm, Music, Siren, Crackle, Groan, Shuffle, Wind, Growl, Snarl, Fall, Iron, Splash, Pant, Crow, Bird, Cricket, Howl, Creak, Drip, Dread, Bark, Dishes, Clang, Rubble, Hum, Crack, Gravel, Rug]
+    [Step, Soft, Plank, Door, Glass, Shot, Swing, Hit, Hurt, Loot, Nail, Pound, Crash, Spotted, Engine, Drink, Bow, Reload, Click, Blast, Ignite, Pop, Trap, Alarm, Music, Siren, Crackle, Groan, Shuffle, Wind, Growl, Snarl, Fall, Iron, Splash, Pant, Crow, Bird, Cricket, Howl, Creak, Drip, Dread, Bark, Dishes, Clang, Rubble, Hum, Crack, Gravel, Rug, Knock, Tink]
 };
 
 impl Kind {
@@ -137,6 +141,7 @@ impl Kind {
             Fx::Hum => Kind::Hum,
             Fx::Crack => Kind::Crack,
             Fx::Creak => Kind::Creak,
+            Fx::Knock | Fx::Chip => Kind::Knock,
         }
     }
     /// Громкость и расстояние в блоках, до которого звук слышно в полную силу. Дальше гаснет с квадратом.
@@ -190,6 +195,8 @@ impl Kind {
             Kind::Rubble => (0.9, 22.0),
             Kind::Hum => (0.35, 7.0),
             Kind::Crack => (0.7, 11.0),
+            Kind::Knock => (0.6, 5.0),
+            Kind::Tink => (0.5, 6.0),
         }
     }
     fn secs(self) -> f32 {
@@ -199,7 +206,8 @@ impl Kind {
             Kind::Glass => 0.9,
             Kind::Shot => 1.1,
             Kind::Swing => 0.25,
-            Kind::Hit => 0.3,
+            Kind::Hit | Kind::Knock => 0.3,
+            Kind::Tink => 0.45,
             Kind::Hurt => 0.35,
             Kind::Loot => 0.45,
             Kind::Nail => 0.3,
@@ -447,6 +455,8 @@ fn synth(k: Kind, take: usize) -> Vec<f32> {
                 Kind::Shot => z.white() * decay(t, 0.0, 40.0) * 1.2 + z.below(900.0) * decay(t, 0.0, 7.0) * 3.2 + (TAU * 62.0 * t).sin() * decay(t, 0.0, 14.0) * 0.8,
                 Kind::Swing => z.band(500.0, 900.0 + 3200.0 * p) * (p * TAU * 0.5).sin().powi(2) * 1.6,
                 Kind::Hit => z.below(700.0) * decay(t, 0.0, 22.0) * 4.0 + (TAU * (110.0 - 120.0 * t) * t).sin() * decay(t, 0.0, 20.0) * 0.9 + z.band(900.0, 3000.0) * decay(t, 0.02, 30.0) * 0.9,
+                Kind::Knock => z.below(900.0) * decay(t, 0.0, 34.0) * 3.4 + (TAU * (150.0 * tune - 90.0 * t) * t).sin() * decay(t, 0.0, 26.0) * 0.7 + z.band(1200.0, 5200.0) * decay(t, 0.0, 70.0) * 1.3,
+                Kind::Tink => ((TAU * 1480.0 * tune * t).sin() * 0.30 + (TAU * 2390.0 * tune * t).sin() * 0.24 + (TAU * 3710.0 * tune * t).sin() * 0.14) * decay(t, 0.0, 13.0) + z.band(900.0, 6000.0) * decay(t, 0.0, 60.0) * 1.8 + z.below(500.0) * decay(t, 0.0, 40.0) * 1.6,
                 Kind::Hurt => z.body(90.0, 700.0) * decay(t, 0.0, 26.0) * 0.8 + throat.say(172.0 - 62.0 * p, mouth(AA, UH, p), 0.25, z.white() * 0.25) * (p * TAU * 0.5).sin() * 0.55,
                 Kind::Loot => z.band(700.0, 5200.0) * (decay(t, 0.0, 26.0) + decay(t, 0.13, 20.0) * 0.8 + decay(t, 0.27, 22.0)) * 1.5,
                 Kind::Nail => (z.body(600.0, 3200.0) * 0.8 + (TAU * 640.0 * tune * t).sin() * 0.5 + (TAU * 287.0 * tune * t).sin() * 0.6) * decay(t, 0.0, 34.0),
@@ -775,6 +785,8 @@ struct Ears<'a, 'w, 's> {
     set: &'a Settings,
     world: &'a World,
     eye: Vec3,
+    /// Во сколько раз быстрее обычного играет следующий звук.
+    speed: f32,
 }
 impl Ears<'_, '_, '_> {
     fn emit(&mut self, k: Kind, at: Vec3) -> bool {
@@ -798,6 +810,13 @@ impl Ears<'_, '_, '_> {
     /// Слышно ли звук; `gain` — насколько он громче обычного.
     fn play(&mut self, k: Kind, at: Vec3, gain: f32) -> bool {
         self.sound(k, at, gain, None)
+    }
+    /// Тем же звуком, но с другой скоростью: у тяжёлого он ниже.
+    fn pitched(&mut self, k: Kind, at: Vec3, gain: f32, speed: f32) -> bool {
+        self.speed = speed;
+        let heard = self.sound(k, at, gain, None);
+        self.speed = 1.0;
+        heard
     }
     /// Звук фона: преграды не считаются.
     fn free(&mut self, k: Kind, at: Vec3) {
@@ -843,7 +862,7 @@ impl Ears<'_, '_, '_> {
         self.commands.spawn((
             Spent::after(&clip),
             AudioPlayer(self.clips.add(clip)),
-            PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed: 0.92 + bank.r.f() * 0.16, spatial: !own, spatial_scale: Some(SpatialScale::new(1.0 / reach)), ..default() },
+            PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed: (0.92 + bank.r.f() * 0.16) * self.speed, spatial: !own, spatial_scale: Some(SpatialScale::new(1.0 / reach)), ..default() },
             Transform::from_translation(at),
         ));
         true
@@ -925,14 +944,54 @@ fn follow(mut commands: Commands, s: Res<Session>, mut all: Query<(Entity, &Mout
     }
 }
 
-fn play(mut commands: Commands, s: Res<Session>, news: Res<News>, set: Res<Settings>, mut bank: ResMut<Bank>, mut clips: ResMut<Assets<Clip>>, time: Res<Time>, eye: Single<&Transform, With<Eye>>) {
+fn play(mut commands: Commands, s: Res<Session>, (news, hands): (Res<News>, Res<Moves>), set: Res<Settings>, mut bank: ResMut<Bank>, mut clips: ResMut<Assets<Clip>>, time: Res<Time>, eye: Single<&Transform, With<Eye>>) {
     let dt = time.delta_secs();
-    let mut ears = Ears { commands: &mut commands, clips: &mut clips, bank: &mut bank, set: &set, world: s.world(), eye: eye.translation };
+    let mut ears = Ears { commands: &mut commands, clips: &mut clips, bank: &mut bank, set: &set, world: s.world(), eye: eye.translation, speed: 1.0 };
     let (view, eye) = (s.now(), eye.translation);
     let me = view.people[s.me()];
     let alive = || view.bodies.iter().filter(|b| !b.dead && !b.asleep);
+    // Свои руки слышно сразу, а не когда ответит сервер.
+    for &(n, gain, speed) in &hands.noise {
+        let k = match n {
+            Cue::Swing => Kind::Swing,
+            Cue::Shot => Kind::Shot,
+            Cue::Click => Kind::Click,
+            Cue::Rung => {
+                ears.tread(Kind::Iron, gain * 0.7, speed);
+                continue;
+            }
+        };
+        ears.pitched(k, eye, gain, speed);
+    }
     for &(f, q) in news.0.iter().filter(|f| f.0 != Fx::Thunder) {
         let p = Vec3::from(q);
+        let own = p.distance_squared(Vec3::from(me.p)) < 0.3;
+        if own && (matches!(f, Fx::Shot | Fx::Reload) || f == Fx::Swing && !hands.tossing()) {
+            continue;
+        }
+        // Чьё оружие: того, кто на этом месте стоит, а для удара и попадания — ближнего к нему человека.
+        let whose = || view.people.iter().filter(|a| a.here).min_by(|a, b| Vec3::from(a.p).distance_squared(p).total_cmp(&Vec3::from(b.p).distance_squared(p))).filter(|a| Vec3::from(a.p).distance(p) < 3.2);
+        match f {
+            Fx::Shot | Fx::Swing => {
+                let (gain, speed) = tone(whose().and_then(|w| w.weapon), false);
+                ears.pitched(Kind::of(f), p + Vec3::Y, gain, speed);
+                continue;
+            }
+            // Тяжёлым бьют глухо, ножом коротко.
+            Fx::Hit => {
+                let arm = whose().and_then(|w| w.weapon).filter(|i| melee(*i));
+                let (gain, speed) = arm.map_or((1.0, 1.0), |i| tone(Some(i), false));
+                ears.pitched(Kind::Hit, p + Vec3::Y, gain.max(0.8), speed.sqrt());
+                continue;
+            }
+            Fx::Knock | Fx::Chip => {
+                let k = if metal(s.world().get(cell(q))) { Kind::Tink } else { Kind::Knock };
+                let (gain, speed) = if f == Fx::Chip { (0.4, 1.5) } else { tone(whose().and_then(|w| w.weapon), false) };
+                ears.pitched(k, p, gain, speed.sqrt());
+                continue;
+            }
+            _ => {}
+        }
         // Что именно звенит, видно по ловушке на этом месте.
         let what = view.traps.iter().find(|t| Vec3::from(t.1).distance_squared(p) < 0.01).map(|t| t.0);
         let k = match (Kind::of(f), what) {
@@ -1252,7 +1311,7 @@ mod tests {
         let mut s = Session::here(sim::Setup::new(3, &sim::Rules::standard())).expect("город");
         s.stage(&Stage { body: Some(5.0), say: Some("старые слова".into()), ..default() });
         let eye = Vec3::from(s.now().people[0].p) + Vec3::Y * 1.6;
-        app.insert_resource(s).insert_resource(Settings::default()).insert_resource(News::default()).init_resource::<crate::finale::Film>();
+        app.insert_resource(s).insert_resource(Settings::default()).insert_resource(News::default()).init_resource::<crate::finale::Film>().init_resource::<crate::hands::Moves>();
         app.world_mut().spawn((Eye, Transform::from_translation(eye), SpatialListener::new(0.3)));
         app.update();
         app.insert_state(Phase::Play);

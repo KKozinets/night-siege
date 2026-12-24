@@ -6,7 +6,7 @@ use crate::wire::{Pipe, Udp, Wire};
 use crate::{DT, HZ, SIGHT, find};
 use citygen::City;
 use save::Seat;
-use sim::{Body as Ghoul, Drop as Lying, Fire, Game, Input, Item, MAX_PLAYERS, Mode, Rules, Thing, Trap};
+use sim::{Body as Ghoul, Drop as Lying, Fire, Game, Input, Item, MAX_PLAYERS, Mode, Rules, Thing, Trap, lands};
 use std::collections::VecDeque;
 use std::io;
 use std::net::SocketAddr;
@@ -834,7 +834,7 @@ impl Host {
                     for (i, at) in now.drain(..) {
                         g.horde.bodies[i].p = at;
                     }
-                } else if inputs[k].attack && g.players[k].swing <= 0.0 {
+                } else if inputs[k].attack && g.players[k].swing <= 0.0 || lands(&g.players[k], DT) {
                     now = rewind(g, past, ago[k], g.players[k].p);
                 }
             });

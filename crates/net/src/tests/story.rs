@@ -190,7 +190,7 @@ fn story_note_on_bad_network() {
 
 /// Четверо берут четыре разные вещи в одном кадре, несут и вместе ставят их в самолёт; потом каждый убирает свой хлам.
 fn different_things_at_once(faults: Option<Faults>) {
-    let mut p = party("разные вещи", 2, 4, faults);
+    let mut p = party("разные вещи", 3, 4, faults);
     let before = p.same("начало");
     assert_eq!(before.0.as_ref().unwrap().stage, Stage::Gather);
     // Магнето, аккумулятор и две заправки по две канистры.

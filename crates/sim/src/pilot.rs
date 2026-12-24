@@ -328,7 +328,7 @@ pub fn circle(g: &Game, k: usize) -> Input {
         return i;
     }
     let close = foes.iter().filter(|f| dist(**f, me.p) < 4.0).count();
-    if (1..=2).contains(&close) && near < 2.2 && dry && let Some(f) = foes.iter().min_by(|a, b| dist(**a, me.p).total_cmp(&dist(**b, me.p))) {
+    if (1..=2).contains(&close) && near < g.arm(k) + 0.2 && dry && let Some(f) = foes.iter().min_by(|a, b| dist(**a, me.p).total_cmp(&dist(**b, me.p))) {
         let v = [f[0] - e[0], f[1] + 1.5 - e[1], f[2] - e[2]];
         (i.yaw, i.pitch) = (math::atan2(-v[0], -v[2]), math::atan2(v[1], math::hypot(v[0], v[2])));
         i.attack = me.swing <= 0.0;

@@ -5,7 +5,7 @@
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
-use sim::{Act, Air, BREEDS, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Size, Sleep, StoryView, Summary, Takeoff, Thing, Trap};
+use sim::{Act, Air, BREEDS, Blow, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Size, Sleep, StoryView, Summary, Takeoff, Thing, Trap};
 use std::collections::hash_map::RandomState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{BuildHasher, Hasher};
@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 12;
+pub const PROTO: u16 = 13;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -279,6 +279,7 @@ pub struct Me {
     health: Health,
     fallen: Option<f32>,
     fell: Option<f64>,
+    blow: Option<Blow>,
 }
 const HERE: usize = 9;
 fn flags(p: &Player, here: bool) -> u16 {
@@ -305,6 +306,7 @@ impl Me {
             health: p.health.clone(),
             fallen: p.fallen,
             fell: p.fell,
+            blow: p.blow,
         }
     }
     pub fn put(&self, p: &mut Player, r: &Rules) {
@@ -320,6 +322,7 @@ impl Me {
         p.health.clone_from(&self.health);
         p.fallen = self.fallen;
         p.fell = self.fell;
+        p.blow = self.blow;
     }
 }
 
@@ -599,7 +602,7 @@ pub fn block(n: u8) -> Option<B> {
     ALL.get(n as usize).copied()
 }
 
-const FX: [Fx; 28] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm, Fx::Thunder, Fx::Dog, Fx::Dishes, Fx::Clang, Fx::Rubble, Fx::Hum, Fx::Crack, Fx::Creak];
+const FX: [Fx; 30] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm, Fx::Thunder, Fx::Dog, Fx::Dishes, Fx::Clang, Fx::Rubble, Fx::Hum, Fx::Crack, Fx::Creak, Fx::Knock, Fx::Chip];
 /// Номер звука и как далеко он слышен. Новый `Fx` добавь сюда и в конец списка `FX`.
 pub fn fx_code(f: Fx) -> (u8, f32) {
     match f {
@@ -630,6 +633,8 @@ pub fn fx_code(f: Fx) -> (u8, f32) {
         Fx::Hum => (25, 60.0),
         Fx::Crack => (26, 100.0),
         Fx::Creak => (27, 60.0),
+        Fx::Knock => (28, 30.0),
+        Fx::Chip => (29, 40.0),
         // Молнию видно отовсюду.
         Fx::Thunder => (20, 1e9),
     }

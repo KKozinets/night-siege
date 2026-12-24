@@ -76,7 +76,7 @@ impl City {
     }
 
     /// Сколько клеток комнаты ещё свободно.
-    fn spare_cells(&self, p: Pen, y: i32, rm: &Room) -> i32 {
+    pub(crate) fn spare_cells(&self, p: Pen, y: i32, rm: &Room) -> i32 {
         (rm.r.x0..=rm.r.x1).flat_map(|u| (rm.r.z0..=rm.r.z1).map(move |v| (u, v))).filter(|&(u, v)| self.look(p, u, y, v) == B::Air && self.indoor(p, y, (u, v))).count() as i32
     }
 
@@ -84,8 +84,8 @@ impl City {
     fn arrange(&mut self, p: Pen, y: i32, rm: &Room, b: B, by: Option<B>) -> bool {
         let (area, free) = (rm.r.w() * rm.r.d(), self.spare_cells(p, y, rm));
         let two = matches!(b, B::Piano | B::Bike | B::Gurney);
-        // В маленькой комнате хватает прохода, в большой свободна остаётся почти половина.
-        if free - 1 - i32::from(two) < (area * 2 / 5).max(2) {
+        // Свободной остаётся больше половины комнаты.
+        if free - 1 - i32::from(two) < area * 11 / 20 {
             return false;
         }
         let r = rm.r;

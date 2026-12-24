@@ -144,7 +144,7 @@ impl Stage {
     }
     fn kill(&mut self, i: usize) {
         let mut env = Env { city: &mut self.city, nav: &self.nav, links: &self.links, boards: &mut self.boards, rng: &mut self.rng, events: &mut self.events, fx: &mut self.fx, time: self.time, tune: &self.tune };
-        self.h.strike(i, 1000.0, false, &mut env);
+        self.h.strike(i, 1000.0, false, 1.0, &mut env);
     }
     fn inside(&self, i: usize) -> bool {
         let c = cell(self.h.bodies[i].p);

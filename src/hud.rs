@@ -2,6 +2,7 @@
 //! для решения, и гаснет само.
 use crate::{
     Phase,
+    input::Controls,
     icons::{Glyph, Icons, LIDS, RING, frame},
     keys::{Action, SLOTS},
     quality::Quality,
@@ -345,7 +346,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             p.spawn((Node { width: px(6), height: px(6), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(BONE), Outline::new(px(1.5), px(0), Color::srgba(0.0, 0.0, 0.0, 0.45))));
             for way in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
                 let size = Vec2::splat(2.0) + way.abs() * 9.0;
-                p.spawn((Tick(way), Node { position_type: PositionType::Absolute, width: px(size.x), height: px(size.y), ..default() }, UiTransform::default(), BackgroundColor(BONE), Visibility::Hidden));
+                p.spawn((Tick(way), Node { position_type: PositionType::Absolute, width: px(size.x), height: px(size.y), ..default() }, UiTransform::default(), BackgroundColor(BONE), Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.45)), Visibility::Hidden));
             }
         });
         root.spawn(middle()).with_child((Part::Ring, Pic::Ring, picture(84.0), image(&icons.ring)));
@@ -630,15 +631,50 @@ fn cells(s: Res<Session>, f: Res<Fonts>, mut cells: Query<(&Cell, &mut Backgroun
 }
 
 /// Прицел показывает настоящий разброс: пуля ляжет между чёрточками.
-fn aim(s: Res<Session>, hud: Res<Hud>, window: Single<&Window>, scale: Res<UiScale>, quality: Res<Quality>, mut ticks: Query<(&Tick, &mut UiTransform, &mut Visibility)>) {
+/// Стрелковое: чёрточки разведены на разброс. Холодное и кулаки: чёрточки сходятся к точке, пока зомби подходит ближе,
+/// а когда удар его достанет, смыкаются вокруг неё и толстеют. Мерит та же функция, что наносит удар.
+fn aim(s: Res<Session>, c: Res<Controls>, hud: Res<Hud>, window: Single<&Window>, scale: Res<UiScale>, quality: Res<Quality>, mut close: Local<f32>, time: Res<Time>, mut ticks: Query<(&Tick, &mut UiTransform, &mut Visibility)>) {
     let me = &s.now().me;
+    let own = &s.now().people[s.me()];
     let gun = me.weapon.is_some_and(|w| !melee(w));
-    let gap = 14.0 + me.spread.tan() / (quality.fov() / 2.0).tan() * window.height() / 2.0 / scale.0;
-    for (t, mut at, mut seen) in &mut ticks {
-        let to = (t.0 * gap).round();
-        at.set_if_neq(UiTransform::from_translation(Val2::px(to.x, to.y)));
-        seen.set_if_neq(if gun && (hud.fired > 0.0 || me.draw > 0.0) { Visibility::Inherited } else { Visibility::Hidden });
+    let lack = if gun || own.fallen.is_some() || me.act.is_some() { None } else { short(&s, c.yaw, c.pitch) };
+    // Меняется плавно, но не медленнее удара.
+    let to = lack.map_or(0.0, |d| 1.0 - (d / NEAR).min(1.0));
+    *close += (to - *close) * (1.0 - (-18.0 * time.delta_secs()).exp());
+    if time.delta_secs() == 0.0 {
+        *close = to;
     }
+    let hits = lack == Some(0.0);
+    let gap = if gun { 14.0 + me.spread.tan() / (quality.fov() / 2.0).tan() * window.height() / 2.0 / scale.0 } else if hits { 10.0 } else { 16.0 + 26.0 * (1.0 - *close) };
+    let on = if gun { hud.fired > 0.0 || me.draw > 0.0 } else { *close > 0.03 };
+    for (t, mut at, mut seen) in &mut ticks {
+        // Холодному хватает двух чёрточек по бокам: вверху и внизу они закрывали бы цель.
+        let on = on && (gun || t.0.x != 0.0);
+        let to = (t.0 * gap).round();
+        let size = if gun || !hits { Vec2::ONE } else { Vec2::new(1.15, 2.5) };
+        at.set_if_neq(UiTransform { translation: Val2::px(to.x, to.y), scale: size, ..UiTransform::IDENTITY });
+        seen.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+/// За сколько блоков до удара появляются чёрточки.
+const NEAR: f32 = 1.6;
+/// Сколько блоков не хватает, чтобы достать ближайшее тело перед глазами: 0 — удар достанет. None — рядом никого.
+fn short(s: &Session, yaw: f32, pitch: f32) -> Option<f32> {
+    if matches!(s.touch(yaw, pitch)?, sim::Touch::Body(..)) {
+        return Some(0.0);
+    }
+    let v = s.now();
+    let me = &v.people[s.me()];
+    let reach = s.arm(me.weapon).reach;
+    let ahead = Vec2::new(-yaw.sin(), -yaw.cos());
+    // Сбоку и за спиной не считается, за стеной тоже.
+    let far = |b: &crate::session::Walker| {
+        let to = Vec2::new(b.p[0] - me.p[0], b.p[2] - me.p[2]);
+        let d = to.length();
+        let eye = [me.p[0], me.p[1] + 1.4, me.p[2]];
+        ((b.p[1] - me.p[1]).abs() < 1.6 && to.dot(ahead) > 0.0 && ahead.perp_dot(to).abs() < 0.85 && d < reach + NEAR && s.world().sees(eye, [b.p[0], b.p[1] + 1.3, b.p[2]])).then_some((d - reach).max(0.02))
+    };
+    v.bodies.iter().filter(|b| !b.dead).filter_map(far).min_by(f32::total_cmp)
 }
 
 /// Насколько открыт глаз: от щёлки до полного.

@@ -87,7 +87,7 @@ impl Game {
             let wall = self.c.w.ray(b.p, d, l * dt, |b| b.solid());
             if let Some((_, i, _)) = self.trace(b.p, d, wall.map_or(l * dt, |w| w.2)) {
                 let at = self.horde.bodies[i].p;
-                self.wound_body(b.by, i, self.rules.bombs.hit, Zone::Torso, 0.0, true);
+                self.wound_body(b.by, i, self.rules.bombs.hit, Zone::Torso, 0.0, Some(1.0));
                 b.p = [at[0], b.p[1], at[2]];
                 if !self.land(&mut b, how) {
                     self.bottles.push(b);
@@ -164,7 +164,7 @@ impl Game {
                 let inside = |p: V3| math::hypot(p[0] - f.p[0], p[2] - f.p[2]) < r.radius && (p[1] - f.p[1]).abs() < 1.5;
                 for i in 0..self.horde.bodies.len() {
                     if self.horde.bodies[i].alive() && inside(self.horde.bodies[i].p) {
-                        self.wound_body(f.by, i, r.body * 0.5, Zone::Torso, 0.0, false);
+                        self.wound_body(f.by, i, r.body * 0.5, Zone::Torso, 0.0, None);
                     }
                 }
                 for k in 0..self.players.len() {
@@ -207,7 +207,7 @@ impl Game {
         };
         for i in 0..self.horde.bodies.len() {
             let f = force(self, self.horde.bodies[i].p);
-            if f > 0.0 && self.horde.bodies[i].alive() && !self.wound_body(by, i, f, Zone::Torso, 0.0, false) {
+            if f > 0.0 && self.horde.bodies[i].alive() && !self.wound_body(by, i, f, Zone::Torso, 0.0, None) {
                 self.horde.bodies[i].stun = 2.5;
             }
         }
@@ -360,7 +360,7 @@ impl Game {
                 TrapKind::Jaws { damage, hold } => {
                     if let Some(i) = near(0.6) {
                         self.traps.remove(n);
-                        self.wound_body(t.by, i, damage, Zone::Leg, 0.0, false);
+                        self.wound_body(t.by, i, damage, Zone::Leg, 0.0, None);
                         self.horde.bodies[i].stun = hold;
                         self.fx.push((Fx::Trap, t.p));
                         self.sound(t.p, Sound::Snare);

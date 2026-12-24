@@ -24,6 +24,7 @@ impl Game {
                 me.hp = 0.0;
                 me.asleep = None;
                 me.act = None;
+                me.blow = None;
                 me.running = false;
                 me.moving = false;
                 // От заражения бинт не спасает.

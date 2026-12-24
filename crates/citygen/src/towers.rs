@@ -166,8 +166,8 @@ impl City {
             }
         }
         let pier = |along: bool, k: i32| !look.panes.at(k, if along { w } else { d });
-        // Передняя и задняя части в большом доме делятся на две квартиры, одинаково по всей высоте.
-        let split = [0, 1].map(|_| w >= 25 && self.r.chance(0.6));
+        // Передняя и задняя части изредка делятся на две квартиры, одинаково по всей высоте.
+        let split = [0, 1].map(|_| w >= 29 && self.r.chance(0.4));
         for f in 0..floors {
             let y = G + 1 + f * FLOOR;
             // Стены холла, где за ними есть дом.
@@ -295,7 +295,8 @@ impl City {
             for d in &NEAR[..4] {
                 let n = (seen[k].0 + d.0, seen[k].1 + d.1);
                 let b = self.look(p, n.0, y, n.1);
-                if cells.contains(&n) && !seen.contains(&n) && (b == B::Air || b.door()) {
+                // Сквозь мебель тоже: угол за шкафом остаётся углом комнаты.
+                if cells.contains(&n) && !seen.contains(&n) && b != B::Wallpaper {
                     seen.push(n);
                 }
             }

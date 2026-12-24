@@ -28,7 +28,7 @@ mod ways;
 mod weather;
 
 pub use horde::{BREEDS, Body, Breed, Clue, Event, Group, Horde, Mode, Task, ledge};
-pub use arms::{Shaft, Zone};
+pub use arms::{Blow, Shaft, Touch, Zone, lands, touch};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
 pub use flight::{BAR, BARS, SKIP, STAY, Seat, Takeoff};

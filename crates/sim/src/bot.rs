@@ -256,7 +256,7 @@ impl Bot {
             self.stuck = if dist(self.last, me.p) < 0.02 { self.stuck + dt } else { 0.0 };
             self.last = me.p;
         }
-        if danger < 2.0 && me.swing <= 0.0
+        if danger < g.arm(k) + 0.2 && me.swing <= 0.0
             && let Some(b) = g.horde.bodies.iter().filter(|b| b.alive()).min_by(|a, b| dist(a.p, me.p).total_cmp(&dist(b.p, me.p))) {
                 let p = b.p;
                 aim(&mut i, [p[0], p[1] + 1.1, p[2]]);
@@ -306,7 +306,7 @@ impl Bot {
             (i.press, self.press) = (true, 0.4);
         }
         // Загородивших дорогу бьют на ходу.
-        if danger < 2.0 && me.swing <= 0.0
+        if danger < g.arm(k) + 0.2 && me.swing <= 0.0
             && let Some(b) = g.horde.bodies.iter().filter(|b| b.alive()).min_by(|a, b| dist(a.p, me.p).total_cmp(&dist(b.p, me.p))) {
                 let v = [b.p[0] - e[0], b.p[1] + 1.1 - e[1], b.p[2] - e[2]];
                 let ahead = v[0] * (t[0] - e[0]) + v[2] * (t[2] - e[2]) > 0.0;

@@ -3,10 +3,10 @@
 //! `--seed 1` — номер города. Каждый `--shot путь.png` начинает новый кадр, следующие за ним ключи относятся к нему:
 //! `--at x,y,z,yaw,pitch` (место ног, углы в радианах), `--hour 23.5`, `--weather rain|storm|fog`, `--light`, `--crouch`, `--body 3` (тела в стольких блоках
 //! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
-//! `--planks` (заколотить окна вокруг), `--ajar` (распахнуть их), `--hold Rifle` (что в руках), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
+//! `--planks` (заколотить окна вокруг), `--ajar` (распахнуть их), `--hold Rifle` (что в руках), `--empty` (ничего, кулаки), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--letter`, `--list` (письмо и список побега), `--story 1` (сколько уже сделано: 0 начало, 1 поиски, 2 аэродром, 3 мотор греется, 4 последняя минута), `--pick Fuel` (строка списка), `--find Fuel` (показать на карте), `--look` (держать клавишу осмотра), `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0.4` (остановить свой удар на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0:0.11` (который из ударов этим оружием и секунда от его начала; у стреляющего — от выстрела), `--busy reload:0.4` (перезаряжает или перелезает, `vault`, на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--strip 5.5` (на полосе убрано пять вещей, шестая сдвинута наполовину), `--plane 0..3` (самолёт под чехлом, собран, холодный мотор, прогрет и горят прожекторы), `--wait 60` (кадров на движение перед снимком).
 //! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`, `mind`), `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
@@ -23,7 +23,8 @@ use crate::{
     marks::Focus,
     measure::Meter,
     menu::{Menu, Page},
-    player::{Eye, Moves},
+    hands::Moves,
+    player::Eye,
     quality::{Opt, Quality},
     quest::What,
     screens::Point,
@@ -53,8 +54,10 @@ pub struct Shot {
     parade: u8,
     /// Одно тело в десять мгновений движения.
     strobe: Option<Strobe>,
-    /// Доля удара от первого лица, на которой снять кадр.
-    swing: Option<f32>,
+    /// Который удар и сколько секунд от его начала или от выстрела, см. `hands::Moves::still`.
+    swing: Option<(usize, f32)>,
+    /// Дело, которым заняты руки, и какая его доля сделана.
+    busy: Option<(sim::Job, f32)>,
     /// Сколько кадров дать моделям на движение перед снимком.
     settle: u32,
     /// Сколько кадров замерить после снимка.
@@ -221,6 +224,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--traps" => s.stage.traps = true,
             "--planks" => s.stage.planks = true,
             "--ajar" => s.stage.ajar = true,
+            "--empty" => s.stage.empty = true,
             "--hold" => s.stage.hold = Some(thing(&k, value()?)?),
             "--point" => s.point = Some(thing(&k, value()?)?),
             "--state" => {
@@ -237,7 +241,19 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--frames" => s.frames = num(value()?)? as u32,
             "--go" => s.go = num(value()?)?,
-            "--swing" => s.swing = Some(num(value()?)?),
+            "--swing" => {
+                let v = value()?;
+                s.swing = Some(v.split_once(':').and_then(|(n, t)| Some((n.parse().ok()?, t.parse().ok()?))).ok_or(format!("--swing: нужно вроде 0:0.11, а не {v}"))?);
+            }
+            "--busy" => {
+                let v = value()?;
+                let job = |n: &str| match n {
+                    "reload" => Some(sim::Job::Reload),
+                    "vault" => Some(sim::Job::Vault),
+                    _ => None,
+                };
+                s.busy = Some(v.split_once(':').and_then(|(n, t)| Some((job(n)?, t.parse().ok()?))).ok_or(format!("--busy: нужно вроде reload:0.4, а не {v}"))?);
+            }
             "--loot" => s.stage.loot = true,
             "--strip" => s.stage.strip = Some(num(value()?)?),
             "--plane" => s.stage.plane = Some(num(value()?)? as u8),
@@ -345,6 +361,7 @@ fn run(
             (i.crouch, i.crawl, i.attack) = (shot.crouch, shot.crawl, shot.attack);
             s.step(1.0 / 30.0, i);
         }
+        s.busy(shot.busy);
         q.wait = Some(0);
         return;
     };

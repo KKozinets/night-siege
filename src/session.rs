@@ -120,6 +120,11 @@ pub struct Me {
     pub bag: Vec<u32>,
     /// Есть ли чем заколотить проём.
     pub boards: bool,
+    /// Чем заняты руки: номер дела нужен их движениям, подпись — `act`.
+    pub job: Option<sim::Job>,
+    /// Замах, который ещё не долетел: сколько секунд до касания.
+    pub blow: Option<f32>,
+    pub muffled: bool,
     /// Разброс оружия сейчас, радианы: на столько расходится прицел.
     pub spread: f32,
     /// Насколько натянут лук, от 0 до 1.
@@ -234,6 +239,8 @@ pub struct Stage {
     pub traps: bool,
     /// Что держать в руках.
     pub hold: Option<Item>,
+    /// Пустые руки.
+    pub empty: bool,
     /// Заколотить все окна вокруг.
     pub planks: bool,
     /// Распахнуть их.
@@ -431,6 +438,31 @@ impl Session {
         let w = self.world();
         world::ground::lift(&|c| w.get(c), p)
     }
+    /// Для снимков: чем заняты руки и какая доля дела сделана. Сама партия стоит.
+    pub fn busy(&mut self, b: Option<(sim::Job, f32)>) {
+        if let Some((job, part)) = b {
+            (self.now.me.job, self.now.me.act) = (Some(job), Some((String::new(), part)));
+        }
+    }
+    /// Во что упрётся удар прямо сейчас, если смотреть туда: тело (его номер в улье), блок или воздух. Правило то же, что у партии.
+    /// Стреляющее в руках не бьёт, поэтому для него None.
+    pub fn touch(&self, yaw: f32, pitch: f32) -> Option<sim::Touch> {
+        let (p, r, c) = self.parts();
+        let w = match p.weapon {
+            Some(i) => r.weapon(i).filter(|w| w.melee())?,
+            None => &r.fists,
+        };
+        let (eye, at) = (p.eye(), self.now.people[self.me()].p);
+        let eye = std::array::from_fn(|i| eye[i] + at[i] - p.p[i]);
+        let look = [-yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos()];
+        let bodies = self.now.bodies.iter().filter(|b| !b.dead).map(|b| (b.id as usize, b.p));
+        Some(sim::touch(w, &c.w, eye, look, bodies))
+    }
+    /// Правила того, что в руках. У пустых рук — кулаки.
+    pub fn arm(&self, i: Option<Item>) -> &sim::rules::Weapon {
+        let r = self.parts().1;
+        i.and_then(|i| r.weapon(i)).unwrap_or(&r.fists)
+    }
     /// Забрать изменённые блоки.
     pub fn take_dirty(&mut self) -> Vec<Cell> {
         match &mut self.from {
@@ -576,6 +608,9 @@ impl Session {
             g.fires.push(sim::Fire { p: put(6.0, 0.5), t: 9.0, by: 0 });
             let p = put(2.2, -0.6);
             g.shafts.push(sim::Shaft { p: [p[0], p[1] + 1.6, p[2]], v: [fx * 1.5 - fz * 1.5, 0.2, fz * 1.5 + fx * 1.5], item: Arrow, damage: 0.0, stealth: 0.0, by: 0 });
+        }
+        if s.empty {
+            g.players[0].weapon = None;
         }
         if let Some(i) = s.hold {
             let p = &mut g.players[0];
@@ -841,6 +876,9 @@ fn me(p: &Player, r: &Rules, time: f32, visible: f32, hint: Option<String>) -> M
         jammed: p.armed().is_some_and(|t| t.jammed),
         bag: p.bag.to_vec(),
         boards: p.has(Item::Boards) > 0,
+        job: p.act.map(|a| a.job),
+        blow: p.blow.map(|b| b.left),
+        muffled: p.armed().is_some_and(|t| t.muffler.is_some()),
         spread: spread(p, r),
         draw: p.draw,
         repeat: p.weapon.and_then(|w| r.weapon(w)).is_none_or(|w| w.melee() || w.draw > 0.0 || w.gun() && w.cooldown < 0.15),

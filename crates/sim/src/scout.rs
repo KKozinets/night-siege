@@ -587,7 +587,7 @@ impl Scout {
         }
         let cornered = self.goal != Some(Goal::Flee) || self.path.is_empty();
         if (brave || cornered) && !clear
-            && let Some(foe) = seen.iter().filter(|s| s.0 < if s.2 { 2.4 } else { 1.8 } && g.c.w.sees(e, [s.1[0], s.1[1] + 1.3, s.1[2]])).min_by(|a, b| a.0.total_cmp(&b.0)) {
+            && let Some(foe) = seen.iter().filter(|s| s.0 < if s.2 { g.arm(k) + 0.2 } else { g.arm(k).min(1.8) } && g.c.w.sees(e, [s.1[0], s.1[1] + 1.3, s.1[2]])).min_by(|a, b| a.0.total_cmp(&b.0)) {
             look(&mut i, [foe.1[0], foe.1[1] + 1.3, foe.1[2]]);
             i.attack = me.swing <= 0.0;
             i.go = [0.0, if foe.0 < 1.4 { -1.0 } else { 0.0 }];

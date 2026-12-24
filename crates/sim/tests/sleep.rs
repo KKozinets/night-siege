@@ -78,7 +78,8 @@ fn nobody_jumps_or_pops_up() {
                 // Новый спящий: место его прежнего хозяина уже никто не видел.
                 new += 1;
                 assert!(old.is_none_or(|o| o.1 && dist(o.0, me) > SIGHT + 40.0), "тело {i} пропало в {:.0} клетках", dist(old.unwrap().0, me));
-                shown += usize::from(g.c.w.sees(eye, [b.p[0], b.p[1] + 1.6, b.p[2]]));
+                // Человека ставят на дорогу разом, и все, кто рядом, появляются при первой проверке, она раз в восемь шагов.
+                shown += usize::from(k >= 8 && g.c.w.sees(eye, [b.p[0], b.p[1] + 1.6, b.p[2]]));
             } else if d < SIGHT {
                 let o = old.expect("тело появилось не из спящих").0;
                 fast = fast.max(dist(o, b.p) / DT);

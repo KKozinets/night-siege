@@ -1,19 +1,24 @@
 // Оружие. reach — дальность удара или пули, damage — урон, cooldown — секунд между ударами,
 // aim — насколько удар может пройти мимо середины тела, stamina — расход сил на удар.
+// lead — у холодного: секунд от нажатия до касания; тяжёлое оружие раскачивают дольше.
 // wear — износ за удар или выстрел (целое — 1); equip — взять в руки сразу, если руки пусты.
 // stealth — шанс убить со спины тело, которое ничего не заметило. thud — на сколько клеток слышен удар.
+// daze — во сколько раз дольше обычного тело приходит в себя после удара.
+// Холодное различается так, чтобы у каждого было своё дело: нож тихий и частый, но бьёт вплотную, там же, где достают и руки зомби;
+// мачете — ровное во всём; монтировка почти не изнашивается; бита достаёт дальше рук зомби и сбивает их с толку;
+// топор редкий и тяжёлый, здорового валит с двух ударов, в голову с одного; кувалда дальше всех, обычного убивает сразу, но раскачивается долго.
 // Стрелковое: ammo — чем заряжают, mag — сколько входит, reload — секунд на перезарядку (single — на один патрон),
 // spread — разброс в радианах, kick — сколько разброса добавляет выстрел, jam — шанс осечки у полностью изношенного,
 // muffle — можно надеть глушитель. Луки и арбалет: speed — скорость стрелы, draw — секунд на полное натяжение.
 (
-    fists: (reach: 1.7, damage: 9.0, cooldown: 0.5, aim: 0.85, stamina: 7.0),
+    fists: (reach: 1.5, damage: 8.0, cooldown: 0.42, lead: 0.1, aim: 0.8, stamina: 5.0, daze: 0.5),
     weapons: {
-        Knife: (reach: 1.9, damage: 25.0, cooldown: 0.45, aim: 0.85, stamina: 7.0, equip: true, wear: 0.012, stealth: 0.9, thud: 2.0),
-        Machete: (reach: 2.2, damage: 38.0, cooldown: 0.6, aim: 0.85, stamina: 9.0, equip: true, wear: 0.01, stealth: 0.75, thud: 4.0),
-        Bat: (reach: 2.3, damage: 30.0, cooldown: 0.65, aim: 0.9, stamina: 9.0, equip: true, wear: 0.014, stealth: 0.4, thud: 7.0),
-        Crowbar: (reach: 2.1, damage: 32.0, cooldown: 0.7, aim: 0.85, stamina: 10.0, equip: true, wear: 0.004, stealth: 0.5, thud: 7.0),
-        Axe: (reach: 2.3, damage: 42.0, cooldown: 0.8, aim: 0.85, stamina: 12.0, equip: true, wear: 0.009, stealth: 0.7, thud: 6.0),
-        Sledge: (reach: 2.4, damage: 65.0, cooldown: 1.3, aim: 0.9, stamina: 22.0, equip: true, wear: 0.005, stealth: 0.8, thud: 11.0),
+        Knife: (reach: 1.7, damage: 26.0, cooldown: 0.38, lead: 0.11, aim: 0.8, stamina: 6.0, equip: true, wear: 0.012, stealth: 0.95, thud: 1.5, daze: 0.5),
+        Machete: (reach: 2.1, damage: 38.0, cooldown: 0.58, lead: 0.16, aim: 0.9, stamina: 9.0, equip: true, wear: 0.01, stealth: 0.75, thud: 4.0, daze: 0.8),
+        Bat: (reach: 2.5, damage: 27.0, cooldown: 0.75, lead: 0.22, aim: 1.05, stamina: 9.0, equip: true, wear: 0.014, stealth: 0.4, thud: 7.0, daze: 1.8),
+        Crowbar: (reach: 1.9, damage: 34.0, cooldown: 0.7, lead: 0.2, aim: 0.85, stamina: 9.0, equip: true, wear: 0.003, stealth: 0.5, thud: 7.0, daze: 1.2),
+        Axe: (reach: 2.2, damage: 55.0, cooldown: 1.0, lead: 0.3, aim: 0.85, stamina: 14.0, equip: true, wear: 0.009, stealth: 0.7, thud: 6.0),
+        Sledge: (reach: 2.8, damage: 90.0, cooldown: 1.5, lead: 0.46, aim: 1.0, stamina: 22.0, equip: true, wear: 0.005, stealth: 0.8, thud: 11.0, daze: 2.4),
 
         SportBow: (reach: 60.0, damage: 45.0, cooldown: 0.6, stamina: 6.0, wear: 0.004, stealth: 0.75, ammo: [Arrow], sound: Some(Bow), speed: 38.0, draw: 1.1, spread: 0.02),
         CompoundBow: (reach: 80.0, damage: 62.0, cooldown: 0.6, stamina: 5.0, wear: 0.003, stealth: 0.85, ammo: [Arrow], sound: Some(Bow), speed: 55.0, draw: 1.3, spread: 0.01),

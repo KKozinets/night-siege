@@ -82,15 +82,17 @@ pub struct Block {
     ink: Ink,
     /// Круглое без видимых граней: у того, что держат перед глазами.
     round: bool,
+    /// Какой части оружия принадлежит, см. `arms::Part`.
+    pub part: u8,
 }
 impl Block {
     pub fn new(at: [f32; 3], size: [f32; 3], ink: impl Into<Ink>) -> Self {
         let size = Vec3::from(size);
-        Block { at: at.into(), size, turn: Quat::IDENTITY, form: Form::Bar((size.min_element() * 0.22).min(0.012)), ink: ink.into(), round: false }
+        Block { at: at.into(), size, turn: Quat::IDENTITY, form: Form::Bar((size.min_element() * 0.22).min(0.012)), ink: ink.into(), round: false, part: 0 }
     }
     /// Тело по сечениям вдоль Z, см. `Form::Loft`.
     pub fn loft(rows: &'static [[f32; 6]], ink: impl Into<Ink>) -> Self {
-        Block { at: Vec3::ZERO, size: Vec3::ONE, turn: Quat::IDENTITY, form: Form::Loft(rows), ink: ink.into(), round: false }
+        Block { at: Vec3::ZERO, size: Vec3::ONE, turn: Quat::IDENTITY, form: Form::Loft(rows), ink: ink.into(), round: false, part: 0 }
     }
     /// Перенести начало.
     pub fn at(mut self, at: [f32; 3]) -> Self {
@@ -99,6 +101,10 @@ impl Block {
     }
     pub fn lift(mut self, y: f32) -> Self {
         self.at.y += y;
+        self
+    }
+    pub fn part(mut self, k: u8) -> Self {
+        self.part = k;
         self
     }
     /// Больше граней у трубок и шаров.

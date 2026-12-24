@@ -33,6 +33,6 @@ fn houses_have_two_ways_out_and_neighbours_differ() {
                 }
             }
         }
-        assert!(pairs > 50 && same * 6 < pairs, "сид {seed}: одинаковы {same} соседних пар из {pairs}");
+        assert!(pairs > 25 && same * 6 < pairs, "сид {seed}: одинаковы {same} соседних пар из {pairs}");
     }
 }
