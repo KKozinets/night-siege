@@ -282,7 +282,7 @@ impl Shop {
                 let k = self.skin();
                 let at = |t: f32, s: f32| {
                     let (z, y) = (w[0][0] + d[0] * t + px * s, w[0][1] + d[1] * t + py * s);
-                    [cx + side * (k.out(z, y) + 0.002), y, z]
+                    [cx + side * (k.out(z, y) + 0.005), y, z]
                 };
                 let (a, b) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
                 let p = [at(a, -1.0), at(b, -1.0), at(b, 1.0), at(a, 1.0)];
@@ -294,11 +294,21 @@ impl Shop {
     fn crack(&mut self, a: [f32; 2], b: [f32; 2], wide: f32, ink: Ink) {
         let (d, cx) = ([b[0] - a[0], b[1] - a[1]], self.cx);
         let l = d[0].hypot(d[1]).max(1e-5);
-        let n = (l / 0.15).ceil() as usize;
+        let n = (l / 0.08).ceil() as usize;
         let k = self.skin();
         let top = |x: f32, z: f32| {
             let r = k.row(z);
-            r[6] + 0.016 * (1.0 - (x / (r[4] - 0.06)).powi(2)) + 0.003
+            let lid = r[4] - 0.06;
+            if x.abs() <= lid {
+                return r[6] + 0.016 * (1.0 - (x / lid).powi(2)) + 0.005;
+            }
+            // За краем крышки щель идёт по плечу.
+            let (mut a, mut b) = (0.0, 1.0);
+            for _ in 0..12 {
+                let t = (a + b) * 0.5;
+                if Skin::curl(&r, t)[0] > x.abs() { a = t } else { b = t }
+            }
+            Skin::curl(&r, a)[1] + 0.006
         };
         let at = |t: f32, s: f32| {
             let (x, z) = (a[0] + d[0] * t - d[1] / l * wide * 0.5 * s, a[1] + d[1] * t + d[0] / l * wide * 0.5 * s);
@@ -612,7 +622,7 @@ impl Shop {
         self.k.flat([[cx - wide, low, tail], [cx + wide, low, tail], [cx + wide, low, nose], [cx - wide, low, nose]], [0.0, 1.0, 0.0], trim);
         self.cheek([[wide, low, tail], [wide, low, nose], [wide, belt + 0.02, nose], [wide, belt + 0.02, tail]], board);
         // Подоконник от обивки до стекла.
-        self.cheek([[wide, belt + 0.02, tail], [wide, belt + 0.02, nose], [wide + 0.04, belt + 0.021, nose], [wide + 0.04, belt + 0.021, tail]], trim);
+        self.cheek([[wide, belt + 0.02, tail], [wide, belt + 0.02, nose], [wide + 0.03, belt + 0.034, nose], [wide + 0.03, belt + 0.034, tail]], trim);
         let head = b.roof - 0.03;
         self.k.flat([[cx - b.top[0] + 0.03, head, tail.max(b.top[1])], [cx + b.top[0] - 0.03, head, tail.max(b.top[1])], [cx + b.top[0] - 0.03, head, b.top[2]], [cx - b.top[0] + 0.03, head, b.top[2]]], [0.0, -1.0, 0.0], board);
         // Подлокотники и карманы на дверях.

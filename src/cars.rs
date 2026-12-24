@@ -924,7 +924,15 @@ fn bus(a: &Auto, lod: Lod) -> Vec<Quad> {
         }
         // Колёса между дверью и кормой, внутри — кожух.
         for z in [1.75, 6.75] {
-            s.wheel(CX + side * (OUT + 0.05), z, side, 0.47, (true, true), Ink::Tex(L::Tin));
+            if lod == Lod::Rich {
+                // Тёмный зазор кольцом вокруг шины и отбортовка в краске.
+                let c = [CX + side * (OUT + 0.004), 0.47, z];
+                rich::spin(&mut s.k, c, 0, side, &[[0.0, 0.55], [0.0, 0.44]], 32, false, Ink::Flat(BLACK));
+                rich::spin(&mut s.k, c, 0, side, &[[0.0, 0.585], [0.016, 0.575], [0.018, 0.55], [0.0, 0.545]], 32, true, paint);
+                s.tyre(CX + side * (OUT + 0.05), z, side, 0.47, true, false, Ink::Tex(L::Tin));
+            } else {
+                s.wheel(CX + side * (OUT + 0.05), z, side, 0.47, (true, true), Ink::Tex(L::Tin));
+            }
             if near {
                 let (lo, hi) = x(1.52, IN);
                 s.k.slab([lo, 0.0, z - 0.6], [hi, 0.98, z + 0.6], dark, DOWN | if side > 0.0 { RIGHT } else { LEFT });
@@ -1576,7 +1584,9 @@ fn crumple(all: &mut [Quad], long: f32, cx: f32, seed: u32, smooth: bool) {
             let t = ((p[2] - from) / (long - from)).clamp(0.0, 1.0);
             let hit = 0.55 + 0.45 * side * (p[0] - cx).clamp(-1.0, 1.0);
             let fold = (p[2] * 11.0 + p[0] * 3.0).sin() * 0.05 + (p[0] * 8.0 - p[2] * 5.0).sin() * 0.04;
-            let up = if p[1] > 0.55 { 0.24 * t * (1.6 - t) * hit } else { 0.0 };
+            // Вблизи видно, что между бампером и капотом металл тянется, а не рвётся ступенью.
+            let high = if smooth { ((p[1] - 0.3) / 0.6).clamp(0.0, 1.0) } else { f32::from(u8::from(p[1] > 0.55)) };
+            let up = 0.24 * t * (1.6 - t) * hit * high;
             [p[0] + fold * 0.5 * t, (p[1] + up + fold * t * 0.7).max(0.0), p[2] - t * t * 0.55 * hit * (1.0 + fold)]
         };
         let was = *q;
@@ -1653,7 +1663,7 @@ mod tests {
         }
         println!("граней не больше, издали, просто, вблизи, подробные: закрытые {:?}, с открытым багажником {:?}", most[0], most[1]);
         let fits = |m: [usize; 4], top: [usize; 4]| (0..4).all(|i| m[i] < top[i]);
-        assert!(fits(most[0], [160, 480, 700, 9000]) && fits(most[1], [160, 800, 950, 9000]), "{most:?}");
+        assert!(fits(most[0], [160, 480, 700, 10500]) && fits(most[1], [160, 800, 950, 10500]), "{most:?}");
     }
 
     /// Сквозь открытые двери фургона, скорой и минибуса видно нутро: поперёк проёма у самых дверей ничего нет.
@@ -1677,7 +1687,7 @@ mod tests {
         for (along, flip) in [(true, false), (true, true), (false, false), (false, true)] {
             let a = Auto { at: [0, 9, 0], model: Model::Bus, state: State::Whole, paint: 1, along, flip, yaw: 0 };
             let (w, d) = a.size();
-            for (lod, most) in [(Lod::Far, 160), (Lod::Plain, 1100), (Lod::Full, 1300)] {
+            for (lod, most) in [(Lod::Far, 160), (Lod::Plain, 1100), (Lod::Full, 1300), (Lod::Rich, 5500)] {
                 let v = car(&a, lod);
                 assert!(v.len() < most, "{lod:?}: {}", v.len());
                 for q in &v {
