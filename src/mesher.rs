@@ -48,10 +48,19 @@ pub(crate) fn at(x: i32, y: i32, z: i32) -> usize {
 }
 
 impl Region {
+    /// Снять сразу, для проверок.
+    #[cfg(test)]
     pub fn cut(w: &World, x: i32, z: i32) -> Self {
+        Region::plot(x, z).fill(w)
+    }
+    /// Место столба пока без блоков: их снимает с копии мира `fill` уже в фоне.
+    pub fn plot(x: i32, z: i32) -> Self {
+        Region { x, z, b: vec![], cars: vec![], trunks: vec![], homes: vec![], marks: vec![] }
+    }
+    pub fn fill(mut self, w: &World) -> Self {
         let mut b = Vec::with_capacity((W * W * NY) as usize);
-        for wz in z - PAD..z + S + PAD {
-            for wx in x - PAD..x + S + PAD {
+        for wz in self.z - PAD..self.z + S + PAD {
+            for wx in self.x - PAD..self.x + S + PAD {
                 if inside([wx, 0, wz]) {
                     b.extend_from_slice(&w.column(wx, wz));
                 } else {
@@ -60,7 +69,8 @@ impl Region {
                 }
             }
         }
-        Region { x, z, b, cars: vec![], trunks: vec![], homes: vec![], marks: vec![] }
+        self.b = b;
+        self
     }
     /// С достатком домов: по нему выбирают обои и краску. Без него всё обычное.
     pub fn graded(mut self, c: &City) -> Self {
@@ -226,6 +236,15 @@ impl Buf {
     pub fn quads(&self) -> usize {
         self.pos.len() / 4
     }
+    /// Приставить чужие грани со сдвигом.
+    fn join(&mut self, b: Buf, by: V3) {
+        let k = self.pos.len() as u32;
+        self.pos.extend(b.pos.into_iter().map(|p| -> V3 { std::array::from_fn(|i| p[i] + by[i]) }));
+        self.normal.extend(b.normal);
+        self.uv.extend(b.uv);
+        self.tint.extend(b.tint);
+        self.index.extend(b.index.into_iter().map(|i| i + k));
+    }
     /// Место ещё под n граней.
     fn room(&mut self, n: usize) {
         self.pos.reserve(n * 4);
@@ -261,6 +280,8 @@ impl Buf {
 /// Насколько подробно строить столб.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub enum Detail {
+    /// Город издалека: снаружи те же стены, крыши и кроны, что у `Far`, но окна сплошные, поэтому внутри домов пусто, и нет ничего тонкого.
+    Vast,
     /// Без мебели в комнатах, свет ступенями, кроны облаками.
     #[default]
     Far,
@@ -1103,10 +1124,30 @@ fn finish(r: &Region, l: &Light, rooms: &Rooms, level: usize, trim: Trim, m: &mu
     });
 }
 
+/// Сторона большой плитки дальнего города, столбов.
+pub const VAST: i32 = 2;
+
+/// Плитка дальнего города: `VAST`×`VAST` столбов одной сеткой на вид — сплошное, дырявое, вода. Места вершин — от угла первого столба.
+pub fn vast(list: impl Iterator<Item = Region>, rich: bool) -> [Buf; 3] {
+    let mut out: [Buf; 3] = Default::default();
+    let mut from = None;
+    for r in list {
+        let (x, z) = *from.get_or_insert((r.x, r.z));
+        for (level, m) in build(&r, Detail::Vast, Trim::None, rich).into_iter().enumerate() {
+            let by = [(r.x - x) as f32, (level as i32 * S) as f32, (r.z - z) as f32];
+            for (to, b) in [(0, m.solid), (0, m.clear), (1, m.cut), (2, m.water)] {
+                out[to].join(b, by);
+            }
+        }
+    }
+    out
+}
+
 /// Все сетки столба чанков снизу вверх. rich — с мелкой отделкой домов.
 pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; LEVELS] {
     let (fine, lite) = (detail.fine(), !rich);
     let k = Shell::new(r, rich && fine);
+    let lite = lite || detail == Detail::Vast;
     let shut = if lite && !fine { windows(r) } else { vec![] };
     let mut l = Light::shut(r, &shut);
     l.lend(r, &k);
@@ -1448,6 +1489,32 @@ pub(crate) mod tests {
         };
         assert_eq!(kind(4), Some(crate::decor::Use::Ward));
         assert_eq!(kind(8), Some(crate::decor::Use::Barrack));
+    }
+
+    /// Замер дальнего города: сколько в нём граней, из чего они и долго ли строить. cargo test --release -p night-siege vast_times -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn vast_times() {
+        let c = citygen::City::new(5);
+        for detail in [Detail::Far, Detail::Vast] {
+            let (t, mut parts, mut by, mut most) = (std::time::Instant::now(), [0usize; 4], [0usize; 256], 0);
+            for key in 0..(world::NX / S) * (world::NZ / S) {
+                let r = Region::plot(key % (world::NX / S) * S, key / (world::NX / S) * S).graded(&c).with(&c.cars).fill(&c.w);
+                let mut sum = 0;
+                for m in build(&r, detail, Trim::None, true) {
+                    for (k, b) in [&m.solid, &m.cut, &m.clear, &m.water].into_iter().enumerate() {
+                        parts[k] += b.quads();
+                        sum += b.quads();
+                        b.tint.iter().step_by(4).for_each(|t| by[t[3] as usize] += usize::from(k < 3));
+                    }
+                }
+                most = most.max(sum);
+            }
+            let mut by: Vec<_> = by.iter().enumerate().filter(|b| *b.1 > 0).map(|(k, n)| (*n, ALL[k])).collect();
+            by.sort_by(|a, b| b.0.cmp(&a.0));
+            println!("{detail:?}: {:.1} с одним потоком, граней {parts:?}, в самом полном столбе {most}", t.elapsed().as_secs_f32());
+            println!("{:?}", by.iter().take(24).map(|b| (b.0, b.1)).collect::<Vec<_>>());
+        }
     }
 
     /// Замер, не проверка: cargo test --release -p night-siege column_times -- --ignored --nocapture

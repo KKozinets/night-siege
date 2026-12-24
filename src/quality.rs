@@ -131,7 +131,7 @@ const PRESETS: [[usize; SET - 1]; OWN] = [
     [4, 2, 2, 1, 0, 0, 0, 1, 1, 0, 1],
     [4, 3, 2, 2, 1, 0, 0, 2, 2, 0, 1],
     // Для мощной видеокарты: всё, что умеет игра.
-    [4, 5, 3, 2, 1, 2, 1, 2, 3, 1, 1],
+    [4, 6, 3, 2, 1, 2, 1, 2, 3, 1, 1],
 ];
 
 /// Выбранные варианты, по номеру строки.
@@ -399,7 +399,7 @@ mod tests {
         q.shift(Opt::View, 1);
         assert_eq!(q.get(Opt::Preset), 2);
         q.shift(Opt::Preset, 5);
-        assert_eq!((q.get(Opt::Preset), q.reach()), (3, 16));
+        assert_eq!((q.get(Opt::Preset), q.reach()), (3, 32));
         q.shift(Opt::Fov, 1);
         assert_eq!(q.get(Opt::Preset), 3);
     }

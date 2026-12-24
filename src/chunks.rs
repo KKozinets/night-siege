@@ -5,7 +5,7 @@ use crate::{
     decor::{Trim, tier},
     look::Looks,
     quality::Quality,
-    mesher::{Buf, Detail, LEVELS, PAD, Region, S, build, home_of},
+    mesher::{Buf, Detail, LEVELS, PAD, Region, S, VAST, build, home_of, vast},
     finale::Film,
     session::Session,
 };
@@ -18,8 +18,8 @@ use bevy::{
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
-use std::time::Instant;
-use world::{B, NX, NZ};
+use std::{sync::Arc, time::Instant};
+use world::{B, NX, NZ, World};
 
 /// Сколько столбов чанков ставить за кадр: больше — заметны рывки.
 const PER_FRAME: usize = 6;
@@ -56,9 +56,34 @@ struct Built {
     quads: usize,
 }
 
+/// Плитка дальнего города: несколько столбов одной сеткой. Рядом на её месте стоят подробные столбы, а она спрятана.
+#[derive(Default)]
+struct Tile {
+    parts: [Option<Entity>; 3],
+    /// Собрана хотя бы раз.
+    built: bool,
+    /// Блоки с тех пор изменились.
+    old: bool,
+    /// Столбы на этом месте нужны подробные.
+    close: bool,
+    shown: bool,
+}
+type Laid = [Option<(Mesh, Aabb)>; 3];
+struct Paving {
+    key: Key,
+    task: Task<(Laid, usize)>,
+    ready: Option<(Laid, usize)>,
+}
+
 #[derive(Resource, Default)]
 pub struct Chunks {
     done: HashMap<Key, Column>,
+    tiles: HashMap<Key, Tile>,
+    paving: Vec<Paving>,
+    /// Скольких плиток вдали ещё нет или они устарели.
+    lack: usize,
+    /// Граней в плитках.
+    far_quads: usize,
     jobs: Vec<Job>,
     stale: HashSet<Key>,
     /// Для отчёта в журнал: сколько столбов собрано, сколько времени и граней.
@@ -75,11 +100,11 @@ impl Chunks {
     }
     /// Всё в пределах видимости построено и нет ждущих перестройки.
     pub fn settled(&self) -> bool {
-        self.jobs.is_empty() && self.stale.is_empty() && !self.done.is_empty()
+        self.jobs.is_empty() && self.stale.is_empty() && !self.done.is_empty() && self.lack == 0
     }
     pub fn report(&self) -> String {
         let n = self.built.max(1);
-        format!("столбов {}, чанков {}, сборка столба в среднем {:.1} мс, худшая {:.1} мс, граней {}", self.built, self.built * LEVELS, self.secs * 1000.0 / n as f32, self.worst * 1000.0, self.quads)
+        format!("столбов {}, чанков {}, сборка столба в среднем {:.1} мс, худшая {:.1} мс, граней {}; вдали плиток {}, граней {}", self.built, self.built * LEVELS, self.secs * 1000.0 / n as f32, self.worst * 1000.0, self.quads, self.tiles.values().filter(|t| t.built).count(), self.far_quads)
     }
 }
 
@@ -89,10 +114,25 @@ const NEAR: f32 = 12.0;
 const SLACK: f32 = 6.0;
 /// Квадрат расстояния в чанках, до которого деревья остаются ветками, дальше кроны облаками.
 const TREES: i32 = 4;
+/// С такой дальности, в чанках, город за `CLOSE` рисуется плитками. Меньше — одними столбами, как раньше.
+const VAST_FROM: i32 = 16;
+/// Ближе этого вместо плитки стоят столбы. Тени кончаются раньше, поэтому смены не видно. Отошли на чанк дальше — снова плитка, м.
+const CLOSE: f32 = 208.0;
 /// Расстояние по земле до столба чанков.
 fn gap(p: [f32; 3], k: Key) -> f32 {
-    let side = |v: f32, k: i32| ((k * S) as f32 - v).max(v - ((k + 1) * S) as f32).max(0.0);
+    span(p, k, S)
+}
+/// То же до квадрата со стороной n.
+fn span(p: [f32; 3], k: Key, n: i32) -> f32 {
+    let side = |v: f32, k: i32| ((k * n) as f32 - v).max(v - ((k + 1) * n) as f32).max(0.0);
     side(p[0], k.0).hypot(side(p[2], k.1))
+}
+/// Плитка, в которой стоит столб, и столбы плитки.
+fn tile_of(k: Key) -> Key {
+    (k.0.div_euclid(VAST), k.1.div_euclid(VAST))
+}
+fn columns(t: Key) -> impl Iterator<Item = Key> {
+    (0..VAST * VAST).map(move |i| (t.0 * VAST + i % VAST, t.1 * VAST + i / VAST))
 }
 /// Годится ли собранная отделка: now — какая нужна здесь, back — какая ещё терпима, y — высота игрока.
 fn fits(got: Trim, now: Trim, back: Trim, y: f32) -> bool {
@@ -134,7 +174,7 @@ fn compute(r: Region, detail: Detail, trim: Trim, rich: bool) -> (Ready, Built) 
     (ready, Built { secs: t.elapsed().as_secs_f32(), quads })
 }
 
-fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col: &mut Column, key: Key, ready: Ready) {
+fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col: &mut Column, key: Key, ready: Ready, hide: bool) {
     for (level, kinds) in ready.into_iter().enumerate() {
         for (kind, m) in kinds.into_iter().enumerate() {
             let slot = &mut col.parts[level][kind];
@@ -158,9 +198,38 @@ fn place(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, col:
             if kind >= 2 {
                 e.insert(NotShadowCaster);
             }
+            if hide {
+                e.insert(Visibility::Hidden);
+            }
             *slot = Some(e.id());
         }
     }
+}
+
+/// Поставить собранную плитку. Пока её не показали, она спрятана.
+fn lay(commands: &mut Commands, meshes: &mut Assets<Mesh>, looks: &Looks, t: &mut Tile, key: Key, laid: Laid) {
+    for (kind, (slot, m)) in t.parts.iter_mut().zip(laid).enumerate() {
+        let Some((m, aabb)) = m else {
+            if let Some(e) = slot.take() {
+                commands.entity(e).despawn();
+            }
+            continue;
+        };
+        let m = Mesh3d(meshes.add(m));
+        if let Some(e) = *slot {
+            commands.entity(e).insert((m, aabb));
+            continue;
+        }
+        let at = Transform::from_xyz((key.0 * VAST * S) as f32, 0.0, (key.1 * VAST * S) as f32);
+        let mut e = commands.spawn((m, aabb, at, if t.shown { Visibility::Inherited } else { Visibility::Hidden }));
+        match kind {
+            0 => e.insert(MeshMaterial3d(looks.solid.clone())),
+            1 => e.insert(MeshMaterial3d(looks.cut.clone())),
+            _ => e.insert((MeshMaterial3d(looks.water.clone()), NotShadowCaster)),
+        };
+        *slot = Some(e.id());
+    }
+    t.built = true;
 }
 
 fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>, film: Res<Film>) {
@@ -178,13 +247,26 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         let Some((ready, b)) = j.ready.take_if(|r| placed == 0 || quads + r.1.quads <= QUADS_PER_FRAME) else { return true };
         let col = c.done.entry(j.key).or_default();
         (col.detail, col.trim) = (j.detail, j.trim);
-        place(&mut commands, &mut meshes, &looks, col, j.key, ready);
+        place(&mut commands, &mut meshes, &looks, col, j.key, ready, c.tiles.get(&tile_of(j.key)).is_some_and(|t| t.shown));
         placed += 1;
         quads += b.quads;
         c.built += 1;
         c.secs += b.secs;
         c.worst = c.worst.max(b.secs);
         c.quads += b.quads;
+        false
+    });
+    c.paving.retain_mut(|j| {
+        if j.ready.is_none() {
+            j.ready = check_ready(&mut j.task);
+        }
+        let Some((laid, n)) = j.ready.take_if(|r| placed < PER_FRAME && (placed == 0 || quads + r.1 <= QUADS_PER_FRAME)) else { return true };
+        if let Some(t) = c.tiles.get_mut(&j.key) {
+            lay(&mut commands, &mut meshes, &looks, t, j.key, laid);
+            placed += 1;
+            quads += n;
+            c.far_quads += n;
+        }
         false
     });
 
@@ -196,6 +278,11 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     let far = |k: &Key| foci.iter().map(|h| (k.0 - h.0).pow(2) + (k.1 - h.1).pow(2)).min().unwrap_or(i32::MAX);
     // Блок мог измениться, пока столб собирается: тогда он соберётся ещё раз.
     for d in session.take_dirty() {
+        for k in touched(d[0], d[2]) {
+            if let Some(t) = c.tiles.get_mut(&tile_of(k)) {
+                t.old = true;
+            }
+        }
         c.stale.extend(touched(d[0], d[2]).filter(|k| c.done.contains_key(k) || c.jobs.iter().any(|j| j.key == *k)));
     }
     // Обысканный ящик света не меняет: перестраиваем один его столб. Машина рисуется в столбе своего угла.
@@ -210,7 +297,9 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         }
     }
     // Далёкое убираем с запасом в чанк, чтобы на границе не строить туда-сюда.
-    let gone: Vec<Key> = c.done.keys().filter(|k| far(k) > (reach + 1).pow(2)).copied().collect();
+    let vast_on = !film.on && reach >= VAST_FROM;
+    tiles(&mut commands, c, me, vast_on.then_some(reach));
+    let gone: Vec<Key> = c.done.keys().filter(|k| if vast_on { c.tiles.get(&tile_of(**k)).is_none_or(|t| t.shown && !t.close) } else { far(k) > (reach + 1).pow(2) }).copied().collect();
     for k in gone {
         for e in c.done.remove(&k).into_iter().flat_map(|c| c.parts).flatten().flatten() {
             commands.entity(e).despawn();
@@ -250,10 +339,20 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     if free == 0 {
         return;
     }
+    // Снимок мира один на все столбы этого кадра: город в нём общий, свои только изменённые куски.
+    let mut world: Option<Arc<World>> = None;
+    let mut plot = |k: Key| {
+        let w = world.get_or_insert_with(|| Arc::new(session.world().clone())).clone();
+        (w, Region::plot(k.0 * S, k.1 * S).graded(session.city()).with(&session.city().cars).marked(session.marks()))
+    };
     let busy = |k: &Key| c.jobs.iter().any(|j| j.key == *k);
     // Сначала перестройка того, что уже видно, потом новое по близости.
     let mut want: Vec<(bool, i32, Key)> = c.stale.iter().filter(|k| !busy(k)).map(|k| (false, far(k), *k)).collect();
-    for h in &foci {
+    if vast_on {
+        let near = c.tiles.iter().filter(|t| t.1.close).flat_map(|t| columns(*t.0));
+        want.extend(near.filter(|k| !c.done.contains_key(k) && !busy(k)).map(|k| (true, far(&k), k)));
+    }
+    for h in foci.iter().filter(|_| !vast_on) {
         for x in -reach..=reach {
             for z in -reach..=reach {
                 let k = (h.0 + x, h.1 + z);
@@ -266,16 +365,91 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     }
     want.sort_unstable();
     want.dedup_by_key(|w| w.2);
+    // Даль подождёт: плитки берутся за то, что осталось от ближних столбов.
+    let spare = free.saturating_sub(want.len()).min(pool.thread_num() * 2 - c.paving.len().min(pool.thread_num() * 2));
     for (_, d, key) in want.into_iter().take(free) {
         c.stale.remove(&key);
-        let r = Region::cut(session.world(), key.0 * S, key.1 * S).graded(session.city()).with(&session.city().cars).marked(session.marks());
+        let (w, r) = plot(key);
         let (detail, trim, rich) = (detail(&key, d, NEAR), trim(&key, d, NEAR), quality.trim());
-        c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r, detail, trim, rich) }), ready: None });
+        c.jobs.push(Job { key, detail, trim, task: pool.spawn(async move { compute(r.fill(&w), detail, trim, rich) }), ready: None });
+    }
+    if spare == 0 || c.lack == 0 {
+        return;
+    }
+    let paved = |k: &Key| c.paving.iter().any(|j| j.key == *k);
+    let mut todo: Vec<(i32, Key)> = c.tiles.iter().filter(|(k, t)| t.lacks() && !paved(k)).map(|(k, _)| (span(me, *k, S * VAST) as i32, *k)).collect();
+    todo.sort_unstable();
+    for (_, key) in todo.into_iter().take(spare) {
+        if let Some(t) = c.tiles.get_mut(&key) {
+            t.old = false;
+        }
+        let list: Vec<_> = columns(key).map(&mut plot).collect();
+        let rich = quality.trim();
+        let task = pool.spawn(async move {
+            let m = vast(list.into_iter().map(|(w, r)| r.fill(&w)), rich);
+            let n = m.iter().map(Buf::quads).sum();
+            (m.map(mesh), n)
+        });
+        c.paving.push(Paving { key, task, ready: None });
+    }
+}
+
+impl Tile {
+    /// Плитку пора собрать: на её месте даль, а сетки нет или она старая.
+    fn lacks(&self) -> bool {
+        !self.close && (!self.built || self.old)
+    }
+}
+
+/// Какие места заняты столбами, а какие плитками. Смена происходит за один кадр, когда новое уже собрано целиком: ни дыр, ни двойных стен.
+/// reach — дальность в чанках, None — плиток нет вовсе.
+fn tiles(commands: &mut Commands, c: &mut Chunks, me: [f32; 3], reach: Option<i32>) {
+    let side = S * VAST;
+    // На самой большой дальности виден весь город, из любого угла.
+    let edge = reach.map_or(-1.0, |r| if r * S >= NX { f32::MAX } else { (r * S) as f32 });
+    for k in (0..(NX / side) * (NZ / side)).map(|i| (i % (NX / side), i / (NX / side))) {
+        if span(me, k, side) < edge {
+            c.tiles.entry(k).or_default();
+        }
+    }
+    c.lack = 0;
+    let done = &mut c.done;
+    c.tiles.retain(|k, t| {
+        let away = span(me, *k, side);
+        if edge < 0.0 || away > edge + side as f32 {
+            t.parts.iter().flatten().for_each(|e| commands.entity(*e).despawn());
+            // Столбы под ней больше никто не прячет.
+            if t.shown {
+                show(commands, done, *k, true);
+            }
+            return false;
+        }
+        t.close = away < if t.close { CLOSE + S as f32 } else { CLOSE };
+        let full = columns(*k).all(|k| done.contains_key(&k));
+        let on = t.built && if t.close { !full } else { !(t.old && full) };
+        if on != t.shown {
+            t.shown = on;
+            for e in t.parts.iter().flatten() {
+                commands.entity(*e).insert(if on { Visibility::Inherited } else { Visibility::Hidden });
+            }
+            show(commands, done, *k, !on);
+        }
+        c.lack += usize::from(t.lacks());
+        true
+    });
+    c.lack += c.paving.len();
+}
+fn show(commands: &mut Commands, done: &HashMap<Key, Column>, k: Key, on: bool) {
+    for e in columns(k).filter_map(|k| done.get(&k)).flat_map(|c| c.parts).flatten().flatten() {
+        commands.entity(e).insert(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
 /// Новая партия — новый город.
 fn clear(mut commands: Commands, mut chunks: ResMut<Chunks>) {
+    for e in chunks.tiles.drain().flat_map(|(_, t)| t.parts).flatten() {
+        commands.entity(e).despawn();
+    }
     for e in chunks.done.drain().flat_map(|(_, c)| c.parts).flatten().flatten() {
         commands.entity(e).despawn();
     }
