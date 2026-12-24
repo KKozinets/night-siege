@@ -40,6 +40,19 @@ fn bump(n: vec3<f32>, p: vec3<f32>, h: f32) -> vec3<f32> {
     return normalize(max(abs(det), 1e-9) * n - g);
 }
 
+@if(GLOW)
+/// Мёртвая кожа вблизи: лиловые и желтоватые разводы, поры, местами влажный блеск. Живую не трогает: она теплее.
+fn decay(q: vec3<f32>, skin: vec3<f32>, base: f32, seed: f32, near: f32) -> vec4<f32> {
+    let cold = 1.0 - smoothstep(1.12, 1.35, skin.r / max(skin.g, 0.001));
+    let livid = smoothstep(0.46, 0.74, noise(q * 15.0 + seed * 1.9) * 0.7 + noise(q * 44.0) * 0.3);
+    let sallow = smoothstep(0.45, 0.75, noise(q * 11.0 - seed) * 0.75 + noise(q * 60.0) * 0.25);
+    var c = mix(skin, skin * vec3(0.74, 0.60, 0.72), livid * 0.65 * cold);
+    c = mix(c, c * vec3(1.12, 0.98, 0.66), sallow * 0.55 * cold);
+    c *= 1.0 - 0.20 * smoothstep(0.55, 0.85, noise(q * 380.0)) * near;
+    let damp = smoothstep(0.50, 0.75, noise(q * 19.0 + seed * 3.0));
+    return vec4(c, base - damp * 0.24 * cold);
+}
+
 /// Черты лица: q — место на голове, лицо смотрит на −Z. Возвращает цвет и шероховатость.
 fn face(q: vec3<f32>, skin: vec3<f32>, base: f32, dead: bool, seed: f32, wide: f32) -> vec4<f32> {
     var c = skin;
@@ -59,9 +72,18 @@ fn face(q: vec3<f32>, skin: vec3<f32>, base: f32, dead: bool, seed: f32, wide: f
         c *= mix(vec3(1.0), vec3(0.30, 0.20, 0.22), pit * 0.9);
         let gums = exp(-(q.x * q.x / 0.0011 + pow(q.y - 0.087, 2.0) / 0.0006)) * front;
         c *= mix(vec3(1.0), vec3(0.42, 0.22, 0.22), gums * 0.8);
-        let vein = 1.0 - smoothstep(0.0, 0.05, abs(noise(q * 46.0 + seed * 3.0) - 0.5));
-        c = mix(c, c * vec3(0.45, 0.40, 0.55), vein * 0.55);
-        c = mix(c, vec3(0.13, 0.095, 0.075), smoothstep(0.66, 0.78, noise(q * 27.0 + seed)) * 0.7);
+        @if(GLOW) {
+            // Прожилки тонкие и местами, пятна тления с рваным краем: ровная сетка выглядела треснувшей скорлупой.
+            let vein = 1.0 - smoothstep(0.0, 0.034, abs(noise(q * 46.0 + noise(q * 90.0) * 0.8 + seed * 3.0) - 0.5));
+            c = mix(c, c * vec3(0.52, 0.46, 0.62), vein * 0.5 * smoothstep(0.42, 0.68, noise(q * 17.0 + seed * 5.0)));
+            let rot = noise(q * 27.0 + seed) * 0.62 + noise(q * 83.0 + seed) * 0.26 + noise(q * 210.0) * 0.12;
+            c = mix(c, vec3(0.12, 0.080, 0.062), smoothstep(0.58, 0.76, rot) * 0.6);
+        }
+        @if(!GLOW) {
+            let vein = 1.0 - smoothstep(0.0, 0.05, abs(noise(q * 46.0 + seed * 3.0) - 0.5));
+            c = mix(c, c * vec3(0.45, 0.40, 0.55), vein * 0.55);
+            c = mix(c, vec3(0.13, 0.095, 0.075), smoothstep(0.66, 0.78, noise(q * 27.0 + seed)) * 0.7);
+        }
     } else {
         // Румянец на щеках и носу, под глазами тень.
         let cheek = exp(-(pow(abs(q.x) - 0.045, 2.0) + pow(q.y - 0.128, 2.0)) / 0.0004) + exp(-(q.x * q.x + pow(q.y - 0.127, 2.0)) / 0.00016);
@@ -187,10 +209,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if mid > 0.0 {
                 let bend = noise(q * 9.0 + seed * 1.7) * 2.2;
                 let crease = 1.0 - abs(noise(vec3(q.x * 21.0 + bend, q.y * 13.0 - bend, q.z * 21.0) + seed) * 2.0 - 1.0);
-                h += crease * crease * 0.0085 * mid;
-                c *= mix(1.0, 0.60 + 0.52 * crease, mid);
+                // Вплотную заломы вылеплены в самой сетке, рисованные только помогают.
+                let far = mix(0.40, 1.0, smoothstep(0.0015, 0.0050, wide));
+                h += crease * crease * 0.0085 * mid * far;
+                c *= mix(1.0, 0.60 + 0.52 * crease, mid * far);
                 let soil = smoothstep(0.50, 0.78, noise(q * 13.0 + seed * 2.3) * 0.65 + noise(q * 41.0) * 0.35);
                 c = mix(c, c * vec3(0.50, 0.43, 0.34) + vec3(0.006, 0.005, 0.003), soil * 0.75 * mid);
+                // Засохшая кровь неровная: корка темнее, у краёв ткань просвечивает.
+                let blood = smoothstep(2.2, 4.0, in.color.r / (in.color.g + 0.002)) * mid;
+                let crust = noise(q * 58.0 + seed) * 0.6 + noise(q * 170.0) * 0.4;
+                c *= mix(1.0, 0.45 + 1.1 * crust, blood);
+                rough = mix(rough, 0.50, blood * smoothstep(0.45, 0.75, noise(q * 15.0 + seed * 4.0)));
+            }
+            // Нитка неровная, местами ворс и катышки: без них ткань вблизи гладкая, как пластик.
+            let nap = 1.0 - smoothstep(0.0012, 0.0045, wide);
+            if nap > 0.0 {
+                let slub = noise(q * vec3(420.0, 45.0, 420.0)) * 0.5 + noise(q * vec3(60.0, 420.0, 60.0)) * 0.5;
+                let lint = noise(q * 230.0 + seed);
+                c *= 1.0 + ((slub - 0.5) * 0.55 + (lint - 0.5) * 0.30) * nap;
+                h += (slub * 0.00045 + lint * 0.00035) * nap;
+            }
+            // Саржа: косые рубчики на ткани, видно в двух шагах.
+            let rib = 1.0 - smoothstep(0.0004, 0.0013, wide);
+            if rib > 0.0 {
+                let twill = sin((q.x + q.z) * 1900.0 + q.y * 1500.0);
+                h += twill * 0.00012 * rib;
+                c *= 1.0 + (twill * 0.10 + (noise(q * vec3(900.0, 60.0, 900.0)) - 0.5) * 0.22) * rib;
             }
         }
     } else if stuff == 2 {
@@ -200,6 +244,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         c = mix(c, c * vec3(0.62, 0.66, 0.74), vein * 0.35);
         h = noise(q * 420.0) * 0.0005 * near;
         rough += (spot - 0.5) * 0.25;
+        @if(GLOW) {
+            let d = decay(q, c, rough, seed, near);
+            c = d.rgb;
+            rough = d.a;
+        }
     } else if stuff == 3 {
         // Металл: потёртости вдоль, ржавчина в пятнах.
         let line = noise(q * vec3(40.0, 40.0, 900.0)) * near;
@@ -222,6 +271,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         c = f.rgb;
         rough = f.a;
         h = noise(q * 420.0) * 0.0004 * near;
+        @if(GLOW)
+        if stuff == 8 {
+            let d = decay(q, c, rough, seed, near);
+            c = d.rgb;
+            rough = d.a;
+            // Морщины на лбу и у глаз.
+            let line = 1.0 - abs(noise(vec3(q.x * 30.0, q.y * 150.0, q.z * 30.0) + noise(q * 40.0) * 1.3 + seed) * 2.0 - 1.0);
+            let brow = smoothstep(0.155, 0.185, q.y) * (1.0 - smoothstep(-0.05, -0.03, q.z));
+            h += line * line * 0.0011 * brow * near;
+            c *= 1.0 - (1.0 - line) * 0.22 * brow;
+        }
     } else if stuff == 9 {
         // Волосы: пряди сверху вниз.
         let lock = noise(q * vec3(130.0, 14.0, 130.0) + seed);
@@ -232,6 +292,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if stuff == 6 {
         c *= 0.55 + 0.9 * noise(q * 60.0 + seed);
         h = noise(q * 90.0) * 0.0016 * near;
+        @if(GLOW) {
+            // Кровь подсохла коркой, влажная только местами.
+            let crust = noise(q * 58.0 + seed) * 0.6 + noise(q * 170.0) * 0.4;
+            c *= mix(vec3(0.42, 0.50, 0.55), vec3(1.55, 1.25, 1.1), crust);
+            rough = mix(max(rough, 0.72), rough, smoothstep(0.46, 0.72, noise(q * 15.0 + seed * 4.0)));
+        }
     } else {
         let worn = smoothstep(0.66, 0.74, noise(q * 48.0) * 0.6 + spot * 0.4);
         c = mix(c * (0.82 + 0.3 * spot), c * 0.5 + 0.03, worn * 0.6);
@@ -248,9 +314,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     let nook = pbr.diffuse_occlusion.g;
     // Под крышей неба меньше, снизу свет слабее.
-    let open = (sky * sky * 0.6 + sky * 0.4) * (0.72 + 0.28 * pbr.N.y) * mix(1.75, 1.0, smoothstep(0.35, 0.95, sky)) * (1.0 + 0.24 * dot(pbr.N.xz, lights.directional_lights[0].direction_to_light.xz) * sky);
+    var open = (sky * sky * 0.6 + sky * 0.4) * (0.72 + 0.28 * pbr.N.y) * mix(1.75, 1.0, smoothstep(0.35, 0.95, sky)) * (1.0 + 0.24 * dot(pbr.N.xz, lights.directional_lights[0].direction_to_light.xz) * sky);
+    @if(GLOW)
+    // Форма читается и в тени: сверху и со стороны солнца света больше, снизу и сзади меньше.
+    open *= mix(1.0, (0.86 + 0.34 * pbr.N.y) * (1.0 + 0.30 * dot(pbr.N.xz, lights.directional_lights[0].direction_to_light.xz)), sky);
     pbr.diffuse_occlusion *= max(open, 0.03);
-    pbr.specular_occlusion *= open * select(1.0, 0.25, soft);
+    pbr.specular_occlusion *= open * select(select(1.0, 0.35, stuff == 6), 0.25, soft);
     // Кожа и ткань у края чуть светлее: свет огибает форму.
     let rim = pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 4.0);
     if soft {

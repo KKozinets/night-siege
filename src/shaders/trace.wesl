@@ -299,7 +299,7 @@ fn indoors(c: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
     let k = clamp(dot(c, vec3(0.3333)) / full, 0.003, 1.0);
     // Ночью без фонарика мебель и дверь должны угадываться: глаз привык, и полная чернота только мешает играть.
     let least = clamp(0.010 / full, 0.03, 0.45);
-    return c * pow(k, -0.5) * mix(1.45, 1.0, k) + base * least;
+    return c * pow(k, -0.5) * mix(2.15, 1.0, k) + base * least;
 }
 
 fn roofless(c: vec3<i32>) -> bool {

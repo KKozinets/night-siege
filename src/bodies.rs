@@ -7,7 +7,13 @@ use crate::{
     look::{ModelSkin, tag},
     session::{Session, melee},
 };
-use bevy::{light::NotShadowCaster, mesh::MeshTag, platform::collections::HashMap, prelude::*};
+use bevy::{
+    light::NotShadowCaster,
+    mesh::MeshTag,
+    platform::collections::HashMap,
+    prelude::*,
+    tasks::{AsyncComputeTaskPool, Task, block_on},
+};
 use sim::{ALL_ITEMS, BREEDS, Breed, Item};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use world::{NY, cell};
@@ -60,6 +66,8 @@ struct Figure {
     set: usize,
     /// Какие сейчас части: 0 — самые подробные.
     lod: usize,
+    /// Стоит вплотную, части от `figure::rich`.
+    close: bool,
     /// Высота ног и сдвиг земли под ними в прошлом кадре.
     foot: Option<(f32, f32)>,
     /// Ранение прошлого кадра: вспышка бывает один раз.
@@ -154,6 +162,31 @@ struct Wardrobe {
 #[derive(Resource, Default)]
 struct Crowd {
     all: HashMap<Who, Figure>,
+}
+
+/// Ближе этого фигура лепится заново со складками, веками и волосами, только «Подробные» модели.
+const CLOSE: f32 = 7.0;
+/// Сколько таких разом: у каждой около двухсот тысяч граней.
+const FEW: usize = 6;
+/// Наряды вплотную: лепятся в фоне, когда впервые понадобились, и остаются.
+#[derive(Resource, Default)]
+struct Close {
+    ready: HashMap<usize, Vec<Handle<Mesh>>>,
+    jobs: HashMap<usize, Vec<Task<Mesh>>>,
+}
+impl Close {
+    fn ask(&mut self, set: usize, meshes: &mut Assets<Mesh>) -> Option<&Vec<Handle<Mesh>>> {
+        if !self.ready.contains_key(&set) {
+            if self.jobs.get(&set).is_some_and(|j| j.iter().all(Task::is_finished)) {
+                let done = self.jobs.remove(&set).into_iter().flatten().map(|t| meshes.add(block_on(t))).collect();
+                self.ready.insert(set, done);
+            } else if self.jobs.is_empty() {
+                let pool = AsyncComputeTaskPool::get();
+                self.jobs.insert(set, figure::ALL.map(|p| pool.spawn(async move { figure::rich::part(set, p).mesh() })).into());
+            }
+        }
+        self.ready.get(&set)
+    }
 }
 
 /// Проверочный снимок: все наряды и движения рядами перед глазами. В игре его нет.
@@ -340,7 +373,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, bree
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
     commands.entity(id(ForeR)).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
-    Figure { root, parts, feet: None, held, pool: None, spill: 0.0, spot: None, owed: 0.0, rest: false, weapon: None, set, lod: LODS - 1, foot: None, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, m: Motion::new(at, phase) }
+    Figure { root, parts, feet: None, held, pool: None, spill: 0.0, spot: None, owed: 0.0, rest: false, weapon: None, set, lod: LODS - 1, close: false, foot: None, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, m: Motion::new(at, phase) }
 }
 
 /// Что фигура делает сейчас.
@@ -981,7 +1014,7 @@ pub fn sky_at(s: &Session, p: Vec3) -> f32 {
     best
 }
 
-fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardrobe>, Res<ModelSkin>, Res<crate::effects::News>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>, (parade, film, quality): (Res<Parade>, Res<crate::finale::Film>, Res<crate::quality::Quality>), views: Query<&ViewVisibility>, mut tick: Local<u32>, sight: Single<&GlobalTransform, With<crate::player::Eye>>) {
+fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardrobe>, Res<ModelSkin>, Res<crate::effects::News>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>, (parade, film, quality): (Res<Parade>, Res<crate::finale::Film>, Res<crate::quality::Quality>), views: Query<&ViewVisibility>, (mut tick, mut close, mut meshes): (Local<u32>, ResMut<Close>, ResMut<Assets<Mesh>>), sight: Single<&GlobalTransform, With<crate::player::Eye>>) {
     let dt = time.delta_secs();
     let now = s.now();
     // В финальной сцене рисуем её людей и толпу, а расстояния считаем от камеры.
@@ -1015,7 +1048,9 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
     // Событие удара приходит с местом ног того, в кого попали.
     let struck = news.0.iter().filter(|f| f.0 == world::Fx::Hit).filter_map(|f| bodies.iter().min_by(|a, b| Vec3::from(a.p).distance_squared(f.1.into()).total_cmp(&Vec3::from(b.p).distance_squared(f.1.into()))).map(|b| Who::Body(b.id))).collect::<Vec<_>>();
 
-    let show = |who: Who, breed: Breed, mut p: Pose, hit: bool, held: Option<Item>, phase: f32, act: Option<Act>, all: &mut HashMap<Who, Figure>, commands: &mut Commands, places: &mut Query<&mut Transform>| {
+    let fine = quality.models();
+    let mut few = c.all.values().filter(|f| f.close).count();
+    let mut show = |who: Who, breed: Breed, mut p: Pose, hit: bool, held: Option<Item>, phase: f32, act: Option<Act>, all: &mut HashMap<Who, Figure>, commands: &mut Commands, places: &mut Query<&mut Transform>| {
         let f = all.entry(who).or_insert_with(|| spawn(commands, &w, &skin, who, breed, p.at, phase));
         let dt = std::mem::take(&mut f.owed).max(dt);
         // Ноги на нарисованной земле. Шаг на ступеньку и сдвиг земли гасят друг друга, остальное догоняем плавно.
@@ -1052,6 +1087,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
         let need = lod(p.at.distance(eye), f.lod);
         if need != f.lod {
             f.lod = need;
+            few -= usize::from(std::mem::take(&mut f.close));
             for (k, e) in f.parts.into_iter().enumerate() {
                 commands.entity(e).insert(Mesh3d(w.sets[f.set][need][k].clone()));
             }
@@ -1064,6 +1100,17 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
                 }));
             } else if need > 0 && let Some(feet) = f.feet.take() {
                 feet.into_iter().for_each(|e| commands.entity(e).despawn());
+            }
+        }
+        let far = p.at.distance(eye);
+        let want = fine && f.lod == 0 && if f.close { far < CLOSE + 1.5 } else { far < CLOSE && few < FEW };
+        if want != f.close
+            && let Some(set) = if want { close.ask(f.set, &mut meshes).map(Vec::as_slice) } else { Some(&w.sets[f.set][0][..]) }
+        {
+            f.close = want;
+            few = if want { few + 1 } else { few - 1 };
+            for (e, m) in f.parts.into_iter().chain(f.feet.into_iter().flatten()).zip(set) {
+                commands.entity(e).insert(Mesh3d(m.clone()));
             }
         }
         if f.weapon != held {
@@ -1193,8 +1240,12 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             _ => None,
         };
         for (k, breed) in BREEDS.into_iter().enumerate() {
-            let yaw = me.yaw + if does == 0 { PI + 0.3 } else { PI * 0.72 };
-            let row = Vec3::from(me.p) + turn * Vec3::new((k as f32 - 3.5) * 1.25, if does == 4 { 0.4 } else { 0.0 }, -5.2);
+            let yaw = me.yaw + if does == 0 || does >= 6 { PI + 0.3 } else { PI * 0.72 };
+            // Вплотную: по четыре тела, видно лица и ткань.
+            if does >= 6 && k / 4 != does as usize - 6 {
+                continue;
+            }
+            let row = Vec3::from(me.p) + turn * if does >= 6 { Vec3::new((k as f32 % 4.0 - 1.5) * 0.62, 0.0, -1.3) } else { Vec3::new((k as f32 - 3.5) * 1.25, if does == 4 { 0.4 } else { 0.0 }, -5.2) };
             let (at, yaw) = match place {
                 Some(c) => (Vec3::new(c[0] as f32 + 0.5, c[1] as f32 + if does == 4 { 2.3 * k as f32 - 1.2 } else { 0.0 }, c[2] as f32 + 0.5), if does == 4 { yaw } else { me.yaw + PI }),
                 None => (row, yaw),
@@ -1225,7 +1276,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
                 seed: 2 * k as u32,
                 time: 1.0 + k as f32,
             };
-            let pace = [0.0, 1.15, 2.8, 0.0, 0.0, 0.0][does as usize % 6] * match breed {
+            let pace = [0.0, 1.15, 2.8, 0.0, 0.0, 0.0, 0.0, 0.0][does as usize % 8] * match breed {
                 Breed::Hurt => 0.55,
                 Breed::Fresh if does == 2 => 1.5,
                 Breed::Heavy => 0.78,
@@ -1351,7 +1402,7 @@ fn clear(mut commands: Commands, mut crowd: ResMut<Crowd>) {
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Crowd>()
+    app.init_resource::<Crowd>().init_resource::<Close>()
         .init_resource::<Parade>()
         .add_systems(Startup, setup)
         .add_systems(Update, figures.after(crate::player::camera).after(crate::finale::Directed).run_if(in_state(Phase::Play)))
