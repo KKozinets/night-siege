@@ -29,6 +29,7 @@ mod fittings;
 mod signs;
 mod roar;
 mod guide;
+mod grain;
 mod home;
 mod hull;
 mod hud;
@@ -65,6 +66,8 @@ mod shore;
 mod shot;
 mod sky;
 mod sound;
+mod squeeze;
+mod sward;
 mod textures;
 mod touch;
 mod trim;
@@ -75,6 +78,7 @@ mod weather;
 
 use bevy::{
     app::AppExit,
+    image::{CompressedImageFormatSupport, CompressedImageFormats},
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
     window::{CursorGrabMode, CursorOptions, PresentMode},
@@ -107,7 +111,7 @@ struct Loading {
     paint: Option<Task<(Image, Image)>>,
 }
 
-fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>) {
+fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>, card: Option<Res<CompressedImageFormatSupport>>) {
     let (pool, setup) = (AsyncComputeTaskPool::get(), menu.setup);
     info!("город {}", setup.seed);
     if l.auto {
@@ -121,7 +125,8 @@ fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut
     // Текстуры рисуются один раз и ещё раз, если сменилась их подробность.
     let (side, rich) = (quality.texels(), quality.rich());
     if looks.is_none_or(|l| (l.side, l.rich) != (side, rich)) {
-        l.paint = Some(pool.spawn(async move { textures::paint_all(side) }));
+        let pack = card.is_some_and(|c| c.0.contains(CompressedImageFormats::BC));
+        l.paint = Some(pool.spawn(async move { textures::paint_all(side, pack) }));
     }
 }
 
