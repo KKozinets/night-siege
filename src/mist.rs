@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use world::{NX, NY, NZ, World};
 
 /// Сторона карты облаков, точек, и сколько строк считается за раз.
-const CHART: u32 = 2048;
+const CHART: u32 = 3072;
 const ROWS: u32 = 64;
 /// Секунд, за которые один слой карты сменяет другой.
 pub const FADE: f32 = 2.5;
@@ -42,10 +42,10 @@ pub const FADE: f32 = 2.5;
 pub const DRIFT: Vec2 = Vec2::new(11.0, 4.5);
 /// Сторона карты крыш вокруг глаз, клеток.
 pub const ROOFS: usize = 128;
-const LAMPS: usize = 4;
+pub const LAMPS: usize = 4;
 
 #[derive(Clone, Copy, Default, ShaderType)]
-struct Lamp {
+pub struct Lamp {
     at: Vec4,
     way: Vec4,
     color: Vec4,
@@ -175,7 +175,7 @@ fn puffs(n: usize) -> Vec<u8> {
     out
 }
 
-fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let smooth = |mode: ImageAddressMode| ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: mode.clone(), address_mode_v: mode.clone(), address_mode_w: mode, mag_filter: ImageFilterMode::Linear, min_filter: ImageFilterMode::Linear, ..default() });
     // Пока набор не включён, картинки крошечные.
     let mut noise = Image::new_fill(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D3, &[128; 4], TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
@@ -196,7 +196,7 @@ fn blank(side: u32, sampler: ImageSampler) -> Image {
 
 /// Ветка тумана в стандартном шейдере. Правится сам текст, как только он загружен: чужих наборов это не касается.
 fn patch(server: Res<AssetServer>, mut shaders: ResMut<Assets<Shader>>, mut job: Local<(Option<Handle<Shader>>, bool)>) {
-    if job.1 || crate::canvas::phone() {
+    if job.1 {
         return;
     }
     let h = job.0.get_or_insert_with(|| server.load("embedded://bevy_pbr/render/pbr_functions.wesl")).clone();
@@ -335,6 +335,19 @@ fn thatch(s: Res<Session>, q: Res<Quality>, fabric: Res<Fabric>, eye: Single<&Tr
     }
 }
 
+/// Ближайшие фонарики и фары, их свет виден в тумане и на каплях.
+pub fn lamps(spots: &Query<(&SpotLight, &GlobalTransform, &InheritedVisibility)>, me: Vec3) -> ([Lamp; LAMPS], usize) {
+    let mut near: Vec<_> = spots.iter().filter(|s| s.2.get() && s.0.intensity > 0.0).map(|s| (s.1.translation().distance_squared(me), s)).filter(|s| s.0 < 90.0 * 90.0).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.truncate(LAMPS);
+    let mut out = [Lamp::default(); LAMPS];
+    for (l, (_, (s, t, _))) in out.iter_mut().zip(&near) {
+        let c = s.color.to_linear().to_vec3() * s.intensity / (4.0 * std::f32::consts::PI);
+        *l = Lamp { at: t.translation().extend(s.range), way: t.forward().as_vec3().extend(s.outer_angle.cos()), color: c.extend(s.inner_angle.cos()) };
+    }
+    (out, near.len())
+}
+
 /// Готовит шум и карту при первом включении, раздаёт работу по кускам.
 fn weave(
     mut commands: Commands,
@@ -383,18 +396,11 @@ fn weave(
         return;
     };
     let me = at.translation();
-    let mut near: Vec<_> = spots.iter().filter(|s| s.2.get() && s.0.intensity > 0.0).map(|s| (s.1.translation().distance_squared(me), s)).filter(|s| s.0 < 90.0 * 90.0).collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    near.truncate(LAMPS);
-    let mut lamps = [Lamp::default(); LAMPS];
-    for (l, (_, (s, t, _))) in lamps.iter_mut().zip(&near) {
-        let c = s.color.to_linear().to_vec3() * s.intensity / (4.0 * std::f32::consts::PI);
-        *l = Lamp { at: t.translation().extend(s.range), way: t.forward().as_vec3().extend(s.outer_angle.cos()), color: c.extend(s.inner_angle.cos()) };
-    }
+    let (lamps, count) = lamps(&spots, me);
     let edge = fog.color.to_linear().to_vec3();
     m.p = MistParams {
         air: Vec4::new(air.x * 0.35, air.y, air.z, fog.directional_light_exponent),
-        more: Vec4::new(heaven.dust, now, g.rain, near.len() as f32),
+        more: Vec4::new(heaven.dust, now, g.rain, count as f32),
         rain: (edge * 0.85 + 0.004 + Vec3::new(0.30, 0.34, 0.42) * g.flash).extend(ROOFS as f32),
         wind: Vec4::new(1.6, 0.7, heaven.beams, 0.0),
         lamps,
@@ -406,7 +412,7 @@ fn weave(
         return;
     }
     let jump = !vane.ready || (vane.shot.air.x - g.cloud).abs() > 0.2 || vane.shot.sun.distance(want.sun) > if still.is_some() { 0.003 } else { 0.2 };
-    let mut due = jump && !(vane.busy && vane.whole);
+    let mut due = jump && !(vane.busy && vane.whole) && (still.is_some() || !vane.ready || !vane.busy);
     if vane.busy && vane.row >= CHART {
         // Слой готов: он приходит, прежний уходит, самый старый пойдёт под новый счёт. После рывка старые слои не нужны.
         let [a, b, c] = vane.order;
@@ -416,7 +422,9 @@ fn weave(
         due = true;
     }
     if due {
-        (vane.shot, vane.row, vane.busy, vane.whole) = (want, 0, true, jump);
+        // Одним куском — только пока показывать нечего: в игре вся карта разом заметно дёрнула бы кадр.
+        let whole = jump && (still.is_some() || !vane.ready);
+        (vane.shot, vane.row, vane.busy, vane.whole) = (want, 0, true, whole);
         let k = vane.order[2] as usize;
         vane.taken[k] = now;
     }
@@ -558,6 +566,11 @@ fn glow(view: ViewQuery<(&Mist, &Lines, &Half, &ViewTarget, &ViewDepthStencilTex
 }
 
 pub fn plugin(app: &mut App) {
+    // Телефону этот набор недоступен.
+    if crate::canvas::phone() {
+        app.init_resource::<Vane>().insert_resource(Fabric { noise: default(), clouds: default(), roofs: default() });
+        return;
+    }
     embedded_asset!(app, "shaders/mist.wesl");
     embedded_asset!(app, "shaders/clouds.wesl");
     app.insert_resource(Vane { order: [0, 1, 2], ..default() })

@@ -41,11 +41,13 @@ pub struct Heaven {
     pub dust: f32,
     pub beams: f32,
     pub toward: Vec3,
+    /// Облака и молния для тех, кто отражает небо. Карта облаков — в `mist::Fabric`.
+    pub vault: Vault,
 }
 
 /// То же, что `Vault` в `shaders/sky.wesl`.
 #[derive(Clone, Copy, Default, Debug, PartialEq, ShaderType)]
-struct Vault {
+pub struct Vault {
     band: Vec4,
     wind: Vec4,
     air: Vec4,
@@ -77,6 +79,9 @@ struct SkyMaterial {
     #[texture(2, dimension = "2d_array")]
     #[sampler(3)]
     clouds: Option<Handle<Image>>,
+    #[texture(4, dimension = "3d")]
+    #[sampler(5)]
+    puffs: Option<Handle<Image>>,
     /// Рисовать после домов: закрытое ими небо не считается.
     last: bool,
 }
@@ -149,7 +154,7 @@ fn mix(a: Vec3, b: Vec3, t: f32) -> Vec3 {
 }
 
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<SkyMaterial>>) {
-    let look = mats.add(SkyMaterial { p: default(), v: default(), clouds: None, last: false });
+    let look = mats.add(SkyMaterial { p: default(), v: default(), clouds: None, puffs: None, last: false });
     commands.spawn((
         Dome(look.clone()),
         Mesh3d(meshes.add(Sphere::new(900.0).mesh().ico(3).expect("сфера неба"))),
@@ -196,6 +201,8 @@ fn update(
     mut roof: Local<f32>,
 ) {
     let h = hour(film.clock.unwrap_or(session.now().clock));
+    let grand = quality.grand();
+    let me = eye.0.translation();
     // Общая светлота: и солнце над горизонтом, и заря.
     let light = (h.day * 0.85 + h.dusk * 0.15).clamp(0.0, 1.0);
     let night = mix(Vec3::new(0.004, 0.006, 0.013), Vec3::new(0.007, 0.010, 0.022), h.night);
@@ -203,13 +210,19 @@ fn update(
     let night_edge = mix(Vec3::new(0.008, 0.010, 0.016), Vec3::new(0.018, 0.024, 0.040), h.night);
     let edge = mix(night_edge, mix(Vec3::new(0.62, 0.34, 0.22), Vec3::new(0.55, 0.61, 0.66), h.day * (1.0 - h.dusk * 0.6)), light.max(h.dusk * 0.7));
     let glow = mix(Vec3::new(1.0, 0.42, 0.14), Vec3::new(1.0, 0.92, 0.76), h.day * (1.0 - h.dusk));
+    // На «Предельном» небо синее, а рыжее на заре только у солнца: его прибавляет `dawn` в шейдере.
+    let (zenith, edge) = if grand {
+        let dim = light.max(h.dusk * 0.45);
+        let clear = h.day * (1.0 - h.dusk * 0.8);
+        (mix(night, mix(Vec3::new(0.070, 0.105, 0.26), Vec3::new(0.050, 0.170, 0.46), clear), dim), mix(night_edge, mix(Vec3::new(0.30, 0.25, 0.31), Vec3::new(0.48, 0.63, 0.80), clear), dim))
+    } else {
+        (zenith, edge)
+    };
 
-    let grand = quality.grand();
-    let me = eye.0.translation();
     // Тучи серые и закрывают солнце, в тумане небо не отличить от дали.
     let gray = |v: Vec3| Vec3::splat(v.dot(Vec3::new(0.25, 0.6, 0.15))) * Vec3::new(0.95, 1.0, 1.07);
     let edge = mix(edge, gray(edge) * 0.62, air.cloud * 0.9);
-    let edge = mix(edge, gray(edge) * 0.92, air.fog) + Vec3::new(0.5, 0.56, 0.7) * air.flash * 0.36;
+    let edge = mix(edge, gray(edge) * 0.92, air.fog) * if grand { 1.0 - 0.28 * air.rain } else { 1.0 } + Vec3::new(0.5, 0.56, 0.7) * air.flash * if grand { 0.17 } else { 0.36 };
     let zenith = mix(mix(zenith, edge * 0.8, air.cloud * 0.85), edge, if grand { air.fog * 0.5 } else { air.fog });
     // Туман лежит у земли: на «Предельном» с высокой крыши над ним видно чистое небо.
     let sunk = if grand { 1.0 - 0.85 * ((me.y - 20.0) / 14.0).clamp(0.0, 1.0) } else { 1.0 };
@@ -249,15 +262,17 @@ fn update(
     } else {
         Vault::default()
     };
+    heaven.vault = vault;
     let look = (grand && vane.ready()).then(|| fabric.clouds.clone());
     if mats.get(&dome.0).is_some_and(|m| m.last == quality.rich() || m.clouds != look || !m.p.near(&heaven.sky) || !m.v.near(&vault))
         && let Some(mut m) = mats.get_mut(&dome.0) {
             m.last = !quality.rich();
+            m.puffs = look.is_some().then(|| fabric.noise.clone());
             (m.p, m.v, m.clouds) = (heaven.sky, vault, look);
         }
 
     let (beam, dir) = &mut *beam;
-    let (to, lux, color) = if h.day > 0.0 { (h.sun, 15_500.0 * h.day, mix(glow, Vec3::ONE, 0.12)) } else { (h.moon, 120.0 * h.night, Vec3::new(0.62, 0.74, 1.0)) };
+    let (to, lux, color) = if h.day > 0.0 { (h.sun, 15_500.0 * h.day, mix(glow, Vec3::ONE, 0.12)) } else { (h.moon, if grand { 190.0 } else { 120.0 } * h.night, Vec3::new(0.62, 0.74, 1.0)) };
     let (to, lux, color) = (to, lux * sunlit, mix(color, Vec3::new(0.86, 0.93, 1.0), if h.day > 0.0 { hidden } else { 0.0 }));
     // Молния на миг светит со своей стороны, если она ярче того, что есть.
     let bolt = 6_500.0 * air.flash;
@@ -272,7 +287,7 @@ fn update(
     let sky = mix(sky, Vec3::splat(bright), 0.4);
     ambient.color = Color::linear_rgb(sky.x / bright, sky.y / bright, sky.z / bright);
     // Ночью глаз привыкает: силуэты видно и без фонарика.
-    ambient.brightness = 30.0 + 1750.0 * light * (1.0 - 0.2 * hidden) + 650.0 * air.flash;
+    ambient.brightness = if grand { 50.0 } else { 30.0 } + 1750.0 * light * (1.0 - 0.2 * hidden) + 650.0 * air.flash;
 
     // Доля рассеянного света та же, что в шейдерах блоков и воды.
     heaven.light = (Vec3::new(color.x, color.y, color.z) * lux * to.y.max(0.0) / PI + Vec3::new(sky.x, sky.y, sky.z) / bright * ambient.brightness * 0.46) * Exposure::default().exposure();
@@ -288,7 +303,7 @@ fn update(
     }
     let fog = &mut eye.1;
     heaven.toward = if h.day > 0.0 || h.dusk > 0.05 { h.sun.with_y(h.sun.y.max(-0.06)).normalize() } else { h.moon };
-    heaven.dust = 0.0012 + 0.0035 * h.dusk * (1.0 - hidden) + 0.0015 * air.rain;
+    heaven.dust = 0.00035 + 0.0014 * h.dusk * (1.0 - hidden) + 0.0010 * air.rain;
     heaven.beams = 1.0;
     if grand {
         let strong = h.day.max(h.dusk * 0.8) * (1.0 - hidden);

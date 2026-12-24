@@ -127,7 +127,7 @@ fn march(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
             let cone = smoothstep(mist.lamps[j].way.w, mist.lamps[j].color.w, dot(to / r, mist.lamps[j].way.xyz));
             let fade = 1.0 - pow(r / mist.lamps[j].at.w, 4.0);
             // Обратно к глазам туман рассеивает мало, вперёд — сильно: чужой луч навстречу слепит.
-            light += mist.lamps[j].color.rgb * view.exposure * cone * fade * fade / (r * r + 1.2) * lobe(dot(-to / r, d), 0.35);
+            light += mist.lamps[j].color.rgb * view.exposure * cone * fade * fade / (r * r + 1.2) * lobe(dot(-to / r, d), 0.35) * 0.30;
         }
         let part = exp(-fog * step);
         out += light * dust * step * through;
@@ -194,7 +194,7 @@ fn blend(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
             if t < look.w {
                 let p = eye + look.xyz * t;
                 if p.y > roof(p).r {
-                    veil += curtain(look.xyz, eye, r, time) * (0.42 - 0.10 * f32(i));
+                    veil += curtain(look.xyz, eye, r, time) * (0.30 - 0.07 * f32(i));
                 }
             }
         }

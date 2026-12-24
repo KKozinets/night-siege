@@ -48,7 +48,8 @@ fn dawn(d: vec3<f32>, sky: Sky) -> vec3<f32> {
     let near = 0.5 + 0.5 * side;
     let band = sky.glow.rgb * (0.75 * exp(-y * 9.0) * pow(near, 5.0) + 0.22 * exp(-y * 4.0) * near * near);
     let belt = vec3(0.17, 0.075, 0.095) * exp(-pow((y - 0.17) * 9.0, 2.0)) * (1.0 - near) - vec3(0.055, 0.030, 0.0) * exp(-y * 14.0) * (1.0 - near);
-    return (band + belt) * low;
+    // Красное в зареве почти единица, когда солнце светит, и ноль ночью: пояс гаснет вместе с ним.
+    return (band + belt * sky.glow.r) * low;
 }
 /// Переход от горизонта к зениту и зарево вокруг солнца, без диска.
 fn dome(d: vec3<f32>, sky: Sky) -> vec3<f32> {
@@ -181,4 +182,44 @@ fn chart(d: vec3<f32>) -> vec2<f32> {
 fn adrift(d: vec3<f32>, shift: vec2<f32>) -> vec3<f32> {
     let far = 1300.0 / (d.y + 0.045);
     return normalize(vec3(d.x * far + shift.x, d.y * far, d.z * far + shift.y));
+}
+
+/// То, что есть только у неба набора «Предельное»: облака с карты, молния, луна. Поля те же, что у `Vault` в sky.rs.
+struct Vault {
+    /// x, y: какие слои карты облаков показывать, z, w: когда начался переход между ними и сколько он длится.
+    band: vec4<f32>,
+    /// x, y: когда сняты слои, z, w: ветер, м/с.
+    wind: vec4<f32>,
+    /// Воздух, как в heaven.wesl: дымка, слой, верх слоя, начало; потом дальность, сила туч.
+    air: vec4<f32>,
+    more: vec4<f32>,
+    /// Молния: откуда светит, w — сила. И зарница за горизонтом.
+    bolt: vec4<f32>,
+    sheet: vec4<f32>,
+    /// Свет на облаках: солнце или луна. w — диск луны, косинус его края.
+    beam: vec4<f32>,
+    /// Направление, откуда солнце освещает луну, w — сколько Млечного Пути видно.
+    phase: vec4<f32>,
+}
+
+/// Облака с карты в стороне d: свет солнца, свет неба, отсвет молнии и сколько неба видно насквозь. Картой заведует mist.rs.
+fn aloft(d: vec3<f32>, v: Vault, clouds: texture_2d_array<f32>, s: sampler, time: f32) -> vec4<f32> {
+    let k = saturate((time - v.band.z) / max(v.band.w, 0.001));
+    let a = textureSampleLevel(clouds, s, chart(adrift(d, v.wind.zw * (time - v.wind.x))), i32(v.band.x), 0.0);
+    let b = textureSampleLevel(clouds, s, chart(adrift(d, v.wind.zw * (time - v.wind.y))), i32(v.band.y), 0.0);
+    return mix(a, b, k);
+}
+/// Положить облака m поверх неба c.
+fn laid(c: vec3<f32>, d: vec3<f32>, m: vec4<f32>, sky: Sky, vault: Vault) -> vec3<f32> {
+    let gray = vault.more.y;
+    let above = mix(sky.horizon.rgb, sky.zenith.rgb, 0.35);
+    let shade = mix(above * 0.92, above * 1.12, gray);
+    var body = vault.beam.rgb * m.r + shade * m.g;
+    // Отсвет молнии идёт изнутри тучи и гаснет в стороне от неё.
+    let near = 0.12 + 0.88 * pow(saturate(dot(d, vault.bolt.xyz) * 0.5 + 0.5), 5.0);
+    body += vec3(0.62, 0.70, 1.0) * m.b * (vault.bolt.w * near * 2.6 + vault.sheet.w * pow(saturate(dot(d, vault.sheet.xyz)), 26.0) * 2.2);
+    // Дальние облака тонут в той же дымке, что и дома.
+    let far = exp(-d.y * mix(13.0, 7.0, gray)) * 0.75;
+    body = mix(body, dome(d, sky) * (1.0 - m.a), far);
+    return c * m.a + body;
 }

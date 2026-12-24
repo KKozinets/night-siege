@@ -7,31 +7,15 @@ import bevy_pbr::render::{
 @if(TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
 
 import night_siege::shaders::heaven::{Sky, dome, overcast, hash2, noise2};
-@if(GRAND) import night_siege::shaders::heaven::{Air, veil, chart, adrift};
+@if(GRAND) import night_siege::shaders::heaven::{Air, Vault, veil, aloft, laid};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Sky;
 
-@if(GRAND)
-/// То, что есть только у неба набора «Предельное». Поля те же, что у `Vault` в sky.rs.
-struct Vault {
-    /// x, y: какие слои карты облаков показывать, z, w: когда начался переход между ними и сколько он длится.
-    band: vec4<f32>,
-    /// x, y: когда сняты слои, z, w: ветер, м/с.
-    wind: vec4<f32>,
-    /// Воздух, как в heaven.wesl: дымка, слой, верх слоя, начало; потом дальность, сила туч.
-    air: vec4<f32>,
-    more: vec4<f32>,
-    /// Молния: откуда светит, w — сила. И зарница за горизонтом.
-    bolt: vec4<f32>,
-    sheet: vec4<f32>,
-    /// Свет на облаках: солнце или луна. w — диск луны, косинус его края.
-    beam: vec4<f32>,
-    /// Направление, откуда солнце освещает луну, w — сколько Млечного Пути видно.
-    phase: vec4<f32>,
-}
 @if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(1) var<uniform> vault: Vault;
 @if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(2) var clouds: texture_2d_array<f32>;
 @if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(3) var clouds_sampler: sampler;
+@if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(4) var puffs: texture_3d<f32>;
+@if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(5) var puffs_sampler: sampler;
 
 @if(GRAND)
 /// Звёзды одной величины: n клеток на грань куба, редкость и яркость.
@@ -73,8 +57,8 @@ fn night(d: vec3<f32>, time: f32) -> vec3<f32> {
     let smoke = fog_noise(u * vec2(5.0, 11.0) + 3.0);
     let lane = smoothstep(0.36, 0.62, fog_noise(u * vec2(3.4, 15.0) + 21.0)) * exp(-off * off * 150.0);
     let milk = wide * (0.35 + 1.1 * smoke * smoke) * (1.0 - 0.85 * lane) * core;
-    var c = mix(vec3(0.0075, 0.0085, 0.0125), vec3(0.0150, 0.0118, 0.0095), smoothstep(0.6, 1.0, core) * wide) * milk * vault.phase.w;
-    c += stars(uv, 46.0, 0.955, 0.95, time) + stars(uv, 97.0, 0.90, 0.17, time) + stars(uv, 210.0, 0.82 - 0.25 * wide, 0.045 + 0.05 * milk, time);
+    var c = mix(vec3(0.022, 0.025, 0.036), vec3(0.050, 0.040, 0.032), smoothstep(0.6, 1.0, core) * wide) * milk * vault.phase.w;
+    c += stars(uv, 38.0, 0.978, 1.7, time) + stars(uv, 97.0, 0.94, 0.17, time) + stars(uv, 210.0, 0.86 - 0.25 * wide, 0.035 + 0.05 * milk, time);
     return c;
 }
 @if(GRAND)
@@ -94,9 +78,9 @@ fn moon(d: vec3<f32>, c: vec3<f32>) -> vec3<f32> {
             let n = vec3(p, sqrt(max(1.0 - r * r, 0.0)));
             let lit = smoothstep(-0.06, 0.22, dot(n, vault.phase.xyz));
             // Моря крупные и размытые, кратеры мелкие и светлые.
-            let q = p * 1.7 + 4.0;
-            let sea = smoothstep(0.44, 0.60, noise2(q) * 0.6 + noise2(q * 2.3 + 7.0) * 0.3 + noise2(q * 6.0) * 0.1);
-            let rock = 0.92 + 0.16 * noise2(p * 13.0 + 20.0);
+            let q = p / (0.62 + 0.38 * n.z) * 1.9 + 14.3;
+            let sea = smoothstep(0.40, 0.66, noise2(q) * 0.5 + noise2(q * 2.1 + 7.0) * 0.3 + noise2(q * 4.7 + 1.0) * 0.2);
+            let rock = 0.90 + 0.14 * noise2(p * 11.0 + 20.0) + 0.06 * noise2(p * 27.0);
             out = mix(out, vec3(1.0, 0.96, 0.88) * (lit * mix(1.0, 0.52, sea) * rock * 1.75 + 0.012) * sky.moon.w + out * (1.0 - lit) * 0.5, edge);
         }
     }
@@ -118,21 +102,14 @@ fn grand(d: vec3<f32>) -> vec3<f32> {
         c = moon(d, c);
     }
     if d.y > 0.001 {
-        let k = saturate((time - vault.band.z) / max(vault.band.w, 0.001));
-        let a = textureSampleLevel(clouds, clouds_sampler, chart(adrift(d, vault.wind.zw * (time - vault.wind.x))), i32(vault.band.x), 0.0);
-        let b = textureSampleLevel(clouds, clouds_sampler, chart(adrift(d, vault.wind.zw * (time - vault.wind.y))), i32(vault.band.y), 0.0);
-        let m = mix(a, b, k);
-        let gray = vault.more.y;
-        let above = mix(sky.horizon.rgb, sky.zenith.rgb, 0.35);
-        let shade = mix(above * 0.92, above * 1.12, gray);
-        var body = vault.beam.rgb * m.r + shade * m.g;
-        // Отсвет молнии идёт изнутри тучи и гаснет в стороне от неё.
-        let near = 0.12 + 0.88 * pow(saturate(dot(d, vault.bolt.xyz) * 0.5 + 0.5), 5.0);
-        body += vec3(0.62, 0.70, 1.0) * m.b * (vault.bolt.w * near * 2.6 + vault.sheet.w * pow(saturate(dot(d, vault.sheet.xyz)), 26.0) * 2.2);
-        // Дальние облака тонут в той же дымке, что и дома.
-        let far = exp(-d.y * mix(13.0, 7.0, gray)) * 0.75;
-        body = mix(body, dome(d, sky) * (1.0 - m.a), far);
-        c = c * m.a + body;
+        var m = aloft(d, vault, clouds, clouds_sampler, time);
+        // Мелкие клочья по краям: на карте их не удержать, точка карты крупнее точки экрана.
+        let spot = d * (1300.0 / (d.y + 0.045)) + vec3(vault.wind.z, 0.0, vault.wind.w) * time;
+        let rag = textureSampleLevel(puffs, puffs_sampler, spot / 640.0, 0.0).b * 0.6 + textureSampleLevel(puffs, puffs_sampler, spot / 210.0, 0.0).b * 0.4;
+        let whole = 1.0 - m.a;
+        let torn = saturate(whole - (0.72 - rag) * 2.4 * whole * m.a * smoothstep(0.03, 0.15, d.y));
+        m = vec4(m.rgb * torn / max(whole, 0.0001), 1.0 - torn);
+        c = laid(c, d, m, sky, vault);
     }
     // Туман у земли закрывает низ неба так же, как дома.
     let eye = view.world_position.xyz;
