@@ -7,7 +7,7 @@
 //! ```
 //! Изменение видно со следующего кадра, в файл оно попадает само. Выбор набора меняет остальные строки до `Opt::ANTIALIAS`,
 //! правка любой из них превращает набор в «Свой».
-use crate::{beams::Beams, player::Eye, shot::Shots};
+use crate::{beams::Beams, player::Eye, rig::Fitted, shot::Shots};
 use bevy::{
     anti_alias::{smaa::Smaa, taa::TemporalAntiAliasing},
     camera::Hdr,
@@ -173,6 +173,10 @@ impl Quality {
     pub fn lightest(&self) -> bool {
         *self == Quality::careful()
     }
+    /// Строки набора те же, что бы ни стояло в остальных.
+    pub fn same_set(&self, q: &Quality) -> bool {
+        self.0[..SET] == q.0[..SET]
+    }
     pub fn get(&self, o: Opt) -> usize {
         self.0[o as usize]
     }
@@ -287,7 +291,7 @@ impl Quality {
     }
 }
 
-fn path() -> PathBuf {
+pub fn path() -> PathBuf {
     save::home().join("graphics.txt")
 }
 
@@ -295,19 +299,27 @@ fn path() -> PathBuf {
 pub fn saved() -> Option<Quality> {
     std::fs::read_to_string(path()).ok().map(|s| Quality::parse(&s))
 }
-fn load(mut q: ResMut<Quality>) {
-    if let Some(s) = saved() {
-        *q = s;
+fn load(mut q: ResMut<Quality>, mut chosen: ResMut<Fitted>) {
+    if let Ok(s) = std::fs::read_to_string(path()) {
+        *q = Quality::parse(&s);
+        *chosen = Fitted::parse(&s, *q);
     }
 }
-fn store(q: Res<Quality>) {
-    if q.is_changed() && !q.is_added() {
-        let p = path();
-        let done = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&p, q.text()));
-        if let Err(e) = done {
-            warn!("настройки графики не сохранились: {e}");
-        }
+fn store(q: Res<Quality>, mut chosen: ResMut<Fitted>, mut was: Local<Option<String>>) {
+    if !q.is_changed() && !chosen.is_changed() {
+        return;
     }
+    chosen.bypass_change_detection().heed(&q);
+    let p = path();
+    let text = q.text() + &chosen.text();
+    if *was.get_or_insert_with(|| std::fs::read_to_string(&p).unwrap_or_default()) == text {
+        return;
+    }
+    let done = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&p, &text));
+    if let Err(e) = done {
+        warn!("настройки графики не сохранились: {e}");
+    }
+    *was = Some(text);
 }
 
 /// Камера получает эффекты по настройкам.

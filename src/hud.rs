@@ -283,7 +283,9 @@ fn fallen(s: &Session) -> String {
     } else if v.me.down {
         "Вы погибли, остальные ещё держатся".into()
     } else if let Some(t) = own.fallen {
-        format!("Вы упали. Товарищ с бинтом или аптечкой поднимет вас, если успеет за {:.0} с", t.ceil())
+        let has = |i: Item| v.me.bag.get(i as usize).is_some_and(|n| *n > 0);
+        let how = if has(Item::Bandage) { "Товарищ поднимет вас вашим бинтом" } else if has(Item::Medkit) { "Товарищ поднимет вас вашей аптечкой" } else { "Товарищ с бинтом или аптечкой поднимет вас" };
+        format!("Вы упали. {how}, если успеет за {:.0} с", t.ceil())
     } else {
         // Кому времени осталось меньше, к тому и бежать.
         let mates = v.people.iter().enumerate().filter_map(|(k, p)| Some((p.fallen?, k, p.p)));
