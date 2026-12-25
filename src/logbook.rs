@@ -25,7 +25,13 @@ pub fn layer(_: &mut App) -> Option<BoxedLayer> {
 pub fn watch() {
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
-        _ = fs::create_dir_all(save::home()).and_then(|()| fs::write(at("crash.txt"), p.to_string()));
+        // Первая ошибка — причина, следующие в других потоках — её последствия. Поэтому они дописываются, а не заменяют её.
+        static ALL: Mutex<String> = Mutex::new(String::new());
+        {
+            let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+            *all += &format!("{p}\n\n");
+            _ = fs::create_dir_all(save::home()).and_then(|()| fs::write(at("crash.txt"), all.as_str()));
+        }
         usual(p);
         #[cfg(windows)]
         explain(&p.to_string());

@@ -193,20 +193,22 @@ fn different_things_at_once(faults: Option<Faults>) {
     let mut p = party("разные вещи", 3, 4, faults);
     let before = p.same("начало");
     assert_eq!(before.0.as_ref().unwrap().stage, Stage::Gather);
-    // Магнето, аккумулятор и две заправки по две канистры.
+    // Магнето, аккумулятор и две канистры из разных мест.
     let at: Vec<Cell> = p.inside.ask(|g| {
         let r = &g.c.field.relics;
         let one = |n: Need| r.iter().find(|r| r.need == n).unwrap().at;
-        let fuel: Vec<Cell> = r.iter().filter(|r| r.need == Need::Fuel && r.n == 2).map(|r| r.at).collect();
+        let fuel: Vec<Cell> = r.iter().filter(|r| r.need == Need::Fuel).map(|r| r.at).collect();
         vec![one(Need::Magneto), one(Need::Battery), fuel[0], fuel[1]]
     });
     let looks = p.stand(at.iter().map(|c| low(*c)).collect());
     p.press(&looks);
     let t = p.same("взяли");
-    assert_eq!(t.2, [[1, 0, 0], [0, 1, 0], [0, 0, 2], [0, 0, 2]], "каждый взял своё");
+    assert_eq!(t.2, [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1]], "каждый взял своё");
     let v = t.0.unwrap();
     assert!(at.iter().all(|c| v.marks.iter().all(|m| m.1 != *c)), "взятое пропало с карты у всех: {:?}", v.marks);
 
+    // Ещё по канистре у двоих: вместе на одну больше, чем нужно.
+    p.inside.ask(|g| g.players.iter_mut().filter(|m| m.bag[Item::Fuel as usize] > 0).for_each(|m| give(m, Item::Fuel, 1)));
     let sides = p.inside.ask(|g| hull(g, 4));
     let looks = p.stand(sides);
     p.press(&looks);

@@ -4,13 +4,13 @@ use world::Digest;
 
 const HASHES: [u64; 20] = [
     0x3910a61de7be31b2,
-    0xb6e6ffa308601457,
+    0x20aef7eddbc5795f,
     0xb98a782f2988f718,
     0xab2dd0dfc9f7f2a9,
     0x92fcb825a7f893c5,
     0x2f27ea5bc16cdbcc,
     0x0dc68e84768fad3c,
-    0xa81e68eb1aa57e4c,
+    0xabd6e707e8983110,
     0x4a427d8a19de6309,
     0x262f159c083739a4,
     0xced595629285672e,
@@ -20,7 +20,7 @@ const HASHES: [u64; 20] = [
     0x9a0dc11e5c0a028c,
     0x34d5ea0ffbb8c397,
     0xa05d593d13392f73,
-    0x29baf2efc89fbc3e,
+    0xcd0f81a66fa4f5f4,
     0x38aa69c773d525fd,
     0xa6a14e2860829f01,
 ];

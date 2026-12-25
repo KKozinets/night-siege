@@ -3,12 +3,13 @@
 use crate::{
     icons::drawn,
     map::{Field, Look},
-    quest::{ALL, Escape, Quest, Spot, State, What},
+    quest::{ALL, Escape, Quest, Site, Spot, State, What},
     session::Session,
     ui::*,
 };
 use bevy::{picking::hover::Hovered, prelude::*, text::Strikethrough, ui_widgets::{Activate, Button}};
-use world::Cell;
+use citygen::City;
+use world::{Cell, G};
 
 /// Силуэт на сетке 48×48: что нарисовано и что вырезано.
 fn shape(w: What) -> (&'static str, &'static str) {
@@ -31,6 +32,8 @@ fn shape(w: What) -> (&'static str, &'static str) {
         What::Lamps => ("M3 17h9v14H3zM14 15l12-7v32l-12-7zM30 12l15-6v5l-15 5zM30 22h15v5H30zM30 33l15 5v5l-15-6z", ""),
         // Три патрона.
         What::Armory => ("M5 20c0-7 3-12 5-14 2 2 5 7 5 14v22H5zM19 20c0-7 3-12 5-14 2 2 5 7 5 14v22H19zM33 20c0-7 3-12 5-14 2 2 5 7 5 14v22H33z", "M5 34h10v3H5zM19 34h10v3H19zM33 34h10v3H33z"),
+        // Щит со звездой, как на полицейском жетоне.
+        What::Police => ("M24 3l18 6v13c0 11-7 18-18 23C13 40 6 33 6 22V9z", "M24 12l3 7h8l-6 5 2 8-7-5-7 5 2-8-6-5h8z"),
     }
 }
 const BOX: (&str, &str) = ("M5 5h38v38H5z", "M9 9h30v30H9z");
@@ -126,6 +129,7 @@ fn label(w: What) -> &'static str {
         What::Breach => "Пролом",
         What::Lamps => "Прожекторы",
         What::Armory => "Оружейная",
+        What::Police => "Полиция: оружие",
         w => w.name(),
     }
 }
@@ -174,6 +178,14 @@ fn plates(q: &Quest, scale: f32, touch: bool, focus: Option<What>, opened: Optio
         add(s.at, Row { what: s.what, state, spare: s.what.thing() && !q.wanted(s) && state == State::Open, text: name(s, touch) }, more);
     }
     out
+}
+
+/// Участок полиции: отмечен и в побеге, и в выживании.
+fn police(c: &City, opened: Option<Cell>, way: &dyn Fn(Cell) -> String) -> Option<Plate> {
+    let r = c.police()?.r;
+    let at = [(r.x0 + r.x1) / 2, G + 1, (r.z0 + r.z1) / 2];
+    let more = (opened == Some(at)).then(|| [Site::of(c, at, None).full(), way(at)]);
+    Some(Plate { at, rows: vec![Row { what: What::Police, state: State::Open, spare: false, text: label(What::Police).into() }], more, marked: false })
 }
 
 /// Где поставить таблички: у своего места справа или слева, выше или ниже, но не поверх другой. Ответ — левый верхний угол.
@@ -236,12 +248,13 @@ pub struct Legend;
 /// Собрать таблички, если что-то изменилось.
 #[allow(clippy::too_many_arguments)]
 fn build(mut commands: Commands, s: Res<Session>, look: Res<Look>, (f, signs): (Res<Fonts>, Res<Signs>), escape: Res<Escape>, (focus, opened): (Res<Focus>, Res<Opened>), field: Single<Entity, With<Field>>, old: Query<Entity, Or<(With<Tablet>, With<Dot>, With<Lead>, With<Runway>)>>, legend: Query<Entity, With<Legend>>, mut shown: Local<Shown>) {
-    let now = escape.now.as_ref().map(|q| plates(q, look.scale(), f.touch, focus.0, opened.0, &|c| s.way(c))).unwrap_or_default();
+    let mut now = escape.now.as_ref().map(|q| plates(q, look.scale(), f.touch, focus.0, opened.0, &|c| s.way(c))).unwrap_or_default();
+    now.extend(police(s.city(), opened.0, &|c| s.way(c)));
     if shown.0 != now {
         old.iter().for_each(|e| commands.entity(e).despawn());
         let (icon, letters, tall) = sizes(&f);
         commands.entity(*field).with_children(|p| {
-            if !now.is_empty() {
+            if escape.now.is_some() {
                 p.spawn((Runway, ZIndex(1), Node { position_type: PositionType::Absolute, border: UiRect::all(px(2)), ..default() }, UiTransform::default(), BorderColor::all(INK.with_alpha(0.7)), BackgroundColor(INK.with_alpha(0.12)), Pickable::IGNORE));
             }
             for (k, t) in now.iter().enumerate() {
@@ -312,7 +325,7 @@ fn place(
     mut runway: Query<(&mut Node, &mut UiTransform), With<Runway>>,
     mut commands: Commands,
 ) {
-    let Some(q) = &escape.now else { return };
+    let q = escape.now.as_ref();
     let on = |c: Cell| look.place(Vec2::new(c[0] as f32 + 0.5, c[2] as f32 + 0.5));
     let mut all: Vec<(usize, Vec2, Vec2)> = tablets
         .iter()
@@ -335,7 +348,7 @@ fn place(
         if let Some((.., c)) = of(t.0) {
             set(&mut n, c.x, c.y);
         }
-        let want = focus.0.is_some() && q.spots.iter().any(|s| Some(s.what) == focus.0 && of(t.0).is_some_and(|p| p.0.distance(on(s.at)) < 26.0));
+        let want = focus.0.is_some() && q.iter().flat_map(|q| &q.spots).any(|s| Some(s.what) == focus.0 && of(t.0).is_some_and(|p| p.0.distance(on(s.at)) < 26.0));
         if want && line.is_none() {
             commands.entity(e).insert(Outline::new(px(3), px(0), RUST));
         } else if !want && line.is_some() {
@@ -352,7 +365,7 @@ fn place(
         let to = at.clamp(c, c + size);
         line(&mut n, &mut turn, at, to, 2.0);
     }
-    for (mut n, mut turn) in &mut runway {
+    for ((mut n, mut turn), q) in runway.iter_mut().zip(q) {
         line(&mut n, &mut turn, on(q.runway[0]), on(q.runway[1]), (16.0 * look.scale()).max(8.0));
     }
 }
@@ -390,7 +403,6 @@ pub fn plugin(app: &mut App) {
 mod tests {
     use super::*;
     use crate::quest::sample;
-    use citygen::City;
     use std::sync::LazyLock;
 
     static CITY: LazyLock<City> = LazyLock::new(|| City::new(1));
@@ -434,6 +446,10 @@ mod tests {
         let at = q.spots[0].at;
         let open = plates(&q, 0.9, true, Some(What::Magneto), Some(at), &way);
         assert!(open.iter().any(|p| p.at == at && p.more.is_some() && p.marked));
+        // Участок полиции подписан, по щелчку виден адрес.
+        let p = police(&CITY, None, &way).expect("участок есть в каждом городе");
+        assert!(p.rows[0].text.contains("оружие") && CITY.place_at(p.at).is_some());
+        assert!(police(&CITY, Some(p.at), &way).unwrap().more.is_some_and(|m| m[0].starts_with("Полиция, ")));
     }
 
     /// Таблички не закрывают ни друг друга, ни чужие точки и не выходят за край окна.

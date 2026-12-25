@@ -17,8 +17,9 @@ pub fn survey(g: &Game) -> Vec<String> {
         if at.len() < 2 || sum < all + 1 {
             bad.push(format!("{need:?}: мест {}, всего {sum} при нужных {all}, лишнего нет", at.len()));
         }
-        if out < all && need != Need::Fuel || out == 0 {
-            bad.push(format!("{need:?}: вне части только {out}"));
+        // Без похода по городу не улететь: в части лежит одна канистра.
+        if out < all || sum - out != u32::from(need == Need::Fuel) {
+            bad.push(format!("{need:?}: в городе {out}, в части {}", sum - out));
         }
         for r in at {
             if !g.nav.at(r.at).is_some_and(|n| g.main(n)) {

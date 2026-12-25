@@ -79,10 +79,10 @@ impl Pilot {
         };
         let lack: Vec<(Need, u32)> = v.needs.iter().map(|&(n, have, all)| (n, short(n, all, have))).filter(|x| x.1 > 0).collect();
         let marks: Vec<(Need, Cell)> = v.marks.iter().filter(|m| lack.iter().any(|l| l.0 == m.0) && !self.lost.contains(&m.1) && !mates.iter().flatten().any(|o| o.1 == m.1)).copied().collect();
-        // Сколько лежит на месте: на заправке по две канистры, в ангаре одна.
+        // Сколько лежит на месте: канистр бывает и по две.
         let count = |m: &(Need, Cell)| g.c.field.relics.iter().find(|r| r.need == m.0 && r.at == m.1).map_or(1, |r| r.n);
         // В часть за солдатами лезет, только если в городе крюк совсем большой.
-        let army = |m: &(Need, Cell)| if g.c.field.relics.iter().any(|r| r.at == m.1 && matches!(r.room, citygen::Room::Office | citygen::Room::Hangar)) { 400.0 } else { 0.0 };
+        let army = |m: &(Need, Cell)| if g.c.field.relics.iter().any(|r| r.at == m.1 && r.room == citygen::Room::Hangar) { 400.0 } else { 0.0 };
         let plane = mid(g.c.field.plane.0);
         fn best(at: V3, lack: &[(Need, u32)], marks: &[(Need, Cell)], count: &dyn Fn(&(Need, Cell)) -> u32, army: &dyn Fn(&(Need, Cell)) -> f32, plane: V3) -> (f32, Option<usize>) {
             if lack.iter().all(|l| l.1 == 0) {

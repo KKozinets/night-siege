@@ -63,6 +63,15 @@ impl Game {
                 self.loot.get_mut(&at).expect("ящик").push(l.duty.item);
             }
         }
+        // Запас главного участка: по кругу во все его железные шкафы, до которых доходят без взрывчатки.
+        if let Some(p) = self.c.police() {
+            let mut spots: Vec<Cell> = self.c.boxes.iter().map(|b| b.0).filter(|b| p.r.has(b[0], b[2]) && self.c.w.get(*b) == l.duty.block && !self.c.guarded.contains(b)).collect();
+            spots.sort_unstable();
+            let all = l.arsenal.iter().flat_map(|a| std::iter::repeat_n(a.0, a.1 as usize));
+            for (at, i) in spots.iter().cycle().zip(all) {
+                self.loot.get_mut(at).expect("ящик").push(i);
+            }
+        }
         // Немного вещей рядом со стартом.
         let mut near: Vec<Cell> = self.c.boxes.iter().map(|b| b.0).filter(|b| !self.c.guarded.contains(b)).collect();
         near.sort_by_key(|b| (b[0] - s[0]).pow(2) + (b[2] - s[2]).pow(2) + (b[1] - s[1]).pow(2) * 9);

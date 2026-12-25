@@ -46,9 +46,11 @@ fn list_knows_who_took_and_who_carries() {
 #[test]
 fn half_taken_place_stays_on_the_list() {
     let mut g = pair();
-    let k = g.c.field.relics.iter().position(|r| r.need == Need::Fuel && r.n > 1).unwrap();
+    let k = g.c.field.relics.iter().position(|r| r.need == Need::Fuel).unwrap();
     let r = g.c.field.relics[k];
     let d = g.drops.iter().position(|d| d.item == Item::Fuel && cell(d.p) == r.at).unwrap();
+    g.drops[d].n = 2;
+    assert_eq!(g.story_view().unwrap().found[k], None);
     g.drops[d].n = 1;
     assert_eq!(g.story_view().unwrap().found[k], None);
     take(&mut g, 0, r.at);

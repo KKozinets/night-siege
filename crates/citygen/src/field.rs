@@ -88,7 +88,6 @@ pub enum Room {
     /// Номер квартиры.
     Flat(u32),
     Shed,
-    Office,
     Hangar,
 }
 #[derive(Clone, Copy, Debug, Hash)]
@@ -160,6 +159,23 @@ fn span(p: Pen, way: usize, size: Size) -> (i32, i32) {
     let n = if way < 2 { NZ } else { NX };
     let u = |s: i32| ((if way.is_multiple_of(2) { s } else { n - 1 - s }) - zero) * step;
     (u(14), u((size.lo() - 18).min(14 + LONG)))
+}
+
+/// Самый короткий обход от старта до самолёта, за который собирают всё нужное. Одну канистру берут уже в части.
+fn round(set: &[Relic], from: (i32, i32), goal: (i32, i32), way: &dyn Fn((i32, i32), (i32, i32)) -> i32) -> i32 {
+    fn walk(set: &[Relic], at: (i32, i32), goal: (i32, i32), lack: [i32; 3], seen: u32, way: &dyn Fn((i32, i32), (i32, i32)) -> i32) -> i32 {
+        if lack.iter().all(|l| *l <= 0) {
+            return way(at, goal);
+        }
+        let mut least = i32::MAX / 2;
+        for (k, r) in set.iter().enumerate().filter(|(k, r)| seen >> k & 1 == 0 && lack[r.need as usize] > 0) {
+            let (mut rest, to) = (lack, (r.at[0], r.at[2]));
+            rest[r.need as usize] -= r.n as i32;
+            least = least.min(way(at, to) + walk(set, to, goal, rest, seen | 1 << k, way));
+        }
+        least
+    }
+    walk(set, from, goal, [1, 1, 2], 0, way)
 }
 
 impl City {
@@ -302,78 +318,97 @@ impl City {
     /// Раскладывает по городу вещи для самолёта. Зовут последним: клетки должны остаться пустыми.
     pub(crate) fn relics(&mut self, b: &Base) {
         let main = std::mem::replace(&mut self.r, Rng::new(b.r0.0 ^ 41));
-        let gate = b.p.at(GATE.0, 0);
         let start = self.start;
         let mid_of = |p: &Place| ((p.r.x0 + p.r.x1) / 2, (p.r.z0 + p.r.z1) / 2);
         // Через реку дальше: путь лежит через мост.
         let way = |c: &City, a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() + (a.1 - b.1).abs() + if (a.0 < c.river_x(a.1)) == (b.0 < c.river_x(b.1)) { 0 } else { 160 };
         let home = self.place_at(start);
-        let by = |c: &City, to: (i32, i32), least: i32, ok: &dyn Fn(&Place) -> bool| {
-            let mut v: Vec<(i32, usize)> = (0..c.places.len()).filter(|&i| Some(i) != home && ok(&c.places[i])).map(|i| (way(c, mid_of(&c.places[i]), to), i)).filter(|x| x.0 >= least).collect();
-            v.sort_unstable();
-            v
-        };
-        let from = (start[0], start[2]);
-        let mut out: Vec<Relic> = vec![];
-        // Магнето: квартира прапорщика в невысоком доме неподалёку и кабинет в штабе.
-        for (_, i) in by(self, from, 60, &|p| p.kind == Kind::Flat && (2..=5).contains(&p.floors)) {
+        // Магнето: две квартиры в невысоких домах, прапорщика и техника.
+        let mut houses: Vec<usize> = (0..self.places.len())
+            .filter(|&i| Some(i) != home && self.places[i].kind == Kind::Flat && (2..=5).contains(&self.places[i].floors) && way(self, mid_of(&self.places[i]), (start[0], start[2])) >= 60)
+            .collect();
+        let mut flats: Vec<(Cell, u32, Vec<Cell>)> = vec![];
+        while flats.len() < 12 && !houses.is_empty() {
+            let i = houses.swap_remove(self.r.range(0, houses.len() as i32) as usize);
             let r = self.places[i].r;
-            // Балкон тоже за дверью квартиры, но вещь лежит в комнате.
-            let inside = |v: Vec<Cell>| v.into_iter().filter(|c| r.has(c[0], c[2])).collect::<Vec<_>>();
-            if let Some((_, rooms, n)) = self.flat_of(i, 0).filter(|(d, ..)| self.w.get(*d) == B::Door && d[1] <= G + 1 + 2 * FLOOR)
-                && let Some(at) = self.on_view(&inside(rooms.clone())).filter(|at| self.walks_out(*at)) {
-                    out.push(Relic { need: Need::Magneto, n: 1, at, room: Room::Flat(n) });
-                    // Ключ от оружейной он унёс домой вместе с магнето: ящик в той же квартире.
-                    let far = |c: &Cell| (c[0] - at[0]).abs() + (c[2] - at[2]).abs();
-                    let key = self.boxes.iter().map(|b| b.0).filter(|b| SIDES.iter().any(|(x, z)| rooms.contains(&[b[0] + x, b[1], b[2] + z]))).min_by_key(|c| (far(c), *c));
-                    self.field.keys.extend(key);
-                    break;
-                }
-        }
-        let desk = [G + 1 + FLOOR, G + 1].into_iter().find_map(|y| self.beside_box(b.p.rect((6, 6), (28, 17)), y));
-        let hangar = b.p.rect((42, 6), (57, 27));
-        // Штаб заперт — магнето лежит в ангаре.
-        match desk {
-            Some(at) => out.push(Relic { need: Need::Magneto, n: 1, at, room: Room::Office }),
-            None => out.extend(self.beside_box(hangar, G + 1).map(|at| Relic { need: Need::Magneto, n: 1, at, room: Room::Hangar })),
-        }
-        // Гаражи, автосервисы и заправки: ближний к началу и ближний к части.
-        let small = |k: Kind| move |p: &Place| p.kind == k && p.floors == 1 && p.name.starts_with(if k == Kind::Gas { "заправка" } else { "гаражи" });
-        for (need, n, kinds) in [(Need::Battery, 1, [Kind::Garage, Kind::Gas]), (Need::Fuel, 2, [Kind::Gas, Kind::Garage])] {
-            for to in [from, gate] {
-                let mut list: Vec<usize> = by(self, to, 0, &small(kinds[0])).into_iter().map(|x| x.1).collect();
-                list.extend(by(self, to, 0, &small(kinds[1])).into_iter().map(|x| x.1));
-                for i in list {
-                    let r = self.places[i].r;
-                    if out.iter().any(|o| r.has(o.at[0], o.at[2])) {
-                        continue;
-                    }
-                    if let Some(at) = self.beside_box(r, G + 1) {
-                        out.push(Relic { need, n, at, room: Room::Shed });
-                        break;
-                    }
-                }
+            if let Some((_, rooms, n)) = self.flat_of(i, 0).filter(|(d, ..)| self.w.get(*d) == B::Door && d[1] <= G + 1 + 2 * FLOOR) {
+                // Балкон тоже за дверью квартиры, но вещь лежит в комнате.
+                let inside: Vec<Cell> = rooms.iter().copied().filter(|c| r.has(c[0], c[2])).collect();
+                flats.extend(self.on_view(&inside).filter(|at| self.walks_out(*at)).map(|at| (at, n, rooms)));
             }
         }
-        for need in [Need::Battery, Need::Fuel] {
-            let taken: Vec<Cell> = out.iter().map(|o| o.at).collect();
-            let spot = (0..20).find_map(|_| self.beside_box(hangar, G + 1).filter(|c| !taken.contains(c)));
-            out.extend(spot.map(|at| Relic { need, n: 1, at, room: Room::Hangar }));
+        // Аккумуляторы и бензин: заправки, гаражи и автосервис.
+        let mut sheds: Vec<(Cell, Kind)> = vec![];
+        for i in 0..self.places.len() {
+            let p = &self.places[i];
+            let (r, k) = (p.r, p.kind);
+            let fits = match k {
+                Kind::Gas => p.floors == 1 && p.name.starts_with("заправка"),
+                Kind::Garage => p.floors == 1 && p.name.starts_with("гаражи"),
+                Kind::Service => true,
+                _ => false,
+            };
+            if fits {
+                sheds.extend(self.beside_box(r, G + 1).map(|at| (at, k)));
+            }
         }
+        // Из многих раскладов берётся тот, где самый короткий обход всего нужного длиннее: вещи расходятся по разным концам города.
+        let cans = sheds.len().saturating_sub(2).min(3);
+        let each = if cans == 3 { 1 } else { 2 };
+        let goal = (self.field.plane.0[0], self.field.plane.0[2]);
+        let mut best: Option<(i32, Vec<Relic>, usize)> = None;
+        for _ in 0..80 {
+            if flats.len() < 2 || cans == 0 {
+                break;
+            }
+            let a = self.r.range(0, flats.len() as i32) as usize;
+            let c = (a + self.r.range(1, flats.len() as i32) as usize) % flats.len();
+            for k in (1..sheds.len()).rev() {
+                let j = self.r.range(0, k as i32 + 1) as usize;
+                sheds.swap(k, j);
+            }
+            let mut set: Vec<Relic> = [a, c].iter().map(|k| Relic { need: Need::Magneto, n: 1, at: flats[*k].0, room: Room::Flat(flats[*k].1) }).collect();
+            set.extend(sheds[..2].iter().map(|s| Relic { need: Need::Battery, n: 1, at: s.0, room: Room::Shed }));
+            set.extend(sheds[2..2 + cans].iter().map(|s| Relic { need: Need::Fuel, n: each, at: s.0, room: Room::Shed }));
+            let spot: Vec<(i32, i32)> = set.iter().map(|r| (r.at[0], r.at[2])).collect();
+            let close = (0..spot.len()).flat_map(|i| (0..i).map(move |j| (i, j))).filter(|(i, j)| way(self, spot[*i], spot[*j]) < 90).count() as i32;
+            // На заправке скорее бензин, чем аккумулятор.
+            let odd = sheds[..2].iter().filter(|s| s.1 == Kind::Gas).count() as i32;
+            let score = round(&set, (start[0], start[2]), goal, &|a, b| way(self, a, b)) - 150 * close - 40 * odd;
+            if best.as_ref().is_none_or(|b| score > b.0) {
+                best = Some((score, set, a));
+            }
+        }
+        let (mut out, first) = best.map_or((vec![], None), |b| (b.1, Some(b.2)));
+        // Ключ от оружейной прапорщик унёс домой вместе с магнето: ящик в той же квартире.
+        let mut owner = String::new();
+        if let Some((at, n, rooms)) = first.map(|k| flats[k].clone()) {
+            let far = |c: &Cell| (c[0] - at[0]).abs() + (c[2] - at[2]).abs();
+            let key = self.boxes.iter().map(|b| b.0).filter(|b| SIDES.iter().any(|(x, z)| rooms.contains(&[b[0] + x, b[1], b[2] + z]))).min_by_key(|c| (far(c), *c));
+            self.field.keys.extend(key);
+            owner = self.place_at(at).map_or(String::new(), |i| format!("{}, квартира {n}", self.places[i].name));
+        }
+        // В части только одна канистра: остальное собирают в городе.
+        let hangar = b.p.rect((42, 6), (57, 27));
+        out.extend(self.beside_box(hangar, G + 1).map(|at| Relic { need: Need::Fuel, n: 1, at, room: Room::Hangar }));
         self.field.relics = out;
         // Письмо открывается само и потом лежит в записках: числа те же, что в data/story.ron.
         self.field.letter = format!(
             "«Соседи, это Лунин из первого подъезда, чья куртка вечно сохла на перилах.\n\
              Ворота заварили, пешком никто не выйдет. Но в части {UNIT} на {} шоссе стоит «кукурузник», борт 41. Я на таком двадцать лет поля опылял. Он целый, только пустой. Чтобы завести, нужно:\n\
-             1. Магнето. Прапорщик Лизун снял его, чтобы не угнали.\n\
+             1. Магнето. Прапорщик Лизун снял его, чтобы не угнали, и унёс домой: {owner}. Запасное дома у нашего техника Бурцева.\n\
              2. Аккумулятор.\n\
              3. Три канистры бензина.\n\
-             Где что лежит, я отметил на вашей карте. Полосу завалили хламом, растащите. Мотор грейте пять минут, холодный не потянет, и орёт он на весь город. Подготовьтесь, пока тихо: доски я сложил у самолёта.\n\
+             Всё это в разных концах города, места я отметил на вашей карте. Отметил и полицию: оружие со склада раздать не успели. Полосу завалили хламом, растащите. Мотор грейте пять минут, холодный не потянет, и орёт он на весь город. Подготовьтесь, пока тихо: доски я сложил у самолёта.\n\
              Сам не дойду, сломал ногу на лестнице. Книга лётчика в кабине, там всё просто. Будете пролетать над домом, качните крылом.\n\
              А. Лунин».",
             b.road_name()
         );
         self.r = main;
+    }
+    /// Главный участок полиции: он один и есть в каждом городе. Там лежит запас оружия, на карте он отмечен.
+    pub fn police(&self) -> Option<&Place> {
+        self.places.iter().find(|p| p.kind == Kind::Police && p.name.starts_with("полиция"))
     }
     /// Пустая клетка пола под крышей рядом с ящиком: ящики проверены, значит, и сюда дойдут.
     fn beside_box(&mut self, r: Rect, y: i32) -> Option<Cell> {

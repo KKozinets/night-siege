@@ -4,12 +4,12 @@ use std::process::Command;
 
 const GOLDEN: [(u64, &str, &str); 9] = [
     (1, "none", "c7afc6096ce0150e"),
-    (2, "none", "7c5e18a231849b63"),
+    (2, "none", "f9283966597f284d"),
     (3, "none", "8358057baaeacee8"),
     (5, "none", "8000548bb4b370af"),
     (7, "none", "feb030d4ef9f598d"),
-    (8, "none", "0019af3d15fa887b"),
-    (2, "builtin", "fde003b770148715"),
+    (8, "none", "29bfc68e4d8a4e09"),
+    (2, "builtin", "676b0caf2a717113"),
     (4, "builtin", "2e4c966df1be1993"),
     (5, "builtin", "4243010e1969f0bd"),
 ];

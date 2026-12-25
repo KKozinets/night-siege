@@ -18,9 +18,11 @@ pub enum What {
     Breach,
     Lamps,
     Armory,
+    /// Главный участок полиции. В списке побега его нет, он отмечен на карте в любой партии.
+    Police,
 }
 use What::*;
-pub const ALL: [What; 9] = [Magneto, Battery, Fuel, Strip, Engine, Gate, Breach, Lamps, Armory];
+pub const ALL: [What; 10] = [Magneto, Battery, Fuel, Strip, Engine, Gate, Breach, Lamps, Armory, Police];
 /// Что приносят к самолёту.
 pub const THINGS: [What; 3] = [Magneto, Battery, Fuel];
 
@@ -56,6 +58,7 @@ impl What {
             Breach => "Заложить пролом",
             Lamps => "Включить прожекторы",
             Armory => "Вскрыть оружейную",
+            Police => "Полиция",
         }
     }
     /// Зачем это и чего будет стоить.
@@ -70,6 +73,7 @@ impl What {
             Breach => "Вместе с воротами оставит зомби один путь, по полосе. Доски лежат у самолёта",
             Lamps => "Ночью видно, кто идёт по полосе. Горят пятнадцать минут, генератор слышно, поэтому включайте перед запуском",
             Armory => "Автоматы, гранаты, патроны: на осаду уйдёт сотни две. Ключи у Лизуна дома и в штабе. Без ключа двери ломать долго и громко",
+            Police => "В железных шкафах пистолеты, автоматы, ружьё и патроны, хватит на нескольких человек",
         }
     }
 }
@@ -355,11 +359,9 @@ impl Site {
         let floor = place.filter(|p| p.kind != Kind::Army && (p.floors > 1 || k != 0) || k != 0).map(|p| if k >= p.floors.max(1) { "крыша".into() } else if k < 0 { "подвал".into() } else { format!("{} этаж", k + 1) }).unwrap_or_default();
         let door = match room {
             Some(citygen::Room::Flat(n)) => format!("квартира {n}"),
-            Some(citygen::Room::Office) => "кабинет".into(),
             _ => String::new(),
         };
         let house = match room {
-            Some(citygen::Room::Office) => format!("штаб, {house}"),
             Some(citygen::Room::Hangar) => format!("ангар, {house}"),
             _ => house,
         };

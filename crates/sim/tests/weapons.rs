@@ -442,6 +442,7 @@ fn guns_in_city(seed: u64) -> (usize, usize, f32) {
     let loud = |i: &Item| matches!(i, Item::Rifle | Item::MachineGun);
     let hoard: f32 = g.rules.loot.themes.iter().filter(|t| t.theme == Theme::Stash).flat_map(|t| &t.items).filter(|t| loud(&t.0)).map(|t| t.1).sum();
     {
+        assert!(g.c.police().is_some(), "сид {seed}: нет участка");
         let guns = |c: &world::Cell| g.loot[c].iter().filter(|i| g.rules.weapon(**i).is_some_and(|w| w.gun())).count();
         let inside = |p: &citygen::Place, only: Option<B>| g.c.boxes.iter().map(|b| b.0).filter(|c| p.r.has(c[0], c[2]) && only.is_none_or(|b| g.c.w.get(*c) == b)).collect::<Vec<world::Cell>>();
         for (c, k, t) in &g.c.boxes {
@@ -456,7 +457,14 @@ fn guns_in_city(seed: u64) -> (usize, usize, f32) {
         }
         for p in g.c.places.iter().filter(|p| p.kind == Kind::Police) {
             let n: usize = inside(p, None).iter().map(guns).sum();
-            assert!((1..=8).contains(&n), "сид {seed}: {}, стволов {n}", p.name);
+            // В главном участке лежит ещё и запас на нескольких человек, со стволами разных калибров и полутысячей патронов.
+            let stock: usize = if g.c.police().is_some_and(|s| std::ptr::eq(s, p)) { g.rules.loot.arsenal.iter().filter(|a| g.rules.weapon(a.0).is_some_and(|w| w.gun())).map(|a| a.1 as usize).sum() } else { 0 };
+            assert!((stock.max(1)..=stock + 8).contains(&n), "сид {seed}: {}, стволов {n}", p.name);
+            if stock > 0 {
+                let ammo = [Item::Ammo, Item::Ammo45, Item::Ammo545, Item::Ammo762, Item::Buck, Item::Slug];
+                let rounds: f32 = inside(p, Some(B::Locker)).iter().flat_map(|c| &g.loot[c]).filter(|i| ammo.contains(i)).map(|i| (g.rules.item(*i).pack as f32 + 1.0) / 2.0).sum();
+                assert!(stock >= 10 && (450.0..700.0).contains(&rounds), "сид {seed}: в участке патронов {rounds}");
+            }
         }
         // Оружейная за двумя дверями богаче всей остальной части: по стволу на шкаф, а в прочих ящиках они случайны.
         let base = g.c.places.iter().find(|p| p.kind == Kind::Army).expect("войсковая часть есть");

@@ -532,6 +532,8 @@ pub struct Loot {
     pub pick: Chance,
     pub spread: Vec<Spread>,
     pub duty: Duty,
+    /// Запас главного участка полиции и сколько чего: раскладывается поровну по его железным шкафам.
+    pub arsenal: Vec<(Item, u32)>,
     pub key: KeySpot,
     pub start: Vec<Item>,
     /// Что у человека с собой в начале и сколько.

@@ -491,10 +491,10 @@ pub fn check(c: &City, nav: &Nav) -> Report {
     for g in &f.gen_set {
         need(*g, beside(Rect::new(g[0], g[2], g[0], g[2])), Why::Buried);
     }
-    // Каждая вещь лежит хотя бы в двух местах, и одно из них не в части; хлама хватает, чтобы полосу было что расчищать.
+    // Каждая вещь лежит в городе хотя бы в двух местах, в части только запасная канистра; хлама хватает, чтобы полосу было что расчищать.
     for n in [Need::Magneto, Need::Battery, Need::Fuel] {
-        let of = |army: bool| f.relics.iter().any(|x| x.need == n && army == matches!(x.room, Room::Office | Room::Hangar));
-        need(f.stand, of(true) && of(false), Why::Stale);
+        let of = |army: bool| f.relics.iter().filter(|x| x.need == n && army == (x.room == Room::Hangar)).count();
+        need(f.stand, of(false) >= 2 && of(true) == usize::from(n == Need::Fuel), Why::Stale);
     }
     need(f.stand, f.junk.len() >= 10 && f.gaps.len() == 2, Why::Stale);
 

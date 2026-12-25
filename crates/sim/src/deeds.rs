@@ -231,6 +231,8 @@ impl Game {
             self.say(k, "Пусто");
         }
         let mut left = vec![];
+        // Пачки одних и тех же патронов называются одной строкой.
+        let mut packs: Vec<(Item, u32)> = vec![];
         for it in got {
             if self.players[k].fits(it, &self.rules) == 0 {
                 left.push(it);
@@ -245,12 +247,26 @@ impl Game {
             if self.rules.weapon(it).is_some_and(|w| w.equip) && self.players[k].weapon.is_none() {
                 self.players[k].weapon = Some(it);
             }
+            if self.rules.item(it).pack > 1 {
+                match packs.iter_mut().find(|p| p.0 == it) {
+                    Some(p) => p.1 += n,
+                    None => packs.push((it, n)),
+                }
+                continue;
+            }
             let old = self.players[k].things.last().filter(|t| t.item == it).copied();
             let name = self.label(it, old.as_ref());
+            self.say(k, format!("Нашли: {name}"));
+        }
+        for (it, n) in packs {
+            let name = self.label(it, None);
             self.say(k, if n > 1 { format!("Нашли: {name}, {n}") } else { format!("Нашли: {name}") });
         }
         if !left.is_empty() {
-            self.say(k, format!("Не влезло: {}", self.names(&left)));
+            let mut once = left.clone();
+            once.sort_unstable_by_key(|i| *i as usize);
+            once.dedup();
+            self.say(k, format!("Не влезло: {}", self.names(&once)));
             self.loot.insert(c, left);
         }
     }
