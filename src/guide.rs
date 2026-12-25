@@ -97,8 +97,7 @@ impl Lesson {
             Bag => &[Action::Bag],
             Board => &[Action::Board],
             Lamp => &[Action::Light],
-            Drink => &[Action::Drink],
-            Heal => &[Action::Heal],
+            Drink | Heal => &[Action::Bag],
         }
     }
     /// То же под пальцами: кнопка или сторона экрана, как на странице управления.

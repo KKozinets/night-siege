@@ -340,14 +340,11 @@ enum Pic {
     Eye,
     Frost,
 }
-/// Насколько использована вещь: ячейка в сумке и в ряду заливается снизу.
+/// Насколько использована вещь: её ячейка в сумке и в ряду заливается снизу.
 #[derive(Component, Clone, Copy)]
-pub enum Rise {
-    Thing(Item),
-    Cell(usize),
-}
-pub fn rise(r: Rise) -> impl Bundle {
-    (r, Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: percent(0), ..default() }, BackgroundColor(RUST.with_alpha(0.5)))
+struct Rise(usize);
+pub fn rise(c: usize) -> impl Bundle {
+    (Rise(c), Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: percent(0), ..default() }, BackgroundColor(RUST.with_alpha(0.5)))
 }
 /// Ячейка ряда: подложка и полоса под выбранным.
 #[derive(Component)]
@@ -473,7 +470,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             for k in 0..QUICK {
                 p.spawn((Cell(k), Pickable::IGNORE, Node { border: UiRect::bottom(px(5)), ..picture(TAP) }, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE))).with_children(|p| {
                     p.spawn((Pic::Cell(k), Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(10), top: px(8), ..picture(TAP - 20.0) }, ImageNode::default()));
-                    p.spawn(rise(Rise::Cell(k)));
+                    p.spawn(rise(k));
                     p.spawn((at(7.0, 1.0), Pickable::IGNORE, children![(Label::Digit(k), Pickable::IGNORE, stencil(&f, (k + 1).to_string(), 19.0, 400, DIM), shade())]));
                     p.spawn((Node { position_type: PositionType::Absolute, right: px(7), bottom: px(-2), ..default() }, Pickable::IGNORE, children![(Label::Count(k), Pickable::IGNORE, stencil(&f, "", 21.0, 400, BONE), shade())]));
                 });
@@ -567,15 +564,9 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, (icons, f): (Res<Icons>, Res<Fonts>)
                 (Color::WHITE.with_alpha(fade(p.left)), Some(p.item.map_or(icons.fill(Glyph::Note), |i| icons.item(i))), None)
             }
             Pic::Cell(k) => match me.quick[k] {
-                Some(q) => (Color::WHITE.with_alpha(if !q.ready { 0.35 } else if me.weapon == Some(q.show) { 1.0 } else { 0.85 }), Some(icons.item(q.show)), None),
-                // Пустая ячейка для еды, воды и лекарств говорит, чего в ней ждут.
-                None => match k {
-                    _ if f.touch => (Color::NONE, None, None),
-                    EAT => (BONE.with_alpha(0.16), Some(icons.fill(Glyph::Food)), None),
-                    DRINK => (BONE.with_alpha(0.16), Some(icons.fill(Glyph::Water)), None),
-                    HEAL => (BONE.with_alpha(0.16), Some(icons.fill(Glyph::Heart)), None),
-                    _ => (Color::NONE, None, None),
-                },
+                Some(q) if q.rotten => (Color::srgb(0.62, 0.5, 0.42), Some(icons.item(q.item)), None),
+                Some(q) => (Color::WHITE.with_alpha(if !q.ready { 0.35 } else if me.hand as usize == k { 1.0 } else { 0.85 }), Some(icons.item(q.item)), None),
+                None => (Color::NONE, None, None),
             },
             Pic::Key(k, solid) => match tips.get(k).and_then(|t| t.key).and_then(|a| crate::touch::mark(crate::touch::name(a))) {
                 Some(g) => (if solid { BONE } else { Color::WHITE }, Some(if solid { icons.fill(g) } else { icons.base(g) }), None),
@@ -644,7 +635,7 @@ fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, act
             Label::Line(k) => lines.get(k).map_or((String::new(), BONE), |l| (if f.touch { crate::touch::say(l.0) } else { set.keys.say(l.0) }, BONE.with_alpha(round(l.1)))),
             // Цифр на телефоне нет, ячейку просто нажимают.
             Label::Digit(_) if f.touch => (String::new(), DIM),
-            Label::Digit(k) => (set.keys.name(SLOTS[k]).into(), if chosen(me, k) { RUST } else { DIM }),
+            Label::Digit(k) => (set.keys.name(SLOTS[k]).into(), if me.hand as usize == k { RUST } else { DIM }),
             Label::Count(k) => (me.quick[k].filter(|q| q.n > 1).map(|q| q.n.to_string()).unwrap_or_default(), BONE),
             Label::Fallen => (fallen(&s), BONE),
         };
@@ -664,21 +655,18 @@ fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, act
         }
     }
 }
-fn chosen(me: &Me, k: usize) -> bool {
-    me.weapon.is_some() && me.quick[k].is_some_and(|q| me.weapon == Some(q.show))
-}
 fn cells(s: Res<Session>, f: Res<Fonts>, drag: Res<Drag>, screen: Res<Screen>, mut cells: Query<(&Cell, &mut BackgroundColor, &mut BorderColor)>) {
     for (c, mut back, mut line) in &mut cells {
-        let on = chosen(&s.now().me, c.0);
+        let on = s.now().me.hand as usize == c.0;
         // Вещь в руке: видно, куда её можно положить.
-        if drag.held().is_some_and(|i| s.fits(i)) {
+        if drag.held().is_some() {
             let over = drag.over == Some(c.0);
             back.set_if_neq(BackgroundColor(if over { RUST.darker(0.15) } else { Color::srgb(0.2, 0.18, 0.15) }));
             line.set_if_neq(BorderColor::all(if over { RUST } else { BONE }));
             continue;
         }
         // Пустая ячейка под пальцы не кнопка: на экране остаётся мир.
-        if f.touch && s.now().me.quick[c.0].is_none() {
+        if f.touch && !on && s.now().me.quick[c.0].is_none() {
             back.set_if_neq(BackgroundColor(Color::NONE));
             line.set_if_neq(BorderColor::all(Color::NONE));
             continue;
@@ -697,11 +685,7 @@ fn cells(s: Res<Session>, f: Res<Fonts>, drag: Res<Drag>, screen: Res<Screen>, m
 fn rises(s: Res<Session>, mut all: Query<(&Rise, &mut Node)>) {
     let me = &s.now().me;
     for (r, mut n) in &mut all {
-        let item = match *r {
-            Rise::Thing(i) => Some(i),
-            Rise::Cell(k) => me.quick[k].map(|q| q.show),
-        };
-        let part = me.doing.as_ref().filter(|d| Some(d.item) == item).map_or(0.0, |d| d.part);
+        let part = me.doing.as_ref().filter(|_| me.spent == Some(r.0)).map_or(0.0, |d| d.part);
         let to = percent((part * 200.0).round() / 2.0);
         if n.height != to {
             n.height = to;
