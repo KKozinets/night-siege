@@ -456,7 +456,7 @@ fn read(
             }
             (Some(k), _) => {
                 match PADS[k].act {
-                    Act::Smart => key = Some(if view.is_some_and(|v| deed(&v.me, &h)) { KeyCode::KeyE } else { KeyCode::Space }),
+                    Act::Smart => key = Some(if view.is_some_and(|v| deed(&v.me, h)) { KeyCode::KeyE } else { KeyCode::Space }),
                     Act::Pose => {
                         key = h.pose;
                         // Пригибаются сразу, а встают, когда ясно, что кнопку не держат.
