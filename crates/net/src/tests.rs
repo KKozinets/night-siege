@@ -1248,6 +1248,41 @@ fn broken_solo_save_does_not_start_a_new_party() {
     assert!(!kept.load(Ordering::Relaxed), "сохранять нечего");
 }
 
+/// Бинт только у упавшего, у товарища пусто: оба видят верные слова, подъём проходит, бинт пропадает из сумки того, кто лежал.
+#[test]
+fn mate_is_raised_with_his_own_bandage() {
+    let inside = Inside::default();
+    let s = Server::start(inside.hosting("подъём", 5)).unwrap();
+    let mut cs = vec![join(&s, "Аня"), join(&s, "Боря")];
+    begin(&mut cs);
+    let (k, m) = (cs[0].my_index(), cs[1].my_index());
+    // Боря падает там, где Аня стоит, на шаг в сторону, куда хватает места.
+    let look = inside.ask(move |g| {
+        g.horde.bodies.clear();
+        for p in &mut g.players {
+            p.bag.fill(0);
+            p.things.clear();
+            p.weapon = None;
+        }
+        let (p, eye) = (g.players[k].p, g.players[k].eye());
+        let free = |q: &V3| g.c.w.stand(world::cell(*q)) && g.c.w.sees(eye, [q[0], q[1] + 0.3, q[2]]);
+        let q = [[1.2, 0.0], [-1.2, 0.0], [0.0, 1.2], [0.0, -1.2]].map(|d| [p[0] + d[0], p[1], p[2] + d[1]]).into_iter().find(free).expect("рядом есть место");
+        g.players[m].p = q;
+        g.players[m].put(Item::Bandage, 1, None);
+        g.harm(m, 1000.0, sim::Cause::Horde);
+        let v = [q[0] - eye[0], q[1] + 0.3 - eye[1], q[2] - eye[2]];
+        Input { yaw: world::math::atan2(-v[0], -v[2]), pitch: world::math::atan2(v[1], world::math::hypot(v[0], v[2])), ..Default::default() }
+    });
+    wait(&mut cs, "Боря упал с бинтом", |cs| cs[1].view().me.fallen.is_some() && cs[1].view().me.has(Item::Bandage) == 1);
+    let only = |n: usize, i: Input| if n == 0 { i } else { Input::default() };
+    let told = spin(&mut cs, 5.0, |n| only(n, look), |cs| cs[0].view().hint.as_deref().is_some_and(|h| h.contains("уйдёт бинт упавшего")));
+    assert!(told, "подсказка у Ани: {:?}", cs[0].view().hint);
+    let up = spin(&mut cs, 15.0, |n| only(n, Input { hold: true, ..look }), |cs| cs[1].view().me.up() && cs[1].view().me.has(Item::Bandage) == 0 && cs[0].view().others[0].player.fallen.is_none());
+    assert!(up, "Боря не поднялся: {:?}", cs[1].view().me.fallen);
+    assert_eq!(cs[0].view().me.has(Item::Bandage), 0);
+    assert!(inside.ask(move |g| g.players[m].up() && g.players[m].has(Item::Bandage) == 0));
+}
+
 /// Создатель погиб, у последнего живого пропала связь: партия его дожидается.
 #[test]
 fn party_survives_a_dropped_connection() {

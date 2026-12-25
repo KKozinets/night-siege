@@ -4,6 +4,7 @@
 //! и меню слушают одно и то же на компьютере и на телефоне. Отличаются только макеты: `Fonts::touch`.
 use crate::{
     Menu, Phase,
+    belt::TOSS,
     hud::Cell,
     icons::{Glyph, Icons},
     input::{Controls, DIGITS},
@@ -82,7 +83,7 @@ pub const HELP: [(&[&str], &str); 16] = [
     (&["Пауза"], "Сохранить, настройки, выйти"),
     (&["Внизу"], "Оружие, еда, вода, бинты. Последняя ячейка: бросить бутылку, камень или гранату"),
     (&["Фонарь"], "Видно вам, видно и вас"),
-    (&["Сумка"], "Вещи, раны, записки, сон. Вещь можно перетащить вправо: на землю или в мусор"),
+    (&["Сумка"], "Вещи, раны, записки, сон. Вещь перетаскивают вниз, в ряд, или вправо: на землю и в мусор"),
     (&["Карта"], "Двумя пальцами: ближе и дальше"),
 ];
 
@@ -440,7 +441,8 @@ fn read(
         let at = t.start_position();
         let on = |n: &ComputedNode, g: &UiGlobalTransform| !n.is_empty() && n.contains_point(*g, at * dots);
         let pad = pads.iter().find(|p| on(p.1, p.2)).map(|p| p.0.0);
-        let cell = cells.iter().find(|c| on(c.1, c.2)).map(|c| c.0.0);
+        // Пустая ячейка не кнопка: под ней рычаг и взгляд.
+        let cell = cells.iter().find(|c| on(c.1, c.2)).map(|c| c.0.0).filter(|k| view.is_some_and(|v| v.me.quick[*k].is_some()));
         let first = !h.fingers.iter().any(|f| f.role.mouse() || matches!(f.role, Role::Scroll | Role::Pinch));
         let mut key = None;
         let role = match (pad, cell) {
@@ -486,7 +488,7 @@ fn read(
         };
         // Нажатие ряда — одно на касание.
         match role {
-            Role::Cell(6) => want.push(KeyCode::KeyV),
+            Role::Cell(TOSS) => want.push(KeyCode::KeyV),
             Role::Cell(k) => want.push(DIGITS[k]),
             _ => {}
         }

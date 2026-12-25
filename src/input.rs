@@ -1,6 +1,6 @@
 //! Мышь и клавиатура: собирает действия и каждый кадр отдаёт готовый `sim::Input`. Какая клавиша что делает, знает `keys`.
 //! Разовое нажатие отдаётся ровно один раз, дальше до шага партии его хранит `net::Client`.
-use crate::{keys::{Action, SLOTS}, player::Rig, quality::Quality, session::{Me, QUICK, Session}, settings::Settings, ui::Fonts};
+use crate::{belt::{QUICK, next}, keys::{Action, SLOTS}, player::Rig, quality::Quality, session::{Me, Session}, settings::Settings, ui::Fonts};
 use bevy::{input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll}, prelude::*};
 use sim::{Input, Item};
 use std::collections::VecDeque;
@@ -12,8 +12,11 @@ const TURN: f32 = 0.0022;
 /// За один шаг партия принимает одну вещь. Два шага между ними хватает, чтобы вторая не затёрла первую.
 const GAP: f32 = 0.07;
 
+/// Столько секунд колесо помнит, что уже выбрало: партия отвечает не сразу, а щелчки идут подряд.
+const WISH: f32 = 0.4;
+
 /// Обычные быстрые клавиши по порядку `Me::quick`: их нажимает ряд на экране телефона.
-pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];
+pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
 
 /// Клавиша на странице «Управление»: своя у действия или одна для всех.
 pub enum Hold {
@@ -39,8 +42,8 @@ pub const HELP: [(&[Hold], &str); 23] = [
     (&[Own(Action::Throw), Own(Action::Toss)], "Бросить. Выбрать, что бросать"),
     (&[Own(Action::Reload)], "Перезарядить, убрать осечку"),
     (&[Own(Action::Blast)], "Взорвать свои заряды"),
-    (&[Own(Action::Melee), Own(Action::Bow), Own(Action::Gun)], "Холодное, лук, огнестрел. Ещё раз: следующее"),
-    (&[Fixed("Колесо")], "Сменить оружие"),
+    (&[Own(Action::Slot1), Own(Action::Slot2), Own(Action::Slot3), Own(Action::Slot4), Own(Action::Slot5)], "Нижний ряд: вещи в него кладут из сумки"),
+    (&[Fixed("Колесо")], "Перебрать оружие нижнего ряда"),
     (&[Own(Action::Eat), Own(Action::Drink), Own(Action::Heal)], "Поесть, попить, лечиться"),
     (&[Own(Action::Bag)], "Сумка: время идёт, пока она открыта"),
     (&[Own(Action::Drop)], "Выбросить то, что в руках или выбрано в сумке"),
@@ -80,6 +83,8 @@ pub struct Controls {
     scraps: VecDeque<(Item, u32)>,
     /// Сколько ещё ждать следующей вещи из очереди.
     gap: f32,
+    /// Что выбрало колесо и сколько ещё об этом помнить.
+    wish: Option<(Item, f32)>,
 }
 
 impl Controls {
@@ -117,16 +122,14 @@ impl Controls {
         let pressed = SLOTS.iter().zip(&me.quick).filter(|(a, _)| acts.just_pressed(**a));
         self.items.extend(pressed.filter_map(|(_, q)| q.map(|q| q.press)));
     }
-    /// Колесо: оружие другого рода по кругу — холодное, лук, огнестрел. Если род один, следующее из него.
+    /// Колесо: следующее оружие нижнего ряда. Быстрые щелчки отсчитываются от выбранного, а не от того, что ещё в руках.
     pub fn roll(&mut self, up: bool, me: &Me) {
-        let kinds: Vec<_> = me.quick[..3].iter().flatten().collect();
-        let n = kinds.len();
-        let at = me.weapon.and_then(|w| kinds.iter().position(|q| q.show == w));
-        let next = match at {
-            None => 0,
-            Some(k) => (k + if up { n - 1 } else { 1 }) % n,
-        };
-        self.items.extend(kinds.get(next).map(|q| q.press));
+        let was = self.wish.map(|w| w.0);
+        let Some(to) = next(&me.quick, was.or(me.weapon), up) else { return };
+        // Промежуточное оружие в руки не берём.
+        self.items.retain(|i| Some(*i) != was);
+        self.items.push_back(to);
+        self.wish = Some((to, WISH));
     }
     /// Рычаг на экране: вбок и вперёд, длиной до 1.
     pub fn lean(&mut self, go: [f32; 2]) {
@@ -149,6 +152,7 @@ impl Controls {
     pub fn take(&mut self, dt: f32) -> Input {
         use std::mem::take;
         self.gap -= dt;
+        self.wish = self.wish.map(|w| (w.0, w.1 - dt)).filter(|w| w.1 > 0.0);
         let next = self.gap <= 0.0;
         if next && (!self.items.is_empty() || !self.drops.is_empty() || !self.scraps.is_empty()) {
             self.gap = GAP;
@@ -181,7 +185,7 @@ impl Controls {
     /// Отпустить клавиши: открыт экран или окно потеряло фокус. Взгляд, фонарик и поза остаются.
     pub fn release(&mut self) {
         let (items, drops, scraps) = (std::mem::take(&mut self.items), std::mem::take(&mut self.drops), std::mem::take(&mut self.scraps));
-        *self = Controls { yaw: self.yaw, pitch: self.pitch, light: self.light, crouch: self.crouch, crawl: self.crawl, items, drops, scraps, gap: self.gap, ..default() };
+        *self = Controls { yaw: self.yaw, pitch: self.pitch, light: self.light, crouch: self.crouch, crawl: self.crawl, items, drops, scraps, gap: self.gap, wish: self.wish, ..default() };
     }
 }
 
@@ -223,11 +227,16 @@ pub fn gather(mut c: ResMut<Controls>, time: Res<Time<Real>>, on: Res<Captured>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::belt::{DRINK, EAT, Quick};
 
-    /// На клавише 4 консервы, на 5 вода.
+    /// Консервы и вода на своих клавишах.
     fn person() -> Me {
-        let q = |i: Item| Some(crate::session::Quick { press: i, show: i, n: 1 });
-        Me { quick: [None, None, None, q(Item::Can), q(Item::Water), None, None], ..default() }
+        let mut me = Me::default();
+        (me.quick[EAT], me.quick[DRINK]) = (Some(Quick::one(Item::Can)), Some(Quick::one(Item::Water)));
+        me
+    }
+    fn arm(i: Item) -> Option<Quick> {
+        Some(Quick { arm: true, ..Quick::one(i) })
     }
 
     struct Desk {
@@ -358,19 +367,34 @@ mod tests {
         assert_eq!((i.throw, i.item), (true, Some(Item::Stone)));
     }
 
-    /// Колесо идёт по родам оружия в обе стороны и не трогает еду.
+    /// Колесо идёт по всему оружию ряда в обе стороны и не трогает еду.
     #[test]
     fn wheel_changes_weapon() {
-        let q = |i: Item| Some(crate::session::Quick { press: i, show: i, n: 1 });
-        let mut me = Me { quick: [q(Item::Knife), None, q(Item::Rifle), q(Item::Can), None, None, None], ..default() };
+        let mut me = person();
         let mut c = Controls::default();
-        c.roll(true, &Me::default());
+        c.roll(true, &me);
         assert_eq!(c.take(1.0).item, None);
-        for (held, up, want) in [(None, false, Item::Knife), (Some(Item::Knife), false, Item::Rifle), (Some(Item::Rifle), false, Item::Knife), (Some(Item::Knife), true, Item::Rifle)] {
+        (me.quick[0], me.quick[1], me.quick[3]) = (arm(Item::Knife), arm(Item::Pistol), arm(Item::Rifle));
+        for (held, up, want) in [(None, false, Item::Knife), (Some(Item::Knife), false, Item::Pistol), (Some(Item::Pistol), false, Item::Rifle), (Some(Item::Rifle), false, Item::Knife), (Some(Item::Knife), true, Item::Rifle)] {
             me.weapon = held;
             c.roll(up, &me);
             assert_eq!(c.take(1.0).item, Some(want));
         }
+    }
+
+    /// Три щелчка подряд, пока партия ещё не ответила, — это третье оружие, и в руки берут сразу его.
+    #[test]
+    fn wheel_counts_every_click() {
+        let mut me = Me { weapon: Some(Item::Knife), ..person() };
+        for (k, i) in [Item::Knife, Item::Pistol, Item::Shotgun, Item::Rifle].into_iter().enumerate() {
+            me.quick[k] = arm(i);
+        }
+        let mut c = Controls::default();
+        (0..3).for_each(|_| c.roll(false, &me));
+        assert_eq!(c.take(0.1).item, Some(Item::Rifle));
+        assert_eq!(c.take(0.1).item, None);
+        c.roll(true, &me);
+        assert_eq!(c.take(0.1).item, Some(Item::Shotgun));
     }
 
     /// Нажатое в сумке доходит до партии, хотя клавиши в это время отпущены.

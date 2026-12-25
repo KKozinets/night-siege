@@ -1,4 +1,4 @@
-//! Упавший игрок: минуту его может поднять товарищ с бинтом или аптечкой, потом смерть до конца партии.
+//! Упавший игрок: минуту его может поднять товарищ бинтом или аптечкой, потом смерть до конца партии. Сначала тратится то, что есть у самого упавшего.
 use crate::*;
 
 impl Game {
@@ -36,10 +36,17 @@ impl Game {
                 me.prone = true;
                 me.crouch = true;
                 if self.hope() {
-                    self.say(k, "Вы упали. Вас могут поднять с бинтом или аптечкой");
+                    // Своё у лежащего есть — товарищу не нужно искать.
+                    let own = self.kit(k);
+                    self.say(k, match own {
+                        Some(Item::Bandage) => "Вы упали. Вас могут поднять вашим бинтом",
+                        Some(_) => "Вы упали. Вас могут поднять вашей аптечкой",
+                        None => "Вы упали. Вас могут поднять с бинтом или аптечкой",
+                    });
+                    let need = own.map_or("нужен бинт или аптечка".into(), |i| format!("{} есть у упавшего", self.rules.item(i).name.to_lowercase()));
                     for m in 0..self.players.len() {
                         if m != k && self.players[m].up() {
-                            self.say(m, format!("Игрок {} упал. Поднимите за минуту, нужен бинт или аптечка", k + 1));
+                            self.say(m, format!("Игрок {} упал. Поднимите за минуту, {need}", k + 1));
                         }
                     }
                 }
@@ -83,25 +90,29 @@ impl Game {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|x| x.1)
     }
-    /// Чем поднимать: бинт дешевле, поэтому он первый.
-    fn revive_with(&self, k: usize) -> Option<Item> {
+    /// Чем игрок может поднять или быть поднят: бинт дешевле, поэтому он первый.
+    fn kit(&self, k: usize) -> Option<Item> {
         [Item::Bandage, Item::Medkit].into_iter().find(|i| self.players[k].has(*i) > 0)
     }
+    /// Чем k поднимет m и у кого это взять: сначала у самого упавшего, потом у того, кто поднимает.
+    pub fn revive_with(&self, k: usize, m: usize) -> Option<(usize, Item)> {
+        [m, k].into_iter().find_map(|p| Some((p, self.kit(p)?)))
+    }
     pub(crate) fn revive_job(&self, k: usize, m: usize) -> Option<(Cell, Job, f32)> {
-        self.revive_with(k)?;
+        self.revive_with(k, m)?;
         Some((cell(self.players[m].p), Job::Revive(m), self.rules.health.revive.work))
     }
     pub(crate) fn revive_hint(&self, k: usize) -> Option<String> {
         let m = self.fallen_mate(k)?;
         let left = self.players[m].fallen?.ceil() as i32;
-        Some(match self.revive_with(k) {
-            Some(i) => format!("Держите E: поднять, уйдёт {}. Осталось {left} с", self.rules.item(i).name.to_lowercase()),
+        Some(match self.revive_with(k, m) {
+            Some((p, i)) => format!("Держите E: поднять, уйдёт {}{}. Осталось {left} с", self.rules.item(i).name.to_lowercase(), if p == m { " упавшего" } else { "" }),
             None => format!("Чтобы поднять, нужен бинт или аптечка. Осталось {left} с"),
         })
     }
     pub(crate) fn revived(&mut self, k: usize, m: usize) {
-        let Some(i) = self.revive_with(k).filter(|_| self.players[m].fallen.is_some()) else { return };
-        self.players[k].take(i, self.time);
+        let Some((p, i)) = self.revive_with(k, m).filter(|_| self.players[m].fallen.is_some()) else { return };
+        self.players[p].take(i, self.time);
         let r = self.rules.health.revive.clone();
         let me = &mut self.players[m];
         me.fallen = None;

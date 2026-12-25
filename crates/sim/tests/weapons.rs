@@ -566,7 +566,8 @@ fn weapons_reach_differently() {
 fn aiming_steadies_the_gun() {
     let mut g = Game::new(3);
     g.horde.bodies.clear();
-    for (i, w) in [Item::Pistol, Item::Pistol45, Item::Revolver, Item::Shotgun, Item::Sawnoff, Item::Carbine, Item::Rifle, Item::MachineGun, Item::Crossbow, Item::SportBow, Item::CompoundBow].into_iter().map(|i| (i, g.rules.weapon(i).unwrap().clone())) {
+    for i in [Item::Pistol, Item::Pistol45, Item::Revolver, Item::Shotgun, Item::Sawnoff, Item::Carbine, Item::Rifle, Item::MachineGun, Item::Crossbow, Item::SportBow, Item::CompoundBow] {
+        let w = g.rules.weapon(i).unwrap().clone();
         let me = &mut g.players[0];
         (me.weapon, me.sight, me.kick, me.act) = (Some(i), 0.0, 0.0, None);
         let hip = me.spread(&w);
@@ -578,8 +579,7 @@ fn aiming_steadies_the_gun() {
         let me = &g.players[0];
         assert!(me.sight == 1.0 && me.spread(&w) < hip * 0.65, "{i:?}: разброс {} и {hip}", me.spread(&w));
         // Со стволом у глаз не бегут.
-        let i = Input { go: [0.0, 1.0], run: true, ..aim };
-        g.step(DT, &[i]);
+        g.step(DT, &[Input { go: [0.0, 1.0], run: true, ..aim }]);
         assert!(!g.players[0].running && g.players[0].sight == 1.0);
         run(&mut g, 0.3, Input { aim: false, ..aim });
         assert_eq!(g.players[0].sight, 0.0);
@@ -588,4 +588,29 @@ fn aiming_steadies_the_gun() {
     let aim = Input { aim: true, ..Input::idle(&g.players[0]) };
     run(&mut g, 0.5, aim);
     assert_eq!(g.players[0].sight, 0.0);
+}
+
+/// Другое оружие берут, не дожидаясь конца перезарядки, а патроны при этом целы. Еду и питьё смена оружия не прерывает.
+#[test]
+fn another_weapon_breaks_reloading() {
+    let mut g = field(&[]);
+    give(&mut g, Item::Pistol, 1);
+    give(&mut g, Item::Rifle, 1);
+    give(&mut g, Item::Ammo, 20);
+    give(&mut g, Item::Water, 1);
+    g.players[0].weapon = Some(Item::Pistol);
+    let take = |i: Item| Input { item: Some(i), ..Default::default() };
+    run(&mut g, 0.1, Input::default());
+    g.step(DT, &[Input { reload: true, ..Default::default() }]);
+    run(&mut g, 0.3, Input::default());
+    assert!(g.players[0].act.is_some_and(|a| a.job == Job::Reload));
+    // То же самое оружие перезарядку не сбивает.
+    g.step(DT, &[take(Item::Pistol)]);
+    assert!(g.players[0].act.is_some_and(|a| a.job == Job::Reload));
+    g.step(DT, &[take(Item::Rifle)]);
+    assert_eq!((g.players[0].weapon, g.players[0].has(Item::Ammo)), (Some(Item::Rifle), 20));
+    run(&mut g, 0.5, Input::default());
+    g.step(DT, &[take(Item::Water)]);
+    g.step(DT, &[take(Item::Pistol)]);
+    assert!(g.players[0].act.is_some_and(|a| a.job == Job::Use(Item::Water)) && g.players[0].weapon == Some(Item::Rifle));
 }
