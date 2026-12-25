@@ -4,7 +4,6 @@ use crate::{
     keys::{Action, cap},
     player::{Eye, camera},
     plan::{self, Label, SIDE, Street},
-    quality::Quality,
     marks::Focus,
     quest::{Escape, Spot},
     session::{Person, Session, View},
@@ -486,10 +485,10 @@ fn clear(at: Vec2, size: Vec2) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn tags(s: Res<Session>, f: Res<Fonts>, eye: Single<&Transform, With<Eye>>, quality: Res<Quality>, window: Single<&Window>, scale: Res<UiScale>, mut tags: Query<(&Tag, &mut Node, &mut UiTransform), Without<Point>>, mut words: Query<(&Words, &mut Text, &mut TextColor, &mut TextShadow, &mut BackgroundColor)>, mut points: Query<(&Point, &mut UiTransform, &mut ImageNode, &Children), Without<Tag>>, mut fills: Query<&mut ImageNode, Without<Point>>) {
+fn tags(s: Res<Session>, f: Res<Fonts>, eye: Single<&Transform, With<Eye>>, rig: Res<crate::player::Rig>, window: Single<&Window>, scale: Res<UiScale>, mut tags: Query<(&Tag, &mut Node, &mut UiTransform), Without<Point>>, mut words: Query<(&Words, &mut Text, &mut TextColor, &mut TextShadow, &mut BackgroundColor)>, mut points: Query<(&Point, &mut UiTransform, &mut ImageNode, &Children), Without<Tag>>, mut fills: Query<&mut ImageNode, Without<Point>>) {
     let v = s.now();
     let size = window.size() / scale.0;
-    let half = (quality.fov() / 2.0).tan();
+    let half = rig.half();
     let marks: [Option<(Mark, Color, f32)>; MAX_PLAYERS] = std::array::from_fn(|k| {
         let p = v.people.get(k).filter(|p| k != v.k && alive(p))?;
         let top = if p.fallen.is_some() || p.prone { 0.9 } else if p.crouch { 1.6 } else { 2.15 };

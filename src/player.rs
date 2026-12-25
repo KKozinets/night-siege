@@ -3,6 +3,7 @@ use crate::{
     Phase,
     hands::Moves,
     input::Controls,
+    motion::Soft,
     session::Session,
 };
 use bevy::{core_pipeline::tonemapping::Tonemapping, prelude::*, render::view::ColorGrading};
@@ -22,9 +23,21 @@ pub struct Rig {
     /// Насколько глаза ниже роста стоя.
     low: f32,
     pub bob: f32,
+    /// Фаза ходьбы: шаг — половина оборота. Растёт с пройденным, поэтому у стены никто не марширует на месте.
     pub time: f32,
+    place: Option<Vec2>,
+    pace: Soft,
+    /// Угол обзора по высоте сейчас: прицел его сужает. Радианы.
+    pub fov: f32,
     /// Насколько глаза отведены от пожарной лестницы.
     off: Vec3,
+}
+
+impl Rig {
+    /// Тангенс половины угла обзора: по нему место в мире переводят в место на экране.
+    pub fn half(&self) -> f32 {
+        (if self.fov > 0.0 { self.fov } else { 1.13 } / 2.0).tan()
+    }
 }
 
 /// На лестнице тело прижато к стене, и глаза оказались бы между перекладинами и кладкой.
@@ -88,11 +101,18 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, hands: Res<Moves>, time: Res<Ti
     rig.low += (low - rig.low) * (1.0 - (-12.0 * dt).exp());
     let pace = if !now.moving { 0.0 } else if now.running { 1.0 } else { 0.55 };
     rig.bob += (pace - rig.bob) * (1.0 - (-8.0 * dt).exp());
-    rig.time += dt * if now.running { 13.0 } else { 8.5 };
+    // Длина шага та же, по которой партия играет его звук.
+    let place = Vec2::new(now.p[0], now.p[2]);
+    let gone = rig.place.replace(place).map_or(0.0, |was| was.distance(place));
+    // Скорость сглажена: толчок о забор или поправка сервера не сбивают шаг.
+    if gone < 1.0 && dt > 0.0 {
+        rig.pace.chase(gone / dt, 14.0, dt);
+    }
+    rig.time = (rig.time + std::f32::consts::PI * rig.pace.x.max(0.0) * dt / if now.running { 2.6 } else { 1.9 }).rem_euclid(std::f32::consts::TAU);
     let bob = rig.bob * 0.035;
-    p.y += STAND - rig.low + rig.lag + (rig.time * 1.0).sin().abs() * bob - bob * 0.5;
-    let look = Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch, (rig.time * 0.5).sin() * bob * 0.12);
-    let side = look * Vec3::X * (rig.time * 0.5).cos() * bob * 0.6;
+    p.y += STAND - rig.low + rig.lag - (rig.time * 2.0).cos() * bob * 0.5;
+    let look = Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch, rig.time.sin() * bob * 0.12);
+    let side = look * Vec3::X * rig.time.sin() * bob * 0.6;
     let w = s.world();
     let off = aside(now.p, &|c| w.get(c));
     // Первый кадр камеры ставит глаза сразу.
@@ -100,7 +120,7 @@ pub fn camera(s: Res<Session>, c: Res<Controls>, hands: Res<Moves>, time: Res<Ti
     p += rig.off;
     // Отдача и удар толкают взгляд, но прицел сразу возвращается на место.
     let push = hands.head.at;
-    let look = look * Quat::from_euler(EulerRot::YXZ, push.y, push.x, push.z);
+    let look = look * Quat::from_euler(EulerRot::YXZ, push.y, push.x + hands.nod, push.z);
     // Мёртвый смотрит с пола вбок.
     **eye = if now.down { Transform::from_translation(Vec3::from(now.p) + Vec3::Y * (0.35 + lift)).with_rotation(Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch * 0.3, 1.2)) } else { Transform::from_translation(p + side).with_rotation(look) };
 }
@@ -115,11 +135,23 @@ fn torch(s: Res<Session>, film: Res<crate::finale::Film>, quality: Res<crate::qu
     light.0.intensity = if on { 1_900_000.0 } else { 0.0 };
 }
 
+/// Прицел сужает угол обзора: цель ближе, края уходят. Без прицела он такой, как в настройках.
+fn lens(s: Res<Session>, q: Res<crate::quality::Quality>, hands: Res<Moves>, film: Res<crate::finale::Film>, mut rig: ResMut<Rig>, mut eye: Single<&mut Projection, With<Eye>>) {
+    let near = 1.0 + (crate::hands::zoom(s.now().me.weapon) - 1.0) * hands.aim;
+    let fov = 2.0 * ((q.fov() / 2.0).tan() / near).atan();
+    rig.fov = fov;
+    if !film.on && matches!(&**eye, Projection::Perspective(p) if p.fov != fov)
+        && let Projection::Perspective(p) = &mut **eye
+    {
+        p.fov = fov;
+    }
+}
+
 pub fn plugin(app: &mut App) {
     app.init_resource::<Rig>()
         .add_systems(Startup, setup)
         .add_systems(OnEnter(Phase::Play), |mut rig: ResMut<Rig>| *rig = Rig::default())
-        .add_systems(Update, (camera, torch).chain().run_if(in_state(Phase::Play)));
+        .add_systems(Update, ((camera, torch).chain(), lens.after(crate::hands::Placed)).run_if(in_state(Phase::Play)));
 }
 
 #[cfg(test)]

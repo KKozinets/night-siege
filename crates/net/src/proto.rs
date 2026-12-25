@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 13;
+pub const PROTO: u16 = 14;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -164,13 +164,14 @@ const SLEEP: u16 = 1024;
 const RELOAD: u16 = 2048;
 const TRIGGER: u16 = 4096;
 const SWITCH: u16 = 8192;
+const AIM: u16 = 16384;
 const ONCE: u16 = JUMP | PRESS | THROW | BOARD | SLEEP | RELOAD | TRIGGER | SWITCH;
 
 impl Move {
     pub fn new(i: &Input) -> Self {
         // Без «..»: новое поле ввода не должно молча потеряться.
-        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, crawl, sleep, drop, scrap, reload, trigger, switch } = *i;
-        let keys = [(run, RUN), (crouch, CROUCH), (hold, HOLD), (light, LIGHT), (jump, JUMP), (press, PRESS), (attack, ATTACK), (throw, THROW), (board, BOARD), (crawl, CRAWL), (sleep, SLEEP), (reload, RELOAD), (trigger, TRIGGER), (switch, SWITCH)];
+        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, crawl, sleep, drop, scrap, reload, trigger, switch, aim } = *i;
+        let keys = [(run, RUN), (crouch, CROUCH), (hold, HOLD), (light, LIGHT), (jump, JUMP), (press, PRESS), (attack, ATTACK), (throw, THROW), (board, BOARD), (crawl, CRAWL), (sleep, SLEEP), (reload, RELOAD), (trigger, TRIGGER), (switch, SWITCH), (aim, AIM)];
         let len = math::hypot(go[0], go[1]).max(1.0);
         Move {
             // Приведение NaN к целому даёт 0.
@@ -208,6 +209,7 @@ impl Move {
             reload: on(RELOAD),
             trigger: on(TRIGGER),
             switch: on(SWITCH),
+            aim: on(AIM),
         }
     }
     /// В этом тике есть одноразовое нажатие: пропускать его нельзя.
@@ -270,8 +272,8 @@ pub struct Me {
     p: V3,
     lift: f32,
     vy: f32,
-    /// Здоровье, еда, вода, силы, слизь, замах, вспышка боли, путь до звука шага, усталость, тепло, мокрая одежда, натяжение лука, увод ствола.
-    v: [f32; 13],
+    /// Здоровье, еда, вода, силы, слизь, замах, вспышка боли, путь до звука шага, усталость, тепло, мокрая одежда, натяжение лука, увод ствола, поднято ли к глазам.
+    v: [f32; 14],
     flags: u16,
     kills: u32,
     act: Option<Act>,
@@ -298,7 +300,7 @@ impl Me {
             p: p.p,
             lift: p.lift,
             vy: p.vy,
-            v: [p.hp, p.food, p.water, p.stamina, p.slime, p.swing, p.hurt, p.step, p.tired, p.heat, p.soaked, p.draw, p.kick],
+            v: [p.hp, p.food, p.water, p.stamina, p.slime, p.swing, p.hurt, p.step, p.tired, p.heat, p.soaked, p.draw, p.kick, p.sight],
             flags: flags(p, true),
             kills: p.kills,
             act: p.act,
@@ -313,8 +315,8 @@ impl Me {
         p.p = self.p;
         p.lift = self.lift;
         p.vy = self.vy;
-        [p.hp, p.food, p.water, p.stamina, p.slime, p.swing, p.hurt, p.step, p.tired, p.heat, p.soaked, p.draw, p.kick] = self.v;
         set_flags(p, self.flags);
+        [p.hp, p.food, p.water, p.stamina, p.slime, p.swing, p.hurt, p.step, p.tired, p.heat, p.soaked, p.draw, p.kick, p.sight] = self.v;
         p.kills = self.kills;
         // Подпись действия берётся из правил по номеру.
         p.act = self.act.filter(|a| inside(a.at) && !matches!(a.job, Job::Lock(n) if n >= r.ways.list.len()));
@@ -707,7 +709,7 @@ mod tests {
     /// Каждое поле ввода и каждый предмет доходят целыми; список предметов протокол не знает.
     #[test]
     fn whole_input_arrives() {
-        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, crawl: true, sleep: true, drop: None, scrap: None, reload: true, trigger: true, switch: true };
+        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, crawl: true, sleep: true, drop: None, scrap: None, reload: true, trigger: true, switch: true, aim: true };
         for item in ALL_ITEMS {
             let i = Input { item: Some(item), drop: Some((item, 700)), scrap: Some((item, 65535)), ..all };
             let b = postcard::to_stdvec(&Move::new(&i)).unwrap();

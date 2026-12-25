@@ -7,7 +7,6 @@ use crate::{
     input::Controls,
     icons::{Glyph, Icons, LIDS, RING, frame},
     keys::{Action, SLOTS},
-    quality::Quality,
     session::{Me, Session, View, melee},
     settings::Settings,
     shot::Shots,
@@ -712,7 +711,7 @@ fn rises(s: Res<Session>, mut all: Query<(&Rise, &mut Node)>) {
 /// Прицел показывает настоящий разброс: пуля ляжет между чёрточками.
 /// Стрелковое: чёрточки разведены на разброс. Холодное и кулаки: чёрточки сходятся к точке, пока зомби подходит ближе,
 /// а когда удар его достанет, смыкаются вокруг неё и толстеют. Мерит та же функция, что наносит удар.
-fn aim(s: Res<Session>, c: Res<Controls>, hud: Res<Hud>, window: Single<&Window>, scale: Res<UiScale>, quality: Res<Quality>, mut close: Local<f32>, time: Res<Time>, mut ticks: Query<(&Tick, &mut UiTransform, &mut Visibility)>) {
+fn aim(s: Res<Session>, c: Res<Controls>, hud: Res<Hud>, window: Single<&Window>, scale: Res<UiScale>, rig: Res<crate::player::Rig>, mut close: Local<f32>, time: Res<Time>, mut ticks: Query<(&Tick, &mut UiTransform, &mut Visibility)>) {
     let me = &s.now().me;
     let own = &s.now().people[s.me()];
     let gun = me.weapon.is_some_and(|w| !melee(w));
@@ -724,8 +723,10 @@ fn aim(s: Res<Session>, c: Res<Controls>, hud: Res<Hud>, window: Single<&Window>
         *close = to;
     }
     let hits = lack == Some(0.0);
-    let gap = if gun { 14.0 + me.spread.tan() / (quality.fov() / 2.0).tan() * window.height() / 2.0 / scale.0 } else if hits { 10.0 } else { 16.0 + 26.0 * (1.0 - *close) };
-    let on = if gun { hud.fired > 0.0 || me.draw > 0.0 } else { *close > 0.03 };
+    let gap = if gun { 14.0 + me.spread.tan() / rig.half() * window.height() / 2.0 / scale.0 } else if hits { 10.0 } else { 16.0 + 26.0 * (1.0 - *close) };
+    // Оружие у глаз: целятся по мушке. У лука её нет, ему чёрточки нужны.
+    let sights = me.sight > 0.35 && me.ammo.is_some_and(|a| a.0.is_some());
+    let on = if sights { false } else if gun { hud.fired > 0.0 || me.draw > 0.0 || me.sight > 0.0 } else { *close > 0.03 };
     for (t, mut at, mut seen) in &mut ticks {
         // Холодному хватает двух чёрточек по бокам: вверху и внизу они закрывали бы цель.
         let on = on && (gun || t.0.x != 0.0);

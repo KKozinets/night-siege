@@ -46,6 +46,7 @@ pub fn mark(name: &str) -> Option<Glyph> {
     Some(match name {
         "Удар" => Glyph::Fist,
         "Выстрел" => Glyph::Aim,
+        "Прицел" => Glyph::Sight,
         "Действие" => Glyph::Hand,
         "Прыжок" => Glyph::Jump,
         "Сесть" => Glyph::Crouch,
@@ -67,10 +68,11 @@ pub fn say(s: &str) -> String {
 }
 
 /// То же, что `input::HELP`, для телефона. Число строк чётное: они стоят в два столбца.
-pub const HELP: [(&[&str], &str); 14] = [
+pub const HELP: [(&[&str], &str); 16] = [
     (&["Слева"], "Ведите пальцем: идти. Дальше от круга: бежать"),
     (&["Справа"], "Ведите пальцем: смотреть"),
     (&["Удар", "Выстрел"], "Не отпуская, можно вести прицел. Лук: держать и отпустить"),
+    (&["Прицел"], "Поднять оружие к глазам: точнее, но идёте медленнее. Ещё раз: опустить"),
     (&["Действие"], "Открыть, взять. Держать: обыскать, взломать"),
     (&["Прыжок"], "Та же кнопка, когда рядом нечего открыть и взять: прыгнуть, перелезть, вверх по лестнице"),
     (&["Сесть"], "Хуже видно, шагов не слышно. Ещё раз: встать"),
@@ -78,6 +80,7 @@ pub const HELP: [(&[&str], &str); 14] = [
     (&["Заряд"], "Нажмите на число патронов: перезарядить, убрать осечку"),
     (&["Доска", "Способ"], "Прибить доску. Открыть запертое другим способом"),
     (&["Взрыв"], "Взорвать свои заряды"),
+    (&["Пауза"], "Сохранить, настройки, выйти"),
     (&["Внизу"], "Оружие, еда, вода, бинты. Последняя ячейка: бросить бутылку, камень или гранату"),
     (&["Фонарь"], "Видно вам, видно и вас"),
     (&["Сумка"], "Вещи, раны, записки, сон. Вещь перетаскивают вниз, в ряд, или вправо: на землю и в мусор"),
@@ -108,6 +111,8 @@ enum Act {
     Smart,
     /// Касание: пригнуться или встать. Держать: лечь.
     Pose,
+    /// Касание поднимает оружие к глазам, ещё одно опускает.
+    Aim,
     /// Закрыть сумку и лечь: пока экран открыт, партия клавиш не слышит.
     Sleep,
 }
@@ -165,14 +170,15 @@ const fn upper(act: Act, label: &'static str, right: f32, width: f32, when: When
     Pad { act, label, at: (right, 16.0), top: true, size: (width, 84.0), when }
 }
 /// Под большим пальцем три кнопки: удар, действие и поза. Редкое — в верхнем ряду, сон и записки — в сумке.
-const PADS: [Pad; 16] = [
+const PADS: [Pad; 17] = [
     pad(Act::Strike, "Удар", 40.0, 124.0, 172.0, When::Always),
     pad(Act::Smart, "Действие", 246.0, 110.0, 128.0, When::Always),
     pad(Act::Pose, "Сесть", 230.0, 246.0, 108.0, When::Always),
     Pad { act: Act::Key(KeyCode::KeyR), label: "Заряд", at: (24.0, 10.0), top: false, size: (212.0, 96.0), when: When::Gun },
     // Эти появляются, только когда для них есть дело.
-    pad(Act::Key(KeyCode::KeyB), "Доска", 96.0, 326.0, 108.0, When::Board),
-    pad(Act::Key(KeyCode::KeyX), "Способ", 224.0, 370.0, 108.0, When::Way),
+    pad(Act::Aim, "Прицел", 24.0, 318.0, 108.0, When::Gun),
+    pad(Act::Key(KeyCode::KeyB), "Доска", 140.0, 336.0, 108.0, When::Board),
+    pad(Act::Key(KeyCode::KeyX), "Способ", 248.0, 384.0, 108.0, When::Way),
     pad(Act::Key(KeyCode::KeyT), "Взрыв", 352.0, 298.0, 108.0, When::Charge),
     upper(Act::Key(KeyCode::Escape), "Пауза", 20.0, 88.0, When::Always),
     upper(Act::Key(KeyCode::Tab), "Сумка", 116.0, 88.0, When::Always),
@@ -237,6 +243,8 @@ struct Hands {
     /// Клавиши, которые нажаты отсюда: чужие не отпускаем.
     keys: Vec<KeyCode>,
     strike: bool,
+    /// Оружие у глаз: держится без пальца, пока не коснутся ещё раз.
+    aim: bool,
     /// Пригнулись или легли: клавиша остаётся нажатой без пальца.
     pose: Option<KeyCode>,
     /// Список, который листают, и его скорость, точек макета в секунду.
@@ -452,6 +460,7 @@ fn read(
                         // Пригибаются сразу, а встают, когда ясно, что кнопку не держат.
                         h.pose = h.pose.or(pose(None, false));
                     }
+                    Act::Aim => h.aim = !h.aim,
                     _ => {}
                 }
                 if PADS[k].act == Act::Sleep {
@@ -479,14 +488,16 @@ fn read(
         };
         // Нажатие ряда — одно на касание.
         match role {
-            Role::Cell(TOSS) => mouse.press(MouseButton::Right),
+            Role::Cell(TOSS) => want.push(KeyCode::KeyV),
             Role::Cell(k) => want.push(DIGITS[k]),
             _ => {}
         }
         h.fingers.push(Finger { id: t.id(), role, from: at, at, time: 0.0, key });
     }
-    if !h.fingers.iter().any(|f| f.role == Role::Cell(TOSS)) && mouse.pressed(MouseButton::Right) {
-        mouse.release(MouseButton::Right);
+    // Оружие убрали или экран открыли: прицел сам опускается.
+    h.aim &= play && view.is_some_and(|v| v.me.ammo.is_some() && !v.me.down);
+    if h.aim != mouse.pressed(MouseButton::Right) {
+        if h.aim { mouse.press(MouseButton::Right) } else { mouse.release(MouseButton::Right) }
     }
 
     // Два пальца на карте: середина стоит под мышью, расстояние меняет масштаб.
@@ -572,7 +583,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
         let mut e = commands.spawn((ChildOf(root), Shown(k), Pickable::IGNORE, FocusPolicy::Pass, node, GlobalZIndex(w), BorderColor::all(DIM), BackgroundColor(Color::NONE)));
         match mark(p.label) {
             // Число патронов со своим знаком рисует `hud`.
-            _ if p.when == When::Gun => {}
+            _ if p.act == Act::Key(KeyCode::KeyR) => {}
             Some(g) if play => {
                 let (node, all) = glyph(if p.top { 50.0 } else { p.size.0 * 0.5 });
                 e.with_children(|p| {
@@ -621,7 +632,7 @@ fn draw(
         };
         show(&mut n, on);
         let held = h.fingers.iter().any(|f| f.role == Role::Pad(p.0));
-        line.set_if_neq(BorderColor::all(if pad.act == Act::Pose && h.pose.is_some() { RUST } else if held { BONE } else { BONE.with_alpha(0.6) }));
+        line.set_if_neq(BorderColor::all(if pad.act == Act::Pose && h.pose.is_some() || pad.act == Act::Aim && h.aim { RUST } else if held { BONE } else { BONE.with_alpha(0.6) }));
         back.set_if_neq(BackgroundColor(INK.with_alpha(if held { 0.8 } else if pad.bare() { 0.0 } else { 0.5 })));
         let [right, edge, wide, high] = pad.place(set.buttons()).map(px);
         if n.width != wide || n.right != right {
@@ -636,7 +647,7 @@ fn draw(
         if image.image != new {
             image.image = new;
         }
-        let on = pad.act == Act::Pose && h.pose.is_some() || pad.act == Act::Key(KeyCode::KeyF) && c.light;
+        let on = pad.act == Act::Pose && h.pose.is_some() || pad.act == Act::Aim && h.aim || pad.act == Act::Key(KeyCode::KeyF) && c.light;
         let color = if !solid { Color::WHITE } else if on { RUST } else { BONE };
         if image.color != color {
             image.color = color;
