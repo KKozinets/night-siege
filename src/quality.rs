@@ -105,7 +105,7 @@ impl Opt {
             Opt::Window => &["Обычное", "Весь экран"],
             Opt::Sync => &["Нет", "Есть"],
             Opt::Rate => &["30", "60", "120", "Нет"],
-            Opt::Meter => &["Нет", "Есть"],
+            Opt::Meter => &["Нет", "Есть", "Подробный"],
         }
     }
     /// Что стоит знать при выборе. Пусто — название говорит само.
@@ -115,6 +115,7 @@ impl Opt {
             Opt::Trace => "Вода, лужи и стёкла отражают весь город. Нужна мощная видеокарта.",
             Opt::Scale => "Меньше — больше кадров. Надписи остаются чёткими.",
             Opt::Sync => "Без неё кадров больше, но картинка рвётся при повороте.",
+            Opt::Meter => "Подробный показывает ещё время процессора и видеокарты и пишет замеры в game.log. Видеокарту измеряет после перезапуска игры.",
             _ => "",
         }
     }
@@ -294,6 +295,10 @@ pub fn path() -> PathBuf {
     save::home().join("graphics.txt")
 }
 
+/// Что выбрал игрок в прошлый раз.
+pub fn saved() -> Option<Quality> {
+    std::fs::read_to_string(path()).ok().map(|s| Quality::parse(&s))
+}
 fn load(mut q: ResMut<Quality>, mut chosen: ResMut<Fitted>) {
     if let Ok(s) = std::fs::read_to_string(path()) {
         *q = Quality::parse(&s);

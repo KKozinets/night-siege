@@ -114,6 +114,11 @@ pub struct Weapon {
     pub spread: f32,
     #[serde(default)]
     pub kick: f32,
+    /// За сколько секунд оружие поднимают к глазам и во сколько раз меньше тогда разброс и увод ствола.
+    #[serde(default)]
+    pub raise: f32,
+    #[serde(default = "whole")]
+    pub steady: f32,
     #[serde(default)]
     pub jam: f32,
     #[serde(default)]

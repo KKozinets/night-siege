@@ -113,6 +113,10 @@ pub struct Me {
     pub boards: bool,
     /// Чем заняты руки: номер дела нужен их движениям, подпись — `act`.
     pub job: Option<sim::Job>,
+    /// Сколько секунд длится это дело целиком.
+    pub need: f32,
+    /// Насколько оружие поднято к глазам, от 0 до 1.
+    pub sight: f32,
     /// Замах, который ещё не долетел: сколько секунд до касания.
     pub blow: Option<f32>,
     pub muffled: bool,
@@ -497,6 +501,13 @@ impl Session {
         let bodies = self.now.bodies.iter().filter(|b| !b.dead).map(|b| (b.id as usize, b.p));
         Some(sim::touch(w, &c.w, eye, look, bodies))
     }
+    /// Для раскадровки: зомби в городе нет, движениям никто не мешает.
+    pub fn calm(&mut self) {
+        if let Source::Here(g) = &mut self.from {
+            g.horde.bodies.clear();
+            g.horde.sleepers.clear();
+        }
+    }
     /// Правила того, что в руках. У пустых рук — кулаки.
     pub fn arm(&self, i: Option<Item>) -> &sim::rules::Weapon {
         let r = self.parts().1;
@@ -562,6 +573,53 @@ impl Session {
     /// Останавливается ли партия на паузе. По сети остальные продолжают играть.
     pub fn pausable(&self) -> bool {
         self.now.people.len() == 1
+    }
+
+    /// Бой для замера: вокруг всегда `n` живых тел, человек без промаха палит по ближнему, убитые остаются лежать.
+    /// Здоровье и патроны не кончаются. Возвращает взгляд и сколько миллисекунд заняла сама партия: в настоящей игре она
+    /// идёт в своём потоке и кадр не держит.
+    pub fn brawl(&mut self, n: usize, dt: f32, light: bool) -> (f32, f32, f32) {
+        let Source::Here(g) = &mut self.from else { return (0.0, 0.0, 0.0) };
+        let me = g.players[0].p;
+        let flat = |p: V3| (p[0] - me[0]).hypot(p[2] - me[2]);
+        let near = |b: &sim::Body| b.alive() && !b.asleep && flat(b.p) < 24.0 && (b.p[1] - me[1]).abs() < 3.0;
+        let lack = n.saturating_sub(g.horde.bodies.iter().filter(|b| near(b)).count());
+        // Тело с другого этажа пошло бы к своей прежней дороге по воздуху.
+        let mut spare: Vec<usize> = (0..g.horde.bodies.len()).filter(|i| { let b = &g.horde.bodies[*i]; b.alive() && flat(b.p) >= 24.0 && (b.p[1] - me[1]).abs() < 2.0 }).collect();
+        let look = g.players[0].yaw;
+        for k in 0..lack {
+            let Some(i) = spare.pop() else { break };
+            // Места по кругу, чаще перед глазами. Число берём от номера тела: повтор замера расставит так же.
+            let at = (0..40u32).find_map(|t| {
+                let r = |j: u32| ((i as u32 * 7919 + t * 104_729 + j * 31 + k as u32).wrapping_mul(2_654_435_761) >> 8 & 0xFFFF) as f32 / 65535.0;
+                let (a, d) = (look + (r(1) - 0.5) * 2.4, 4.0 + 13.0 * r(2));
+                let p = [me[0] - a.sin() * d, me[1], me[2] - a.cos() * d];
+                let c = world::cell([p[0], p[1] + 0.1, p[2]]);
+                let free = |y: i32| !g.c.w.get([c[0], c[1] + y, c[2]]).solid();
+                (free(0) && free(1) && !free(-1)).then_some(p)
+            });
+            if let Some(p) = at {
+                let b = &mut g.horde.bodies[i];
+                (b.p, b.mode, b.target, b.aware, b.sees) = (p, sim::Mode::Chase, Some(0), 1.0, true);
+            }
+        }
+        let p = &mut g.players[0];
+        (p.hp, p.stamina, p.food, p.water) = (100.0, 100.0, 90.0, 90.0);
+        p.health.wounds.clear();
+        if let Some(a) = p.weapon.and_then(|i| g.rules.weapon(i)).and_then(|w| w.ammo.first().copied())
+            && p.has(a) < 60
+        {
+            p.put(a, 120, None);
+        }
+        let eye = p.eye();
+        let to = g.horde.bodies.iter().filter(|b| near(b)).min_by(|a, b| flat(a.p).total_cmp(&flat(b.p))).map(|b| b.p);
+        let (yaw, pitch) = to.map_or((p.yaw, 0.0), |q| {
+            let d = [q[0] - eye[0], q[1] + 1.2 - eye[1], q[2] - eye[2]];
+            ((-d[0]).atan2(-d[2]), d[1].atan2(d[0].hypot(d[2])))
+        });
+        let began = std::time::Instant::now();
+        self.step(dt, Input { yaw, pitch, attack: true, light, ..Default::default() });
+        (yaw, pitch, began.elapsed().as_secs_f32() * 1000.0)
     }
 
     /// Расставить партию для проверочного снимка.
@@ -774,7 +832,7 @@ pub fn ammo(p: &Player, r: &Rules) -> Option<(Option<u32>, u32)> {
 /// Разброс, как его считает партия при выстреле.
 pub fn spread(p: &Player, r: &Rules) -> f32 {
     match p.weapon.and_then(|w| r.weapon(w)) {
-        Some(w) if !w.melee() => (w.spread + p.kick) / p.health.grip() * if p.moving { 1.8 } else { 1.0 } * if p.crouch { 0.7 } else { 1.0 },
+        Some(w) if !w.melee() => p.spread(w),
         _ => 0.0,
     }
 }
@@ -892,6 +950,8 @@ fn me(p: &Player, r: &Rules, visible: f32, hint: Option<String>) -> Me {
         bag: p.bag.to_vec(),
         boards: p.has(Item::Boards) > 0,
         job: p.act.map(|a| a.job),
+        need: p.act.map_or(0.0, |a| a.need),
+        sight: p.sight,
         blow: p.blow.map(|b| b.left),
         muffled: p.armed().is_some_and(|t| t.muffler.is_some()),
         spread: spread(p, r),

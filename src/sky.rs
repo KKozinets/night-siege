@@ -170,6 +170,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     ));
     commands.spawn((
         Beam,
+        crate::bodies::lit(),
         DirectionalLight { illuminance: 0.0, shadow_maps_enabled: true, shadow_depth_bias: 0.04, shadow_normal_bias: 1.4, ..default() },
         VolumetricLight,
         CascadeShadowConfigBuilder::default().build(),

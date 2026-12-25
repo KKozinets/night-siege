@@ -182,7 +182,9 @@ impl Medic {
             self.stuck += dt;
             let ahead = g.target(k).map(|t| t.1);
             let press = ahead.is_some_and(B::latched) && self.stuck > 0.3 && self.stuck % 0.5 < dt;
-            return Some(Input { go: [0.0, 1.0], run: true, jump: self.stuck > 1.0 && self.stuck % 1.0 < dt, press, ..look([t[0], e[1], t[2]]) });
+            let to = look([t[0], e[1], t[2]]);
+            let jump = sim::hop(me, &g.c.w, to.yaw) || self.stuck > 1.0 && self.stuck % 1.0 < dt;
+            return Some(Input { go: [0.0, 1.0], run: true, jump, press, ..to });
         }
         // Дорога кончилась рядом: последний шаг прямо к нему.
         (dist(p, me.p) < 3.0).then_some(Input { go: [0.0, 1.0], ..near })
