@@ -772,6 +772,10 @@ fn aimed(i: Item) -> Transform {
     let turn = Quat::from_rotation_arc((front - rear).normalize(), Vec3::NEG_Z);
     Transform::from_translation(Vec3::new(0.0, 0.0, -s.eye) - turn * rear).with_rotation(turn)
 }
+/// На сколько правая кисть у глаз уходит вниз и назад: у длинного с высоким прикладом она иначе закрывает низ прицела.
+fn clear(i: Item) -> Vec3 {
+    if matches!(i, Item::Carbine | Item::Rifle | Item::MachineGun) { Vec3::new(0.0, -0.045, 0.05) } else { Vec3::ZERO }
+}
 /// Во сколько раз приближает взгляд поднятое к глазам оружие.
 pub fn zoom(i: Option<Item>) -> f32 {
     match i {
@@ -1094,7 +1098,10 @@ fn hand(
         Some(i) => {
             let near = [0, 1].map(|k| look.shoulders[k] + look.poles[k].normalize() * 0.22);
             for (k, g) in grips(i).into_iter().enumerate() {
-                if let Some(g) = g {
+                if let Some(mut g) = g {
+                    if k == 1 {
+                        g.at += clear(i) * aim * (1.0 - m.load.x.clamp(0.0, 1.0));
+                    }
                     let f = g.on(&tool);
                     look.hands[k] = (if melee(i) { f.ease(near[k]) } else { f }, GRIPS + tag);
                 }
