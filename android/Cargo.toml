@@ -31,6 +31,8 @@ net = { path = "../crates/net" }
 save = { path = "../crates/save" }
 # Набирает вывески и таблички, как в Cargo.toml игры.
 swash = "0.2.11"
+# Распаковывает записи звуков и музыки.
+lewton = "0.10.2"
 sim = { path = "../crates/sim" }
 
 # Драйвер Mali отказывает в исправном пуле дескрипторов (ERROR_FRAGMENTED_POOL), и wgpu 30 на этом роняет игру.

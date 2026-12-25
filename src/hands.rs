@@ -579,7 +579,7 @@ pub struct Moves {
     hang: [f32; 2],
     reach: [Reach; 2],
     /// Что руки сделали в этом кадре: громкость и скорость записи. Играет `sound`, не дожидаясь сервера.
-    pub noise: Vec<(Cue, f32, f32)>,
+    pub noise: Vec<Cue>,
     /// Только что выстрелили.
     pub fired: bool,
     /// Доля прошлого кадра перезарядки: по ней слышны магазин и затвор.
@@ -605,38 +605,20 @@ impl Default for Moves {
 }
 
 /// Свои звуки рук.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cue {
-    Swing,
-    Shot,
-    /// Магазин, затвор, цевьё.
-    Click,
-    Rung,
+    /// Достал оружие.
+    Draw(Item),
+    Swing(Option<Item>),
+    /// Из чего и есть ли глушитель.
+    Shot(Option<Item>, bool),
+    /// Магазин, затвор: насколько выше обычного щёлкает.
+    Click(f32),
+    /// Патрон в ружьё и передёрнутое цевьё.
+    Shell,
+    Pump,
+    Rung(f32),
 }
-/// Как звучит оружие: насколько громче и быстрее обычной записи. Лёгкое свистит выше, тяжёлое гудит.
-pub fn tone(i: Option<Item>, muffled: bool) -> (f32, f32) {
-    if muffled {
-        return (0.28, 1.55);
-    }
-    match i {
-        Some(Item::Knife) => (0.75, 1.4),
-        Some(Item::Machete) => (0.95, 1.12),
-        Some(Item::Bat) => (1.1, 0.85),
-        Some(Item::Crowbar) => (1.0, 0.98),
-        Some(Item::Axe) => (1.15, 0.78),
-        Some(Item::Sledge) => (1.35, 0.58),
-        Some(Item::Pistol) => (0.8, 1.22),
-        Some(Item::Pistol45) => (0.88, 1.1),
-        Some(Item::Revolver) => (0.98, 0.98),
-        Some(Item::Shotgun) => (1.1, 0.78),
-        Some(Item::Sawnoff) => (1.15, 0.72),
-        Some(Item::Carbine) => (1.0, 0.92),
-        Some(Item::Rifle) => (0.9, 1.08),
-        Some(Item::MachineGun) => (1.0, 0.95),
-        _ => (0.7, 1.25),
-    }
-}
-
 /// Сколько длится бросок.
 const TOSS: f32 = 0.42;
 
@@ -732,6 +714,10 @@ fn hand(
     let fresh = m.shown != held;
     m.noise.clear();
     if fresh {
+        // С чем вошёл в партию, то уже в руках.
+        if let (Some(_), Some(i)) = (m.shown, held) {
+            m.noise.push(Cue::Draw(i));
+        }
         (m.shown, m.low, m.drawn, m.swing, m.shot, m.load) = (held, 1.0, 0.0, None, 9.0, 0.0);
     }
 
@@ -744,15 +730,14 @@ fn hand(
         // Того, кто не ждёт удара, колют: выпад точнее и тише.
         let calm = matches!(s.touch(c.yaw, c.pitch), Some(Touch::Body(i, ..)) if s.now().body(i as u32).is_some_and(|b| !b.hunting && !b.searching));
         let way = if held == Some(Item::Knife) && calm { 2 } else { m.count % all };
-        let (gain, speed) = tone(held, false);
-        m.noise.push((Cue::Swing, gain, speed));
+        m.noise.push(Cue::Swing(held));
         m.swing = Some(Swing { lead: blow, full: me.swing.max(blow + 0.15), way, far: -0.9, ..default() });
     }
     // Выстрел виден по тому, что перезарядка снова выросла.
     let fired = gun.is_some() && now.blow.is_none() && !fresh && me.swing > m.last + 0.02 && !now.jammed;
     (m.blow, m.last, m.fired) = (blow, me.swing, fired && gun.is_some_and(|i| i != Item::Crossbow));
-    if held == Some(Item::Shotgun) && [0.13, 0.30].iter().any(|t| (m.shot..m.shot + dt).contains(t)) {
-        m.noise.push((Cue::Click, 1.2, 0.62));
+    if held == Some(Item::Shotgun) && (m.shot..m.shot + dt).contains(&0.13) {
+        m.noise.push(Cue::Pump);
     }
     m.shot += dt;
     m.kick.step(gun.map_or(18.0, |i| recoil(i).rate), dt);
@@ -763,8 +748,7 @@ fn hand(
         let r = recoil(i);
         m.shot = 0.0;
         if m.fired {
-            let (gain, speed) = tone(held, now.muffled);
-            m.noise.push((Cue::Shot, gain, speed));
+            m.noise.push(Cue::Shot(held, now.muffled));
         }
         m.turn = -m.turn * (0.6 + 0.4 * (time.elapsed_secs() * 97.0).sin().abs());
         m.turn = m.turn.signum() * m.turn.abs().clamp(0.4, 1.0);
@@ -834,7 +818,7 @@ fn hand(
             _ => &[(0.17, 0.95), (0.67, 0.68), (0.89, 0.85), (0.915, 1.05)],
         };
         for (_, speed) in beats.iter().filter(|b| m.done < b.0 && done >= b.0) {
-            m.noise.push((Cue::Click, 1.3, *speed));
+            m.noise.push(if matches!(i, Item::Shotgun | Item::Sawnoff | Item::Revolver) && !now.jammed { Cue::Shell } else { Cue::Click(*speed) });
         }
     }
     m.done = if reloading.is_some() { done } else { 0.0 };
@@ -871,7 +855,7 @@ fn hand(
             if r.t < 1.0 {
                 r.t += dt / 0.17;
                 if r.t >= 1.0 {
-                    m.noise.push((Cue::Rung, 1.0, if k == 0 { 1.0 } else { 1.08 }));
+                    m.noise.push(Cue::Rung(if k == 0 { 1.0 } else { 1.08 }));
                 }
             }
         }

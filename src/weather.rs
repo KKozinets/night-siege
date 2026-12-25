@@ -1,7 +1,7 @@
 //! Дождь, гроза и туман на экране и на слух. Погоду ведёт партия, здесь её только показывают.
 use crate::{
     Phase,
-    echo::{Clip, RATE, Room, Wall, pack},
+    echo::{Clip, Room},
     effects::News,
     look::{BlockMaterial, Looks},
     player::Eye,
@@ -9,6 +9,7 @@ use crate::{
     session::Session,
     settings::{Group, Settings},
     shot::Shots,
+    tape,
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -17,8 +18,9 @@ use bevy::{
     light::{NotShadowCaster, NotShadowReceiver},
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     prelude::*,
+    tasks::futures::check_ready,
 };
-use std::f32::consts::TAU;
+use std::{f32::consts::TAU, sync::Arc};
 use world::{B, Fx, NY, Rng, World};
 
 /// Небо и туман этого кадра уже посчитаны.
@@ -90,7 +92,12 @@ struct Patter {
     now: f32,
 }
 #[derive(Resource)]
-struct Peals([[Handle<Clip>; 2]; 3]);
+struct Peals {
+    coming: Option<tape::Coming>,
+    /// Сначала `NEAR` близких ударов, за ними раскаты издалека.
+    all: Vec<Arc<[i16]>>,
+}
+const NEAR: usize = 4;
 
 /// Верх самого высокого блока в столбце, который останавливает каплю.
 pub fn floor(w: &World, x: i32, z: i32) -> f32 {
@@ -98,7 +105,7 @@ pub fn floor(w: &World, x: i32, z: i32) -> f32 {
     (0..NY as usize).rev().find(|y| sim::sheds(col[*y]) || col[*y] == B::Water).map_or(0.0, |y| y as f32 + 1.0 - if col[y] == B::Water { crate::shore::SUNK } else { 0.0 })
 }
 
-fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut clips: ResMut<Assets<Clip>>) {
+fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let most = DROPS[1];
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; most * 4])
@@ -108,114 +115,19 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     let look = StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, fog_enabled: false, ..default() };
     commands.spawn((Shower { drops: vec![], r: Rng::new(8) }, Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.add(look)), Transform::default(), Visibility::Hidden, NoFrustumCulling, NotShadowCaster, NotShadowReceiver));
 
-    let mut add = |s: &[f32]| clips.add(Clip { s: pack(s), wall: None, room: Room::OPEN });
-    let hiss = patter();
+    commands.insert_resource(Peals { coming: Some(tape::fetch(&["rain", "roof", "peal", "rumble"])), all: vec![] });
+}
+
+/// Записи готовы: дождь запускается сразу и молчит, пока не пойдёт.
+fn load(mut commands: Commands, mut peals: ResMut<Peals>, mut clips: ResMut<Assets<Clip>>) {
+    let Some(all) = peals.coming.as_mut().and_then(check_ready) else { return };
+    peals.coming = None;
+    let mut all = all.into_iter();
     for inside in [false, true] {
-        let s = if inside { add(&behind(&hiss)) } else { add(&hiss) };
-        commands.spawn((Patter { inside, now: 0.0 }, AudioPlayer(s), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::SILENT, ..default() }));
+        let s = all.next().expect("дождь")[0].clone();
+        commands.spawn((Patter { inside, now: 0.0 }, AudioPlayer(clips.add(Clip { s, wall: None, room: Room::OPEN })), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::SILENT, ..default() }));
     }
-    commands.insert_resource(Peals([0, 1, 2].map(|k| {
-        let s = thunder(k);
-        [add(&s), add(&behind(&s))]
-    })));
-}
-
-fn loudest(mut s: Vec<f32>) -> Vec<f32> {
-    let peak = s.iter().fold(1e-6f32, |a, v| a.max(v.abs()));
-    s.iter_mut().for_each(|v| *v *= 0.9 / peak);
-    s
-}
-/// То же из-под крыши: одни низы, зато громкость прежняя.
-fn behind(s: &[f32]) -> Vec<f32> {
-    let mut w = Wall::new(420.0);
-    loudest(s.iter().map(|v| w.step(*v)).collect())
-}
-/// Сглаживание: пропускает то, что ниже частоты f.
-fn low(was: &mut f32, v: f32, f: f32) -> f32 {
-    *was += (v - *was) * (TAU * f / RATE as f32).min(1.0);
-    *was
-}
-
-/// Шум дождя петлёй: ровный шелест и редкие близкие капли.
-fn patter() -> Vec<f32> {
-    let (n, fade) = (RATE as usize * 6, RATE as usize / 2);
-    let mut r = Rng::new(31);
-    let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
-    let mut out: Vec<f32> = (0..n + fade)
-        .map(|_| {
-            let v = low(&mut a, r.f() * 2.0 - 1.0, 5200.0);
-            let body = low(&mut b, v, 700.0);
-            (v - body) * 0.5 + low(&mut c, body, 380.0) * 1.1
-        })
-        .collect();
-    for _ in 0..420 {
-        // Капля о железо или лист: короткий глухой щелчок.
-        let (at, f, k) = (r.range(0, n as i32) as usize, 900.0 + r.f() * 2600.0, 0.10 + r.f().powi(3) * 0.5);
-        for i in 0..RATE as usize / 60 {
-            let t = i as f32 / RATE as f32;
-            out[at + i] += (TAU * f * t).sin() * (-t * 330.0).exp() * k;
-        }
-    }
-    // Концы петли накладываются друг на друга, шва не слышно.
-    loudest((0..n).map(|i| if i < fade { let k = i as f32 / fade as f32; out[i] * k.sqrt() + out[n + i] * (1.0 - k).sqrt() } else { out[i] }).collect())
-}
-
-/// Гром вдали: треск не доходит, накаты долгие и глухие.
-fn far(r: &mut Rng) -> Vec<f32> {
-    let waves: Vec<[f32; 4]> = (0..9).map(|k| [k as f32 * 0.85 + r.f() * 0.7, 0.35 + r.f() * 0.65, 0.7 + r.f() * 0.9, 0.25 + r.f() * 0.5]).collect();
-    let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
-    let long = 11.0;
-    (0..(RATE as f32 * long) as usize)
-        .map(|i| {
-            let t = i as f32 / RATE as f32;
-            // Каждый накат сначала нарастает: звук идёт от всей длины молнии, а не из одной точки.
-            let roar: f32 = waves.iter().filter(|w| t > w[0]).map(|w| ((t - w[0]) / w[3]).min(1.0).powi(2) * (-(t - w[0]) * w[2]).exp() * w[1]).sum();
-            let x = low(&mut a, r.f() * 2.0 - 1.0, 210.0 - 9.0 * t);
-            let deep = low(&mut b, x, 95.0);
-            (low(&mut c, deep, 60.0) * 2.4 + deep) * roar * ((long - t) / 3.0).min(1.0)
-        })
-        .collect()
-}
-/// Гром рядом: воздух рвётся, потом удар низов, дома возвращают его эхом, и он уходит раскатом.
-fn close(r: &mut Rng) -> Vec<f32> {
-    let n = RATE as usize * 8;
-    let at = |t: f32| (t * RATE as f32) as usize;
-    let mut dry = vec![0.0f32; n];
-    // Щелчки всё гуще и громче до самого удара.
-    let hit = 0.20 + r.f() * 0.12;
-    for k in 0..26 {
-        let k = k as f32 / 26.0;
-        let (from, power, die, tone) = (at(hit * (1.0 - (1.0 - k).powf(1.6)) + r.f() * 0.012), 0.25 + 0.55 * k * r.f().sqrt(), 110.0 + r.f() * 160.0, 1100.0 + r.f() * 2600.0);
-        let (mut a, mut b) = (0.0, 0.0);
-        for i in 0..at(0.045) {
-            let v = low(&mut a, r.f() * 2.0 - 1.0, tone);
-            dry[from + i] += (v - low(&mut b, v, 420.0)) * power * (-(i as f32 / RATE as f32) * die).exp() * 2.6;
-        }
-    }
-    // Удар: шум на всех частотах и толчок, который сползает с 92 до 34 Гц.
-    let (mut a, mut b, mut turn) = (0.0, 0.0, 0.0);
-    for i in 0..n - at(hit) {
-        let t = i as f32 / RATE as f32;
-        turn += (34.0 + 58.0 * (-t * 5.5).exp()) / RATE as f32;
-        let rise = (t / 0.004).min(1.0);
-        let bang = low(&mut a, r.f() * 2.0 - 1.0, 300.0 + 2600.0 * (-t * 16.0).exp());
-        let roll = low(&mut b, bang, 140.0) * (-t * 0.75).exp() * (1.6 + (t * 7.3).sin() * (t * 3.1 + 1.0).sin()) * 2.6;
-        dry[at(hit) + i] += rise * (bang * (-t * 6.5).exp() * 1.9 + (TAU * turn).sin() * (-t * 2.3).exp() * 1.25 + roll);
-    }
-    // Эхо от домов: каждое глуше прежнего.
-    let mut out = dry.clone();
-    for (wait, gain, tone) in [(0.31, 0.42, 1300.0), (0.58, 0.34, 800.0), (0.97, 0.27, 480.0), (1.52, 0.20, 300.0)] {
-        let (from, mut a) = (at(wait + r.f() * 0.06), 0.0);
-        for i in from..n {
-            out[i] += low(&mut a, dry[i - from], tone) * gain;
-        }
-    }
-    // Пики мягко прижаты: удар плотный, а не один щелчок в тишине.
-    out.iter().enumerate().map(|(i, v)| (v * 1.15).tanh() * ((n - i) as f32 / RATE as f32 / 2.5).min(1.0)).collect()
-}
-fn thunder(take: usize) -> Vec<f32> {
-    let r = &mut Rng::new(90 + take as u64);
-    loudest(if take == 2 { far(r) } else { close(r) })
+    peals.all = all.flatten().collect();
 }
 
 /// Погода из партии, отсвет молнии и то, как намокла улица.
@@ -243,7 +155,8 @@ pub fn follow(mut commands: Commands, (s, film, q): (Res<Session>, Res<crate::fi
         let d = way.length();
         (g.since, g.from) = (0.0, (way.with_y(d * 0.8 + 40.0)).normalize());
         // Вблизи гром трещит и бьёт, издалека только катится.
-        let k = if d > FAR { 2 } else { at[0].to_bits() as usize % 2 };
+        let dice = (at[0].to_bits() >> 3) as usize;
+        let k = if d > FAR { NEAR + dice % 3 } else { dice % NEAR };
         commands.spawn((Roll { wait: d / 340.0, left: 14.0, loud: (1.15 - d / 420.0).clamp(0.4, 1.0), side: way.with_y(0.0).normalize_or(Vec3::X), take: k }, Transform::default()));
     }
     // Вспышка гаснет за треть секунды, один раз слабее повторяется.
@@ -331,7 +244,7 @@ fn rain(s: Res<Session>, g: Res<Gloom>, q: Res<Quality>, time: Res<Time>, eye: S
 }
 
 /// Шум дождя и гром. Под крышей дождь глухой, в подвале его нет.
-fn hear(mut commands: Commands, s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, time: Res<Time<Real>>, peals: Res<Peals>, mut loops: Query<(&mut Patter, &mut AudioSink)>, mut rolls: Query<(Entity, &mut Roll)>) {
+fn hear(mut commands: Commands, s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, time: Res<Time<Real>>, peals: Res<Peals>, mut clips: ResMut<Assets<Clip>>, mut loops: Query<(&mut Patter, &mut AudioSink)>, mut rolls: Query<(Entity, &mut Roll)>) {
     let dt = time.delta_secs();
     let me = eye.translation;
     let above = |s: &Session| (floor(s.world(), me.x.floor() as i32, me.z.floor() as i32) - me.y).max(0.0);
@@ -350,9 +263,9 @@ fn hear(mut commands: Commands, s: Option<Res<Session>>, eye: Single<&Transform,
     for (e, mut r) in &mut rolls {
         if r.wait > 0.0 {
             r.wait -= dt;
-            if r.wait <= 0.0 && volume > 0.0 {
+            if r.wait <= 0.0 && volume > 0.0 && let Some(s) = peals.all.get(r.take) {
                 let kind = PlaybackSettings { mode: PlaybackMode::Once, volume: Volume::Linear(r.loud * volume * if roof > 0.0 { 0.75 } else { 1.0 }), spatial: true, spatial_scale: Some(SpatialScale::new(0.1)), ..default() };
-                commands.entity(e).insert((AudioPlayer(peals.0[r.take][usize::from(roof > 0.0)].clone()), kind, Transform::from_translation(me + r.side * 8.0)));
+                commands.entity(e).insert((AudioPlayer(clips.add(Clip { s: s.clone(), wall: (roof > 0.0).then_some(700.0), room: Room::OPEN })), kind, Transform::from_translation(me + r.side * 8.0)));
             }
         } else {
             r.left -= dt;
@@ -374,36 +287,12 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, setup)
         .add_systems(OnExit(Phase::Play), leave)
         .add_systems(Update, (follow.after(crate::effects::drain).before(Painted), rain.after(Painted)).chain().after(crate::player::camera).run_if(in_state(Phase::Play)))
-        .add_systems(Update, hear);
+        .add_systems(Update, (hear, load.run_if(|p: Res<Peals>| p.coming.is_some())));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Звуки не срываются в хрип и не пустые, петля сходится концами.
-    #[test]
-    fn weather_sounds_are_sane() {
-        for s in [patter(), thunder(0), thunder(1), thunder(2)] {
-            let mean = (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
-            assert!(s.iter().all(|v| v.is_finite() && v.abs() <= 0.91) && (0.03..0.5).contains(&mean), "{mean}");
-        }
-        let s = patter();
-        let jump = s.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
-        assert!((s[0] - s[s.len() - 1]).abs() <= jump);
-        // Гром низкий: выше 1 кГц в нём почти ничего нет.
-        let power = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
-        let above = |s: &[f32], f: f32| {
-            let mut a = 0.0;
-            s.iter().map(|v| (v - low(&mut a, *v, f)).powi(2)).sum::<f32>() / power(s)
-        };
-        let (near, far) = (thunder(0), thunder(2));
-        assert!(above(&near, 1000.0) < 0.12 && above(&far, 1000.0) < 0.02, "{} {}", above(&near, 1000.0), above(&far, 1000.0));
-        // Вблизи сначала треск, а удар приходит за первые полсекунды и держится на низах; вдали всё нарастает и дольше.
-        let sec = |s: &[f32], a: f32, b: f32| power(&s[(a * RATE as f32) as usize..(b * RATE as f32) as usize]) / power(s);
-        assert!(above(&near[..RATE as usize / 6], 1000.0) > 0.12 && above(&near, 150.0) < 0.55, "{} {}", above(&near[..RATE as usize / 6], 1000.0), above(&near, 150.0));
-        assert!(sec(&near, 0.0, 1.0) > 0.4 && sec(&far, 0.0, 1.0) < 0.2 && far.len() > near.len(), "{} {}", sec(&near, 0.0, 1.0), sec(&far, 0.0, 1.0));
-    }
 
     /// Капля останавливается на крыше, а не на полу под ней; забор её не держит.
     #[test]

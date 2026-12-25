@@ -5,7 +5,7 @@
 - `src/plane.rs` — модель самолёта. Положение и состояние задаёт компонент `Plane(Pose)`. Нос на −Z, начало на земле между колёсами. Для катсцены: `DOOR`, `SILL`, `PILOT`, `CABIN`; чтобы забрать самолёт у партии, поставь ему `Directed` из `airfield.rs`.
 - `src/hull.rs` — обшивка и трубы, из которых он собран. `src/dust.rs` — пыль и дым.
 - `src/airfield.rs` — ставит самолёт, генератор, прожекторы и хлам, двигает их по `StoryView`.
-- `src/litter.rs` — модели десяти видов хлама и их движение к обочине. `src/din.rs` и `assets/haul/` — звуки, собраны `tools/haul/haul.py` из записей CC0.
+- `src/litter.rs` — модели десяти видов хлама и их движение к обочине. `src/din.rs` — звуки, записи `haul-*` собраны `tools/sounds/build.py`.
 - `crates/sim/src/story.rs` — правило расчистки. `Story.hauled` — насколько вещь сдвинута: вдвоём вдвое быстрее, брошенная ждёт на месте. Числа в `crates/sim/data/story.ron`: `secs`, `far`, `walk`.
 - Снимки: `--strip 5.5`, `--plane 0..3`, `--wait 60`. Координаты полосы: `cargo run --release -p citygen --example field -- 1`.
 

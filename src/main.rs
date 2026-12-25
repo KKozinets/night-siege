@@ -73,6 +73,7 @@ mod shot;
 mod sky;
 mod storm;
 mod sound;
+mod tape;
 mod squeeze;
 mod sward;
 mod textures;

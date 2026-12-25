@@ -8,7 +8,7 @@ use std::{num::NonZero, sync::Arc, time::Duration};
 use world::{B, Rng, World};
 
 /// Отсчётов в секунду у всех звуков игры.
-pub const RATE: u32 = 32_000;
+pub const RATE: u32 = 44_100;
 /// Секунд, за которые звук проходит один блок.
 const TRAVEL: f32 = 1.0 / 343.0;
 /// Дальше этого стен не ищем: такой отзвук уже не комната.
