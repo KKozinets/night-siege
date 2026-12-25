@@ -122,7 +122,7 @@ fn two_players(seed: u64, faults: Option<Faults>) {
     // Большая правка мира и бутылки в сумку.
     let k = who[0];
     let put = inside.ask(move |g| {
-        g.players[k].bag[Item::Bottle as usize] = 40;
+        g.players[k].put(Item::Bottle, 40, None);
         g.say(k, "проверка связи");
         g.players[k].journal.push(("записка".into(), Some([1, 2, 3])));
         let mut n = 0;
@@ -472,7 +472,8 @@ fn drop_and_return() {
     begin(&mut cs);
     let k = cs[1].view().k;
     inside.ask(move |g| {
-        g.players[k].bag[Item::Can as usize] = 7;
+        g.players[k].strip();
+        g.players[k].put(Item::Can, 7, None);
         g.players[k].journal.push(("до обрыва".into(), None));
     });
     wait(&mut cs, "вещи дошли", |cs| cs[1].view().me.has(Item::Can) == 7);
@@ -834,9 +835,7 @@ fn everything_on_screen_arrives() {
         g.horde.bodies.clear();
         // Стартовый набор второго мешал бы увидеть, что к нему не попало чужое.
         for p in &mut g.players {
-            p.bag.fill(0);
-            p.things.clear();
-            p.weapon = None;
+            p.strip();
         }
         for i in ALL_ITEMS {
             let t = g.rules.tracked(i).then(|| Thing { wear: 0.5, load: 3, ..Thing::new(i) });
@@ -845,29 +844,28 @@ fn everything_on_screen_arrives() {
         let me = &mut g.players[k];
         // Много вещей со своим состоянием: длинный список идёт частями.
         (0..450).for_each(|n| me.put(Item::Bread, 1, Some(Thing { until: n as f32 + 900.0, ..Thing::new(Item::Bread) })));
-        me.weapon = Some(Item::SportBow);
-        me.toss = Item::Grenade;
+        me.wield(Item::SportBow, None);
+        me.swing = 0.0;
         me.health.wounds.push(Wound { part: Part::ArmL, kind: Hurt::Cut, size: 0.6, dressed: true, tied: 0.0 });
         me.health.germ = 23.0;
         me.tired = 63.0;
         g.traps.push(Trap { item: Item::Alarm, p: me.p, by: k, t: 0.0 });
         g.fires.push(Fire { p: [500.0, 20.0, 500.0], t: 60.0, by: k });
     });
-    let same = |v: &View, w: &Player| v.me.bag == w.bag && v.me.things == w.things && v.me.weapon == w.weapon && v.me.toss == w.toss;
+    let same = |v: &View, w: &Player| v.me.cells == w.cells && v.me.hand == w.hand && v.me.weapon == w.weapon;
     let real = move |inside: &Inside| inside.ask(move |g| g.players[k].clone());
     let was = real(&inside);
-    wait(&mut cs, "вещи и раны дошли", |cs| same(cs[0].view(), &was) && cs[1].view().me.things.is_empty() && cs[0].view().me.health.wounds.len() == 1);
+    wait(&mut cs, "вещи и раны дошли", |cs| same(cs[0].view(), &was) && cs[1].view().me.things().next().is_none() && cs[0].view().me.health.wounds.len() == 1);
     let v = cs[0].view();
     assert!(v.me.health.germ > 22.0 && v.me.tired > 62.0);
     assert!((v.me.kg(cs[0].rules()) - was.kg(cs[0].rules())).abs() < 1e-3);
-    assert!(cs[1].view().me.things.is_empty() && cs[1].view().others[0].player.things.is_empty(), "чужая сумка не приходит");
+    assert!(cs[1].view().me.things().next().is_none() && cs[1].view().others[0].player.things().next().is_none(), "чужая сумка не приходит");
     wait(&mut cs, "ловушку и огонь видят оба", |cs| cs.iter().all(|c| c.view().traps.len() == 1 && c.view().fires.len() == 1 && c.view().traps[0].item == Item::Alarm));
 
     // Сумка в пределах, иначе лишнее выпадет само.
     inside.ask(move |g| {
         let me = &mut g.players[k];
-        me.bag = [0; ITEMS];
-        me.things.clear();
+        me.strip();
         [Item::SportBow, Item::Bread, Item::Bread, Item::Bread, Item::Bread].into_iter().for_each(|i| me.put(i, 1, Some(Thing::new(i))));
     });
     // Выбросить хлеб: одно нажатие — ровно столько штук, видят оба.
@@ -1048,9 +1046,10 @@ fn shots_land_where_the_player_sees() {
         g.rules.weapons[Item::Pistol as usize].as_mut().unwrap().spread = 0.0;
         let me = &mut g.players[0];
         me.p = mid(c);
-        me.bag = [0; sim::ITEMS];
+        me.strip();
         me.put(Item::Pistol, 1, Some(sim::Thing { load: 1000, round: Some(Item::Ammo), ..sim::Thing::new(Item::Pistol) }));
-        me.weapon = Some(Item::Pistol);
+        me.wield(Item::Pistol, None);
+        me.swing = 0.0;
     });
     let next = inside.clone();
     inside.later(move |g| march(g, next, 0));
@@ -1125,7 +1124,8 @@ fn party_goes_on_from_a_save() {
     let at = inside.ask(|g| {
         g.horde.bodies.clear();
         for (k, p) in g.players.iter_mut().enumerate() {
-            p.bag[Item::Can as usize] = k as u32 + 1;
+            p.strip();
+            p.put(Item::Can, k as u32 + 1, None);
             p.journal.push((format!("записка {k}"), None));
             p.food = 80.0;
         }
@@ -1219,7 +1219,8 @@ fn guests_find_the_reopened_party() {
     begin(&mut cs);
     let far = inside.ask(|g| {
         g.horde.bodies.clear();
-        g.players[1].bag[Item::Can as usize] = 5;
+        g.players[1].strip();
+        g.players[1].put(Item::Can, 5, None);
         // Создатель ушёл далеко от начала.
         let far = (0..g.nav.cells.len() as u32).map(|n| (n, mid(g.nav.cells[n as usize]))).find(|(n, p)| g.main(*n) && dist(*p, g.players[0].p) > 200.0).unwrap().1;
         g.players[0].p = far;
@@ -1291,9 +1292,7 @@ fn mate_is_raised_with_his_own_bandage() {
     let look = inside.ask(move |g| {
         g.horde.bodies.clear();
         for p in &mut g.players {
-            p.bag.fill(0);
-            p.things.clear();
-            p.weapon = None;
+            p.strip();
         }
         let (p, eye) = (g.players[k].p, g.players[k].eye());
         let free = |q: &V3| g.c.w.stand(world::cell(*q)) && g.c.w.sees(eye, [q[0], q[1] + 0.3, q[2]]);

@@ -88,10 +88,10 @@ impl Zone {
 impl Player {
     /// Оружие в руках со своим состоянием.
     pub fn armed(&self) -> Option<&Thing> {
-        self.weapon.and_then(|w| self.things.iter().find(|t| t.item == w))
+        self.held().filter(|p| p.item.arm())?.things.first()
     }
     fn armed_mut(&mut self) -> Option<&mut Thing> {
-        self.weapon.and_then(|w| self.things.iter_mut().find(|t| t.item == w))
+        self.cells.get_mut(self.hand as usize)?.as_mut().filter(|p| p.item.arm())?.things.first_mut()
     }
     /// Во сколько раз поднятое к глазам оружие и ход меняют разброс.
     fn sway(&self, w: &Weapon) -> f32 {
@@ -345,13 +345,7 @@ impl Game {
     fn snap(&mut self, k: usize) {
         let Some(w) = self.players[k].weapon else { return };
         let me = &mut self.players[k];
-        if let Some(n) = me.things.iter().position(|t| t.item == w) {
-            me.things.remove(n);
-            me.bag[w as usize] -= 1;
-        }
-        if me.has(w) == 0 {
-            me.weapon = None;
-        }
+        me.take_from(me.hand as usize, w, self.time);
         let name = self.rules.item(w).name.clone();
         self.say(k, format!("Сломалось: {}", name.to_lowercase()));
     }
@@ -391,7 +385,7 @@ impl Game {
         if back > 0
             && let Some(o) = old
         {
-            me.bag[o as usize] += back;
+            me.put(o, back, None);
         }
         let n = if w.single { 1 } else { free }.min(me.has(r)).min(free);
         for _ in 0..n {
@@ -411,7 +405,7 @@ impl Game {
         let Some(t) = me.armed().copied().filter(|_| fits) else { return };
         if t.round != Some(r) {
             if let Some(old) = t.round {
-                self.players[k].bag[old as usize] += t.load;
+                self.players[k].put(old, t.load, None);
             }
             let t = self.players[k].armed_mut().expect("оружие в руках есть в сумке");
             t.load = 0;

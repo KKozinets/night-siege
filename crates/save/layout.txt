@@ -61,11 +61,12 @@ News::Corpse: u64
 Note: body u64, left f32, news News
 Origin: blocks u64, city u64, links u64
 Part = Head | Chest | Belly | ArmL | ArmR | LegL | LegR
+Pile: item Item, n u32, things [Thing]
 Plan = Storm | Lurk | Drive
 Plan::Storm: gates [Gate], stair ?u32, stage Stage, t f32, loud u64
 Plan::Lurk: watch u32
 Plan::Drive: to u32, t f32
-Player: p (f32, f32, f32), lift f32, vy f32, yaw f32, pitch f32, ground bool, crouch bool, prone bool, running bool, moving bool, wet bool, light bool, hp f32, food f32, water f32, stamina f32, tired f32, heat f32, soaked f32, asleep ?Sleep, health Health, bag (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32), things [Thing], weapon ?Item, toss Item, draw f32, kick f32, slime f32, swing f32, blow ?Blow, hurt f32, fallen ?f32, down bool, fell ?f64, act ?Act, kills u32, log [(f32, str)], journal [(str, ?(i32, i32, i32))], keys [(i32, i32, i32)], way ?u8, step f32, warned u8
+Player: p (f32, f32, f32), lift f32, vy f32, yaw f32, pitch f32, ground bool, crouch bool, prone bool, running bool, moving bool, wet bool, light bool, hp f32, food f32, water f32, stamina f32, tired f32, heat f32, soaked f32, asleep ?Sleep, health Health, cells [?Pile], hand u8, weapon ?Item, draw f32, kick f32, slime f32, swing f32, blow ?Blow, hurt f32, fallen ?f32, down bool, fell ?f64, act ?Act, kills u32, log [(f32, str)], journal [(str, ?(i32, i32, i32))], keys [(i32, i32, i32)], way ?u8, step f32, warned u8
 Rng: u64
 Role = Free | Post | Team | Stay
 Role::Post: at u32, face u32

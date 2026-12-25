@@ -280,7 +280,7 @@ pub fn circle(g: &Game, k: usize) -> Input {
         return i;
     }
     // Патроны кончились — мачете: от двоих отобьётся, от толпы уходит.
-    let dry = me.has(Item::Ammo545) == 0 && me.things.iter().all(|t| t.item != Item::Rifle || t.load == 0);
+    let dry = me.has(Item::Ammo545) == 0 && me.things().all(|t| t.item != Item::Rifle || t.load == 0);
     let arm = if dry { Item::Machete } else { Item::Rifle };
     if me.weapon != Some(arm) {
         i.item = Some(arm);

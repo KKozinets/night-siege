@@ -224,7 +224,8 @@ fn sealed_rooms_open_with_a_charge() {
         let hint = g.hint(0).unwrap();
         assert!(hint.contains(word) && hint.contains("взрывчатка"), "{hint}");
         g.players[0].put(Item::Sledge, 1, None);
-        g.players[0].weapon = Some(Item::Sledge);
+        g.players[0].wield(Item::Sledge, None);
+        g.players[0].swing = 0.0;
         act(&mut g, Input { hold: true, ..i }, 6.0);
         assert_eq!(g.c.w.get(door), kind);
         charge(&mut g, out);
@@ -287,7 +288,7 @@ fn windows_open_quietly() {
     force(&mut g, win, 0.8, Gate::Pane, By::Tool(Item::Tape));
     assert_eq!(g.c.w.get(win), B::Air);
     assert_eq!(g.players[0].has(Item::Tape), 1);
-    assert!(g.players[0].things.iter().any(|t| t.item == Item::Tape && t.wear < 0.99));
+    assert!(g.players[0].things().any(|t| t.item == Item::Tape && t.wear < 0.99));
     assert!(g.rules.ways.list[n_of(&g, Gate::Pane, By::Tool(Item::Tape))].noise * 3.0 < g.rules.sound(Sound::Window).radius);
     assert!(!g.fx.iter().any(|f| f.0 == world::Fx::Glass), "звона не было");
 }
@@ -310,10 +311,11 @@ fn walls_give_way() {
     let (wall, out, _) = find(&g).expect("рядом с дверью перегородка");
     stand(&mut g, out);
     g.players[0].put(Item::Sledge, 1, None);
-    g.players[0].weapon = None;
+    g.players[0].select(8);
     aim(&mut g, mid_of(wall, 1.0));
     assert_eq!(g.gate(0), None, "без кувалды в руках стену не предлагают ломать");
-    g.players[0].weapon = Some(Item::Sledge);
+    g.players[0].wield(Item::Sledge, None);
+    g.players[0].swing = 0.0;
     force(&mut g, wall, 1.0, Gate::Partition, By::Tool(Item::Sledge));
     assert!((0..2).all(|h| g.c.w.get([wall[0], wall[1] + h, wall[2]]) == B::Air));
     assert!(g.nav.at(wall).is_some_and(|n| g.nav.near[n as usize].iter().any(|m| *m != NONE)), "через пролом ведёт дорога");

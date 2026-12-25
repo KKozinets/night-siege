@@ -129,8 +129,6 @@ pub struct Weapon {
     pub draw: f32,
     #[serde(default)]
     pub sound: Option<Sound>,
-    #[serde(default)]
-    pub equip: bool,
 }
 
 impl Weapon {

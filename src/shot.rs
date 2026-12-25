@@ -364,8 +364,8 @@ fn run(
             s.stage(&Stage { loot: true, ..default() });
         }
         guide.pose(shot.guide);
-        point.item = shot.point;
-        drag.pose(shot.lift, 4);
+        point.cell = shot.point.and_then(|i| s.find(i));
+        drag.pose(shot.lift.and_then(|i| Some((s.find(i)?, i))), 4);
         (picked.0, focus.0) = (shot.pick.map(Pick::Task), shot.find);
         (parade.0, parade.1, moves.still) = (shot.parade, shot.strobe, shot.swing);
         let me = s.now().people[s.me()];

@@ -4,7 +4,7 @@
 use crate::{
     Menu, Phase, Quit,
     icons::{Glyph, Icons, PAD},
-    input::Controls,
+    input::{Controls, Order},
     keys::{Action, Keys, Rebind},
     lobby::{Lobby, Seek, save_name},
     menu::Page,
@@ -143,13 +143,13 @@ pub enum Press {
     /// Собрать всех снова после итога.
     Gather,
     /// Под пальцы: применить выбранную вещь, положить столько штук на землю. Вкладка настроек.
-    Apply(Item),
-    Lay(Item, u32),
-    /// Под пальцы: положить вещь в нижний ряд или убрать из него.
-    Shelve(Item),
+    Apply(usize, Item),
+    Lay(usize, Item, u32),
+    /// Под пальцы: переложить в нижний ряд или из него в сумку.
+    Shelve(usize),
     Tab(Tab),
-    /// Вещь в сумке: левая кнопка — главное действие, правая — положить.
-    Thing(Item),
+    /// Ячейка сумки: левая кнопка — главное действие с вещью, правая — выбросить.
+    Thing(usize),
     /// Записка по порядку в списке.
     Note(usize),
     /// Побег: открыть список, выбрать в нём строку, показать места на карте, раскрыть табличку на карте.
@@ -386,16 +386,10 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::List => *screen = Screen::List,
         // Записку, строку списка и метку открывает свой экран, графику подбирает `rig`.
         Press::Note(_) | Press::Tab(_) | Press::More | Press::Fit | Press::Pick(_) | Press::Find(_) | Press::Spot(_) => {}
-        Press::Thing(i) | Press::Apply(i) => c.apply(i),
-        Press::Lay(i, n) => c.put_down(i, n),
-        Press::Shelve(i) => {
-            if let Some(mut s) = s {
-                match s.slot(i) {
-                    Some(k) => s.unpin(k),
-                    None => s.pin(None, i),
-                }
-            }
-        }
+        Press::Thing(_) => {}
+        Press::Apply(k, i) => c.order(Order::Use(k, i)),
+        Press::Lay(k, i, n) => c.order(Order::Lay(k, i, n)),
+        Press::Shelve(k) => c.orders(s.and_then(|s| s.across(k))),
         Press::Day(d) => menu.day(d),
         Press::Density(d) => menu.density(d),
         Press::Level(l) => menu.setup.difficulty = l,

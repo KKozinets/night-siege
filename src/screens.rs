@@ -2,10 +2,11 @@
 use crate::{
     Phase,
     about::cures,
-    drag::{Drag, zones},
-    hud::{Rise, rise},
+    belt::QUICK,
+    drag::{Drag, Field, zones},
+    hud::rise,
     icons::{CUT, Glyph, Icons},
-    input::{Controls, HELP, Hold},
+    input::{Controls, HELP, Hold, Order},
     keys::{self, Action, SLOTS, cap},
     session::{Cargo, End, Row, Session, Sign, View, capital},
     settings::Settings,
@@ -74,7 +75,8 @@ struct Limb(Part);
 /// На что показывают в сумке.
 #[derive(Resource, Default)]
 pub struct Point {
-    pub item: Option<Item>,
+    /// Занятая ячейка.
+    pub cell: Option<usize>,
     /// Рана, для которой ищут лекарство.
     part: Option<Part>,
 }
@@ -110,7 +112,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             // Запас по краям, чтобы рамка выбранной ячейки не обрезалась, и ещё немного: на экране ниже 1080 точек
             // размеры округляются, и шестая ячейка уходила на новую строку.
             let side = |n: usize| n as f32 * (CELL + GAP) - GAP + 8.0;
-            p.spawn((Body::Grid, Scroll, Node { width: px(side(COLS) + 4.0), height: px(side(ROWS)), padding: UiRect::all(px(4)), flex_wrap: FlexWrap::Wrap, column_gap: px(GAP), row_gap: px(GAP), align_content: AlignContent::FlexStart, overflow: Overflow::scroll_y(), ..at(LEFT - 4.0, BODY - 4.0) }));
+            p.spawn((Body::Grid, Field, Scroll, Node { width: px(side(COLS) + 4.0), height: px(side(ROWS)), padding: UiRect::all(px(4)), flex_wrap: FlexWrap::Wrap, column_gap: px(GAP), row_gap: px(GAP), align_content: AlignContent::FlexStart, overflow: Overflow::scroll_y(), ..at(LEFT - 4.0, BODY - 4.0) }));
             p.spawn((Body::State, Node { width: px(726), flex_direction: FlexDirection::Column, row_gap: px(16), ..at(LEFT, 838.0) }));
             busy_node(p, &f, Node { width: px(420), ..at(930.0, 90.0) });
             zones(p, &f);
@@ -188,7 +190,7 @@ fn pocket(p: &mut ChildSpawnerCommands, f: &Fonts) {
     p.spawn((Body::Load, Node { width: px(420), ..at(262.0, 36.0) }));
     busy_node(p, f, Node { width: px(280), ..at(706.0, 24.0) });
     let wide = COLS as f32 * (size + gap) - gap + 12.0;
-    p.spawn((Body::Grid, Scroll, Node { width: px(wide), bottom: px(0), padding: UiRect { bottom: px(24), ..UiRect::all(px(4)) }, flex_wrap: FlexWrap::Wrap, column_gap: px(gap), row_gap: px(gap), align_content: AlignContent::FlexStart, overflow: Overflow::scroll_y(), ..at(f.left() - 4.0, f.body() - 4.0) }));
+    p.spawn((Body::Grid, Field, Scroll, Node { width: px(wide), bottom: px(0), padding: UiRect { bottom: px(24), ..UiRect::all(px(4)) }, flex_wrap: FlexWrap::Wrap, column_gap: px(gap), row_gap: px(gap), align_content: AlignContent::FlexStart, overflow: Overflow::scroll_y(), ..at(f.left() - 4.0, f.body() - 4.0) }));
     // Бирка сверху, кнопки прижаты к низу: на них не надо смотреть, чтобы попасть.
     p.spawn((Body::Tag, Node { bottom: px(24), justify_content: JustifyContent::SpaceBetween, width: px(372), ..Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..at(706.0, f.body()) } }));
     p.spawn((Scroll, Node { right: px(24), bottom: px(0), padding: UiRect::bottom(px(24)), flex_direction: FlexDirection::Column, row_gap: px(18), overflow: Overflow::scroll_y(), ..at(1108.0, f.body()) })).with_children(|p| {
@@ -267,7 +269,7 @@ fn hide(mut sheets: Query<&mut Visibility, With<Sheet>>, mut screen: ResMut<Scre
     *screen = Screen::Game;
 }
 
-fn keys((keys, acts): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<Action>>), mut s: ResMut<Session>, mut screen: ResMut<Screen>, point: Res<Point>, mut c: ResMut<Controls>, window: Single<Ref<Window>>, auto: Option<Res<Shots>>, mut reading: ResMut<Reading>) {
+fn keys((keys, acts): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<Action>>), s: Res<Session>, mut screen: ResMut<Screen>, point: Res<Point>, mut c: ResMut<Controls>, window: Single<Ref<Window>>, auto: Option<Res<Shots>>, mut reading: ResMut<Reading>) {
     if s.now().summary.is_some() {
         return;
     }
@@ -289,15 +291,16 @@ fn keys((keys, acts): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<Action>>), mut
         }
         if *screen == Screen::Bag
             && acts.just_pressed(Action::Drop)
-            && let Some(i) = point.item
+            && let Some((k, (i, n))) = point.cell.and_then(|k| Some((k, s.at(k)?)))
         {
-            discard(&mut c, &s, i, &keys);
+            // Одну вещь, с Shift всю стопку.
+            c.order(Order::Lay(k, i, if keys.pressed(KeyCode::ShiftLeft) { n } else { 1 }));
         }
         if *screen == Screen::Bag
             && let Some(k) = SLOTS.iter().position(|a| acts.just_pressed(*a))
-            && let Some(i) = point.item
+            && let Some((from, n)) = point.cell.filter(|c| *c != k).and_then(|c| Some((c, s.at(c)?.1)))
         {
-            s.pin(Some(k), i);
+            c.order(Order::Move(from, k, n));
         }
     }
     // Ушли в другое окно — пауза.
@@ -311,18 +314,18 @@ fn point(s: Res<Session>, f: Res<Fonts>, drag: Res<Drag>, screen: Res<Screen>, t
     if *screen != Screen::Bag {
         return;
     }
-    let thing = things.iter().find_map(|(h, p)| if let Press::Thing(i) = p { h.0.then_some(*i) } else { None });
-    let thing = thing.or(drag.over.filter(|_| drag.held().is_none()).and_then(|k| s.now().me.quick[k]).map(|q| q.show));
+    let full = |c: &usize| s.at(*c).is_some();
+    let thing = things.iter().find_map(|(h, p)| if let Press::Thing(c) = p { h.0.then_some(*c) } else { None });
+    let thing = thing.or(drag.over.filter(|_| drag.held().is_none())).filter(full);
     // Палец подняли, а рана остаётся выбранной, пока не коснулись другого.
     let part = limbs.iter().find(|l| l.0.0).map(|l| l.1.0).or(point.part.filter(|_| f.touch && thing.is_none()));
-    let owned = |i: Item| s.now().me.bag.get(i as usize).is_some_and(|n| *n > 0);
-    let mut to = thing.or(point.item);
+    let mut to = thing.or(point.cell);
     if let Some(w) = part.and_then(|p| worst(s.wounds(), p)) {
-        to = cures(w).iter().copied().find(|i| owned(*i)).or(to);
+        to = cures(w).iter().find_map(|i| s.find(*i)).or(to);
     }
-    let to = to.filter(|i| owned(*i)).or_else(|| s.rows().first().map(|r| r.item));
-    if point.item != to || point.part != part {
-        (point.item, point.part) = (to, part);
+    let to = to.filter(full).or_else(|| s.rows().first().map(|r| r.cell));
+    if point.cell != to || point.part != part {
+        (point.cell, point.part) = (to, part);
     }
 }
 
@@ -331,32 +334,22 @@ fn worst(all: &[Wound], p: Part) -> Option<&Wound> {
     all.iter().filter(|w| w.part == p).max_by(|a, b| a.bleeds().cmp(&b.bleeds()).then(b.dressed.cmp(&a.dressed)).then(a.size.total_cmp(&b.size)))
 }
 
-/// Выбросить одну вещь, с Shift все такие же. Их уже может не быть: бирка обновляется в следующем кадре.
-fn discard(c: &mut Controls, s: &Session, i: Item, keys: &ButtonInput<KeyCode>) {
-    let n = s.now().me.bag.get(i as usize).copied().unwrap_or(0);
-    if n > 0 {
-        c.put_down(i, if keys.pressed(KeyCode::ShiftLeft) { n } else { 1 });
-    }
-}
-
 /// Щелчок по вещи или по ране.
-fn click(e: On<PointerPress>, f: Res<Fonts>, s: Option<Res<Session>>, things: Query<&Press>, limbs: Query<&Limb>, point: Res<Point>, keys: Res<ButtonInput<KeyCode>>, mut c: ResMut<Controls>, mut drag: ResMut<Drag>, window: Single<&Window>) {
+fn click(e: On<PointerPress>, f: Res<Fonts>, s: Option<Res<Session>>, things: Query<&Press>, limbs: Query<&Limb>, point: Res<Point>, mut c: ResMut<Controls>, mut drag: ResMut<Drag>, window: Single<&Window>) {
     let Some(s) = s else { return };
-    let (left, right) = (e.button == PointerButton::Primary, e.button == PointerButton::Secondary);
-    if let Ok(Press::Thing(i)) = things.get(e.entity) {
-        if left {
+    let left = e.button == PointerButton::Primary;
+    if let Ok(Press::Thing(k)) = things.get(e.entity) {
+        if left && let Some((i, _)) = s.at(*k) {
             // Щелчок это или перетаскивание, станет ясно, когда кнопку отпустят.
-            drag.press(*i, window.physical_cursor_position().unwrap_or_default());
-        } else if right {
-            discard(&mut c, &s, *i, &keys);
+            drag.press(*k, i, window.physical_cursor_position().unwrap_or_default());
         }
     } else if let Ok(l) = limbs.get(e.entity)
         && left
         && !f.touch
-        && let Some(i) = point.item
+        && let Some((k, (i, _))) = point.cell.and_then(|k| Some((k, s.at(k)?)))
         && worst(s.wounds(), l.0).is_some_and(|w| cures(w).contains(&i))
     {
-        c.apply(i);
+        c.order(Order::Use(k, i));
     }
 }
 fn turn(e: On<Activate>, all: Query<&Press>, mut reading: ResMut<Reading>) {
@@ -371,7 +364,7 @@ struct Shown {
     cargo: Option<Cargo>,
     rows: Option<Vec<Row>>,
     tag: Option<(Option<Row>, Option<Part>)>,
-    wounds: Option<(Vec<Wound>, Option<Part>, Vec<Item>)>,
+    wounds: Option<(Vec<Wound>, Option<Part>, Vec<(usize, Item)>)>,
     levels: Option<[u32; 4]>,
     state: Option<(u32, u32, Vec<Sign>)>,
     notes: Option<(Vec<String>, usize, String)>,
@@ -397,9 +390,9 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
             shown.cargo = Some(cargo);
         }
         let rows = s.rows();
-        let tag = (rows.iter().find(|r| Some(r.item) == point.item).cloned(), point.part);
+        let tag = (rows.iter().find(|r| Some(r.cell) == point.cell).cloned(), point.part);
         if shown.rows.as_ref() != Some(&rows) {
-            rebuild(Body::Grid, &mut |p| grid(p, &f, &icons, &if f.touch { rows.clone() } else { spare(&rows) }));
+            rebuild(Body::Grid, &mut |p| grid(p, &f, &icons, &rows));
             shown.rows = Some(rows.clone());
         }
         if shown.tag.as_ref() != Some(&tag) {
@@ -413,7 +406,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
             });
             shown.tag = Some(tag);
         }
-        let wounds = (s.wounds().to_vec(), point.part, rows.iter().filter(|r| r.worn).map(|r| r.item).collect::<Vec<_>>());
+        let wounds = (s.wounds().to_vec(), point.part, rows.iter().filter(|r| r.worn).map(|r| (r.cell, r.item)).collect::<Vec<_>>());
         if shown.wounds.as_ref() != Some(&wounds) {
             rebuild(Body::Man, &mut |p| if f.touch { hurts(p, &f, &wounds.0, wounds.1) } else { man(p, &f, &icons, &wounds.0, &wounds.2) });
             shown.wounds = Some(wounds);
@@ -565,46 +558,53 @@ fn load(p: &mut ChildSpawnerCommands, f: &Fonts, c: &Cargo) {
     });
 }
 
-/// Что лежит в самой сумке: надетое показано на фигуре, в ячейках только запасное.
-fn spare(rows: &[Row]) -> Vec<Row> {
-    rows.iter().cloned().map(|mut r| {
-        r.n -= u32::from(r.worn);
-        r
-    }).filter(|r| r.n > 0).collect()
+/// Сколько ячеек сумки показать: полные ряды, и в последнем всегда есть свободная.
+fn nooks(last: usize) -> usize {
+    ((last + 1).saturating_sub(QUICK)).div_ceil(COLS).max(ROWS) * COLS
 }
 
 fn grid(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, rows: &[Row]) {
-    let cells = rows.len().div_ceil(COLS).max(ROWS) * COLS;
     let side = cell(f).0;
-    for k in 0..cells {
-        let Some(r) = rows.get(k) else {
-            p.spawn((picture(side), BackgroundColor(BONE.with_alpha(0.004))));
+    // На компьютере нижний ряд под сумкой. На телефоне для него там нет места, поэтому его девять ячеек идут первыми.
+    let from = if f.touch { 0 } else { QUICK };
+    let digit = |p: &mut ChildSpawnerCommands, k: usize, held: bool| {
+        if k < QUICK {
+            p.spawn(Node { position_type: PositionType::Absolute, left: px(8), bottom: px(3), ..default() }).with_child((stencil(f, (k + 1).to_string(), 22.0, 400, if held { RUST } else { DIM }), shade()));
+        }
+    };
+    for k in from..QUICK + nooks(rows.last().map_or(0, |r| r.cell + 1)) {
+        if f.touch && k == QUICK {
+            p.spawn(Node { width: percent(100), height: px(10), ..default() });
+        }
+        let Some(r) = rows.iter().find(|r| r.cell == k) else {
+            p.spawn((Press::Thing(k), Back(0.012), Hovered::default(), picture(side), BackgroundColor(BONE.with_alpha(0.012)))).with_children(|p| digit(p, k, false));
             continue;
         };
-        p.spawn((Press::Thing(r.item), Back(if r.held { 0.035 } else { 0.012 }), Hovered::default(), picture(side), BackgroundColor(BONE.with_alpha(0.012)))).with_children(|p| {
+        p.spawn((Press::Thing(k), Back(0.035), Hovered::default(), picture(side), BackgroundColor(BONE.with_alpha(0.035)))).with_children(|p| {
             // Испорченное тускнеет: его видно и без чтения.
             p.spawn((Node { position_type: PositionType::Absolute, left: px(8), top: px(8), ..picture(side - 16.0) }, ImageNode { color: if r.rotten { Color::srgb(0.62, 0.5, 0.42) } else { Color::srgb(0.93, 0.93, 0.93) }, image: icons.item(r.item), ..default() }));
             if r.n > 1 {
                 p.spawn(Node { position_type: PositionType::Absolute, right: px(8), bottom: px(3), ..default() }).with_child((stencil(f, r.n.to_string(), 24.0, 500, BONE), shade()));
             }
             // Одежду и сумки надевают сами, как только взяли: иначе ищут, чем бы их надеть.
-            if r.worn && f.touch {
+            if r.worn {
                 p.spawn(Node { position_type: PositionType::Absolute, left: px(8), top: px(3), ..default() }).with_child((stencil(f, "надето", 22.0, 500, BONE), shade()));
             }
             if let Some(v) = r.left {
                 p.spawn((Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(v * 100.0), height: px(4), ..default() }, BackgroundColor(if r.rotten || v < 0.15 { RED } else { DIM })));
             }
-            p.spawn(rise(Rise::Thing(r.item)));
+            digit(p, k, r.held);
+            p.spawn(rise(k));
         });
     }
 }
 /// Насколько светла ячейка сама по себе.
 #[derive(Component)]
 struct Back(f32);
-/// Выбранная ячейка обведена.
-fn mark(mut commands: Commands, point: Res<Point>, mut cells: Query<(Entity, &Press, &Back, &mut BackgroundColor, Has<Outline>)>) {
+/// Выбранная ячейка обведена, а пока вещь в руке, та, куда она ляжет.
+fn mark(mut commands: Commands, point: Res<Point>, drag: Res<Drag>, mut cells: Query<(Entity, &Press, &Back, &mut BackgroundColor, Has<Outline>)>) {
     for (e, p, b, mut back, lined) in &mut cells {
-        let on = matches!(p, Press::Thing(i) if Some(*i) == point.item);
+        let on = matches!(p, Press::Thing(c) if Some(*c) == if drag.held().is_some() { drag.over } else { point.cell });
         back.set_if_neq(BackgroundColor(if on { RUST.with_alpha(0.08) } else { BONE.with_alpha(b.0) }));
         if on && !lined {
             commands.entity(e).insert(Outline::new(px(3), px(0), RUST));
@@ -639,15 +639,17 @@ fn label(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, set: &Settings,
             p.spawn(text(f, d.text.clone(), 25.0, color));
         });
     }
-    if r.fits {
-        p.spawn(row(8.0)).with_children(|p| {
-            p.spawn(cap(f, SLOTS[0], BONE));
-            p.spawn(text(f, "…", 25.0, BONE));
-            p.spawn(cap(f, SLOTS[SLOTS.len() - 1], BONE));
-            let what = r.slot.map_or("В нижний ряд. Можно и перетащить".into(), |k| format!("Переложить. Сейчас в ячейке {}", k + 1));
-            p.spawn((text(f, what, 25.0, BONE), Node { margin: UiRect::left(px(4)), flex_shrink: 1.0, ..default() }));
-        });
-    }
+    p.spawn(row(8.0)).with_children(|p| {
+        p.spawn(key(f, "Shift", BONE));
+        p.spawn(key(f, "ЛКМ", BONE));
+        p.spawn((text(f, if r.cell < QUICK { "В сумку" } else { "В нижний ряд" }, 25.0, BONE), Node { margin: UiRect::left(px(4)), ..default() }));
+    });
+    p.spawn(row(8.0)).with_children(|p| {
+        p.spawn(cap(f, SLOTS[0], BONE));
+        p.spawn(text(f, "…", 25.0, BONE));
+        p.spawn(cap(f, SLOTS[SLOTS.len() - 1], BONE));
+        p.spawn((text(f, "В эту ячейку ряда", 25.0, BONE), Node { margin: UiRect::left(px(4)), ..default() }));
+    });
     // Одной строкой: под самым длинным описанием должно хватить места до «На землю» и «В мусор».
     p.spawn(row(12.0)).with_children(|p| {
         // Кнопки, которыми щёлкают по сумке, здесь только щёлкают.
@@ -679,7 +681,7 @@ fn tag(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row, slices: 
     let wide = || framed(Node { height: px(TAP), padding: UiRect::horizontal(px(16)), ..default() });
     p.spawn(Node { flex_shrink: 0.0, ..column(12.0) }).with_children(|p| {
         if let Some(d) = &r.deed {
-            let mut e = p.spawn(item(f, d.text.clone(), 32.0, Press::Apply(r.item)));
+            let mut e = p.spawn(item(f, d.text.clone(), 32.0, Press::Apply(r.cell, r.item)));
             e.insert(wide());
             if !d.ready {
                 e.insert(InteractionDisabled);
@@ -688,13 +690,11 @@ fn tag(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, r: &Row, slices: 
         p.spawn(Node { width: percent(100), ..row(12.0) }).with_children(|p| {
             // Все в одну строку: ещё одна отняла бы место у описания.
             let small = || framed(Node { height: px(TAP), flex_grow: 1.0, padding: UiRect::horizontal(px(8)), ..default() });
-            p.spawn(item(f, "Выбросить", 28.0, Press::Lay(r.item, 1))).insert(small());
+            p.spawn(item(f, "Выбросить", 28.0, Press::Lay(r.cell, r.item, 1))).insert(small());
             if r.n > 1 {
-                p.spawn(item(f, "Все", 28.0, Press::Lay(r.item, r.n))).insert(small());
+                p.spawn(item(f, "Все", 28.0, Press::Lay(r.cell, r.item, r.n))).insert(small());
             }
-            if r.fits {
-                p.spawn(item(f, if r.slot.is_some() { "Из ряда" } else { "В ряд" }, 28.0, Press::Shelve(r.item))).insert(small());
-            }
+            p.spawn(item(f, if r.cell < QUICK { "В сумку" } else { "В ряд" }, 28.0, Press::Shelve(r.cell))).insert(small());
         });
     });
 }
@@ -732,7 +732,7 @@ fn state(w: &Wound) -> (&'static str, bool) {
 }
 
 /// Силуэт из брусков, как тела в игре. Рана закрашивает часть тела.
-fn man(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, wounds: &[Wound], worn: &[Item]) {
+fn man(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, wounds: &[Wound], worn: &[(usize, Item)]) {
     const K: f32 = 1.05;
     for part in PARTS {
         let [x, y, w, h] = limb(part).map(|v| v * K);
@@ -768,9 +768,9 @@ fn man(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, wounds: &[Wound],
         });
     }
     // Поверх частей тела, но меньше них: по краю видно рану и можно щёлкнуть по ней.
-    for &i in worn {
+    for &(k, i) in worn {
         let [x, y, side] = place(i).map(|v| v * K);
-        p.spawn((Press::Thing(i), Back(0.0), Hovered::default(), Node { width: px(side), height: px(side), ..at(x, y) }, BackgroundColor(Color::NONE))).with_child((picture(side), ImageNode { color: Color::srgb(0.93, 0.93, 0.93), image: icons.item(i), ..default() }));
+        p.spawn((Press::Thing(k), Back(0.0), Hovered::default(), Node { width: px(side), height: px(side), ..at(x, y) }, BackgroundColor(Color::NONE))).with_child((picture(side), ImageNode { color: Color::srgb(0.93, 0.93, 0.93), image: icons.item(i), ..default() }));
     }
 }
 /// Где на фигуре надетая вещь: лево, верх, сторона. Рюкзак рядом с плечом, иначе он закрыл бы куртку.

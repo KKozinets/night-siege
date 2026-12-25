@@ -119,13 +119,12 @@ pub struct Player {
     pub soaked: f32,
     pub asleep: Option<Sleep>,
     pub health: Health,
-    #[serde(with = "counts")]
-    pub bag: [u32; ITEMS],
-    /// Состояние тех вещей из bag, у которых оно есть. Меняются только вместе: `put` и `take`.
-    pub things: Vec<Thing>,
+    /// Ячейки: первые `ROW` — нижний ряд, дальше сумка. Каждая вещь лежит в одной. Меняют их только методы из item.rs.
+    pub cells: Vec<Option<Pile>>,
+    /// Выбранная ячейка нижнего ряда.
+    pub hand: u8,
+    /// Оружие в выбранной ячейке. О чужих игроках известно только оно.
     pub weapon: Option<Item>,
-    /// Что полетит при броске.
-    pub toss: Item,
     /// Насколько натянут лук, от 0 до 1.
     pub draw: f32,
     /// Увод ствола после выстрелов, радианы. Клиент может поднять на столько же прицел.
@@ -190,10 +189,9 @@ impl Player {
             soaked: 0.0,
             asleep: None,
             health: Health::default(),
-            bag: [0; ITEMS],
-            things: vec![],
+            cells: vec![None; ROW],
+            hand: 0,
             weapon: None,
-            toss: Item::Bottle,
             draw: 0.0,
             kick: 0.0,
             sight: 0.0,
@@ -232,9 +230,6 @@ impl Player {
     /// В игре и на ногах: не лежит и не умер.
     pub fn up(&self) -> bool {
         !self.down && self.fallen.is_none() && self.away.is_none()
-    }
-    pub fn has(&self, i: Item) -> u32 {
-        self.bag[i as usize]
     }
 }
 
@@ -537,34 +532,4 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
 /// Целится ли: стрелковое в руках, и руки не заняты другим.
 fn aiming(me: &Player, r: &Rules, i: &Input) -> bool {
     i.aim && me.act.is_none() && me.asleep.is_none() && me.weapon.and_then(|w| r.weapon(w)).is_some_and(|w| !w.melee())
-}
-
-/// Счётчики по предметам. serde сам умеет массивы только до 32 чисел, а предметов будет больше.
-mod counts {
-    use serde::de::{Deserializer, Error, SeqAccess, Visitor};
-    use serde::ser::{SerializeTuple, Serializer};
-
-    pub fn serialize<S: Serializer, const N: usize>(v: &[u32; N], s: S) -> Result<S::Ok, S::Error> {
-        let mut t = s.serialize_tuple(N)?;
-        v.iter().try_for_each(|x| t.serialize_element(x))?;
-        t.end()
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<[u32; N], D::Error> {
-        struct Counts<const N: usize>;
-        impl<'de, const N: usize> Visitor<'de> for Counts<N> {
-            type Value = [u32; N];
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                write!(f, "{N} чисел")
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<[u32; N], A::Error> {
-                let mut v = [0; N];
-                for (n, x) in v.iter_mut().enumerate() {
-                    *x = a.next_element()?.ok_or_else(|| A::Error::invalid_length(n, &self))?;
-                }
-                Ok(v)
-            }
-        }
-        d.deserialize_tuple(N, Counts)
-    }
 }

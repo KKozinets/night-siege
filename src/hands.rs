@@ -583,6 +583,9 @@ pub struct Moves {
     /// Что было в руках у партии в прошлом кадре.
     weapon: Option<Item>,
     leave: Option<f32>,
+    /// Вещь из выбранной ячейки, если это не оружие, и бросают ли её: тогда машет правая.
+    carry: Option<Item>,
+    right: bool,
     /// Секунд с тех пор, как взяли в руки.
     drawn: f32,
     /// Насколько оружие поднято к глазам: ровный ход и он же сглаженный, по нему прицел и угол обзора.
@@ -629,7 +632,7 @@ impl Moves {
 }
 impl Default for Moves {
     fn default() -> Self {
-        Moves { still: None, swing: None, count: 0, last: 0.0, blow: 0.0, shot: 9.0, kick: default(), twist: default(), climb: default(), turn: 0.4, rounds: 0, head: default(), nod: 0.0, low: default(), run: default(), load: default(), shown: None, weapon: None, leave: None, drawn: 0.0, raise: 0.0, sight: 0.0, aim: 0.0, draw: default(), toss: 9.0, vault: default(), hang: default(), reach: default(), noise: vec![], fired: false, job: None, done: 0.0, was: 0.0, look: Vec2::ZERO, lag: default(), heave: default(), feet: f32::NAN, sky: 0.0, pass: default(), wrists: default(), curls: [Soft::new(LOOSE); 2], muzzle: Vec3::ZERO, tool: Transform::IDENTITY, brass: None }
+        Moves { still: None, swing: None, count: 0, last: 0.0, blow: 0.0, shot: 9.0, kick: default(), twist: default(), climb: default(), turn: 0.4, rounds: 0, head: default(), nod: 0.0, low: default(), run: default(), load: default(), shown: None, weapon: None, leave: None, carry: None, right: false, drawn: 0.0, raise: 0.0, sight: 0.0, aim: 0.0, draw: default(), toss: 9.0, vault: default(), hang: default(), reach: default(), noise: vec![], fired: false, job: None, done: 0.0, was: 0.0, look: Vec2::ZERO, lag: default(), heave: default(), feet: f32::NAN, sky: 0.0, pass: default(), wrists: default(), curls: [Soft::new(LOOSE); 2], muzzle: Vec3::ZERO, tool: Transform::IDENTITY, brass: None }
     }
 }
 
@@ -754,6 +757,10 @@ fn aimed(i: Item) -> Transform {
     let turn = Quat::from_rotation_arc((front - rear).normalize(), Vec3::NEG_Z);
     Transform::from_translation(Vec3::new(0.0, 0.0, -s.eye) - turn * rear).with_rotation(turn)
 }
+/// На сколько правая кисть у глаз уходит вниз и назад: у длинного с высоким прикладом она иначе закрывает низ прицела.
+fn clear(i: Item) -> Vec3 {
+    if matches!(i, Item::Carbine | Item::Rifle | Item::MachineGun) { Vec3::new(0.0, -0.045, 0.05) } else { Vec3::ZERO }
+}
 /// Во сколько раз приближает взгляд поднятое к глазам оружие.
 pub fn zoom(i: Option<Item>) -> f32 {
     match i {
@@ -792,7 +799,8 @@ fn hand(
 
     // Смена оружия: прежнее уходит вниз, новое поднимается. Удар и выстрел ждать не заставляют.
     m.drawn += dt;
-    if m.shown == me.weapon {
+    let carry = if me.weapon.is_none() { now.quick.get(now.hand as usize).and_then(|q| Some(q.as_ref()?.item)).filter(|i| usage::carry(*i).is_some()) } else { None };
+    if m.shown == me.weapon && m.carry == carry {
         m.leave = None;
     } else {
         let t = m.leave.map_or(0.0, |t| t + dt);
@@ -803,6 +811,7 @@ fn hand(
                 m.noise.push(Cue::Draw(i));
             }
             (m.shown, m.leave, m.drawn, m.swing, m.shot) = (me.weapon, None, 0.0, None, 9.0);
+            m.carry = carry;
             m.load = Soft::default();
             m.pass.forget();
             m.wrists.iter_mut().for_each(Blend::forget);
@@ -901,9 +910,13 @@ fn hand(
     }
     let striking = m.swing.filter(|w| w.t < w.over(held));
     if news.0.iter().any(|f| f.0 == Fx::Swing && Vec3::from(f.1).distance_squared(p) < 0.3) && m.swing.is_none() && now.blow.is_none() {
-        m.toss = 0.0;
+        (m.toss, m.right) = (0.0, m.carry.is_some_and(usage::thrown));
     }
     m.toss += dt;
+    // Бросил правой — следующую такую же вещь достаёт снизу.
+    if m.right && m.carry.is_some() && (m.toss - dt..m.toss).contains(&TOSS) {
+        m.drawn = 0.0;
+    }
 
     // Дело. Партия шагает 30 раз в секунду, а руки идут каждый кадр: долю считаем сами и только сверяем с ней.
     let job = now.job.filter(|_| mine || !matches!(now.job, Some(Job::Reload)));
@@ -1059,8 +1072,21 @@ fn hand(
     let tool = around(tool);
     m.tool = tool;
 
+    // Вещь в правой руке, пока рука свободна: за делом, броском и на лестнице её убирают.
+    let mut bring = None;
     let mut look = Scene { tool, tool_on: held.is_some() && hang[1] < 0.8 && m.low.x < 0.93, hands: [0, 1].map(|k| (parked(k), PARKED)), shoulders: [0, 1].map(|k| Vec3::new(SHOULDER.x * sign(k), SHOULDER.y, SHOULDER.z)), poles: [Vec3::new(-0.6, -0.9, 0.25), Vec3::new(0.6, -0.9, 0.25)], slide: Transform::IDENTITY, slide_on: true, bare: false, mag: Some(Vec3::ZERO), round: None, muffled: mine && now.muffled, draw: None, goods: vec![], flip: Transform::IDENTITY };
     match held {
+        None if striking.is_none() && let Some((i, (f, t, lid))) = m.carry.and_then(|i| Some((i, usage::carry(i)?))) => {
+            // Наклоняется вокруг самой вещи, как и оружие.
+            let c = f.at;
+            let around = |p: Vec3| c + base.translation + base.rotation * (p - c);
+            let f = Fist { at: around(f.at), turn: base.rotation * f.turn, ..f };
+            let body = Transform { translation: around(t.translation), rotation: base.rotation * t.rotation, ..t };
+            look.hands[1] = (f, GRIPS + 500 + i as u32);
+            // Где вещь относительно кисти: дальше она идёт за кистью.
+            let free = m.low.x < 0.6 && hang[1] < 0.5 && !(m.right && m.toss < TOSS);
+            bring = free.then(|| (i, lid, Transform::from_translation(f.at).with_rotation(f.turn).to_matrix().inverse() * body.to_matrix()));
+        }
         None => {
             // Кулаки: каждая рука сама по себе, бьёт то одна, то другая.
             let guard = |k: usize| Transform::from_xyz(rest.translation.x * sign(k), rest.translation.y - 0.015 * (1.0 - sign(k)), rest.translation.z + 0.02 * (1.0 - sign(k))).with_rotation(pose([-0.12 * sign(k), 0.42, -0.9], [0.45 * sign(k), -0.85, -0.3]));
@@ -1078,7 +1104,10 @@ fn hand(
         Some(i) => {
             let near = [0, 1].map(|k| look.shoulders[k] + look.poles[k].normalize() * 0.22);
             for (k, g) in grips(i).into_iter().enumerate() {
-                if let Some(g) = g {
+                if let Some(mut g) = g {
+                    if k == 1 {
+                        g.at += clear(i) * aim * (1.0 - m.load.x.clamp(0.0, 1.0));
+                    }
                     let f = g.on(&tool);
                     look.hands[k] = (if melee(i) { f.ease(near[k]) } else { f }, GRIPS + tag);
                 }
@@ -1176,15 +1205,17 @@ fn hand(
         look.flip = Transform::from_translation(grip - q * grip).with_rotation(q);
         look.hands[1].0.curl = GRIP - 0.75 * (x * PI).sin();
     }
-    // Бросок левой: из-за плеча вперёд и вниз.
+    // Бросок: левой, а то, что держат в правой, — правой. Из-за плеча вперёд и вниз.
     if m.toss < TOSS {
         let x = m.toss / TOSS;
         let at = track(x, &[(0.0, Vec3::new(-0.24, 0.02, -0.16)), (0.30, Vec3::new(-0.10, 0.02, -0.70)), (0.60, Vec3::new(-0.02, -0.26, -0.62)), (1.0, Vec3::new(-0.24, -0.50, -0.36))]);
-        look.hands[0] = (Fist::new(at, Vec3::new(0.05, 0.75 - 1.5 * x, -0.8), Vec3::new(0.95, 0.2, 0.0), if x < 0.2 { HOLD } else { OPEN }), TOSSES);
+        let (k, flip) = if m.right { (1, Vec3::new(-1.0, 1.0, 1.0)) } else { (0, Vec3::ONE) };
+        look.hands[k] = (Fist::new(at * flip, Vec3::new(0.05, 0.75 - 1.5 * x, -0.8) * flip, Vec3::new(0.95, 0.2, 0.0) * flip, if x < 0.2 { HOLD } else { OPEN }), TOSSES);
     }
     // Еда, питьё, лечение: оружие опущено, обе руки заняты вещью.
     let mut nod = 0.0;
-    if let Some(i) = using {
+    // Вещь в руке сначала уходит вниз, как оружие, и только потом начинается дело.
+    if let Some(i) = using.filter(|_| bring.is_none()) {
         let (shoulder, pole) = (look.shoulders[0], look.poles[0]);
         let arm = |f: Fist| {
             let wrist = f.at + f.turn * (WRIST - palm(0));
@@ -1236,6 +1267,15 @@ fn hand(
             let shoulder = back * (side * sign(k) * 0.20 + Vec3::Y * -0.27 - l.wall * 0.10);
             look.shoulders[k] = look.shoulders[k].lerp(shoulder, w);
             look.poles[k] = look.poles[k].lerp(back * (side * sign(k) * 0.7 - Vec3::Y * 0.8 - l.wall * 0.3), w);
+        }
+    }
+
+    if let Some((i, lid, rel)) = bring.filter(|_| over < 0.3) {
+        let f = look.hands[1].0;
+        let t = Transform::from_matrix(Transform::from_translation(f.at).with_rotation(f.turn).to_matrix() * rel);
+        look.goods.push((Thing::Body(i), t));
+        if lid {
+            look.goods.push((Thing::Lid(i), t));
         }
     }
 

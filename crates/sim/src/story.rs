@@ -608,7 +608,7 @@ impl Game {
         for (need, _) in self.rules.story.needs.clone() {
             let n = self.players[k].has(item_of(need));
             if n > 0 {
-                self.drop_item(k, item_of(need), n);
+                self.drop_item(k, item_of(need), n, None);
             }
         }
     }

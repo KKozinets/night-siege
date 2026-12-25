@@ -47,6 +47,8 @@ fn way(i: Item) -> Way {
     }
 }
 const ALL: [Item; 16] = [Item::Water, Item::RawWater, Item::Can, Item::Bread, Item::Sausage, Item::Rusk, Item::Antibiotic, Item::Painkiller, Item::Charcoal, Item::Bandage, Item::Medkit, Item::Tourniquet, Item::Splint, Item::Burner, Item::Grain, Item::Tablets];
+/// Что бросают: в руке это видно, а дела с этим нет.
+const THROWN: [Item; 5] = [Item::Bottle, Item::Stone, Item::Firecracker, Item::Molotov, Item::Grenade];
 
 const GAUZE: Ink = Ink::new([0.66, 0.64, 0.58], Stuff::Cloth);
 const ORANGE: Ink = Ink::new([0.62, 0.22, 0.03], Stuff::Cloth);
@@ -83,6 +85,7 @@ pub fn models() -> Vec<(Thing, Vec<Block>)> {
         }
         v.push((Thing::Body(i), all));
     }
+    v.extend(THROWN.map(|i| (Thing::Body(i), props::blocks(i))));
     v.push((Thing::Spoon, vec![b([0.0, 0.0, -0.045], [0.007, 0.0035, 0.10], STEEL).bevel(0.0012), b([0.0, 0.0, -0.115], [0.005, 0.004, 0.05], STEEL).bevel(0.0012), b([0.0, -0.003, -0.155], [0.028, 0.010, 0.042], STEEL).ball()]));
     v.push((Thing::Pill, vec![b([0.0; 3], [0.013, 0.009, 0.013], Ink::new([0.66, 0.65, 0.6], Stuff::Paint)).ball(), b([0.014, 0.001, 0.007], [0.013, 0.009, 0.013], Ink::new([0.66, 0.65, 0.6], Stuff::Paint)).ball()]));
     for (tight, ink) in [(false, GAUZE), (true, ORANGE)] {
@@ -121,6 +124,65 @@ fn at<const N: usize>(t: f32, k: [(f32, [f32; 3]); N]) -> Vec3 {
 }
 /// Рот.
 const LIPS: Vec3 = Vec3::new(0.0, -0.135, -0.035);
+/// Бросают ли эту вещь.
+pub fn thrown(i: Item) -> bool {
+    THROWN.contains(&i)
+}
+/// Вещь из выбранной ячейки в правой руке: кисть, тело вещи, на месте ли крышка. None — для такой вещи модели в руке нет.
+pub fn carry(i: Item) -> Option<(Fist, Transform, bool)> {
+    use Item::*;
+    let knuckles = Vec3::new(-0.62, 0.05, -0.78);
+    let up = Vec3::new(-0.10, 0.96, 0.20).normalize();
+    // Вещь стоит в кулаке: середина хвата, сколько от неё до дна модели, радиус, размер.
+    let stand = |c: [f32; 3], low: f32, r: f32, size: f32| {
+        let c = Vec3::from(c);
+        (clasp(1, c, r, knuckles, up), Transform { scale: Vec3::splat(size), ..upright(c - up * low, up) })
+    };
+    // Лежачая модель поставлена на торец: её ось вдоль z и середина на высоте high, хвостом влево.
+    let roll = |c: [f32; 3], high: f32, r: f32, size: f32| {
+        let c = Vec3::from(c);
+        let q = Quat::from_rotation_arc(Vec3::Z, up) * Quat::from_rotation_z(PI);
+        (clasp(1, c, r, knuckles, up), Transform { translation: c - q * Vec3::Y * high * size, rotation: q, scale: Vec3::splat(size) })
+    };
+    let (fist, body) = match i {
+        Water | RawWater | Bottle | Molotov => stand([0.20, -0.235, -0.45], 0.095, 0.044, 1.0),
+        Can => stand([0.19, -0.205, -0.43], 0.05, 0.051, 1.0),
+        Burner | Grain => stand([0.19, -0.215, -0.44], 0.05, 0.056, 0.85),
+        Grenade => stand([0.18, -0.19, -0.42], 0.045, 0.037, 1.0),
+        Stone => stand([0.18, -0.19, -0.42], 0.025, 0.036, 1.0),
+        Bandage => roll([0.18, -0.185, -0.41], 0.046, 0.041, 0.9),
+        Firecracker => roll([0.18, -0.185, -0.41], 0.015, 0.040, 1.0),
+        Bread | Sausage | Rusk => {
+            let p = bite(i, 0.0);
+            let off = Vec3::new(0.075, -0.03, -0.05);
+            let (h, t) = (p.hands[1]?, p.things[0].1);
+            (Fist { at: h.at + off, ..h }, Transform { translation: t.translation + off, ..t })
+        }
+        Antibiotic | Painkiller | Charcoal | Tablets => {
+            let c = Vec3::new(0.14, -0.17, -0.40);
+            (Fist::new(c + Vec3::new(0.045, 0.0, 0.004), Vec3::new(-0.82, 0.10, -0.50), Vec3::new(-0.15, 0.95, 0.20), 0.85), Transform::from_translation(c).with_rotation(Quat::from_euler(EulerRot::ZXY, 0.0, 0.9, -0.25)))
+        }
+        // Чемоданчик висит на ручке, крестом к глазам.
+        Medkit => {
+            let (c, size) = (Vec3::new(0.17, -0.17, -0.50), 0.75);
+            let q = Quat::from_rotation_y(0.18) * Quat::from_mat3(&Mat3::from_cols(Vec3::NEG_X, Vec3::Z, Vec3::Y));
+            (clasp(1, c, 0.014, Vec3::new(0.0, -0.25, -0.97), Vec3::NEG_X), Transform { translation: c - q * Vec3::new(0.0, 0.046, 0.128) * size, rotation: q, scale: Vec3::splat(size) })
+        }
+        // Жгут держат за бок кольца, шину — за середину.
+        Tourniquet => {
+            let c = Vec3::new(0.18, -0.18, -0.42);
+            let q = Quat::from_mat3(&Mat3::from_cols(Vec3::NEG_X, Vec3::Z, Vec3::Y));
+            (clasp(1, c, 0.018, knuckles, up), Transform::from_translation(c - q * Vec3::new(-0.075, 0.02, 0.0)).with_rotation(q))
+        }
+        Splint => {
+            let c = Vec3::new(0.18, -0.20, -0.44);
+            let q = Quat::from_mat3(&Mat3::from_cols(up, up.any_orthonormal_vector(), up.cross(up.any_orthonormal_vector())));
+            (clasp(1, c, 0.030, knuckles, up), Transform { translation: c, rotation: q, scale: Vec3::splat(0.6) })
+        }
+        _ => return None,
+    };
+    Some((fist, body, matches!(way(i), Way::Drink | Way::Spoon)))
+}
 /// Отсюда руки приходят и сюда уходят: за нижним краем экрана.
 const BELOW: [Vec3; 2] = [Vec3::new(-0.26, -0.62, -0.26), Vec3::new(0.28, -0.60, -0.24)];
 
@@ -412,6 +474,19 @@ pub fn handling(i: Item, t: f32) -> Option<Transform> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Всё, что применяют или бросают, видно в руке: кисть рядом с вещью и в кадре.
+    #[test]
+    fn hands_carry_what_is_used() {
+        let r = sim::Rules::standard();
+        for i in sim::ALL_ITEMS {
+            let need = ALL.contains(&i) || r.bombs.throws.contains_key(&i);
+            assert_eq!(carry(i).is_some(), need, "{i:?}");
+            if let Some((f, t, _)) = carry(i) {
+                assert!(f.at.y > -0.29 && f.at.z < -0.3 && f.at.distance(t.translation) < 0.16, "{i:?}");
+            }
+        }
+    }
 
     /// У каждой вещи, которую применяют, руки двигаются без скачков и не уходят за край экрана в середине дела.
     #[test]
