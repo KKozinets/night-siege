@@ -10,6 +10,7 @@ mod afar;
 mod airfield;
 mod arms;
 mod beams;
+mod belt;
 mod blocks;
 mod bodies;
 mod canvas;

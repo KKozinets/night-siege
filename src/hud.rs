@@ -1,18 +1,20 @@
-//! Экран во время партии. В спокойную минуту на нём точка прицела и мир: остальное появляется, когда нужно
-//! для решения, и гаснет само.
+//! Экран во время партии. В спокойную минуту на нём точка прицела, нижний ряд и мир: остальное появляется, когда нужно
+//! для решения, и гаснет само. Ряд виден всегда, и в сумке тоже: в него кладут вещи (просьба автора 25.12.2026).
 use crate::{
     Phase,
+    belt::{DRINK, EAT, HEAL, QUICK},
+    drag::Drag,
     input::Controls,
     icons::{Glyph, Icons, LIDS, RING, frame},
     keys::{Action, SLOTS},
     quality::Quality,
-    session::{Me, QUICK, Session, View, melee},
+    session::{Me, Session, View, melee},
     settings::Settings,
     shot::Shots,
     ui::*,
 };
 use bevy::{
-    input::mouse::AccumulatedMouseScroll,
+    picking::Pickable,
     prelude::*,
     ui::{
         FocusPolicy,
@@ -23,8 +25,6 @@ use sim::Item;
 
 /// Секунд виден знак, сообщение, подобранная вещь.
 const KEEP: f32 = 3.5;
-/// Секунд виден ряд быстрых клавиш после смены оружия.
-const ROW: f32 = 2.0;
 /// Последние доли секунды гаснет.
 const FADE: f32 = 0.4;
 const SIGNS: usize = 3;
@@ -83,8 +83,6 @@ pub struct Hud {
     picks: Vec<Pick>,
     bag: Vec<u32>,
     notes: usize,
-    weapon: Option<Item>,
-    row: f32,
     /// Выстрел был только что: виден разброс.
     fired: f32,
     act: Option<f32>,
@@ -92,6 +90,10 @@ pub struct Hud {
     early: f32,
     /// Не влезло или стало тяжело: подсказка скажет, как избавиться от лишнего.
     full: f32,
+    /// Что используют сейчас и сколько этого в сумке. Прервали — подсказка скажет, что вещь цела.
+    doing: Option<(Item, u32)>,
+    ended: Option<(Item, u32, f32)>,
+    broken: f32,
     /// Время последнего сообщения, которое уже видели.
     said: f32,
 }
@@ -99,11 +101,7 @@ impl Hud {
     /// Начать с этого места: то, что уже есть, новостью не считается.
     pub fn reset(&mut self, me: &Me) {
         let gauges = [me.hp, me.food, me.water, me.stamina].map(|v| Gauge { mark: v, left: 0.0 });
-        *self = Hud { gauges, signs: me.signs.iter().map(|s| (s.mark, s.bad, 0.0)).collect(), bag: me.bag.clone(), notes: me.journal.len(), weapon: me.weapon, said: me.log.last().map_or(0.0, |l| l.0), ..default() };
-    }
-    /// Показать ряд быстрых клавиш.
-    pub fn row(&mut self) {
-        self.row = ROW;
+        *self = Hud { gauges, signs: me.signs.iter().map(|s| (s.mark, s.bad, 0.0)).collect(), bag: me.bag.clone(), notes: me.journal.len(), said: me.log.last().map_or(0.0, |l| l.0), ..default() };
     }
     fn step(&mut self, me: &Me, swing: f32, dt: f32) {
         // Силы на бегу тратятся всегда, поэтому их скачок не новость.
@@ -133,11 +131,22 @@ impl Hud {
             self.pick(None, (me.journal.len() - self.notes) as u32);
         }
         (self.bag, self.notes) = (me.bag.clone(), me.journal.len());
-        self.row -= dt;
-        if me.weapon != self.weapon {
-            self.weapon = me.weapon;
-            self.row = ROW;
+        self.broken -= dt;
+        let have = |i: Item| me.bag.get(i as usize).copied().unwrap_or(0);
+        let doing = me.doing.as_ref().map(|d| (d.item, have(d.item)));
+        // Конец дела клиент видит раньше, чем сумку от сервера: сначала ждём её. Горелка и таблетки не тратятся целиком,
+        // по ним не понять.
+        if let Some((i, n)) = self.doing.filter(|d| doing.is_none() && !matches!(d.0, Item::Burner | Item::Tablets)) {
+            self.ended = Some((i, n, 0.6));
         }
+        if let Some((i, n, left)) = self.ended.take().filter(|_| doing.is_none()) {
+            if left > 0.0 {
+                self.ended = Some((i, n, left - dt));
+            } else if have(i) >= n {
+                self.broken = KEEP;
+            }
+        }
+        self.doing = doing;
         self.fired = if swing > 0.0 && me.ammo.is_some() { 0.8 } else { self.fired - dt };
         self.early -= dt;
         let act = me.act.as_ref().map(|a| a.1);
@@ -145,6 +154,15 @@ impl Hud {
             self.early = KEEP;
         }
         self.act = act;
+    }
+    /// Подсказки у прицела вместе с тем, что только что сорвалось.
+    fn advice(&self, me: &Me, touch: bool) -> Vec<Tip> {
+        let mut v = advice(me, self.early > 0.0, self.full > 0.0, touch);
+        if self.broken > 0.0 && me.act.is_none() && !me.down {
+            v.insert(0, Tip { key: None, text: "Прервано".into(), note: "Вещь осталась в сумке".into() });
+            v.truncate(TIPS);
+        }
+        v
     }
     fn pick(&mut self, item: Option<Item>, n: u32) {
         match self.picks.iter_mut().find(|p| p.item == item) {
@@ -208,7 +226,13 @@ pub fn boarding(me: &Me) -> bool {
 
 /// Что подсказать сейчас. Заклинившее и пустое оружие важнее двери.
 fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
-    if me.act.is_some() || me.down {
+    if me.down {
+        return vec![];
+    }
+    if let Some(d) = &me.doing {
+        return vec![Tip { key: None, text: d.text.clone(), note: if d.still { "Стойте на месте, иначе прервётся" } else { "" }.into() }];
+    }
+    if me.act.is_some() {
         return vec![];
     }
     let reload = |text: &str| vec![Tip { key: Some(Action::Reload), text: text.into(), note: String::new() }];
@@ -315,6 +339,15 @@ enum Pic {
     Ring,
     Eye,
     Frost,
+}
+/// Насколько использована вещь: ячейка в сумке и в ряду заливается снизу.
+#[derive(Component, Clone, Copy)]
+pub enum Rise {
+    Thing(Item),
+    Cell(usize),
+}
+pub fn rise(r: Rise) -> impl Bundle {
+    (r, Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: percent(0), ..default() }, BackgroundColor(RUST.with_alpha(0.5)))
 }
 /// Ячейка ряда: подложка и полоса под выбранным.
 #[derive(Component)]
@@ -430,18 +463,21 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
                     }
                 });
             });
-            root.spawn((Part::Row, Node { position_type: PositionType::Absolute, width: percent(100), bottom: px(f.pick(44.0, 20.0)), justify_content: JustifyContent::Center, ..row(6.0) })).with_children(|p| {
-                let side = f.pick(104.0, TAP);
-                for k in 0..QUICK {
-                    p.spawn((Cell(k), Node { border: UiRect::bottom(px(5)), ..picture(side) }, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE))).with_children(|p| {
-                        p.spawn((Pic::Cell(k), Node { position_type: PositionType::Absolute, left: px(10), top: px(10), ..picture(side - 20.0) }, ImageNode::default()));
-                        p.spawn((at(8.0, 2.0), children![(Label::Digit(k), stencil(&f, (k + 1).to_string(), 19.0, 400, DIM), shade())]));
-                        p.spawn((Node { position_type: PositionType::Absolute, right: px(8), bottom: px(-2), ..default() }, children![(Label::Count(k), stencil(&f, "", 21.0, 400, BONE), shade())]));
-                    });
-                }
-            });
             // На телефоне слева цель и сообщения, поэтому беда правее них, на месте подсказок новичку.
             root.spawn((Part::Fallen, Node { position_type: PositionType::Absolute, width: percent(100), top: f.pick(percent(26), px(112)), padding: UiRect::left(px(f.pick(0.0, 440.0))), justify_content: JustifyContent::Center, ..default() }, children![(Label::Fallen, head(&f, "", 34.0, 500, BONE), TextLayout::justify(Justify::Center), Node { max_width: px(f.pick(1300.0, 780.0)), padding: UiRect::axes(px(18), px(6)), ..default() }, BackgroundColor(INK.with_alpha(PLATE)), shade())]));
+        });
+    });
+    // Ряд отдельно: он стоит и поверх открытой сумки.
+    commands.spawn((Inset, full(), FocusPolicy::Pass, Pickable::IGNORE, GlobalZIndex(4))).with_children(|root| {
+        root.spawn((Part::Row, Pickable::IGNORE, Node { position_type: PositionType::Absolute, width: percent(100), bottom: px(20), justify_content: JustifyContent::Center, ..row(6.0) })).with_children(|p| {
+            for k in 0..QUICK {
+                p.spawn((Cell(k), Pickable::IGNORE, Node { border: UiRect::bottom(px(5)), ..picture(TAP) }, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE))).with_children(|p| {
+                    p.spawn((Pic::Cell(k), Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(10), top: px(8), ..picture(TAP - 20.0) }, ImageNode::default()));
+                    p.spawn(rise(Rise::Cell(k)));
+                    p.spawn((at(7.0, 1.0), Pickable::IGNORE, children![(Label::Digit(k), Pickable::IGNORE, stencil(&f, (k + 1).to_string(), 19.0, 400, DIM), shade())]));
+                    p.spawn((Node { position_type: PositionType::Absolute, right: px(7), bottom: px(-2), ..default() }, Pickable::IGNORE, children![(Label::Count(k), Pickable::IGNORE, stencil(&f, "", 21.0, 400, BONE), shade())]));
+                });
+            }
         });
     });
 }
@@ -451,25 +487,25 @@ fn looking(acts: &ButtonInput<Action>) -> bool {
     acts.pressed(Action::Look)
 }
 
-fn follow(s: Res<Session>, screen: Res<Screen>, mut hud: ResMut<Hud>, acts: Res<ButtonInput<Action>>, wheel: Res<AccumulatedMouseScroll>, time: Res<Time>, auto: Option<Res<Shots>>) {
+fn follow(s: Res<Session>, mut hud: ResMut<Hud>, time: Res<Time>, auto: Option<Res<Shots>>) {
     let dt = if auto.is_some() { 0.0 } else { time.delta_secs() };
     let v = s.now();
     hud.step(&v.me, v.people[s.me()].swing, dt);
-    if *screen == Screen::Game && (acts.any_just_pressed(SLOTS) || wheel.delta.y != 0.0) {
-        hud.row();
-    }
 }
 
-fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, acts: Res<ButtonInput<Action>>, f: Res<Fonts>, mut parts: Query<(&Part, &mut Node), Without<Over>>, mut over: Single<&mut Node, With<Over>>) {
+fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, drag: Res<Drag>, acts: Res<ButtonInput<Action>>, f: Res<Fonts>, mut parts: Query<(&Part, &mut Node), Without<Over>>, mut over: Single<&mut Node, With<Over>>) {
     let v = s.now();
     let me = &v.me;
     let look = looking(&acts);
     let game = v.summary.is_none() && !me.asleep && *screen == Screen::Game;
     show(&mut over, game);
+    // Под пальцы сумка занимает весь экран: ряд появляется, пока вещь в руке, левее мест «На землю» и «В мусор».
+    let bag = *screen == Screen::Bag && v.summary.is_none() && !me.asleep;
+    let row = (game && v.flight.is_none() || bag && (!f.touch || drag.held().is_some())) && !me.down && v.people[s.me()].fallen.is_none();
     let levels = [me.hp, me.food, me.water, me.stamina];
     let gauge = |k: usize| look || hud.gauges[k].alpha(levels[k], v.time) > 0.0;
     let sign = |k: usize| hud.signs.get(k).is_some_and(|s| look || s.1 || s.2 > 0.0);
-    let tips = advice(me, hud.early > 0.0, hud.full > 0.0, f.touch).len();
+    let tips = hud.advice(me, f.touch).len();
     for (p, mut n) in &mut parts {
         let on = match *p {
             Part::All => game,
@@ -489,8 +525,13 @@ fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, acts: Res<ButtonIn
             Part::Sign(k) => sign(k),
             Part::Ammo => me.ammo.is_some() && !me.down,
             Part::Pick(k) => k < hud.picks.len(),
-            // Под пальцы ряд — это кнопки.
-            Part::Row => f.touch || look || hud.row > 0.0,
+            Part::Row => {
+                let side = px(if bag && f.touch { 360.0 } else { 0.0 });
+                if n.padding.right != side {
+                    n.padding.right = side;
+                }
+                row
+            }
             Part::Fallen => true,
         };
         show(&mut n, on);
@@ -511,7 +552,7 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, (icons, f): (Res<Icons>, Res<Fonts>)
     let clear = |k: usize| if look { 1.0 } else { hud.gauges[k].alpha(levels[k], v.time) };
     let lid = eyelid(me.visible);
     *open += (lid - *open) * (1.0 - (-9.0 * time.delta_secs()).exp());
-    let tips = if f.touch { advice(me, hud.early > 0.0, hud.full > 0.0, true) } else { vec![] };
+    let tips = if f.touch { hud.advice(me, true) } else { vec![] };
     for (p, mut n) in &mut pics {
         let (color, image, rect) = match *p {
             Pic::Base(k) => (Color::WHITE.with_alpha(clear(k)), None, None),
@@ -526,8 +567,15 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, (icons, f): (Res<Icons>, Res<Fonts>)
                 (Color::WHITE.with_alpha(fade(p.left)), Some(p.item.map_or(icons.fill(Glyph::Note), |i| icons.item(i))), None)
             }
             Pic::Cell(k) => match me.quick[k] {
-                Some(q) => (Color::WHITE.with_alpha(if me.weapon == Some(q.show) { 1.0 } else { 0.8 }), Some(icons.item(q.show)), None),
-                None => (Color::NONE, None, None),
+                Some(q) => (Color::WHITE.with_alpha(if !q.ready { 0.35 } else if me.weapon == Some(q.show) { 1.0 } else { 0.85 }), Some(icons.item(q.show)), None),
+                // Пустая ячейка для еды, воды и лекарств говорит, чего в ней ждут.
+                None => match k {
+                    _ if f.touch => (Color::NONE, None, None),
+                    EAT => (BONE.with_alpha(0.16), Some(icons.fill(Glyph::Food)), None),
+                    DRINK => (BONE.with_alpha(0.16), Some(icons.fill(Glyph::Water)), None),
+                    HEAL => (BONE.with_alpha(0.16), Some(icons.fill(Glyph::Heart)), None),
+                    _ => (Color::NONE, None, None),
+                },
             },
             Pic::Key(k, solid) => match tips.get(k).and_then(|t| t.key).and_then(|a| crate::touch::mark(crate::touch::name(a))) {
                 Some(g) => (if solid { BONE } else { Color::WHITE }, Some(if solid { icons.fill(g) } else { icons.base(g) }), None),
@@ -562,7 +610,7 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, (icons, f): (Res<Icons>, Res<Fonts>)
 fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, acts: Res<ButtonInput<Action>>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
     let v = s.now();
     let me = &v.me;
-    let tips = advice(me, hud.early > 0.0, hud.full > 0.0, f.touch);
+    let tips = hud.advice(me, f.touch);
     let lines = lines(v);
     let look = looking(&acts);
     for (l, kids, mut n) in &mut keys {
@@ -619,16 +667,45 @@ fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, act
 fn chosen(me: &Me, k: usize) -> bool {
     me.weapon.is_some() && me.quick[k].is_some_and(|q| me.weapon == Some(q.show))
 }
-fn cells(s: Res<Session>, f: Res<Fonts>, mut cells: Query<(&Cell, &mut BackgroundColor, &mut BorderColor)>) {
+fn cells(s: Res<Session>, f: Res<Fonts>, drag: Res<Drag>, screen: Res<Screen>, mut cells: Query<(&Cell, &mut BackgroundColor, &mut BorderColor)>) {
     for (c, mut back, mut line) in &mut cells {
         let on = chosen(&s.now().me, c.0);
+        // Вещь в руке: видно, куда её можно положить.
+        if drag.held().is_some_and(|i| s.fits(i)) {
+            let over = drag.over == Some(c.0);
+            back.set_if_neq(BackgroundColor(if over { RUST.darker(0.15) } else { Color::srgb(0.2, 0.18, 0.15) }));
+            line.set_if_neq(BorderColor::all(if over { RUST } else { BONE }));
+            continue;
+        }
         // Пустая ячейка под пальцы не кнопка: на экране остаётся мир.
         if f.touch && s.now().me.quick[c.0].is_none() {
             back.set_if_neq(BackgroundColor(Color::NONE));
+            line.set_if_neq(BorderColor::all(Color::NONE));
             continue;
         }
-        back.set_if_neq(BackgroundColor(Color::srgba(0.078, 0.067, 0.051, if on { 0.93 } else { 0.78 })));
+        // В сумке фон тёмный: ячейки светлее него, как сама сетка, и пустые видно тоже.
+        if *screen == Screen::Bag && !on {
+            back.set_if_neq(BackgroundColor(BONE.with_alpha(0.035)));
+            line.set_if_neq(BorderColor::all(DIM.with_alpha(0.3)));
+            continue;
+        }
+        back.set_if_neq(BackgroundColor(Color::srgba(0.078, 0.067, 0.051, if on { 0.95 } else if s.now().me.quick[c.0].is_some() { 0.86 } else { 0.7 })));
         line.set_if_neq(BorderColor::all(if on { RUST } else { Color::NONE }));
+    }
+}
+
+fn rises(s: Res<Session>, mut all: Query<(&Rise, &mut Node)>) {
+    let me = &s.now().me;
+    for (r, mut n) in &mut all {
+        let item = match *r {
+            Rise::Thing(i) => Some(i),
+            Rise::Cell(k) => me.quick[k].map(|q| q.show),
+        };
+        let part = me.doing.as_ref().filter(|d| Some(d.item) == item).map_or(0.0, |d| d.part);
+        let to = percent((part * 200.0).round() / 2.0);
+        if n.height != to {
+            n.height = to;
+        }
     }
 }
 
@@ -729,7 +806,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(PostStartup, hide)
         .add_systems(OnEnter(Phase::Play), enter)
         .add_systems(OnExit(Phase::Play), hide)
-        .add_systems(Update, (follow, (parts, pictures, labels, cells, aim, body)).chain().run_if(in_state(Phase::Play)));
+        .add_systems(Update, (follow, (parts, pictures, labels, cells, rises, aim, body)).chain().run_if(in_state(Phase::Play)));
 }
 
 #[cfg(test)]
@@ -755,7 +832,7 @@ mod tests {
             h.step(&m, 0.0, 0.1);
         }
         assert!((0..4).all(|k| h.gauges[k].alpha(80.0, 0.0) == 0.0));
-        assert!(h.picks.is_empty() && h.row <= 0.0 && h.signs.is_empty());
+        assert!(h.picks.is_empty() && h.signs.is_empty());
     }
 
     /// Удар показывает здоровье на несколько секунд, а ниже порога знак остаётся.
@@ -833,6 +910,27 @@ mod tests {
         assert_eq!(advice(&m, false, h.full > 0.0, false).iter().map(|t| t.key).collect::<Vec<_>>(), [Some(Action::Use), Some(Action::Bag)]);
         (0..100).for_each(|_| h.step(&m, 0.0, 0.1));
         assert!(h.full < 0.0);
+    }
+
+    /// Пьют — видно что. Прервали — говорим, что вещь цела; допили — молчим.
+    #[test]
+    fn using_is_told() {
+        let r = sim::Rules::standard();
+        let sip = |done: f32| crate::belt::doing(sim::Job::Use(Item::Water), done, 3.0, &r);
+        for (left, told) in [(2, true), (1, false)] {
+            let mut m = me();
+            m.bag[Item::Water as usize] = 2;
+            let mut h = hud(&m);
+            (m.doing, m.act) = (sip(1.0), Some(("Вода".into(), 0.3)));
+            h.step(&m, 0.0, 0.1);
+            assert_eq!(advice(&m, false, false, false)[0].text, "Пьёте воду");
+            (m.doing, m.act) = (None, None);
+            h.step(&m, 0.0, 0.1);
+            m.bag[Item::Water as usize] = left;
+            assert!(h.broken <= 0.0);
+            (0..8).for_each(|_| h.step(&m, 0.0, 0.1));
+            assert_eq!(h.broken > 0.0, told);
+        }
     }
 
     #[test]
