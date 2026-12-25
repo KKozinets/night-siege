@@ -61,6 +61,7 @@ fn setup(mut commands: Commands) {
     let torch = commands
         .spawn((
             Torch,
+            crate::bodies::lit(),
             SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 42.0, radius: 0.02, inner_angle: 0.08, outer_angle: 0.54, shadow_maps_enabled: true, shadow_depth_bias: 0.03, ..default() },
             // На левом плече: руки и оружие остаются под лучом и не слепят.
             Transform::from_xyz(-0.26, 0.04, 0.05),
