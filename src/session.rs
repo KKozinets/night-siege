@@ -3,6 +3,7 @@
 //! `View`, изменённые блоки и события звука.
 use crate::{
     about::{Deed, about, deed},
+    belt::{Belt, Doing, QUICK, Quick, doing},
     home::Mark,
     icons::Glyph,
     mesher::{Marks, home_of},
@@ -74,16 +75,6 @@ pub struct Sign {
     pub bad: bool,
 }
 
-/// Быстрых клавиш: холодное, лук или арбалет, огнестрел, еда, питьё, лечение, бросок.
-pub const QUICK: usize = 7;
-/// Что на быстрой клавише. Повторное нажатие берёт следующее того же рода, поэтому `press` и `show` бывают разными.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Quick {
-    pub press: Item,
-    pub show: Item,
-    pub n: u32,
-}
-
 /// Брошенное или выпущенное.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flyer {
@@ -133,9 +124,12 @@ pub struct Me {
     pub repeat: bool,
     /// Это надо выбрать перед броском: того, что бросали раньше, больше нет.
     pub toss: Option<Item>,
+    /// Нижний ряд. Его заполняет `Session::lay`: партия о нём не знает.
     pub quick: [Option<Quick>; QUICK],
     /// Начатое действие: подпись и доля сделанного.
     pub act: Option<(String, f32)>,
+    /// Какую вещь сейчас используют.
+    pub doing: Option<Doing>,
     pub hint: Option<String>,
     /// Последние сообщения: время и текст.
     pub log: Vec<(f32, String)>,
@@ -204,6 +198,9 @@ pub struct Row {
     pub held: bool,
     /// Надето на человека.
     pub worn: bool,
+    /// Можно ли положить в нижний ряд и в какой ячейке она уже лежит.
+    pub fits: bool,
+    pub slot: Option<usize>,
     pub deed: Option<Deed>,
 }
 
@@ -282,6 +279,8 @@ pub struct Session {
     restocked: Vec<Cell>,
     /// Сводка сюжета, подставленная для снимка.
     staged: Option<sim::StoryView>,
+    /// Куда игрок разложил вещи нижнего ряда.
+    belt: Belt,
 }
 
 impl Session {
@@ -291,8 +290,10 @@ impl Session {
         c.take_fx();
         let mut now = net_view(&c);
         [now.people[now.k].yaw, now.people[now.k].pitch] = c.look();
-        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None };
+        let belt = Belt::load(c.seed());
+        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None, belt };
         s.restock();
+        s.lay();
         s
     }
     /// Партия для снимков. Город строится несколько секунд, поэтому зовут из фонового потока.
@@ -300,8 +301,9 @@ impl Session {
     pub fn here(setup: Setup) -> Result<Self, String> {
         let game = Game::start(setup, Rules::standard())?;
         let now = view(&game);
-        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None };
+        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None, belt: Belt::default() };
         s.restock();
+        s.lay();
         Ok(s)
     }
     /// Рядом с человеком нечего открыть и взять, в какой бы комнате он ни начал.
@@ -375,6 +377,41 @@ impl Session {
             }
         }
         self.restock();
+        self.lay();
+    }
+    /// Разложить нижний ряд по тому, что сейчас в сумке.
+    fn lay(&mut self) {
+        let mut b = std::mem::take(&mut self.belt);
+        let (p, r, _) = self.parts();
+        b.settle(p, r);
+        let quick = b.show(p, r, self.now.time, |i| p.helps(i, r));
+        (self.belt, self.now.me.quick) = (b, quick);
+    }
+    /// Можно ли положить вещь в нижний ряд.
+    pub fn fits(&self, i: Item) -> bool {
+        crate::belt::fits(i, self.parts().1)
+    }
+    /// В какой ячейке ряда лежит вещь. Та, что ячейка выбрала сама, не считается.
+    pub fn slot(&self, i: Item) -> Option<usize> {
+        self.belt.holds(i)
+    }
+    /// Положить вещь в ячейку ряда, а без номера — в свободную.
+    pub fn pin(&mut self, k: Option<usize>, i: Item) {
+        if !self.fits(i) {
+            return;
+        }
+        let mut b = std::mem::take(&mut self.belt);
+        match k {
+            Some(k) => b.put(k, i),
+            None => b.add(i, self.parts().0),
+        }
+        self.belt = b;
+        self.lay();
+    }
+    /// Убрать вещь из ряда в сумку.
+    pub fn unpin(&mut self, k: usize) {
+        self.belt.clear(k);
+        self.lay();
     }
     /// Что со связью. У партии для снимков её нет.
     pub fn phase(&self) -> net::Phase {
@@ -441,7 +478,9 @@ impl Session {
     /// Для снимков: чем заняты руки и какая доля дела сделана. Сама партия стоит.
     pub fn busy(&mut self, b: Option<(sim::Job, f32)>) {
         if let Some((job, part)) = b {
-            (self.now.me.job, self.now.me.act) = (Some(job), Some((String::new(), part)));
+            let need = if let sim::Job::Use(i) = job { self.parts().1.item(i).secs } else { 1.0 };
+            let what = doing(job, part * need, need, self.parts().1);
+            (self.now.me.job, self.now.me.act, self.now.me.doing) = (Some(job), Some((String::new(), part)), what);
         }
     }
     /// Во что упрётся удар прямо сейчас, если смотреть туда: тело (его номер в улье), блок или воздух. Правило то же, что у партии.
@@ -488,7 +527,9 @@ impl Session {
     /// Ячейки сумки: оружие, еда, лекарства, ловушки, снаряжение.
     pub fn rows(&self) -> Vec<Row> {
         let (p, r, _) = self.parts();
-        rows(p, r, self.now.time, |i| p.helps(i, r))
+        let mut v = rows(p, r, self.now.time, |i| p.helps(i, r));
+        v.iter_mut().for_each(|r| r.slot = self.belt.holds(r.item));
+        v
     }
     pub fn cargo(&self) -> Cargo {
         let (p, r, _) = self.parts();
@@ -667,6 +708,7 @@ impl Session {
             self.staged = Some(crate::quest::sample(self.city(), far));
         }
         self.now.story = self.staged.clone().or(self.now.story.take());
+        self.lay();
     }
 }
 
@@ -742,33 +784,6 @@ pub fn toss(p: &Player, r: &Rules) -> Option<Item> {
     [p.toss, Item::Bottle].into_iter().chain(ALL_ITEMS).find(|i| p.has(*i) > 0 && r.bombs.throws.contains_key(i))
 }
 
-/// Что возьмёт быстрая клавиша. Еда — та, что испортится раньше, лекарство — то, что сейчас поможет.
-pub fn quick(p: &Player, r: &Rules, time: f32, helps: impl Fn(Item) -> bool) -> [Option<Quick>; QUICK] {
-    use Item::*;
-    // Следующее того же рода по кругу, начиная с того, что выбрано сейчас.
-    let cycle = |now: Option<Item>, of: &dyn Fn(Item) -> bool| {
-        let mine: Vec<Item> = ALL_ITEMS.into_iter().filter(|i| p.has(*i) > 0 && of(*i)).collect();
-        let at = now.and_then(|n| mine.iter().position(|i| *i == n));
-        let press = *mine.get(at.map_or(0, |k| (k + 1) % mine.len()))?;
-        let show = at.map_or(press, |k| mine[k]);
-        Some(Quick { press, show, n: p.has(show) })
-    };
-    let kind = |f: fn(&sim::rules::Weapon) -> bool| move |i: Item| r.weapon(i).is_some_and(f);
-    let one = |i: Item| Quick { press: i, show: i, n: p.has(i) };
-    let own = |i: &Item| p.has(*i) > 0;
-    let fresh = |i: &Item| own(i) && p.pick_thing(*i, time).is_none_or(|k| !p.things[k].rotten(time));
-    let cure = [Tourniquet, Bandage, Splint, Antibiotic, Charcoal, Medkit, Painkiller];
-    [
-        cycle(p.weapon, &kind(|w| w.melee())),
-        cycle(p.weapon, &kind(|w| !w.melee() && !w.gun())),
-        cycle(p.weapon, &kind(|w| w.gun())),
-        [Bread, Sausage, Can, Rusk].into_iter().find(fresh).map(one),
-        Some(Water).filter(own).map(one),
-        cure.into_iter().find(|i| own(i) && helps(*i)).map(one),
-        cycle(toss(p, r), &|i| r.bombs.throws.contains_key(&i)),
-    ]
-}
-
 /// Сумка по ячейкам.
 pub fn rows(p: &Player, r: &Rules, time: f32, helps: impl Fn(Item) -> bool) -> Vec<Row> {
     let mut v: Vec<Row> = ALL_ITEMS
@@ -825,7 +840,7 @@ pub fn rows(p: &Player, r: &Rules, time: f32, helps: impl Fn(Item) -> bool) -> V
                 }
             }
             let n = p.has(i);
-            Row { item: i, group, name: s.name.clone(), n, kg: s.kg * n as f32, about: about(i, r), note: note.join(". "), left, rotten, held, worn: s.room > 0.0 || s.warm > 0.0, deed: deed(p, r, i, time, helps(i)) }
+            Row { item: i, group, name: s.name.clone(), n, kg: s.kg * n as f32, about: about(i, r), note: note.join(". "), left, rotten, held, worn: s.room > 0.0 || s.warm > 0.0, fits: crate::belt::fits(i, r), slot: None, deed: deed(p, r, i, time, helps(i)) }
         })
         .collect();
     v.sort_by_key(|r| (!r.held, r.group));
@@ -856,7 +871,7 @@ fn person(p: &Player) -> Person {
 }
 
 /// Свой человек для интерфейса.
-fn me(p: &Player, r: &Rules, time: f32, visible: f32, hint: Option<String>) -> Me {
+fn me(p: &Player, r: &Rules, visible: f32, hint: Option<String>) -> Me {
     let cold = r.needs.cold.shiver + 0.1;
     Me {
         lift: p.lift,
@@ -883,7 +898,8 @@ fn me(p: &Player, r: &Rules, time: f32, visible: f32, hint: Option<String>) -> M
         draw: p.draw,
         repeat: p.weapon.and_then(|w| r.weapon(w)).is_none_or(|w| w.melee() || w.draw > 0.0 || w.gun() && w.cooldown < 0.15),
         toss: toss(p, r).filter(|t| *t != p.toss),
-        quick: quick(p, r, time, |i| p.helps(i, r)),
+        quick: [None; QUICK],
+        doing: p.act.and_then(|a| doing(a.job, a.done, a.need, r)),
         act: p.act.map(|a| (a.job.label(r).to_string(), (a.done / a.need).clamp(0.0, 1.0))),
         hint: hint.filter(|_| p.up() && p.asleep.is_none()),
         log: p.log.iter().cloned().collect(),
@@ -914,7 +930,7 @@ fn view(g: &Game) -> View {
         traps: g.traps.iter().map(|t| (t.item, t.p)).collect(),
         fires: g.fires.iter().map(|f| f.p).collect(),
         drops: g.drops.iter().map(|d| (d.item, d.p)).collect(),
-        me: me(p, &g.rules, g.time, g.visible(0), g.hint(0)),
+        me: me(p, &g.rules, g.visible(0), g.hint(0)),
         story: g.story_view(),
         summary: g.summary(),
         flight: g.flight,
@@ -929,7 +945,7 @@ fn net_view(c: &Client) -> View {
     let mut people = vec![(v.k, person(&v.me), own)];
     people.extend(v.others.iter().map(|m| (m.k, person(&m.player), m.name.clone())));
     people.sort_by_key(|p| p.0);
-    let mut own = me(&v.me, c.rules(), v.time, v.visible, v.hint.clone());
+    let mut own = me(&v.me, c.rules(), v.visible, v.hint.clone());
     // Партия зовёт людей номерами, а на экране у них имена.
     for (k, _, name) in people.iter().filter(|p| p.0 != v.k) {
         own.log.iter_mut().for_each(|l| l.1 = l.1.replace(&format!("Игрок {} ", k + 1), &format!("{name} ")));
@@ -1004,36 +1020,6 @@ mod tests {
         let v = signs(&p, &r);
         assert_eq!(v[0], Sign { mark: Glyph::Blood, text: "Кровь идёт".into(), bad: true });
         assert_eq!(v[1], Sign { mark: Glyph::Cold, text: "Мёрзнете, 35,5°".into(), bad: false });
-    }
-
-    /// Клавиша еды не берёт испорченное, клавиша лечения — бесполезное.
-    #[test]
-    fn quick_skips_useless() {
-        let (mut p, r) = man();
-        p.put(Item::Bread, 1, Some(Thing { until: 5.0, ..Thing::new(Item::Bread) }));
-        p.put(Item::Can, 2, None);
-        p.put(Item::Bandage, 1, None);
-        let keys = |t: f32, h: bool| quick(&p, &r, t, |_| h).map(|q| q.map(|q| (q.press, q.n)));
-        assert_eq!(keys(1.0, false)[3..], [Some((Item::Bread, 1)), None, None, None]);
-        assert_eq!(keys(9.0, true)[3..], [Some((Item::Can, 2)), None, Some((Item::Bandage, 1)), None]);
-    }
-
-    /// Повторное нажатие перебирает оружие одного рода и возвращается к первому.
-    #[test]
-    fn quick_cycles_weapons() {
-        let (mut p, r) = man();
-        for i in [Item::Knife, Item::Axe, Item::Bat, Item::Rifle, Item::Crossbow] {
-            p.put(i, 1, Some(Thing::new(i)));
-        }
-        let mut seen = vec![];
-        for _ in 0..4 {
-            let q = quick(&p, &r, 0.0, |_| false)[0].unwrap();
-            p.weapon = Some(q.press);
-            seen.push(q.press);
-        }
-        assert_eq!(seen, [Item::Knife, Item::Axe, Item::Bat, Item::Knife]);
-        let q = quick(&p, &r, 0.0, |_| false);
-        assert_eq!((q[1].unwrap().press, q[2].unwrap().press), (Item::Crossbow, Item::Rifle));
     }
 
     /// Число у оружия: заряжено и в запасе. У лука заряда нет, у ножа нет ничего.

@@ -69,8 +69,12 @@ impl Game {
         }
     }
 
-    /// Начать использовать вещь. Оружие берут в руки сразу.
+    /// Начать использовать вещь. Оружие берут в руки сразу, даже бросив перезарядку прежнего.
     fn begin(&mut self, k: usize, it: Item) {
+        let me = &mut self.players[k];
+        if me.has(it) > 0 && me.weapon != Some(it) && self.rules.weapon(it).is_some() && me.act.is_some_and(|a| a.job == Job::Reload) {
+            me.act = None;
+        }
         let me = &self.players[k];
         if me.has(it) == 0 || me.act.is_some_and(|a| a.job.auto()) {
             return;
