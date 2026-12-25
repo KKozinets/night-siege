@@ -3353,6 +3353,8 @@ dependencies = [
  "save",
  "sim",
  "swash",
+ "sysinfo",
+ "wgpu-types",
  "world",
 ]
 

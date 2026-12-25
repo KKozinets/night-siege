@@ -130,6 +130,9 @@ pub struct Player {
     pub draw: f32,
     /// Увод ствола после выстрелов, радианы. Клиент может поднять на столько же прицел.
     pub kick: f32,
+    /// Насколько оружие поднято к глазам, от 0 до 1. Хранить незачем: поднимут снова.
+    #[serde(skip)]
+    pub sight: f32,
     /// Сколько ещё секунд пахнет ульем.
     pub slime: f32,
     /// Сколько секунд до следующего удара или выстрела.
@@ -193,6 +196,7 @@ impl Player {
             toss: Item::Bottle,
             draw: 0.0,
             kick: 0.0,
+            sight: 0.0,
             slime: 0.0,
             swing: 0.0,
             blow: None,
@@ -418,12 +422,16 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
     let busy = me.act.is_some_and(|a| !a.job.mobile(rules));
     let eating = me.act.is_some();
     me.moving = len > 0.1 && !busy;
-    me.running = me.moving && i.run && can_run && !eating && !me.crouch && !wet && me.stamina > n.stamina.run_min;
+    let aims = aiming(me, rules, i) && !wet;
+    me.running = me.moving && i.run && !aims && can_run && !eating && !me.crouch && !wet && me.stamina > n.stamina.run_min;
     // За верёвку держатся: с неё сходят на подоконник, балкон или землю, а не в пустоту.
     let held = !me.ground && [0.5, -0.5].iter().any(|y| w.get(cell([pos[0], pos[1] + y, pos[2]])) == B::Rope);
     // С верха лестницы шагает на уступ рядом: на бортик крыши или край площадки.
     let rung = [0.5, -0.5].iter().any(|y| w.get(cell([pos[0], pos[1] + y, pos[2]])) == B::Ladder);
-    let speed = slow * if wet { 1.9 } else if me.prone { 0.8 } else if me.crouch { 1.6 } else if me.running { 5.6 } else { 3.2 };
+    // Поднять оружие к глазам нужно время, опускают его быстрее. С ним у глаз не бегут, а идут осторожно.
+    let raise = me.weapon.and_then(|w| rules.weapon(w)).map_or(0.2, |w| w.raise.max(0.05));
+    me.sight = if aims { (me.sight + dt / raise).min(1.0) } else { (me.sight - dt / 0.16).max(0.0) };
+    let speed = slow * (1.0 - 0.4 * me.sight) * if wet { 1.9 } else if me.prone { 0.8 } else if me.crouch { 1.6 } else if me.running { 5.6 } else { 3.2 };
     let s = &n.stamina;
     let use_up = if me.running { s.run } else if wet { s.swim } else if me.moving { s.walk } else { s.rest };
     let use_up = if use_up > 0.0 { use_up * vigor } else { use_up * (1.0 + over) };
@@ -524,6 +532,11 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
         Some(s) if !wet => me.lift = s - me.p[1],
         _ => me.lift -= me.lift * (dt * 6.0).min(1.0),
     }
+}
+
+/// Целится ли: стрелковое в руках, и руки не заняты другим.
+fn aiming(me: &Player, r: &Rules, i: &Input) -> bool {
+    i.aim && me.act.is_none() && me.asleep.is_none() && me.weapon.and_then(|w| r.weapon(w)).is_some_and(|w| !w.melee())
 }
 
 /// Счётчики по предметам. serde сам умеет массивы только до 32 чисел, а предметов будет больше.

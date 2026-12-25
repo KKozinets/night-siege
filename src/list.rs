@@ -9,7 +9,6 @@ use crate::{
     map::{Mark, mark},
     marks::{Focus, Signs, sign},
     player::{Eye, camera},
-    quality::Quality,
     quest::{ALL, Escape, Quest, State, What, follow, plural},
     session::Session,
     shot::Shots,
@@ -415,14 +414,14 @@ fn goal(
 }
 
 /// Пока держат клавишу осмотра, над нужным местом видно, сколько до него; за краем экрана — у края с его стороны.
-fn way(s: Res<Session>, escape: Res<Escape>, screen: Res<Screen>, f: Res<Fonts>, acts: Res<ButtonInput<Action>>, eye: Single<&Transform, With<Eye>>, quality: Res<Quality>, window: Single<&Window>, scale: Res<UiScale>, mut tag: Single<(&mut Node, &mut UiTransform), With<Way>>, mut far: Single<&mut Text, With<Far>>) {
+fn way(s: Res<Session>, escape: Res<Escape>, screen: Res<Screen>, f: Res<Fonts>, acts: Res<ButtonInput<Action>>, eye: Single<&Transform, With<Eye>>, rig: Res<crate::player::Rig>, window: Single<&Window>, scale: Res<UiScale>, mut tag: Single<(&mut Node, &mut UiTransform), With<Way>>, mut far: Single<&mut Text, With<Far>>) {
     let v = s.now();
     let on = !f.touch && *screen == Screen::Game && v.summary.is_none() && !v.me.down && !v.me.asleep && acts.pressed(Action::Look);
     let q = escape.now.as_ref().filter(|_| on);
     show(&mut tag.0, q.is_some());
     let Some(q) = q else { return };
     let to = Vec3::from(world::mid(q.target(v.k, v.people[v.k].p))) + Vec3::Y;
-    let Mark { at, out, .. } = mark(eye.rotation.inverse() * (to - eye.translation), window.size() / scale.0, (quality.fov() / 2.0).tan());
+    let Mark { at, out, .. } = mark(eye.rotation.inverse() * (to - eye.translation), window.size() / scale.0, rig.half());
     (tag.0.left, tag.0.top) = (px(at.x.round()), px(at.y.round()));
     tag.1.set_if_neq(UiTransform::from_translation(Val2::percent(-50, if out { -50 } else { -100 })));
     // За краем экрана стрелка говорит, в какую сторону повернуться.

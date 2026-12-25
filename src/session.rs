@@ -113,6 +113,10 @@ pub struct Me {
     pub boards: bool,
     /// Чем заняты руки: номер дела нужен их движениям, подпись — `act`.
     pub job: Option<sim::Job>,
+    /// Сколько секунд длится это дело целиком.
+    pub need: f32,
+    /// Насколько оружие поднято к глазам, от 0 до 1.
+    pub sight: f32,
     /// Замах, который ещё не долетел: сколько секунд до касания.
     pub blow: Option<f32>,
     pub muffled: bool,
@@ -497,6 +501,13 @@ impl Session {
         let bodies = self.now.bodies.iter().filter(|b| !b.dead).map(|b| (b.id as usize, b.p));
         Some(sim::touch(w, &c.w, eye, look, bodies))
     }
+    /// Для раскадровки: зомби в городе нет, движениям никто не мешает.
+    pub fn calm(&mut self) {
+        if let Source::Here(g) = &mut self.from {
+            g.horde.bodies.clear();
+            g.horde.sleepers.clear();
+        }
+    }
     /// Правила того, что в руках. У пустых рук — кулаки.
     pub fn arm(&self, i: Option<Item>) -> &sim::rules::Weapon {
         let r = self.parts().1;
@@ -774,7 +785,7 @@ pub fn ammo(p: &Player, r: &Rules) -> Option<(Option<u32>, u32)> {
 /// Разброс, как его считает партия при выстреле.
 pub fn spread(p: &Player, r: &Rules) -> f32 {
     match p.weapon.and_then(|w| r.weapon(w)) {
-        Some(w) if !w.melee() => (w.spread + p.kick) / p.health.grip() * if p.moving { 1.8 } else { 1.0 } * if p.crouch { 0.7 } else { 1.0 },
+        Some(w) if !w.melee() => p.spread(w),
         _ => 0.0,
     }
 }
@@ -892,6 +903,8 @@ fn me(p: &Player, r: &Rules, visible: f32, hint: Option<String>) -> Me {
         bag: p.bag.to_vec(),
         boards: p.has(Item::Boards) > 0,
         job: p.act.map(|a| a.job),
+        need: p.act.map_or(0.0, |a| a.need),
+        sight: p.sight,
         blow: p.blow.map(|b| b.left),
         muffled: p.armed().is_some_and(|t| t.muffler.is_some()),
         spread: spread(p, r),

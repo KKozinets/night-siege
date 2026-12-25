@@ -16,6 +16,7 @@ mod bodies;
 mod canvas;
 mod cars;
 mod chunks;
+mod clip;
 #[cfg(feature = "dev")]
 mod debug;
 mod decor;
@@ -54,6 +55,7 @@ mod menu;
 mod meter;
 mod mesher;
 mod mist;
+mod motion;
 mod music;
 mod plan;
 mod plane;
@@ -62,6 +64,7 @@ mod props;
 mod quality;
 mod quest;
 mod relief;
+mod rig;
 mod rebound;
 mod screens;
 mod sculpt;
@@ -81,6 +84,7 @@ mod touch;
 mod trace;
 mod trim;
 mod ui;
+mod usage;
 mod voice;
 mod water;
 mod weather;
@@ -268,7 +272,7 @@ fn main() -> AppExit {
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
-        .add_plugins(((quality::plugin, canvas::plugin), look::plugin, (chunks::plugin, horizon::plugin), (player::plugin, hands::plugin), (sky::plugin, (mist::plugin, storm::plugin), water::plugin, trace::plugin), bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
+        .add_plugins(((quality::plugin, rig::plugin, canvas::plugin), look::plugin, (chunks::plugin, horizon::plugin), (player::plugin, hands::plugin), (sky::plugin, (mist::plugin, storm::plugin), water::plugin, trace::plugin), bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
         .add_plugins((finale::plugin, signs::plugin, marks::plugin, list::plugin, dust::plugin, din::plugin, meter::plugin, plane::plugin, airfield::plugin, shade::plugin, beams::plugin, rebound::plugin))
         .insert_resource(settings::Open(args.tab))
         .add_plugins(touch::plugin(args.touch, args.notch))
