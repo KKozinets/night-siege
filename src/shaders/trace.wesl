@@ -253,7 +253,8 @@ fn near_slot(c: vec3<i32>, n: vec3<f32>) -> vec3<i32> {
     if n.x + n.y + n.z < 0.0 {
         side += 1;
     }
-    return vec3(WIDE_GLOW + (c.x & (NEAR_X - 1)), ((c.y % NEAR_Y) + NEAR_Y) % NEAR_Y + side * NEAR_Y, c.z & (NEAR_X - 1));
+    // Остаток берём от числа без знака: на остатке со знаком компилятор шейдеров NVIDIA (драйвер 610.88) падает вместе с игрой.
+    return vec3(WIDE_GLOW + (c.x & (NEAR_X - 1)), i32(u32(c.y + 4 * NEAR_Y) % u32(NEAR_Y)) + side * NEAR_Y, c.z & (NEAR_X - 1));
 }
 @if(GLOW)
 /// Свет в комнате у точки p с гранью, которая смотрит в сторону n. up — нормаль с рельефом.
