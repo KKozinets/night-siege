@@ -275,7 +275,7 @@ fn main() -> AppExit {
         .insert_resource(args.quality)
         .add_plugins(((quality::plugin, rig::plugin, canvas::plugin), look::plugin, (chunks::plugin, horizon::plugin), (player::plugin, hands::plugin), (sky::plugin, (mist::plugin, storm::plugin), water::plugin, trace::plugin), bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
         .add_plugins((finale::plugin, signs::plugin, marks::plugin, list::plugin, dust::plugin, din::plugin, meter::plugin, plane::plugin, airfield::plugin, shade::plugin, beams::plugin, rebound::plugin))
-        .insert_resource(settings::Open(args.tab))
+        .insert_resource(settings::Open(args.tab, args.more))
         .add_plugins(touch::plugin(args.touch, args.notch))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));

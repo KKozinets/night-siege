@@ -1,12 +1,8 @@
 //! Настройки графики: список для экрана настроек, готовые наборы, файл и применение к камере и окну.
 //!
-//! Экрану настроек хватает этого:
-//! ```ignore
-//! for o in Opt::ALL { o.name(); o.values(); quality.get(o); }   // строка, варианты, номер выбранного
-//! quality.set(o, k);                                            // или quality.shift(o, 1): следующий вариант, без перехода через край
-//! ```
-//! Изменение видно со следующего кадра, в файл оно попадает само. Выбор набора меняет остальные строки до `Opt::ANTIALIAS`,
-//! правка любой из них превращает набор в «Свой».
+//! Игрок видит набор и то, что от набора не зависит (`Opt::MORE`). Из чего набор состоит, на экране нет: эти строки меняют
+//! в `graphics.txt` или ключом `--set`, и тогда набор показывается как «Своё».
+//! Изменение видно со следующего кадра, в файл оно попадает само.
 use crate::{beams::Beams, player::Eye, rig::Fitted, shot::Shots};
 use bevy::{
     anti_alias::{smaa::Smaa, taa::TemporalAntiAliasing},
@@ -62,6 +58,8 @@ impl Opt {
         use Opt::*;
         [Preset, Scale, View, Shadows, Corners, Rays, Trace, Sky, Grass, Textures, Models, Edges, Fov, Bright, Window, Sync, Rate, Meter]
     };
+    /// Что открывает «Дополнительно» под набором.
+    pub const MORE: [Opt; 6] = [Opt::Window, Opt::Rate, Opt::Sync, Opt::Fov, Opt::Bright, Opt::Meter];
     /// Название строки.
     pub fn name(self) -> &'static str {
         match self {
@@ -88,7 +86,7 @@ impl Opt {
     /// Варианты по порядку.
     pub fn values(self) -> &'static [&'static str] {
         match self {
-            Opt::Preset => &["Низкое", "Среднее", "Высокое", "Предельное", "Своё"],
+            Opt::Preset => &["Низкое", "Среднее", "Высокое", "Ультра", "Своё"],
             Opt::Scale => &["Авто", "50%", "70%", "85%", "100%"],
             Opt::View => &["128 м", "160 м", "224 м", "288 м", "352 м", "512 м", "1024 м"],
             Opt::Shadows => &["Нет", "Грубые", "Чёткие", "Подробные"],
@@ -97,7 +95,7 @@ impl Opt {
             Opt::Trace => &["Нет", "Отражения", "Отражения и свет"],
             Opt::Sky => &["Простые", "Объёмные"],
             Opt::Grass => &["Нет", "Рядом", "Далеко", "Очень далеко"],
-            Opt::Textures => &["Простые", "Обычные", "Подробные", "Предельные"],
+            Opt::Textures => &["Простые", "Обычные", "Подробные", "Ультра"],
             Opt::Models => &["Обычные", "Подробные"],
             Opt::Edges => &["Нет", "Быстрое", "Плавное"],
             Opt::Fov => &["60°", "65°", "70°", "75°", "80°", "85°"],
@@ -111,9 +109,7 @@ impl Opt {
     /// Что стоит знать при выборе. Пусто — название говорит само.
     pub fn about(self) -> &'static str {
         match self {
-            Opt::Textures => "Сменятся в следующей партии. С простыми нет бликов и свечения, зато кадров больше.",
-            Opt::Trace => "Вода, лужи и стёкла отражают весь город. Нужна мощная видеокарта.",
-            Opt::Scale => "Меньше — больше кадров. Надписи остаются чёткими.",
+            Opt::Preset => "Текстуры сменятся в следующей партии.",
             Opt::Sync => "Без неё кадров больше, но картинка рвётся при повороте.",
             Opt::Meter => "Подробный показывает ещё время процессора и видеокарты и пишет замеры в game.log. Видеокарту измеряет после перезапуска игры.",
             _ => "",
@@ -187,7 +183,8 @@ impl Quality {
                 self.0[1..SET].copy_from_slice(p);
             }
         } else if (o as usize) < SET {
-            self.0[0] = PRESETS.iter().position(|p| self.0[1..SET] == *p).unwrap_or(OWN);
+            // Чёткость подбирается под экран и набор своим не делает.
+            self.0[0] = PRESETS.iter().position(|p| self.0[2..SET] == p[1..]).unwrap_or(OWN);
         }
     }
     /// На вариант дальше или ближе, у края остаётся на месте. «Своё» набором не выбирают.
@@ -270,6 +267,11 @@ impl Quality {
         (self.get(Opt::Bright) as f32 - 2.0) * 0.45
     }
 
+    /// Экспозиция камеры, пока глаз ни к чему не привыкает.
+    pub fn lift(&self) -> f32 {
+        self.exposure() + if self.grand() { 0.2 } else { 0.12 }
+    }
+
     fn text(&self) -> String {
         Opt::ALL.iter().map(|o| format!("{} {}\n", o.key(), self.get(*o))).collect()
     }
@@ -322,6 +324,8 @@ fn store(q: Res<Quality>, mut chosen: ResMut<Fitted>, mut was: Local<Option<Stri
     *was = Some(text);
 }
 
+/// Сияние вокруг яркого на «Ультра».
+pub const HALO: f32 = 0.07;
 /// Камера получает эффекты по настройкам.
 fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>, &mut Projection, &mut ColorGrading)>) {
     let (e, new, mut lens, mut grade) = eye.into_inner();
@@ -331,7 +335,7 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     if let Projection::Perspective(p) = &mut *lens {
         p.fov = q.fov();
     }
-    grade.global.exposure = q.exposure() + if q.grand() { 0.2 } else { 0.12 };
+    grade.global.exposure = q.lift();
     grade.global.post_saturation = 1.04;
     // Больше контраста — и ночью с фонариком тени становятся сплошь чёрными.
     (grade.midtones.contrast, grade.highlights.contrast) = (1.02, 1.03);
@@ -349,7 +353,7 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, Beams, DepthPrepass, NormalPrepass, MotionVectorPrepass)>().remove::<ScreenSpaceTransmission>();
     // Широкий диапазон яркости и свечение — это вдвое больший кадр и десяток проходов. Простому набору яркость сжимает шейдер.
     if q.rich() {
-        e.insert((Hdr, Bloom { intensity: if q.grand() { 0.07 } else { 0.09 }, ..Bloom::NATURAL }, ShadowFilteringMethod::Gaussian));
+        e.insert((Hdr, Bloom { intensity: if q.grand() { HALO } else { 0.09 }, ..Bloom::NATURAL }, ShadowFilteringMethod::Gaussian));
     } else {
         // Край тени по четырём соседним точкам карты вместо девяти выборок.
         e.insert(ShadowFilteringMethod::Hardware2x2);
@@ -368,7 +372,7 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
             e.insert(ScreenSpaceTransmission::default());
         }
     }
-    // На «Предельном» лучи считает свой проход, см. `mist`.
+    // На «Ультра» лучи считает свой проход, см. `mist`.
     if q.rays() && !q.grand() {
         e.insert(Beams::default());
     }
@@ -401,9 +405,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn careful_is_not_a_preset() {
+    fn careful_is_lighter_than_low() {
         let q = Quality::careful();
-        assert!(q.lightest() && q.get(Opt::Preset) == OWN && !Quality::preset(0).lightest());
+        assert!(q.lightest() && q.get(Opt::Preset) == 0 && !Quality::preset(0).lightest());
     }
 
     /// Телефон начинает с лёгкого набора и 30 кадров, а после вылета получает набор ещё легче.
@@ -429,6 +433,9 @@ mod tests {
         assert_eq!(q.get(Opt::Preset), OWN);
         q.shift(Opt::View, 1);
         assert_eq!(q.get(Opt::Preset), 2);
+        // Чёткость под экран набора не меняет.
+        q.set(Opt::Scale, 3);
+        assert_eq!((q.get(Opt::Preset), q.part()), (2, Some(0.85)));
         q.shift(Opt::Preset, 5);
         assert_eq!((q.get(Opt::Preset), q.reach()), (3, 32));
         q.shift(Opt::Fov, 1);

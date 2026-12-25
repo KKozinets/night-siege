@@ -239,9 +239,12 @@ pub enum Tab {
 /// Лист вкладки.
 #[derive(Component)]
 struct Leaf(Tab);
-/// Какая вкладка открыта.
+/// Остальная графика, кроме набора.
+#[derive(Component)]
+struct Extra;
+/// Какая вкладка открыта и раскрыто ли «Дополнительно».
 #[derive(Resource, Default)]
-pub struct Open(pub Tab);
+pub struct Open(pub Tab, pub bool);
 
 /// Содержимое экрана настроек по вкладкам. `keys` ведёт туда, где меняют клавиши: из меню и с паузы это разные страницы.
 pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts, keys: Press) {
@@ -283,48 +286,44 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts, keys: Press) {
     let graphic = |p: &mut ChildSpawnerCommands, all: &mut dyn Iterator<Item = Opt>| {
         for o in all {
             let about = o.about().trim_end_matches('.');
-            let note = |p: &mut ChildSpawnerCommands, node: Node| _ = p.spawn(node).with_child(text(f, about, 24.0, DIM));
             p.spawn(line()).with_children(|p| {
                 name(p, o.name());
                 steps(p, f, Value::Graphic(o), f.pick(230.0, 260.0), Press::Graphic(o, -1), Press::Graphic(o, 1));
-                if f.touch && !about.is_empty() {
-                    note(p, Node { margin: UiRect::left(px(24)), max_width: px(470), ..default() });
+                if !about.is_empty() {
+                    p.spawn(Node { margin: UiRect::left(px(24)), max_width: px(f.pick(900.0, 470.0)), ..default() }).with_child(text(f, about, 24.0, DIM));
                 }
             });
-            // Под мышью два столбца, и справа от ступеней места нет: пояснение под своей строкой.
-            if !f.touch && !about.is_empty() {
-                note(p, Node { max_width: px(660), margin: UiRect::top(px(-8)), flex_shrink: 0.0, ..default() });
-            }
         }
     };
     list(p, Tab::Graphic, &mut |p| {
-        let fit = item(f, if f.touch { "Подобрать под телефон" } else { "Подобрать под компьютер" }, 32.0, Press::Fit);
-        p.spawn(Node { flex_shrink: 0.0, margin: UiRect::bottom(px(f.pick(14.0, 0.0))), ..row(28.0) }).with_children(|p| {
-            p.spawn(fit);
-            p.spawn(Node { max_width: px(f.pick(1200.0, 860.0)), ..default() }).with_child((Value::Rig, text(f, "", 24.0, DIM)));
-        });
-        if f.touch {
-            // Окна, его развёртки и дорогих картинок на телефоне нет.
-            return graphic(p, &mut Opt::ALL.into_iter().filter(|o| !matches!(o, Opt::Window | Opt::Sync | Opt::Trace | Opt::Sky | Opt::Models)));
-        }
-        // Два столбца поровну: слева мир, справа подробности, камера и окно.
-        p.spawn(Node { column_gap: px(120), ..default() }).with_children(|p| {
-            for right in [false, true] {
-                p.spawn(Node { width: px(700), ..column(16.0) }).with_children(|p| graphic(p, &mut Opt::ALL.into_iter().filter(|o| (*o as usize >= Opt::Textures as usize) == right)));
-            }
+        graphic(p, &mut [Opt::Preset].into_iter());
+        p.spawn(Node { margin: UiRect::top(px(18)), flex_shrink: 0.0, ..default() }).with_child(item(f, "Дополнительно", 32.0, Press::More));
+        p.spawn((Extra, Node { display: Display::None, flex_shrink: 0.0, ..column(f.pick(16.0, 12.0)) })).with_children(|p| {
+            // Окна и его развёртки на телефоне нет.
+            graphic(p, &mut Opt::MORE.into_iter().filter(|o| !f.touch || !matches!(o, Opt::Window | Opt::Sync)));
+            p.spawn(Node { flex_shrink: 0.0, margin: UiRect::top(px(14)), ..row(28.0) }).with_children(|p| {
+                p.spawn(item(f, if f.touch { "Подобрать под телефон" } else { "Подобрать под компьютер" }, 32.0, Press::Fit));
+                p.spawn(Node { max_width: px(f.pick(1200.0, 860.0)), ..default() }).with_child((Value::Rig, text(f, "", 24.0, DIM)));
+            });
         });
     });
     p.spawn(crate::menu::low(f)).with_children(|p| escape(p, f, "Назад"));
 }
 
 fn turn(e: On<Activate>, all: Query<&Press>, mut open: ResMut<Open>) {
-    if let Ok(Press::Tab(tab)) = all.get(e.entity) {
-        open.0 = *tab;
+    match all.get(e.entity) {
+        // Другая вкладка сворачивает лишнее обратно.
+        Ok(Press::Tab(tab)) => *open = Open(*tab, false),
+        Ok(Press::More) => open.1 = !open.1,
+        _ => {}
     }
 }
-fn tabs(mut commands: Commands, open: Res<Open>, mut leaves: Query<(&Leaf, &mut Node)>, all: Query<(Entity, &Press, Has<Chosen>)>) {
+fn tabs(mut commands: Commands, open: Res<Open>, mut leaves: Query<(&Leaf, &mut Node), Without<Extra>>, mut extra: Query<&mut Node, With<Extra>>, all: Query<(Entity, &Press, Has<Chosen>)>) {
     for (l, mut n) in &mut leaves {
         show(&mut n, l.0 == open.0);
+    }
+    for mut n in &mut extra {
+        show(&mut n, open.1);
     }
     for (e, p, was) in &all {
         match *p {

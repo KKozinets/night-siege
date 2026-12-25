@@ -1,4 +1,4 @@
-//! Растения набора «Предельные»: дёрн, пучки травы, ветки и цветы в 1024 точки. Каждый стебель и лист — отдельная полоска.
+//! Растения набора «Ультра»: дёрн, пучки травы, ветки и цветы в 1024 точки. Каждый стебель и лист — отдельная полоска.
 use crate::textures::{Px, Rgb, cells, fbm, hash, mix, mul, noise, px, rgb, step};
 use std::{
     f32::consts::{PI, TAU},
@@ -108,7 +108,7 @@ fn sod(moss: bool) -> &'static Meadow {
     ALL[usize::from(moss)].get_or_init(|| {
         let s = 300 + u32::from(moss) * 20;
         let mut all = vec![];
-        let (a, b) = if moss { (rgb(0x3f5a30), rgb(0x6b8a4c)) } else { (rgb(0x43592a), rgb(0x738b45)) };
+        let (a, b) = if moss { (rgb(0x3f5a30), rgb(0x6b8a4c)) } else { (rgb(0x4a6824), rgb(0x86a43f)) };
         for k in 0..if moss { 620 } else { 2100 } {
             let r = |j: i32| hash(k, j, s);
             let (cx, cy, size) = (r(0), r(1), 0.6 + 0.7 * r(2));
@@ -178,7 +178,7 @@ pub fn tuft(u: f32, v: f32) -> Px {
             let long = (0.97 - 0.62 * r(1)) * (1.0 - 0.45 * out.abs()) - foot;
             let lean = out * 0.75 + (r(2) - 0.5) * 0.4;
             let (a, bend) = (lean * 0.42, lean * 0.42);
-            let c = mix(mix(rgb(0x3d5530), rgb(0x6f8a48), r(4)), rgb(0x9a8f5e), step(0.78, 0.88, r(3)) * 0.8);
+            let c = mix(mix(rgb(0x4a6c24), rgb(0x8aa83f), r(4)), rgb(0xa8a058), step(0.86, 0.94, r(3)) * 0.7);
             let (root, dir) = ([0.5 + out * 0.46, 1.0 - foot], rise(a));
             all.push(Blade { at: root, dir, long, wide: 0.0052 + 0.0042 * r(5), bend, ink: c, top: r(7), form: Form::Stem });
             if k % 9 == 0 {
@@ -193,11 +193,20 @@ pub fn tuft(u: f32, v: f32) -> Px {
             let a = (r(0) - 0.5) * 2.3;
             all.push(Blade { at: [0.5 + (r(1) - 0.5) * 0.4, 0.985 - 0.05 * r(2)], dir: rise(a), long: 0.12 + 0.12 * r(3), wide: 0.014 + 0.008 * r(4), bend: a * 0.25, ink: mix(rgb(0x37502b), rgb(0x5c7a3c), r(5)), top: 0.4 + 0.5 * r(6), form: Form::Leaf });
         }
+        // Жёлтые головки сурепки и лютика среди стеблей.
+        for k in 0..5 {
+            let r = |j: i32| hash(k, j, 342);
+            let at = [0.5 + (r(0) - 0.5) * 0.7, 0.30 + 0.34 * r(1)];
+            all.push(Blade { at: [at[0], at[1] + 0.01], dir: [0.0, 1.0], long: 0.97 - at[1], wide: 0.0035, bend: (r(2) - 0.5) * 0.2, ink: rgb(0x6f8f3a), top: 0.5, form: Form::Stem });
+            for i in 0..5 {
+                all.push(Blade { at, dir: arrow((i as f32 + r(3)) / 5.0 * TAU), long: 0.021, wide: 0.0085, bend: 0.0, ink: mix(rgb(0xc9a81e), rgb(0xe0c93a), r(4)), top: 1.0, form: Form::Leaf });
+            }
+        }
         Meadow::new(48, all, false)
     });
-    let Some(Hit { b, t, w }) = m.at(u, v) else { return void(0x4d6534) };
+    let Some(Hit { b, t, w }) = m.at(u, v) else { return void(0x5f7f2e) };
     // Сверху стебель желтеет, посередине жилка.
-    let c = mix(b.ink, rgb(0x9da05a), 0.35 * t * t);
+    let c = if b.form == Form::Leaf && b.top == 1.0 { b.ink } else { mix(b.ink, rgb(0xa9b254), 0.30 * t * t) };
     let vein = 1.0 - 0.22 * step(0.22, 0.0, w.abs());
     let deep = 0.62 + 0.38 * step(0.0, 0.35, 1.0 - v) + 0.18 * (b.top - 0.5);
     px(mul(c, vein * (0.96 + 0.14 * w) * deep), (1.0 - w * w) * 0.006, 0.7)
@@ -208,21 +217,23 @@ pub fn sprig(u: f32, v: f32) -> Px {
     static ALL: OnceLock<Meadow> = OnceLock::new();
     let m = ALL.get_or_init(|| {
         let mut all = vec![];
-        for k in 0..15 {
+        // Прутики ветвятся как попало, а не звездой из середины: иначе крона складывается из одинаковых розеток.
+        for k in 0..9 {
             let r = |j: i32| hash(k, j, 350);
-            let a = (k as f32 + r(0) * 0.8) / 15.0 * TAU;
-            let (dir, long, bend) = (arrow(a), 0.30 + 0.16 * r(1), (r(2) - 0.5) * 0.4);
-            all.push(Blade { at: [0.5, 0.5], dir, long, wide: 0.0045, bend, ink: rgb(0x4a3a29), top: 0.35, form: Form::Stem });
-            for j in 0..19 {
-                let q = |i: i32| hash(k * 32 + j, i, 351);
-                let side = if j % 2 == 0 { 1.0 } else { -1.0 };
-                let t = 0.12 + j as f32 * 0.050;
-                let at: [f32; 2] = std::array::from_fn(|i| 0.5 + dir[i] * long * t + [-dir[1], dir[0]][i] * bend * long * t * t);
-                let g = a + side * (0.55 + 0.75 * q(0)) + bend * t;
-                let c = mix(rgb(0x3a5424), rgb(0x6c8640), q(1));
-                let c = if q(2) > 0.965 { mix(c, rgb(0x9a8a3e), 0.7) } else { c };
-                all.push(Blade { at, dir: arrow(g), long: 0.046 + 0.022 * q(3), wide: 0.0110 + 0.0055 * q(4), bend: (q(5) - 0.5) * 0.5, ink: mul(c, 0.72 + 0.45 * t), top: 0.4 + 0.6 * q(6), form: Form::Saw });
-            }
+            let (a, far) = (r(0) * TAU, 0.22 * r(1));
+            let at = [0.5 + far * a.cos(), 0.5 + far * a.sin()];
+            all.push(Blade { at, dir: arrow(a + (r(2) - 0.5) * 2.4), long: 0.16 + 0.10 * r(3), wide: 0.0040, bend: (r(4) - 0.5) * 0.6, ink: rgb(0x4a3a29), top: 0.3, form: Form::Stem });
+        }
+        // Листья гроздьями, к краю реже: край рваный, внутри просветы.
+        for k in 0..430 {
+            let q = |i: i32| hash(k, i, 351);
+            let bunch = |i: i32| hash(k % 23, i, 352);
+            let (a, far) = (bunch(0) * TAU, 0.36 * bunch(1).sqrt());
+            let (b, off) = (q(0) * TAU, 0.105 * q(1).sqrt());
+            let at = [0.5 + far * a.cos() + off * b.cos(), 0.5 + far * a.sin() + off * b.sin()];
+            let c = mix(rgb(0x426420), rgb(0x86a340), q(2));
+            let c = if q(3) > 0.975 { mix(c, rgb(0xb3a546), 0.6) } else { c };
+            all.push(Blade { at: at.map(|v| v.clamp(0.05, 0.95)), dir: arrow(b + (q(4) - 0.5) * 2.6), long: 0.036 + 0.018 * q(5), wide: 0.0090 + 0.0045 * q(6), bend: (q(7) - 0.5) * 0.5, ink: mul(c, 0.80 + 0.30 * bunch(2)), top: 0.4 + 0.6 * q(8), form: Form::Saw });
         }
         Meadow::new(40, all, false)
     });
@@ -247,7 +258,7 @@ pub enum Crown {
 pub fn crown(u: f32, v: f32, kind: Crown) -> Px {
     static ALL: [OnceLock<Meadow>; 3] = [const { OnceLock::new() }; 3];
     let (a, b) = match kind {
-        Crown::Leaves => (rgb(0x33501f), rgb(0x69813c)),
+        Crown::Leaves => (rgb(0x3b5b1f), rgb(0x83a040)),
         Crown::Pine => (rgb(0x213a27), rgb(0x4d7048)),
         Crown::Hedge => (rgb(0x2c4322), rgb(0x587539)),
     };

@@ -9,7 +9,7 @@
 //! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--fight 40` (бой: вокруг столько живых тел, человек палит без остановки; `--steps` шагов до первого кадра, потом все кадры `--wait` и `--frames`; оружие даёт `--hold`), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0:0.11` (который из ударов этим оружием и секунда от его начала; у стреляющего — от выстрела), `--busy reload:0.4` (перезаряжает или перелезает, `vault`, на этой доле; с именем предмета, `Water:0.4`, использует его), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят, 6 и 7 вплотную, по четыре), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--clip 30:2.5 --do 0.2:reload` — раскадровка движений рук по сценарию, см. `clip`.
 //! `--strip 5.5` (на полосе убрано пять вещей, шестая сдвинута наполовину), `--plane 0..3` (самолёт под чехлом, собран, холодный мотор, прогрет и горят прожекторы), `--wait 60` (кадров на движение перед снимком).
-//! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`, `mind`), `--quality 0..3` — набор настроек графики,
+//! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`, `more` — графика с раскрытым «Дополнительно»), `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
 //! `--film 31.5` — кадр финальной сцены на этой секунде. Без снимков `--finale` играет всю сцену, `--finale 31.5` — с этой секунды.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
@@ -118,6 +118,7 @@ pub struct Args {
     pub notch: f32,
     /// Вкладка настроек под пальцами, для снимков.
     pub tab: Tab,
+    pub more: bool,
     pub shots: Vec<Shot>,
     /// Показать финальную сцену с этой секунды.
     pub reel: Option<f32>,
@@ -127,7 +128,7 @@ pub struct Args {
 pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = args.peekable();
     let (mut seed, mut town, mut size, mut quality, mut extra, mut shots) = (None, sim::Size::default(), (1280, 720), Quality::default(), Vec::<(Opt, usize)>::new(), Vec::<Shot>::new());
-    let (mut touch, mut phone, mut notch, mut tab) = (cfg!(target_os = "android"), false, 0.0, Tab::Sound);
+    let (mut touch, mut phone, mut notch, mut tab, mut more) = (cfg!(target_os = "android"), false, 0.0, Tab::Sound, false);
     let mut reel = None;
     let thing = |k: &str, v: String| sim::ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == v).ok_or(format!("{k}: нет предмета {v}"));
     while let Some(k) = a.next() {
@@ -161,7 +162,11 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     "sound" => Tab::Sound,
                     "hands" => Tab::Hands,
                     "graphic" => Tab::Graphic,
-                    v => return Err(format!("--tab: sound, hands или graphic, а не {v}")),
+                    "more" => {
+                        more = true;
+                        Tab::Graphic
+                    }
+                    v => return Err(format!("--tab: sound, hands, graphic или more, а не {v}")),
                 };
                 continue;
             }
@@ -301,7 +306,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         }
     }
     extra.into_iter().for_each(|(o, k)| quality.set(o, k));
-    Ok(Args { seed, town, size, quality, touch, phone, notch, tab, shots, reel })
+    Ok(Args { seed, town, size, quality, touch, phone, notch, tab, more, shots, reel })
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.

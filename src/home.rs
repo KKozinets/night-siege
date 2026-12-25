@@ -508,18 +508,30 @@ fn table(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, kind: Use, set: u32, ow
         }
         k.slab([0.12, 0.42, 0.19], [0.88, 0.7, 0.205], Ink::Tex(L::Veneer), 0);
     } else {
-        k.soft([x0, 0.725, z0], [x1, top, z1], 0.01, wood, 0);
+        k.soft([x0, 0.725, z0], [x1, top, z1], if k.fine { 0.012 } else { 0.01 }, wood, 0);
         k.slab([x0 + 0.07, 0.63, z0 + 0.07], [x1 - 0.07, 0.725, z1 - 0.07], wood, TOP);
         for (x, z, a, b) in [(0.10, 0.10, 3, 2), (0.90, 0.10, 1, 2), (0.10, 0.90, 3, 0), (0.90, 0.90, 1, 0)] {
             if link[a] || link[b] {
                 continue;
             }
             k.slab([x - 0.04, 0.5, z - 0.04], [x + 0.04, 0.725, z + 0.04], wood, TOP);
-            k.lathe(x, z, &[(0.022, 0.0), (0.03, 0.12), (0.022, 0.18), (0.038, 0.42), (0.03, 0.5)], 7, wood);
+            if k.fine {
+                // Точёная ножка: пятка, перехваты, пояски.
+                k.lathe(x, z, &[(0.017, 0.0), (0.021, 0.015), (0.025, 0.05), (0.018, 0.075), (0.018, 0.085), (0.026, 0.10), (0.026, 0.115), (0.019, 0.13), (0.024, 0.20), (0.034, 0.36), (0.037, 0.41), (0.033, 0.445), (0.024, 0.46), (0.024, 0.468), (0.035, 0.48), (0.035, 0.50)], 14, wood);
+            } else {
+                k.lathe(x, z, &[(0.022, 0.0), (0.03, 0.12), (0.022, 0.18), (0.038, 0.42), (0.03, 0.5)], 7, wood);
+            }
         }
-        if form == 1 && lone {
+        let cloth = Ink::Tex([L::DrapeB, L::Sheet, L::BlanketB, L::DrapeA][(set >> 5) as usize & 3]);
+        if k.fine && lone && form == 0 {
+            // Ящик для ложек.
+            k.slab([0.30, 0.645, 0.885], [0.70, 0.715, 0.900], wood, BACK);
+            k.lathe(0.5, 0.905, &[(0.011, 0.672), (0.013, 0.68), (0.011, 0.688), (0.0, 0.69)], 10, Ink::Flat(BRASS));
+        }
+        if form == 1 && lone && k.fine {
+            tablecloth(k, top, set, cloth);
+        } else if form == 1 && lone {
             // Скатерть с фестонами по краю.
-            let cloth = Ink::Tex([L::DrapeB, L::Sheet, L::BlanketB, L::DrapeA][(set >> 5) as usize & 3]);
             k.put([[0.01, top + 0.006, 0.99], [0.99, top + 0.006, 0.99], [0.99, top + 0.006, 0.01], [0.01, top + 0.006, 0.01]], [[0.0, 1.0, 0.0]; 4], cloth);
             let rim = |t: f32| -> V3 {
                 let (i, f) = ((t as usize) & 3, t.fract());
@@ -1549,7 +1561,145 @@ fn remains(k: &mut Kit, h: u32, o: Doors) {
     }
 }
 
+/// Плоские кольца лицом вверх: радиус и высота по точкам от края к середине.
+fn rings(k: &mut Kit, x: f32, z: f32, line: &[(f32, f32)], n: usize, ink: Ink) {
+    let rows: Vec<Vec<V3>> = line.iter().map(|&(r, y)| (0..=n).map(|i| {
+        let (s, c) = (i as f32 / n as f32 * TAU).sin_cos();
+        [x + c * r, y, z + s * r]
+    }).collect()).collect();
+    k.skin(&rows, Out::To([0.0, 1.0, 0.0]), ink);
+}
+/// Плита для «Ультра»: чугунные блины с кольцами или газовые горелки под решёткой, бортик, ручки с рисками, дверца с щелью и рамой.
+fn range(k: &mut Kit, set: u32, own: u32) {
+    let ink = if set & 3 == 0 { Ink::Flat(CREAM) } else { Ink::Tex(L::Enamel) };
+    let (steel, black, iron) = (Ink::Flat(CHROME), Ink::Flat(BLACK), Ink::Flat(RUBBER));
+    k.slab([0.08, 0.05, 0.05], [0.92, 0.87, 0.80], ink, TOP | FRONT);
+    k.slab([0.10, 0.0, 0.08], [0.90, 0.05, 0.74], black, TOP | DOWN);
+    // За дверцами темно: по краям видна щель.
+    k.sheet([0.08, 0.05], [0.92, 0.87], 0.80, black);
+    k.soft([0.088, 0.205, 0.803], [0.912, 0.685, 0.836], 0.012, ink, BACK);
+    k.soft([0.088, 0.055, 0.803], [0.912, 0.195, 0.830], 0.012, ink, BACK);
+    k.slab([0.40, 0.165, 0.830], [0.60, 0.177, 0.842], steel, BACK);
+    // Окно духовки в стальной раме, за стеклом решётка.
+    for (lo, hi) in [([0.19, 0.27], [0.81, 0.285]), ([0.19, 0.545], [0.81, 0.56]), ([0.19, 0.285], [0.205, 0.545]), ([0.795, 0.285], [0.81, 0.545])] {
+        k.slab([lo[0], lo[1], 0.836], [hi[0], hi[1], 0.842], steel, BACK);
+    }
+    k.sheet([0.205, 0.285], [0.795, 0.545], 0.837, Ink::Flat(SCREEN));
+    for y in [0.36, 0.45] {
+        k.sheet([0.215, y], [0.785, y + 0.004], 0.8375, Ink::Flat(DARK));
+    }
+    k.rod([0.17, 0.625, 0.878], [0.83, 0.625, 0.878], 0.011, 12, steel);
+    for x in [0.2, 0.8] {
+        k.cone([x, 0.625, 0.834], [x, 0.625, 0.878], 0.013, 0.008, 8, steel);
+    }
+    // Панель с ручками: юбка, барабан, гребень и риска над каждой.
+    k.soft([0.08, 0.698, 0.79], [0.92, 0.872, 0.845], 0.014, ink, BACK);
+    let grip = if set >> 2 & 1 == 0 { black } else { Ink::Flat(MILK) };
+    for i in 0..5 {
+        let (x, y) = (0.20 + i as f32 * 0.15, 0.775);
+        k.cone([x, y, 0.845], [x, y, 0.850], 0.033, 0.031, 16, steel);
+        disc_z(k, [x, y, 0.850], 0.031, steel);
+        k.cone([x, y, 0.850], [x, y, 0.868], 0.025, 0.021, 16, grip);
+        disc_z(k, [x, y, 0.868], 0.021, grip);
+        // Одну забыли повёрнутой.
+        let (s, q) = if (own >> 3 & 7) as usize == i { (0.75, 0.66) } else { (0.0f32, 1.0f32) };
+        let at = |a: f32, b: f32, z: f32| [x + a * q + b * s, y - a * s + b * q, z];
+        let (w, h) = (0.0055, 0.021);
+        k.flat([at(-w, -h, 0.884), at(w, -h, 0.884), at(w, h, 0.884), at(-w, h, 0.884)], [0.0, 0.0, 1.0], grip);
+        k.flat([at(-w, -h, 0.866), at(-w, h, 0.866), at(-w, h, 0.884), at(-w, -h, 0.884)], [-q, s, 0.0], grip);
+        k.flat([at(w, -h, 0.866), at(w, h, 0.866), at(w, h, 0.884), at(w, -h, 0.884)], [q, -s, 0.0], grip);
+        k.flat([at(-w, h, 0.866), at(w, h, 0.866), at(w, h, 0.884), at(-w, h, 0.884)], [s, q, 0.0], grip);
+        k.sheet([x - 0.002, y + 0.040], [x + 0.002, y + 0.054], 0.8455, black);
+    }
+    // Стол плиты утоплен, по краю бортик: пролитое не стекает.
+    k.slab([0.08, 0.86, 0.05], [0.92, 0.873, 0.845], ink, DOWN | FRONT);
+    for (lo, hi) in [([0.08, 0.05], [0.92, 0.074]), ([0.08, 0.815], [0.92, 0.845]), ([0.08, 0.074], [0.104, 0.815]), ([0.896, 0.074], [0.92, 0.815])] {
+        k.soft([lo[0], 0.866, lo[1]], [hi[0], 0.886, hi[1]], 0.011, ink, DOWN);
+    }
+    let gas = set >> 3 & 1 == 0;
+    for (i, (x, z)) in [(0.305, 0.26), (0.695, 0.26), (0.305, 0.63), (0.695, 0.63)].into_iter().enumerate() {
+        let lid = if gas {
+            // Чаша, рассекатель с прорезями, крышка и решётка на ножках.
+            rings(k, x, z, &[(0.085, 0.873), (0.082, 0.878), (0.07, 0.878), (0.052, 0.8745), (0.0, 0.8745)], 20, steel);
+            let r = if i % 3 == 0 { 0.046 } else { 0.036 };
+            k.lathe(x, z, &[(r, 0.8745), (r, 0.892), (r - 0.004, 0.894), (0.0, 0.894)], 18, Ink::Flat(TIN));
+            for j in 0..12 {
+                let (s, q) = (j as f32 / 12.0 * TAU).sin_cos();
+                k.rod([x + q * (r - 0.004), 0.887, z + s * (r - 0.004)], [x + q * (r + 0.0015), 0.887, z + s * (r + 0.0015)], 0.0028, 4, black);
+            }
+            k.lathe(x, z, &[(r - 0.006, 0.894), (r - 0.005, 0.899), (r - 0.010, 0.902), (0.0, 0.9025)], 18, iron);
+            let (a, y) = (0.150, 0.912);
+            for (p, q) in [([-a, -a], [a, -a]), ([a, -a], [a, a]), ([a, a], [-a, a]), ([-a, a], [-a, -a])] {
+                k.rod([x + p[0], y, z + p[1]], [x + q[0], y, z + q[1]], 0.0055, 6, iron);
+                k.rod([x + p[0], 0.873, z + p[1]], [x + p[0], y + 0.004, z + p[1]], 0.006, 6, iron);
+                let m = [(p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5];
+                k.rod([x + m[0], y, z + m[1]], [x + m[0] * 0.27, y + 0.002, z + m[1] * 0.27], 0.0055, 6, iron);
+            }
+            0.918
+        } else {
+            // Блин в стальном кольце, на чугуне проточки.
+            let r = if i % 3 == 0 { 0.112 } else { 0.092 };
+            rings(k, x, z, &[(r + 0.014, 0.873), (r + 0.012, 0.879), (r + 0.004, 0.880), (r + 0.001, 0.876)], 28, steel);
+            k.lathe(x, z, &[(r, 0.874), (r, 0.888), (r - 0.004, 0.892)], 28, iron);
+            for (a, b) in [(r - 0.004, r * 0.78), (r * 0.75, r * 0.58), (r * 0.55, r * 0.36)] {
+                rings(k, x, z, &[(a, 0.892), (b, 0.892)], 28, iron);
+                rings(k, x, z, &[(b, 0.892), (b - 0.0012, 0.8895), (b - r * 0.03, 0.892)], 28, black);
+            }
+            k.disc([x, 0.8895, z], r * 0.33, 16, true, if i == 1 { Ink::Flat(WINE) } else { black });
+            0.892
+        };
+        let h = hash([own as i32, i as i32, 5], 3);
+        if h.is_multiple_of(4) {
+            stuff(k, if h >> 4 & 1 == 0 { 9 } else { 10 }, [x, lid, z], h >> 6);
+        }
+    }
+    // Крышка откинута к стене на двух петлях.
+    k.soft([0.09, 0.895, 0.022], [0.91, 1.25, 0.046], 0.011, ink, 0);
+    for x in [0.2, 0.8] {
+        k.rod([x - 0.03, 0.888, 0.040], [x + 0.03, 0.888, 0.040], 0.010, 8, steel);
+    }
+}
+
+/// Скатерть для «Ультра»: ткань перегибается через край стола и висит складками, углы свисают ниже.
+fn tablecloth(k: &mut Kit, top: f32, set: u32, cloth: Ink) {
+    const SIDE: usize = 20;
+    // Обход края: сторона, скруглённый угол и так четыре раза. Точка, наружу и насколько это угол.
+    let rim: Vec<([f32; 2], [f32; 2], f32)> = (0..=SIDE * 4)
+        .map(|i| {
+            let (n, f) = (i / SIDE % 4, (i % SIDE) as f32 / SIDE as f32);
+            let (half, r) = (0.482, 0.05);
+            // От середины стороны до середины следующей.
+            let t = (f - 0.5) * 2.0;
+            let turn = ((t.abs() - 0.86) / 0.14).max(0.0) * t.signum();
+            let (s, q) = (turn * TAU / 8.0).sin_cos();
+            let along = t.clamp(-0.86, 0.86) / 0.86 * (half - r) + s * r;
+            let (p, o) = ([along, half - r + q * r], [s, q]);
+            let spin = |v: [f32; 2]| (0..n).fold(v, |v, _| [v[1], -v[0]]);
+            (spin(p), spin(o), t.abs().powi(6))
+        })
+        .collect();
+    let wave = |i: usize| {
+        let a = i as f32 / (SIDE * 4) as f32 * TAU;
+        0.6 * (a * 14.0 + (set & 7) as f32).sin() + 0.4 * (a * 9.0 + 1.3).sin()
+    };
+    let row = |down: f32, out: f32, fold: f32| -> Vec<V3> {
+        rim.iter().enumerate().map(|(i, (p, o, corner))| {
+            let d = out + fold * wave(i) + 0.012 * corner * (down * 5.0);
+            [0.5 + p[0] + o[0] * d, top + 0.005 - down * (1.0 + 0.30 * corner), 0.5 + p[1] + o[1] * d]
+        }).collect()
+    };
+    let hem = row(0.0, -0.012, 0.0);
+    // Верх веером из середины: край у него тот же, что у складок.
+    for w in hem.windows(3).step_by(2) {
+        k.put([[0.5, top + 0.005, 0.5], w[0], w[1], w[2]], [[0.0, 1.0, 0.0]; 4], cloth);
+    }
+    k.skin(&[hem, row(0.004, -0.002, 0.0), row(0.018, 0.004, 0.001), row(0.08, 0.010, 0.006), row(0.16, 0.017, 0.012), row(0.235, 0.022, 0.017)], Out::From([0.5, top - 0.15, 0.5]), cloth);
+}
+
 fn stove(k: &mut Kit, set: u32, own: u32) {
+    if k.fine {
+        return range(k, set, own);
+    }
     let ink = if set & 3 == 0 { Ink::Flat(CREAM) } else { Ink::Tex(L::Enamel) };
     let (steel, black) = (Ink::Flat(CHROME), Ink::Flat(BLACK));
     k.soft([0.08, 0.05, 0.05], [0.92, 0.87, 0.80], 0.012, ink, TOP);
@@ -1854,10 +2004,9 @@ mod tests {
                             B::Air
                         }
                     };
-                    let v = furnish(b, at, &get, None, Mark::Shut, false);
-                    assert!(!v.is_empty(), "{b:?} пропал");
-                    for q in &v {
-                        for p in q.at {
+                    for v in [false, true].map(|fine| furnish(b, at, &get, None, Mark::Shut, fine)) {
+                        assert!(!v.is_empty(), "{b:?} пропал");
+                        for p in v.iter().flat_map(|q| q.at) {
                             let long = matches!(b, B::Bed | B::Bath);
                             let hi = |a: usize| if long { d[a].max(0) as f32 } else { 0.0 } + 1.07;
                             let lo = |a: usize| if long { d[a].min(0) as f32 } else { 0.0 } - 0.07;

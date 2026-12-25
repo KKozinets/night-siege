@@ -7,7 +7,7 @@ import bevy_pbr::render::{
 @if(TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
 
 import night_siege::shaders::heaven::{Sky, dome, overcast, hash2, noise2};
-@if(GRAND) import night_siege::shaders::heaven::{Air, Vault, veil, afar, aloft, laid};
+@if(GRAND) import night_siege::shaders::heaven::{Air, HUB, Vault, veil, afar, aloft, laid};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Sky;
 
@@ -102,10 +102,11 @@ fn grand(d: vec3<f32>) -> vec3<f32> {
         c = moon(d, c);
     }
     if d.y > 0.001 {
-        var m = aloft(d, vault, clouds, clouds_sampler, time);
+        let home = view.world_position.xz - HUB;
+        var m = aloft(d, home, vault, clouds, clouds_sampler, time);
         if m.a < 0.995 {
             // Мелкие клочья по краям: на карте их не удержать, точка карты крупнее точки экрана.
-            let spot = d * afar(d, vault.more.y) + vec3(vault.wind.z, 0.0, vault.wind.w) * time;
+            let spot = d * afar(d, vault.more.y) + vec3(home.x, 0.0, home.y) + vec3(vault.wind.z, 0.0, vault.wind.w) * time;
             let near = smoothstep(0.03, 0.15, d.y);
             // Мельче точки экрана комков не нужно: у горизонта они сложились бы в штриховку.
             let grade = vec3(0.42, 0.34 * smoothstep(0.10, 0.34, d.y), 0.24 * smoothstep(0.25, 0.60, d.y));

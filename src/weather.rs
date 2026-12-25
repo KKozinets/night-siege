@@ -168,7 +168,7 @@ pub fn follow(mut commands: Commands, (s, film, q): (Res<Session>, Res<crate::fi
 fn rain(s: Res<Session>, g: Res<Gloom>, q: Res<Quality>, time: Res<Time>, eye: Single<(&Transform, &DistanceFog), With<Eye>>, mut shower: Single<(&mut Shower, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility), Without<Eye>>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let (shower, mesh, look, at, seen) = &mut *shower;
     let rich = usize::from(q.rich());
-    // На «Предельном» капли ставит видеокарта, см. `storm`.
+    // На «Ультра» капли ставит видеокарта, см. `storm`.
     let n = if q.grand() { 0 } else { (DROPS[rich] as f32 * g.rain) as usize };
     if n == 0 {
         seen.set_if_neq(Visibility::Hidden);

@@ -12,6 +12,7 @@ import bevy_pbr::render::{
 };
 @if(SCENE && !WET) import bevy_pbr::render::mesh_view_bindings::{view_transmission_texture, view_transmission_sampler};
 import night_siege::shaders::heaven::{Air, Sky, dome, murk, overcast, veil};
+@if(GLOW) import night_siege::shaders::heaven::{HUB, adrift, chart};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var colors: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var colors_sampler: sampler;
@@ -39,6 +40,8 @@ const ROWS: i32 = 20;
 @if(GLOW) @group(constants::MATERIAL_BIND_GROUP) @binding(122) var glow: texture_3d<f32>;
 /// Ближний объём лежит в той же текстуре справа от дальнего: клетки по метру вокруг глаз, см. near.wesl.
 const NEAR_X: i32 = 64;
+/// Карта облаков из mist.rs, та же, что на небе.
+@if(GLOW) @group(constants::MATERIAL_BIND_GROUP) @binding(108) var clouds: texture_2d_array<f32>;
 const NEAR_Y: i32 = 24;
 const WIDE_GLOW: i32 = WIDE / STEP;
 
@@ -73,7 +76,7 @@ fn heaven(d: vec3<f32>) -> vec3<f32> {
     return overcast(dome(up, sky), up, sky, globals.time, 4) + vec3(0.75, 0.82, 0.95) * (smoothstep(0.99955, 0.9997, moon) * 1.4 + pow(moon, 300.0) * 0.12) * sky.moon.w;
 }
 
-/// Воздух «Предельного» лежит в полях обычного тумана: какое где, см. `Weave::fog` в mist.rs.
+/// Воздух «Ультра» лежит в полях обычного тумана: какое где, см. `Weave::fog` в mist.rs.
 fn weave() -> Air {
     return Air(fog.be.x, fog.be.y, fog.be.z, fog.directional_light_exponent, fog.directional_light_color.a);
 }
@@ -229,6 +232,38 @@ fn sunlit(o: vec3<f32>, d: vec3<f32>, far: f32, steps: i32) -> f32 {
 }
 
 @if(GLOW)
+/// Сколько света проходит сквозь облака в одном слое карты.
+fn thin(d: vec3<f32>, layer: f32) -> f32 {
+    let size = vec2<i32>(textureDimensions(clouds));
+    let q = chart(d) * vec2<f32>(size) - 0.5;
+    let i = vec2<i32>(floor(q));
+    let f = fract(q);
+    var k: vec4<f32>;
+    for (var n = 0; n < 4; n++) {
+        k[n] = textureLoad(clouds, clamp(i + vec2(n & 1, n >> 1u), vec2(0), size - 1), i32(layer), 0).a;
+    }
+    return mix(mix(k.x, k.y, f.x), mix(k.z, k.w, f.x), f.y);
+}
+@if(GLOW)
+/// Сколько солнца доходит до точки p мимо облаков. Тень ложится от того самого облака, которое видно на небе.
+fn shaded(p: vec3<f32>) -> f32 {
+    let l = lights.directional_lights[0].direction_to_light;
+    let band = textureLoad(facts, vec2(9, 1), 0);
+    let wind = textureLoad(facts, vec2(10, 1), 0);
+    let more = textureLoad(facts, vec2(11, 1), 0);
+    // В пасмурную погоду солнце убавлено для всего города сразу, а луна слабее фонарика.
+    let part = (1.0 - more.y) * saturate((globals.time - more.z) / 1.5) * smoothstep(1000.0, 4000.0, dot(lights.directional_lights[0].color.rgb, vec3(0.3333)));
+    if part <= 0.0 || l.y < 0.03 {
+        return 1.0;
+    }
+    let home = p.xz - HUB - p.y * l.xz / l.y;
+    let a = thin(adrift(l, home + wind.zw * (globals.time - wind.x), more.y), band.x);
+    let b = thin(adrift(l, home + wind.zw * (globals.time - wind.y), more.y), band.y);
+    let open = mix(a, b, saturate((globals.time - band.z) / max(band.w, 0.001)));
+    return mix(1.0, 0.22 + 0.78 * smoothstep(0.0, 0.75, open), part);
+}
+
+@if(GLOW)
 /// Свет от стен и земли у точки p, a — сколько неба видно: 1 — столько же, сколько в чистом поле.
 fn glow_at(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let q = (p + n * 2.0) / f32(STEP);
@@ -295,12 +330,16 @@ fn near_at(p: vec3<f32>, n: vec3<f32>, up: vec3<f32>) -> vec4<f32> {
 
 @if(GLOW)
 /// Глаз в комнате привыкает к полутьме: слабый свет виден сильнее, у окна почти как есть. base — свет под открытым небом.
+/// Днём привыкает весь глаз сразу (`sky::adapt` поднимает экспозицию): окно слепит, а углы остаются темнее. Здесь — только остаток.
+/// Ночью экспозиция прежняя, и всю работу делает эта кривая.
 fn indoors(c: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
     let full = max(dot(base, vec3(0.3333)), 0.00001);
     let k = clamp(dot(c, vec3(0.3333)) / full, 0.003, 1.0);
     // Ночью без фонарика мебель и дверь должны угадываться: глаз привык, и полная чернота только мешает играть.
     let least = clamp(0.010 / full, 0.03, 0.45);
-    return c * pow(k, -0.58) * mix(2.15, 1.0, k) + base * least;
+    let night = pow(k, -0.58) * mix(2.15, 1.0, k);
+    let day = pow(k, -0.34) * mix(1.65, 1.0, k);
+    return c * mix(night, day, smoothstep(0.06, 0.45, full)) + base * least;
 }
 
 fn roofless(c: vec3<i32>) -> bool {

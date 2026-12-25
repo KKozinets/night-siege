@@ -82,6 +82,12 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let o = vec3<f32>(c) + 0.5;
     // Небо светит столько же, сколько общий свет на улице, у земли чуть теплее.
     let sky = lights.ambient_color.rgb * 0.46 * view.exposure;
+    // У солнца небо ярче и его цвета, напротив темнее: окно на закат и окно на север освещают комнату по-разному.
+    let to_sun = lights.directional_lights[0].direction_to_light;
+    let beam = lights.directional_lights[0].color.rgb;
+    let gray = max(dot(beam, vec3(0.3333)), 0.0001);
+    let clear = saturate(gray / max(dot(lights.ambient_color.rgb, vec3(0.3333)) * 6.0, 0.0001));
+    let near_sun = mix(vec3(1.0), beam / gray, 0.6);
     var sum = vec3(0.0);
     for (var i = 0; i < RAYS; i++) {
         let r2 = (f32(i) + fract(0.5 + turn.now.y * 0.6180340)) / f32(RAYS);
@@ -91,7 +97,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         if h.t < FAR {
             sum += min(bounce(h, o, d, sky), vec3(4.0));
         } else {
-            sum += sky * mix(vec3(1.05, 1.0, 0.95), vec3(0.96, 1.0, 1.08), saturate(d.y));
+            let q = saturate(dot(d, to_sun) * 0.5 + 0.5);
+            let halo = q * q * q;
+            sum += sky * mix(vec3(1.05, 1.0, 0.95), vec3(0.96, 1.0, 1.08), saturate(d.y)) * mix(vec3(1.0), 0.8 + near_sun * 1.1 * halo, clear);
         }
     }
     sum /= f32(RAYS);

@@ -116,7 +116,8 @@ fn march(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         // Под крышей тумана нет, остаётся пыль в луче из окна.
         let free = select(1.0, 0.0, p.y < up.g - 0.2);
         let fog = thick(p, time) * free;
-        let dust = mist.more.x + fog;
+        // В комнате пыль гуще: полосу солнца из окна видно в воздухе.
+        let dust = mist.more.x * mix(3.0, 1.0, free) + fog;
         var light = sun * sunny(p, forward * t);
         for (var j = 0; j < i32(mist.more.w); j++) {
             let to = p - mist.lamps[j].at.xyz;

@@ -1,4 +1,4 @@
-//! Воздух набора «Предельное»: карта объёмных облаков, туман слоями и свет в нём.
+//! Воздух набора «Ультра»: карта объёмных облаков, туман слоями и свет в нём.
 //!
 //! Туман кладут сами материалы: в стандартный шейдер Bevy дописана ветка `veil` из `shaders/heaven.wesl`, она включается
 //! видом тумана `Atmospheric`, которым больше никто не пользуется. Поэтому туман ложится и на стёкла, и на дым, и на воду.
@@ -66,7 +66,7 @@ struct CloudParams {
     air: Vec4,
     job: UVec4,
 }
-/// Висит на камере, пока включено «Предельное».
+/// Висит на камере, пока включено «Ультра».
 #[derive(Component, Clone, Default, ExtractComponent)]
 #[extract_app(RenderApp)]
 pub struct Mist {
@@ -289,6 +289,24 @@ pub fn shelter(w: &World, eye: Vec3) -> f32 {
             40.0
         })
         .fold(0.0, f32::max)
+}
+/// Насколько место закрыто со всех сторон: 1 — комната, 0 — улица. Под навесом и на крыльце крыша есть, а стен нет.
+pub fn walls(w: &World, eye: Vec3) -> f32 {
+    let c = eye.floor().as_ivec3();
+    let open = |x: i32, z: i32, y: i32| roof(w, x, z)[1] <= y as f32 + 0.5;
+    if open(c.x, c.z, c.y) {
+        return 0.0;
+    }
+    let shut = (0..24)
+        .filter(|k| {
+            let (s, o) = (*k as f32 / 24.0 * std::f32::consts::TAU).sin_cos();
+            !(1..30)
+                .map(|t| (eye + Vec3::new(o, 0.0, s) * t as f32).floor().as_ivec3())
+                .find_map(|p| if crate::blocks::full(w.get([p.x, c.y, p.z])) { Some(false) } else { open(p.x, p.z, c.y).then_some(true) })
+                .unwrap_or(false)
+        })
+        .count();
+    ((shut as f32 / 24.0 - 0.45) / 0.25).clamp(0.0, 1.0)
 }
 /// Крыша над клеткой: для дождя и, без листвы, для тумана.
 fn roof(w: &World, x: i32, z: i32) -> [f32; 2] {

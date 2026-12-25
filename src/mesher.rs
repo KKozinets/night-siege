@@ -925,14 +925,112 @@ fn crown(r: &Region, c: Cell) -> (V3, f32) {
     let len = (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt().max(0.01);
     (out.map(|v| v / len), n as f32 / 124.0)
 }
+/// Порода дерева на «Подробных» моделях: рост, ширина кроны, толщина ствола. Клетки мира у всех деревьев одинаковые.
+#[derive(Clone, Copy)]
+struct Tree {
+    /// 1 — дуб, 2 — липа, 3 — берёза, 4 — тополь, 5 — старое, полузасохшее. По номеру шейдер красит листву и кору.
+    kind: u8,
+    axis: [f32; 2],
+    top: f32,
+    wide: f32,
+    tall: f32,
+    /// Насколько крона сужается кверху.
+    cone: f32,
+    stem: f32,
+    /// Веток в клетке кроны.
+    count: usize,
+}
+impl Tree {
+    /// Дерево, которому принадлежит клетка ствола. У ёлок и столбов породы нет.
+    fn of(r: &Region, [x, y, z]: Cell) -> Option<Tree> {
+        let top = (y..NY).take_while(|y| r.get([x, *y, z]) == B::Log).last()?;
+        if !r.models || r.get([x, top + 1, z]) != B::Leaves {
+            return None;
+        }
+        let h = hash([x, 11, z]);
+        let own = |k: u32| (h >> k & 15) as f32 / 15.0 - 0.5;
+        let (kind, wide, tall, cone, stem, count) = [(1, 1.40, 1.05, 0.0, 1.30, 10), (2, 1.05, 1.40, 0.25, 1.0, 8), (3, 0.78, 1.75, 0.35, 0.60, 7), (4, 0.55, 2.60, 0.45, 0.85, 9), (5, 1.10, 1.20, 0.0, 0.95, 3)][[0, 0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 4][(h >> 8) as usize % 12]];
+        Some(Tree { kind, axis: [x as f32 + 0.5, z as f32 + 0.5], top: top as f32, wide: wide * (1.0 + 0.24 * own(0)), tall: tall * (1.0 + 0.24 * own(4)), cone, stem, count })
+    }
+    /// Все деревья, чьи кроны заходят в чанк.
+    fn all(r: &Region, y0: i32) -> Vec<Tree> {
+        let mut out = vec![];
+        for x in r.x - 6..r.x + S + 6 {
+            for z in r.z - 6..r.z + S + 6 {
+                for y in (y0 - 5).max(0)..(y0 + S + 4).min(NY - 1) {
+                    if r.get([x, y, z]) == B::Log && r.get([x, y + 1, z]) == B::Leaves {
+                        out.extend(Tree::of(r, [x, y, z]));
+                    }
+                }
+            }
+        }
+        out
+    }
+    fn near(all: &[Tree], p: V3) -> Option<&Tree> {
+        let far = |t: &Tree| (t.axis[0] - p[0]).powi(2) + (t.axis[1] - p[2]).powi(2);
+        all.iter().filter(|t| far(t) < 25.0 && (-3.0..5.5).contains(&(p[1] - t.top))).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+    /// Точка обычной кроны на месте, где она у этой породы.
+    fn warp(&self, p: V3) -> V3 {
+        let up = p[1] - self.top - 1.0;
+        let wide = self.wide * (1.0 - self.cone * (up / 2.0).clamp(-1.0, 1.0));
+        [self.axis[0] + (p[0] - self.axis[0]) * wide, self.top + 1.0 + up * self.tall + (self.tall - 1.0) * 1.2, self.axis[1] + (p[2] - self.axis[1]) * wide]
+    }
+}
+/// Сук от ствола к клетке кроны: снизу и в просветах видно, на чём держится листва. Только «Подробные» модели.
+fn limb(r: &Region, l: &Light, c: Cell, o: V3, tree: Option<&Tree>, m: &mut ChunkMesh) {
+    let h = hash(c);
+    if h & 3 != 0 {
+        return;
+    }
+    // Ближайший ствол этого дерева: сук отходит от него ниже своей клетки.
+    let near = (-3i32..=3).flat_map(|dx| (-3i32..=3).map(move |dz| (dx, dz))).filter(|(a, b)| a * a + b * b > 1).min_by_key(|(a, b)| (a * a + b * b) * 100 + i32::from(![1, 2].iter().any(|k| r.get([c[0] + a, c[1] - k, c[2] + b]) == B::Log)) * 10_000);
+    let Some((dx, dz)) = near.filter(|(a, b)| [1, 2].iter().any(|k| r.get([c[0] + a, c[1] - k, c[2] + b]) == B::Log)) else { return };
+    let far = ((dx * dx + dz * dz) as f32).sqrt();
+    let bow = bow([c[0] + dx, c[2] + dz], c[1] as f32 - 1.0);
+    let s = |k: u32| (h >> (k * 5 + 2) & 31) as f32 / 31.0 - 0.5;
+    let from = [o[0] + dx as f32 + 0.5 + bow[0], o[1] - 0.55 * far.min(2.2) + s(0) * 0.4, o[2] + dz as f32 + 0.5 + bow[1]];
+    let to = [o[0] + 0.5 + s(1) * 0.6, o[1] + 0.55 + s(2) * 0.5, o[2] + 0.5 + s(3) * 0.6];
+    let to = tree.map_or(to, |t| { let p = t.warp(std::array::from_fn(|i| to[i] - o[i] + c[i] as f32)); std::array::from_fn(|i| p[i] + o[i] - c[i] as f32) });
+    // Сук выгнут: сначала в сторону, потом вверх.
+    let mid = [from[0] + (to[0] - from[0]) * 0.55 + s(4) * 0.3, from[1] + (to[1] - from[1]) * 0.36, from[2] + (to[2] - from[2]) * 0.55 - s(4) * 0.3];
+    let thick = 0.055 + 0.022 * far.min(3.0);
+    let (sky, lamp) = l.of(r, c);
+    let tint = [sky.max(6) * 20 + tree.map_or(0, |t| t.kind), lamp * 20, 150, L::Bark as u8];
+    const N: usize = 5;
+    let mut ring = |a: V3, b: V3, ra: f32, rb: f32| {
+        let d = crate::kit::unit(crate::kit::sub(b, a));
+        let e = crate::kit::unit(crate::kit::cross(d, [0.3, 0.9, 0.31]));
+        let f = crate::kit::cross(d, e);
+        let long = crate::kit::dot(crate::kit::sub(b, a), d);
+        for k in 0..N {
+            let at = |k: usize| -> V3 {
+                let (s, c) = (k as f32 / N as f32 * std::f32::consts::TAU).sin_cos();
+                std::array::from_fn(|i| e[i] * c + f[i] * s)
+            };
+            let (p, q) = (at(k), at(k + 1));
+            let on = |o: V3, n: V3, r: f32| -> V3 { std::array::from_fn(|i| o[i] + n[i] * r) };
+            let u = |k: usize| k as f32 / N as f32 * 0.5;
+            m.solid.patch([on(a, p, ra), on(a, q, ra), on(b, q, rb), on(b, p, rb)], [p, q, q, p], [[u(k), 0.0], [u(k + 1), 0.0], [u(k + 1), -long / 2.0], [u(k), -long / 2.0]], [tint; 4]);
+        }
+    };
+    ring(from, mid, thick, thick * 0.66);
+    ring(mid, to, thick * 0.66, 0.018);
+}
+/// Насколько ствол дерева в столбце отклонён на высоте y: живой ствол не бывает прямым, как столб.
+fn bow([x, z]: [i32; 2], y: f32) -> [f32; 2] {
+    let h = hash([x, 7, z]);
+    let (a, b) = ((h & 255) as f32 / 40.0, (h >> 8 & 255) as f32 / 40.0);
+    [((y * 0.42 + a).sin() + 0.4 * (y * 1.1 + b).sin()) * 0.075, ((y * 0.37 + b).sin() + 0.4 * (y * 1.3 + a).sin()) * 0.075]
+}
 /// Ветки одной клетки кроны: свет на них общий, от всей кроны. На «Подробных» моделях веток больше, и они мельче.
-fn boughs(r: &Region, c: Cell, o: V3, pine: bool, inner: bool, (sky, lamp): (u8, u8), rnd: &mut Rng, m: &mut ChunkMesh) {
+fn boughs(r: &Region, c: Cell, o: V3, tree: Option<&Tree>, pine: bool, inner: bool, (sky, lamp): (u8, u8), rnd: &mut Rng, m: &mut ChunkMesh) {
     let tau = std::f32::consts::TAU;
     let (n, dense) = crown(r, c);
     // Под листвой темно: и в глубине, и под самой кроной.
     let over = (1..8).take_while(|k| leafy(r.get([c[0], c[1] + k, c[2]]))).count() as f32;
     let deep = ((dense - 0.30) / 0.62).clamp(0.0, 1.0);
-    let shade = (255.0 * (1.0 - 0.80 * deep * deep) * (1.0 - 0.085 * over)).clamp(26.0, 255.0);
+    let shade = (255.0 * (1.0 - if r.models && !pine { 0.62 } else { 0.80 } * deep * deep) * (1.0 - 0.085 * over)).clamp(26.0, 255.0);
     let (layer, count, size) = match (pine, inner, r.models) {
         (false, true, _) => (L::Sprig, 1, 1.55),
         (false, false, true) => (L::Sprig, 4, 1.55),
@@ -941,6 +1039,14 @@ fn boughs(r: &Region, c: Cell, o: V3, pine: bool, inner: bool, (sky, lamp): (u8,
         (true, false, true) => (L::Twig, 5, 1.7),
         (true, false, false) => (L::Twig, 4, 1.8),
     };
+    // Крона неровная: где-то ветки торчат дальше, где-то просвет. Пятна в пару метров, а не по клеткам.
+    let lump = if r.models && !pine && !inner { ((c[0] as f32 * 1.13 + c[1] as f32 * 0.7).sin() + (c[2] as f32 * 0.97 - c[1] as f32 * 1.21).sin() + (c[0] as f32 * 0.61 + c[2] as f32 * 0.83).cos()) / 3.0 } else { 0.0 };
+    let shade = (shade * (1.0 + 0.16 * lump)).clamp(26.0, 255.0);
+    // Лиственное дерево на «Подробных»: широкая крона из множества мелких веток, собранных клубами.
+    let lush = r.models && !pine && !inner;
+    let count = if lush { tree.map_or(7, |t| t.count) } else { count };
+    let count = if lump < -0.42 { count - 1 } else if lump > 0.3 { count + 1 } else { count };
+    let size = if r.models && !pine { size * 0.84 } else { size };
     for k in 0..count {
         let a = tau * (k as f32 / count as f32 * 0.5 + rnd.f() * 0.3);
         let tilt = if pine { 0.9 + rnd.f() * 0.4 } else { (rnd.f() - 0.5) * 2.2 };
@@ -948,16 +1054,26 @@ fn boughs(r: &Region, c: Cell, o: V3, pine: bool, inner: bool, (sky, lamp): (u8,
         let side = [a.cos() * w, 0.0, a.sin() * w];
         let up = [-a.sin() * tilt.sin() * w, tilt.cos() * w, a.cos() * tilt.sin() * w];
         // Крайние ветки торчат из кроны наружу: края у неё рваные.
-        let push = rnd.f() * 0.55 - 0.1;
-        let mid: V3 = std::array::from_fn(|i| o[i] + 0.5 + (rnd.f() - 0.5) * 0.7 + n[i] * push * (1.0 - deep));
+        let push = rnd.f() * 0.55 - 0.1 + lump * 0.75;
+        // Макушка вытянута вверх, нижние ветки свисают: крона не шар на палке.
+        let push = if lush { push + 0.55 * rnd.f() + 0.45 * n[1].max(0.0) * rnd.f() } else { push };
+        let mid: V3 = std::array::from_fn(|i| {
+            let wide = if !lush { 1.0 } else if i == 1 { if n[1] < 0.0 { 0.4 } else { 0.8 } } else { 1.25 };
+            o[i] + 0.5 + (rnd.f() - 0.5) * if lush { 1.0 } else { 0.7 } + n[i] * push * wide * (1.0 - deep)
+        });
+        let mid = tree.map_or(mid, |t| { let p = t.warp(std::array::from_fn(|i| mid[i] - o[i] + c[i] as f32)); std::array::from_fn(|i| p[i] + o[i] - c[i] as f32) });
+        // Широкая крона у дома не лезет сквозь стену.
+        if lush && full(r.get(std::array::from_fn(|i| c[i] + (mid[i] - o[i]).floor() as i32))) {
+            continue;
+        }
         let p = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(s, t)| -> V3 { std::array::from_fn(|i| mid[i] + side[i] * s + up[i] * t) });
         let own = 0.86 + 0.14 * rnd.f();
         let normal = p.map(|q| {
-            let v: V3 = std::array::from_fn(|i| n[i] + (q[i] - mid[i]) / w * 0.42);
+            let v: V3 = std::array::from_fn(|i| n[i] + (q[i] - mid[i]) / w * if lush { 0.7 } else { 0.42 });
             let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(0.01);
             v.map(|v| v / len)
         });
-        let tint = p.map(|q| [sky * 20, lamp * 20, (shade * own * (0.9 + 0.1 * ((q[1] - mid[1]) / w).clamp(-1.0, 1.0))) as u8, layer as u8]);
+        let tint = p.map(|q| [sky * 20 + tree.map_or(0, |t| t.kind), lamp * 20, (shade * own * if lush { 0.86 + 0.14 * ((q[1] - mid[1]) / 1.1).clamp(-1.0, 1.0) } else { 0.9 + 0.1 * ((q[1] - mid[1]) / w).clamp(-1.0, 1.0) }) as u8, layer as u8]);
         const UV: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
         m.cut.patch(p, normal, UV, tint);
         let back = [1, 0, 3, 2];
@@ -971,9 +1087,10 @@ const THICK: f32 = 0.62;
 /// Деревья и трава вблизи: ветки вместо кубов листвы, круглые стволы, пучки травы.
 /// `lite` — простой набор: в глубине кроны веток нет, стволы гранёные.
 fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: bool, m: &mut ChunkMesh) {
-    let sides = if lite { 6 } else { 9 };
+    let sides = if lite { 6 } else if r.models { 12 } else { 9 };
     let y0 = level as i32 * S;
     let tau = std::f32::consts::TAU;
+    let trees = std::cell::OnceCell::new();
     for z in r.z..r.z + S {
         for x in r.x..r.x + S {
             for y in y0..(y0 + S).min(NY) {
@@ -992,7 +1109,11 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                         let v = l.of(r, [x + d[0], y + d[1], z + d[2]]);
                         (sky, lamp) = (sky.max(v.0), lamp.max(v.1));
                     }
-                    boughs(r, c, o, b == B::Pine, open.is_empty(), (sky, lamp), &mut rnd, m);
+                    let tree = if r.models && b != B::Pine { Tree::near(trees.get_or_init(|| Tree::all(r, y0)), c.map(|v| v as f32 + 0.5)) } else { None };
+                    if r.models && b != B::Pine {
+                        limb(r, l, c, o, tree, m);
+                    }
+                    boughs(r, c, o, tree, b == B::Pine, open.is_empty(), (sky, lamp), &mut rnd, m);
                 } else if let Some(a) = linen(r, c) {
                     // В самой ткани темно: для света это сплошной блок.
                     let (sky, lamp) = DIRS.iter().map(|d| l.of(r, add(c, *d))).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
@@ -1072,16 +1193,39 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                 } else if b == B::Log && trunk(r, c) {
                     let foot = full(r.get([x, y - 1, z])) && !trunk(r, [x, y - 1, z]);
                     let light = cube_light(r, l, [x, y, z]);
-                    let slim = |y: i32| 0.36 - 0.010 * (y - 9).clamp(0, 14) as f32;
-                    let (r0, r1) = (if foot { 0.52 } else { slim(y) }, slim(y + 1));
+                    // В кроне ствол сходит на нет, а не обрывается пеньком.
+                    let above = (1..6).take_while(|k| r.get([x, y + k, z]) == B::Log).count() as i32;
+                    let leafed = r.models && leafy(r.get([x, y + above + 1, z]));
+                    let tree = Tree::of(r, c);
+                    let stem = tree.map_or(1.0, |t| t.stem);
+                    // У высоких пород верхушка ствола тянется дальше вверх, внутрь кроны.
+                    let tip = tree.map_or(0.0, |t| (t.tall - 1.0).max(0.0) * 2.8);
+                    let shine = tree.map(|t| DIRS.iter().map(|d| l.of(r, add(c, *d)).0).max().unwrap_or(0) * 20 + t.kind);
+                    let slim = |v: i32| {
+                        let wide = (0.36 - 0.010 * (v - 9).clamp(0, 14) as f32) * stem;
+                        if leafed { wide.min(0.05 + 0.04 * tip + 0.085 * (y + above + 1 - v) as f32) } else { wide }
+                    };
+                    let (r0, r1) = (if foot { 0.52 * stem } else { slim(y) }, slim(y + 1));
+                    let (r_models, o_y) = (r.models, y as f32);
                     let point = |k: usize, y: f32, r: f32| {
                         let (s, c) = (k as f32 / sides as f32 * tau).sin_cos();
-                        ([0.5 + c * r, y, 0.5 + s * r], [c, 0.0, s])
+                        if !r_models {
+                            return ([0.5 + c * r, y, 0.5 + s * r], [c, 0.0, s]);
+                        }
+                        // Ствол изогнут и не круглый, у земли расходится корнями.
+                        let at = bow([x, z], o_y + y);
+                        let root = if foot { (1.0 - y / 0.55).clamp(0.0, 1.0) } else { 0.0 };
+                        let a = k as f32 / sides as f32 * tau;
+                        let r = r * (1.0 + 0.05 * (a * 3.0 + z as f32).sin() + 0.30 * root * (a * 4.0 + x as f32).sin().max(-0.4));
+                        ([0.5 + at[0] + c * r, y, 0.5 + at[1] + s * r], [c, 0.0, s])
                     };
                     // У корня ствол расширяется плавно.
                     // На склоне корень уходит до земли с нижней стороны.
                     let deep = if foot { [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]].map(|[a, b]| k.lift([x, y - 1, z], a, b)).into_iter().fold(0.0, f32::min) } else { 0.0 };
-                    let steps: &[(f32, f32)] = if foot { &[(deep, r0), (0.18, r1 + 0.05), (0.5, r1 + 0.01), (1.0, r1)] } else { &[(0.0, r0), (1.0, r1)] };
+                    let mut steps = if foot { vec![(deep, r0), (0.18, r1 + 0.05), (0.5, r1 + 0.01), (1.0, r1)] } else { vec![(0.0, r0), (1.0, r1)] };
+                    if above == 0 && tip > 0.2 {
+                        steps.push((1.0 + tip, 0.02));
+                    }
                     for (a, b) in steps.iter().zip(&steps[1..]) {
                         for k in 0..sides {
                             let v = [point(k + 1, a.0, a.1), point(k, a.0, a.1), point(k, b.0, b.1), point(k + 1, b.0, b.1)];
@@ -1095,7 +1239,7 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                                 let mut t = mix(&light, v.0, L::Bark);
                                 // Клетка ствола сама света не несёт: берём соседнюю.
                                 let s = l.of(r, [x + (v.1[0] * 1.4) as i32, y, z + (v.1[2] * 1.4) as i32]);
-                                (t[0], t[1], t[2]) = (s.0 * 20, s.1 * 20, if foot && v.0[1] < 0.1 { 120 } else { 235 });
+                                (t[0], t[1], t[2]) = (shine.unwrap_or(s.0 * 20), s.1 * 20, if foot && v.0[1] < 0.1 { 120 } else { 235 });
                                 t
                             }));
                             m.solid.index.extend([0, 1, 2, 0, 2, 3].map(|j| j + i));
@@ -1119,8 +1263,10 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                     if sky < SKY / 2 {
                         continue;
                     }
+                    let count = if r.models && b == B::Grass { count + 4 } else { count };
                     for _ in 0..count {
-                        let (h, w) = (if b == B::Grass { 0.30 + 0.34 * rnd.f() + 0.16 * patch.max(0.0) } else { 0.2 + 0.2 * rnd.f() }, 0.36 + 0.14 * rnd.f());
+                        // Трава низкая и ровная, выше поднимаются редкие кусты.
+                        let (h, w) = (if r.models && b == B::Grass { let q = rnd.f(); 0.17 + 0.17 * q + 0.10 * patch.max(0.0) + if q > 0.93 { 0.18 } else { 0.0 } } else if b == B::Grass { 0.30 + 0.34 * rnd.f() + 0.16 * patch.max(0.0) } else { 0.2 + 0.2 * rnd.f() }, 0.36 + 0.14 * rnd.f());
                         let (at, turn) = ([rnd.f(), rnd.f()], rnd.f() * tau);
                         let tier = if r.sod == 0 { 0.0 } else { rnd.f() };
                         // Корни уходят в землю.
@@ -1139,7 +1285,7 @@ fn plants(r: &Region, l: &Light, k: &Shell, level: usize, grass: bool, lite: boo
                             }
                             let p = [[mid[0] - sx, mid[1], mid[2] - sz], [mid[0] + sx, mid[1], mid[2] + sz], [mid[0] + sx + lx, mid[1] + h, mid[2] + sz + lz], [mid[0] - sx + lx, mid[1] + h, mid[2] - sz + lz]];
                             let tint = |t: u8| [sky * 20, lamp * 20, t, L::Tuft as u8];
-                            leaf(to, p, [0.0, 1.0, 0.0], [tint(120), tint(120), tint(255), tint(255)]);
+                            leaf(to, p, [0.0, 1.0, 0.0], { let root = if r.models { 175 } else { 120 }; [tint(root), tint(root), tint(255), tint(255)] });
                         }
                     }
                 }
@@ -1189,6 +1335,7 @@ fn grove(r: &Region, l: &Light, level: usize, dusk: bool, m: &mut ChunkMesh) {
             }
         }
     }
+    let trees = if any && r.models { Tree::all(r, y0) } else { vec![] };
     let near = |g: [usize; 3], k: usize| -> [usize; 3] { [g[0] + (k & 1), g[1] + (k >> 1 & 1), g[2] + (k >> 2 & 1)] };
     // Точка поверхности между восемью кубиками: середина всех переходов из кроны наружу.
     let knob = |g: [usize; 3]| -> (V3, V3) {
@@ -1214,7 +1361,11 @@ fn grove(r: &Region, l: &Light, level: usize, dusk: bool, m: &mut ChunkMesh) {
         let h = hash(c);
         let (push, lean) = ((h & 255) as f32 / 255.0 * 0.9 - 0.35, [h >> 8 & 63, h >> 14 & 63, h >> 18 & 63].map(|v| v as f32 / 63.0 - 0.5));
         let n1: V3 = out.map(|v| v / len);
-        (std::array::from_fn(|i| (c[i] - o[i]) as f32 + 1.0 + sum[i] / n.max(1.0) * 2.0 + n1[i] * push), std::array::from_fn(|i| n1[i] * 0.8 + lean[i] * 0.8))
+        let p: V3 = std::array::from_fn(|i| (c[i] - o[i]) as f32 + 1.0 + sum[i] / n.max(1.0) * 2.0 + n1[i] * push);
+        // Вдали у дерева та же порода, что вблизи.
+        let world = |p: V3, s: f32| -> V3 { std::array::from_fn(|i| p[i] + o[i] as f32 * s) };
+        let p = Tree::near(&trees, world(p, 1.0)).map_or(p, |t| world(t.warp(world(p, 1.0)), -1.0));
+        (p, std::array::from_fn(|i| n1[i] * 0.8 + lean[i] * 0.8))
     };
     for z in (1..N - 2).filter(|_| any) {
         for x in 1..N - 2 {
@@ -1246,6 +1397,8 @@ fn grove(r: &Region, l: &Light, level: usize, dusk: bool, m: &mut ChunkMesh) {
                         let (mid, part) = (150.0, 105.0);
                         [sky * 20, lamp * 20, ((mid + part * n[1].clamp(-1.0, 1.0)) * if dusk { 0.7 } else { 1.0 }) as u8, layer as u8]
                     });
+                    let kind = if pine { None } else { Tree::near(&trees, inner.map(|v| v as f32 + 1.0)).map(|t| t.kind) };
+                    let tint = kind.map_or(tint, |k| { let sky = tint.iter().map(|t| t[0]).max().unwrap_or(0); tint.map(|t| [sky + k, t[1], t[2], t[3]]) });
                     let dir = a * 2 + usize::from(!p);
                     m.cut.patch(ring.map(|v| v.0), ring.map(|v| v.1), ring.map(|v| spread_uv(v.0, dir, layer.span())), tint);
                     if r.models && !dusk {
@@ -1267,7 +1420,8 @@ fn grove(r: &Region, l: &Light, level: usize, dusk: bool, m: &mut ChunkMesh) {
                 while y < (y0 + S).min(NY) && stem(r, [x, y, z]) {
                     y += 1;
                 }
-                let wide = |y: i32| 0.5 - 0.012 * (y - 9).clamp(0, 14) as f32;
+                let tree = Tree::of(r, [x, foot, z]);
+                let wide = |y: i32| (0.5 - 0.012 * (y - 9).clamp(0, 14) as f32) * tree.map_or(1.0, |t| t.stem);
                 let (a, b) = (wide(foot), wide(y));
                 for (d, e) in [([1.0, 0.0], [0.0, 1.0]), ([0.0, 1.0], [-1.0, 0.0]), ([-1.0, 0.0], [0.0, -1.0]), ([0.0, -1.0], [1.0, 0.0])] {
                     let v = |d: [f32; 2], w: f32, h: i32| [(x - r.x) as f32 + 0.5 + d[0] * w, (h - y0) as f32, (z - r.z) as f32 + 0.5 + d[1] * w];
@@ -1277,7 +1431,11 @@ fn grove(r: &Region, l: &Light, level: usize, dusk: bool, m: &mut ChunkMesh) {
                         let s = l.of(r, [x + d[0] as i32 + e[0] as i32, h, z + d[1] as i32 + e[1] as i32]);
                         [s.0 * 20, s.1 * 20, 235, L::Bark as u8]
                     };
-                    let (low, high) = (out(foot), out(y - 1));
+                    let (mut low, mut high) = (out(foot), out(y - 1));
+                    if let Some(t) = tree {
+                        low[0] = low[0].max(high[0]) + t.kind;
+                        high[0] = low[0];
+                    }
                     let u = |h: i32| -(h - y0) as f32 / 2.0;
                     m.solid.quad(p, n, [[0.35, u(foot)], [0.0, u(foot)], [0.0, u(y)], [0.35, u(y)]], [low, low, high, high]);
                 }

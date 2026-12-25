@@ -9,7 +9,7 @@ import bevy_pbr::render::{
 @if(!PLAIN) import night_siege::shaders::heaven::rings;
 import night_siege::shaders::trace::{colors, colors_sampler, noise};
 @if(TRACE) import night_siege::shaders::trace::{cells, cone, facts, mirror as reflected};
-@if(GLOW) import night_siege::shaders::trace::{glow_at, indoors, near_at, sunlit};
+@if(GLOW) import night_siege::shaders::trace::{glow_at, indoors, near_at, shaded, sunlit};
 @if(TRACE) import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND};
 @if(PLAIN) import bevy_pbr::render::{
     clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
@@ -256,7 +256,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         blot = noise(p * 0.17) * 0.5 + noise(p * 0.55 + 7.0) * 0.3 + noise(p * 1.9 + 3.0) * 0.2;
     }
     @if(TRACE)
-    if textureLoad(facts, vec2(layer, 2), 0).w > 0.5 && abs(n.y) < 0.5 {
+    if abs(textureLoad(facts, vec2(layer, 2), 0).w - 1.0) < 0.5 && abs(n.y) < 0.5 {
         // Обои надорваны по стыкам полос, где как: одна стена почти целая, с другой свисают лоскуты.
         let along = select(p.x, p.z, abs(n.x) > abs(n.z));
         let seam = abs(fract(along * 2.0 + 0.5) - 0.5) * 0.5;
@@ -366,6 +366,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             pbr.diffuse_occlusion *= 1.0 - k;
             pbr.specular_occlusion *= 1.0 - k;
             pbr.material.emissive += vec4(pbr.material.base_color.rgb * light * k, 0.0);
+            // Штора просвечивает: с этой стороны видно и свет неба, и солнце, которое падает на неё с улицы.
+            if textureLoad(facts, vec2(layer, 2), 0).w > 1.5 {
+                let l = lights.directional_lights[0].direction_to_light;
+                let back = near_at(p, -n, -n);
+                var through = back.rgb * back.a * 0.45;
+                let slant = -dot(n, l);
+                if slant > 0.0 {
+                    through += lights.directional_lights[0].color.rgb * view.exposure * slant * sunlit(p + l * 0.12, l, 120.0, 40) * 0.09;
+                }
+                let dyed = pbr.material.base_color.rgb;
+                pbr.material.emissive += vec4(dyed * vec3<f32>(1.07, 1.0, 0.89) * through * k, 0.0);
+            }
             // Крашеный пол, плитка и лак ловят свет окна.
             let gloss = 1.0 - clamp(rough, 0.0, 1.0);
             if gloss > 0.3 {
@@ -377,18 +389,37 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
     @if(GLOW)
+    if abs(f32(layer) - rich.w) < 0.5 && i32(round(in.color.r * 255.0)) % 20 == 3 {
+        // Берёза: белая кора с чёрными чёрточками, у земли тёмная и грубая.
+        let bark = dot(pbr.material.base_color.rgb, vec3(0.30, 0.59, 0.11));
+        let line = smoothstep(0.66, 0.76, noise(vec3(p.x * 3.0, p.y * 13.0, p.z * 3.0))) + smoothstep(0.70, 0.80, noise(vec3(p.x * 2.0, p.y * 2.6, p.z * 2.0)));
+        let white = vec3(0.62, 0.60, 0.55) * (0.75 + 1.2 * bark);
+        pbr.material.base_color = vec4(mix(white, vec3(0.045, 0.04, 0.035), min(line, 1.0) * 0.9), pbr.material.base_color.a);
+    }
+    @if(GLOW)
     if green {
         // У каждого дерева и лужайки свой оттенок: рядом стоят тёмное и желтоватое.
         let own = noise(vec3(p.x * 0.11, 0.0, p.z * 0.11));
-        let hue = mix(vec3(0.64, 0.76, 0.70), vec3(1.00, 0.92, 0.72), own);
+        var hue = mix(vec3(0.84, 0.95, 0.74), vec3(1.12, 1.04, 0.70), own);
+        if abs(f32(layer) - more.x) < 0.5 || abs(f32(layer) - more.y) < 0.5 {
+            // На газоне выгоревшие пятна вперемешку с сочными.
+            let dry = smoothstep(0.52, 0.78, noise(vec3(p.x * 0.55, 3.0, p.z * 0.55)) * 0.7 + noise(vec3(p.x * 2.3, 5.0, p.z * 2.3)) * 0.3);
+            hue = mix(hue, vec3(1.24, 1.0, 0.66), dry * 0.45) * vec3(0.80, 0.76, 0.84);
+        }
+        // Порода дерева записана в остатке от света неба: дуб, липа, берёза, тополь, старое.
+        let kind = i32(round(in.color.r * 255.0)) % 20;
+        if kind == 1 { hue *= vec3(0.80, 0.88, 0.74); }
+        if kind == 3 { hue *= vec3(1.24, 1.12, 0.72); }
+        if kind == 4 { hue *= vec3(0.72, 0.86, 1.05); }
+        if kind == 5 { hue *= vec3(1.42, 1.04, 0.52); }
         // Живая зелень тусклее, чем кажется: на солнце яркий лист выглядел пластмассовым.
         let leaf = pbr.material.base_color.rgb * hue;
-        pbr.material.base_color = vec4(mix(vec3(dot(leaf, vec3(0.30, 0.59, 0.11))), leaf, 0.80), pbr.material.base_color.a);
+        pbr.material.base_color = vec4(mix(vec3(dot(leaf, vec3(0.30, 0.59, 0.11))), leaf, 0.94), pbr.material.base_color.a);
         pbr.material.emissive = vec4(pbr.material.emissive.rgb * hue, 0.0);
     }
     if green {
         // Солнце просвечивает сквозь лист.
-        pbr.material.diffuse_transmission = 0.35;
+        pbr.material.diffuse_transmission = 0.42;
         pbr.material.reflectance = vec3(0.18);
     }
 
@@ -436,8 +467,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Дальше карты теней тень солнца находит луч по сетке.
         let edge = lights.directional_lights[0].cascades[max(lights.directional_lights[0].num_cascades, 1u) - 1u].far_bound;
         let l = lights.directional_lights[0].direction_to_light;
+        var lit = shaded(p);
         if -dot(vec4(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), in.world_position) > edge && dot(n, l) > 0.0 && sky > 0.4 {
-            let lit = sunlit(p + n * 0.06, l, 300.0, 48);
+            lit *= sunlit(p + n * 0.06, l, 300.0, 48);
+        }
+        if lit < 0.999 {
             let dim = pbr.material.base_color.rgb * lights.ambient_color.rgb * pbr.diffuse_occlusion * 0.46 * view.exposure + pbr.material.emissive.rgb;
             out.color = vec4(mix(min(dim, out.color.rgb), out.color.rgb, lit), out.color.a);
         }

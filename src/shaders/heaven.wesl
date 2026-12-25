@@ -2,7 +2,7 @@
 struct Sky {
     /// w — сколько слоёв шума в облаках.
     zenith: vec4<f32>,
-    /// w: 2 — небо набора «Предельное», с полосой зари у горизонта.
+    /// w: 2 — небо набора «Ультра», с полосой зари у горизонта.
     horizon: vec4<f32>,
     /// Направление на солнце и на луну, w — яркость.
     sun: vec4<f32>,
@@ -95,7 +95,7 @@ fn rings(p: vec2<f32>, time: f32, rain: f32, count: i32) -> vec2<f32> {
     return sum;
 }
 
-/// Воздух набора «Предельное»: дымка, слой тумана и край видимости. Днём даль чистая, туман лежит у земли.
+/// Воздух набора «Ультра»: дымка, слой тумана и край видимости. Днём даль чистая, туман лежит у земли.
 struct Air {
     /// Дымка у земли, доля света на метр; выше она редеет.
     haze: f32,
@@ -188,7 +188,7 @@ fn adrift(d: vec3<f32>, shift: vec2<f32>, gray: f32) -> vec3<f32> {
     return normalize(vec3(d.x * far + shift.x, d.y * far, d.z * far + shift.y));
 }
 
-/// То, что есть только у неба набора «Предельное»: облака с карты, молния, луна. Поля те же, что у `Vault` в sky.rs.
+/// То, что есть только у неба набора «Ультра»: облака с карты, молния, луна. Поля те же, что у `Vault` в sky.rs.
 struct Vault {
     /// x, y: какие слои карты облаков показывать, z, w: когда начался переход между ними и сколько он длится.
     band: vec4<f32>,
@@ -206,11 +206,13 @@ struct Vault {
     phase: vec4<f32>,
 }
 
-/// Облака с карты в стороне d: свет солнца, свет неба, отсвет молнии и сколько неба видно насквозь. Картой заведует mist.rs.
-fn aloft(d: vec3<f32>, v: Vault, clouds: texture_2d_array<f32>, s: sampler, time: f32) -> vec4<f32> {
+/// Середина города: отсюда снята карта облаков.
+const HUB: f32 = 512.0;
+/// Облака с карты в стороне d из точки spot, м от середины города: свет солнца, свет неба, отсвет молнии и сколько неба видно насквозь. Картой заведует mist.rs.
+fn aloft(d: vec3<f32>, spot: vec2<f32>, v: Vault, clouds: texture_2d_array<f32>, s: sampler, time: f32) -> vec4<f32> {
     let k = saturate((time - v.band.z) / max(v.band.w, 0.001));
-    let a = textureSampleLevel(clouds, s, chart(adrift(d, v.wind.zw * (time - v.wind.x), v.more.y)), i32(v.band.x), 0.0);
-    let b = textureSampleLevel(clouds, s, chart(adrift(d, v.wind.zw * (time - v.wind.y), v.more.y)), i32(v.band.y), 0.0);
+    let a = textureSampleLevel(clouds, s, chart(adrift(d, spot + v.wind.zw * (time - v.wind.x), v.more.y)), i32(v.band.x), 0.0);
+    let b = textureSampleLevel(clouds, s, chart(adrift(d, spot + v.wind.zw * (time - v.wind.y), v.more.y)), i32(v.band.y), 0.0);
     // В начале партии карты ещё нет: облака проступают на чистом небе.
     return mix(vec4(0.0, 0.0, 0.0, 1.0), mix(a, b, k), saturate((time - v.more.z) / 1.5));
 }

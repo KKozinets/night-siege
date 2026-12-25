@@ -1,13 +1,14 @@
 //! Небо, солнце, луна и туман по часам партии.
-use crate::{Phase, mist::{DRIFT, FADE, Fabric, Vane, Weave, shelter}, player::Eye, quality::Quality, session::Session, weather::{Gloom, Painted}};
+use crate::{Phase, mist::{DRIFT, FADE, Fabric, Vane, Weave, shelter, walls}, player::Eye, quality::{HALO, Quality}, session::Session, weather::{Gloom, Painted}};
 use bevy::{
     asset::embedded_asset,
     camera::Exposure,
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, FogVolume, NotShadowCaster, NotShadowReceiver, VolumetricFog, VolumetricLight},
     mesh::MeshVertexBufferLayoutRef,
     pbr::{MaterialPipeline, MaterialPipelineKey},
+    post_process::bloom::Bloom,
     prelude::*,
-    render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError},
+    render::{render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError}, view::ColorGrading},
     shader::ShaderRef,
 };
 use std::f32::consts::PI;
@@ -34,14 +35,19 @@ impl SkyParams {
     }
 }
 
+/// На сколько ступеней экспозиции глаз открывается в комнате днём: вместе с `indoors` из `shaders/trace.wesl`.
+const ROOM: f32 = 2.3;
+
 /// Небо этого кадра для тех, кто его отражает.
 #[derive(Resource, Default)]
 pub struct Heaven {
     pub sky: SkyParams,
     /// Свет на ровной земле под открытым небом, в тех же единицах, что цвета неба.
     pub light: Vec3,
-    /// Набор «Предельное»: сколько пыли в воздухе, насколько видны лучи и откуда светит солнце или луна.
+    /// Набор «Ультра»: сколько пыли в воздухе, насколько видны лучи и откуда светит солнце или луна.
     pub dust: f32,
+    /// Насколько глаз привык к комнате, в ступенях экспозиции: в самой комнате при полном дне это `ROOM`.
+    pub eye: f32,
     pub beams: f32,
     pub toward: Vec3,
     /// Облака и молния для тех, кто отражает небо. Карта облаков — в `mist::Fabric`.
@@ -61,13 +67,17 @@ pub struct Vault {
     phase: Vec4,
 }
 impl Vault {
+    /// То, что нужно теням облаков: слои карты, ветер, сила туч.
+    pub fn drift(&self) -> [Vec4; 3] {
+        [self.band, self.wind, self.more]
+    }
     pub fn near(&self, b: &Vault) -> bool {
         let all = |s: &Vault| [s.air, s.more, s.bolt, s.sheet, s.beam, s.phase];
         self.band == b.band && self.wind == b.wind && all(self).into_iter().zip(all(b)).all(|(a, b)| (a - b).abs().cmple(Vec4::splat(0.0008) + b.abs() * 0.004).all())
     }
 }
 
-/// Небо набора «Предельное»: облака с карты, фаза луны, Млечный Путь.
+/// Небо набора «Ультра»: облака с карты, фаза луны, Млечный Путь.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 struct Grand(bool);
@@ -152,6 +162,21 @@ fn hour(clock: f32) -> Hour {
     Hour { turn: t, sun: arc(t), moon: arc(m.clamp(0.0, 1.0)), day, night, dusk: low }
 }
 
+/// Цвет и сила солнца на этой высоте, 1 — в полдень. Чем ниже солнце, тем толще воздух на пути луча:
+/// синий свет рассеивается раньше красного. y — синус высоты.
+fn sunbeam(y: f32) -> (Vec3, f32) {
+    let through = |y: f32| {
+        let deg = y.clamp(0.0, 1.0).asin().to_degrees();
+        // Масса воздуха по Кастену и Янгу, ослабление — молекулы, озон и лёгкая дымка.
+        let air = 1.0 / (y.max(0.0) + 0.50572 * (deg + 6.07995).powf(-1.6364));
+        (Vec3::new(0.127, 0.217, 0.364) * -air).exp()
+    };
+    let c = through(y) / through(0.906);
+    let power = c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    // Глаз и на закате подстраивается под свет, поэтому яркость падает мягче, чем у прибора.
+    (c / c.max_element(), power.powf(0.7) * (y / 0.04).clamp(0.0, 1.0))
+}
+
 fn mix(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     a.lerp(b, t.clamp(0.0, 1.0))
 }
@@ -202,7 +227,7 @@ fn update(
     mut mats: ResMut<Assets<SkyMaterial>>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut heaven: ResMut<Heaven>,
-    mut roof: Local<f32>,
+    (mut roof, mut seen_at): (Local<f32>, Local<Vec3>),
 ) {
     let h = hour(film.clock.unwrap_or(session.now().clock));
     let grand = quality.grand();
@@ -214,7 +239,7 @@ fn update(
     let night_edge = mix(Vec3::new(0.008, 0.010, 0.016), Vec3::new(0.018, 0.024, 0.040), h.night);
     let edge = mix(night_edge, mix(Vec3::new(0.62, 0.34, 0.22), Vec3::new(0.55, 0.61, 0.66), h.day * (1.0 - h.dusk * 0.6)), light.max(h.dusk * 0.7));
     let glow = mix(Vec3::new(1.0, 0.42, 0.14), Vec3::new(1.0, 0.92, 0.76), h.day * (1.0 - h.dusk));
-    // На «Предельном» небо синее, а рыжее на заре только у солнца: его прибавляет `dawn` в шейдере.
+    // На «Ультра» небо синее, а рыжее на заре только у солнца: его прибавляет `dawn` в шейдере.
     let (zenith, edge) = if grand {
         let dim = light.max(h.dusk * 0.45);
         let clear = h.day * (1.0 - h.dusk * 0.8);
@@ -228,10 +253,11 @@ fn update(
     let edge = mix(edge, gray(edge) * 0.62, air.cloud * 0.9);
     let edge = mix(edge, gray(edge) * 0.92, air.fog) * if grand { 1.0 - 0.28 * air.rain } else { 1.0 } + Vec3::new(0.5, 0.56, 0.7) * air.flash * if grand { 0.17 } else { 0.36 };
     let zenith = mix(mix(zenith, edge * 0.8, air.cloud * 0.85), edge, if grand { air.fog * 0.5 } else { air.fog });
-    // Туман лежит у земли: на «Предельном» с высокой крыши над ним видно чистое небо.
+    // Туман лежит у земли: на «Ультра» с высокой крыши над ним видно чистое небо.
     let sunk = if grand { 1.0 - 0.85 * ((me.y - 20.0) / 14.0).clamp(0.0, 1.0) } else { 1.0 };
     let hidden = air.cloud.max(air.fog * sunk);
-    let sunlit = 1.0 - 0.9 * hidden;
+    // Сквозь тонкую пелену солнце ещё видно, сквозь толстую тучу теней нет.
+    let sunlit = if grand { (-4.5 * hidden.powf(1.3)).exp() } else { 1.0 - 0.9 * hidden };
 
     let (dome, at, seen) = &mut *dome;
     at.translation = me;
@@ -240,6 +266,12 @@ fn update(
     // Каждая правка материала заново готовит его для видеокарты, а небо за кадр почти не меняется.
     let reach = film.reach.unwrap_or(quality.sight());
     let start = if !grand { 0.0 } else { shelter(session.world(), me) };
+    // Навес над крыльцом — ещё не комната. Ночью глаз привык и без того.
+    let room = if quality.trace() < 2 || film.on { 0.0 } else { ROOM * walls(session.world(), me) * ((light - 0.06) / 0.5).clamp(0.0, 1.0) };
+    // К свету привыкают быстрее, чем к полутьме. После рывка (вход, загрузка, снимок) привыкать не к чему.
+    let pace = if room > heaven.eye { 1.8 } else { 3.5 };
+    heaven.eye = if seen_at.distance(me) > 6.0 || time.delta_secs() == 0.0 { room } else { heaven.eye + (room - heaven.eye) * (1.0 - (-pace * time.delta_secs()).exp()) };
+    *seen_at = me;
     // Из двери на улицу туман подступает за долю секунды.
     *roof += (start - *roof) * (1.0 - (-6.0 * time.delta_secs()).exp());
     if time.delta_secs() == 0.0 || film.on {
@@ -278,7 +310,8 @@ fn update(
         }
 
     let (beam, dir) = &mut *beam;
-    let (to, lux, color) = if h.day > 0.0 { (h.sun, 15_500.0 * h.day, mix(glow, Vec3::ONE, 0.12)) } else { (h.moon, if grand { 190.0 } else { 120.0 } * h.night, Vec3::new(0.62, 0.74, 1.0)) };
+    let ray = sunbeam(h.sun.y);
+    let (to, lux, color) = if h.day > 0.0 { (h.sun, if grand { 14_500.0 * ray.1 } else { 15_500.0 * h.day }, if grand { mix(ray.0, Vec3::ONE, 0.06) } else { mix(glow, Vec3::ONE, 0.12) }) } else { (h.moon, if grand { 190.0 } else { 120.0 } * h.night, Vec3::new(0.62, 0.74, 1.0)) };
     let (to, lux, color) = (to, lux * sunlit, mix(color, Vec3::new(0.86, 0.93, 1.0), if h.day > 0.0 { hidden } else { 0.0 }));
     // Молния на миг светит со своей стороны, если она ярче того, что есть.
     let bolt = 6_500.0 * air.flash;
@@ -292,8 +325,10 @@ fn update(
     // Свет от стен и земли теплее неба.
     let sky = mix(sky, Vec3::splat(bright), 0.4);
     ambient.color = Color::linear_rgb(sky.x / bright, sky.y / bright, sky.z / bright);
+    // Небо светит тем сильнее, чем выше солнце. Тонкие облака добавляют рассеянного света, толстые его отнимают.
+    let veil = if grand { (0.50 + 0.53 * (h.sun.y.max(0.0) / 0.906).sqrt()) * (1.0 + 1.1 * hidden * (1.0 - hidden) - 0.30 * hidden * hidden) } else { 1.0 - 0.2 * hidden };
     // Ночью глаз привыкает: силуэты видно и без фонарика.
-    ambient.brightness = if grand { 50.0 } else { 30.0 } + 1750.0 * light * (1.0 - 0.2 * hidden) + 650.0 * air.flash;
+    ambient.brightness = if grand { 50.0 } else { 30.0 } + 1750.0 * light * veil + 650.0 * air.flash;
 
     // Доля рассеянного света та же, что в шейдерах блоков и воды.
     heaven.light = (Vec3::new(color.x, color.y, color.z) * lux * to.y.max(0.0) / PI + Vec3::new(sky.x, sky.y, sky.z) / bright * ambient.brightness * 0.46) * Exposure::default().exposure();
@@ -328,14 +363,45 @@ fn update(
     fog.falloff = FogFalloff::Linear { start: start * (1.0 - air.fog), end: end + (end.min(34.0) - end) * air.fog.powf(0.5) };
 }
 
+/// Привыкший к комнате глаз видит улицу в окне слепящей, и свет расходится от стекла сиянием.
+fn adapt(q: Res<Quality>, film: Res<crate::finale::Film>, heaven: Res<Heaven>, mut eye: Single<(&mut ColorGrading, Option<&mut Bloom>), With<Eye>>) {
+    if film.on || q.trace() < 2 {
+        return;
+    }
+    let want = q.lift() + heaven.eye;
+    if (eye.0.global.exposure - want).abs() > 0.0005 {
+        eye.0.global.exposure = want;
+    }
+    // При рассеянном свете краски спокойнее, чем на солнце.
+    let color = 1.12 - 0.17 * heaven.eye / ROOM;
+    if (eye.0.global.post_saturation - color).abs() > 0.0005 {
+        eye.0.global.post_saturation = color;
+    }
+    let shine = HALO + 0.09 * heaven.eye / ROOM;
+    if let Some(b) = &mut eye.1 && (b.intensity - shine).abs() > 0.0005 {
+        b.intensity = shine;
+    }
+}
+
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/sky.wesl");
-    app.init_resource::<Heaven>().add_plugins(MaterialPlugin::<SkyMaterial>::default()).add_systems(Startup, setup).add_systems(Update, shadows).add_systems(Update, update.in_set(Painted).after(crate::player::camera).run_if(in_state(Phase::Play)));
+    app.init_resource::<Heaven>().add_plugins(MaterialPlugin::<SkyMaterial>::default()).add_systems(Startup, setup).add_systems(Update, shadows).add_systems(Update, (update, adapt).chain().in_set(Painted).after(crate::player::camera).run_if(in_state(Phase::Play)));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Низкое солнце рыжее и слабее, в полдень оно белое и в полную силу.
+    #[test]
+    fn low_sun_is_red_and_weak() {
+        let all = [0.03f32, 0.1, 0.3, 0.6, 0.906].map(sunbeam);
+        for w in all.windows(2) {
+            assert!(w[0].1 < w[1].1 && w[0].0.z < w[1].0.z && w[0].0.y < w[1].0.y);
+        }
+        assert!((all[4].1 - 1.0).abs() < 0.001 && all[4].0.min_element() > 0.99);
+        assert_eq!(sunbeam(-0.1).1, 0.0);
+    }
 
     /// Днём светит солнце сверху, глубокой ночью луна, и вместе они не горят.
     #[test]

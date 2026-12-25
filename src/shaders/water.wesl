@@ -17,7 +17,7 @@ import bevy_pbr::render::{
     view_transformations::{position_ndc_to_world, depth_ndc_to_view_z},
 };
 import night_siege::shaders::heaven::{Sky, dome, overcast, rings, noise2};
-@if(GRAND) import night_siege::shaders::heaven::{Vault, aloft, laid};
+@if(GRAND) import night_siege::shaders::heaven::{HUB, Vault, aloft, laid};
 @if(TRACE) import night_siege::shaders::trace::{cone, mirror as traced};
 @if(TRACE && GRAND) import night_siege::shaders::trace::heaven;
 @if(TRACE && SCENE) import night_siege::shaders::trace::{reach, screen};
@@ -28,7 +28,7 @@ import night_siege::shaders::heaven::{Sky, dome, overcast, rings, noise2};
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var details_sampler: sampler;
 /// x: слой воды в массиве. y: сила ветра. z: выключенная тень.
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> knob: vec4<f32>;
-/// Карта облаков набора «Предельное», та же, что у купола неба.
+/// Карта облаков набора «Ультра», та же, что у купола неба.
 @if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(4) var<uniform> vault: Vault;
 @if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(5) var clouds: texture_2d_array<f32>;
 @if(GRAND) @group(constants::MATERIAL_BIND_GROUP) @binding(6) var clouds_sampler: sampler;
@@ -279,7 +279,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
     @if(!PLAIN) {
         @if(GRAND)
-        mirror = laid(mirror, r, aloft(r, vault, clouds, clouds_sampler, t), sky, vault);
+        mirror = laid(mirror, r, aloft(r, view.world_position.xz - HUB, vault, clouds, clouds_sampler, t), sky, vault);
         @if(!GRAND)
         mirror = overcast(mirror, r, sky, t, 3);
         let moon = max(dot(r, sky.moon.xyz), 0.0);

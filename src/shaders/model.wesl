@@ -7,7 +7,7 @@ import bevy_pbr::render::{
 };
 @if(!PLAIN) import bevy_pbr::render::mesh_view_bindings::lights;
 @if(GLOW) import bevy_pbr::render::mesh_view_bindings::view;
-@if(GLOW) import night_siege::shaders::trace::{indoors, near_at};
+@if(GLOW) import night_siege::shaders::trace::{indoors, near_at, shaded};
 @if(PLAIN) import bevy_pbr::render::{
     clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
     mesh_view_bindings::{view, lights, clustered_lights},
@@ -346,6 +346,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = vec4((c * (1.0 - metal * 0.4) + glint) * (direct(in.world_position, pbr.N, in.position.xy, sky) + lights.ambient_color.rgb * pbr.diffuse_occlusion * 0.46) * view.exposure + pbr.material.emissive.rgb, 1.0);
     @else
     out.color = apply_pbr_lighting(pbr);
+    @if(GLOW) {
+        let lit = shaded(in.world_position.xyz);
+        if lit < 0.999 {
+            let dim = c * lights.ambient_color.rgb * pbr.diffuse_occlusion * 0.46 * view.exposure + pbr.material.emissive.rgb;
+            out.color = vec4(mix(min(dim, out.color.rgb), out.color.rgb, lit), out.color.a);
+        }
+    }
     out.color = main_pass_post_lighting_processing(pbr, out.color);
     return out;
 }

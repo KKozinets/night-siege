@@ -9,6 +9,7 @@ use crate::{
     Phase,
     blocks::{ALL, L, LAYERS, face, full, leafy, lets_light},
     look::{BlockMaterial, Looks, ModelMaterial, ModelSkin},
+    mist::{Fabric, Vane},
     player::Eye,
     quality::Quality,
     session::Session,
@@ -53,8 +54,8 @@ const CARS: u8 = 200;
 
 /// Объём отражённого света: кубы по 4 м, шесть сторон друг над другом. Числа те же, что в `trace.wesl`.
 const GLOW: [u32; 3] = [NX as u32 / 4, 20 * 6, NZ as u32 / 4];
-/// Срезов отражённого света за кадр: пока он не готов и потом.
-const SLICES: [u32; 2] = [16, 2];
+/// Срезов отражённого света за кадр: пока он не готов и потом. На улице он меняется медленно, и круга в 256 кадров хватает.
+const SLICES: [u32; 2] = [16, 1];
 /// Свет в комнатах: клетки по метру вокруг глаз, шесть сторон друг над другом. Лежит в той же текстуре справа от дальнего.
 const NEAR: [u32; 3] = [64, 24 * 6, 64];
 /// Срезов ближнего света за кадр: после рывка (вход, загрузка, снимок) и обычно. Круг идёт полсекунды.
@@ -249,7 +250,7 @@ fn table() -> Vec<Vec4> {
         t[CARS as usize + k] = cell(Seen { top: *l as u8, side: *l as u8, ..seen(B::CarBody) });
     }
     const { assert!(LAYERS < 255) };
-    ALL.iter().enumerate().for_each(|(k, l)| t[ROW * 2 + k] = Vec4::new(l.span(), basin(*l), paint(*l), f32::from(hung(*l))));
+    ALL.iter().enumerate().for_each(|(k, l)| t[ROW * 2 + k] = Vec4::new(l.span(), basin(*l), paint(*l), if matches!(l, L::DrapeA | L::DrapeB) { 2.0 } else { f32::from(hung(*l)) }));
     t
 }
 
@@ -267,6 +268,8 @@ pub struct Rays {
     out: Vec<Patch>,
     facts: Option<Vec<Vec4>>,
     last: Option<(SkyParams, Vec4)>,
+    /// Какие слои карты облаков показывать и куда их снесло: по ним ложатся тени облаков.
+    drift: [Vec4; 3],
     /// Небо последнего кадра без молнии.
     calm: Option<(SkyParams, Vec4)>,
     /// Который раз свет собирают заново и какой из них уже собран.
@@ -318,7 +321,9 @@ pub fn blank(images: &mut Assets<Image>) -> [Handle<Image>; 3] {
 }
 
 /// Завести или убрать сетку по настройке и показать её материалам.
-fn dress(quality: Res<Quality>, looks: Option<Res<Looks>>, mut rays: ResMut<Rays>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut waters: ResMut<Assets<WaterMaterial>>, (skin, mut models): (Res<ModelSkin>, ResMut<Assets<ModelMaterial>>), eyes: Query<(Entity, Has<Mirror>), With<Eye>>, mut commands: Commands) {
+fn dress(quality: Res<Quality>, looks: Option<Res<Looks>>, mut rays: ResMut<Rays>, mut images: ResMut<Assets<Image>>, mut mats: ResMut<Assets<BlockMaterial>>, mut waters: ResMut<Assets<WaterMaterial>>, (skin, mut models): (Res<ModelSkin>, ResMut<Assets<ModelMaterial>>), (fabric, vane, mut drawn): (Res<Fabric>, Res<Vane>, Local<bool>), eyes: Query<(Entity, Has<Mirror>), With<Eye>>, mut commands: Commands) {
+    // Карта облаков заведена заново: материалы должны взять новую.
+    let fresh = std::mem::replace(&mut *drawn, vane.ready()) != *drawn;
     let level = quality.trace();
     let on = level > 0;
     let changed = level != rays.level;
@@ -340,15 +345,15 @@ fn dress(quality: Res<Quality>, looks: Option<Res<Looks>>, mut rays: ResMut<Rays
             _ => {}
         }
     }
-    let Some(looks) = looks.filter(|l| changed || l.is_changed()) else { return };
+    let Some(looks) = looks.filter(|l| changed || fresh || l.is_changed()) else { return };
     let shown = rays.images.as_ref().unwrap_or(&looks.blank).clone();
     for h in [&looks.solid, &looks.cut, &looks.clear] {
         if let Some(mut m) = mats.get_mut(h) {
-            m.extension.trace(level, shown.clone());
+            m.extension.trace(level, shown.clone(), &fabric.clouds);
         }
     }
     if let Some(mut m) = models.get_mut(&skin.0) {
-        m.extension.trace(level, shown.clone());
+        m.extension.trace(level, shown.clone(), &fabric.clouds);
     }
     if let Some(mut m) = waters.get_mut(&looks.water) {
         m.trace(on, shown);
@@ -397,6 +402,7 @@ fn feed(session: Res<Session>, heaven: Res<Heaven>, air: Res<Gloom>, eye: Single
         }
     }
     r.waited = if r.lit.load(Ordering::Relaxed) == r.epoch && r.laps() >= CALM { 0 } else { r.waited + 1 };
+    r.drift = heaven.vault.drift();
     let now = (heaven.sky, Vec4::new(air.wet, air.gloom, air.rain, air.flash));
     // Час перевели или проспали ночь: старый свет не годится.
     if r.left == 0 && now.1.w <= FLASH && r.calm.as_ref().is_some_and(|l| l.0.rows().into_iter().zip(now.0.rows()).any(|(a, b)| (a - b).abs().max_element() > 0.12) || (l.1 - now.1).truncate().abs().max_element() > 0.2) {
@@ -426,7 +432,7 @@ struct Mirror;
 struct Mail {
     out: Vec<Patch>,
     facts: Option<Vec<Vec4>>,
-    sky: Option<[Vec4; 9]>,
+    sky: Option<[Vec4; 12]>,
     /// Сетка, таблица, отражённый свет, краски блоков.
     images: Option<[Handle<Image>; 4]>,
     /// Который раз собирать свет, с какого среза и кому сказать, что собран. 0 — не собирать.
@@ -464,7 +470,7 @@ fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
         let [a, b, c, d, e, f] = s.rows();
         // Пока отражённый свет этой партии не собран целиком, блоки рисуются без него.
         let lit = r.first > 0 && r.lit.load(Ordering::Relaxed) >= r.first;
-        mail.sky = Some([a, b, c, d, e, f, *air, Vec4::splat(f32::from(u8::from(lit))), r.here.as_vec3().extend(f32::from(u8::from(r.laps() > 0)))]);
+        mail.sky = Some([a, b, c, d, e, f, *air, Vec4::splat(f32::from(u8::from(lit))), r.here.as_vec3().extend(f32::from(u8::from(r.laps() > 0))), r.drift[0], r.drift[1], r.drift[2]]);
     }
 }
 fn bytes(v: &[Vec4]) -> Vec<u8> {

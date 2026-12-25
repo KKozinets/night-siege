@@ -46,7 +46,7 @@ pub struct BlockLook {
     special: Vec4,
     #[uniform(105)]
     more: Vec4,
-    /// x: 1 — с пятнами, потёками и зерном поверх текстур. y, z: слои пламени и слизи.
+    /// x: 1 — с пятнами, потёками и зерном поверх текстур. y, z, w: слои пламени, слизи и коры.
     #[uniform(106)]
     rich: Vec4,
     /// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт.
@@ -59,14 +59,17 @@ pub struct BlockLook {
     facts: Handle<Image>,
     #[texture(122, dimension = "3d")]
     glow: Handle<Image>,
+    /// Карта облаков: от них на землю ложится тень.
+    #[texture(108, dimension = "2d_array")]
+    clouds: Option<Handle<Image>>,
     traced: usize,
 }
 impl BlockLook {
     pub fn weather(&mut self, wet: f32, gloom: f32, rain: f32) {
         self.air = Vec4::new(wet, gloom, rain, 0.0);
     }
-    pub fn trace(&mut self, level: usize, [cells, facts, glow]: [Handle<Image>; 3]) {
-        (self.traced, self.cells, self.facts, self.glow) = (level, cells, facts, glow);
+    pub fn trace(&mut self, level: usize, [cells, facts, glow]: [Handle<Image>; 3], clouds: &Handle<Image>) {
+        (self.traced, self.cells, self.facts, self.glow, self.clouds) = (level, cells, facts, glow, (level > 1).then(|| clouds.clone()));
     }
 }
 impl From<&BlockLook> for Plain {
@@ -118,7 +121,7 @@ impl Looks {
         let (side, rich) = (colors.width() as usize, quality.rich());
         let (colors, details, blank) = (images.add(colors), images.add(details), crate::trace::blank(images));
         let water = waters.add(WaterMaterial::new(colors.clone(), details.clone(), blank.clone(), Kind::of(quality)));
-        let look = BlockLook { colors: colors.clone(), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, 0.0), air: Vec4::ZERO, cells: blank[0].clone(), facts: blank[1].clone(), glow: blank[2].clone(), traced: 0 };
+        let look = BlockLook { colors: colors.clone(), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, L::Bark as u8 as f32), air: Vec4::ZERO, cells: blank[0].clone(), facts: blank[1].clone(), glow: blank[2].clone(), clouds: None, traced: 0 };
         let mut make = |alpha_mode: AlphaMode| all.add(ExtendedMaterial { base: StandardMaterial { alpha_mode, ..default() }, extension: look.clone() });
         Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend), water, colors, blank }
     }
@@ -134,12 +137,14 @@ pub struct ModelLook {
     facts: Handle<Image>,
     #[texture(122, dimension = "3d")]
     glow: Handle<Image>,
+    #[texture(108, dimension = "2d_array")]
+    clouds: Option<Handle<Image>>,
     lit: bool,
     pub plain: bool,
 }
 impl ModelLook {
-    pub fn trace(&mut self, level: usize, [_, facts, glow]: [Handle<Image>; 3]) {
-        (self.lit, self.facts, self.glow) = (level > 1, facts, glow);
+    pub fn trace(&mut self, level: usize, [_, facts, glow]: [Handle<Image>; 3], clouds: &Handle<Image>) {
+        (self.lit, self.facts, self.glow, self.clouds) = (level > 1, facts, glow, (level > 1).then(|| clouds.clone()));
     }
 }
 impl From<&ModelLook> for Plain {
@@ -161,7 +166,7 @@ pub struct ModelSkin(pub Handle<ModelMaterial>);
 impl FromWorld for ModelSkin {
     fn from_world(w: &mut World) -> Self {
         let [_, facts, glow] = crate::trace::blank(&mut w.resource_mut::<Assets<Image>>());
-        let look = ModelLook { facts, glow, lit: false, plain: false };
+        let look = ModelLook { facts, glow, clouds: None, lit: false, plain: false };
         ModelSkin(w.resource_mut::<Assets<ModelMaterial>>().add(ModelMaterial { base: default(), extension: look }))
     }
 }
