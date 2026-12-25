@@ -49,6 +49,7 @@ pub enum Glyph {
     Note,
     Fist,
     Aim,
+    Sight,
     Hand,
     Jump,
     Stand,
@@ -64,7 +65,7 @@ pub enum Glyph {
     Swap,
 }
 use Glyph::*;
-pub const GLYPHS: [Glyph; 30] = [Heart, Food, Water, Stamina, Blood, Fracture, Burn, Germ, Poison, Illness, Cold, Tired, Load, Slime, Note, Fist, Aim, Hand, Jump, Stand, Crouch, Prone, Reload, Board, Blast, Lamp, Chart, Pack, Pause, Swap];
+pub const GLYPHS: [Glyph; 31] = [Heart, Food, Water, Stamina, Blood, Fracture, Burn, Germ, Poison, Illness, Cold, Tired, Load, Slime, Note, Fist, Aim, Sight, Hand, Jump, Stand, Crouch, Prone, Reload, Board, Blast, Lamp, Chart, Pack, Pause, Swap];
 
 /// Силуэт: что нарисовано и что из этого вырезано.
 fn outline(g: Glyph) -> (&'static str, &'static str) {
@@ -92,6 +93,8 @@ fn outline(g: Glyph) -> (&'static str, &'static str) {
         // Дальше кнопки под пальцы. Кулак: костяшки и сжатая ладонь с большим пальцем.
         Fist => ("M6 15.75a3.75 3.75 0 0 1 7.5 0V27h-7.5zM14.5 12.75a3.75 3.75 0 0 1 7.5 0V27h-7.5zM23 12.75a3.75 3.75 0 0 1 7.5 0V27h-7.5zM31.5 15.0a3.0 3.0 0 0 1 6 0V24h-6zM6 28h33v6c0 6-4 10-10 10H16C10 44 6 40 6 34z", "M22 34h18v2.5H22z"),
         Aim => ("M8 24a16 16 0 0 1 32 0a16 16 0 0 1-32 0zM22 2h4v10h-4zM22 36h4v10h-4zM2 22h10v4H2zM36 22h10v4H36z", "M12 24a12 12 0 0 1 24 0a12 12 0 0 1-24 0z"),
+        // Целик с прорезью и мушка в ней.
+        Sight => ("M3 16h11v14h20V16h11v24H3zM21 7h6v20h-6z", ""),
         // Раскрытая ладонь.
         Hand => ("M13 12.5a2.5 2.5 0 0 1 5 0V27h-5zM19.4 6.5a2.5 2.5 0 0 1 5 0V27h-5zM25.8 8.5a2.5 2.5 0 0 1 5 0V27h-5zM32.2 14.4a2.4 2.4 0 0 1 4.8 0V27h-4.8zM13 24h24v9c0 7-4 12-12 12-6 0-9-2-12-7L5 27c-2-3 2-6 5-4l3 4z", ""),
         Jump => ("M19 9a5 5 0 0 1 10 0a5 5 0 0 1-10 0zM6 5l4-2 9 13h10L38 3l4 2-10 16v7l8 4-3 9-5-1 2-5-10-4-10 4 2 5-5 1-3-9 8-4v-7zM12 44h24v3H12z", ""),

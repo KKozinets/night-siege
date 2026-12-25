@@ -200,7 +200,7 @@ pub fn help(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons) {
         });
         return;
     }
-    for (k, side) in HELP.chunks(HELP.len() / 2).enumerate() {
+    for (k, side) in HELP.chunks(HELP.len().div_ceil(2)).enumerate() {
         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(26), ..at(LEFT + 840.0 * k as f32, BODY) }).with_children(|p| {
             for (all, what) in side {
                 p.spawn(row(24.0)).with_children(|p| {

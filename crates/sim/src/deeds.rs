@@ -79,6 +79,7 @@ impl Game {
             let me = &mut self.players[k];
             if me.weapon != Some(it) {
                 me.weapon = Some(it);
+                me.sight = 0.0;
                 me.draw = 0.0;
                 me.swing = me.swing.max(0.35);
             }
