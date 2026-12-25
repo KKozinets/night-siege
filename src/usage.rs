@@ -127,7 +127,7 @@ const BELOW: [Vec3; 2] = [Vec3::new(-0.26, -0.62, -0.26), Vec3::new(0.28, -0.60,
 /// Дело длится need секунд, идёт now. arm — где окажутся запястье и локоть левой руки с такой кистью.
 pub fn play(i: Item, now: f32, need: f32, arm: impl Fn(Fist) -> (Vec3, Vec3)) -> Play {
     // Подняли руки, поработали, опустили.
-    let up = part(now, 0.0, 0.38) * part(need - now, 0.0, 0.30);
+    let up = part(now, 0.0, 0.42) * part(need - now, 0.0, 0.32);
     let t = ((now - 0.25) / (need - 0.5).max(0.1)).clamp(0.0, 1.0);
     let mut p = match way(i) {
         Way::Drink => drink(i, t),
@@ -186,42 +186,46 @@ fn spoon(i: Item, t: f32) -> Play {
     let up = Vec3::new(0.06, 0.88, 0.40).normalize();
     // Банка чуть идёт навстречу ложке.
     let scoop = |c: f32| (-((t - c) / 0.05).powi(2)).exp();
-    let dip = scoop(0.38) + scoop(0.60) + scoop(0.81);
+    let dip = scoop(0.38) + scoop(0.71);
     let can = Vec3::new(-0.075, -0.255 + 0.008 * dip, -0.36);
     let body = upright(can, up);
     let left = clasp(0, can + up * 0.05, 0.051, Vec3::new(0.80, -0.05, -0.60), up);
     let top = can + up * 0.122;
     let mut things = vec![(Thing::Body(i), body)];
-    let right;
-    if t < 0.27 {
-        // Тянет кольцо на себя: крышка отгибается и уходит с рукой.
-        let pull = part(t, 0.06, 0.17);
-        let away = part(t, 0.16, 0.27);
+    // Крышка в руке: пока отгибается, потом внизу, за краем экрана. Там руку с крышкой сменяет рука с ложкой.
+    let lid = |pull: f32, away: f32| {
         let hinge = can + up * 0.1225 + body.rotation * Vec3::new(0.0, 0.0, 0.045);
         let turn = Quat::from_axis_angle(body.rotation * Vec3::X, 1.9 * pull);
         let lid = Transform { translation: hinge + turn * (body.translation - hinge) + Vec3::new(0.26, -0.26, 0.10) * away, rotation: turn * body.rotation, scale: Vec3::ONE };
-        let ring = lid.transform_point(Vec3::new(0.0, 0.128, -0.02));
-        right = Fist::new(ring + Vec3::new(0.02, 0.012, 0.02), Vec3::new(-0.62, -0.50, -0.60), Vec3::new(-0.62, 0.62, 0.40), 1.2);
+        (lid, lid.transform_point(Vec3::new(0.0, 0.128, -0.02)) + Vec3::new(0.02, 0.012, 0.02))
+    };
+    let grip = Vec3::new(0.006, -0.008, 0.0);
+    let handle = Vec3::new(0.62, 0.50, 0.60);
+    let right;
+    if t < 0.27 {
+        // Тянет кольцо на себя: крышка отгибается и уходит с рукой.
+        let (lid, ring) = lid(part(t, 0.06, 0.17), part(t, 0.16, 0.27));
+        right = Fist::new(ring, Vec3::new(-0.62, -0.50, -0.60), Vec3::new(-0.62, 0.62, 0.40), 1.2);
         things.push((Thing::Lid(i), lid));
     } else {
         let deep = top - up * 0.018;
         // Ложка: зачерпнул, понёс ко рту, вернулся. Чаша смотрит вверх, пока в ней еда.
         let lips = LIPS - Vec3::Y * 0.035;
-        let fly = |s: f32| [(s, deep + Vec3::new(0.0, 0.05, 0.02)), (s + 0.035, deep), (s + 0.065, deep + Vec3::new(0.012, 0.045, 0.0)), (s + 0.125, lips + Vec3::new(0.01, 0.0, -0.05)), (s + 0.155, lips + Vec3::new(0.012, -0.004, -0.04))];
-        let mut keys = vec![(0.27, [0.20, -0.42, -0.26])];
-        for s in [0.33, 0.55, 0.76] {
+        let fly = |s: f32| [(s, deep + Vec3::new(0.0, 0.05, 0.02)), (s + 0.05, deep), (s + 0.10, deep + Vec3::new(0.012, 0.045, 0.0)), (s + 0.19, lips + Vec3::new(0.01, 0.0, -0.05)), (s + 0.235, lips + Vec3::new(0.012, -0.004, -0.04))];
+        let mut keys = vec![(0.27, (lid(1.0, 1.0).1 - handle.normalize() * 0.165 - grip).to_array())];
+        for s in [0.33, 0.66] {
             keys.extend(fly(s).map(|(t, v)| (t, v.to_array())));
         }
         keys.push((1.0, [0.20, -0.42, -0.24]));
         let bowl = Vec3::from(path(t, &keys));
         // Черенок от чаши вправо, вверх и к себе; у рта он поворачивается вдоль лица.
-        let near = (1.0 - (bowl.distance(lips) / 0.20)).clamp(0.0, 1.0);
-        let back = Vec3::new(0.62, 0.50, 0.60).lerp(Vec3::new(0.72, -0.34, -0.60), part(near, 0.0, 1.0)).normalize();
+        let near = (1.0 - (bowl.distance(lips) / 0.27)).clamp(0.0, 1.0);
+        let back = handle.lerp(Vec3::new(0.72, -0.34, -0.60), part(near, 0.0, 1.0)).normalize();
         let turn = Transform::IDENTITY.looking_to(-back, Vec3::Y).rotation;
         things.push((Thing::Spoon, Transform::from_translation(bowl + back * 0.155).with_rotation(turn)));
-        right = Fist::new(bowl + back * 0.165 + Vec3::new(0.006, -0.008, 0.0), Vec3::new(-0.72, 0.10, -0.55), -back + Vec3::Y * 0.5, 1.35);
+        right = Fist::new(bowl + back * 0.165 + grip, Vec3::new(-0.72, 0.10, -0.55), -back + Vec3::Y * 0.5, 1.35);
     }
-    let nod = [0.485, 0.705, 0.915].map(|c| (-((t - c) / 0.035f32).powi(2)).exp()).iter().sum::<f32>() * -0.02;
+    let nod = [0.555, 0.885].map(|c| (-((t - c) / 0.035f32).powi(2)).exp()).iter().sum::<f32>() * -0.02;
     Play { hands: [Some(left), Some(right)], things, nod }
 }
 
@@ -413,18 +417,26 @@ mod tests {
     #[test]
     fn hands_move_without_jumps() {
         let r = sim::Rules::standard();
+        let mut bad = vec![];
         for i in ALL {
             let need = r.item(i).secs;
             assert!(need > 1.0, "{i:?}");
             let arm = |f: Fist| (f.at + f.turn * Vec3::Y * 0.11, f.at + f.turn * Vec3::Y * 0.38);
             let steps = (need * 60.0) as usize;
             let mut was: Option<Play> = None;
+            let mut step = [Vec3::ZERO; 2];
             for n in 0..=steps {
                 let now = play(i, n as f32 / 60.0, need, arm);
                 if let Some(w) = &was {
                     for k in 0..2 {
                         if let (Some(a), Some(b)) = (w.hands[k], now.hands[k]) {
-                            assert!(a.at.distance(b.at) < 0.05, "{i:?} рука {k}, {:.2} с: {:.3}", n as f32 / 60.0, a.at.distance(b.at));
+                            // Быстро двигаться можно, но разгон и остановка занимают несколько кадров.
+                            let to = b.at - a.at;
+                            let jerk = to.distance(step[k]);
+                            step[k] = to;
+                            if to.length() > 0.08 || jerk > 0.025 {
+                                bad.push(format!("{i:?} рука {k}, {:.2} с: {:.3} {jerk:.3}", n as f32 / 60.0, to.length()));
+                            }
                         }
                     }
                 }
@@ -435,5 +447,6 @@ mod tests {
                 was = Some(now);
             }
         }
+        assert!(bad.is_empty(), "{bad:?}");
     }
 }
