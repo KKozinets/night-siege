@@ -3,13 +3,14 @@
 //! `--shot папка/имя.png … --clip 30:2.5 --do 0.2:reload --do 1:aim`: 30 кадров в секунду, две с половиной секунды,
 //! кадры ложатся рядом как имя-000.png, имя-001.png и дальше. Рядом же имя.csv: где оружие в каждом кадре.
 //! `--clip 30:3:4` снимает каждый четвёртый кадр. `--clip 120:3:dry` снимков не делает, только таблицу: по ней видно рывки при любой частоте кадров.
-//! Что умеет `--do`: attack (одно нажатие), fire и hold (держать и отпустить), aim и rest (прицелиться и опустить), reload, walk, run и
+//! Что умеет `--do`: attack (одно нажатие), throw (бросить), fire и hold (держать и отпустить), aim и rest (прицелиться и опустить), reload, walk, run и
 //! stop, crouch, turn=1.5 (поворот, радиан в секунду), look=0.4 (вверх), или имя вещи: съесть, применить, взять в руки.
 use sim::{Input, Item};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Do {
     Attack,
+    Throw,
     Fire(bool),
     Aim(bool),
     Reload,
@@ -40,6 +41,7 @@ impl Clip {
         let num = |k: &str| what.strip_prefix(k).and_then(|v| v.parse::<f32>().ok());
         let act = match what {
             "attack" => Do::Attack,
+            "throw" => Do::Throw,
             "fire" => Do::Fire(true),
             "hold" => Do::Fire(false),
             "aim" => Do::Aim(true),
@@ -83,6 +85,7 @@ impl Hold {
             let i = &mut self.input;
             match *d {
                 Do::Attack => i.attack = true,
+                Do::Throw => i.throw = true,
                 Do::Fire(on) => (self.fire, i.attack) = (on, on),
                 Do::Aim(on) => i.aim = on,
                 Do::Reload => i.reload = true,
@@ -96,7 +99,7 @@ impl Hold {
         let tick = |t: f32| (t / TICK + 0.001).floor();
         let step = (tick(t) > tick(was)).then(|| {
             let i = self.input;
-            (self.input.attack, self.input.reload, self.input.item) = (self.fire, false, None);
+            (self.input.attack, self.input.reload, self.input.item, self.input.throw) = (self.fire, false, None, false);
             i
         });
         ([self.turn / c.fps, self.look / c.fps], step)
