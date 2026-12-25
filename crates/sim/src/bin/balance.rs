@@ -1,5 +1,6 @@
 //! Баланс без графики.
 //! `balance loot <сидов>` — что лежит в городе и как редко.
+//! `balance find <сидов> <вещь> [папка]` — сколько ящиков обыскать до первой такой вещи, начав в случайном доме. Вещь по имени в коде, например Backpack. Папка — свои data/*.ron вместо встроенных.
 //! `balance live <сидов> <суток>` — сколько проживают осторожный и рисковый боты, что находят и от чего гибнут.
 //! С переменными ONLY=<сид> и TRACE=1 печатает дневник одной партии.
 use citygen::Kind;
@@ -13,8 +14,9 @@ fn main() {
     let num = |i: usize, d: u64| a.get(i).map_or(d, |s| s.parse().unwrap_or_else(|_| panic!("аргумент {i} должен быть числом")));
     match a.get(1).map(String::as_str) {
         Some("loot") => loot(num(2, 4)),
+        Some("find") => find(num(2, 8), a.get(3).map_or("Backpack", String::as_str), a.get(4).map(String::as_str)),
         Some("live") => live(num(2, 8), num(3, 10) as f32),
-        _ => println!("balance loot <сидов> | balance live <сидов> <суток>"),
+        _ => println!("balance loot <сидов> | balance find <сидов> <вещь> [папка] | balance live <сидов> <суток>"),
     }
 }
 
@@ -106,6 +108,34 @@ fn loot(seeds: u64) {
     println!("ящики на сиде 1: {}", kinds.iter().map(|k| format!("{} {}", k.0, k.1)).collect::<Vec<_>>().join(", "));
 }
 
+fn find(seeds: u64, name: &str, data: Option<&str>) {
+    let item = ALL_ITEMS.into_iter().find(|i| format!("{i:?}") == name).unwrap_or_else(|| panic!("нет вещи {name}"));
+    let rules = data.map_or_else(Rules::standard, |d| Rules::load(d.as_ref()).expect("данные из папки"));
+    // Штук в городе и номера первого ящика с вещью: из ста разных домов обыскивают ближайшие ящики подряд.
+    let rows = each(seeds, |seed| {
+        let g = Game::start(Setup::new(seed, &rules), rules.clone()).expect("обычные настройки подходят");
+        let boxes: Vec<world::Cell> = g.c.boxes.iter().map(|b| b.0).filter(|b| !g.c.guarded.contains(b)).collect();
+        let n: usize = g.loot.values().flatten().filter(|i| **i == item).count();
+        let firsts: Vec<usize> = (0..100)
+            .map(|k| {
+                let s = boxes[k * boxes.len() / 100];
+                let mut near = boxes.clone();
+                near.sort_by_key(|b| ((b[0] - s[0]).pow(2) + (b[2] - s[2]).pow(2) + (b[1] - s[1]).pow(2) * 9, *b));
+                near.iter().position(|b| g.loot[b].contains(&item)).map_or(usize::MAX, |i| i + 1)
+            })
+            .collect();
+        (boxes.len(), n, firsts)
+    });
+    let k = rows.len();
+    let (boxes, n) = (rows.iter().map(|r| r.0).sum::<usize>() / k, rows.iter().map(|r| r.1).sum::<usize>() as f32 / k as f32);
+    let mut f: Vec<usize> = rows.iter().flat_map(|r| r.2.iter().copied()).collect();
+    f.sort_unstable();
+    let by = |n: usize| f.iter().filter(|x| **x <= n).count() as f32 / f.len() as f32 * 100.0;
+    println!("{}: {n:.1} на город, один на {:.0} ящиков из {boxes}", rules.item(item).name, boxes as f32 / n.max(0.01));
+    println!("первый в половине случаев не дальше {} ящиков; за 30 ящиков находят {:.0}%, за 60 {:.0}%, за 100 {:.0}%", f[f.len() / 2], by(30), by(60), by(100));
+    println!("по городам: {:?}", rows.iter().map(|r| r.1).collect::<Vec<_>>());
+}
+
 /// Одна партия бота.
 struct Life {
     days: f32,
@@ -118,13 +148,15 @@ struct Life {
     kills: u32,
     /// Набрано из крана и реки, доли дневной нормы за всю жизнь.
     drawn: f32,
+    /// Когда нашёл рюкзак, сутки.
+    pack: Option<f32>,
 }
 
 fn play(seed: u64, style: Style, days: f32) -> Life {
     let mut g = Game::new(seed);
     let mut bot = Scout::new(style);
     let n = days.ceil() as usize + 1;
-    let mut l = Life { days: 0.0, cause: None, food: vec![0.0; n], water: vec![0.0; n], boxes: vec![0; n], chases: 0, kills: 0, drawn: 0.0 };
+    let mut l = Life { days: 0.0, cause: None, food: vec![0.0; n], water: vec![0.0; n], boxes: vec![0; n], chases: 0, kills: 0, drawn: 0.0, pack: None };
     let (eat, drink) = (g.rules.needs.hunger * DAY, g.rules.needs.thirst * DAY);
     let trace = std::env::var("TRACE").is_ok();
     let (mut was, mut hunted) = (g.players[0].bag, false);
@@ -153,6 +185,9 @@ fn play(seed: u64, style: Style, days: f32) -> Life {
                 l.food[day] += more * s.food / eat;
                 l.water[day] += more * s.water / drink;
             }
+        }
+        if l.pack.is_none() && me.has(Item::Backpack) > 0 {
+            l.pack = Some(g.time / DAY);
         }
         was = me.bag;
         l.boxes[day] = g.opened.len() as u32 - l.boxes[..day].iter().sum::<u32>();
@@ -199,6 +234,7 @@ fn live(seeds: u64, days: f32) {
                 println!("сутки {}–{to}: найдено еды {f:.0}% нормы, воды {w:.0}% (по {n} прожитым суткам)", from + 1);
             }
         }
+        println!("рюкзак нашли {} из {}: {}", v.iter().filter(|l| l.pack.is_some()).count(), v.len(), v.iter().filter_map(|l| l.pack).map(|d| format!("{d:.1}")).collect::<Vec<_>>().join(", "));
         println!("из крана и реки в среднем {:.1} дневной нормы воды за жизнь", v.iter().map(|l| l.drawn).sum::<f32>() / v.len() as f32);
         let mut why: Vec<(&str, usize)> = vec![];
         for l in &v {
