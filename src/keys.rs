@@ -8,7 +8,8 @@ use crate::{
     Phase,
     input::Captured,
     menu::{Menu, Page},
-    session::{QUICK, Session},
+    belt::QUICK,
+    session::Session,
     settings::Settings,
     ui::*,
 };
@@ -35,9 +36,11 @@ pub enum Action {
     Throw,
     Reload,
     Blast,
-    Melee,
-    Bow,
-    Gun,
+    Slot1,
+    Slot2,
+    Slot3,
+    Slot4,
+    Slot5,
     Eat,
     Drink,
     Heal,
@@ -51,7 +54,7 @@ pub enum Action {
 use Action::*;
 
 /// Быстрые клавиши по порядку `Me::quick`.
-pub const SLOTS: [Action; QUICK] = [Melee, Bow, Gun, Eat, Drink, Heal, Toss];
+pub const SLOTS: [Action; QUICK] = [Slot1, Slot2, Slot3, Slot4, Slot5, Eat, Drink, Heal, Toss];
 
 /// Клавиша или кнопка мыши.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,13 +85,15 @@ const ALL: [(Action, &str, &str, Bind); N] = [
     (Throw, "throw", "Бросить", Mouse(MouseButton::Right)),
     (Reload, "reload", "Перезарядить", Key(KeyCode::KeyR)),
     (Blast, "blast", "Взорвать заряды", Key(KeyCode::KeyT)),
-    (Melee, "melee", "Холодное оружие", Key(KeyCode::Digit1)),
-    (Bow, "bow", "Лук", Key(KeyCode::Digit2)),
-    (Gun, "gun", "Огнестрел", Key(KeyCode::Digit3)),
-    (Eat, "eat", "Поесть", Key(KeyCode::Digit4)),
-    (Drink, "drink", "Попить", Key(KeyCode::Digit5)),
-    (Heal, "heal", "Лечиться", Key(KeyCode::Digit6)),
-    (Toss, "toss", "Выбрать, что бросать", Key(KeyCode::Digit7)),
+    (Slot1, "slot1", "Ячейка 1", Key(KeyCode::Digit1)),
+    (Slot2, "slot2", "Ячейка 2", Key(KeyCode::Digit2)),
+    (Slot3, "slot3", "Ячейка 3", Key(KeyCode::Digit3)),
+    (Slot4, "slot4", "Ячейка 4", Key(KeyCode::Digit4)),
+    (Slot5, "slot5", "Ячейка 5", Key(KeyCode::Digit5)),
+    (Eat, "eat", "Поесть", Key(KeyCode::Digit6)),
+    (Drink, "drink", "Попить", Key(KeyCode::Digit7)),
+    (Heal, "heal", "Лечиться", Key(KeyCode::Digit8)),
+    (Toss, "toss", "Выбрать, что бросать", Key(KeyCode::Digit9)),
     (Bag, "bag", "Сумка", Key(KeyCode::Tab)),
     (Drop, "drop", "Выбросить", Key(KeyCode::KeyG)),
     (Journal, "journal", "Записки", Key(KeyCode::KeyJ)),
