@@ -1,6 +1,6 @@
 //! Мышь и клавиатура: собирает действия и каждый кадр отдаёт готовый `sim::Input`. Какая клавиша что делает, знает `keys`.
 //! Разовое нажатие отдаётся ровно один раз, дальше до шага партии его хранит `net::Client`.
-use crate::{belt::{Grip, QUICK, next}, keys::{Action, SLOTS}, session::{Me, Session}, settings::Settings, ui::Fonts};
+use crate::{belt::{Grip, QUICK, next}, keys::{Action, SLOTS}, player::Rig, quality::Quality, session::{Me, Session}, settings::Settings, ui::Fonts};
 use bevy::{input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll}, prelude::*};
 use sim::{Input, Item};
 use std::collections::VecDeque;
@@ -26,7 +26,7 @@ pub enum Hold {
 use Hold::{Fixed, Own};
 
 /// Управление для экрана помощи.
-pub const HELP: [(&[Hold], &str); 22] = [
+pub const HELP: [(&[Hold], &str); 23] = [
     (&[Own(Action::Ahead), Own(Action::Left), Own(Action::Back), Own(Action::Right)], "Идти"),
     (&[Own(Action::Run)], "Бежать: быстро устаёте, вас слышно"),
     (&[Own(Action::Crouch)], "Пригнуться: хуже видно, шагов не слышно"),
@@ -38,7 +38,8 @@ pub const HELP: [(&[Hold], &str); 22] = [
     (&[Own(Action::Sleep)], "Лечь спать"),
     (&[Own(Action::Look)], "Осмотреть себя и куда идти: держать"),
     (&[Own(Action::Strike)], "Ударить, выстрелить. Съесть, выпить, применить"),
-    (&[Own(Action::Throw)], "Бросить бутылку, камень, гранату"),
+    (&[Own(Action::Aim)], "Целиться: точнее, но идёте медленнее. Держать"),
+    (&[Own(Action::Throw)], "Бросить первое метательное из ряда или сумки"),
     (&[Own(Action::Reload)], "Перезарядить, убрать осечку"),
     (&[Own(Action::Blast)], "Взорвать свои заряды"),
     (&[Own(Action::Slot1), Own(Action::Slot2), Own(Action::Slot3), Own(Action::Slot4), Own(Action::Slot5)], "Нижний ряд: что в ячейке, то и в руках"),
@@ -64,6 +65,8 @@ pub struct Controls {
     hold: bool,
     /// Кнопку удара держат, и оружие это понимает.
     strike: bool,
+    /// Целится, пока держат.
+    aim: bool,
     // Разовые нажатия ждут шага.
     hop: bool,
     press: bool,
@@ -117,6 +120,7 @@ impl Controls {
         if let Some(i) = held.filter(|_| acts.just_pressed(Action::Drop)) {
             self.order(Order::Lay(hand, i, 1));
         }
+        self.aim = acts.pressed(Action::Aim);
         // Пока партия не ответила, в руках ещё прежняя ячейка: щелчок относится к той, что уже выбрали.
         let same = self.wish.is_none_or(|w| w.0 == me.hand);
         match me.grip {
@@ -125,9 +129,9 @@ impl Controls {
                 self.throw |= acts.just_pressed(Action::Throw);
             }
             _ if !same => {}
-            Grip::Throw => self.throw |= acts.any_just_pressed([Action::Strike, Action::Throw]),
+            Grip::Throw => self.throw |= acts.any_just_pressed([Action::Strike, Action::Aim, Action::Throw]),
             Grip::Use => {
-                if let Some(i) = held.filter(|_| me.act.is_none() && acts.any_just_pressed([Action::Strike, Action::Throw])) {
+                if let Some(i) = held.filter(|_| me.act.is_none() && acts.any_just_pressed([Action::Strike, Action::Aim])) {
                     self.order(Order::Use(hand, i));
                 }
             }
@@ -192,6 +196,7 @@ impl Controls {
             throw: take(&mut self.throw),
             board: take(&mut self.board),
             switch: take(&mut self.switch),
+            aim: self.aim,
             sleep: take(&mut self.sleep),
             reload: take(&mut self.reload),
             trigger: take(&mut self.trigger),
@@ -223,13 +228,15 @@ fn ease(was: [f32; 2], to: [f32; 2], dt: f32) -> [f32; 2] {
     Vec2::from(was).clamp_length_max(1.0).move_towards(to, dt / secs).into()
 }
 
-pub fn gather(mut c: ResMut<Controls>, time: Res<Time<Real>>, on: Res<Captured>, (set, f): (Res<Settings>, Res<Fonts>), s: Option<Res<Session>>, acts: Res<ButtonInput<Action>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>) {
+pub fn gather(mut c: ResMut<Controls>, time: Res<Time<Real>>, on: Res<Captured>, (set, f, q, rig): (Res<Settings>, Res<Fonts>, Res<Quality>, Res<Rig>), s: Option<Res<Session>>, acts: Res<ButtonInput<Action>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>) {
     // Щелчок, который захватил курсор, ударом не считается.
     match s {
         Some(s) if on.0 && !on.is_changed() => {
             let me = &s.now().me;
             let was = c.go;
-            c.feed(&acts, motion.delta * set.look(f.touch), me);
+            // Через прицел мир ближе: мышь ведёт его по экрану с той же скоростью.
+            let near = if rig.fov > 0.0 { rig.half() / (q.fov() / 2.0).tan() } else { 1.0 };
+            c.feed(&acts, motion.delta * set.look(f.touch) * near, me);
             if !f.touch {
                 c.go = ease(was, c.go, time.delta_secs());
             }
@@ -354,7 +361,7 @@ mod tests {
             let i = d.c.take(1.0);
             (i.attack, i.throw, i.item, i.from)
         };
-        for key in [Action::Strike, Action::Throw] {
+        for key in [Action::Strike, Action::Aim] {
             assert_eq!(press(5, Grip::Use, key), (false, false, Some(Item::Can), Some(5)));
             assert_eq!(press(5, Grip::Throw, key), (false, true, None, None));
         }

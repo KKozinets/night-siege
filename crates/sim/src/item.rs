@@ -329,7 +329,7 @@ impl Player {
             self.act = None;
         }
         self.blow = None;
-        self.draw = 0.0;
+        (self.draw, self.sight) = (0.0, 0.0);
         self.swing = self.swing.max(0.35);
     }
     /// Взять такую вещь в руки, где бы она ни лежала: из ряда, иначе из сумки в свободную ячейку ряда или вместо того,

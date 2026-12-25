@@ -6,7 +6,8 @@
 //! `--planks` (заколотить окна вокруг), `--ajar` (распахнуть их), `--hold Rifle` (что в руках), `--empty` (ничего, кулаки), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--letter`, `--list` (письмо и список побега), `--story 1` (сколько уже сделано: 0 начало, 1 поиски, 2 аэродром, 3 мотор греется, 4 последняя минута), `--pick Fuel` (строка списка), `--find Fuel` (показать на карте), `--look` (держать клавишу осмотра), `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--lift Pistol` (эту вещь держат над нижним рядом), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0:0.11` (который из ударов этим оружием и секунда от его начала; у стреляющего — от выстрела), `--busy reload:0.4` (перезаряжает или перелезает, `vault`, на этой доле; с именем предмета, `Water:0.4`, использует его), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят, 6 и 7 вплотную, по четыре), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--fight 40` (бой: вокруг столько живых тел, человек палит без остановки; `--steps` шагов до первого кадра, потом все кадры `--wait` и `--frames`; оружие даёт `--hold`), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0:0.11` (который из ударов этим оружием и секунда от его начала; у стреляющего — от выстрела), `--busy reload:0.4` (перезаряжает или перелезает, `vault`, на этой доле; с именем предмета, `Water:0.4`, использует его), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят, 6 и 7 вплотную, по четыре), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--clip 30:2.5 --do 0.2:reload` — раскадровка движений рук по сценарию, см. `clip`.
 //! `--strip 5.5` (на полосе убрано пять вещей, шестая сдвинута наполовину), `--plane 0..3` (самолёт под чехлом, собран, холодный мотор, прогрет и горят прожекторы), `--wait 60` (кадров на движение перед снимком).
 //! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`, `mind`), `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
@@ -16,6 +17,7 @@ use crate::{
     Phase, Quit,
     bodies::{KINDS, Parade, Strobe},
     chunks::Chunks,
+    clip::{Clip, Hold},
     guide::{Guide, Lesson},
     hud::Hud,
     input::Controls,
@@ -35,8 +37,9 @@ use crate::{
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
+    time::TimeUpdateStrategy,
 };
-use sim::Item;
+use sim::{Input, Item};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default)]
@@ -64,6 +67,8 @@ pub struct Shot {
     frames: u32,
     /// С какой скоростью лететь вперёд во время замера, м/с.
     go: f32,
+    /// Сколько живых тел держать вокруг, пока идёт бой, см. `Session::brawl`.
+    fight: usize,
     /// Подсказка новичку на экране.
     guide: Option<Lesson>,
     /// Вещь под курсором в сумке.
@@ -77,6 +82,8 @@ pub struct Shot {
     look: bool,
     /// Снять страницу главного меню, а не партию.
     page: Option<Page>,
+    /// Раскадровка по сценарию.
+    clip: Option<Clip>,
 }
 impl Shot {
     /// Нужны ли замеры.
@@ -242,6 +249,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--frames" => s.frames = num(value()?)? as u32,
             "--go" => s.go = num(value()?)?,
+            "--fight" => s.fight = num(value()?)? as usize,
             "--swing" => {
                 let v = value()?;
                 s.swing = Some(v.split_once(':').and_then(|(n, t)| Some((n.parse().ok()?, t.parse().ok()?))).ok_or(format!("--swing: нужно вроде 0:0.11, а не {v}"))?);
@@ -254,6 +262,14 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     n => thing(&k, n.into()).ok().map(sim::Job::Use),
                 };
                 s.busy = Some(v.split_once(':').and_then(|(n, t)| Some((job(n)?, t.parse().ok()?))).ok_or(format!("--busy: нужно вроде reload:0.4, а не {v}"))?);
+            }
+            "--clip" => {
+                let v = value()?;
+                s.clip = Some(Clip::named(&v).ok_or(format!("--clip: нужно вроде 30:2.5, а не {v}"))?);
+            }
+            "--do" => {
+                let v = value()?;
+                s.clip.as_mut().and_then(|c| c.add(&v)).ok_or(format!("--do: нужно вроде 0.2:reload после --clip, а не {v}"))?;
             }
             "--loot" => s.stage.loot = true,
             "--strip" => s.stage.strip = Some(num(value()?)?),
@@ -325,7 +341,7 @@ fn run(
     (busy, mut parade, mut moves, mut keys): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>, ResMut<ButtonInput<KeyCode>>),
     mut quit: MessageWriter<Quit>,
     mut began: Local<Vec<std::time::Instant>>,
-    mut meter: Meter,
+    (mut meter, mut clock, mut hold): (Meter, ResMut<TimeUpdateStrategy>, Local<(Hold, String)>),
 ) {
     let Some(shot) = q.list.first().cloned() else {
         info!("город: {}", chunks.report());
@@ -334,6 +350,9 @@ fn run(
     };
     let Some(n) = q.wait else {
         s.stage(&Stage { loot: false, sky: shot.stage.sky.or(Some(sim::Sky::Clear)), ..shot.stage.clone() });
+        if shot.clip.is_some() {
+            s.calm();
+        }
         // То, что дано сразу, новостью не считается, подобранное — считается.
         hud.reset(&s.now().me);
         if shot.stage.loot {
@@ -353,6 +372,10 @@ fn run(
         }
         // Фонарик и сообщения появляются после шага партии.
         for _ in 0..shot.steps.max(1) {
+            if shot.fight > 0 {
+                s.brawl(shot.fight, 1.0 / 30.0, shot.light);
+                continue;
+            }
             let mut i = c.take(1.0);
             i.yaw = me.yaw;
             i.pitch = me.pitch;
@@ -371,12 +394,49 @@ fn run(
         q.wait = Some(0);
         return;
     }
+    if shot.fight > 0 {
+        let (yaw, pitch, ms) = s.brawl(shot.fight, 1.0 / 60.0, shot.light);
+        (c.yaw, c.pitch) = (yaw, pitch);
+        crate::measure::party(ms);
+    }
     // Пока ждём движения, кадры идут, а партия стоит.
     let taken = 8 + shot.settle;
     if n == taken && !(crate::canvas::drawn() && rays.settled()) {
         return;
     }
     q.wait = Some(n + 1);
+    if let Some(clip) = &shot.clip {
+        *clock = TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / clip.fps));
+        if n < taken {
+            return;
+        }
+        let k = n - taken;
+        if k < clip.frames() {
+            // Сначала снимок того, что уже нарисовано, потом ввод следующего кадра.
+            if k > 0 {
+                let t = moves.tool;
+                let (y, x, z) = t.rotation.to_euler(EulerRot::YXZ);
+                hold.1 += &format!("{:.4},{:.5},{:.5},{:.5},{:.4},{:.4},{:.4}\n", k as f32 / clip.fps, t.translation.x, t.translation.y, t.translation.z, x, y, z);
+                if clip.every > 0 && k % clip.every == 0 {
+                    let stem = shot.path.file_stem().unwrap_or_default().to_string_lossy();
+                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path.with_file_name(format!("{stem}-{k:03}.png"))));
+                }
+            }
+            let (by, input) = hold.0.frame(clip, k);
+            (c.yaw, c.pitch) = (c.yaw + by[0], c.pitch + by[1]);
+            if let Some(i) = input {
+                s.step(1.0 / 30.0, Input { yaw: c.yaw, pitch: c.pitch, ..i });
+            }
+        } else if busy.is_empty() {
+            if let Err(e) = std::fs::write(shot.path.with_extension("csv"), std::mem::take(&mut hold.1)) {
+                error!("таблица движений не записалась: {e}");
+            }
+            *clock = TimeUpdateStrategy::Automatic;
+            q.list.remove(0);
+            q.wait = None;
+        }
+        return;
+    }
     if (taken + 3..=taken + 3 + shot.frames).contains(&n) {
         began.push(std::time::Instant::now());
         meter.note();
@@ -407,6 +467,10 @@ pub fn plugin(shots: Vec<Shot>) -> impl Fn(&mut App) {
     move |app| {
         if shots.iter().any(Shot::timed) {
             app.add_plugins(crate::measure::plugin);
+        }
+        if shots.iter().any(|s| s.fight > 0) {
+            // Кадр боя длится одну шестидесятую, как бы долго его ни рисовали: иначе сборки сравнивались бы на разных боях.
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_micros(16_667)));
         }
         if !shots.is_empty() {
             app.insert_resource(Shots { list: shots.clone(), wait: None, asked: false }).add_systems(PostUpdate, (pages.run_if(in_state(Phase::Menu)), run.run_if(in_state(Phase::Play))));

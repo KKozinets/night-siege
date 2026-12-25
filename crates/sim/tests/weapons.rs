@@ -564,6 +564,35 @@ fn weapons_reach_differently() {
     assert!(all[5] > all[0] + 1.2, "{all:?}");
 }
 
+/// Прицеливание поднимает оружие не сразу, сужает разброс и увод, замедляет шаг и не даёт бежать. Холодным не целятся.
+#[test]
+fn aiming_steadies_the_gun() {
+    let mut g = Game::new(3);
+    g.horde.bodies.clear();
+    for i in [Item::Pistol, Item::Pistol45, Item::Revolver, Item::Shotgun, Item::Sawnoff, Item::Carbine, Item::Rifle, Item::MachineGun, Item::Crossbow, Item::SportBow, Item::CompoundBow] {
+        let w = g.rules.weapon(i).unwrap().clone();
+        let me = &mut g.players[0];
+        (me.weapon, me.sight, me.kick, me.act) = (Some(i), 0.0, 0.0, None);
+        let hip = me.spread(&w);
+        let aim = Input { aim: true, ..Input::idle(me) };
+        g.step(DT, &[aim]);
+        let part = g.players[0].sight;
+        assert!(part > 0.0 && part < 0.5, "{i:?}: сразу у глаз {part}");
+        run(&mut g, 0.6, aim);
+        let me = &g.players[0];
+        assert!(me.sight == 1.0 && me.spread(&w) < hip * 0.65, "{i:?}: разброс {} и {hip}", me.spread(&w));
+        // Со стволом у глаз не бегут.
+        g.step(DT, &[Input { go: [0.0, 1.0], run: true, ..aim }]);
+        assert!(!g.players[0].running && g.players[0].sight == 1.0);
+        run(&mut g, 0.3, Input { aim: false, ..aim });
+        assert_eq!(g.players[0].sight, 0.0);
+    }
+    g.players[0].weapon = Some(Item::Knife);
+    let aim = Input { aim: true, ..Input::idle(&g.players[0]) };
+    run(&mut g, 0.5, aim);
+    assert_eq!(g.players[0].sight, 0.0);
+}
+
 /// Другое оружие берут, не дожидаясь конца перезарядки, а патроны при этом целы. Еду и питьё смена оружия не прерывает.
 #[test]
 fn another_weapon_breaks_reloading() {

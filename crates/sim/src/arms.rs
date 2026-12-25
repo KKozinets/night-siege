@@ -93,6 +93,14 @@ impl Player {
     fn armed_mut(&mut self) -> Option<&mut Thing> {
         self.cells.get_mut(self.hand as usize)?.as_mut().filter(|p| p.item.arm())?.things.first_mut()
     }
+    /// Во сколько раз поднятое к глазам оружие и ход меняют разброс.
+    fn sway(&self, w: &Weapon) -> f32 {
+        (1.0 - (1.0 - w.steady) * self.sight) * if self.moving { 1.8 } else { 1.0 }
+    }
+    /// На сколько радиан пуля может уйти от прицела сейчас: увод после выстрелов, раны, ход, поза и прицеливание.
+    pub fn spread(&self, w: &Weapon) -> f32 {
+        (w.spread + self.kick) * self.sway(w) / self.health.grip() * if self.crouch { 0.7 } else { 1.0 }
+    }
 }
 
 impl Game {
@@ -211,7 +219,7 @@ impl Game {
         let shots = self.rules.item(Item::Silencer).uses.max(1) as f32;
         let me = &mut self.players[k];
         let (o, d, p) = (me.eye(), me.dir(), me.p);
-        let spread = (w.spread + me.kick) / me.health.grip() * if me.moving { 1.8 } else { 1.0 } * if me.crouch { 0.7 } else { 1.0 };
+        let spread = me.spread(w);
         shoot(me, w);
         let gun = me.armed_mut().expect("оружие в руках есть в сумке");
         gun.load -= 1;
@@ -429,7 +437,7 @@ impl Game {
         let me = &mut self.players[k];
         me.take(ammo, time);
         release(me, w);
-        let shake = if me.stamina < 20.0 { 2.5 } else { 1.0 } * if me.moving { 1.8 } else { 1.0 } / me.health.grip();
+        let shake = if me.stamina < 20.0 { 2.5 } else { 1.0 } * me.sway(w) / me.health.grip();
         let p = me.p;
         if let Some(t) = me.armed_mut() {
             t.wear -= w.wear;
@@ -525,7 +533,8 @@ fn release(me: &mut Player, w: &Weapon) {
 }
 fn shoot(me: &mut Player, w: &Weapon) {
     me.swing = w.cooldown;
-    me.kick = (me.kick + w.kick).min(0.2);
+    // Приклад в плече, оружие у глаз: ствол уводит слабее.
+    me.kick = (me.kick + w.kick * (1.0 - (1.0 - w.steady) * 0.6 * me.sight)).min(0.2);
 }
 /// Замах холодным оружием: без сил он дольше, а удар слабее; больная рука тоже бьёт слабее.
 fn swing(me: &mut Player, w: &Weapon) {
