@@ -332,10 +332,10 @@ impl Player {
         self.draw = 0.0;
         self.swing = self.swing.max(0.35);
     }
-    /// Взять такое оружие в руки, где бы оно ни лежало: из ряда, иначе из сумки в свободную ячейку ряда или вместо того,
-    /// что в руках. Из нескольких берут заряженное.
+    /// Взять такую вещь в руки, где бы она ни лежала: из ряда, иначе из сумки в свободную ячейку ряда или вместо того,
+    /// что в руках. Из нескольких стволов берут заряженный.
     pub fn wield(&mut self, i: Item, from: Option<usize>) {
-        if !i.arm() || from.is_none() && self.weapon == Some(i) {
+        if from.is_none() && self.held().is_some_and(|p| p.item == i) {
             return;
         }
         let is = |c: &usize| self.pile(*c).is_some_and(|p| p.item == i);

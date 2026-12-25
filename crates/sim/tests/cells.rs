@@ -196,7 +196,8 @@ fn hands_throw_what_they_hold() {
     let me = &mut g.players[0];
     me.put(Item::Bottle, 1, None);
     me.put(Item::Stone, 2, None);
-    step(&mut g, shift(10, 0, 2));
+    step(&mut g, Input { item: Some(Item::Stone), from: Some(10), ..Default::default() });
+    assert_eq!(list(&g), [(0, Item::Stone, 2), (9, Item::Bottle, 1)]);
     step(&mut g, Input { throw: true, ..Default::default() });
     assert_eq!((g.players[0].has(Item::Stone), g.players[0].has(Item::Bottle)), (1, 1));
 }

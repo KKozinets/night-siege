@@ -565,10 +565,19 @@ fn nooks(last: usize) -> usize {
 
 fn grid(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, rows: &[Row]) {
     let side = cell(f).0;
-    // Нижний ряд на экране свой, здесь только сумка.
-    for k in (QUICK..).take(nooks(rows.last().map_or(0, |r| r.cell + 1))) {
+    // На компьютере нижний ряд под сумкой. На телефоне для него там нет места, поэтому его девять ячеек идут первыми.
+    let from = if f.touch { 0 } else { QUICK };
+    let digit = |p: &mut ChildSpawnerCommands, k: usize, held: bool| {
+        if k < QUICK {
+            p.spawn(Node { position_type: PositionType::Absolute, left: px(8), bottom: px(3), ..default() }).with_child((stencil(f, (k + 1).to_string(), 22.0, 400, if held { RUST } else { DIM }), shade()));
+        }
+    };
+    for k in from..QUICK + nooks(rows.last().map_or(0, |r| r.cell + 1)) {
+        if f.touch && k == QUICK {
+            p.spawn(Node { width: percent(100), height: px(10), ..default() });
+        }
         let Some(r) = rows.iter().find(|r| r.cell == k) else {
-            p.spawn((Press::Thing(k), Back(0.012), Hovered::default(), picture(side), BackgroundColor(BONE.with_alpha(0.012))));
+            p.spawn((Press::Thing(k), Back(0.012), Hovered::default(), picture(side), BackgroundColor(BONE.with_alpha(0.012)))).with_children(|p| digit(p, k, false));
             continue;
         };
         p.spawn((Press::Thing(k), Back(0.035), Hovered::default(), picture(side), BackgroundColor(BONE.with_alpha(0.035)))).with_children(|p| {
@@ -584,6 +593,7 @@ fn grid(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons, rows: &[Row]) {
             if let Some(v) = r.left {
                 p.spawn((Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(v * 100.0), height: px(4), ..default() }, BackgroundColor(if r.rotten || v < 0.15 { RED } else { DIM })));
             }
+            digit(p, k, r.held);
             p.spawn(rise(k));
         });
     }

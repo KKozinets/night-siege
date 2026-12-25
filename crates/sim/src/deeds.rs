@@ -76,7 +76,7 @@ impl Game {
         if me.has(it) == 0 || me.act.is_some_and(|a| busy(a.job)) {
             return;
         }
-        if it.arm() {
+        if it.arm() || self.rules.bombs.throws.contains_key(&it) {
             me.wield(it, from.map(usize::from));
             self.tighten(k);
             return;
@@ -88,10 +88,6 @@ impl Game {
         }
         if self.rules.rounds[it as usize].is_some() {
             self.choose_round(k, it);
-            return;
-        }
-        if self.rules.bombs.throws.contains_key(&it) {
-            self.say(k, "Возьмите в руки и бросьте");
             return;
         }
         if let Some(t) = self.rules.bombs.traps.get(&it) {
