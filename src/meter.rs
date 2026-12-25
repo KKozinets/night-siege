@@ -89,10 +89,10 @@ fn count(time: Res<Time<Real>>, q: Res<Quality>, (mut n, mut note): (Local<Count
         let [scene, draw] = measure::work();
         // Без перезапуска мерить ещё нечем, и нули только сбили бы с толку.
         if full && scene > 0.0 {
-            to += &format!("\nпроцессор {}", ms(scene.max(draw)));
+            to += &format!("   процессор {}", ms(scene.max(draw)));
             let card: f32 = card().iter().map(|c| c.1).sum();
             if card > 0.0 {
-                to += &format!("\nвидеокарта {}", ms(card));
+                to += &format!("   видеокарта {}", ms(card));
             }
         }
         text.set_if_neq(Text(to));
