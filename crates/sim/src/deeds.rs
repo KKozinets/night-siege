@@ -6,16 +6,16 @@ use crate::*;
 
 impl Game {
     pub(crate) fn deeds(&mut self, k: usize, dt: f32, i: &Input) {
+        if !self.players[k].sort(&self.rules, i) {
+            self.say(k, "Не влезает, в сумке нет места");
+        }
         if let Some((it, n)) = i.drop {
-            let n = n.min(self.players[k].has(it));
-            if n > 0 {
-                self.drop_item(k, it, n);
-                self.tighten(k);
-            }
+            self.drop_item(k, it, n, i.from);
+            self.tighten(k);
         }
         if let Some((it, n)) = i.scrap {
             for _ in 0..n.min(self.players[k].has(it)) {
-                self.players[k].take(it, self.time);
+                self.players[k].take_any(it, i.from, self.time);
             }
             // Без рюкзака остальное могло перестать влезать.
             self.tighten(k);
@@ -30,7 +30,7 @@ impl Game {
             }
         }
         if let Some(it) = i.item {
-            self.begin(k, it);
+            self.begin(k, it, i.from);
         }
         let from = self.players[k].p;
         let Some(run) = carry_on(&mut self.players[k], &self.c.w, &self.rules, dt, i) else {
@@ -70,24 +70,18 @@ impl Game {
     }
 
     /// Начать использовать вещь. Оружие берут в руки сразу, даже бросив перезарядку прежнего.
-    fn begin(&mut self, k: usize, it: Item) {
+    fn begin(&mut self, k: usize, it: Item, from: Option<u8>) {
         let me = &mut self.players[k];
-        if me.has(it) > 0 && me.weapon != Some(it) && self.rules.weapon(it).is_some() && me.act.is_some_and(|a| a.job == Job::Reload) {
-            me.act = None;
+        let busy = |job: Job| job.auto() && !(it.arm() && job == Job::Reload);
+        if me.has(it) == 0 || me.act.is_some_and(|a| busy(a.job)) {
+            return;
+        }
+        if it.arm() {
+            me.wield(it, from.map(usize::from));
+            self.tighten(k);
+            return;
         }
         let me = &self.players[k];
-        if me.has(it) == 0 || me.act.is_some_and(|a| a.job.auto()) {
-            return;
-        }
-        if self.rules.weapon(it).is_some() {
-            let me = &mut self.players[k];
-            if me.weapon != Some(it) {
-                me.weapon = Some(it);
-                me.draw = 0.0;
-                me.swing = me.swing.max(0.35);
-            }
-            return;
-        }
         if it == Item::Silencer {
             self.muffle(k);
             return;
@@ -97,7 +91,7 @@ impl Game {
             return;
         }
         if self.rules.bombs.throws.contains_key(&it) {
-            self.players[k].toss = it;
+            self.say(k, "Возьмите в руки и бросьте");
             return;
         }
         if let Some(t) = self.rules.bombs.traps.get(&it) {
@@ -193,9 +187,9 @@ impl Game {
     pub(crate) fn spend(&mut self, k: usize, it: Item) {
         let uses = self.rules.item(it).uses.max(1) as f32;
         let me = &mut self.players[k];
-        let Some(n) = me.pick_thing(it, self.time) else { return };
-        me.things[n].wear -= 1.0 / uses;
-        if me.things[n].wear < 0.5 / uses {
+        let Some(t) = me.next_mut(it, self.time) else { return };
+        t.wear -= 1.0 / uses;
+        if t.wear < 0.5 / uses {
             me.take(it, self.time);
             self.say(k, match it {
                 Item::Burner => "Газ в горелке кончился",
@@ -218,9 +212,11 @@ impl Game {
             if me.litres(&self.rules) <= me.room(&self.rules) + 1e-3 {
                 return;
             }
-            let big = ALL_ITEMS.into_iter().filter(|i| me.has(*i) > 0 && self.rules.item(*i).l > 0.0 && me.weapon != Some(*i)).max_by(|a, b| self.rules.item(*a).l.total_cmp(&self.rules.item(*b).l));
+            // Последнее надетое и оружие в руках остаются.
+            let keep = |i: Item| u32::from(me.weapon == Some(i) || self.rules.item(i).room + self.rules.item(i).warm > 0.0);
+            let big = ALL_ITEMS.into_iter().filter(|i| me.has(*i) > keep(*i) && self.rules.item(*i).l > 0.0).max_by(|a, b| self.rules.item(*a).l.total_cmp(&self.rules.item(*b).l));
             let Some(i) = big else { return };
-            self.drop_item(k, i, 1);
+            self.drop_item(k, i, 1, None);
         }
     }
 
@@ -244,12 +240,9 @@ impl Game {
             }
             // Патроны и стрелы лежат россыпью: от одной штуки до pack.
             let n = self.rng.range(1, self.rules.item(it).pack as i32 + 1) as u32;
-            let extra = self.gain(k, it, n);
+            let (extra, last) = self.gained(k, it, n);
             if extra > 0 {
                 self.drops.push(Drop { p: self.players[k].p, item: it, n: extra, thing: None });
-            }
-            if self.rules.weapon(it).is_some_and(|w| w.equip) && self.players[k].weapon.is_none() {
-                self.players[k].weapon = Some(it);
             }
             if self.rules.item(it).pack > 1 {
                 match packs.iter_mut().find(|p| p.0 == it) {
@@ -258,8 +251,7 @@ impl Game {
                 }
                 continue;
             }
-            let old = self.players[k].things.last().filter(|t| t.item == it).copied();
-            let name = self.label(it, old.as_ref());
+            let name = self.label(it, last.as_ref());
             self.say(k, format!("Нашли: {name}"));
         }
         for (it, n) in packs {
@@ -398,6 +390,9 @@ pub fn foresee(me: &mut Player, w: &World, r: &Rules, dt: f32, i: &Input, out: &
         me.hurt = 1.0;
     }
     fade(me, r, dt);
+    if !asleep {
+        me.sort(r, &i);
+    }
     if asleep || carry_on(me, w, r, dt, &i).is_some_and(|run| !(run.stopped && i.attack)) {
         return;
     }

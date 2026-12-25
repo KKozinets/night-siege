@@ -14,9 +14,7 @@ fn quiet() -> Game {
     g.drops.clear();
     // Карманы пусты: вещи каждая проверка даёт сама.
     for p in &mut g.players {
-        p.bag.fill(0);
-        p.things.clear();
-        p.weapon = None;
+        p.strip();
     }
     // И новые стаи не приходят: за трое суток они нашли бы человека раньше болезни.
     g.rules.horde.growth.every = f32::INFINITY;
@@ -278,7 +276,7 @@ fn raw_water_poisons_sometimes_and_boiled_never() {
     use_item(&mut g, Item::Burner, 9.0);
     let me = &g.players[0];
     assert_eq!((me.has(Item::RawWater), me.has(Item::Water), me.has(Item::Burner)), (0, 1, 1));
-    assert!(me.things.iter().any(|t| t.item == Item::Burner && t.wear < 1.0), "газ потрачен");
+    assert!(me.things().any(|t| t.item == Item::Burner && t.wear < 1.0), "газ потрачен");
 }
 
 #[test]
@@ -372,12 +370,13 @@ fn scrapped_things_are_gone() {
     let mut g = quiet();
     give(&mut g, Item::Bandage, 3);
     give(&mut g, Item::Axe, 1);
-    g.players[0].weapon = Some(Item::Axe);
+    g.players[0].wield(Item::Axe, None);
+    g.players[0].swing = 0.0;
     press(&mut g, Input { scrap: Some((Item::Bandage, 2)), ..Default::default() }, 0.1);
     assert_eq!((g.players[0].has(Item::Bandage), g.players[0].has(Item::Axe), g.drops.len()), (1, 1, 0));
     press(&mut g, Input { scrap: Some((Item::Axe, 9)), ..Default::default() }, 0.1);
     assert_eq!((g.players[0].has(Item::Axe), g.players[0].weapon, g.drops.len()), (0, None, 0));
-    assert!(g.players[0].things.iter().all(|t| t.item != Item::Axe));
+    assert!(g.players[0].things().all(|t| t.item != Item::Axe));
     press(&mut g, Input { scrap: Some((Item::Medkit, 1)), ..Default::default() }, 0.1);
     assert_eq!(g.players[0].has(Item::Bandage), 1);
 }
@@ -423,7 +422,7 @@ fn bag_and_things_agree() {
         keep(&mut g, true, true, true);
         g.players[0].hp = 100.0;
         for it in ALL_ITEMS.into_iter().filter(|i| r.tracked(*i)) {
-            let n = g.players[0].things.iter().filter(|t| t.item == it).count() as u32;
+            let n = g.players[0].things().filter(|t| t.item == it).count() as u32;
             assert_eq!(n, g.players[0].has(it), "{it:?}");
         }
     }

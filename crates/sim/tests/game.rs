@@ -123,7 +123,7 @@ fn car_works_only_in_escape() {
         g.horde.bodies.clear();
         let (car, need) = (g.c.car, g.rules.car.clone());
         for (i, n) in need {
-            g.players[0].bag[i as usize] = n;
+            g.players[0].put(i, n, None);
         }
         // Встать рядом с машиной и смотреть на неё.
         let at = [car[0] as f32 - 0.8, car[1] as f32, car[2] as f32 + 1.5];

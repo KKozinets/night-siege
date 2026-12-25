@@ -51,14 +51,14 @@ pub fn deed(p: &Player, r: &Rules, i: Item, time: f32, helps: bool) -> Option<De
     let is = |text: &str, ready: bool| Some(Deed { text: text.into(), ready });
     let wound = target(p, r, i).map(|w| part(w.part));
     if r.weapon(i).is_some() {
-        return if p.weapon == Some(i) { None } else { is("Взять в руки", true) };
+        return is("Взять в руки", true);
     }
     if r.rounds[i as usize].is_some() {
         let fits = p.weapon.and_then(|w| r.weapon(w)).is_some_and(|w| w.mag > 0 && w.ammo.contains(&i));
         return is("Зарядить", fits);
     }
     if r.bombs.throws.contains_key(&i) {
-        return if p.toss == i { None } else { is("Бросать это", true) };
+        return is("Взять в руки, чтобы бросить", true).filter(|_| p.held().is_none_or(|h| h.item != i));
     }
     if r.bombs.traps.contains_key(&i) {
         return is("Поставить под ноги", true);
@@ -85,7 +85,7 @@ pub fn deed(p: &Player, r: &Rules, i: Item, time: f32, helps: bool) -> Option<De
             (false, false) => is("Сварить: нет горелки и воды", false),
         },
         _ => {
-            let bad = p.pick_thing(i, time).is_some_and(|k| p.things[k].rotten(time));
+            let bad = p.next(i, time).is_some_and(|t| t.rotten(time));
             let what = if s.water > s.food { "Выпить" } else { "Съесть" };
             Some(Deed { text: format!("{what}{}", if bad { " испорченное" } else { "" }), ready: true })
         }

@@ -154,7 +154,7 @@ fn hull(g: &Game, n: usize) -> Vec<V3> {
     (0..n).map(|k| block(open[(k * open.len() / n + open.len() / 9) % open.len()])).collect()
 }
 fn give(p: &mut sim::Player, i: Item, n: u32) {
-    p.bag[i as usize] += n;
+    p.put(i, n, None);
 }
 
 /// Письмо есть у каждого с первой секунды. Записку, которую в одном ящике ищут сразу четверо, получают все и по одной.
@@ -208,7 +208,7 @@ fn different_things_at_once(faults: Option<Faults>) {
     assert!(at.iter().all(|c| v.marks.iter().all(|m| m.1 != *c)), "взятое пропало с карты у всех: {:?}", v.marks);
 
     // Ещё по канистре у двоих: вместе на одну больше, чем нужно.
-    p.inside.ask(|g| g.players.iter_mut().filter(|m| m.bag[Item::Fuel as usize] > 0).for_each(|m| give(m, Item::Fuel, 1)));
+    p.inside.ask(|g| g.players.iter_mut().filter(|m| m.has(Item::Fuel) > 0).for_each(|m| give(m, Item::Fuel, 1)));
     let sides = p.inside.ask(|g| hull(g, 4));
     let looks = p.stand(sides);
     p.press(&looks);
@@ -241,7 +241,7 @@ fn story_things_on_bad_network() {
 #[test]
 fn story_same_thing_same_tick() {
     let mut p = party("одна на двоих", 3, 2, None);
-    p.inside.ask(|g| g.players[1].bag[Item::Can as usize] = 3);
+    p.inside.ask(|g| g.players[1].put(Item::Can, 3, None));
     let at = p.inside.ask(|g| g.c.field.relics.iter().find(|r| r.need == Need::Magneto).unwrap().at);
     let looks = p.stand(vec![low(at); 2]);
     p.press(&looks);
@@ -251,7 +251,7 @@ fn story_same_thing_same_tick() {
     // Оба принесли по магнето и по две канистры и ставят в одном кадре: лишнее остаётся у людей.
     p.inside.ask(|g| {
         for m in &mut g.players {
-            m.bag[Item::Magneto as usize] = 1;
+            m.put(Item::Magneto, 1, None);
             give(m, Item::Fuel, 2);
             give(m, Item::Battery, 1);
         }

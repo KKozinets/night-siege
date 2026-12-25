@@ -6,7 +6,7 @@ use crate::wire::{Pipe, Udp, Wire};
 use crate::{DT, HZ, SIGHT, find};
 use citygen::City;
 use save::Seat;
-use sim::{Body as Ghoul, Drop as Lying, Fire, Game, Input, Item, MAX_PLAYERS, Mode, Rules, Thing, Trap, lands};
+use sim::{Body as Ghoul, Drop as Lying, Fire, Game, Input, Item, MAX_PLAYERS, Mode, Pile, Rules, Trap, lands};
 use std::collections::VecDeque;
 use std::io;
 use std::net::SocketAddr;
@@ -203,8 +203,7 @@ struct Conn {
     late: i8,
     /// Отправленное, чтобы не повторять.
     hint: Option<String>,
-    bag: Option<(Vec<(Item, u32)>, Option<Item>, Item)>,
-    things: Vec<Thing>,
+    cells: Vec<Option<Pile>>,
     drops: Vec<Lying>,
     traps: Vec<Trap>,
     fires: Vec<Fire>,
@@ -237,8 +236,7 @@ impl Conn {
             last: Move::default(),
             late: 0,
             hint: None,
-            bag: None,
-            things: vec![],
+            cells: vec![],
             drops: vec![],
             traps: vec![],
             fires: vec![],
@@ -1054,15 +1052,10 @@ impl Party {
                 c.link.push(&Msg::Note(clip(text, 8000), at.map(|c| idx(c) as u32)));
             }
             c.notes = me.journal.len();
-            let bag = (sim::ALL_ITEMS.into_iter().filter(|i| me.has(*i) > 0).map(|i| (i, me.has(i))).collect::<Vec<_>>(), me.weapon, me.toss);
-            if c.bag.as_ref() != Some(&bag) {
-                c.link.push(&Msg::Bag { bag: bag.0.clone(), weapon: bag.1, toss: bag.2 });
-                c.bag = Some(bag);
-            }
-            Patch::update(&mut c.things, &me.things).into_iter().for_each(|p| c.link.push(&Msg::Things(p)));
-            Patch::update(&mut c.drops, &g.drops).into_iter().for_each(|p| c.link.push(&Msg::Drops(p)));
-            Patch::update(&mut c.traps, &traps).into_iter().for_each(|p| c.link.push(&Msg::Traps(p)));
-            Patch::update(&mut c.fires, &fires).into_iter().for_each(|p| c.link.push(&Msg::Fires(p)));
+            Patch::update(&mut c.cells, &me.cells, MAX_PILES).into_iter().for_each(|p| c.link.push(&Msg::Cells(p)));
+            Patch::update(&mut c.drops, &g.drops, MAX_THINGS).into_iter().for_each(|p| c.link.push(&Msg::Drops(p)));
+            Patch::update(&mut c.traps, &traps, MAX_THINGS).into_iter().for_each(|p| c.link.push(&Msg::Traps(p)));
+            Patch::update(&mut c.fires, &fires, MAX_THINGS).into_iter().for_each(|p| c.link.push(&Msg::Fires(p)));
             // Подсказка меняется с поворотом головы: десяти раз в секунду достаточно.
             if (self.tick as usize + k).is_multiple_of(3) {
                 let hint = if !me.up() || me.asleep.is_some() { None } else { g.hint(k).map(|h| clip(&h, 1000)) };

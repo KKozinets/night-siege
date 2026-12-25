@@ -33,7 +33,7 @@ fn hold(g: &mut Game, i: Input, secs: f32) {
 #[test]
 fn a_grate_needs_a_tool() {
     let (mut g, c, i) = at_grate();
-    g.players[0].bag[Item::Crowbar as usize] = 0;
+    g.players[0].strip();
     assert_eq!(g.hint(0).as_deref(), Some("Окно за решёткой. Нужна монтировка или кувалда"));
     hold(&mut g, i, 12.0);
     assert_eq!(g.c.w.get(c), B::Grate, "руками решётку не снять");

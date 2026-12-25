@@ -36,10 +36,7 @@ pub struct Trap {
 impl Game {
     pub(crate) fn throw(&mut self, k: usize) {
         let me = &self.players[k];
-        let it = if me.has(me.toss) > 0 { me.toss } else { Item::Bottle };
-        if me.has(it) == 0 {
-            return;
-        }
+        let Some(it) = me.toss(&self.rules) else { return };
         let Some(&how) = self.rules.bombs.throws.get(&it) else { return };
         let (e, d, s, p) = (me.eye(), me.dir(), self.rules.bombs.throw_speed * me.health.grip(), me.p);
         self.players[k].take(it, self.time);

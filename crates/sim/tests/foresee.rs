@@ -27,7 +27,8 @@ fn foresee_matches_the_party() {
             let arms = [None, Some((Item::Knife, None)), Some((Item::Pistol, Some(Item::Ammo))), Some((Item::Shotgun, Some(Item::Buck))), Some((Item::SportBow, Some(Item::Arrow)))];
             if let Some((it, ammo)) = arms[r.range(0, 5) as usize] {
                 me.put(it, 1, Some(Thing::new(it)));
-                me.weapon = Some(it);
+                me.wield(it, None);
+                me.swing = 0.0;
                 if let Some(a) = ammo {
                     me.put(a, r.range(0, 40) as u32, None);
                 }
@@ -52,6 +53,9 @@ fn foresee_matches_the_party() {
         // Нажатие или удержание.
         i.attack = if i.attack { r.chance(0.95) } else { r.chance(0.03) };
         i.reload = r.chance(0.02);
+        // Смена ячейки и перекладывание, в том числе из пустых и в те же.
+        i.slot = r.chance(0.003).then(|| r.range(0, 10) as u8);
+        i.shift = r.chance(0.005).then(|| (r.range(0, 12) as u8, r.range(0, 12) as u8, r.range(1, 15) as u32));
         let mut me = g.players[0].clone();
         foresee(&mut me, &g.c.w, &g.rules, 1.0 / 30.0, &i, &mut vec![]);
         g.step(1.0 / 30.0, &[i]);
@@ -66,7 +70,7 @@ fn foresee_matches_the_party() {
         }
         // Раны к концу шага чуть заживают, а от них зависят натяжение лука и длина перезарядки: там допуск в долю шага.
         assert!((me.draw - real.draw).abs() < 0.01, "шаг {n}: лук {} и {}", me.draw, real.draw);
-        let all = |p: &Player| (p.p, p.vy, p.stamina, p.swing, (p.ground, p.crouch, p.prone), (p.running, p.moving, p.wet), p.kick, p.act.filter(|a| a.job.auto()).map(|a| (a.job, a.at, a.done)));
+        let all = |p: &Player| (p.p, p.vy, p.stamina, p.swing, (p.ground, p.crouch, p.prone), (p.running, p.moving, p.wet), (p.kick, p.hand, p.weapon), p.act.filter(|a| a.job.auto()).map(|a| (a.job, a.at, a.done)));
         assert_eq!(all(&me), all(real), "шаг {n}, ввод {i:?}");
         vaults += me.act.is_some_and(|a| a.job == Job::Vault && a.done < 0.05) as u32;
         swings += (me.swing > 0.3) as u32;

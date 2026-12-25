@@ -6,7 +6,7 @@ use crate::server::{Hosting, Server, Stats, UDP, city_print};
 use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
-use sim::{Air, Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Size, Summary, Takeoff, Trap, foresee};
+use sim::{Air, Breed, Drop as Lying, Fire, Input, Item, Made, Pile, Player, Rules, Setup, Size, Summary, Takeoff, Trap, foresee};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
@@ -289,6 +289,8 @@ pub struct Client {
     built: Option<Built>,
     // Предсказание
     pred: Player,
+    /// Ячейки, как их знает сервер: своё перекладывание предсказано уже в `pred`.
+    cells: Vec<Option<Pile>>,
     prev: V3,
     /// Сдвиг глаз (`Player::lift`) на том же тике, что и `prev`.
     rise: f32,
@@ -379,6 +381,7 @@ impl Client {
             job: None,
             built: None,
             pred: me.clone(),
+            cells: vec![],
             prev: [0.0; 3],
             rise: 0.0,
             off: [0.0; 3],
@@ -769,6 +772,7 @@ impl Client {
                 let stock = v.stock + 1;
                 *v = View { stock, ..View::new(k as usize, me.clone()) };
                 self.pred = me;
+                self.cells.clear();
                 self.packed = false;
                 v.others = names.into_iter().enumerate().filter(|n| n.0 != v.k).map(|(k, name)| Mate { k, name, here: true, player: Player::new([0.0; 3], &self.rules) }).collect();
                 self.mates = v.others.iter().map(|_| Track::new()).collect();
@@ -809,13 +813,10 @@ impl Client {
             }
             Msg::Parts(p) => v.parts = p,
             Msg::Story(s) => v.story = s,
-            Msg::Bag { bag, weapon, toss } => {
-                self.pred.bag = [0; ITEMS];
-                bag.into_iter().for_each(|(i, n)| self.pred.bag[i as usize] = n);
-                (self.pred.weapon, self.pred.toss) = (weapon, toss);
+            Msg::Cells(p) => {
+                p.apply(&mut self.cells);
                 self.packed = true;
             }
-            Msg::Things(p) => p.apply(&mut self.pred.things),
             Msg::Drops(p) => p.apply(&mut v.drops),
             Msg::Traps(p) => p.apply(&mut v.traps),
             Msg::Fires(p) => p.apply(&mut v.fires),
@@ -838,6 +839,8 @@ impl Client {
     /// Тики ввода за этот кадр. Каждый сразу исполняется у себя той же физикой, что на сервере.
     fn advance(&mut self, dt: f32, input: &Input) -> bool {
         let h = &mut self.held;
+        // Ячейка относится к той же просьбе, что и вещь.
+        let from = if input.item.is_some() || input.drop.is_some() || input.scrap.is_some() { input.from } else { h.from };
         *h = Input {
             jump: h.jump | input.jump,
             press: h.press | input.press,
@@ -845,6 +848,9 @@ impl Client {
             throw: h.throw | input.throw,
             board: h.board | input.board,
             item: input.item.or(h.item),
+            slot: input.slot.or(h.slot),
+            shift: input.shift.or(h.shift),
+            from,
             sleep: h.sleep | input.sleep,
             drop: input.drop.or(h.drop),
             scrap: input.scrap.or(h.scrap),
@@ -914,6 +920,7 @@ impl Client {
             self.moves.pop_front();
         }
         let (was, stood) = (self.pred.p, self.pred.lift);
+        self.pred.cells.clone_from(&self.cells);
         s.me.put(&mut self.pred, &self.rules);
         if let Some(b) = &self.built
             && self.view.summary.is_none() && self.view.flight.is_none() {

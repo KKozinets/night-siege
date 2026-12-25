@@ -458,7 +458,7 @@ impl Scout {
             return Some(Item::RawWater);
         }
         // Скоропортящееся раньше консервов.
-        let fresh = |i: Item| me.pick_thing(i, g.time).is_some_and(|n| !me.things[n].rotten(g.time));
+        let fresh = |i: Item| me.next(i, g.time).is_some_and(|t| !t.rotten(g.time));
         for i in [Item::Sausage, Item::Bread] {
             if me.food < 92.0 && have(i) && fresh(i) {
                 return Some(i);
@@ -512,7 +512,7 @@ impl Scout {
         let me = &g.players[k];
         let power = |i: Item| {
             let w = g.rules.weapon(i)?;
-            let ready = w.melee() || (w.gun() && (me.things.iter().any(|t| t.item == i && t.load > 0) || w.ammo.iter().any(|a| me.has(*a) > 0)));
+            let ready = w.melee() || (w.gun() && (me.things().any(|t| t.item == i && t.load > 0) || w.ammo.iter().any(|a| me.has(*a) > 0)));
             (me.has(i) > 0 && ready).then_some((w.damage / w.cooldown) as i32 + if w.gun() { 100 } else { 0 })
         };
         ALL_ITEMS.into_iter().filter_map(|i| power(i).map(|p| (p, i))).max().map(|x| x.1)

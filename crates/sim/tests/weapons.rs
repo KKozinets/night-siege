@@ -43,9 +43,7 @@ fn field(at: &[(f32, f32)]) -> Game {
     }
     // Карманы пусты: вещи каждая проверка даёт сама.
     let me = &mut g.players[0];
-    me.bag.fill(0);
-    me.things.clear();
-    me.weapon = None;
+    me.strip();
     me.put(Item::Jacket, 1, None);
     g
 }
@@ -61,7 +59,8 @@ fn look(e: V3, p: V3) -> Input {
 fn armed(g: &mut Game, w: Item, ammo: Item, n: u32) {
     give(g, w, 1);
     give(g, ammo, n);
-    g.players[0].weapon = Some(w);
+    g.players[0].wield(w, None);
+    g.players[0].swing = 0.0;
     run(g, 0.1, Input::default());
     g.step(DT, &[Input { reload: true, ..Default::default() }]);
     run(g, 8.0, Input::default());
@@ -174,7 +173,8 @@ fn quiet_kill_from_behind_is_not_told() {
     // Ближе 1,35 клетки тело чувствует человека и спиной: бить надо с полного замаха.
     let mut g = field(&[(0.0, -1.55)]);
     give(&mut g, Item::Knife, 4);
-    g.players[0].weapon = Some(Item::Knife);
+    g.players[0].wield(Item::Knife, None);
+    g.players[0].swing = 0.0;
     let at = g.horde.bodies[0].p;
     for _ in 0..60 {
         // После удара тело приходит в себя и уходит: каждый раз ставим его спиной на то же место.
@@ -198,7 +198,8 @@ fn quiet_kill_from_behind_is_not_told() {
 fn blades_wear_out() {
     let mut g = field(&[(0.0, -1.3)]);
     give(&mut g, Item::Knife, 1);
-    g.players[0].weapon = Some(Item::Knife);
+    g.players[0].wield(Item::Knife, None);
+    g.players[0].swing = 0.0;
     let mut blows = 0;
     while g.players[0].has(Item::Knife) > 0 {
         g.horde.bodies[0].hp = 1000.0;
@@ -218,7 +219,8 @@ fn arrows_fly_in_an_arc_and_can_be_picked_up() {
     let mut g = field(&[(0.0, -20.0)]);
     give(&mut g, Item::SportBow, 1);
     give(&mut g, Item::Arrow, 40);
-    g.players[0].weapon = Some(Item::SportBow);
+    g.players[0].wield(Item::SportBow, None);
+    g.players[0].swing = 0.0;
     let mut hits = 0;
     for _ in 0..20 {
         let b = &mut g.horde.bodies[0];
@@ -283,7 +285,7 @@ fn worn_gun_jams_and_reload_clears_it() {
     armed(&mut g, Item::Pistol, Item::Ammo, 300);
     let mut jams = 0;
     for _ in 0..150 {
-        for t in &mut g.players[0].things {
+        for t in g.players[0].cells.iter_mut().flatten().flat_map(|p| &mut p.things) {
             t.wear = 0.05;
         }
         g.step(DT, &[Input { attack: true, ..Default::default() }]);
@@ -505,7 +507,8 @@ fn blow_lands_when_the_weapon_arrives() {
     for w in [Item::Knife, Item::Bat, Item::Sledge] {
         let mut g = field(&[(0.0, -1.3)]);
         give(&mut g, w, 1);
-        g.players[0].weapon = Some(w);
+        g.players[0].wield(w, None);
+        g.players[0].swing = 0.0;
         g.horde.bodies[0].hp = 1000.0;
         let i = aim(&g, 0, 1.1);
         hit(&mut g, i);
@@ -524,7 +527,8 @@ fn blow_lands_when_the_weapon_arrives() {
         let mut g = field(&[(0.0, -1.3)]);
         give(&mut g, Item::Sledge, 1);
         give(&mut g, Item::Knife, 1);
-        g.players[0].weapon = Some(Item::Sledge);
+        g.players[0].wield(Item::Sledge, None);
+        g.players[0].swing = 0.0;
         g.horde.bodies[0].hp = 1000.0;
         let i = aim(&g, 0, 1.1);
         hit(&mut g, i);
@@ -543,7 +547,6 @@ fn weapons_reach_differently() {
             if let Some(w) = w {
                 give(&mut g, w, 1);
             }
-            g.players[0].weapon = w;
             g.horde.bodies[0].hp = 1000.0;
             let i = aim(&g, 0, 1.1);
             blow(&mut g, i);
@@ -569,7 +572,8 @@ fn another_weapon_breaks_reloading() {
     give(&mut g, Item::Rifle, 1);
     give(&mut g, Item::Ammo, 20);
     give(&mut g, Item::Water, 1);
-    g.players[0].weapon = Some(Item::Pistol);
+    g.players[0].wield(Item::Pistol, None);
+    g.players[0].swing = 0.0;
     let take = |i: Item| Input { item: Some(i), ..Default::default() };
     run(&mut g, 0.1, Input::default());
     g.step(DT, &[Input { reload: true, ..Default::default() }]);

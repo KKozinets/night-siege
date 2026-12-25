@@ -152,6 +152,10 @@ struct Life {
     pack: Option<f32>,
 }
 
+/// Сколько чего у первого игрока.
+fn bag(g: &Game) -> [u32; ITEMS] {
+    ALL_ITEMS.map(|i| g.players[0].has(i))
+}
 fn play(seed: u64, style: Style, days: f32) -> Life {
     let mut g = Game::new(seed);
     let mut bot = Scout::new(style);
@@ -159,7 +163,7 @@ fn play(seed: u64, style: Style, days: f32) -> Life {
     let mut l = Life { days: 0.0, cause: None, food: vec![0.0; n], water: vec![0.0; n], boxes: vec![0; n], chases: 0, kills: 0, drawn: 0.0, pack: None };
     let (eat, drink) = (g.rules.needs.hunger * DAY, g.rules.needs.thirst * DAY);
     let trace = std::env::var("TRACE").is_ok();
-    let (mut was, mut hunted) = (g.players[0].bag, false);
+    let (mut was, mut hunted) = (bag(&g), false);
     while g.end.is_none() && g.time < days * DAY {
         let i = bot.drive(&g, 0, 0.05);
         let job = g.players[0].act.map(|a| a.job);
@@ -179,7 +183,7 @@ fn play(seed: u64, style: Style, days: f32) -> Life {
                 // Очистка превращает сырую воду в чистую, это не находка.
             } else if more > 0.0 {
                 // Испорченное не считается.
-                if me.things.last().is_some_and(|t| t.item == it && t.rotten(g.time)) {
+                if me.things().filter(|t| t.item == it).last().is_some_and(|t| t.rotten(g.time)) {
                     continue;
                 }
                 l.food[day] += more * s.food / eat;
@@ -189,7 +193,7 @@ fn play(seed: u64, style: Style, days: f32) -> Life {
         if l.pack.is_none() && me.has(Item::Backpack) > 0 {
             l.pack = Some(g.time / DAY);
         }
-        was = me.bag;
+        was = bag(&g);
         l.boxes[day] = g.opened.len() as u32 - l.boxes[..day].iter().sum::<u32>();
         let now = g.horde.hunting(0) > 0;
         l.chases += u32::from(now && !hunted);

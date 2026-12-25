@@ -141,8 +141,9 @@ fn leg_wounds_slow() {
 fn a_shot_leg_limps() {
     let (mut g, yaw) = duel(Breed::Plain, 4.0);
     give(&mut g, Item::Pistol, 1);
-    g.players[0].weapon = Some(Item::Pistol);
-    g.players[0].things.iter_mut().for_each(|t| t.load = 5);
+    g.players[0].wield(Item::Pistol, None);
+    g.players[0].swing = 0.0;
+    g.players[0].cells.iter_mut().flatten().flat_map(|p| &mut p.things).for_each(|t| t.load = 5);
     g.horde.bodies[0].stun = 60.0;
     for _ in 0..40 {
         // В колено: взгляд вниз.

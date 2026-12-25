@@ -33,7 +33,7 @@ pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
 pub use flight::{BAR, BARS, SKIP, STAY, Seat, Takeoff};
 pub use health::{Cause, Health, Hurt, Part, Wound};
-pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
+pub use item::{ALL_ITEMS, CELLS, Drop, ITEMS, Item, Pile, ROW, Thing};
 pub use mode::{AIMS, Aim, DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
 pub use player::{Act, Job, Made, Player, walk};
@@ -74,6 +74,12 @@ pub struct Input {
     pub light: bool,
     /// Съесть, выпить, применить лекарство или взять в руки.
     pub item: Option<Item>,
+    /// Взяться за ячейку нижнего ряда.
+    pub slot: Option<u8>,
+    /// Переложить из ячейки в ячейку столько штук.
+    pub shift: Option<(u8, u8, u32)>,
+    /// Из какой ячейки item, drop и scrap. Если там уже другое, ничего не происходит. Без ячейки вещь ищется сама.
+    pub from: Option<u8>,
     /// Ползти.
     pub crawl: bool,
     /// Лечь спать. Разбудит любое действие.
@@ -253,8 +259,13 @@ impl Game {
                 let t = item::found(i, &self.rules, &mut rng);
                 self.players[k].put(i, 1, t);
             }
-            if self.players[k].weapon.is_none() && self.rules.weapon(i).is_some_and(|w| w.equip) {
-                self.players[k].weapon = Some(i);
+        }
+        // Еда и бинты с самого начала под рукой, рядом свободные ячейки для оружия.
+        for (c, i) in [(5, Item::Can), (6, Item::Water), (7, Item::Bandage), (8, Item::Medkit)] {
+            let me = &mut self.players[k];
+            let from = me.piles().find(|p| p.1.item == i).map(|p| p.0);
+            if let Some(from) = from {
+                me.shift(&self.rules, from, c, u32::MAX);
             }
         }
         self.read_letter(k);
@@ -503,8 +514,9 @@ impl Game {
             for v in [p.hp, p.food, p.water, p.stamina, p.slime, p.yaw] {
                 d.f(v);
             }
-            for v in p.bag {
-                d.put(v as u64);
+            d.put(p.hand as u64);
+            for (c, v) in p.piles() {
+                d.put((c as u64) << 40 | (v.item as u64) << 32 | v.n as u64);
             }
             let h = &p.health;
             for v in [p.tired, p.heat, p.soaked, h.germ, h.poison, h.illness, h.numb] {
@@ -514,7 +526,7 @@ impl Game {
                 d.put((w.part as u64) << 8 | (w.kind as u64) << 4 | w.dressed as u64);
                 d.f(w.size);
             }
-            for t in &p.things {
+            for t in p.things() {
                 d.put(t.item as u64);
                 d.f(t.wear);
                 d.f(t.until);

@@ -5,7 +5,7 @@
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
-use sim::{Act, Air, BREEDS, Blow, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Player, Rules, Setup, Size, Sleep, StoryView, Summary, Takeoff, Thing, Trap};
+use sim::{Act, Air, BREEDS, Blow, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Pile, Player, Rules, Setup, Size, Sleep, StoryView, Summary, Takeoff, Trap};
 use std::collections::hash_map::RandomState;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{BuildHasher, Hasher};
@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 13;
+pub const PROTO: u16 = 14;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -28,6 +28,8 @@ pub const SEEN: f64 = 8.0;
 pub const MAX_BLOCKS: usize = 1000;
 /// Вещей в одном сообщении: каждая до 60 байт.
 pub const MAX_THINGS: usize = 200;
+/// Ячеек в одном сообщении: в каждой до двадцати вещей со своим состоянием.
+pub const MAX_PILES: usize = 12;
 
 const MAGIC: [u8; 2] = *b"NS";
 
@@ -148,6 +150,9 @@ pub struct Move {
     item: Option<Item>,
     drop: Option<(Item, u16)>,
     scrap: Option<(Item, u16)>,
+    slot: Option<u8>,
+    shift: Option<(u8, u8, u16)>,
+    from: Option<u8>,
 }
 /// Биты `keys`. Те, что в ONCE, срабатывают один раз и не повторяются, если следующий ввод опоздал.
 const RUN: u16 = 1;
@@ -169,7 +174,7 @@ const ONCE: u16 = JUMP | PRESS | THROW | BOARD | SLEEP | RELOAD | TRIGGER | SWIT
 impl Move {
     pub fn new(i: &Input) -> Self {
         // Без «..»: новое поле ввода не должно молча потеряться.
-        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, crawl, sleep, drop, scrap, reload, trigger, switch } = *i;
+        let Input { go, yaw, pitch, run, crouch, jump, hold, press, attack, throw, board, light, item, slot, shift, from, crawl, sleep, drop, scrap, reload, trigger, switch } = *i;
         let keys = [(run, RUN), (crouch, CROUCH), (hold, HOLD), (light, LIGHT), (jump, JUMP), (press, PRESS), (attack, ATTACK), (throw, THROW), (board, BOARD), (crawl, CRAWL), (sleep, SLEEP), (reload, RELOAD), (trigger, TRIGGER), (switch, SWITCH)];
         let len = math::hypot(go[0], go[1]).max(1.0);
         Move {
@@ -181,6 +186,9 @@ impl Move {
             item,
             drop: drop.map(|(i, n)| (i, n.min(u16::MAX as u32) as u16)),
             scrap: scrap.map(|(i, n)| (i, n.min(u16::MAX as u32) as u16)),
+            slot,
+            shift: shift.map(|(a, b, n)| (a, b, n.min(u16::MAX as u32) as u16)),
+            from,
         }
     }
     pub fn input(&self) -> Input {
@@ -201,6 +209,9 @@ impl Move {
             board: on(BOARD),
             light: on(LIGHT),
             item: self.item,
+            slot: self.slot,
+            shift: self.shift.map(|(a, b, n)| (a, b, n as u32)),
+            from: self.from,
             crawl: on(CRAWL),
             sleep: on(SLEEP),
             drop: self.drop.map(|(i, n)| (i, n as u32)),
@@ -212,7 +223,7 @@ impl Move {
     }
     /// В этом тике есть одноразовое нажатие: пропускать его нельзя.
     pub fn once(&self) -> bool {
-        self.keys & ONCE != 0 || self.item.is_some() || self.drop.is_some() || self.scrap.is_some()
+        self.keys & ONCE != 0 || self.item.is_some() || self.drop.is_some() || self.scrap.is_some() || self.slot.is_some() || self.shift.is_some()
     }
     /// Этот тик можно пропустить, если сразу за ним идёт next: ни одно нажатие не потеряется.
     pub fn idle(&self, next: &Move) -> bool {
@@ -220,11 +231,11 @@ impl Move {
     }
     /// То же самое без одноразовых нажатий: чем заменить опоздавший ввод.
     pub fn again(self) -> Self {
-        Move { keys: self.keys & !ONCE, item: None, drop: None, scrap: None, ..self }
+        Move { go: self.go, yaw: self.yaw, pitch: self.pitch, keys: self.keys & !ONCE, ..Default::default() }
     }
     /// Стоять, где стоял: связи нет слишком долго.
     pub fn still(self) -> Self {
-        Move { go: [0; 2], keys: self.keys & (CROUCH | CRAWL | LIGHT), item: None, drop: None, scrap: None, ..self }
+        Move { yaw: self.yaw, pitch: self.pitch, keys: self.keys & (CROUCH | CRAWL | LIGHT), ..Default::default() }
     }
 }
 
@@ -280,6 +291,7 @@ pub struct Me {
     fallen: Option<f32>,
     fell: Option<f64>,
     blow: Option<Blow>,
+    hand: u8,
 }
 const HERE: usize = 9;
 fn flags(p: &Player, here: bool) -> u16 {
@@ -307,6 +319,7 @@ impl Me {
             fallen: p.fallen,
             fell: p.fell,
             blow: p.blow,
+            hand: p.hand,
         }
     }
     pub fn put(&self, p: &mut Player, r: &Rules) {
@@ -323,6 +336,8 @@ impl Me {
         p.fallen = self.fallen;
         p.fell = self.fell;
         p.blow = self.blow;
+        let cells = std::mem::take(&mut p.cells);
+        p.refill(cells, self.hand);
     }
 }
 
@@ -462,10 +477,9 @@ pub enum Msg {
     Blocks(Vec<(u32, u8)>),
     Opened(Vec<u32>),
     Parts(Vec<u32>),
-    /// Сумка: чего сколько, что в руках и что полетит при броске.
-    Bag { bag: Vec<(Item, u32)>, weapon: Option<Item>, toss: Item },
-    /// Состояние вещей в сумке, вещи на земле, ловушки, огонь.
-    Things(Patch<Thing>),
+    /// Ячейки ряда и сумки. Какая выбрана, говорит снимок.
+    Cells(Patch<Option<Pile>>),
+    /// Вещи на земле, ловушки, огонь.
     Drops(Patch<Drop>),
     Traps(Patch<Trap>),
     Fires(Patch<Fire>),
@@ -491,8 +505,8 @@ pub struct Patch<T> {
     put: Vec<T>,
 }
 impl<T: Clone + PartialEq> Patch<T> {
-    /// Чем из old сделать new; old становится new. Длинное отличие — несколькими частями по порядку.
-    pub fn update(old: &mut Vec<T>, new: &[T]) -> Vec<Self> {
+    /// Чем из old сделать new; old становится new. Длинное отличие — несколькими частями по порядку, в каждой до most записей.
+    pub fn update(old: &mut Vec<T>, new: &[T], most: usize) -> Vec<Self> {
         if old == new {
             return vec![];
         }
@@ -501,8 +515,8 @@ impl<T: Clone + PartialEq> Patch<T> {
         let (mut at, mut cut, put) = (at as u32, (old.len() - at - tail) as u32, &new[at..new.len() - tail]);
         let mut out = vec![];
         loop {
-            let part = &put[(out.len() * MAX_THINGS).min(put.len())..];
-            let part = &part[..part.len().min(MAX_THINGS)];
+            let part = &put[(out.len() * most).min(put.len())..];
+            let part = &part[..part.len().min(most)];
             if part.is_empty() && cut == 0 {
                 break;
             }
@@ -692,7 +706,7 @@ mod tests {
             assert!(i.yaw.is_finite() && i.pitch.abs() <= 1.571 && math::hypot(i.go[0], i.go[1]) <= 1.0001, "{bad}: {i:?}");
         }
         // Любые байты в ввода дают допустимый ввод.
-        let i = Move { go: [-128, 127], yaw: 65535, pitch: i16::MIN, keys: u16::MAX, item: None, drop: None, scrap: None }.input();
+        let i = Move { go: [-128, 127], yaw: 65535, pitch: i16::MIN, keys: u16::MAX, ..Default::default() }.input();
         assert!(math::hypot(i.go[0], i.go[1]) <= 1.0001 && i.pitch >= -1.571);
         // Квантование устойчиво: повторное сжатие ничего не меняет.
         let m = Move::new(&Input { go: [0.6, -0.8], yaw: 2.5, pitch: -0.3, press: true, item: Some(Item::Can), ..Default::default() });
@@ -707,7 +721,7 @@ mod tests {
     /// Каждое поле ввода и каждый предмет доходят целыми; список предметов протокол не знает.
     #[test]
     fn whole_input_arrives() {
-        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, crawl: true, sleep: true, drop: None, scrap: None, reload: true, trigger: true, switch: true };
+        let all = Input { go: [0.0, 1.0], yaw: 0.0, pitch: 0.0, run: true, crouch: true, jump: true, hold: true, press: true, attack: true, throw: true, board: true, light: true, item: None, slot: Some(8), shift: Some((3, 199, 65535)), from: Some(42), crawl: true, sleep: true, drop: None, scrap: None, reload: true, trigger: true, switch: true };
         for item in ALL_ITEMS {
             let i = Input { item: Some(item), drop: Some((item, 700)), scrap: Some((item, 65535)), ..all };
             let b = postcard::to_stdvec(&Move::new(&i)).unwrap();
@@ -732,7 +746,7 @@ mod tests {
             if n % 100 == 50 {
                 new.extend(0..900);
             }
-            let list = Patch::update(&mut known, &new);
+            let list = Patch::update(&mut known, &new, MAX_THINGS);
             assert!(list.iter().all(|p| p.put.len() <= MAX_THINGS));
             list.into_iter().for_each(|p| p.apply(&mut far));
             assert_eq!((&far, &known), (&new, &new));

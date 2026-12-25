@@ -41,10 +41,10 @@ pub enum Action {
     Slot3,
     Slot4,
     Slot5,
-    Eat,
-    Drink,
-    Heal,
-    Toss,
+    Slot6,
+    Slot7,
+    Slot8,
+    Slot9,
     Bag,
     Drop,
     Journal,
@@ -53,8 +53,8 @@ pub enum Action {
 }
 use Action::*;
 
-/// Быстрые клавиши по порядку `Me::quick`.
-pub const SLOTS: [Action; QUICK] = [Slot1, Slot2, Slot3, Slot4, Slot5, Eat, Drink, Heal, Toss];
+/// Клавиши ячеек нижнего ряда по порядку.
+pub const SLOTS: [Action; QUICK] = [Slot1, Slot2, Slot3, Slot4, Slot5, Slot6, Slot7, Slot8, Slot9];
 
 /// Клавиша или кнопка мыши.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -90,10 +90,10 @@ const ALL: [(Action, &str, &str, Bind); N] = [
     (Slot3, "slot3", "Ячейка 3", Key(KeyCode::Digit3)),
     (Slot4, "slot4", "Ячейка 4", Key(KeyCode::Digit4)),
     (Slot5, "slot5", "Ячейка 5", Key(KeyCode::Digit5)),
-    (Eat, "eat", "Поесть", Key(KeyCode::Digit6)),
-    (Drink, "drink", "Попить", Key(KeyCode::Digit7)),
-    (Heal, "heal", "Лечиться", Key(KeyCode::Digit8)),
-    (Toss, "toss", "Выбрать, что бросать", Key(KeyCode::Digit9)),
+    (Slot6, "slot6", "Ячейка 6", Key(KeyCode::Digit6)),
+    (Slot7, "slot7", "Ячейка 7", Key(KeyCode::Digit7)),
+    (Slot8, "slot8", "Ячейка 8", Key(KeyCode::Digit8)),
+    (Slot9, "slot9", "Ячейка 9", Key(KeyCode::Digit9)),
     (Bag, "bag", "Сумка", Key(KeyCode::Tab)),
     (Drop, "drop", "Выбросить", Key(KeyCode::KeyG)),
     (Journal, "journal", "Записки", Key(KeyCode::KeyJ)),
