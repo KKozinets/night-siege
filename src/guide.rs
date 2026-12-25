@@ -3,6 +3,7 @@
 //! выключатель стоит на экране настроек. Клавиши называются те, что выбрал игрок.
 use crate::{
     Phase,
+    belt::{DRINK, HEAL},
     icons::{Glyph, Icons},
     keys::{Action, Keys},
     player::{LIE, SIT, STAND},
@@ -242,10 +243,10 @@ impl Guide {
     fn fits(&self, l: Lesson, me: &Me, own: &Person, clock: f32, a: &Around) -> bool {
         let hint = me.hint.as_deref().unwrap_or_default();
         let low = own.crouch || own.prone;
-        let quick = |k: usize| me.quick[k].is_some();
+        let quick = |k: usize| me.quick[k].is_some_and(|q| q.ready);
         match l {
             Run => a.chased && !own.running && me.stamina > 20.0,
-            Heal => me.bleeding && quick(5) && me.act.is_none(),
+            Heal => me.bleeding && quick(HEAL) && me.act.is_none(),
             Stab => a.back && !a.chased && me.weapon.is_some_and(melee),
             Crouch => a.calm && !a.chased && !low,
             Walk => self.still.is_some_and(|t| t > LOST),
@@ -255,7 +256,7 @@ impl Guide {
             Bag => self.bag > self.had && me.act.is_none(),
             Board => me.boards && hint.contains(NAIL) && me.act.is_none(),
             Lamp => !own.light && !(5.5..21.0).contains(&clock),
-            Drink => me.water < LOW && quick(4) && me.act.is_none(),
+            Drink => me.water < LOW && quick(DRINK) && me.act.is_none(),
         }
     }
     /// Сделал ли человек это сам.
@@ -481,7 +482,7 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Quick;
+    use crate::belt::Quick;
     use sim::Item;
 
     const DAY: f32 = 12.0;
@@ -611,7 +612,7 @@ mod tests {
         let mut d = Desk::new();
         d.me.bleeding = true;
         assert_eq!(d.live(20.0), None);
-        d.me.quick[5] = Some(Quick { press: Item::Bandage, show: Item::Bandage, n: 1 });
+        d.me.quick[HEAL] = Some(Quick::one(Item::Bandage));
         assert_eq!(d.live(1.0), Some(Heal));
         d.me.bleeding = false;
         assert_eq!(d.live(2.0), None);
