@@ -333,6 +333,49 @@ fn tread(w: &World, p: V3, was: f32) -> Option<f32> {
     ground::surface(&|c| w.get(c), p).filter(|s| own || was - s < CLIFF)
 }
 
+/// Поднимается ли человек на этот блок шагом, если идёт на него в сторону d. Блок стоит на уровне ног, над ним свободно.
+/// Шагом идут по лестнице, склону, крыльцу и скату. На перила, парапет, забор, машину и мебель запрыгивают.
+fn stride(w: &World, c: Cell, d: [i32; 2]) -> bool {
+    use B::*;
+    // Блок в s клетках дальше по ходу и на y выше.
+    let get = |s: i32, y: i32| w.get([c[0] + d[0] * s, c[1] + y, c[2] + d[1] * s]);
+    let b = get(0, 0);
+    // Склон и дорога нарисованы скатом.
+    if b == Stair || matches!(ground::soil(b), Some(ground::Soil::Soft | ground::Soil::Road)) {
+        return true;
+    }
+    // Порог и крыльцо: на этом блоке стоит дверь или с него в неё входят.
+    let porch = || [[0; 3]].iter().chain(&world::TURNS).any(|t| w.get([c[0] + t[0], c[1] + 1, c[2] + t[2]]).door() && !w.get([c[0] + t[0], c[1], c[2] + t[2]]).door());
+    // Скат крыши, рампа и трибуна: дальше ступень из того же материала или такая же только что пройдена.
+    // Поэтому на конёк со ската поднимаются, а на парапет плоской крыши нет.
+    let pitch = || {
+        (b.bearing() || b.planking() || matches!(b, Roof | RoofR))
+            && ((1..=2).any(|s| get(s, 1) == b && !get(s, 2).solid() && get(s - 1, 0).solid()) || (2..=3).any(|s| get(-s, -2) == b && !get(-s, -1).solid() && get(-1, -1) == b))
+    };
+    // За бортиком в один блок снова ниже, за ступенью нет.
+    let broad = get(1, 0).solid();
+    broad && (b.floor() || matches!(b, Paver | Granite) || get(-1, -1) == Stair && !b.thing()) || porch() || pitch()
+}
+
+/// Мешает ли человеку, который идёт в клетку n вдоль d, что-то, на что шагом не подняться.
+fn barred(w: &World, n: V3, d: [i32; 2]) -> bool {
+    let (lo, hi) = (cell([n[0] - 0.3, n[1] + 0.001, n[2] - 0.3]), cell([n[0] + 0.3, n[1], n[2] + 0.3]));
+    (lo[0]..=hi[0]).any(|x| (lo[2]..=hi[2]).any(|z| w.get([x, lo[1], z]).solid() && !stride(w, [x, lo[1], z], d)))
+}
+
+/// Стоит ли прямо на пути преграда в один блок, на которую надо запрыгнуть. По этому прыгают боты.
+pub fn hop(me: &Player, w: &World, yaw: f32) -> bool {
+    let (s, c) = math::sin_cos(yaw);
+    me.ground
+        && [(0, -s), (2, -c)].into_iter().filter(|v| v.1.abs() > 0.3).any(|(ax, v)| {
+            let mut n = me.p;
+            n[ax] += v.signum() * 0.15;
+            let d = if ax == 0 { [v.signum() as i32, 0] } else { [0, v.signum() as i32] };
+            let up = [n[0], n[1] + 1.0, n[2]];
+            hits(w, me, n) && !hits(w, me, up) && barred(w, n, d)
+        })
+}
+
 /// Движение и силы одного человека за шаг. Зависит только от него самого, блоков и ввода, без случайных чисел:
 /// сетевой клиент предсказывает своё движение этой же функцией, а сервер его проверяет.
 /// Голод, раны и болезни считает `Game`: их клиент получает готовыми.
@@ -398,7 +441,7 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
             }
             if !hits(w, me, n) {
                 me.p = n;
-            } else if me.ground || wet || rung {
+            } else if wet || rung && !me.ground || me.ground && !barred(w, n, if a == 0 { [v[a].signum() as i32, 0] } else { [0, v[a].signum() as i32] }) {
                 // На ступеньку заходит сам.
                 n[1] = (n[1] + 0.02).floor() + 1.0;
                 let mut up = me.p;

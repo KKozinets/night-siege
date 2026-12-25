@@ -36,7 +36,7 @@ pub use health::{Cause, Health, Hurt, Part, Wound};
 pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
 pub use mode::{AIMS, Aim, DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
-pub use player::{Act, Job, Made, Player, walk};
+pub use player::{Act, Job, Made, Player, hop, walk};
 pub use rules::{Rules, Sound};
 pub use story::{Haul, Stage, Story, StoryView, item_of};
 pub use ways::{By, Gate, relink};

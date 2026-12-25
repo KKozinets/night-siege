@@ -242,6 +242,7 @@ impl Bot {
                     self.path.pop();
                 }
                 i.go = [0.0, 1.0];
+                i.jump |= climb.is_none() && player::hop(me, &g.c.w, i.yaw);
                 i.run = danger < 20.0 || (me.stamina > 70.0 && self.path.len() > 80 && g.time as i32 % 3 == 0);
                 if g.target(k).is_some_and(|t| t.1.locked() || matches!(t.1, B::Boards | B::Prop)) {
                     i.hold = true;
@@ -293,6 +294,7 @@ impl Bot {
             self.away.pop();
         }
         i.go = [0.0, 1.0];
+        i.jump |= player::hop(me, &g.c.w, i.yaw);
         // Бережёт силы: бегом, пока тела рядом, дальше шагом.
         i.run = danger < 9.0 || danger < 20.0 && me.stamina > 50.0;
         self.stuck = if dist(self.last, me.p) < 0.02 { self.stuck + dt } else { 0.0 };
