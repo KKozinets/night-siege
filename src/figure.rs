@@ -926,17 +926,17 @@ pub fn pool(seed: f32) -> Solid {
     s
 }
 
-/// Подробностей у фигуры: вблизи, поодаль и вдали.
-pub const LODS: usize = 3;
-/// Наряд целиком: части вблизи, поодаль и вдали. Стопы пустые везде, кроме ближних.
+/// Подробностей у фигуры: вблизи, в десятке шагов, поодаль и вдали.
+pub const LODS: usize = 4;
+/// Наряд целиком, от ближней ступени к дальней. Стопы отдельные у первых двух.
 pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
     let d = &ALL_DRESS[set];
-    [0, 1, 2].map(|lod| {
+    [0, 1, 2, 3].map(|lod| {
         ALL.map(|p| {
-            if lod > 0 && matches!(p, Part::FootL | Part::FootR) {
+            if lod > 1 && matches!(p, Part::FootL | Part::FootR) {
                 return Solid::default();
             }
-            if lod == 2 {
+            if lod == 3 {
                 // Дальше полусотни метров треугольник такого размера меньше точки экрана.
                 return d.part(p, true).mesh(match p {
                     Part::Head | Part::ForeL | Part::ForeR => 0.03,
@@ -950,7 +950,10 @@ pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
                 Part::Pelvis | Part::Chest => 0.0098,
                 _ => 0.0092,
             } * if crate::canvas::phone() { 1.35 } else { 1.0 };
-            d.part(p, lod > 0).mesh(if lod == 1 { step * 2.3 } else { step })
+            if lod == 1 && crate::canvas::phone() {
+                return Solid::default();
+            }
+            d.part(p, lod > 1).mesh(step * [1.0, 1.5, 2.3][lod])
         })
     })
 }
@@ -968,7 +971,7 @@ mod tests {
         let view = std::env::var("VIEW").unwrap_or("body".into());
         for set in std::env::var("SETS").unwrap_or("0".into()).split(',').map(|k| k.parse::<usize>().unwrap()) {
             let now = std::time::Instant::now();
-            let parts: Vec<Solid> = if old { body(set)[0].to_vec() } else { ALL.map(|p| rich::part(set, p)).to_vec() };
+            let parts: Vec<Solid> = if old { body(set)[0].to_vec() } else { ALL.map(|p| rich::part(set, p, 1.0)).to_vec() };
             let faces: usize = parts.iter().map(|p| p.index.len() / 3).sum();
             println!("наряд {set}: {faces} граней, {} мс, по частям {:?}", now.elapsed().as_millis(), parts.iter().map(|p| p.index.len() / 3000).collect::<Vec<_>>());
             let place = |p: Part| {
@@ -1038,9 +1041,12 @@ mod tests {
     fn close_figures_match_near_ones() {
         for set in [0, 8, POLICE, HEAVY, SHARP, PEOPLE] {
             let near = &body(set)[0];
-            let mut faces = 0;
+            let (mut faces, mut part_way) = (0, 0);
             for (k, p) in ALL.into_iter().enumerate() {
-                let close = rich::part(set, p);
+                let close = rich::part(set, p, 1.0);
+                let mid = rich::part(set, p, rich::COARSE);
+                assert!(mid.index.len() < close.index.len(), "наряд {set}, {p:?}");
+                part_way += mid.index.len() / 3;
                 faces += close.index.len() / 3;
                 assert!(close.at.iter().chain(&close.normal).all(|v| v.is_finite()), "наряд {set}, {p:?}");
                 let low = |s: &Solid| s.at.iter().fold(9.0f32, |a, v| a.min(v.y));
@@ -1048,7 +1054,8 @@ mod tests {
                 // Волосы торчат, шея и подол чуть длиннее.
                 assert!((low(&close) - low(&near[k])).abs() < 0.13 && (high(&close) - high(&near[k])).abs() < 0.08, "наряд {set}, {p:?}");
             }
-            assert!(faces < 250_000, "наряд {set}: {faces}");
+            println!("наряд {set}: вплотную {faces}, в шести шагах {part_way}, дальше {:?}", body(set).map(|l| l.iter().map(|p| p.index.len() / 3).sum::<usize>()));
+            assert!(faces < 250_000 && part_way < 110_000, "наряд {set}: {faces}, {part_way}");
         }
     }
 
@@ -1057,17 +1064,17 @@ mod tests {
     fn parts_fit_a_person() {
         for set in 0..SETS {
             let all = body(set);
-            for part in all[1][..BODY].iter().chain(&all[2][..BODY]).chain(&all[0][BODY..]) {
+            for part in all[2][..BODY].iter().chain(&all[3][..BODY]).chain(&all[0][BODY..]).chain(&all[1]) {
                 assert!(part.at.len() > 40);
                 assert!(part.at.iter().all(|p| p.abs().max_element() < 0.6));
             }
             let faces = |lod: usize| all[lod].iter().map(|p| p.index.len() / 3).sum::<usize>();
-            assert!(faces(2) * 3 < faces(1) && faces(1) * 3 < faces(0), "наряд {set}: {} {} {}", faces(0), faces(1), faces(2));
+            assert!(faces(3) * 3 < faces(2) && faces(2) * 2 < faces(1) && faces(1) * 2 < faces(0), "наряд {set}: {:?}", [0, 1, 2, 3].map(faces));
         }
         // Подошва на одной высоте и у отдельной стопы, и у голени с ботинком.
         let all = body(0);
         let low = |s: &Solid| s.at.iter().fold(9.0f32, |a, p| a.min(p.y));
-        for foot in [low(&all[0][Part::FootL as usize]) - CALF, low(&all[1][Part::ShinL as usize])] {
+        for foot in [low(&all[0][Part::FootL as usize]) - CALF, low(&all[1][Part::FootL as usize]) - CALF, low(&all[2][Part::ShinL as usize])] {
             assert!((HIP - THIGH + foot).abs() < 0.02, "подошва на {}", HIP - THIGH + foot);
         }
     }

@@ -8,6 +8,7 @@ use crate::{
     session::{Session, melee},
 };
 use bevy::{
+    camera::visibility::RenderLayers,
     light::NotShadowCaster,
     mesh::MeshTag,
     platform::collections::HashMap,
@@ -20,14 +21,20 @@ use world::{NY, cell};
 
 /// Дальше этого тел не рисуем: фигурка меньше нескольких точек и тонет в тумане.
 const FAR: f32 = 170.0;
-/// Ближе — подробные части, дальше — простые, ещё дальше — самые простые.
-const NEAR: f32 = 20.0;
-const AWAY: f32 = 45.0;
+/// Докуда хватает каждой ступени частей, кроме последней. Счёт такой: на экране в 1600 строк ребро треугольника следующей ступени
+/// на её ближнем краю — полторы-две точки. Мельче точки треугольники не видны, а стоят как видные.
+const STEPS: [f32; LODS - 1] = [8.0, 14.0, 42.0];
 /// Раз в сколько кадров шевелим тело, которого никто не видит.
 const REST: u32 = 5;
 /// Какие части нужны на этом расстоянии. was — какие сейчас: обратно меняем с запасом, чтобы не мигали.
 fn lod(far: f32, was: usize) -> usize {
-    [NEAR, AWAY].iter().enumerate().filter(|(k, edge)| far >= **edge + if was <= *k { 3.0 } else { 0.0 }).count()
+    STEPS.iter().enumerate().filter(|(k, edge)| far >= **edge + if was <= *k { 3.0 } else { 0.0 }).count()
+}
+/// Слой теневых двойников: камера его не видит, а солнце, луна и фонарик видят.
+const SHADE: usize = 1;
+/// Слои источников с тенями: и всё обычное, и двойники.
+pub fn lit() -> RenderLayers {
+    RenderLayers::from_layers(&[0, SHADE])
 }
 /// С этого номера идут фигуры проверочного снимка.
 const SHOW: u32 = 1 << 20;
@@ -47,12 +54,20 @@ enum Who {
     Person(usize),
 }
 
+/// До этой ступени стопы отдельные.
+const FEET: usize = 2;
+
 /// Собранная фигура: части и плавные величины.
 struct Figure {
     root: Entity,
     parts: [Entity; BODY],
     /// Стопы есть только у ближних фигур.
     feet: Option<[Entity; 2]>,
+    /// Кто отбрасывает тень за самую подробную ступень: та же фигура из частей попроще. Иначе каждая карта теней рисовала бы сотни тысяч
+    /// граней, которых в тени не разглядеть.
+    shade: Option<[Entity; PARTS]>,
+    /// Место, где труп улёгся и больше не меняется: позу ему заново не считаем.
+    still: Option<[f32; 3]>,
     held: Entity,
     /// Лужа крови под убитым: появляется, когда тело легло, и растекается.
     pool: Option<Entity>,
@@ -66,8 +81,8 @@ struct Figure {
     set: usize,
     /// Какие сейчас части: 0 — самые подробные.
     lod: usize,
-    /// Стоит вплотную, части от `figure::rich`.
-    close: bool,
+    /// Стоит близко, части от `figure::rich`: 1 — сетка покрупнее, 2 — совсем вплотную. 0 — обычные.
+    close: usize,
     /// Высота ног и сдвиг земли под ними в прошлом кадре.
     foot: Option<(f32, f32)>,
     /// Ранение прошлого кадра: вспышка бывает один раз.
@@ -166,26 +181,30 @@ struct Crowd {
 
 /// Ближе этого фигура лепится заново со складками, веками и волосами, только «Подробные» модели.
 const CLOSE: f32 = 7.0;
-/// Сколько таких разом: у каждой около двухсот тысяч граней.
+/// Сколько таких разом, ближние первыми: у каждой около двухсот тысяч граней.
 const FEW: usize = 6;
-/// Наряды вплотную: лепятся в фоне, когда впервые понадобились, и остаются.
+/// Ближе этого сетка у них самая мелкая: дальше её треугольник меньше точки экрана.
+const TOUCH: f32 = 3.2;
+/// Наряды вплотную: лепятся в фоне, когда впервые понадобились, и остаются. Сначала сетка покрупнее, за ней мелкая.
 #[derive(Resource, Default)]
 struct Close {
-    ready: HashMap<usize, Vec<Handle<Mesh>>>,
+    ready: HashMap<usize, [Vec<Handle<Mesh>>; 2]>,
     jobs: HashMap<usize, Vec<Task<Mesh>>>,
 }
 impl Close {
-    fn ask(&mut self, set: usize, meshes: &mut Assets<Mesh>) -> Option<&Vec<Handle<Mesh>>> {
+    /// Части наряда, step — 1 или 2, как в `Figure::close`.
+    fn ask(&mut self, set: usize, step: usize, meshes: &mut Assets<Mesh>) -> Option<&Vec<Handle<Mesh>>> {
         if !self.ready.contains_key(&set) {
             if self.jobs.get(&set).is_some_and(|j| j.iter().all(Task::is_finished)) {
-                let done = self.jobs.remove(&set).into_iter().flatten().map(|t| meshes.add(block_on(t))).collect();
-                self.ready.insert(set, done);
+                let mut done: Vec<_> = self.jobs.remove(&set).into_iter().flatten().map(|t| meshes.add(block_on(t))).collect();
+                let fine = done.split_off(PARTS);
+                self.ready.insert(set, [done, fine]);
             } else if self.jobs.is_empty() {
                 let pool = AsyncComputeTaskPool::get();
-                self.jobs.insert(set, figure::ALL.map(|p| pool.spawn(async move { figure::rich::part(set, p).mesh() })).into());
+                self.jobs.insert(set, [figure::rich::COARSE, 1.0].into_iter().flat_map(|k| figure::ALL.map(|p| pool.spawn(async move { figure::rich::part(set, p, k).mesh() }))).collect());
             }
         }
-        self.ready.get(&set)
+        self.ready.get(&set).map(|r| &r[step - 1])
     }
 }
 
@@ -288,6 +307,7 @@ struct Lamp(usize);
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
     // Лепка всех нарядов занимает доли секунды, если разложить её по ядрам.
     // Телефону хватает одного наряда на особый вид: каждый — это лишние мегабайты.
+    let phone = crate::canvas::phone();
     let twin = |k: usize| crate::canvas::phone() && (HURT..PEOPLE).contains(&k) && (k - HURT) % 2 == 1;
     let done: Vec<_> = std::thread::scope(|s| {
         let jobs: Vec<_> = (0..SETS).filter(|&k| !twin(k)).map(|k| s.spawn(move || figure::body(k).map(|parts| parts.map(|p| p.mesh())))).collect();
@@ -297,7 +317,8 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     let mut sets: Vec<[[Handle<Mesh>; PARTS]; LODS]> = vec![];
     for k in 0..SETS {
         let set = if twin(k) { sets[k - 1].clone() } else { done.next().expect("наряд слеплен").map(|parts| parts.map(|m| if m.count_vertices() > 0 { meshes.add(m) } else { default() })) };
-        sets.push(set);
+        // Телефону вторая ступень не нужна: у него и первая грубее, а память дорога.
+        sets.push(if phone { let [a, _, c, d] = set; [a.clone(), a, c, d] } else { set });
     }
     // Тот же вид материала, что у дыма: новых шейдеров телефону не нужно.
     let spot = StandardMaterial { base_color: Color::linear_rgba(0.0, 0.0, 0.0, 0.92), base_color_texture: Some(images.add(crate::effects::puff())), alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, perceptual_roughness: 0.9, ..default() };
@@ -373,7 +394,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, bree
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
     commands.entity(id(ForeR)).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
-    Figure { root, parts, feet: None, held, pool: None, spill: 0.0, spot: None, owed: 0.0, rest: false, weapon: None, set, lod: LODS - 1, close: false, foot: None, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, m: Motion::new(at, phase) }
+    Figure { root, parts, feet: None, shade: None, still: None, held, pool: None, spill: 0.0, spot: None, owed: 0.0, rest: false, weapon: None, set, lod: LODS - 1, close: 0, foot: None, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, m: Motion::new(at, phase) }
 }
 
 /// Что фигура делает сейчас.
@@ -1014,14 +1035,16 @@ pub fn sky_at(s: &Session, p: Vec3) -> f32 {
     best
 }
 
-fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardrobe>, Res<ModelSkin>, Res<crate::effects::News>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>, (parade, film, quality): (Res<Parade>, Res<crate::finale::Film>, Res<crate::quality::Quality>), views: Query<&ViewVisibility>, (mut tick, mut close, mut meshes): (Local<u32>, ResMut<Close>, ResMut<Assets<Mesh>>), sight: Single<&GlobalTransform, With<crate::player::Eye>>) {
+fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardrobe>, Res<ModelSkin>, Res<crate::effects::News>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>, (parade, film, quality): (Res<Parade>, Res<crate::finale::Film>, Res<crate::quality::Quality>), views: Query<&ViewVisibility>, (mut tick, mut close, mut meshes): (Local<u32>, ResMut<Close>, ResMut<Assets<Mesh>>), sight: Single<(&GlobalTransform, &Projection), With<crate::player::Eye>>) {
     let dt = time.delta_secs();
     let now = s.now();
     // В финальной сцене рисуем её людей и толпу, а расстояния считаем от камеры.
     let cast = film.cast.as_ref();
     let (persons, bodies) = cast.map_or((&now.people, &now.bodies), |c| (&c.people, &c.bodies));
-    let eye = if cast.is_some() { sight.translation() } else { Vec3::from(now.people[s.me()].p) };
+    let eye = if cast.is_some() { sight.0.translation() } else { Vec3::from(now.people[s.me()].p) };
     let near = |p: [f32; 3]| Vec3::from(p).distance_squared(eye) < FAR * FAR;
+    // В прицеле тело крупнее, как если бы стояло ближе. Мерка — угол обзора в 70 градусов.
+    let zoom = if let Projection::Perspective(l) = sight.1 { (l.fov * 0.5).tan() / 0.7 } else { 1.0 };
     let c = &mut *crowd;
     // Новый снимок — новые фигуры.
     let anew = parade.is_changed();
@@ -1039,7 +1062,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             commands.entity(f.root).despawn();
         }
         // Тело за спиной или за краем экрана, от которого не видно и тени, шевелим раз в REST кадров: время оно наверстает.
-        let far = |i: u32| f.m.age > 2 && !(*tick).wrapping_add(i).is_multiple_of(REST) && !f.parts.iter().any(|e| views.get(*e).is_ok_and(|v| v.get()));
+        let far = |i: u32| f.m.age > 2 && !(*tick).wrapping_add(i).is_multiple_of(REST) && !f.parts.iter().chain(f.shade.iter().flatten()).any(|e| views.get(*e).is_ok_and(|v| v.get()));
         f.rest = matches!(*who, Who::Body(i) if i < SHOW && far(i));
         f.owed += dt;
         keep
@@ -1048,10 +1071,26 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
     // Событие удара приходит с местом ног того, в кого попали.
     let struck = news.0.iter().filter(|f| f.0 == world::Fx::Hit).filter_map(|f| bodies.iter().min_by(|a, b| Vec3::from(a.p).distance_squared(f.1.into()).total_cmp(&Vec3::from(b.p).distance_squared(f.1.into()))).map(|b| Who::Body(b.id))).collect::<Vec<_>>();
 
-    let fine = quality.models();
-    let mut few = c.all.values().filter(|f| f.close).count();
+    // Самые подробные части — ближайшим. Живой важнее трупа, а уже подробный держит место, пока другой не станет заметно ближе.
+    let mut few: Vec<(f32, Who)> = if quality.models() {
+        c.all.iter().map(|(w, f)| (f.m.was.distance(eye) * zoom, w, f)).filter(|(d, _, f)| *d < CLOSE + if f.close > 0 { 1.5 } else { 0.0 }).map(|(d, w, f)| (d + if f.m.fall > 0.5 { 3.0 } else { 0.0 } - if f.close > 0 { 1.5 } else { 0.0 }, *w)).collect()
+    } else {
+        vec![]
+    };
+    few.sort_by(|a, b| a.0.total_cmp(&b.0));
+    few.truncate(FEW);
+    let shadows = !flat;
     let mut show = |who: Who, breed: Breed, mut p: Pose, hit: bool, held: Option<Item>, phase: f32, act: Option<Act>, all: &mut HashMap<Who, Figure>, commands: &mut Commands, places: &mut Query<&mut Transform>| {
         let f = all.entry(who).or_insert_with(|| spawn(commands, &w, &skin, who, breed, p.at, phase));
+        let far = p.at.distance(eye) * zoom;
+        let need = lod(far, f.lod);
+        let want = if need > 0 || !few.iter().any(|q| q.1 == who) { 0 } else if far < TOUCH + if f.close == 2 { 0.4 } else { 0.0 } { 2 } else { 1 };
+        // Изредка всё же проверяем: над трупом могли проломить крышу.
+        if f.still == Some(p.at.into()) && need == f.lod && want == f.close && !struck.contains(&who) && !(*tick).wrapping_add(p.seed).is_multiple_of(64) {
+            f.owed = 0.0;
+            return;
+        }
+        let home = p.at;
         let dt = std::mem::take(&mut f.owed).max(dt);
         // Ноги на нарисованной земле. Шаг на ступеньку и сдвиг земли гасят друг друга, остальное догоняем плавно.
         let (y, to) = (p.at.y, s.rise(p.at.into()));
@@ -1084,31 +1123,47 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
                 commands.entity(e).insert(mark.clone());
             }
         }
-        let need = lod(p.at.distance(eye), f.lod);
         if need != f.lod {
             f.lod = need;
-            few -= usize::from(std::mem::take(&mut f.close));
+            f.close = 0;
             for (k, e) in f.parts.into_iter().enumerate() {
                 commands.entity(e).insert(Mesh3d(w.sets[f.set][need][k].clone()));
             }
             // Вблизи у голени нет ботинка, вместо него стопа.
-            if need == 0 && f.feet.is_none() {
+            if need < FEET && let Some(feet) = f.feet {
+                for (k, e) in feet.into_iter().enumerate() {
+                    commands.entity(e).insert(Mesh3d(w.sets[f.set][need][BODY + k].clone()));
+                }
+            } else if need < FEET {
                 f.feet = Some([0, 1].map(|k| {
-                    let foot = commands.spawn((Mesh3d(w.sets[f.set][0][BODY + k].clone()), MeshMaterial3d(skin.0.clone()), mark.clone(), Transform::from_xyz(0.0, -CALF, 0.0))).id();
+                    let foot = commands.spawn((Mesh3d(w.sets[f.set][need][BODY + k].clone()), MeshMaterial3d(skin.0.clone()), mark.clone(), Transform::from_xyz(0.0, -CALF, 0.0))).id();
                     commands.entity(f.parts[Part::ShinL as usize + k]).add_child(foot);
                     foot
                 }));
-            } else if need > 0 && let Some(feet) = f.feet.take() {
+            } else if let Some(feet) = f.feet.take() {
                 feet.into_iter().for_each(|e| commands.entity(e).despawn());
             }
+            // Двойники — дети своих частей: двигаются с ними и вместе с ними исчезают.
+            let own = f.parts.into_iter().chain(f.feet.into_iter().flatten());
+            if need == 0 && shadows && f.shade.is_none() {
+                let mut all = own.zip(&w.sets[f.set][1]).map(|(e, m)| {
+                    let twin = commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(skin.0.clone()), MeshTag::default(), Transform::default(), RenderLayers::layer(SHADE))).id();
+                    commands.entity(e).insert(NotShadowCaster).add_child(twin);
+                    twin
+                });
+                f.shade = Some(std::array::from_fn(|_| all.next().expect("двойник у каждой части")));
+            } else if need > 0 && let Some(twins) = f.shade.take() {
+                // Стопы дальше держит следующая ступень, поэтому двойники убираем сами.
+                twins.into_iter().for_each(|e| commands.entity(e).try_despawn());
+                own.for_each(|e| {
+                    commands.entity(e).try_remove::<NotShadowCaster>();
+                });
+            }
         }
-        let far = p.at.distance(eye);
-        let want = fine && f.lod == 0 && if f.close { far < CLOSE + 1.5 } else { far < CLOSE && few < FEW };
         if want != f.close
-            && let Some(set) = if want { close.ask(f.set, &mut meshes).map(Vec::as_slice) } else { Some(&w.sets[f.set][0][..]) }
+            && let Some(set) = if want > 0 { close.ask(f.set, want, &mut meshes).map(Vec::as_slice) } else { Some(&w.sets[f.set][0][..]) }
         {
             f.close = want;
-            few = if want { few + 1 } else { few - 1 };
             for (e, m) in f.parts.into_iter().chain(f.feet.into_iter().flatten()).zip(set) {
                 commands.entity(e).insert(Mesh3d(m.clone()));
             }
@@ -1127,7 +1182,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             }
         }
         // Каждая стопа ставится на свою ступеньку. Дальним хватает высоты под телом.
-        let near = f.lod == 0;
+        let near = f.lod < FEET;
         let ground = |q: Vec3| {
             if !near {
                 return q.y;
@@ -1177,7 +1232,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
         if let Some(q) = placed.gun {
             set(f.held, Transform::from_xyz(0.0, -GRIP, 0.0).with_rotation(q));
         }
-        if flat && f.lod < 2 && p.rung.is_none() {
+        if flat && f.lod < LODS - 1 && p.rung.is_none() {
             let e = *f.spot.get_or_insert_with(|| commands.spawn((Mesh3d(w.spot.0.clone()), MeshMaterial3d(w.spot.1.clone()), Transform::default(), NotShadowCaster)).id());
             // Под лежащим пятно вытянуто вдоль тела.
             let size = Vec3::new(1.7, 1.5 + 1.2 * f.m.fall, 1.0);
@@ -1197,6 +1252,8 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             let size = 0.25 + 0.75 * f.spill.sqrt();
             commands.entity(e).insert(Transform::from_translation(p.at + Vec3::Y * 0.008).with_rotation(Quat::from_rotation_y(p.yaw)).with_scale(Vec3::new(size, 1.0, size)));
         }
+        let quiet = p.flat && !p.alive && f.m.fall >= 1.0 && f.spill >= 1.0 && f.flash == 0.0 && f.m.jolt < 0.001 && (f.sky - f.sky_to).abs() < 0.003 && (kept - to).abs() < 0.001;
+        f.still = quiet.then_some(home.into());
     };
 
     if let Some(s) = parade.1 {
@@ -1416,8 +1473,8 @@ mod tests {
     /// На границе подробность не мигает: чтобы стать проще, надо отойти дальше, чем нужно, чтобы стать подробнее.
     #[test]
     fn detail_does_not_flicker() {
-        assert_eq!([5.0, 30.0, 100.0].map(|d| lod(d, 2)), [0, 1, 2]);
-        assert_eq!([21.0, 46.0].map(|d| (lod(d, 0), lod(d, 2))), [(0, 1), (1, 2)]);
+        assert_eq!([5.0, 12.0, 30.0, 100.0].map(|d| lod(d, 3)), [0, 1, 2, 3]);
+        assert_eq!([9.0, 15.0, 43.0].map(|d| (lod(d, 0), lod(d, 3))), [(0, 1), (1, 2), (2, 3)]);
     }
 
     /// Кадр движения: где пятка и носок каждой ноги, где повороты частей, сами плавные величины.
