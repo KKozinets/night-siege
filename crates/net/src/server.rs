@@ -1052,7 +1052,10 @@ impl Party {
                 c.link.push(&Msg::Note(clip(text, 8000), at.map(|c| idx(c) as u32)));
             }
             c.notes = me.journal.len();
-            Patch::update(&mut c.cells, &me.cells, MAX_PILES).into_iter().for_each(|p| c.link.push(&Msg::Cells(p)));
+            let mut parts = Patch::update(&mut c.cells, &me.cells, MAX_PILES).into_iter().peekable();
+            while let Some(part) = parts.next() {
+                c.link.push(&Msg::Cells { part, more: parts.peek().is_some() });
+            }
             Patch::update(&mut c.drops, &g.drops, MAX_THINGS).into_iter().for_each(|p| c.link.push(&Msg::Drops(p)));
             Patch::update(&mut c.traps, &traps, MAX_THINGS).into_iter().for_each(|p| c.link.push(&Msg::Traps(p)));
             Patch::update(&mut c.fires, &fires, MAX_THINGS).into_iter().for_each(|p| c.link.push(&Msg::Fires(p)));

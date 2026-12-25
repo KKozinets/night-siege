@@ -308,11 +308,12 @@ mod tests {
         d.frame();
         assert_eq!(d.c.take(1.0).drop, None);
         d.acts.release(Action::Drop);
-        d.me.weapon = Some(Item::Axe);
+        d.me.quick[0] = Some(Quick::one(Item::Axe));
         d.acts.press(Action::Drop);
         d.frame();
         d.frame();
-        assert_eq!(d.c.take(1.0).drop, Some((Item::Axe, 1)));
+        let i = d.c.take(1.0);
+        assert_eq!((i.drop, i.from), (Some((Item::Axe, 1)), Some(0)));
         assert_eq!(d.c.take(1.0).drop, None);
     }
 

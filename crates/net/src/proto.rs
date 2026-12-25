@@ -478,7 +478,8 @@ pub enum Msg {
     Opened(Vec<u32>),
     Parts(Vec<u32>),
     /// Ячейки ряда и сумки. Какая выбрана, говорит снимок.
-    Cells(Patch<Option<Pile>>),
+    /// `more` — у этой перемены есть продолжение.
+    Cells { part: Patch<Option<Pile>>, more: bool },
     /// Вещи на земле, ловушки, огонь.
     Drops(Patch<Drop>),
     Traps(Patch<Trap>),

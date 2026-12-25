@@ -317,6 +317,8 @@ pub struct Client {
     view: View,
     /// Сумка этой партии уже пришла. После возвращения её присылают заново.
     packed: bool,
+    /// Ячейки пришли целиком; человеку их отдаст ближайший снимок.
+    came: bool,
     fx: Vec<(Fx, V3)>,
     news: Vec<News>,
     traffic: Traffic,
@@ -400,6 +402,7 @@ impl Client {
             flights: [vec![], vec![]],
             view: View::new(0, me),
             packed: false,
+            came: false,
             fx: vec![],
             news: vec![],
             traffic: Traffic::default(),
@@ -773,7 +776,7 @@ impl Client {
                 *v = View { stock, ..View::new(k as usize, me.clone()) };
                 self.pred = me;
                 self.cells.clear();
-                self.packed = false;
+                (self.packed, self.came) = (false, false);
                 v.others = names.into_iter().enumerate().filter(|n| n.0 != v.k).map(|(k, name)| Mate { k, name, here: true, player: Player::new([0.0; 3], &self.rules) }).collect();
                 self.mates = v.others.iter().map(|_| Track::new()).collect();
                 self.ghosts.clear();
@@ -813,9 +816,9 @@ impl Client {
             }
             Msg::Parts(p) => v.parts = p,
             Msg::Story(s) => v.story = s,
-            Msg::Cells(p) => {
-                p.apply(&mut self.cells);
-                self.packed = true;
+            Msg::Cells { part, more } => {
+                part.apply(&mut self.cells);
+                self.came = !more;
             }
             Msg::Drops(p) => p.apply(&mut v.drops),
             Msg::Traps(p) => p.apply(&mut v.traps),
@@ -920,7 +923,10 @@ impl Client {
             self.moves.pop_front();
         }
         let (was, stood) = (self.pred.p, self.pred.lift);
-        self.pred.cells.clone_from(&self.cells);
+        if self.came {
+            self.pred.cells.clone_from(&self.cells);
+            self.packed = true;
+        }
         s.me.put(&mut self.pred, &self.rules);
         if let Some(b) = &self.built
             && self.view.summary.is_none() && self.view.flight.is_none() {

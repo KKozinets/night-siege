@@ -441,6 +441,7 @@ fn drop_and_return() {
     begin(&mut cs);
     let k = cs[1].view().k;
     inside.ask(move |g| {
+        g.players[k].strip();
         g.players[k].put(Item::Can, 7, None);
         g.players[k].journal.push(("до обрыва".into(), None));
     });
@@ -1092,6 +1093,7 @@ fn party_goes_on_from_a_save() {
     let at = inside.ask(|g| {
         g.horde.bodies.clear();
         for (k, p) in g.players.iter_mut().enumerate() {
+            p.strip();
             p.put(Item::Can, k as u32 + 1, None);
             p.journal.push((format!("записка {k}"), None));
             p.food = 80.0;
@@ -1186,6 +1188,7 @@ fn guests_find_the_reopened_party() {
     begin(&mut cs);
     let far = inside.ask(|g| {
         g.horde.bodies.clear();
+        g.players[1].strip();
         g.players[1].put(Item::Can, 5, None);
         // Создатель ушёл далеко от начала.
         let far = (0..g.nav.cells.len() as u32).map(|n| (n, mid(g.nav.cells[n as usize]))).find(|(n, p)| g.main(*n) && dist(*p, g.players[0].p) > 200.0).unwrap().1;
