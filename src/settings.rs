@@ -3,6 +3,7 @@
 use crate::{
     keys::Keys,
     quality::{Opt, Quality},
+    rig::{Fitted, Known},
     ui::*,
 };
 use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
@@ -223,6 +224,8 @@ enum Value {
     Sound(Group),
     Knob(Knob),
     Graphic(Opt),
+    /// Железо и что под него выбрано.
+    Rig,
 }
 
 /// Вкладка настроек.
@@ -295,6 +298,11 @@ pub fn sheet(p: &mut ChildSpawnerCommands, f: &Fonts, keys: Press) {
         }
     };
     list(p, Tab::Graphic, &mut |p| {
+        let fit = item(f, if f.touch { "Подобрать под телефон" } else { "Подобрать под компьютер" }, 32.0, Press::Fit);
+        p.spawn(Node { flex_shrink: 0.0, margin: UiRect::bottom(px(f.pick(14.0, 0.0))), ..row(28.0) }).with_children(|p| {
+            p.spawn(fit);
+            p.spawn(Node { max_width: px(f.pick(1200.0, 860.0)), ..default() }).with_child((Value::Rig, text(f, "", 24.0, DIM)));
+        });
         if f.touch {
             // Окна, его развёртки и дорогих картинок на телефоне нет.
             return graphic(p, &mut Opt::ALL.into_iter().filter(|o| !matches!(o, Opt::Window | Opt::Sync | Opt::Trace | Opt::Sky | Opt::Models)));
@@ -350,12 +358,13 @@ fn ends(mut commands: Commands, set: Res<Settings>, quality: Res<Quality>, all: 
     }
 }
 
-fn write(set: Res<Settings>, quality: Res<Quality>, mut all: Query<(&Value, &mut Text)>) {
+fn write(set: Res<Settings>, quality: Res<Quality>, (known, chosen): (Res<Known>, Res<Fitted>), mut all: Query<(&Value, &mut Text)>) {
     for (v, mut t) in &mut all {
         let new = match *v {
             Value::Sound(g) => set.shown(g),
             Value::Knob(k) => set.set(k),
             Value::Graphic(o) => o.values()[quality.get(o)].into(),
+            Value::Rig => chosen.about(known.0.as_ref()),
         };
         if t.0 != new {
             t.0 = new;

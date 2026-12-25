@@ -31,6 +31,10 @@ net = { path = "../crates/net" }
 save = { path = "../crates/save" }
 # Набирает вывески и таблички, как в Cargo.toml игры.
 swash = "0.2.11"
+# Сколько памяти в компьютере. Эту библиотеку и так берёт Bevy.
+sysinfo = { version = "0.39.5", default-features = false, features = ["system"] }
+# Отдельная видеокарта или встроенная: сам Bevy этот тип наружу не отдаёт.
+wgpu-types = { version = "30", default-features = false }
 sim = { path = "../crates/sim" }
 
 # Драйвер Mali отказывает в исправном пуле дескрипторов (ERROR_FRAGMENTED_POOL), и wgpu 30 на этом роняет игру.
