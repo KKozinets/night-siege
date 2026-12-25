@@ -5,8 +5,8 @@
 //! впереди), `--kit` (вещи, раны, записки), `--drops` (все вещи на земле), `--traps` (ловушки и огонь),
 //! `--planks` (заколотить окна вокруг), `--ajar` (распахнуть их), `--hold Rifle` (что в руках), `--empty` (ничего, кулаки), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--letter`, `--list` (письмо и список побега), `--story 1` (сколько уже сделано: 0 начало, 1 поиски, 2 аэродром, 3 мотор греется, 4 последняя минута), `--pick Fuel` (строка списка), `--find Fuel` (показать на карте), `--look` (держать клавишу осмотра), `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
-//! `--point Bandage` (вещь под курсором в сумке), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--fight 40` (бой: вокруг столько живых тел, человек палит без остановки; `--steps` шагов до первого кадра, потом все кадры `--wait` и `--frames`; оружие даёт `--hold`), `--row` (показать быстрые клавиши), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0:0.11` (который из ударов этим оружием и секунда от его начала; у стреляющего — от выстрела), `--busy reload:0.4` (перезаряжает или перелезает, `vault`, на этой доле), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят, 6 и 7 вплотную, по четыре), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--point Bandage` (вещь под курсором в сумке), `--lift Pistol` (эту вещь держат над нижним рядом), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--fight 40` (бой: вокруг столько живых тел, человек палит без остановки; `--steps` шагов до первого кадра, потом все кадры `--wait` и `--frames`; оружие даёт `--hold`), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0:0.11` (который из ударов этим оружием и секунда от его начала; у стреляющего — от выстрела), `--busy reload:0.4` (перезаряжает или перелезает, `vault`, на этой доле; с именем предмета, `Water:0.4`, использует его), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят, 6 и 7 вплотную, по четыре), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
 //! `--strip 5.5` (на полосе убрано пять вещей, шестая сдвинута наполовину), `--plane 0..3` (самолёт под чехлом, собран, холодный мотор, прогрет и горят прожекторы), `--wait 60` (кадров на движение перед снимком).
 //! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`, `mind`), `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
@@ -66,12 +66,12 @@ pub struct Shot {
     go: f32,
     /// Сколько живых тел держать вокруг, пока идёт бой, см. `Session::brawl`.
     fight: usize,
-    /// Быстрые клавиши на виду.
-    row: bool,
     /// Подсказка новичку на экране.
     guide: Option<Lesson>,
     /// Вещь под курсором в сумке.
     point: Option<Item>,
+    /// Вещь, которую держат над нижним рядом.
+    lift: Option<Item>,
     /// Строка списка и вещь, места которой показывает карта.
     pick: Option<What>,
     find: Option<What>,
@@ -229,6 +229,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--empty" => s.stage.empty = true,
             "--hold" => s.stage.hold = Some(thing(&k, value()?)?),
             "--point" => s.point = Some(thing(&k, value()?)?),
+            "--lift" => s.lift = Some(thing(&k, value()?)?),
             "--state" => {
                 let v = value()?.split(',').map(|v| num(v.trim().into())).collect::<Result<Vec<_>, _>>()?;
                 s.stage.body_at = Some(v.try_into().map_err(|_| "--state: нужны здоровье,еда,вода,силы".to_string())?);
@@ -253,7 +254,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let job = |n: &str| match n {
                     "reload" => Some(sim::Job::Reload),
                     "vault" => Some(sim::Job::Vault),
-                    _ => None,
+                    n => thing(&k, n.into()).ok().map(sim::Job::Use),
                 };
                 s.busy = Some(v.split_once(':').and_then(|(n, t)| Some((job(n)?, t.parse().ok()?))).ok_or(format!("--busy: нужно вроде reload:0.4, а не {v}"))?);
             }
@@ -261,7 +262,6 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--strip" => s.stage.strip = Some(num(value()?)?),
             "--plane" => s.stage.plane = Some(num(value()?)? as u8),
             "--wait" => s.settle = num(value()?)? as u32,
-            "--row" => s.row = true,
             "--guide" => {
                 let v = value()?;
                 s.guide = Some(Lesson::named(&v).ok_or(format!("--guide: нет подсказки {v}"))?);
@@ -322,7 +322,7 @@ fn run(
     mut s: ResMut<Session>,
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
-    (mut hud, mut guide, mut point, mut picked, mut focus, mut bare): (ResMut<Hud>, ResMut<Guide>, ResMut<Point>, ResMut<Picked>, ResMut<Focus>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
+    (mut hud, mut guide, mut point, mut picked, mut focus, mut drag, mut bare): (ResMut<Hud>, ResMut<Guide>, ResMut<Point>, ResMut<Picked>, ResMut<Focus>, ResMut<crate::drag::Drag>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
     (chunks, afar, rays): (Res<Chunks>, Res<crate::afar::Afar>, Res<crate::trace::Rays>),
     mut eye: Single<&mut Camera, With<Eye>>,
     (busy, mut parade, mut moves, mut keys): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>, ResMut<ButtonInput<KeyCode>>),
@@ -342,11 +342,9 @@ fn run(
         if shot.stage.loot {
             s.stage(&Stage { loot: true, ..default() });
         }
-        if shot.row {
-            hud.row();
-        }
         guide.pose(shot.guide);
         point.item = shot.point;
+        drag.pose(shot.lift, 4);
         (picked.0, focus.0) = (shot.pick.map(Pick::Task), shot.find);
         (parade.0, parade.1, moves.still) = (shot.parade, shot.strobe, shot.swing);
         let me = s.now().people[s.me()];

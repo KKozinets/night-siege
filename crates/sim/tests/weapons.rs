@@ -560,3 +560,28 @@ fn weapons_reach_differently() {
     assert!(all.windows(2).all(|w| w[1] >= w[0] + 0.1), "{all:?}");
     assert!(all[5] > all[0] + 1.2, "{all:?}");
 }
+
+/// Другое оружие берут, не дожидаясь конца перезарядки, а патроны при этом целы. Еду и питьё смена оружия не прерывает.
+#[test]
+fn another_weapon_breaks_reloading() {
+    let mut g = field(&[]);
+    give(&mut g, Item::Pistol, 1);
+    give(&mut g, Item::Rifle, 1);
+    give(&mut g, Item::Ammo, 20);
+    give(&mut g, Item::Water, 1);
+    g.players[0].weapon = Some(Item::Pistol);
+    let take = |i: Item| Input { item: Some(i), ..Default::default() };
+    run(&mut g, 0.1, Input::default());
+    g.step(DT, &[Input { reload: true, ..Default::default() }]);
+    run(&mut g, 0.3, Input::default());
+    assert!(g.players[0].act.is_some_and(|a| a.job == Job::Reload));
+    // То же самое оружие перезарядку не сбивает.
+    g.step(DT, &[take(Item::Pistol)]);
+    assert!(g.players[0].act.is_some_and(|a| a.job == Job::Reload));
+    g.step(DT, &[take(Item::Rifle)]);
+    assert_eq!((g.players[0].weapon, g.players[0].has(Item::Ammo)), (Some(Item::Rifle), 20));
+    run(&mut g, 0.5, Input::default());
+    g.step(DT, &[take(Item::Water)]);
+    g.step(DT, &[take(Item::Pistol)]);
+    assert!(g.players[0].act.is_some_and(|a| a.job == Job::Use(Item::Water)) && g.players[0].weapon == Some(Item::Rifle));
+}
