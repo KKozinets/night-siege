@@ -122,6 +122,8 @@ pub enum Press {
     Restore,
     /// Графика: на вариант дальше или ближе.
     Graphic(Opt, i32),
+    /// Подобрать графику под железо.
+    Fit,
     /// Выйти в главное меню. Партию создателя при этом сохраняет сервер.
     Leave,
     /// К настройкам новой партии после итога.
@@ -380,8 +382,8 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
             }
         }
         Press::List => *screen = Screen::List,
-        // Записку, строку списка и метку открывает свой экран.
-        Press::Note(_) | Press::Tab(_) | Press::Pick(_) | Press::Find(_) | Press::Spot(_) => {}
+        // Записку, строку списка и метку открывает свой экран, графику подбирает `rig`.
+        Press::Note(_) | Press::Tab(_) | Press::Fit | Press::Pick(_) | Press::Find(_) | Press::Spot(_) => {}
         Press::Thing(_) => {}
         Press::Apply(k, i) => c.order(Order::Use(k, i)),
         Press::Lay(k, i, n) => c.order(Order::Lay(k, i, n)),

@@ -45,20 +45,20 @@ pub fn phone() -> bool {
     cfg!(target_os = "android") || AS_PHONE.load(Relaxed)
 }
 /// С чего автоподстройка начинает и ниже чего не опускается.
-fn first() -> f32 {
-    if phone() { 0.7 } else { 1.0 }
+pub fn first(phone: bool) -> f32 {
+    if phone { 0.7 } else { 1.0 }
 }
 const LEAST: f32 = 0.4;
 impl Default for Auto {
     fn default() -> Self {
         // Первые секунды партии строится город: по ним о видеокарте судить нельзя.
-        Auto { part: first(), time: -8.0, frames: 0 }
+        Auto { part: first(phone()), time: -8.0, frames: 0 }
     }
 }
 
 /// Размер картинки для окна такого размера. На телефоне больше 1080 строк не бывает: на маленьком экране их не видно, а греют они сильно.
-fn size(window: UVec2, part: f32) -> UVec2 {
-    let most = if phone() { (1080.0 / window.y.max(1) as f32).min(1.0) } else { 1.0 };
+pub fn size(window: UVec2, part: f32, phone: bool) -> UVec2 {
+    let most = if phone { (1080.0 / window.y.max(1) as f32).min(1.0) } else { 1.0 };
     // Чётные стороны: половинные картинки свечения делятся нацело.
     (window.as_vec2() * most * part / 2.0).round().as_uvec2().max(UVec2::splat(32)) * 2
 }
@@ -84,7 +84,7 @@ fn fit(
     if full.min_element() < 64 {
         return;
     }
-    let to = size(full, quality.part().unwrap_or(auto.part));
+    let to = size(full, quality.part().unwrap_or(auto.part), phone());
     let small = to.y + 2 < full.y;
     let want = small.then_some(to);
     if was.replace(want) == Some(want) {
@@ -237,9 +237,9 @@ mod tests {
 
     #[test]
     fn picture_is_even_and_smaller() {
-        assert_eq!(size(UVec2::new(1920, 1080), 1.0), UVec2::new(1920, 1080));
-        assert_eq!(size(UVec2::new(1920, 1080), 0.7), UVec2::new(1344, 756));
-        let s = size(UVec2::new(1367, 769), 0.85);
+        assert_eq!(size(UVec2::new(1920, 1080), 1.0, false), UVec2::new(1920, 1080));
+        assert_eq!(size(UVec2::new(1920, 1080), 0.7, false), UVec2::new(1344, 756));
+        let s = size(UVec2::new(1367, 769), 0.85, false);
         assert!(s.x.is_multiple_of(2) && s.y.is_multiple_of(2) && s.y < 769, "{s}");
     }
 }
