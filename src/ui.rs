@@ -143,6 +143,8 @@ pub enum Press {
     /// Под пальцы: применить выбранную вещь, положить столько штук на землю. Вкладка настроек.
     Apply(Item),
     Lay(Item, u32),
+    /// Под пальцы: положить вещь в нижний ряд или убрать из него.
+    Shelve(Item),
     Tab(Tab),
     /// Вещь в сумке: левая кнопка — главное действие, правая — положить.
     Thing(Item),
@@ -384,6 +386,14 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Note(_) | Press::Tab(_) | Press::Fit | Press::Pick(_) | Press::Find(_) | Press::Spot(_) => {}
         Press::Thing(i) | Press::Apply(i) => c.apply(i),
         Press::Lay(i, n) => c.put_down(i, n),
+        Press::Shelve(i) => {
+            if let Some(mut s) = s {
+                match s.slot(i) {
+                    Some(k) => s.unpin(k),
+                    None => s.pin(None, i),
+                }
+            }
+        }
         Press::Day(d) => menu.day(d),
         Press::Density(d) => menu.density(d),
         Press::Level(l) => menu.setup.difficulty = l,

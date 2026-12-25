@@ -74,6 +74,49 @@ fn medkit_gives_more_health_and_nothing_raises_empty_handed() {
     assert!(g.players[1].up() && g.players[1].hp > 45.0);
 }
 
+/// Бинт есть только у лежащего: поднимают им, и подсказка не просит искать другой.
+#[test]
+fn raised_with_his_own_bandage() {
+    let mut g = two();
+    g.players[1].put(Item::Bandage, 1, None);
+    fall(&mut g, 1);
+    let i = at_mate(&g);
+    run(&mut g, 0.1, i);
+    assert!(g.hint(0).is_some_and(|h| h.contains("уйдёт бинт упавшего")), "{:?}", g.hint(0));
+    assert!(g.players[0].log.iter().any(|l| l.1.contains("бинт есть у упавшего")), "{:?}", g.players[0].log);
+    run(&mut g, 7.0, Input { hold: true, ..i });
+    assert!(g.players[1].up() && g.players[1].hp < 40.0);
+    assert_eq!((g.players[0].has(Item::Bandage), g.players[1].has(Item::Bandage)), (0, 0));
+}
+
+/// Своё у лежащего уходит первым, даже если это аптечка, а у товарища бинт. Второй раз тратится бинт товарища.
+#[test]
+fn his_own_things_go_first() {
+    let mut g = two();
+    g.players[0].put(Item::Bandage, 1, None);
+    g.players[1].put(Item::Medkit, 1, None);
+    fall(&mut g, 1);
+    let i = at_mate(&g);
+    run(&mut g, 7.0, Input { hold: true, ..i });
+    assert!(g.players[1].up() && g.players[1].hp > 45.0);
+    assert_eq!((g.players[0].has(Item::Bandage), g.players[1].has(Item::Medkit)), (1, 0));
+    fall(&mut g, 1);
+    run(&mut g, 7.0, Input { hold: true, ..i });
+    assert!(g.players[1].up());
+    assert_eq!(g.players[0].has(Item::Bandage), 0);
+}
+
+/// Весь набор для самолёта один человек несёт без штрафа.
+#[test]
+fn one_carries_everything_for_the_plane() {
+    let mut g = two();
+    for (need, n) in g.rules.story.needs.clone() {
+        g.players[0].put(sim::item_of(need), n, None);
+    }
+    let me = &g.players[0];
+    assert!(me.kg(&g.rules) <= 28.0 + 1e-3 && me.over(&g.rules) == 0.0, "{} кг", me.kg(&g.rules));
+}
+
 #[test]
 fn too_late_means_death_for_good() {
     let mut g = two();

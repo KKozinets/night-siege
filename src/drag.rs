@@ -1,10 +1,12 @@
-//! Вещь из сумки мышью или пальцем: на землю рядом или в мусор насовсем.
+//! Вещь из сумки мышью или пальцем: в нижний ряд, на землю рядом или в мусор насовсем. Вещь из ряда, брошенная мимо,
+//! возвращается в сумку.
 //!
 //! Нажатие и отпускание смотрим сами, а не событиями ячеек: сетка сумки собирается заново при любой перемене,
 //! и ячейка под курсором за это время могла исчезнуть.
 //! Мусор ждёт несколько секунд и всё это время вещь лежит в сумке: ошибку можно вернуть щелчком или закрыв сумку.
 use crate::{
     Phase,
+    hud::Cell,
     icons::Icons,
     input::Controls,
     session::Session,
@@ -24,6 +26,13 @@ enum Zone {
     Ground,
     Trash,
 }
+/// Что под курсором.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Spot {
+    Zone(Zone),
+    /// Ячейка нижнего ряда.
+    Cell(usize),
+}
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Line {
     Title(Zone),
@@ -41,6 +50,8 @@ struct Ghost;
 struct Grab {
     item: Item,
     from: Vec2,
+    /// Взяли из этой ячейки ряда, а не из сумки.
+    cell: Option<usize>,
     /// Мышь ушла достаточно далеко: это уже не щелчок.
     on: bool,
 }
@@ -50,6 +61,10 @@ struct Grab {
 pub struct Drag {
     grab: Option<Grab>,
     trash: Vec<(Item, u32, f32)>,
+    /// Ячейка ряда под курсором.
+    pub over: Option<usize>,
+    /// Снимок: вещь висит над рядом, мышь её не двигает.
+    still: bool,
 }
 
 /// Чем кончилось отпускание кнопки.
@@ -59,12 +74,24 @@ enum Fate {
     /// Щелчок без движения: главное действие вещи.
     Use(Item),
     Lay(Item, u32),
+    /// Положить в ячейку ряда, убрать из неё.
+    Pin(usize, Item),
+    Unpin(usize),
 }
 
 impl Drag {
     /// Кнопку нажали на вещи.
     pub fn press(&mut self, item: Item, at: Vec2) {
-        self.grab = Some(Grab { item, from: at, on: false });
+        self.grab = Some(Grab { item, from: at, cell: None, on: false });
+    }
+    /// Для снимка: вещь держат над этой ячейкой ряда.
+    pub fn pose(&mut self, item: Option<Item>, cell: usize) {
+        self.grab = item.map(|item| Grab { item, from: Vec2::ZERO, cell: None, on: true });
+        (self.still, self.over) = (item.is_some(), item.map(|_| cell));
+    }
+    /// Вещь, которая едет за курсором.
+    pub fn held(&self) -> Option<Item> {
+        self.grab.filter(|g| g.on).map(|g| g.item)
     }
     fn doomed(&self, i: Item) -> u32 {
         self.trash.iter().filter(|t| t.0 == i).map(|t| t.1).sum()
@@ -80,17 +107,19 @@ impl Drag {
             g.on |= g.from.distance(at) > slack;
         }
     }
-    fn release(&mut self, zone: Option<Zone>, bag: &[u32], one: bool) -> Fate {
+    fn release(&mut self, to: Option<Spot>, bag: &[u32], one: bool) -> Fate {
         let load = self.load(bag, one);
         let Some(g) = self.grab.take() else { return Fate::Nothing };
-        match (load, zone) {
+        match (load, to) {
             _ if !g.on => Fate::Use(g.item),
-            (Some((i, n)), Some(Zone::Ground)) => Fate::Lay(i, n),
-            (Some((i, n)), Some(Zone::Trash)) => {
+            (Some((i, _)), Some(Spot::Cell(k))) if g.cell != Some(k) => Fate::Pin(k, i),
+            (_, Some(Spot::Cell(_))) => Fate::Nothing,
+            (Some((i, n)), Some(Spot::Zone(Zone::Ground))) => Fate::Lay(i, n),
+            (Some((i, n)), Some(Spot::Zone(Zone::Trash))) => {
                 self.trash.push((i, n, REGRET));
                 Fate::Nothing
             }
-            _ => Fate::Nothing,
+            _ => g.cell.map_or(Fate::Nothing, Fate::Unpin),
         }
     }
     /// Время вышло: эти вещи пора уничтожить.
@@ -103,7 +132,7 @@ fn free(d: &Drag, bag: &[u32], i: Item) -> u32 {
     bag.get(i as usize).copied().unwrap_or(0).saturating_sub(d.doomed(i))
 }
 
-/// Два места справа от сетки, под биркой.
+/// Два места справа внизу, рядом с нижним рядом.
 pub fn zones(p: &mut ChildSpawnerCommands, f: &Fonts) {
     if f.touch {
         // Поверх правого столбца: оба места крупные, палец в них не промахнётся.
@@ -119,17 +148,17 @@ pub fn zones(p: &mut ChildSpawnerCommands, f: &Fonts) {
         });
         return;
     }
-    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..at(930.0, 884.0) }).with_children(|p| {
-        p.spawn(row(20.0)).with_children(|p| {
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..at(1430.0, 950.0) }).with_children(|p| {
+        p.spawn(row(12.0)).with_children(|p| {
             for z in [Zone::Ground, Zone::Trash] {
-                let node = Node { width: px(200), height: px(104), padding: UiRect::axes(px(16), px(8)), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, ..column(2.0) };
+                let node = Node { width: px(184), height: px(80), padding: UiRect::axes(px(14), px(4)), border: UiRect::all(px(2)), justify_content: JustifyContent::Center, ..column(0.0) };
                 p.spawn((z, node, BorderColor::all(DIM), BackgroundColor(Color::NONE))).with_children(|p| {
-                    p.spawn((Line::Title(z), stencil(f, "", 30.0, 500, BONE)));
+                    p.spawn((Line::Title(z), stencil(f, "", 27.0, 500, BONE)));
                     p.spawn((Line::Note(z), text(f, "", 22.0, DIM)));
                 });
             }
         });
-        p.spawn((text(f, "Перетащите сюда вещь, с Ctrl одну штуку", 22.0, DIM), TextLayout::no_wrap()));
+        p.spawn((text(f, "Сюда вещь перетаскивают, с Ctrl одну", 22.0, DIM), TextLayout::no_wrap()));
     });
 }
 
@@ -140,7 +169,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
 }
 
 fn hand(
-    s: Res<Session>,
+    mut s: ResMut<Session>,
     (screen, f, scale): (Res<Screen>, Res<Fonts>, Res<UiScale>),
     window: Single<&Window>,
     buttons: Res<ButtonInput<MouseButton>>,
@@ -149,16 +178,27 @@ fn hand(
     mut d: ResMut<Drag>,
     mut c: ResMut<Controls>,
     mut zones: Query<(&Zone, &ComputedNode, &UiGlobalTransform, &mut BorderColor, &mut BackgroundColor)>,
+    cells: Query<(&Cell, &ComputedNode, &UiGlobalTransform)>,
     mut place: Query<&mut Node, With<Zones>>,
 ) {
+    if d.still {
+        place.iter_mut().for_each(|mut n| show(&mut n, true));
+        return;
+    }
     let me = &s.now().me;
     if *screen != Screen::Bag || me.asleep || me.down {
         // Закрытая сумка возвращает и то, что в руке, и то, что в мусоре.
-        (d.grab, d.trash) = (None, vec![]);
+        (d.grab, d.trash, d.over) = (None, vec![], None);
         return;
     }
     let at = window.physical_cursor_position();
-    let over = at.and_then(|at| zones.iter().find(|z| z.1.contains_point(*z.2, at)).map(|z| *z.0));
+    let (bag, quick) = (me.bag.clone(), me.quick);
+    // Места под пальцы закрывают край ряда, поэтому они первые.
+    let over = at.and_then(|at| {
+        let zone = zones.iter().find(|z| !z.1.is_empty() && z.1.contains_point(*z.2, at)).map(|z| Spot::Zone(*z.0));
+        zone.or_else(|| cells.iter().find(|c| !c.1.is_empty() && c.1.contains_point(*c.2, at)).map(|c| Spot::Cell(c.0.0)))
+    });
+    d.over = if let Some(Spot::Cell(k)) = over { Some(k) } else { None };
     let one = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     match at {
         // Палец дрожит сильнее мыши.
@@ -166,27 +206,36 @@ fn hand(
         // Курсор ушёл из окна: где отпустят кнопку, уже не узнать.
         None => d.grab = None,
     }
-    if buttons.just_pressed(MouseButton::Left) && d.grab.is_none() && over == Some(Zone::Trash) {
-        d.trash.pop();
+    if buttons.just_pressed(MouseButton::Left) && d.grab.is_none() {
+        match over {
+            Some(Spot::Zone(Zone::Trash)) => _ = d.trash.pop(),
+            Some(Spot::Cell(k)) => d.grab = quick[k].zip(at).map(|(q, at)| Grab { item: q.show, from: at, cell: Some(k), on: false }),
+            _ => {}
+        }
+    }
+    if buttons.just_pressed(MouseButton::Right) && d.grab.is_none() && let Some(k) = d.over {
+        s.unpin(k);
     }
     if !buttons.pressed(MouseButton::Left) && d.grab.is_some() {
-        match d.release(over, &me.bag, one) {
+        match d.release(over, &bag, one) {
             // Касание только выбирает вещь: съесть последнюю банку случайно нельзя. Действия — кнопками под биркой.
             Fate::Use(_) if f.touch => {}
             Fate::Use(i) => c.apply(i),
             Fate::Lay(i, n) => c.put_down(i, n),
+            Fate::Pin(k, i) => s.pin(Some(k), i),
+            Fate::Unpin(k) => s.unpin(k),
             Fate::Nothing => {}
         }
     }
     for (i, n) in d.wait(time.delta_secs()) {
         c.scrap(i, n);
     }
-    let held = d.load(&me.bag, one).is_some();
+    let held = d.load(&bag, one).is_some();
     for mut n in &mut place {
         show(&mut n, held || !d.trash.is_empty());
     }
     for (z, _, _, mut line, mut back) in &mut zones {
-        let on = held && over == Some(*z);
+        let on = held && over == Some(Spot::Zone(*z));
         let accent = if *z == Zone::Trash { RED } else { RUST };
         let busy = *z == Zone::Trash && !d.trash.is_empty();
         line.set_if_neq(BorderColor::all(if on || busy { accent } else if held { BONE } else { DIM }));
@@ -259,6 +308,8 @@ pub fn plugin(app: &mut App) {
 mod tests {
     use super::*;
 
+    const GROUND: Spot = Spot::Zone(Zone::Ground);
+
     fn bag(all: &[(Item, u32)]) -> Vec<u32> {
         let mut v = vec![0; sim::ITEMS];
         all.iter().for_each(|(i, n)| v[*i as usize] = *n);
@@ -277,18 +328,34 @@ mod tests {
         let mut d = Drag::default();
         d.press(Item::Can, Vec2::ZERO);
         d.shift(Vec2::new(3.0, 3.0), SLACK);
-        assert_eq!(d.release(Some(Zone::Trash), &bag(&[(Item::Can, 2)]), false), Fate::Use(Item::Can));
+        assert_eq!(d.release(Some(Spot::Zone(Zone::Trash)), &bag(&[(Item::Can, 2)]), false), Fate::Use(Item::Can));
         assert!(d.trash.is_empty());
     }
 
     #[test]
     fn a_stack_or_one_goes_to_the_ground() {
         let b = bag(&[(Item::Can, 7)]);
-        assert_eq!(held(Item::Can).release(Some(Zone::Ground), &b, false), Fate::Lay(Item::Can, 7));
-        assert_eq!(held(Item::Can).release(Some(Zone::Ground), &b, true), Fate::Lay(Item::Can, 1));
+        assert_eq!(held(Item::Can).release(Some(GROUND), &b, false), Fate::Lay(Item::Can, 7));
+        assert_eq!(held(Item::Can).release(Some(GROUND), &b, true), Fate::Lay(Item::Can, 1));
         // Мимо обоих мест и без вещи в сумке ничего не происходит.
         assert_eq!(held(Item::Can).release(None, &b, false), Fate::Nothing);
-        assert_eq!(held(Item::Axe).release(Some(Zone::Ground), &b, false), Fate::Nothing);
+        assert_eq!(held(Item::Axe).release(Some(GROUND), &b, false), Fate::Nothing);
+    }
+
+    /// Из сумки в ячейку, из ячейки в другую, мимо — обратно в сумку. В свою же ячейку — ничего.
+    #[test]
+    fn things_go_to_the_row() {
+        let b = bag(&[(Item::Rifle, 1)]);
+        assert_eq!(held(Item::Rifle).release(Some(Spot::Cell(2)), &b, false), Fate::Pin(2, Item::Rifle));
+        let from = |k: usize| {
+            let mut d = held(Item::Rifle);
+            d.grab.as_mut().unwrap().cell = Some(k);
+            d
+        };
+        assert_eq!(from(2).release(Some(Spot::Cell(0)), &b, false), Fate::Pin(0, Item::Rifle));
+        assert_eq!(from(2).release(Some(Spot::Cell(2)), &b, false), Fate::Nothing);
+        assert_eq!(from(2).release(None, &b, false), Fate::Unpin(2));
+        assert_eq!(from(2).release(Some(GROUND), &b, false), Fate::Lay(Item::Rifle, 1));
     }
 
     /// Мусор уничтожает не сразу и не дважды одно и то же.
@@ -296,12 +363,12 @@ mod tests {
     fn trash_waits() {
         let b = bag(&[(Item::Can, 3)]);
         let mut d = held(Item::Can);
-        assert_eq!(d.release(Some(Zone::Trash), &b, true), Fate::Nothing);
+        assert_eq!(d.release(Some(Spot::Zone(Zone::Trash)), &b, true), Fate::Nothing);
         assert_eq!(d.wait(REGRET - 0.5), []);
         d.press(Item::Can, Vec2::ZERO);
         d.shift(Vec2::new(40.0, 0.0), SLACK);
         assert_eq!(d.load(&b, false), Some((Item::Can, 2)));
-        d.release(Some(Zone::Trash), &b, false);
+        d.release(Some(Spot::Zone(Zone::Trash)), &b, false);
         assert_eq!(d.wait(1.0), [(Item::Can, 1)]);
         assert_eq!(d.trash.len(), 1);
     }

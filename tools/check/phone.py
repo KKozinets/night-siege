@@ -3,7 +3,7 @@ import sys,os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); fr
 from PIL import Image,ImageDraw
 sys.stdout.reconfigure(encoding='utf8'); repo,name=sys.argv[1:3]; out=os.path.dirname(os.path.abspath(__file__))+'/phone'; os.makedirs(out,exist_ok=True)
 A=[('home','--menu home'),('new','--menu new'),('mhelp','--menu help'),('mset','--menu settings'),('net','--menu net'),
-('play','--kit --row --hold Pistol --body 4 --state 36,80,15,50'),('bag','--kit --bag'),('map','--kit --map'),('journal','--kit --journal'),('pause','--pause'),('help','--help'),('set','--settings'),('end','--end')]
+('play','--kit --hold Pistol --body 4 --state 36,80,15,50'),('bag','--kit --bag'),('map','--kit --map'),('journal','--kit --journal'),('pause','--pause'),('help','--help'),('set','--settings'),('end','--end')]
 a=[repo+'/target/release/night-siege.exe','--seed','3','--size','2340x1080','--quality','0','--touch']
 for n,k in A: a+=['--shot',f'{out}/{n}.png']+k.split()
 c,t=run(a)

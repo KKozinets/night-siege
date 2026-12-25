@@ -4,7 +4,7 @@
 use crate::{Client, DT};
 use sim::bot::{Bot, Drive};
 use sim::scout::{Scout, Style};
-use sim::{Game, Input, Item, Mode, Rules, Setup};
+use sim::{Game, Input, Mode, Rules, Setup};
 use world::*;
 
 enum Head {
@@ -138,7 +138,7 @@ impl Medic {
     pub fn drive(&mut self, g: &Game, k: usize, dt: f32) -> Option<Input> {
         let me = &g.players[k];
         let mate = (0..g.players.len()).filter(|m| *m != k && g.players[*m].fallen.is_some() && g.players[*m].away.is_none()).min_by(|a, b| dist(g.players[*a].p, me.p).total_cmp(&dist(g.players[*b].p, me.p)));
-        let Some(m) = mate.filter(|_| me.up() && me.asleep.is_none() && me.has(Item::Bandage) + me.has(Item::Medkit) > 0) else {
+        let Some(m) = mate.filter(|_| me.up() && me.asleep.is_none()).filter(|m| g.revive_with(k, *m).is_some()) else {
             self.to = None;
             return None;
         };
