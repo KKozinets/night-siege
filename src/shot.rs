@@ -357,7 +357,7 @@ fn run(
         // Фонарик и сообщения появляются после шага партии.
         for _ in 0..shot.steps.max(1) {
             if shot.fight > 0 {
-                s.brawl(shot.fight, 1.0 / 30.0);
+                s.brawl(shot.fight, 1.0 / 30.0, shot.light);
                 continue;
             }
             let mut i = c.take(1.0);
@@ -379,7 +379,7 @@ fn run(
         return;
     }
     if shot.fight > 0 {
-        let (yaw, pitch, ms) = s.brawl(shot.fight, 1.0 / 60.0);
+        let (yaw, pitch, ms) = s.brawl(shot.fight, 1.0 / 60.0, shot.light);
         (c.yaw, c.pitch) = (yaw, pitch);
         crate::measure::party(ms);
     }

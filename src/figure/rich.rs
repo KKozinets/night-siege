@@ -3,10 +3,8 @@
 use super::*;
 use crate::sculpt::Crease;
 
-/// Во сколько раз крупнее сетка у тех, кто не совсем рядом.
-pub const COARSE: f32 = 1.6;
-/// Наряд вплотную, часть за частью. `coarse` — во сколько раз крупнее сетка: в шести шагах мелкую уже не разглядеть.
-pub fn part(set: usize, p: Part, coarse: f32) -> Solid {
+/// Наряд вплотную, часть за частью.
+pub fn part(set: usize, p: Part) -> Solid {
     let d = &ALL_DRESS[set];
     let mut l = Lumps::new(d.seed * 13.7 + p as usize as f32);
     l.crisp = true;
@@ -32,7 +30,7 @@ pub fn part(set: usize, p: Part, coarse: f32) -> Solid {
         Part::FootL | Part::FootR => 0.0062,
         Part::Chest => 0.0074,
         _ => 0.0088,
-    } * coarse);
+    });
     if p == Part::Head {
         d.strands(&mut solid);
     }

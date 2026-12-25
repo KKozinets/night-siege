@@ -567,7 +567,7 @@ impl Session {
     /// Бой для замера: вокруг всегда `n` живых тел, человек без промаха палит по ближнему, убитые остаются лежать.
     /// Здоровье и патроны не кончаются. Возвращает взгляд и сколько миллисекунд заняла сама партия: в настоящей игре она
     /// идёт в своём потоке и кадр не держит.
-    pub fn brawl(&mut self, n: usize, dt: f32) -> (f32, f32, f32) {
+    pub fn brawl(&mut self, n: usize, dt: f32, light: bool) -> (f32, f32, f32) {
         let Source::Here(g) = &mut self.from else { return (0.0, 0.0, 0.0) };
         let me = g.players[0].p;
         let flat = |p: V3| (p[0] - me[0]).hypot(p[2] - me[2]);
@@ -606,7 +606,6 @@ impl Session {
             let d = [q[0] - eye[0], q[1] + 1.2 - eye[1], q[2] - eye[2]];
             ((-d[0]).atan2(-d[2]), d[1].atan2(d[0].hypot(d[2])))
         });
-        let light = p.light;
         let began = std::time::Instant::now();
         self.step(dt, Input { yaw, pitch, attack: true, light, ..Default::default() });
         (yaw, pitch, began.elapsed().as_secs_f32() * 1000.0)

@@ -23,7 +23,7 @@ use world::{NY, cell};
 const FAR: f32 = 170.0;
 /// Докуда хватает каждой ступени частей, кроме последней. Счёт такой: на экране в 1600 строк ребро треугольника следующей ступени
 /// на её ближнем краю — полторы-две точки. Мельче точки треугольники не видны, а стоят как видные.
-const STEPS: [f32; LODS - 1] = [8.0, 14.0, 42.0];
+const STEPS: [f32; LODS - 1] = [11.0, 18.0, 45.0];
 /// Раз в сколько кадров шевелим тело, которого никто не видит.
 const REST: u32 = 5;
 /// Какие части нужны на этом расстоянии. was — какие сейчас: обратно меняем с запасом, чтобы не мигали.
@@ -81,8 +81,8 @@ struct Figure {
     set: usize,
     /// Какие сейчас части: 0 — самые подробные.
     lod: usize,
-    /// Стоит близко, части от `figure::rich`: 1 — сетка покрупнее, 2 — совсем вплотную. 0 — обычные.
-    close: usize,
+    /// Стоит вплотную, части от `figure::rich`.
+    close: bool,
     /// Высота ног и сдвиг земли под ними в прошлом кадре.
     foot: Option<(f32, f32)>,
     /// Ранение прошлого кадра: вспышка бывает один раз.
@@ -183,28 +183,24 @@ struct Crowd {
 const CLOSE: f32 = 7.0;
 /// Сколько таких разом, ближние первыми: у каждой около двухсот тысяч граней.
 const FEW: usize = 6;
-/// Ближе этого сетка у них самая мелкая: дальше её треугольник меньше точки экрана.
-const TOUCH: f32 = 3.2;
-/// Наряды вплотную: лепятся в фоне, когда впервые понадобились, и остаются. Сначала сетка покрупнее, за ней мелкая.
+/// Наряды вплотную: лепятся в фоне, когда впервые понадобились, и остаются.
 #[derive(Resource, Default)]
 struct Close {
-    ready: HashMap<usize, [Vec<Handle<Mesh>>; 2]>,
+    ready: HashMap<usize, Vec<Handle<Mesh>>>,
     jobs: HashMap<usize, Vec<Task<Mesh>>>,
 }
 impl Close {
-    /// Части наряда, step — 1 или 2, как в `Figure::close`.
-    fn ask(&mut self, set: usize, step: usize, meshes: &mut Assets<Mesh>) -> Option<&Vec<Handle<Mesh>>> {
+    fn ask(&mut self, set: usize, meshes: &mut Assets<Mesh>) -> Option<&Vec<Handle<Mesh>>> {
         if !self.ready.contains_key(&set) {
             if self.jobs.get(&set).is_some_and(|j| j.iter().all(Task::is_finished)) {
-                let mut done: Vec<_> = self.jobs.remove(&set).into_iter().flatten().map(|t| meshes.add(block_on(t))).collect();
-                let fine = done.split_off(PARTS);
-                self.ready.insert(set, [done, fine]);
+                let done = self.jobs.remove(&set).into_iter().flatten().map(|t| meshes.add(block_on(t))).collect();
+                self.ready.insert(set, done);
             } else if self.jobs.is_empty() {
                 let pool = AsyncComputeTaskPool::get();
-                self.jobs.insert(set, [figure::rich::COARSE, 1.0].into_iter().flat_map(|k| figure::ALL.map(|p| pool.spawn(async move { figure::rich::part(set, p, k).mesh() }))).collect());
+                self.jobs.insert(set, figure::ALL.map(|p| pool.spawn(async move { figure::rich::part(set, p).mesh() })).into());
             }
         }
-        self.ready.get(&set).map(|r| &r[step - 1])
+        self.ready.get(&set)
     }
 }
 
@@ -394,7 +390,7 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, bree
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
     commands.entity(id(ForeR)).add_child(held);
     let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
-    Figure { root, parts, feet: None, shade: None, still: None, held, pool: None, spill: 0.0, spot: None, owed: 0.0, rest: false, weapon: None, set, lod: LODS - 1, close: 0, foot: None, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, m: Motion::new(at, phase) }
+    Figure { root, parts, feet: None, shade: None, still: None, held, pool: None, spill: 0.0, spot: None, owed: 0.0, rest: false, weapon: None, set, lod: LODS - 1, close: false, foot: None, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, m: Motion::new(at, phase) }
 }
 
 /// Что фигура делает сейчас.
@@ -1073,7 +1069,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
 
     // Самые подробные части — ближайшим. Живой важнее трупа, а уже подробный держит место, пока другой не станет заметно ближе.
     let mut few: Vec<(f32, Who)> = if quality.models() {
-        c.all.iter().map(|(w, f)| (f.m.was.distance(eye) * zoom, w, f)).filter(|(d, _, f)| *d < CLOSE + if f.close > 0 { 1.5 } else { 0.0 }).map(|(d, w, f)| (d + if f.m.fall > 0.5 { 3.0 } else { 0.0 } - if f.close > 0 { 1.5 } else { 0.0 }, *w)).collect()
+        c.all.iter().map(|(w, f)| (f.m.was.distance(eye) * zoom, w, f)).filter(|(d, _, f)| *d < CLOSE + if f.close { 1.5 } else { 0.0 }).map(|(d, w, f)| (d + if f.m.fall > 0.5 { 3.0 } else { 0.0 } - if f.close { 1.5 } else { 0.0 }, *w)).collect()
     } else {
         vec![]
     };
@@ -1084,7 +1080,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
         let f = all.entry(who).or_insert_with(|| spawn(commands, &w, &skin, who, breed, p.at, phase));
         let far = p.at.distance(eye) * zoom;
         let need = lod(far, f.lod);
-        let want = if need > 0 || !few.iter().any(|q| q.1 == who) { 0 } else if far < TOUCH + if f.close == 2 { 0.4 } else { 0.0 } { 2 } else { 1 };
+        let want = need == 0 && few.iter().any(|q| q.1 == who);
         // Изредка всё же проверяем: над трупом могли проломить крышу.
         if f.still == Some(p.at.into()) && need == f.lod && want == f.close && !struck.contains(&who) && !(*tick).wrapping_add(p.seed).is_multiple_of(64) {
             f.owed = 0.0;
@@ -1125,7 +1121,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
         }
         if need != f.lod {
             f.lod = need;
-            f.close = 0;
+            f.close = false;
             for (k, e) in f.parts.into_iter().enumerate() {
                 commands.entity(e).insert(Mesh3d(w.sets[f.set][need][k].clone()));
             }
@@ -1161,7 +1157,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             }
         }
         if want != f.close
-            && let Some(set) = if want > 0 { close.ask(f.set, want, &mut meshes).map(Vec::as_slice) } else { Some(&w.sets[f.set][0][..]) }
+            && let Some(set) = if want { close.ask(f.set, &mut meshes).map(Vec::as_slice) } else { Some(&w.sets[f.set][0][..]) }
         {
             f.close = want;
             for (e, m) in f.parts.into_iter().chain(f.feet.into_iter().flatten()).zip(set) {
@@ -1248,7 +1244,8 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
         // Кровь растекается секунд десять.
         if p.flat && !p.alive && f.m.fall >= 1.0 && f.spill < 1.0 {
             f.spill = if f.m.age <= 3 { 1.0 } else { (f.spill + dt * 0.1).min(1.0) };
-            let e = *f.pool.get_or_insert_with(|| commands.spawn((Mesh3d(w.pools[p.seed as usize % 3].clone()), MeshMaterial3d(skin.0.clone()), mark.clone(), NotShadowCaster)).id());
+            // Вспышка раны к луже не относится: её метка больше не меняется, и она светилась бы до конца партии.
+            let e = *f.pool.get_or_insert_with(|| commands.spawn((Mesh3d(w.pools[p.seed as usize % 3].clone()), MeshMaterial3d(skin.0.clone()), tag(f.sky, 0.0, shade), NotShadowCaster)).id());
             let size = 0.25 + 0.75 * f.spill.sqrt();
             commands.entity(e).insert(Transform::from_translation(p.at + Vec3::Y * 0.008).with_rotation(Quat::from_rotation_y(p.yaw)).with_scale(Vec3::new(size, 1.0, size)));
         }
@@ -1473,8 +1470,8 @@ mod tests {
     /// На границе подробность не мигает: чтобы стать проще, надо отойти дальше, чем нужно, чтобы стать подробнее.
     #[test]
     fn detail_does_not_flicker() {
-        assert_eq!([5.0, 12.0, 30.0, 100.0].map(|d| lod(d, 3)), [0, 1, 2, 3]);
-        assert_eq!([9.0, 15.0, 43.0].map(|d| (lod(d, 0), lod(d, 3))), [(0, 1), (1, 2), (2, 3)]);
+        assert_eq!([5.0, 15.0, 30.0, 100.0].map(|d| lod(d, 3)), [0, 1, 2, 3]);
+        assert_eq!([12.0, 19.0, 46.0].map(|d| (lod(d, 0), lod(d, 3))), [(0, 1), (1, 2), (2, 3)]);
     }
 
     /// Кадр движения: где пятка и носок каждой ноги, где повороты частей, сами плавные величины.

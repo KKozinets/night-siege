@@ -971,7 +971,7 @@ mod tests {
         let view = std::env::var("VIEW").unwrap_or("body".into());
         for set in std::env::var("SETS").unwrap_or("0".into()).split(',').map(|k| k.parse::<usize>().unwrap()) {
             let now = std::time::Instant::now();
-            let parts: Vec<Solid> = if old { body(set)[0].to_vec() } else { ALL.map(|p| rich::part(set, p, 1.0)).to_vec() };
+            let parts: Vec<Solid> = if old { body(set)[0].to_vec() } else { ALL.map(|p| rich::part(set, p)).to_vec() };
             let faces: usize = parts.iter().map(|p| p.index.len() / 3).sum();
             println!("наряд {set}: {faces} граней, {} мс, по частям {:?}", now.elapsed().as_millis(), parts.iter().map(|p| p.index.len() / 3000).collect::<Vec<_>>());
             let place = |p: Part| {
@@ -1041,12 +1041,9 @@ mod tests {
     fn close_figures_match_near_ones() {
         for set in [0, 8, POLICE, HEAVY, SHARP, PEOPLE] {
             let near = &body(set)[0];
-            let (mut faces, mut part_way) = (0, 0);
+            let mut faces = 0;
             for (k, p) in ALL.into_iter().enumerate() {
-                let close = rich::part(set, p, 1.0);
-                let mid = rich::part(set, p, rich::COARSE);
-                assert!(mid.index.len() < close.index.len(), "наряд {set}, {p:?}");
-                part_way += mid.index.len() / 3;
+                let close = rich::part(set, p);
                 faces += close.index.len() / 3;
                 assert!(close.at.iter().chain(&close.normal).all(|v| v.is_finite()), "наряд {set}, {p:?}");
                 let low = |s: &Solid| s.at.iter().fold(9.0f32, |a, v| a.min(v.y));
@@ -1054,8 +1051,8 @@ mod tests {
                 // Волосы торчат, шея и подол чуть длиннее.
                 assert!((low(&close) - low(&near[k])).abs() < 0.13 && (high(&close) - high(&near[k])).abs() < 0.08, "наряд {set}, {p:?}");
             }
-            println!("наряд {set}: вплотную {faces}, в шести шагах {part_way}, дальше {:?}", body(set).map(|l| l.iter().map(|p| p.index.len() / 3).sum::<usize>()));
-            assert!(faces < 250_000 && part_way < 110_000, "наряд {set}: {faces}, {part_way}");
+            println!("наряд {set}: вплотную {faces}, дальше {:?}", body(set).map(|l| l.iter().map(|p| p.index.len() / 3).sum::<usize>()));
+            assert!(faces < 250_000, "наряд {set}: {faces}");
         }
     }
 
