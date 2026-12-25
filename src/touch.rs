@@ -268,8 +268,10 @@ fn pull(d: Vec2) -> (Vec2, bool) {
 }
 
 /// Есть ли у клавиши действия дело: партия говорит о нём подсказкой.
-fn deed(me: &Me) -> bool {
-    me.hint.as_ref().is_some_and(|h| h.contains("E: "))
+/// Кто идёт вперёд на распахнутое окно, тот лезет на подоконник, а не закрывает створку.
+fn deed(me: &Me, h: &Hands) -> bool {
+    let ahead = h.fingers.iter().any(|f| f.role == Role::Stick && pull(f.at - f.from).0.y > 0.0);
+    me.hint.as_ref().is_some_and(|t| t.contains("E: ") && !(ahead && t.starts_with("E: закрыть окно")))
 }
 /// Что нарисовано на кнопке сейчас.
 fn face(p: &Pad, me: Option<&Me>, h: &Hands) -> Option<Glyph> {
@@ -277,7 +279,7 @@ fn face(p: &Pad, me: Option<&Me>, h: &Hands) -> Option<Glyph> {
     Some(match p.act {
         Act::Strike if me.is_some_and(|m| m.weapon.is_some_and(|w| !melee(w))) => Glyph::Aim,
         // Пока палец держит действие, знак не меняется.
-        Act::Smart => if finger.map_or(me.is_some_and(deed), |k| k == KeyCode::KeyE) { Glyph::Hand } else { Glyph::Jump },
+        Act::Smart => if finger.map_or(me.is_some_and(|m| deed(m, h)), |k| k == KeyCode::KeyE) { Glyph::Hand } else { Glyph::Jump },
         Act::Pose if h.pose == Some(KeyCode::KeyC) => Glyph::Prone,
         _ => mark(p.label)?,
     })
@@ -454,7 +456,7 @@ fn read(
             }
             (Some(k), _) => {
                 match PADS[k].act {
-                    Act::Smart => key = Some(if view.is_some_and(|v| deed(&v.me)) { KeyCode::KeyE } else { KeyCode::Space }),
+                    Act::Smart => key = Some(if view.is_some_and(|v| deed(&v.me, &h)) { KeyCode::KeyE } else { KeyCode::Space }),
                     Act::Pose => {
                         key = h.pose;
                         // Пригибаются сразу, а встают, когда ясно, что кнопку не держат.
@@ -838,6 +840,13 @@ mod tests {
         let mut h = Hands::default();
         assert_eq!(face(&PADS[smart], Some(&me(Some("Держите E: обыскать шкаф"))), &h), Some(Glyph::Hand));
         assert_eq!([None, Some("B: заколотить окно"), Some("Нужен ключ")].map(|s| face(&PADS[smart], Some(&me(s)), &h)), [Some(Glyph::Jump); 3]);
+        // У распахнутого окна стоящий закрывает створку, а идущий вперёд запрыгивает на подоконник.
+        let window = me(Some("E: закрыть окно.  B: заколотить"));
+        assert_eq!(face(&PADS[smart], Some(&window), &h), Some(Glyph::Hand));
+        h.fingers.push(Finger { id: 2, role: Role::Stick, from: Vec2::new(0.0, 80.0), at: Vec2::ZERO, time: 0.0, key: None });
+        assert_eq!(face(&PADS[smart], Some(&window), &h), Some(Glyph::Jump));
+        assert_eq!(face(&PADS[smart], Some(&me(Some("E: открыть дверь"))), &h), Some(Glyph::Hand));
+        h.fingers.clear();
         h.fingers.push(Finger { id: 1, role: Role::Pad(smart), from: Vec2::ZERO, at: Vec2::ZERO, time: 0.0, key: Some(KeyCode::KeyE) });
         assert_eq!(face(&PADS[smart], Some(&me(None)), &h), Some(Glyph::Hand));
         assert!(PADS.iter().filter(|p| p.when.play()).all(|p| mark(p.label).is_some()));

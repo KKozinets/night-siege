@@ -176,6 +176,37 @@ fn two_players(seed: u64, faults: Option<Faults>) {
     assert!(t.fixes * 4 < t.checks, "предсказание сходится: {t:?}");
 }
 
+/// Присоединившегося перила держат так же, как создателя: ни у него на экране, ни на сервере он сам на них не поднимается.
+#[test]
+fn a_railing_holds_a_guest() {
+    let inside = Inside::default();
+    let s = Server::start(inside.hosting("балкон", 5)).unwrap();
+    let mut cs = vec![join(&s, "Аня"), join(&s, "Боря")];
+    begin(&mut cs);
+    let k = cs[1].view().k;
+    inside.ask(move |g| {
+        for x in 300..320 {
+            for z in 300..304 {
+                g.c.w.set([x, 60, z], B::Concrete);
+            }
+            g.c.w.set([x, 61, 300], B::Iron);
+        }
+        g.players[k].p = [310.5, 61.0, 302.5];
+    });
+    wait(&mut cs, "гость на балконе", |cs| cs[1].city().unwrap().w.get([319, 61, 300]) == B::Iron && dist(cs[1].view().me.p, [310.5, 61.0, 302.5]) < 0.05);
+    let mut top = 0f32;
+    let go = |n: usize| Input { go: [0.0, if n == 1 { 1.0 } else { 0.0 }], ..Default::default() };
+    spin(&mut cs, 1.5, go, |cs| {
+        top = top.max(cs[1].view().me.p[1]);
+        false
+    });
+    let real = inside.ask(move |g| g.players[k].p);
+    assert!(top < 61.01 && real[1] == 61.0 && (real[2] - 301.3).abs() < 0.15, "поднялся до {top}, на сервере {real:?}");
+    assert!(dist(real, cs[1].view().me.p) < 0.05);
+    // Прыжком через перила перебираются.
+    let ok = spin(&mut cs, 2.0, |n| Input { jump: n == 1, ..go(n) }, |cs| cs[1].view().me.p[2] < 300.7);
+    assert!(ok, "прыжком не перебрался: {:?}", cs[1].view().me.p);
+}
 #[test]
 fn two_players_on_udp() {
     two_players(5, None);
