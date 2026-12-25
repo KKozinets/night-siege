@@ -230,7 +230,7 @@ pub fn help(p: &mut ChildSpawnerCommands, f: &Fonts, icons: &Icons) {
             for (all, what) in side {
                 p.spawn(row(24.0)).with_children(|p| {
                     // Длинные названия клавиш переходят на вторую строку.
-                    p.spawn(Node { width: px(176), flex_shrink: 0.0, justify_content: JustifyContent::FlexEnd, flex_wrap: FlexWrap::Wrap, row_gap: px(6), ..row(6.0) }).with_children(|p| {
+                    p.spawn(Node { width: px(198), flex_shrink: 0.0, justify_content: JustifyContent::FlexEnd, flex_wrap: FlexWrap::Wrap, row_gap: px(6), ..row(6.0) }).with_children(|p| {
                         for h in *all {
                             match h {
                                 Hold::Own(a) => _ = p.spawn(keys::button(f, *a)),
