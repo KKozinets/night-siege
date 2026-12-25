@@ -1,6 +1,6 @@
 //! Нижний ряд на экране: первые ячейки человека (`sim::ROW`). Что в выбранной, то и в руках. Здесь же слова о том,
 //! чем руки заняты сами.
-use sim::{ALL_ITEMS, Item, Player, ROW, Rules};
+use sim::{Item, Player, ROW, Rules};
 
 /// Ячеек в нижнем ряду, как цифр на клавиатуре.
 pub const QUICK: usize = ROW;
@@ -92,6 +92,7 @@ fn words(i: Item, r: &Rules) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sim::ALL_ITEMS;
 
     /// Колесо проходит все ячейки подряд в обе стороны, и пустые тоже.
     #[test]

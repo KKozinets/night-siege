@@ -244,16 +244,13 @@ pub fn gather(mut c: ResMut<Controls>, time: Res<Time<Real>>, on: Res<Captured>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::belt::{DRINK, EAT, Quick};
+    use crate::belt::Quick;
 
     /// Консервы и вода на своих клавишах.
     fn person() -> Me {
         let mut me = Me::default();
-        (me.quick[EAT], me.quick[DRINK]) = (Some(Quick::one(Item::Can)), Some(Quick::one(Item::Water)));
+        (me.quick[5], me.quick[6]) = (Some(Quick::one(Item::Can)), Some(Quick::one(Item::Water)));
         me
-    }
-    fn arm(i: Item) -> Option<Quick> {
-        Some(Quick { arm: true, ..Quick::one(i) })
     }
 
     struct Desk {
@@ -333,27 +330,44 @@ mod tests {
         assert!(!b.press && b.hold && !b.board && !b.throw && b.crawl);
     }
 
-    /// Две вещи между шагами уходят в два шага по порядку. Пустая клавиша ничего не делает.
+    /// Цифра выбирает ячейку, и пустую тоже. Последняя нажатая важнее.
     #[test]
-    fn items_queue() {
+    fn digits_pick_cells() {
         let mut d = Desk::new();
-        for k in [Action::Eat, Action::Heal, Action::Drink] {
+        for k in [Action::Slot6, Action::Slot3] {
             d.acts.press(k);
             d.frame();
         }
-        assert_eq!(d.c.take(1.0).item, Some(Item::Can));
-        assert_eq!(d.c.take(1.0).item, Some(Item::Water));
-        assert_eq!(d.c.take(1.0).item, None);
+        assert_eq!(d.c.take(1.0).slot, Some(2));
+        assert_eq!(d.c.take(1.0).slot, None);
     }
 
-    /// Очередь не идёт быстрее шагов партии, иначе вторая вещь затёрла бы первую.
+    /// Что в руках, то кнопка удара и делает: ест, бросает, бьёт.
+    #[test]
+    fn strike_uses_what_is_held() {
+        let press = |hand: u8, grip: Grip, key: Action| {
+            let mut d = Desk::new();
+            (d.me.hand, d.me.grip) = (hand, grip);
+            d.acts.press(key);
+            d.frame();
+            let i = d.c.take(1.0);
+            (i.attack, i.throw, i.item, i.from)
+        };
+        for key in [Action::Strike, Action::Throw] {
+            assert_eq!(press(5, Grip::Use, key), (false, false, Some(Item::Can), Some(5)));
+            assert_eq!(press(5, Grip::Throw, key), (false, true, None, None));
+        }
+        assert_eq!(press(0, Grip::Hit, Action::Strike), (true, false, None, None));
+    }
+
+    /// Очередь не идёт быстрее шагов партии, иначе вторая просьба затёрла бы первую.
     #[test]
     fn queue_waits_for_steps() {
         let mut c = Controls::default();
-        c.apply(Item::Can);
-        c.apply(Item::Water);
-        let got: Vec<_> = (0..30).filter_map(|k| c.take(1.0 / 144.0).item.map(|i| (k, i))).collect();
-        assert_eq!((got.len(), got[0], got[1].1), (2, (0, Item::Can), Item::Water));
+        c.order(Order::Use(5, Item::Can));
+        c.order(Order::Move(9, 2, 7));
+        let got: Vec<_> = (0..30).map(|k| (k, c.take(1.0 / 144.0))).filter(|(_, i)| i.item.is_some() || i.shift.is_some()).collect();
+        assert_eq!((got.len(), got[0].0, got[0].1.item, got[1].1.shift, got[1].1.from), (2, 0, Some(Item::Can), Some((9, 2, 7)), None));
         assert!(got[1].0 as f32 / 144.0 > 2.0 / 30.0);
     }
 
@@ -373,56 +387,25 @@ mod tests {
         }
     }
 
-    /// Бутылки кончились: бросок сам выбирает камень.
-    #[test]
-    fn throw_selects_what_is_left() {
-        let mut d = Desk::new();
-        d.me.toss = Some(Item::Stone);
-        d.acts.press(Action::Throw);
-        d.frame();
-        let i = d.c.take(1.0);
-        assert_eq!((i.throw, i.item), (true, Some(Item::Stone)));
-    }
-
-    /// Колесо идёт по всему оружию ряда в обе стороны и не трогает еду.
-    #[test]
-    fn wheel_changes_weapon() {
-        let mut me = person();
-        let mut c = Controls::default();
-        c.roll(true, &me);
-        assert_eq!(c.take(1.0).item, None);
-        (me.quick[0], me.quick[1], me.quick[3]) = (arm(Item::Knife), arm(Item::Pistol), arm(Item::Rifle));
-        for (held, up, want) in [(None, false, Item::Knife), (Some(Item::Knife), false, Item::Pistol), (Some(Item::Pistol), false, Item::Rifle), (Some(Item::Rifle), false, Item::Knife), (Some(Item::Knife), true, Item::Rifle)] {
-            me.weapon = held;
-            c.roll(up, &me);
-            assert_eq!(c.take(1.0).item, Some(want));
-        }
-    }
-
-    /// Три щелчка подряд, пока партия ещё не ответила, — это третье оружие, и в руки берут сразу его.
+    /// Три щелчка колеса подряд, пока партия ещё не ответила, — это третья ячейка.
     #[test]
     fn wheel_counts_every_click() {
-        let mut me = Me { weapon: Some(Item::Knife), ..person() };
-        for (k, i) in [Item::Knife, Item::Pistol, Item::Shotgun, Item::Rifle].into_iter().enumerate() {
-            me.quick[k] = arm(i);
-        }
         let mut c = Controls::default();
+        let me = Me { hand: 7, ..person() };
         (0..3).for_each(|_| c.roll(false, &me));
-        assert_eq!(c.take(0.1).item, Some(Item::Rifle));
-        assert_eq!(c.take(0.1).item, None);
+        assert_eq!(c.take(0.1).slot, Some(1));
         c.roll(true, &me);
-        assert_eq!(c.take(0.1).item, Some(Item::Shotgun));
+        assert_eq!(c.take(0.1).slot, Some(0));
     }
 
     /// Нажатое в сумке доходит до партии, хотя клавиши в это время отпущены.
     #[test]
     fn bag_orders_survive_release() {
         let mut c = Controls::default();
-        c.apply(Item::Bandage);
-        c.put_down(Item::Boards, 2);
+        c.order(Order::Lay(12, Item::Boards, 2));
         c.release();
         let i = c.take(1.0);
-        assert_eq!((i.item, i.drop), (Some(Item::Bandage), Some((Item::Boards, 2))));
+        assert_eq!((i.from, i.drop), (Some(12), Some((Item::Boards, 2))));
         assert_eq!(c.take(1.0).drop, None);
     }
 

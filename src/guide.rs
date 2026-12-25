@@ -3,7 +3,6 @@
 //! выключатель стоит на экране настроек. Клавиши называются те, что выбрал игрок.
 use crate::{
     Phase,
-    belt::{DRINK, HEAL},
     icons::{Glyph, Icons},
     keys::{Action, Keys},
     player::{LIE, SIT, STAND},
@@ -13,6 +12,7 @@ use crate::{
     ui::*,
 };
 use bevy::{prelude::*, ui::FocusPolicy};
+use sim::Item;
 use std::path::PathBuf;
 use world::{B, Cell, V3, World, dist};
 
@@ -97,7 +97,7 @@ impl Lesson {
             Bag => &[Action::Bag],
             Board => &[Action::Board],
             Lamp => &[Action::Light],
-            Drink | Heal => &[Action::Bag],
+            Drink | Heal => &[Action::Strike],
         }
     }
     /// То же под пальцами: кнопка или сторона экрана, как на странице управления.
@@ -122,7 +122,8 @@ impl Lesson {
             Walk => "Идите. Осматриваются мышью",
             Run if touch => "Отведите палец дальше, чтобы бежать: шагом от погони не уйти",
             Run => "Бегите: шагом от погони не уйти, а сил хватит ненадолго",
-            Heal => "Остановите кровь: пока она идёт, здоровье уходит",
+            Heal if touch => "Выберите внизу бинт и нажмите ещё раз: кровь отнимает здоровье",
+            Heal => "Возьмите бинт в нижнем ряду и примените: кровь отнимает здоровье",
             Stab => "Бейте в спину, пока вас не заметили: часто хватает одного удара",
             Crouch => "Пригнитесь, чтобы не заметили. Глаз в углу открыт — вас видно",
             Door => "Открывайте дверь пригнувшись, тогда скрип слышно только рядом",
@@ -131,7 +132,8 @@ impl Lesson {
             Bag => "Откройте сумку: в ней находки и раны. Время при этом идёт",
             Board => "Прибейте доску: дверь продержится дольше, но стук услышат зомби",
             Lamp => "Включите фонарик. Ночью зомби видят его издалека",
-            Drink => "Попейте: пока воды мало, здоровье не восстанавливается",
+            Drink if touch => "Выберите внизу воду и нажмите ещё раз: без неё здоровье не растёт",
+            Drink => "Возьмите воду в нижнем ряду и выпейте: без неё здоровье не растёт",
         }
     }
 }
@@ -242,10 +244,10 @@ impl Guide {
     fn fits(&self, l: Lesson, me: &Me, own: &Person, clock: f32, a: &Around) -> bool {
         let hint = me.hint.as_deref().unwrap_or_default();
         let low = own.crouch || own.prone;
-        let quick = |k: usize| me.quick[k].is_some_and(|q| q.ready);
+        let quick = |all: &[Item]| me.quick.iter().flatten().any(|q| all.contains(&q.item));
         match l {
             Run => a.chased && !own.running && me.stamina > 20.0,
-            Heal => me.bleeding && quick(HEAL) && me.act.is_none(),
+            Heal => me.bleeding && quick(&[Item::Bandage, Item::Medkit, Item::Tourniquet]) && me.act.is_none(),
             Stab => a.back && !a.chased && me.weapon.is_some_and(melee),
             Crouch => a.calm && !a.chased && !low,
             Walk => self.still.is_some_and(|t| t > LOST),
@@ -255,7 +257,7 @@ impl Guide {
             Bag => self.bag > self.had && me.act.is_none(),
             Board => me.boards && hint.contains(NAIL) && me.act.is_none(),
             Lamp => !own.light && !(5.5..21.0).contains(&clock),
-            Drink => me.water < LOW && quick(DRINK) && me.act.is_none(),
+            Drink => me.water < LOW && quick(&[Item::Water]) && me.act.is_none(),
         }
     }
     /// Сделал ли человек это сам.
@@ -611,7 +613,7 @@ mod tests {
         let mut d = Desk::new();
         d.me.bleeding = true;
         assert_eq!(d.live(20.0), None);
-        d.me.quick[HEAL] = Some(Quick::one(Item::Bandage));
+        d.me.quick[7] = Some(Quick::one(Item::Bandage));
         assert_eq!(d.live(1.0), Some(Heal));
         d.me.bleeding = false;
         assert_eq!(d.live(2.0), None);

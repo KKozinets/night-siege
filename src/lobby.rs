@@ -842,9 +842,9 @@ mod tests {
         let rules = Rules::standard();
         let setup = Setup::new(1, &rules);
         let mut g = sim::Game::start(setup, rules).unwrap();
-        g.players[0].put(sim::Item::Axe, 1, Some(sim::Thing::new(sim::Item::Axe)));
-        g.players[0].weapon = Some(sim::Item::Axe);
-        g.players[0].bag[sim::Item::Can as usize] = 3;
+        g.players[0].strip();
+        g.players[0].put(sim::Item::Axe, 1, None);
+        g.players[0].put(sim::Item::Can, 3, None);
         let once = std::sync::Mutex::new(Some(g));
         let hosting = net::Hosting { setup, resume: Some(net::Resume { seats: vec![], open: std::sync::Arc::new(move |_| once.lock().unwrap().take().ok_or("партию уже забрали".into())) }), ..default() };
         let mut c = Client::solo("Один", hosting).unwrap();
@@ -869,7 +869,8 @@ mod tests {
         // Мусор: консервов не остаётся ни в сумке, ни на земле.
         let (can, lying) = (sim::Item::Can as usize, s.now().drops.len());
         assert_eq!(s.now().me.bag[can], 3);
-        ctl.scrap(sim::Item::Can, 3);
+        let from = s.find(sim::Item::Can).unwrap();
+        ctl.order(crate::input::Order::Scrap(from, sim::Item::Can, 3));
         for _ in 0..30 {
             s.step(0.016, ctl.take(0.016));
             std::thread::sleep(Duration::from_millis(16));

@@ -2,7 +2,7 @@
 //! для решения, и гаснет само. Ряд виден всегда, и в сумке тоже: в него кладут вещи (просьба автора 25.12.2026).
 use crate::{
     Phase,
-    belt::{DRINK, EAT, HEAL, QUICK},
+    belt::QUICK,
     drag::Drag,
     input::Controls,
     icons::{Glyph, Icons, LIDS, RING, frame},

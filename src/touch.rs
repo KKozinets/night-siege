@@ -4,7 +4,7 @@
 //! и меню слушают одно и то же на компьютере и на телефоне. Отличаются только макеты: `Fonts::touch`.
 use crate::{
     Menu, Phase,
-    belt::TOSS,
+    belt::{Grip, QUICK},
     hud::Cell,
     icons::{Glyph, Icons},
     input::{Controls, DIGITS},
@@ -78,9 +78,9 @@ pub const HELP: [(&[&str], &str); 14] = [
     (&["Заряд"], "Нажмите на число патронов: перезарядить, убрать осечку"),
     (&["Доска", "Способ"], "Прибить доску. Открыть запертое другим способом"),
     (&["Взрыв"], "Взорвать свои заряды"),
-    (&["Внизу"], "Оружие, еда, вода, бинты. Последняя ячейка: бросить бутылку, камень или гранату"),
+    (&["Внизу"], "Нажмите ячейку: вещь в руках. Ещё раз: съесть, выпить, бросить"),
     (&["Фонарь"], "Видно вам, видно и вас"),
-    (&["Сумка"], "Вещи, раны, записки, сон. Вещь перетаскивают вниз, в ряд, или вправо: на землю и в мусор"),
+    (&["Сумка"], "Вещи, раны, записки, сон. Вещь перетаскивают в другую ячейку, вниз в ряд или вправо: на землю и в мусор"),
     (&["Карта"], "Двумя пальцами: ближе и дальше"),
 ];
 
@@ -268,6 +268,7 @@ fn face(p: &Pad, me: Option<&Me>, h: &Hands) -> Option<Glyph> {
     let finger = h.fingers.iter().find(|f| matches!(f.role, Role::Pad(k) if PADS[k].act == p.act)).and_then(|f| f.key);
     Some(match p.act {
         Act::Strike if me.is_some_and(|m| m.weapon.is_some_and(|w| !melee(w))) => Glyph::Aim,
+        Act::Strike if me.is_some_and(|m| m.grip != Grip::Hit) => Glyph::Hand,
         // Пока палец держит действие, знак не меняется.
         Act::Smart => if finger.map_or(me.is_some_and(deed), |k| k == KeyCode::KeyE) { Glyph::Hand } else { Glyph::Jump },
         Act::Pose if h.pose == Some(KeyCode::KeyC) => Glyph::Prone,
@@ -429,12 +430,13 @@ fn read(
         }
     }
     // Новые касания.
+    let mut use_it = false;
     for t in touches.iter_just_pressed() {
         let at = t.start_position();
         let on = |n: &ComputedNode, g: &UiGlobalTransform| !n.is_empty() && n.contains_point(*g, at * dots);
         let pad = pads.iter().find(|p| on(p.1, p.2)).map(|p| p.0.0);
         // Пустая ячейка не кнопка: под ней рычаг и взгляд.
-        let cell = cells.iter().find(|c| on(c.1, c.2)).map(|c| c.0.0).filter(|k| view.is_some_and(|v| v.me.quick[*k].is_some()));
+        let cell = cells.iter().find(|c| on(c.1, c.2)).map(|c| c.0.0).filter(|k| *k < QUICK && view.is_some_and(|v| v.me.quick[*k].is_some()));
         let first = !h.fingers.iter().any(|f| f.role.mouse() || matches!(f.role, Role::Scroll | Role::Pinch));
         let mut key = None;
         let role = match (pad, cell) {
@@ -479,14 +481,12 @@ fn read(
         };
         // Нажатие ряда — одно на касание.
         match role {
-            Role::Cell(TOSS) => mouse.press(MouseButton::Right),
+            // Выбранную ячейку нажимают ещё раз, чтобы съесть, выпить, применить или бросить.
+            Role::Cell(k) if view.is_some_and(|v| v.me.hand as usize == k && v.me.grip != Grip::Hit) => use_it = true,
             Role::Cell(k) => want.push(DIGITS[k]),
             _ => {}
         }
         h.fingers.push(Finger { id: t.id(), role, from: at, at, time: 0.0, key });
-    }
-    if !h.fingers.iter().any(|f| f.role == Role::Cell(TOSS)) && mouse.pressed(MouseButton::Right) {
-        mouse.release(MouseButton::Right);
     }
 
     // Два пальца на карте: середина стоит под мышью, расстояние меняет масштаб.
@@ -525,7 +525,7 @@ fn read(
             want.push(KeyCode::KeyZ);
         }
     }
-    let strike = held(Act::Strike);
+    let strike = held(Act::Strike) || use_it;
     if play {
         want.extend(h.pose);
         if h.fingers.iter().any(|f| f.role == Role::Stick && pull((f.at - f.from) / scale.0).1) {

@@ -382,10 +382,6 @@ impl Session {
     pub fn find(&self, i: Item) -> Option<usize> {
         self.parts().0.source(i, self.now.time)
     }
-    /// Последняя занятая ячейка.
-    pub fn last(&self) -> usize {
-        self.parts().0.cells.len()
-    }
     /// Переложить всё из этой ячейки в ряд или из ряда в сумку.
     pub fn across(&self, c: usize) -> Option<Order> {
         let p = self.parts().0;
@@ -973,7 +969,6 @@ mod tests {
         s.restock();
         assert!(s.take_restocked().is_empty());
     }
-    use sim::ITEMS;
 
     fn man() -> (Player, Rules) {
         let r = Rules::standard();
@@ -1002,37 +997,25 @@ mod tests {
             p.put(i, n, r.weapon(i).map(|_| Thing::new(i)));
         }
         let mut with = |i: Item| {
-            p.weapon = Some(i);
+            p.wield(i, None);
             ammo(&p, &r)
         };
         assert_eq!((with(Item::Pistol), with(Item::SportBow), with(Item::Knife)), (Some((Some(5), 12)), Some((None, 7)), None));
     }
 
-    /// Бросать нечего — выбирать нечего; кончились бутылки — выбирается камень.
+    /// Строка на каждую занятую ячейку. Два ножа лежат отдельно. Испорченное видно, полоска есть только у того, что расходуется.
     #[test]
-    fn toss_falls_back() {
+    fn rows_cover_cells() {
         let (mut p, r) = man();
-        assert_eq!(toss(&p, &r), None);
-        p.put(Item::Stone, 1, None);
-        assert_eq!(toss(&p, &r), Some(Item::Stone));
-        p.put(Item::Bottle, 1, None);
-        assert_eq!(toss(&p, &r), Some(Item::Bottle));
-    }
-
-    /// Каждая вещь в сумке одной ячейкой, по группам. Испорченное видно, полоска есть только у того, что расходуется.
-    #[test]
-    fn rows_cover_bag() {
-        let (mut p, r) = man();
-        ALL_ITEMS.into_iter().for_each(|i| p.put(i, 2, None));
-        p.put(Item::Bread, 1, Some(Thing { until: 5.0, ..Thing::new(Item::Bread) }));
         p.put(Item::Axe, 1, Some(Thing { wear: 0.4, ..Thing::new(Item::Axe) }));
-        p.weapon = Some(Item::Axe);
+        p.put(Item::Axe, 1, None);
+        p.put(Item::Can, 2, None);
+        p.put(Item::Bread, 1, Some(Thing { until: 5.0, ..Thing::new(Item::Bread) }));
+        (0..2).for_each(|_| p.put(Item::Backpack, 1, None));
         let v = rows(&p, &r, 9.0, |_| false);
-        assert_eq!(v.len(), ITEMS);
-        assert!(v[0].item == Item::Axe && v[0].left == Some(0.4) && v[0].deed.is_none());
-        assert!(v[1..].windows(2).all(|w| w[0].group <= w[1].group));
-        let of = |i: Item| v.iter().find(|r| r.item == i).unwrap();
-        assert!(of(Item::Bread).rotten && of(Item::Bread).deed.as_ref().is_some_and(|d| d.text == "Съесть испорченное"));
-        assert_eq!(of(Item::Can).left, None);
+        assert_eq!(v.iter().map(|r| (r.cell, r.item, r.n)).collect::<Vec<_>>(), [(0, Item::Axe, 1), (1, Item::Axe, 1), (9, Item::Can, 2), (10, Item::Bread, 1), (11, Item::Backpack, 1), (12, Item::Backpack, 1)]);
+        assert!(v[0].held && v[0].left == Some(0.4) && v[0].deed.is_none() && !v[1].held && v[1].deed.is_some());
+        assert!(v[3].rotten && v[3].deed.as_ref().is_some_and(|d| d.text == "Съесть испорченное"));
+        assert_eq!((v[2].left, v[4].worn, v[5].worn), (None, true, false));
     }
 }
