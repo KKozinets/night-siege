@@ -50,7 +50,8 @@ fn flat(g: &Game, b: B) -> (Cell, Cell, Cell) {
             let empty = |c: Cell| g.c.w.stand(c) && g.c.w.get(c) == B::Air;
             // Снаружи площадка подъезда: пол из плитки, внутри жилой пол.
             let tile = |c: Cell| g.c.w.get([c[0], c[1] - 1, c[2]]) == B::Tile;
-            if empty(hall) && empty(home) && tile(hall) && !tile(home) {
+            // Пролом к соседям или дверь на балкон мешают понять, с какой стороны квартира.
+            if empty(hall) && empty(home) && tile(hall) && !tile(home) && g.c.sides(d, |c| g.roofed(c)) == Some((home, hall)) {
                 return (d, hall, home);
             }
         }
@@ -371,11 +372,12 @@ fn closing_a_door_never_traps() {
                 if g.c.w.get(door) != B::DoorOpen {
                     shut += 1;
                     let p = g.players[0].p;
-                    let off = ((p[0] - door[0] as f32 - 0.5) * d[0] + (p[2] - door[2] as f32 - 0.5) * d[1]).abs();
+                    let to = (p[0] - door[0] as f32 - 0.5) * d[0] + (p[2] - door[2] as f32 - 0.5) * d[1];
+                    let off = to.abs();
                     assert!(off > 0.8, "закрылась на человеке: стоял {s}, теперь {off}");
                     assert!(s == 0.0 || (off - s.abs()) < 0.7, "вытолкнуло не на ближнюю сторону: {s} -> {off}");
-                    // И он может уйти.
-                    let go = Input { yaw: math::atan2(-d[0] * s.signum(), -d[1] * s.signum()), go: [0.0, 1.0], ..Default::default() };
+                    // И он может уйти от двери в ту сторону, где оказался: из середины проёма это любая.
+                    let go = Input { yaw: math::atan2(-d[0] * to.signum(), -d[1] * to.signum()), go: [0.0, 1.0], ..Default::default() };
                     (0..4).for_each(|_| g.step(DT, &[go]));
                     assert!(dist(g.players[0].p, p) > 0.2, "застрял у двери: {s}");
                 }
