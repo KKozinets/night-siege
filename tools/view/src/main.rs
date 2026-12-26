@@ -238,7 +238,7 @@ fn need(c: &citygen::City, marks: &Marks, cols: &mut Cols, at: [f32; 5], full: b
         let near = a.abs() <= 1 && b.abs() <= 1;
         if full && !near { continue }
         let cut = Region::cut(w, k.0 * S, k.1 * S).graded(c).with(&c.cars).marked(marks);
-        let mut m = if std::env::var("PHONE").is_ok() { build(&cut, Detail::Fine, Trim::Big, false) } else { build(&cut, Detail::Fine, if near { Trim::Full(t) } else { Trim::Big }, true) };
+        let mut m = if std::env::var("PHONE").is_ok() { build(&cut, Detail::Fine, Trim::Big(Some(t)), false) } else { build(&cut, Detail::Fine, if near { Trim::Full(t) } else { Trim::Big(None) }, true) };
         hang(c, [k.0, k.1], &mut m);
         m.iter_mut().for_each(flat);
         cols.insert(k, (m, relief::Shell::new(&cut, true)));

@@ -88,12 +88,23 @@ const MANY: usize = 10;
 pub enum Trim {
     #[default]
     None,
-    /// То, что видно с улицы: откосы, подоконники, шторы, наличники.
-    Big,
-    /// На этом этаже и на соседних — всё, до выключателей, на остальных то же, что `Big`.
+    /// Через улицу: то же, что `Big`, но грубее.
+    Plain,
+    /// Всё, что видно через комнату: окна, шторы, двери, лампы, батареи, картины, плинтусы — с редкими гранями. С номером этажа — только на нём и
+    /// соседних, на остальных как `Plain`: так простой набор обходится без лишних граней в высоких домах.
+    Big(Option<i32>),
+    /// На этом этаже и на соседних — всё, до выключателей и круглых ручек, на остальных то же, что `Big`.
     Full(i32),
 }
 impl Trim {
+    /// Как лепить то, что не вблизи.
+    fn away(self, y: i32) -> Grade {
+        match self {
+            Trim::Full(_) | Trim::Big(None) => Grade::ROOM,
+            Trim::Big(Some(t)) if (tier(y) - t).abs() <= 1 => Grade::ROOM,
+            _ => Grade::STREET,
+        }
+    }
     /// Подробна ли отделка на этой высоте.
     pub fn near(self, y: i32) -> bool {
         matches!(self, Trim::Full(t) if (tier(y) - t).abs() <= 1)
@@ -387,16 +398,18 @@ impl Rooms {
     }
 
     /// Вся отделка чанка: свет для каждой детали берётся из клетки, у которой она стоит.
-    pub fn build(&self, r: &Region, level: i32, trim: Trim, mut out: impl FnMut(Cell, Vec<Quad>)) {
+    /// Мебель стоит всегда, `seen` отвечает, видно ли её здесь.
+    pub fn build(&self, r: &Region, level: i32, trim: Trim, seen: impl Fn(Cell) -> bool, mut out: impl FnMut(Cell, Vec<Quad>)) {
         let get = |c: Cell| r.get(c);
         let mine = |c: Cell| (r.x..r.x + S).contains(&c[0]) && (r.z..r.z + S).contains(&c[2]) && c[1].div_euclid(S) == level;
-        for m in self.list.iter().flatten() {
+        let grade = |near: bool, y: i32| if !near { trim.away(y) } else if r.models { Grade::Rich } else { Grade::Plain };
+        for m in self.list.iter().flatten().filter(|_| trim != Trim::None) {
             for i in m.items.iter().filter(|i| mine(i.c)) {
                 let near = trim.near(i.c[1]);
-                let big = matches!(i.what, What::Window { .. } | What::Rug | What::Mat(..) | What::Board(_));
-                if near || big {
-                    let mut k = Kit { fine: r.models, ..Kit::new(i.k) };
-                    draw(&mut k, i, &m.style, near);
+                // Издали не видно только того, что с ладонь.
+                if near || !matches!(i.what, What::Switch(_) | What::Socket | What::Trace) {
+                    let mut k = Kit::graded(i.k, grade(near, i.c[1]));
+                    draw(&mut k, i, &m.style);
                     out(i.c, k.quads);
                 }
             }
@@ -411,19 +424,20 @@ impl Rooms {
                 for x in r.x..r.x + S {
                     let c = [x, y, z];
                     // Мебель не выше двух клеток, лестница — весь этаж.
-                    for h in 0..if near { FLOOR } else { 0 } {
+                    for h in 0..FLOOR {
                         let b = r.get(up(c, h));
-                        if home::redone(b) {
-                            out(up(c, h), home::furnish(b, up(c, h), &get, self.style(r, c).or_else(|| TURNS.iter().find_map(|d| self.style(r, add(c, *d)))), r.mark(up(c, h)), r.models));
+                        if home::redone(b) && (near || seen(up(c, h))) {
+                            out(up(c, h), home::furnish(b, up(c, h), &get, self.style(r, c).or_else(|| TURNS.iter().find_map(|d| self.style(r, add(c, *d)))), r.mark(up(c, h)), grade(near, y)));
                         }
                     }
+                    if trim == Trim::None {
+                        continue;
+                    }
                     if let Some(s) = self.style(r, c) {
-                        if near {
-                            self.edges(r, c, s, &mut out);
-                        }
+                        self.edges(r, c, s, near, &mut out);
                     } else if let Some(h) = (0..2).find(|h| opening(up(c, *h), &get) && (*h == 0 || full(get(c)) && is_door(get(up(c, 1))))) {
                         // Дверь с крыльца бывает на клетку выше пола.
-                        self.casing(r, c, h, near, &mut out);
+                        self.casing(r, c, h, near, trim.away(y), &mut out);
                     }
                 }
             }
@@ -431,7 +445,7 @@ impl Rooms {
     }
 
     /// Плинтус и карниз вдоль стен клетки. Тянутся до четырёх клеток, внутри своего чанка.
-    fn edges(&self, r: &Region, c: Cell, s: &Style, out: &mut impl FnMut(Cell, Vec<Quad>)) {
+    fn edges(&self, r: &Region, c: Cell, s: &Style, near: bool, out: &mut impl FnMut(Cell, Vec<Quad>)) {
         if s.skirt.is_none() && !s.cornice && s.rail.is_none() {
             return;
         }
@@ -458,7 +472,13 @@ impl Rooms {
                 }
                 let n = (1..4 - place.rem_euclid(4)).take_while(|n| has(*n)).count() as f32 + 1.0;
                 let mut kit = Kit::new(k);
-                if high {
+                if !near {
+                    // Издали от каждой планки остаются лицо и полоска сверху или снизу.
+                    let (y0, y1, z, up) = [(0.0, 0.10, 0.022, 1.0), (0.965, 1.03, 0.034, 1.0), (2.86, 3.0, 0.07, -1.0)][h as usize];
+                    let y = if up > 0.0 { y1 } else { y0 };
+                    kit.sheet([0.0, y0], [n, y1], z, ink);
+                    kit.flat([[0.0, y, 0.0], [n, y, 0.0], [n, y, z], [0.0, y, z]], [0.0, up, 0.0], ink);
+                } else if high {
                     let line = [(0.0, 2.84), (0.035, 2.86), (0.05, 2.91), (0.10, 2.95), (0.13, 3.0)];
                     let rows: Vec<Vec<V3>> = line.iter().map(|&(z, y)| vec![[0.0, y, z], [n, y, z]]).collect();
                     kit.skin(&rows, Out::To([0.0, -1.0, 1.0]), ink);
@@ -478,7 +498,7 @@ impl Rooms {
     }
 
     /// Доборы и наличники дверного проёма, порог.
-    fn casing(&self, r: &Region, c: Cell, h: i32, near: bool, out: &mut impl FnMut(Cell, Vec<Quad>)) {
+    fn casing(&self, r: &Region, c: Cell, h: i32, near: bool, away: Grade, out: &mut impl FnMut(Cell, Vec<Quad>)) {
         let get = |c: Cell| r.get(c);
         let turn = usize::from(!runs_x(c, &get));
         let (front, back) = (add(c, TURNS[turn]), behind(c, turn));
@@ -490,7 +510,8 @@ impl Rooms {
         let (z1, z0) = (if sides[0].is_some() { 1.0 } else { 0.53 }, if sides[1].is_some() { 0.0 } else { 0.47 });
         // Рядом такая же дверь: двустворчатый проём, столба между створками нет.
         let twin = |s: i32| opening(along(c, turn, s), &get);
-        let mut kit = Kit::new(turn);
+        let grade = if near { Grade::Plain } else { away };
+        let mut kit = Kit::graded(turn, grade);
         let t = 0.02;
         // Со стеклом над дверью проём выше на клетку, а между ними перекладина.
         let glass = pane(get(up(c, 2)));
@@ -505,7 +526,7 @@ impl Rooms {
         if glass {
             kit.slab([0.0, 1.98, 0.42], [1.0, 2.05, 0.58], ink, LEFT | RIGHT);
         }
-        if near && is_door(get(c)) {
+        if is_door(get(c)) {
             // Порог под полотном.
             let sill = [[0.0, 0.0, 0.41], [0.0, 0.025, 0.44], [0.0, 0.025, 0.56], [0.0, 0.0, 0.59]];
             for (a, b) in sill.iter().zip(&sill[1..]) {
@@ -516,7 +537,7 @@ impl Rooms {
             let Some(s) = s else { continue };
             // Наличник лежит на стене со стороны комнаты: спиной к проёму.
             let at = if side == 0 { front } else { back };
-            let mut k = Kit::new((turn + side * 2) % 4);
+            let mut k = Kit::graded((turn + side * 2) % 4, grade);
             let ink = Ink::Flat(s.trim);
             let (l, h) = (if side == 0 { -1 } else { 1 }, 0.085);
             // Рядом с балконной дверью окно: наличник кончается у его низа, дальше держаться не за что.
@@ -999,10 +1020,10 @@ fn hang(k: &mut Kit, i: &Item, gain: f32) {
 }
 
 /// Чертёж одной вещи.
-fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
+fn draw(k: &mut Kit, i: &Item, s: &Style) {
     let q = hash(i.c, 31 + i.k as u32);
     match i.what {
-        What::Window { n, lo, hi, down, wide, ends } => window(k, s, (n, lo as f32, hi as f32), [down, wide, ends], near),
+        What::Window { n, lo, hi, down, wide, ends } => window(k, s, (n, lo as f32, hi as f32), [down, wide, ends]),
         What::Heater => {
             // Чугунная батарея: рёбра волной, под ней труба.
             let ink = Ink::Flat(if q & 3 == 0 { MINT } else { IRON });
@@ -1087,15 +1108,16 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
                 let x = 0.08 + 1.84 * j as f32 / 8.0;
                 [x, 2.26 - 1.3 * t - 0.02 * ((j % 2) as f32) * (1.0 - t), 0.012 + 0.018 * t + 0.008 * ((j as f32) * 1.9).sin() * t]
             }).collect()).collect();
-            let from = k.quads.len();
+            let (from, far) = (k.quads.len(), std::mem::take(&mut k.far));
             k.skin(&rows, Out::To([0.0, 0.0, 1.0]), Ink::Whole(L::Rug));
+            k.far = far;
             // Рисунок один на весь ковёр.
             for (n, q) in k.quads[from..].iter_mut().enumerate() {
                 let (row, col) = (n / 8, n % 8);
                 let corner = [(row, col), (row, col + 1), (row + 1, col + 1), (row + 1, col)];
                 let at = |i: usize| [corner[i].1 as f32 / 8.0, corner[i].0 as f32 / 2.0];
                 // Обход мог развернуться: место угла узнаём по высоте и порядку.
-                let flip = q.uv[0] == [0.0, 0.0];
+                let flip = q.uv[0].iter().all(|v| *v < 0.5);
                 q.uv = if flip { [at(3), at(2), at(1), at(0)] } else { [at(0), at(1), at(2), at(3)] };
             }
         }
@@ -1123,7 +1145,7 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
             for x in [0.06, 0.1 + w] {
                 k.slab([x, 1.0, 0.0], [x + 0.04, 2.1, 0.04], ink, BACK | TOP | DOWN);
             }
-            if near {
+            if k.far == 0.0 {
                 // Мел и тряпка на полочке.
                 k.slab([0.5, 1.0, 0.045], [0.58, 1.015, 0.06], Ink::Flat(PILLOW), DOWN);
                 k.soft([0.9, 1.0, 0.035], [1.06, 1.03, 0.085], 0.01, Ink::Flat(TEAL), DOWN);
@@ -1176,7 +1198,7 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
 }
 
 /// Откосы, подоконник и шторы одного окна. Окно идёт от x = 0 на n клеток вправо, стекло стоит в середине стены.
-fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, ends]: [[bool; 2]; 3], near: bool) {
+fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, ends]: [[bool; 2]; 3]) {
     let (w, glass) = (n as f32, -0.47);
     let ink = Ink::Flat(if s.trim == BROWN || s.trim == HONEY { s.trim } else { WHITE });
     let lime = Ink::Tex(L::Ceiling);
@@ -1187,10 +1209,8 @@ fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, end
             let g = x + e * LAYER;
             k.flat([[g, lo, glass], [g, lo, 0.0], [g, hi, 0.0], [g, hi, glass]], [e, 0.0, 0.0], lime);
             k.sheet([x.min(g), lo], [x.max(g), hi], 0.0, lime);
-            if near {
-                // Окно бывает шире комнаты: сквозь соседнее стекло видно откос с тыла.
-                k.flat([[x, lo, glass], [x, lo, 0.0], [x, hi, 0.0], [x, hi, glass]], [-e, 0.0, 0.0], lime);
-            }
+            // Окно бывает шире комнаты: сквозь соседнее стекло видно откос с тыла.
+            k.flat([[x, lo, glass], [x, lo, 0.0], [x, hi, 0.0], [x, hi, glass]], [-e, 0.0, 0.0], lime);
         }
     }
     k.flat([[0.0, hi - LAYER, glass], [w, hi - LAYER, glass], [w, hi - LAYER, 0.0], [0.0, hi - LAYER, 0.0]], [0.0, -1.0, 0.0], lime);
@@ -1203,7 +1223,7 @@ fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, end
     }
     let h = s.key >> 11;
     let Some(cloth) = s.drape.filter(|_| lo > 0.0) else {
-        if matches!(s.kind, Use::Public | Use::Class) && lo > 0.0 && h & 1 == 0 && near {
+        if matches!(s.kind, Use::Public | Use::Class) && lo > 0.0 && h & 1 == 0 {
             // Жалюзи подняты: стопка планок под потолком.
             for i in 0..7 {
                 let y = hi - 0.05 - i as f32 * 0.028;
@@ -1219,17 +1239,15 @@ fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, end
     let (a, b) = (if wide[0] { -0.3 } else { 0.02 }, if wide[1] { w + 0.3 } else { w - 0.02 });
     let short = s.kind == Use::Kitchen || h & 3 == 0;
     let rod = Ink::Flat([BRASS, BROWN, WHITE][(h >> 2) as usize % 3]);
-    if near {
-        k.rod([a, top, 0.17], [b, top, 0.17], 0.013, 5, rod);
-        for x in [a + 0.06, b - 0.06] {
-            k.slab([x - 0.01, top - 0.01, 0.0], [x + 0.01, top + 0.01, 0.17], rod, BACK | FRONT);
-        }
-        if a < 0.0 {
-            k.soft([a - 0.05, top - 0.024, 0.146], [a, top + 0.024, 0.194], 0.012, rod, 0);
-        }
-        if b > w {
-            k.soft([b, top - 0.024, 0.146], [b + 0.05, top + 0.024, 0.194], 0.012, rod, 0);
-        }
+    k.rod([a, top, 0.17], [b, top, 0.17], 0.013, 5, rod);
+    for x in [a + 0.06, b - 0.06] {
+        k.slab([x - 0.01, top - 0.01, 0.0], [x + 0.01, top + 0.01, 0.17], rod, BACK | FRONT);
+    }
+    if a < 0.0 {
+        k.soft([a - 0.05, top - 0.024, 0.146], [a, top + 0.024, 0.194], 0.012, rod, 0);
+    }
+    if b > w {
+        k.soft([b, top - 0.024, 0.146], [b + 0.05, top + 0.024, 0.194], 0.012, rod, 0);
     }
     let ink = cloth.ink();
     for (side, x0) in [a, b].into_iter().enumerate() {
@@ -1238,17 +1256,17 @@ fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, end
         // Собрана складками, у пояса перехвачена или висит свободно.
         let tied = h >> 5 & 1 == 0;
         let wide = if n == 1 { 0.40 } else { 0.52 };
-        let folds = if near { 10 } else { 4 };
+        let folds = if k.far > 0.03 { 4 } else { 10 };
         let row = |t: f32| -> Vec<V3> {
             let y = top + (foot - top) * t;
             let pinch = if tied { 1.0 - 0.5 * (-((t - 0.62) * 5.0).powi(2)).exp() } else { 1.0 - 0.12 * t };
             (0..=folds).map(|j| {
                 let u = j as f32 / folds as f32;
-                let fold = if near { (j as f32 * std::f32::consts::PI).cos() * (0.024 + 0.012 * t) } else { 0.0 };
+                let fold = if folds > 4 { (j as f32 * std::f32::consts::PI).cos() * (0.024 + 0.012 * t) } else { 0.0 };
                 [x0 + e * u * wide * pinch, y, 0.17 + fold + 0.008 * (u * 17.0 + t * 5.0).sin()]
             }).collect()
         };
-        let rows: Vec<Vec<V3>> = if near { [0.0, 0.38, 0.62, 1.0].map(row).into() } else { [0.0, 0.62, 1.0].map(row).into() };
+        let rows: Vec<Vec<V3>> = [0.0, 0.38, 0.62, 1.0].map(row).into();
         k.skin(&rows, Out::To([0.0, 0.0, 1.0]), ink);
         // Изнанку видно с улицы. Ряды те же, что у лица: иначе между ними остаются щели.
         let rows: Vec<Vec<V3>> = rows.iter().map(|r| r.iter().map(|p| [p[0], p[1], p[2] - 0.004]).collect()).collect();
@@ -1256,7 +1274,7 @@ fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, end
     }
     if h >> 7 & 3 == 0 {
         // Ламбрекен: узкая полоса ткани во всю ширину.
-        let m = n as usize * if near { 6 } else { 2 };
+        let m = n as usize * if k.far > 0.03 { 2 } else { 6 };
         let row = |y: f32| -> Vec<V3> { (0..=m).map(|j| [a + (b - a) * j as f32 / m as f32, y, 0.21 + if j % 2 == 0 { 0.012 } else { 0.0 }]).collect() };
         k.skin(&[row(top + 0.03), row(top - 0.2)], Out::To([0.0, 0.0, 1.0]), ink);
         k.skin(&[row(top + 0.03), row(top - 0.2)], Out::To([0.0, 0.0, -1.0]), ink);
@@ -1287,7 +1305,7 @@ fn lamp(k: &mut Kit, kind: u8, x: f32, z: f32, q: u32) {
             let line = [(0.24, 2.32), (0.23, 2.40), (0.15, 2.56), (0.05, 2.62)];
             k.lathe(x, z, &line, 12, c);
             k.lathe(x, z, &[(0.243, 2.27), (0.243, 2.32)], 12, Ink::Flat(CREAM));
-            let mut inner = Kit::new(0);
+            let mut inner = Kit { far: k.far, ..Kit::new(0) };
             inner.lathe(x, z, &[(0.239, 2.27), (0.235, 2.32), (0.225, 2.40), (0.145, 2.56)], 12, Ink::Flat(CREAM));
             for q in &mut inner.quads {
                 q.at.reverse();

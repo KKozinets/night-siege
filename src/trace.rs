@@ -62,6 +62,14 @@ const NEAR: [u32; 3] = [64, 24 * 6, 64];
 const LAPS: [u32; 2] = [16, 2];
 /// Сколько кругов нужно, чтобы свет в комнате устоялся.
 const CALM: u32 = 8;
+/// Сколько прошлых кругов помнит ближний свет: обычно и сразу после того, как рядом открыли дверь или разбили окно.
+/// Первое число меньше `AGES` в `trace.wesl`.
+const MEMORY: [f32; 2] = [60.0, 6.0];
+/// Рядом — это ближе стольких клеток, а новый свет приходит за столько кругов.
+const ROUND: i32 = 24;
+const FRESH: u32 = 10;
+/// Доля нового круга в дальнем свете, когда он устоялся.
+const TRICKLE: f32 = 0.06;
 /// На столько клеток глаза за кадр сами не уходят: это рывок.
 const LEAP: i32 = 12;
 
@@ -282,6 +290,8 @@ pub struct Rays {
     here: IVec3,
     leaps: u32,
     near: Arc<Mutex<(u32, u32)>>,
+    /// Сколько раз рядом с глазами менялись блоки, которые видит луч.
+    stirs: u32,
 }
 impl Rays {
     /// Город целиком в видеопамяти, или лучей нет.
@@ -397,6 +407,9 @@ fn feed(session: Res<Session>, heaven: Res<Heaven>, air: Res<Gloom>, eye: Single
         r.dirty.sort_unstable();
         r.dirty.dedup();
         let w = session.world();
+        if r.dirty.iter().any(|c| (IVec3::from(*c) - here).abs().max_element() < ROUND) {
+            r.stirs += 1;
+        }
         for c in std::mem::take(&mut r.dirty) {
             r.out.extend(mend(w, &codes, &r.cars, c));
         }
@@ -446,6 +459,9 @@ struct Mail {
     begun: Option<u32>,
     lap: u32,
     drawn: Vec<Option<IVec3>>,
+    /// Какая перемена рядом уже учтена и до какого среза спешить за ней.
+    stirs: u32,
+    hurry: u32,
     near: Arc<Mutex<(u32, u32)>>,
 }
 
@@ -462,6 +478,9 @@ fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
     let r = &mut *r;
     (mail.epoch, mail.lit) = (if r.level > 1 && r.left == 0 && r.from.is_some() { r.epoch } else { 0 }, r.lit.clone());
     (mail.here, mail.leaps, mail.near) = (r.here, r.leaps, r.near.clone());
+    if mail.stirs != r.stirs {
+        (mail.stirs, mail.hurry) = (r.stirs, mail.lap + NEAR[2] * FRESH);
+    }
     mail.out.append(&mut r.out);
     if r.facts.is_some() {
         mail.facts = r.facts.take();
@@ -640,10 +659,12 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            // Первые круги складываются поровну, потом новый подмешивается понемногу.
+            let part = (1.0 / (round as f32 + 1.0)).max(TRICKLE);
             // Справа лежит ближний свет.
             pass.set_viewport(0.0, 0.0, GLOW[0] as f32, GLOW[1] as f32, 0.0, 1.0);
             pass.set_render_pipeline(glow);
-            pass.set_blend_constant(LinearRgba::gray(if first { 1.0 } else { 0.2 }).with_alpha(if first { 1.0 } else { 0.2 }));
+            pass.set_blend_constant(LinearRgba::gray(part).with_alpha(part));
             pass.set_bind_group(0, &group.main, &group.main_offsets);
             pass.set_bind_group(1, &own, &[]);
             pass.draw(0..3, 0..1);
@@ -656,7 +677,7 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
         span.end(ctx.command_encoder());
         let span = notes.time_span(ctx.command_encoder(), "near");
         if mail.begun != Some(mail.leaps) {
-            (mail.begun, mail.lap, mail.drawn) = (Some(mail.leaps), 0, vec![None; NEAR[2] as usize]);
+            (mail.begun, mail.lap, mail.hurry, mail.drawn) = (Some(mail.leaps), 0, 0, vec![None; NEAR[2] as usize]);
         }
         let target = wet.slice.create_view(&default());
         // Дальний свет нужен первым: без него материалы ближним не пользуются.
@@ -664,9 +685,8 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
             let (z, round) = (mail.lap * 27 % NEAR[2], mail.lap / NEAR[2]);
             let here = mail.here;
             let was = mail.drawn[z as usize].replace(here);
-            // Первые круги складываются поровну, потом новый свет подмешивается понемногу.
-            let part = (1.0 / (round as f32 + 1.0)).max(0.12);
-            let turn = [Vec4::new(z as f32, (round % 4096) as f32, part, GLOW[0] as f32), here.as_vec3().extend(1.0), was.map_or(Vec4::ZERO, |w| w.as_vec3().extend(1.0))];
+            let memory = MEMORY[usize::from(mail.lap < mail.hurry)];
+            let turn = [Vec4::new(z as f32, (round % 4096) as f32, memory, GLOW[0] as f32), here.as_vec3().extend(1.0), was.map_or(Vec4::ZERO, |w| w.as_vec3().extend(1.0))];
             let turn = ctx.render_device().create_buffer_with_data(&BufferInitDescriptor { label: Some("near"), contents: &bytes(&turn), usage: BufferUsages::UNIFORM });
             let own = ctx.render_device().create_bind_group(
                 "near",
@@ -764,6 +784,8 @@ mod tests {
         assert!(NEAR[0].is_power_of_two() && (NY as u32).is_multiple_of(NEAR[1] / 6) && NEAR[2] <= GLOW[2]);
         let seen: std::collections::HashSet<u32> = (0..NEAR[2]).map(|k| k * 27 % NEAR[2]).collect();
         assert_eq!(seen.len(), NEAR[2] as usize);
+        // Возраст клетки помещается в непрозрачность.
+        assert!(text.contains("const AGES: f32 = 64.0;") && MEMORY[0] < 64.0);
     }
 
     /// Правка блока даёт ту же сетку, что и сборка заново.
