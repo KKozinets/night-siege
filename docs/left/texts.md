@@ -13,6 +13,5 @@
 - О самолёте и Лунине говорят десять записок: `CELLAR` (две), `ROOF`, `HOUSE`, `HUNTER`, `DOCTOR`, `WORKSHOP`, `DESERTER`, `SIGNAL`, `POST`. Их не терять: тест `people_talk_about_the_plane`.
 
 ## Осталось
-- Пояснения к строкам графики в `src/quality.rs` (`note`): файл был занят веткой claude/low-look.
 - Ветка claude/siege-lang-0m9p0c (перевод, в main не влита) держит старые тексты в `lang/ru`. Перед вливанием взять тексты из main.
 - Реплики улья голосом (`crates/hive/src/builtin.rs`, `rush.rs`) почти не менялись: на экране их нет.
