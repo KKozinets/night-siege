@@ -373,7 +373,9 @@ impl Rooms {
             return (b == B::Wallpaper).then_some(L::Ceiling.into());
         }
         let tower = |b: B| matches!(b, B::Wood | B::WoodD) && full(r.get([c[0], y + 2, c[2]])) && full(r.get([c[0], y, c[2]]));
-        if !(facade(b) || matches!(b, B::Wallpaper | B::Concrete) || tower(b)) {
+        // Гранитный цоколь изнутри жилья под той же отделкой, что вся стена.
+        let plinth = b == B::Granite && self.style(r, foot).is_some_and(|s| s.owner.is_some());
+        if !(facade(b) || matches!(b, B::Wallpaper | B::Concrete) || tower(b) || plinth) {
             return None;
         }
         let style = self.style(r, foot).or_else(|| if b == B::Wallpaper { TURNS.iter().find_map(|d| self.style(r, add(foot, *d))) } else { None })?;
@@ -427,21 +429,23 @@ impl Rooms {
 
     /// Плинтус и карниз вдоль стен клетки. Тянутся до четырёх клеток, внутри своего чанка.
     fn edges(&self, r: &Region, c: Cell, s: &Style, out: &mut impl FnMut(Cell, Vec<Quad>)) {
-        if s.skirt.is_none() && !s.cornice {
+        if s.skirt.is_none() && !s.cornice && s.rail.is_none() {
             return;
         }
         for k in 0..4 {
-            for high in [false, true] {
-                let h = if high { 2 } else { 0 };
+            // Плинтус, рейка над панелями и карниз.
+            for h in 0..3 {
+                let high = h == 2;
                 let has = |n: i32| {
                     let p = along(c, k, n);
                     let inner = (r.x..r.x + S).contains(&p[0]) && (r.z..r.z + S).contains(&p[2]);
                     let wall = up(behind(p, k), h);
-                    inner && self.style(r, p).is_some_and(|q| q.key == s.key) && full(r.get(wall)) && (!high || full(r.get(up(p, 3))))
+                    inner && self.style(r, p).is_some_and(|q| q.key == s.key) && full(r.get(wall)) && (!high || full(r.get(up(p, 3)))) && (h != 1 || full(r.get(behind(p, k))))
                 };
-                let ink = match (high, s.skirt) {
-                    (true, _) if s.cornice => WHITE,
-                    (false, Some(p)) => p,
+                let ink = match (h, s.skirt) {
+                    (2, _) if s.cornice => Ink::Flat(WHITE),
+                    (0, Some(p)) => Ink::Flat(p),
+                    (1, _) if let Some(c) = s.rail => c.ink().across(),
                     _ => continue,
                 };
                 // Куски начинаются от мировой сетки, а не от края чанка: так на стыке всё сходится.
@@ -454,11 +458,15 @@ impl Rooms {
                 if high {
                     let line = [(0.0, 2.84), (0.035, 2.86), (0.05, 2.91), (0.10, 2.95), (0.13, 3.0)];
                     let rows: Vec<Vec<V3>> = line.iter().map(|&(z, y)| vec![[0.0, y, z], [n, y, z]]).collect();
-                    kit.skin(&rows, Out::To([0.0, -1.0, 1.0]), Ink::Flat(ink));
+                    kit.skin(&rows, Out::To([0.0, -1.0, 1.0]), ink);
+                } else if h == 1 {
+                    let line = [(0.0, 0.965), (0.016, 0.975), (0.020, 0.995), (0.034, 1.005), (0.034, 1.022), (0.0, 1.030)];
+                    let rows: Vec<Vec<V3>> = line.iter().map(|&(z, y)| vec![[0.0, y, z], [n, y, z]]).collect();
+                    kit.skin(&rows, Out::To([0.0, 0.2, 1.0]), ink);
                 } else {
                     let line = [(0.022, 0.0), (0.022, 0.075), (0.008, 0.10)];
                     for (a, b) in line.iter().zip(&line[1..]) {
-                        kit.flat([[0.0, a.1, a.0], [n, a.1, a.0], [n, b.1, b.0], [0.0, b.1, b.0]], [0.0, 0.3, 1.0], Ink::Flat(ink));
+                        kit.flat([[0.0, a.1, a.0], [n, a.1, a.0], [n, b.1, b.0], [0.0, b.1, b.0]], [0.0, 0.3, 1.0], ink);
                     }
                 }
                 out(c, kit.quads);
@@ -675,7 +683,12 @@ fn owned(kind: Use, key: u32, log: bool, o: Owner) -> Style {
             (Use::Bath | Use::Kitchen, _) => Some(set.wet),
             _ => Some(set.floor),
         },
-        top: Some(set.ceiling).filter(|t| t.layer != L::Ceiling && kind != Use::Bath),
+        // После свежего ремонта потолок крашеный, у остальных побелка в разводах.
+        top: match (kind, look) {
+            (_, Look::Nordic | Look::Classic | Look::Sleek) if set.ceiling.layer == L::Ceiling => Some(Coat::of(L::Rolled, SNOW)),
+            (Use::Bath, _) => None,
+            _ => Some(set.ceiling).filter(|t| t.layer != L::Ceiling),
+        },
         rug: false,
         rail: low,
         trim,

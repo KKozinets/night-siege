@@ -808,6 +808,8 @@ fn shapes(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, detail:
                         });
                     }
                 }
+                // Мебель под хозяев: чья она, видно по свободной клетке рядом.
+                let owner = if home::redone(b) { let foot = [x, if r.get([x, y - 1, z]) == b { y - 1 } else { y }, z]; TURNS.iter().find_map(|d| r.owner(add(foot, *d))) } else { None };
                 let light = cube_light(r, l, c);
                 let o = [(x - r.x) as f32, (y - y0) as f32 + k.stand(r, c), (z - r.z) as f32];
                 for p in &s.pieces {
@@ -818,7 +820,8 @@ fn shapes(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, detail:
                         if (edge == 0.0 || edge == 1.0) && full(r.get([c[0] + d[0], c[1] + d[1], c[2] + d[2]])) || s.pieces.iter().any(|q| q.hides(p, dir)) {
                             continue;
                         }
-                        let layer = p.faces[dir];
+                        let clad = owner.and_then(|w| home::suite::clad(w, b, p.faces[dir]));
+                        let (layer, paint) = clad.map_or((p.faces[dir], paint), |v| (v.layer, v.dye.checked_sub(1).map(usize::from)));
                         let corner = |k: usize| {
                             let mut q = [0.0; 3];
                             q[na] = edge;

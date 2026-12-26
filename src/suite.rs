@@ -52,6 +52,22 @@ impl Dress {
     }
 }
 
+/// Мебель издали и на простом наборе — бруски. Здесь брусок с материалом l красится под хозяев.
+pub fn clad(o: Owner, b: B, l: L) -> Option<Coat> {
+    let s = o.set();
+    let made = matches!(b, B::Bed | B::Sofa | B::Table | B::Chair | B::Tv | B::Cabinet | B::Wardrobe | B::Shelf | B::Armchair | B::Desk | B::Nightstand | B::Vanity | B::Sink);
+    match l {
+        _ if !made => None,
+        L::Sofa | L::SofaB | L::SofaC => Some(s.cloth),
+        L::Blanket | L::BlanketB | L::BlanketC => Some(s.second),
+        L::Wood | L::WoodD | L::Veneer | L::VeneerD => Some(s.wood),
+        L::Ceiling => Some(s.top),
+        // Нарисованные дверцы коричневые: на крашеном шкафу вместо них филёнка.
+        L::WardrobeFront | L::CabinetFront if s.wood.dye > 0 => Some(Coat { layer: L::PanelLow, dye: s.wood.dye }),
+        _ => None,
+    }
+}
+
 /// Труба по точкам.
 pub fn pipe(k: &mut Kit, p: &[V3], r: f32, n: usize, ink: Ink) {
     p.windows(2).for_each(|q| k.rod(q[0], q[1], r, n, ink));
@@ -462,7 +478,7 @@ pub fn bed(k: &mut Kit, d: &Dress, twin: [bool; 2], h: u32) -> bool {
     let (l, r) = (!twin[0], !twin[1]);
     let (x0, x1) = (if l { 0.03 } else { 0.0 }, if r { 0.97 } else { 1.0 });
     let side = if r { 0 } else { RIGHT } | if l { 0 } else { LEFT };
-    let sheet = [Ink::Dyed(L::Weave, SNOW), Ink::Dyed(L::Weave, IVORY), Ink::Dyed(L::Weave, ICE), Ink::Tex(L::Sheet)][match look {
+    let sheet = [Ink::Dyed(L::Velvet, SNOW), Ink::Dyed(L::Velvet, IVORY), Ink::Dyed(L::Velvet, ICE), Ink::Tex(L::Sheet)][match look {
         Look::Shabby => 3,
         Look::Rural | Look::Granny => 1,
         _ => (d.home >> 3) as usize % 3,
@@ -643,9 +659,11 @@ pub fn bed(k: &mut Kit, d: &Dress, twin: [bool; 2], h: u32) -> bool {
     };
     let (a, b) = (if l { 0.055 } else { 0.0 }, if r { 0.945 } else { 1.0 });
     k.soft([a, low, 0.10], [b, top - 0.012, 1.92], 0.035, sheet, side | DOWN);
+    // Кожей не укрываются.
+    let linen = |i: Ink| if let Ink::Dyed(L::Hide, c) = i { Ink::Dyed(L::Velvet, c) } else { i };
     let cover = match (h >> 7) % 3 {
-        0 => d.cloth,
-        1 => d.second,
+        0 => linen(d.cloth),
+        1 => linen(d.second),
         _ => sheet,
     };
     let from = [0.62, 0.78, 0.98][(h >> 9) as usize % 3];
@@ -659,7 +677,7 @@ pub fn bed(k: &mut Kit, d: &Dress, twin: [bool; 2], h: u32) -> bool {
     k.skin(&fold, Out::To([0.0, 1.0, -0.2]), sheet);
     // Плед в ногах.
     if matches!(look, Look::Nordic | Look::Loft | Look::Sleek | Look::Classic) {
-        quilt(k, [l, r], [1.38, 1.76], top + 0.022, 0.17, if (h >> 7) % 3 == 1 { d.cloth } else { d.second }, h >> 3);
+        quilt(k, [l, r], [1.38, 1.76], top + 0.022, 0.17, linen(if (h >> 7) % 3 == 1 { d.cloth } else { d.second }), h >> 3);
     }
     let lean = 0.10;
     let w = if l && r { 0.32 } else { 0.36 };

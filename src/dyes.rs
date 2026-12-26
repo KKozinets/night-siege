@@ -69,7 +69,7 @@ pub fn paint(l: L, u: f32, v: f32, fine: bool) -> Px {
     match l {
         L::Weave => {
             // Рогожка: толстая нить крест-накрест, местами узелок.
-            let n = if fine { 150.0 } else { 64.0 };
+            let n = if fine { 170.0 } else { 100.0 };
             let (x, y) = (u * n, v * n);
             let over = (x.floor() as i32 + y.floor() as i32) & 1 == 0;
             let (a, b) = ((x.fract() * PI).sin(), (y.fract() * PI).sin());
@@ -247,8 +247,25 @@ pub fn paint(l: L, u: f32, v: f32, fine: bool) -> Px {
             } else if e < 0.15 {
                 k = 0.42;
             } else {
-                let d = tooth(u - 0.5, 3.0) + tooth(v - 0.5, 3.0);
-                k += if d < 0.34 { -0.36 } else if d < 0.62 { 0.14 } else if (0.92..1.06).contains(&d) { -0.26 } else { 0.0 };
+                // Ткут по нитке, поэтому косые края идут ступеньками.
+                let (a, b) = (((u - 0.5).abs() * 72.0).floor() / 72.0, ((v - 0.5).abs() * 72.0).floor() / 72.0);
+                let d = (a + b * 0.86) / 0.31;
+                k += match d {
+                    d if d < 0.16 => 0.14,
+                    d if d < 0.30 => -0.36,
+                    d if d < 0.42 => 0.12,
+                    d if d < 0.50 => -0.26,
+                    // Крючки по краю ромба.
+                    d if d < 0.72 => if tooth(a - b, 9.0) > 0.55 { -0.20 } else { 0.06 },
+                    d if d < 0.80 => -0.36,
+                    d if d < 0.87 => 0.14,
+                    _ => {
+                        // Углы поля и мелкие кресты.
+                        let c = (0.35 - a) + (0.35 - b);
+                        let (x, y) = ((a * 12.0).fract() - 0.5, (b * 12.0).fract() - 0.5);
+                        if c < 0.10 { -0.30 } else if c < 0.14 { 0.14 } else if x.abs().min(y.abs()) < 0.09 && x.abs().max(y.abs()) < 0.26 { -0.24 } else { 0.0 }
+                    }
+                };
             }
             let nap = noise(u, v, 128, 100, s + 2);
             tone(k * (0.80 + 0.30 * nap) * soft, nap * 0.005, 0.97)
