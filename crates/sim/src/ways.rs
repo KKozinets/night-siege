@@ -118,7 +118,11 @@ impl Game {
         let door = |what: &str| self.c.flats.get(&at).map_or(what.to_string(), |n| format!("Квартира {n}, {}", what.to_lowercase()));
         let head = match gate {
             Gate::Lock => self.c.flats.get(&at).map_or("Дверь заперта".into(), |n| format!("Квартира {n} заперта")),
-            Gate::Steel if all.is_empty() => return Some(format!("{}. Нужен ключ, отмычка или взрывчатка", door("Железная дверь на замке"))),
+            Gate::Steel if all.is_empty() => {
+                // Ключи бывают от квартир и от армейской оружейной. От оружейной в полиции ключа в городе нет, и искать его не посылаем.
+                let need = if self.c.flats.contains_key(&at) || self.c.field.armory.contains(&at) { "Нужен ключ, отмычка" } else { "Нужна отмычка" };
+                return Some(format!("{}. {need} или взрывчатка", door("Железная дверь на замке")));
+            }
             Gate::Bolt => "Дверь заперта на замок".into(),
             Gate::Bars if all.is_empty() => return Some("Окно за решёткой. Нужна монтировка или кувалда".into()),
             Gate::Bars => "Окно за решёткой".into(),

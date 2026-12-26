@@ -1912,7 +1912,8 @@ mod tests {
     }
     fn triangles(r: &Region, detail: Detail) -> Vec<[V3; 3]> {
         let mut out = vec![];
-        for (level, m) in mesher::build(r, detail, crate::decor::Trim::None, true).iter().enumerate() {
+        // До нахлёста: грани, зашедшие друг на друга на доли миллиметра, лучу кажутся изнанкой.
+        for (level, m) in mesher::exact(r, detail, crate::decor::Trim::None, true).iter().enumerate() {
             let v = |i: u32| {
                 let p = m.solid.pos[i as usize];
                 [p[0], p[1] + (level as i32 * S) as f32, p[2]]

@@ -244,10 +244,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if water {
         uv += vec2(globals.time * 0.012, globals.time * 0.008);
     }
-    var color = textureSample(colors, colors_sampler, uv, layer);
+    // Плавное сглаживание само усредняет рисунок по кадрам, поэтому берёт слой почётче. Прозрачность та же, что в проходе глубины.
+    var color = vec4(textureSampleBias(colors, colors_sampler, uv, layer, view.mip_bias).rgb, textureSample(colors, colors_sampler, uv, layer).a);
     var detail = textureSample(details, details_sampler, uv, layer);
     if mixed {
-        color = mix(textureSampleGrad(colors, colors_sampler, two.uv, two.layer, dx, dy), textureSampleGrad(colors, colors_sampler, two.uv2, two.other, dx, dy), two.k);
+        let crisp = exp2(view.mip_bias);
+        color = mix(textureSampleGrad(colors, colors_sampler, two.uv, two.layer, dx * crisp, dy * crisp), textureSampleGrad(colors, colors_sampler, two.uv2, two.other, dx * crisp, dy * crisp), two.k);
         detail = mix(textureSampleGrad(details, details_sampler, two.uv, two.layer, dx, dy), textureSampleGrad(details, details_sampler, two.uv2, two.other, dx, dy), two.k);
     }
     color = vec4(color.rgb * dye(in.uv.y, f32(layer)), color.a);

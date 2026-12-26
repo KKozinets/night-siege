@@ -238,7 +238,7 @@ impl City {
         // Дверь на террасу.
         if short > 0 {
             let y = G + 1 + FLOOR;
-            let can: Vec<i32> = (1..d - 1).filter(|&v| (0..2).all(|h| [-1, 1].iter().all(|a| self.look(p, high.x1 + a, y + h, v) == B::Air))).collect();
+            let can: Vec<i32> = (1..d - 1).filter(|&v| (0..2).all(|h| [-1, 1].iter().all(|a| self.look(p, high.x1 + a, y + h, v) == B::Air)) && self.look(p, high.x1 + 1, y - 1, v).solid()).collect();
             if !can.is_empty() {
                 let v = self.r.pick(&can);
                 self.door(p, high.x1, y, v);

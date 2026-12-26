@@ -86,7 +86,7 @@ impl City {
         // Над лестницей в хранилище и на её верхней ступени мебели нет.
         let left = Room::new(Rect::new(1, 4, 7, back - 1), vec![(7, 10), (4, back - 1), (4, 4), (1, 13), (1, 14), (1, 15), (1, 16)]);
         self.goods(p, y, &left, &[B::Cabinet, B::Shelf, B::Wardrobe, B::Cabinet, B::Bench], k);
-        let right = Room::new(Rect::new(23, 4, e - 1, back - 1), vec![(23, 11), (23, 4)]);
+        let right = Room::new(Rect::new(23, 4, e - 1, back - 1), vec![(23, 11), (23, 4), (e - 1, 12)]);
         self.goods(p, y, &right, &[B::Shelf, B::Cabinet, B::Bench, B::Shelf], k);
         self.entry(p, e, y, 12, 0.5);
         self.door(p, m, y, back);
@@ -174,8 +174,7 @@ impl City {
         self.opening(p, (12, d - 1), (14, d - 1), y, 3);
         self.goods(p, y, &Room::new(Rect::new(11, mv + rad + 1, 19, d - 2), vec![(m, mv + rad + 1), (12, d - 2), (13, d - 2), (14, d - 2), (11, mv + rad + 1), (19, mv + rad + 1)]), &[B::Crate, B::Crate], k);
         // Боковой выход и лестница на шатёр.
-        self.opening(p, (w - 2, mv), (w - 2, mv), y, 2);
-        self.door(p, w - 1, y, mv);
+        self.door(p, m + rad, y, mv);
         self.solid(p, (w, mv + 3), (w, mv + 3), (y, y + 8), B::Ladder);
         self.solid(p, (w - 1, mv + 3), (w - 1, mv + 3), (y, y + 7), wall);
         self.board(p, Civic::Circus, (m, -1), y + 4, (0, -1));
@@ -229,7 +228,7 @@ impl City {
             let y = G + 1 + f * FLOOR;
             // Нория: труба через все этажи.
             self.solid(p, (25, 5), (25, 5), (y, y + 3), B::Metal);
-            let rm = Room::new(Rect::new(24, 3, 29, 8), vec![(29, 8), (27, 3), (24, 6), (24, 7)]);
+            let rm = Room::new(Rect::new(24, 3, 29, 8), vec![(29, 8), (29, 6), (27, 3), (24, 6), (24, 7)]);
             let list: &[B] = match f {
                 0 => &[B::Crate, B::Crate, B::Shelf, B::Bench],
                 1 => &[B::Table, B::Chair, B::Cabinet, B::Locker],

@@ -232,7 +232,7 @@ impl City {
                 let by = |h: i32| SIDES.map(|(x, z)| [c[0] + x, c[1] + h, c[2] + z]);
                 (0..2).all(|h| by(h).into_iter().any(firm)) && by(1).into_iter().all(|c| self.w.get(c) != B::Glass) && self.w.get([c[0], c[1] + 1, c[2]]) == B::Air
             };
-            let mut can: Vec<Cell> = cells.iter().copied().filter(|c| self.w.get([c[0], c[1] - 1, c[2]]) != B::Tile && self.spare(*c) && !self.by_relic(*c) && wall(c)).collect();
+            let mut can: Vec<Cell> = cells.iter().copied().filter(|c| self.w.get([c[0], c[1] - 1, c[2]]) != B::Tile && self.spare(*c) && !self.nests.contains(c) && !self.by_relic(*c) && wall(c)).collect();
             // Все в одной комнате: первая вещь выбирает, остальные рядом.
             let first = (!can.is_empty()).then(|| self.r.pick(&can))?;
             let page = self.paper(first)?;

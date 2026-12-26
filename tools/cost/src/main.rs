@@ -50,8 +50,8 @@ fn main() {
             let (kx, kz) = (me.0 + dx, me.1 + dz);
             let r = Region::cut(w, kx * S, kz * S).graded(&city).with(&city.cars).marked(&marks);
             let gap = { let s = |v: f32, k: i32| ((k * S) as f32 - v).max(v - ((k + 1) * S) as f32).max(0.0); s(x as f32, kx).hypot(s(z as f32, kz)) };
-            let detail = if d > fine.max(4) { Detail::Far } else if d > fine { Detail::Trees } else if gap < rooms { Detail::Fine } else { Detail::Mid };
-            let trim = if gap < trims { Trim::Big } else { Trim::None };
+            let detail = if d > fine.max(4) { Detail::Far } else if d > fine { Detail::Trees } else { Detail::Fine };
+            let trim = if gap < trims { Trim::Big(None) } else { Trim::None };
             let mut sum = 0;
             for m in build(&r, detail, trim, false) {
                 let q = [m.solid.quads(), m.cut.quads(), m.clear.quads(), m.grass.quads(), m.water.quads()];

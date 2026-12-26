@@ -5,14 +5,14 @@
 //! Изменение видно со следующего кадра, в файл оно попадает само.
 use crate::{beams::Beams, player::Eye, rig::Fitted, shot::Shots};
 use bevy::{
-    anti_alias::{fxaa::Fxaa, smaa::Smaa, taa::TemporalAntiAliasing},
+    anti_alias::{contrast_adaptive_sharpening::ContrastAdaptiveSharpening, fxaa::Fxaa, smaa::Smaa, taa::TemporalAntiAliasing},
     camera::Hdr,
     core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass},
     light::{ShadowFilteringMethod, cluster::{ClusterConfig, ClusterZConfig}},
     pbr::{ScreenSpaceTransmission, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel as Ssao},
     post_process::bloom::Bloom,
     prelude::*,
-    render::view::ColorGrading,
+    render::{camera::{MipBias, TemporalJitter}, view::ColorGrading},
     window::{MonitorSelection, PresentMode, WindowMode},
 };
 use std::path::PathBuf;
@@ -126,10 +126,12 @@ const PRESETS: [[usize; SET - 1]; OWN] = [
     // Целиком всё то, без чего город выглядит недостроенным: даль, тени рядом, карнизы, мебель. Дешёвый здесь шейдер.
     [0, 4, 1, 0, 0, 0, 0, 0, 0, 0, 3],
     [4, 5, 2, 1, 0, 0, 0, 1, 1, 0, 1],
-    [4, 6, 2, 2, 1, 0, 0, 2, 2, 0, 1],
+    [4, 6, 2, 2, 1, 0, 0, 2, 2, 0, 2],
     // Для мощной видеокарты: всё, что умеет игра.
-    [4, 6, 3, 2, 1, 2, 1, 3, 3, 1, 1],
+    [4, 6, 3, 2, 1, 2, 1, 3, 3, 1, 2],
 ];
+/// Сколько резкости вернуть после сглаживания по нескольким кадрам.
+const CRISP: f32 = 0.5;
 
 /// Выбранные варианты, по номеру строки.
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
@@ -317,7 +319,7 @@ impl Quality {
 }
 
 /// Строка файла: по ней видно, что наборы в нём уже эти. Поменялись `PRESETS` — прибавить единицу.
-const SETS: &str = "sets 2";
+const SETS: &str = "sets 3";
 /// Файл записан с нынешними наборами.
 pub fn current(s: &str) -> bool {
     s.lines().any(|l| l.trim() == SETS)
@@ -380,7 +382,7 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     let mut e = commands.entity(e);
     // Ламп в кадре единицы, поэтому клеток для них в десять раз меньше обычного: каждую процессор обходит и отправляет видеокарте.
     e.insert(ClusterConfig::FixedZ { total: 384, z_slices: 6, z_config: ClusterZConfig::default(), dynamic_resizing: true });
-    e.insert(Msaa::Off).remove::<(Smaa, Fxaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, Beams, DepthPrepass, NormalPrepass, MotionVectorPrepass)>().remove::<ScreenSpaceTransmission>();
+    e.insert(Msaa::Off).remove::<(Smaa, Fxaa, TemporalAntiAliasing, TemporalJitter, MipBias, ContrastAdaptiveSharpening, ScreenSpaceAmbientOcclusion, Beams, DepthPrepass, NormalPrepass, MotionVectorPrepass)>().remove::<ScreenSpaceTransmission>();
     // Широкий диапазон яркости и свечение — это вдвое больший кадр и десяток проходов. Простому набору яркость сжимает шейдер.
     if q.rich() {
         e.insert((Hdr, Bloom { intensity: if q.grand() { HALO } else { 0.09 }, ..Bloom::NATURAL }, ShadowFilteringMethod::Gaussian));
@@ -391,7 +393,7 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     }
     match q.get(Opt::Edges) {
         1 => drop(e.insert(Smaa::default())),
-        2 => drop(e.insert(TemporalAntiAliasing::default())),
+        2 => drop(e.insert((TemporalAntiAliasing::default(), ContrastAdaptiveSharpening { sharpening_strength: CRISP, ..default() }))),
         // На телефоне точек и так больше, чем видит глаз.
         3 if !crate::canvas::phone() => drop(e.insert(Fxaa::default())),
         _ => {}
@@ -481,6 +483,13 @@ mod tests {
         q.set(Opt::Shadows, 3);
         q.set(Opt::Bright, 4);
         assert_eq!(Quality::parse(&q.text()), q);
+        // Наборы, у которых мелочь на ходу искрила, сглаживают по нескольким кадрам. Кто выбрал другое сглаживание, остаётся при нём.
+        for k in 2..OWN {
+            let mut own = Quality::preset(k);
+            assert_eq!(own.get(Opt::Edges), 2);
+            own.set(Opt::Edges, 1);
+            assert_eq!((own.get(Opt::Preset), Quality::parse(&own.text())), (OWN, own));
+        }
         assert_eq!(Quality::parse("shadows 99\nмусор\nview два"), { let mut q = Quality::default(); q.set(Opt::Shadows, 3); q });
     }
 
