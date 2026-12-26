@@ -118,7 +118,7 @@ fn tap(k: &mut Kit, [x, y, z]: V3, high: f32, reach: f32, old: bool, ink: Ink) {
     let n = if k.fine { 10 } else { 6 };
     if old {
         k.lathe(x, z, &[(0.030, y), (0.022, y + 0.03), (0.018, y + 0.05)], n, ink);
-        let arc: Vec<V3> = (0..=6).map(|i| { let a = i as f32 / 6.0 * std::f32::consts::PI; [x, y + 0.04 + high * a.sin().powf(0.7), z + reach * (1.0 - a.cos()) * 0.5] }).collect();
+        let arc: Vec<V3> = (0..=6).map(|i| { let a = i as f32 / 6.0 * std::f32::consts::PI; [x, y + 0.04 + high * a.sin().max(0.0).powf(0.7), z + reach * (1.0 - a.cos()) * 0.5] }).collect();
         pipe(k, &arc, 0.011, n, ink);
         for s in [-0.09, 0.09] {
             k.lathe(x + s, z, &[(0.018, y), (0.013, y + 0.035), (0.0, y + 0.045)], n, ink);

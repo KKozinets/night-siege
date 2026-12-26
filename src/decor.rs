@@ -649,6 +649,10 @@ fn walls_of(kind: Use, n: u32, h: u32, log: bool, rich: u8) -> [L; 3] {
 }
 
 /// Комната в квартире: отделка общая с остальными её комнатами.
+#[cfg(test)]
+pub fn lodging(kind: Use, look: Look, key: u32) -> Style {
+    owned(kind, key << 7, false, Owner { look, key })
+}
 fn owned(kind: Use, key: u32, log: bool, o: Owner) -> Style {
     let h = key >> 5;
     let set = o.set();
@@ -833,7 +837,7 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
     match kind {
         Use::Living | Use::Sleep | Use::Kids | Use::Hall | Use::Kitchen => {
             // Ковёр висит над кроватью или диваном: на две клетки сразу.
-            if matches!(kind, Use::Living | Use::Sleep) && odds(1, 2, 5) {
+            if matches!(kind, Use::Living | Use::Sleep) && odds(1, 2, 5) && style.owner.is_none_or(|o| o.look <= Look::Rural) {
                 let soft = |c: Cell, k: usize| {
                     let n = along(c, k, 1);
                     let b = low(c);

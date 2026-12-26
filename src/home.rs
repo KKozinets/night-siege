@@ -2092,13 +2092,19 @@ mod tests {
 
     const ALL: [B; 22] = [B::Bed, B::Sofa, B::Table, B::Chair, B::Tv, B::Bath, B::Fridge, B::Cabinet, B::Wardrobe, B::MedBox, B::Shelf, B::Crate, B::Locker, B::Stove, B::Sink, B::Toilet, B::Stair, B::Prop, B::Mat, B::Mail, B::Remains, B::Rope];
 
+    /// Комнаты для проверки: казённая и жилые всех стилей.
+    fn rooms() -> Vec<Option<Style>> {
+        let lived = crate::taste::LOOKS.into_iter().flat_map(|l| (0..10u32).map(move |n| Some(crate::decor::lodging([Use::Living, Use::Kitchen, Use::Bath, Use::Sleep][n as usize % 4], l, n * 0x2E5 + n * 16))));
+        [None].into_iter().chain(lived).collect()
+    }
+
     /// Каждый предмет рисуется при любом повороте и месте и не вылезает за свои клетки в проход.
     #[test]
     fn furniture_stays_in_place() {
-        for b in ALL {
+        for (b, room) in ALL.into_iter().flat_map(|b| rooms().into_iter().map(move |r| (b, r))) {
             assert!(redone(b));
             for (n, d) in TURNS.iter().enumerate() {
-                for i in 0..40 {
+                for i in 0..if room.is_some() { 4 } else { 40 } {
                     let at = [i * 7, 9, n as i32 * 5];
                     // Стена за спиной, вторая половина рядом, верхняя над нижней.
                     let get = |c: Cell| {
@@ -2110,13 +2116,13 @@ mod tests {
                             B::Air
                         }
                     };
-                    for v in [false, true].map(|fine| furnish(b, at, &get, None, Mark::Shut, fine)) {
+                    for v in [false, true].map(|fine| furnish(b, at, &get, room.as_ref(), Mark::Shut, fine)) {
                         assert!(!v.is_empty(), "{b:?} пропал");
                         for p in v.iter().flat_map(|q| q.at) {
                             let long = matches!(b, B::Bed | B::Bath);
                             let hi = |a: usize| if long { d[a].max(0) as f32 } else { 0.0 } + 1.07;
                             let lo = |a: usize| if long { d[a].min(0) as f32 } else { 0.0 } - 0.07;
-                            assert!(p[0] > lo(0) && p[0] < hi(0) && p[2] > lo(2) && p[2] < hi(2) && p[1] > -0.01 && p[1] < 2.3, "{b:?} {p:?}");
+                            assert!(p[0] > lo(0) && p[0] < hi(0) && p[2] > lo(2) && p[2] < hi(2) && p[1] > -0.01 && p[1] < 2.3, "{b:?} {:?} {p:?}", room.as_ref().map(|r| (r.kind, r.owner)));
                         }
                     }
                 }
@@ -2128,10 +2134,10 @@ mod tests {
     /// а если перед шкафом что-то стоит, то приоткрыты чуть-чуть.
     #[test]
     fn searched_boxes_look_open() {
-        for b in ALL.into_iter().filter(|b| b.loot()) {
+        for (b, room) in ALL.into_iter().filter(|b| b.loot()).flat_map(|b| rooms().into_iter().map(move |r| (b, r))) {
             for n in 0..4 {
                 let d = TURNS[n];
-                for i in 0..60 {
+                for i in 0..if room.is_some() { 4 } else { 60 } {
                     let at = [i * 7, 9, n as i32 * 5];
                     for busy in [false, true] {
                         let get = |c: Cell| {
@@ -2145,14 +2151,14 @@ mod tests {
                                 B::Air
                             }
                         };
-                        let shut = furnish(b, at, &get, None, Mark::Shut, false);
+                        let shut = furnish(b, at, &get, room.as_ref(), Mark::Shut, false);
                         for mark in [Mark::Empty, Mark::Kept, Mark::Bare] {
-                            let v = furnish(b, at, &get, None, mark, false);
-                            assert!(v != shut, "{b:?} {mark:?} выглядит закрытым");
+                            let v = furnish(b, at, &get, room.as_ref(), mark, false);
+                            assert!(v != shut, "{b:?} {mark:?} {:?} выглядит закрытым", room.as_ref().map(|r| (r.kind, r.owner)));
                             for p in v.iter().flat_map(|q| q.at) {
                                 let q = [p[0] - 0.5, p[2] - 0.5];
                                 let (ahead, side) = (q[0] * d[0] as f32 + q[1] * d[2] as f32, q[0] * d[2] as f32 - q[1] * d[0] as f32);
-                                assert!(side.abs() < 0.6 && ahead > -0.6 && ahead < if busy { 0.8 } else { 1.3 } && p[1] > -0.01 && p[1] < 2.3, "{b:?} {mark:?} {p:?}");
+                                assert!(side.abs() < 0.6 && ahead > -0.6 && ahead < if busy { 0.8 } else { 1.3 } && p[1] > -0.01 && p[1] < 2.3, "{b:?} {mark:?} {:?} {p:?}", room.as_ref().map(|r| (r.kind, r.owner)));
                             }
                         }
                     }

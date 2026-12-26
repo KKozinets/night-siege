@@ -1468,4 +1468,29 @@ mod tests {
             assert!(most < 500, "{b:?}: граней {most}");
         }
     }
+
+    /// Стильная мебель остаётся в своих клетках и не дороже простой в несколько раз.
+    #[test]
+    fn styled_things_fit() {
+        let mut dear = vec![];
+        for (b, look) in [B::Armchair, B::Desk, B::Nightstand, B::Torchere, B::Vanity, B::Bed, B::Sofa, B::Table, B::Chair, B::Tv, B::Fridge, B::Cabinet, B::Wardrobe, B::Shelf, B::Stove, B::Sink, B::Toilet, B::Bath].into_iter().flat_map(|b| crate::taste::LOOKS.map(|l| (b, l))) {
+            let mut most = [0; 2];
+            for key in 0..24u32 {
+                let room = crate::decor::lodging([Use::Living, Use::Kitchen, Use::Bath][key as usize % 3], look, key * 0x2E5 + key * 16);
+                let at = [key as i32 * 7, 9, 3];
+                let get = |c: Cell| if c == at || matches!(b, B::Bed | B::Bath) && c == add(at, [0, 0, 1]) || matches!(b, B::Fridge | B::Wardrobe | B::Shelf) && c == add(at, [0, 1, 0]) { b } else if c == add(at, [0, 0, -1]) { B::Brick } else { B::Air };
+                for fine in [false, true] {
+                    let v = furnish(b, at, &get, Some(&room), Mark::Shut, fine);
+                    most[usize::from(fine)] = most[usize::from(fine)].max(v.len());
+                    for p in v.iter().flat_map(|q| q.at) {
+                        let deep = if matches!(b, B::Bed | B::Bath) { 2.07 } else { 1.07 };
+                        assert!(p[0] > -0.07 && p[0] < 1.07 && p[2] > -0.07 && p[2] < deep && p[1] > -0.01 && p[1] < 3.01, "{b:?} {look:?} {key}: {p:?}");
+                    }
+                }
+            }
+            dear.push((most[0], most[1], b, look));
+        }
+        dear.sort_by_key(|d| std::cmp::Reverse(d.0));
+        assert!(dear[0].0 < 1200, "{:?}", dear[0]);
+    }
 }

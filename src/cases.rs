@@ -200,7 +200,7 @@ fn cornice(k: &mut Kit, d: &Dress, y: f32, z: f32, ink: Ink, tall: bool) {
                 // Гребень с шаром.
                 let y = y + 0.05;
                 let n = 10;
-                let arc: Vec<V3> = (0..=n).map(|i| { let t = i as f32 / n as f32; [0.12 + 0.76 * t, y + 0.10 * (t * std::f32::consts::PI).sin().powf(1.4), z - 0.02] }).collect();
+                let arc: Vec<V3> = (0..=n).map(|i| { let t = i as f32 / n as f32; [0.12 + 0.76 * t, y + 0.10 * (t * std::f32::consts::PI).sin().max(0.0).powf(1.4), z - 0.02] }).collect();
                 let low: Vec<V3> = arc.iter().map(|p| [p[0], y, p[2]]).collect();
                 k.skin(&[low.clone(), arc.clone()], Out::To([0.0, 0.0, 1.0]), ink.across());
                 let shift = |v: &[V3]| -> Vec<V3> { v.iter().map(|p| [p[0], p[1], p[2] - 0.03]).collect() };
