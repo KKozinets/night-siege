@@ -99,7 +99,7 @@ impl Report {
         let town = self.size as usize;
         [
             format!("Отчёт {n}, {}", date(when)),
-            format!("От кого: {}", line(from, 40)),
+            format!("От кого: {}", Some(line(from, 40)).filter(|n| !n.is_empty()).unwrap_or("игрок без имени".into())),
             String::new(),
             text,
             String::new(),

@@ -15,6 +15,7 @@ dependencies = [
 name = "citygen"
 version = "0.1.0"
 dependencies = [
+ "ron",
  "serde",
  "world",
 ]

@@ -11,8 +11,8 @@ use std::sync::Arc;
 const START: f32 = 200.0;
 const LEAST: f32 = 100.0;
 const FULL: f32 = 900.0;
-/// Столько неподтверждённых байт в пути. Больше — потерянный кусок задержал бы остальные просьбы.
-const WINDOW: usize = 12 * 1024;
+/// Столько секунд пути, сверх обычной задержки, занимают неподтверждённые байты: длиннее очередь в модеме не вырастет.
+const QUEUE: f32 = 0.08;
 
 /// Пришедший отчёт. Байты недоверенные, `from` — имя, под которым этот игрок в партии.
 pub struct Letter {
@@ -61,9 +61,10 @@ impl Outbox {
         // Дорога бывает и другой, чем в начале: прежняя лучшая задержка понемногу забывается.
         self.calm = (self.calm * 1.002).min(l.rtt);
         // Задержка выросла — пакеты где-то копятся. Ждать потерь нельзя: их первым почувствует ввод.
-        self.pace = if l.rtt > self.calm * 1.5 + 0.05 { (self.pace * 0.9).max(LEAST) } else { (self.pace + 12.0).min(FULL) };
+        self.pace = if l.rtt > self.calm * 1.5 + 0.05 { (self.pace * 0.85).max(LEAST) } else { (self.pace + 12.0).min(FULL) };
         self.spare = (self.spare + self.pace).min(2.0 * PIECE as f32);
-        while self.spare >= PIECE as f32 && l.waiting() + PIECE <= WINDOW && *at < self.data.len() {
+        let window = ((self.pace * crate::HZ as f32 * (self.calm + QUEUE)) as usize).max(3 * PIECE);
+        while self.spare >= PIECE as f32 && l.waiting() + PIECE <= window && *at < self.data.len() {
             let to = (*at + PIECE).min(self.data.len());
             l.push(&Ask::Piece(self.data[*at..to].to_vec()));
             *at = to;
