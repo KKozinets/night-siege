@@ -341,7 +341,7 @@ fn run(
     mut c: ResMut<Controls>,
     mut screen: ResMut<Screen>,
     (mut hud, mut guide, mut point, mut picked, mut focus, mut drag, mut bare): (ResMut<Hud>, ResMut<Guide>, ResMut<Point>, ResMut<Picked>, ResMut<Focus>, ResMut<crate::drag::Drag>, Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>),
-    (chunks, afar, rays): (Res<Chunks>, Res<crate::afar::Afar>, Res<crate::trace::Rays>),
+    (chunks, afar, horizon, rays): (Res<Chunks>, Res<crate::afar::Afar>, Res<crate::horizon::Horizon>, Res<crate::trace::Rays>),
     mut eye: Single<&mut Camera, With<Eye>>,
     (busy, mut parade, mut moves, mut keys): (Query<(), With<Screenshot>>, ResMut<Parade>, ResMut<Moves>, ResMut<ButtonInput<KeyCode>>),
     mut quit: MessageWriter<Quit>,
@@ -393,7 +393,7 @@ fn run(
     };
     if shot.look { keys.press(KeyCode::KeyQ) } else { keys.release(KeyCode::KeyQ) }
     // Чанки вокруг нового места ставятся в очередь на следующий кадр. Пока их нет, рисовать незачем.
-    let ready = q.asked || chunks.settled() && rays.ready() && (shot.stage.film.is_none() || afar.ready());
+    let ready = q.asked || chunks.settled() && rays.ready() && (shot.stage.film.is_none() || afar.ready() && horizon.ready());
     eye.is_active = ready;
     if !ready {
         q.wait = Some(0);

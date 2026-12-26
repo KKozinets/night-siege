@@ -983,6 +983,9 @@ fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     if let Some(f) = p.game.flight {
         l.push(&Msg::Takeoff(f));
     }
+    if let Some(s) = p.game.fate() {
+        l.push(&Msg::End(s));
+    }
     if let Some(s) = p.game.summary() {
         l.push(&Msg::End(s));
     }
@@ -1018,9 +1021,14 @@ impl Party {
         // Чужие неполные секунды на клавише никому не нужны, шлём только принятые просьбы.
         if let Some(f) = g.flight.filter(|_| !self.ended) {
             let asked = (0..sim::MAX_PLAYERS).filter(|k| f.voted(*k)).count();
+            let first = self.flight.is_none();
             if self.flight.is_none_or(|w| w.1 != asked || f.t - w.0 > 2.0) {
                 self.flight = Some((f.t, asked));
                 common.push(Msg::Takeoff(f));
+            }
+            // Итог уходит вместе с началом сцены: кто потеряет создателя, досмотрит её сам.
+            if first {
+                common.extend(g.fate().map(Msg::End));
             }
         }
         let story = g.story_view();

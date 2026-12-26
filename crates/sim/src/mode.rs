@@ -143,15 +143,22 @@ impl Game {
 
     /// Итог, когда партия кончилась.
     pub fn summary(&self) -> Option<Summary> {
-        Some(Summary {
+        self.end.map(|e| self.account(e))
+    }
+    /// Итог, который будет после финальной сцены. Пока она идёт, партия стоит, поэтому он известен с её первой секунды.
+    pub fn fate(&self) -> Option<Summary> {
+        self.flight.map(|_| self.account(End::Won))
+    }
+    fn account(&self, end: End) -> Summary {
+        Summary {
             setup: self.setup,
-            end: self.end?,
+            end,
             lived: self.lived,
             day: self.day,
             kills: self.kills(),
             searched: self.opened.len(),
             players: self.players.iter().enumerate().map(|(k, p)| Fate { flown: self.story.flown.get(k).is_some_and(|f| *f), lived: p.fell.unwrap_or(self.lived), kills: p.kills, cause: p.health.cause.filter(|_| p.down) }).collect(),
-        })
+        }
     }
 
     /// Ход времени: секунды партии, часы и календарь.

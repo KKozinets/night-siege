@@ -18,6 +18,8 @@ pub struct Prep {
     pub arm: bool,
     /// В осаде не стоять у винта, а водить толпу вокруг самолёта и стрелять.
     pub circle: bool,
+    /// Сначала в главный участок полиции за автоматом и патронами: он отмечен на карте, и письмо советует начать с него.
+    pub police: bool,
 }
 
 pub struct Pilot {
@@ -120,6 +122,18 @@ impl Pilot {
         boxes.map(|b| b.0).filter(|c| (!g.opened.contains(c) || left(c)) && !self.shut.contains(c)).min_by(|a, b| dist(mid(*a), me.p).total_cmp(&dist(mid(*b), me.p)))
     }
 
+    /// Следующий шкаф главного участка. None — автомат и патроны есть или брать там больше нечего.
+    fn arsenal(&self, g: &Game, k: usize) -> Option<Cell> {
+        let me = &g.players[k];
+        if !self.prep.police || me.has(Item::Rifle) > 0 && me.has(Item::Ammo545) >= ENOUGH / g.players.iter().filter(|p| p.up()).count().max(1) as u32 {
+            return None;
+        }
+        let r = g.c.police()?.r;
+        let left = |c: &Cell| g.loot.get(c).is_some_and(|v| v.iter().any(|i| *i == Item::Rifle && me.has(Item::Rifle) == 0 || matches!(i, Item::Ammo545 | Item::Vest)));
+        let boxes = g.c.boxes.iter().map(|b| b.0).filter(|c| r.has(c[0], c[2]) && g.c.w.get(*c) == B::Locker);
+        boxes.filter(|c| (!g.opened.contains(c) || left(c)) && !self.shut.contains(c)).min_by(|a, b| dist(mid(*a), me.p).total_cmp(&dist(mid(*b), me.p)))
+    }
+
     /// Ближний ящик, где ещё лежит ключ от оружейной.
     fn key(&self, g: &Game, k: usize) -> Option<Cell> {
         let me = g.players[k].p;
@@ -140,6 +154,16 @@ impl Pilot {
             Stage::Board => Some(Errand { at: hull, reach: HAND, how: How::Stay, hot: true }),
             _ if g.time < self.prep.stock => None,
             _ => {
+                if let Some(c) = self.arsenal(g, k).filter(|_| !brings) {
+                    self.want = None;
+                    if self.scout.there() && self.held.is_none_or(|h| h.0 != c) {
+                        self.held = Some((c, g.time));
+                    }
+                    if self.scout.lost > 5 || self.held.is_some_and(|h| h.0 == c && g.time - h.1 > 25.0) {
+                        self.shut.push(c);
+                    }
+                    return do_it(core(c), How::Hold);
+                }
                 if self.want.is_none_or(|w| !v.marks.contains(&w)) || mates.iter().flatten().any(|m| Some(*m) == self.want) {
                     self.want = self.relic(g, k, &v, mates);
                 }
@@ -250,7 +274,7 @@ impl Pilot {
         let me = &g.players[k];
         let take = match self.want {
             Some(w) => flat(mid(w.1), me.p) < 6.0 && me.room(&g.rules) - me.litres(&g.rules) < g.rules.item(item_of(w.0)).l,
-            None => g.stage() == Stage::Clear && self.armory(g, k).is_some_and(|c| flat(core(c), me.p) < 6.0) && me.room(&g.rules) - me.litres(&g.rules) < if me.has(Item::Rifle) > 0 { 2.0 } else { g.rules.item(Item::Rifle).l + 1.0 },
+            None => (g.stage() == Stage::Clear).then(|| self.armory(g, k)).flatten().or_else(|| self.arsenal(g, k)).is_some_and(|c| flat(core(c), me.p) < 6.0) && me.room(&g.rules) - me.litres(&g.rules) < if me.has(Item::Rifle) > 0 { 2.0 } else { g.rules.item(Item::Rifle).l + 1.0 },
         };
         if take {
             let kept = |i: Item| Some(i) == me.weapon || matches!(i, Item::Bandage | Item::Medkit | Item::Backpack | Item::Magneto | Item::Jacket | Item::Vest | Item::Rifle | Item::Ammo545);
