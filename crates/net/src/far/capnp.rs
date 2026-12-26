@@ -90,7 +90,7 @@ pub fn register(p: &Pass, client: [u8; 16], tries: u8) -> Vec<u8> {
     m.bytes(args + 2, &p.tunnel);
     let options = m.object(args + 3, 1, 2);
     m.put(options * 8 + 2, &[tries]);
-    let info = m.object(options, 0, 4);
+    let info = m.object(options + 1, 0, 4);
     m.bytes(info, &client);
     m.text(info + 2, concat!("night-siege ", env!("CARGO_PKG_VERSION")));
     m.text(info + 3, concat!("night-siege_", env!("CARGO_PKG_VERSION")));
