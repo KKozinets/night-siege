@@ -353,7 +353,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     // Лепка всех нарядов занимает доли секунды, если разложить её по ядрам.
     // Телефону хватает одного наряда на особый вид: каждый — это лишние мегабайты.
     let phone = crate::canvas::phone();
-    let clay = [0, 1].map(|k| std::thread::spawn(move || palms::model(k, palms::Look { skin: grasp::SKIN, glove: true, bare: true }, if phone { 0.0078 } else { 0.0046 })));
+    let clay = [0, 1].map(|k| std::thread::spawn(move || palms::model(k, palms::Look { skin: grasp::SKIN, glove: true, bare: false }, if phone { 0.0078 } else { 0.0046 })));
     let twin = |k: usize| crate::canvas::phone() && (HURT..PEOPLE).contains(&k) && (k - HURT) % 2 == 1;
     let done: Vec<_> = std::thread::scope(|s| {
         let jobs: Vec<_> = (0..SETS).filter(|&k| !twin(k)).map(|k| s.spawn(move || figure::body(k).map(|parts| parts.map(|p| p.mesh())))).collect();
@@ -1413,6 +1413,24 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             let who = if s.breed.is_none() { Who::Person(90 + 4 * k as usize) } else { Who::Body(SHOW + 26 * k) };
             show(who, breed, p, false, None, 0.0, Some(Act { what: s.act, pace, until: s.from + s.gap * k as f32 }), &mut c.all, &mut commands, &mut places);
         }
+    } else if parade.0 >= KINDS + 8 {
+        // Люди за делом, вплотную: оружие, еда, лечение, ноша.
+        use sim::Job::{Reload, Use};
+        let me = &now.people[s.me()];
+        let turn = Quat::from_rotation_y(me.yaw);
+        let arm = |i: Item| Busy { weapon: Some(i), ..default() };
+        let act = |i: Item, t: f32| Busy { act: Some((Use(i), t, s.secs(i))), ..default() };
+        let bear = |i: Item| Busy { thing: Some(i), ..default() };
+        let hit = |i: Item, t: f32| Busy { swing: Some(Swing { t, lead: 0.2, full: 0.7, far: -0.7, ..default() }), ..arm(i) };
+        let all = match parade.0 - KINDS {
+            8 => [Busy { aim: 1.0, ..arm(Item::Rifle) }, Busy { act: Some((Reload, 0.45, 2.5)), ..arm(Item::Rifle) }, act(Item::Water, 0.5), act(Item::Can, 0.6), act(Item::Bandage, 0.5), Busy { draw: 1.0, ..arm(Item::SportBow) }],
+            9 => [arm(Item::Knife), arm(Item::Shotgun), bear(Item::Fuel), bear(Item::Bread), bear(Item::Boards), arm(Item::Pistol)],
+            _ => [hit(Item::Axe, 0.02), hit(Item::Axe, 0.2), hit(Item::Machete, 0.05), hit(Item::Machete, 0.2), hit(Item::Sledge, 0.1), Busy { weapon: None, ..hit(Item::Knife, 0.2) }],
+        };
+        for (k, b) in all.into_iter().enumerate() {
+            let p = Pose { at: Vec3::from(me.p) + turn * Vec3::new((k as f32 - 2.5) * 0.85, 0.0, -2.1), yaw: me.yaw + PI + 0.45, pitch: 0.0, reach: false, prey: None, flat: false, crawl: false, blow: 0.0, walk: 0.0, crouch: false, stun: false, alive: true, breed: Breed::Plain, lame: false, asleep: false, rung: None, ledge: false, show: acting::show(&b), armed: b.weapon, seed: k as u32, time: k as f32 };
+            show(Who::Person(90 + k), Breed::Plain, p, false, b.weapon, 0.0, None, &mut c.all, &mut commands, &mut places);
+        }
     } else if parade.0 >= KINDS {
         // Все виды в ряд за одним делом: стоят, идут, гонятся, лезут в окно, висят на лестнице.
         let me = &now.people[s.me()];
@@ -1775,9 +1793,10 @@ mod tests {
     /// Кисть приходит в заданную точку, куда бы ни тянулись.
     #[test]
     fn hand_reaches() {
+        const LOW: f32 = 0.29;
         for to in [Vec3::new(0.1, -0.1, -0.35), Vec3::new(-0.2, 0.2, -0.3), Vec3::new(0.0, -0.5, 0.05)] {
-            let (a, b) = arm_to(to, Vec3::new(0.6, -1.0, 0.1));
-            let got = a * (Vec3::NEG_Y * ARM + b * (Vec3::NEG_Y * GRIP));
+            let (a, b) = arm_to(to, Vec3::new(0.6, -1.0, 0.1), LOW);
+            let got = a * (Vec3::NEG_Y * ARM + b * (Vec3::NEG_Y * LOW));
             assert!(got.distance(to) < 0.01, "{to} {got}");
         }
     }

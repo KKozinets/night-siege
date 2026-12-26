@@ -269,10 +269,12 @@ impl Dress {
             if self.blind {
                 continue;
             }
-            // Надбровный валик к вискам и скула.
-            l.rod([s * 0.012, 0.1735, -0.0815], [s * 0.050 * wide, 0.1765, -0.056], 0.0075, 0.0070, 0.010, skin);
-            let gaunt = if dead { 1.0 } else { 0.6 };
-            l.rod([s * 0.033, 0.1375, -0.0705], [s * 0.066 * wide, 0.146, -0.022], 0.0075 * gaunt + 0.003, 0.0070, 0.020, skin);
+            // Надбровный валик к вискам и скула: у мёртвых кожа обтянула кости, у живых они едва видны.
+            let brow = if dead { 0.0075 } else if self.woman() { 0.0040 } else { 0.0062 };
+            l.rod([s * 0.012, 0.1735, -0.0815], [s * 0.050 * wide, 0.1765, -0.056], brow, brow * 0.93, 0.012, skin);
+            if dead {
+                l.rod([s * 0.033, 0.1375, -0.0695], [s * 0.066 * wide, 0.146, -0.022], 0.0092, 0.0066, 0.022, skin);
+            }
             // Веки по той же дуге, что рисует материал лица.
             let globe = Vec3::new(s * 0.031, 0.1575, if dead { -0.062 } else { -0.0645 });
             let lid = |t: f32, high: f32| {
@@ -290,7 +292,9 @@ impl Dress {
             }
             // Мешок под глазом и складка от носа ко рту.
             l.rod([s * 0.020, 0.1455, -0.0790], [s * 0.043, 0.1470, -0.0690], 0.0030, 0.0026, 0.006, skin);
-            l.rod([s * 0.0150, 0.1225, -0.0790], [s * 0.0310, 0.1005 - jaw * 0.4, -0.0600], 0.0042, 0.0050, 0.015, skin);
+            if dead {
+                l.rod([s * 0.0150, 0.1225, -0.0790], [s * 0.0310, 0.1005 - jaw * 0.4, -0.0600], 0.0042, 0.0050, 0.015, skin);
+            }
             l.cut([s * 0.0060, 0.1185, -0.0930], [0.0036, 0.0030, 0.0055], 0.0015, skin.dim(0.25));
         }
         if dead {
@@ -341,13 +345,13 @@ impl Dress {
             return;
         }
         let (long, count) = match self.hair.0 {
-            Hair::Long => (0.095, 900),
-            Hair::Tail => (0.050, 700),
-            Hair::Short => (0.036, 800),
+            Hair::Long => (0.090, 1500),
+            Hair::Tail => (0.046, 1100),
+            Hair::Short => (0.030, 1200),
             Hair::Ushanka(_) => (0.016, 700),
             _ => (0.024, 420),
         };
-        let mess = if self.alive { 0.35 } else { 0.8 };
+        let (mess, stray) = if self.alive { (0.20, 0.09) } else { (0.55, 0.20) };
         for k in 0..count {
             let r = |n: f32| noise(Vec3::new(k as f32 * 1.713 + n * 31.7, self.seed * 3.1 + n, k as f32 * 0.379));
             let v = hairy[(k * 7919 + self.seed as usize * 131) % hairy.len()];
@@ -368,8 +372,8 @@ impl Dress {
                 let n = (up + d * 0.15).normalize();
                 rows.push([s.push(p - w, n, tone.dim(0.7 + 0.4 * t)), s.push(p + w, n, tone.dim(0.7 + 0.4 * t))]);
                 // Прядь чуть отстаёт от головы и клонится вниз.
-                p += (d + up * (0.34 * (1.0 - t) + 0.10)).normalize() * len / 3.0;
-                d = (d - Vec3::Y * 0.22).normalize();
+                p += (d + up * (stray * (1.0 - t) + 0.015)).normalize() * len / 3.0;
+                d = (d - Vec3::Y * 0.38 - up * 0.10).normalize();
             }
             for j in 0..3 {
                 let ([a, b], [c, e]) = (rows[j], rows[j + 1]);

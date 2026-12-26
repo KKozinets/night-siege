@@ -83,7 +83,11 @@ pub fn show(b: &Busy) -> Show {
             });
             return Show { hands, tool: None, goods: default(), id: 3000 };
         }
-        let Some((i, (f, t, lid))) = b.thing.and_then(|i| Some((i, usage::carry(i)?))) else { return Show::default() };
+        let Some((i, (mut f, mut t, lid))) = b.thing.and_then(|i| Some((i, usage::carry(i)?))) else { return Show::default() };
+        // Со стороны вещь несут ниже, чем её видно своими глазами. Висящее на ручке висит в опущенной руке.
+        let off = if f.at.y - t.translation.y > 0.10 { Vec3::new(0.27, -0.72, -0.14) - f.at } else { Vec3::new(0.03, -0.13, 0.03) };
+        f.at += off;
+        t.translation += off;
         return Show { hands: [None, Some(f)], tool: None, goods: few([(Thing::Body(i), t)].into_iter().chain(lid.then_some((Thing::Lid(i), t)))), id: tag };
     };
     let grips = grips(i);
@@ -105,7 +109,11 @@ pub fn show(b: &Busy) -> Show {
     let long = crate::arms::support(i).is_some();
     let ready = if bow(i) { Transform::from_xyz(-0.14, -0.42, -0.44).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.25, -0.35, -0.75)) } else if long { Transform::from_xyz(0.13, -0.36, -0.30).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.50, -0.42, 0.10)) } else { Transform::from_xyz(0.05, -0.36, -0.40).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.12, -0.62, 0.0)) };
     let up = b.aim.max(if bow(i) { b.draw } else { 0.0 }).clamp(0.0, 1.0);
-    let to = aimed(i);
+    // Приклад у плеча, щека рядом с ним: точно у глаз оружие закрыло бы лицо.
+    let mut to = aimed(i);
+    if !bow(i) {
+        to.translation += if long { Vec3::new(0.035, -0.055, -0.07) } else { Vec3::new(0.0, -0.03, 0.0) };
+    }
     let mut tool = Transform::from_translation(ready.translation.lerp(to.translation, up)).with_rotation(ready.rotation.slerp(to.rotation, up));
     if bow(i) {
         // Правая тянет тетиву к щеке, без дела висит вдоль тела.
@@ -117,7 +125,7 @@ pub fn show(b: &Busy) -> Show {
         return Show { hands: hold(tool), tool: Some(tool), goods: default(), id: tag };
     };
     // Перезарядка: оружие у груди, левая ходит за магазином или патроном.
-    let r = Transform { translation: rest(Some(i)).translation + Vec3::new(-0.05, -0.05, 0.02), ..rest(Some(i)) };
+    let r = Transform { translation: rest(Some(i)).translation + Vec3::new(-0.03, -0.17, -0.06), ..rest(Some(i)) };
     tool = usage::handling(i, done).map_or(Transform { rotation: Quat::from_euler(EulerRot::YXZ, 0.30, 0.30, 0.40) * r.rotation, ..r }, |h| Transform { translation: r.translation + h.translation, rotation: h.rotation * r.rotation, scale: Vec3::ONE });
     let l = loading(i, done, false);
     let mut hands = hold(tool);
