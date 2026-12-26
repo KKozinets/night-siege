@@ -2,10 +2,16 @@
 //! Лепит части `figure`, здесь только движение.
 use crate::{
     Phase,
+    acting::{self, Busy, Show},
     blocks::full,
-    figure::{self, ARM, BLIND, BODY, CALF, FRESH, GRIP, HEAVY, HIP, HURT, LEG, LODS, NECK, PARTS, PEOPLE, POLICE, Part, ROT, SETS, SHARP, SOLDIER, SHOULDER, SPINE, THIGH},
+    figure::{self, ARM, BLIND, BODY, CALF, FRESH, HEAVY, HIP, HURT, LEG, LODS, NECK, PARTS, PEOPLE, POLICE, Part, ROT, SETS, SHARP, SOLDIER, SHOULDER, SPINE, THIGH},
+    grasp::{self, Fist, Swing},
     look::{ModelSkin, tag},
+    motion::Blend,
+    palms::{self, Pose as Fingers, WRIST},
     session::{Session, melee},
+    shapes::{Solid, Stuff},
+    usage::{self, Thing},
 };
 use bevy::{
     camera::visibility::RenderLayers,
@@ -69,6 +75,10 @@ struct Figure {
     /// Место, где труп улёгся и больше не меняется: позу ему заново не считаем.
     still: Option<[f32; 3]>,
     held: Entity,
+    /// Кисти людей: отдельно от предплечья, чтобы гнулись запястья. Рядом — какая сетка сейчас стоит.
+    palms: Option<[(Entity, Handle<Mesh>); 2]>,
+    /// Еда, бинт и прочее, что видно в руках кроме оружия.
+    goods: Vec<(Thing, Entity)>,
     /// Лужа крови под убитым: появляется, когда тело легло, и растекается.
     pool: Option<Entity>,
     spill: f32,
@@ -138,6 +148,17 @@ struct Motion {
     /// Фаза партии в прошлом кадре и сколько ещё ломают.
     walk: f32,
     pound: f32,
+    /// Руки человека: насколько каждая занята делом, а не висит, где сейчас кисть и вещь, какой по счёту удар и сколько он длится.
+    busy: [f32; 2],
+    fists: [Option<Fist>; 2],
+    wrists: [Blend; 2],
+    tool: Option<Transform>,
+    pass: Blend,
+    count: usize,
+    /// Оружие поднято к глазам, 0..1; отдача выстрела; сколько оставалось до следующего в прошлом кадре.
+    raise: f32,
+    kick: f32,
+    left: f32,
     /// Кадров с появления: первые позы ставим сразу, иначе старые трупы падали бы заново.
     age: u32,
 }
@@ -160,7 +181,7 @@ struct Foot {
 
 impl Motion {
     fn new(at: Vec3, phase: f32) -> Self {
-        Motion { was: at, phase, feet: [Foot::default(); 2], vel: Vec2::ZERO, pace: 0.0, slope: 0.0, run: 0.0, hip: HIP, sway: 0.0, swing: 0.0, push: 0.0, yaw: f32::NAN, turn: 0.0, side: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hang: 0.0, over: 0.0, rise: 0.0, walk: phase, pound: 0.0, age: 0 }
+        Motion { was: at, phase, feet: [Foot::default(); 2], vel: Vec2::ZERO, pace: 0.0, slope: 0.0, run: 0.0, hip: HIP, sway: 0.0, swing: 0.0, push: 0.0, yaw: f32::NAN, turn: 0.0, side: 0.0, look: Vec2::ZERO, stride: 0.0, reach: 0.0, fall: 0.0, low: 0.0, follow: 0.0, jolt: 0.0, blow: 0.0, hang: 0.0, over: 0.0, rise: 0.0, walk: phase, pound: 0.0, busy: [0.0; 2], fists: [None; 2], wrists: default(), tool: None, pass: default(), count: 0, raise: 0.0, kick: 0.0, left: 0.0, age: 0 }
     }
 }
 
@@ -170,8 +191,36 @@ struct Wardrobe {
     sets: Vec<[[Handle<Mesh>; PARTS]; LODS]>,
     /// Оружие в руке, по номеру предмета.
     arms: Vec<Option<Handle<Mesh>>>,
+    /// Вещи в руках: еда, бутылка, бинт.
+    goods: HashMap<Thing, Handle<Mesh>>,
     pools: [Handle<Mesh>; 3],
     spot: (Handle<Mesh>, Handle<StandardMaterial>),
+}
+
+/// Кисти людей. Слеплены один раз, а в каждую нужную позу сгибаются, когда она впервые понадобилась.
+#[derive(Resource)]
+struct Palms {
+    clay: [(Solid, Vec<([u16; 4], [f32; 4])>); 2],
+    ready: Vec<(usize, usize, Fingers, Handle<Mesh>)>,
+}
+/// Больше разных поз кисти не нужно: дальше берётся ближайшая.
+const POSES: usize = 120;
+impl Palms {
+    fn ask(&mut self, set: usize, k: usize, pose: &Fingers, meshes: &mut Assets<Mesh>) -> Handle<Mesh> {
+        let far = |p: &Fingers| p.0.iter().zip(&pose.0).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        let best = self.ready.iter().filter(|r| (r.0, r.1) == (set, k)).map(|r| (far(&r.2), &r.3)).min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((d, m)) = best && (d < 0.22 || self.ready.len() >= POSES) {
+            return m.clone();
+        }
+        let mut s = palms::posed(k, &self.clay[k], pose);
+        let skin = figure::skin(set);
+        for i in s.ink.iter_mut().filter(|i| i.stuff == Stuff::Flesh) {
+            i.color = std::array::from_fn(|c| i.color[c] * skin[c] / grasp::SKIN.color[c]);
+        }
+        let m = meshes.add(s.raw());
+        self.ready.push((set, k, *pose, m.clone()));
+        m
+    }
 }
 
 #[derive(Resource, Default)]
@@ -304,6 +353,18 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     // Лепка всех нарядов занимает доли секунды, если разложить её по ядрам.
     // Телефону хватает одного наряда на особый вид: каждый — это лишние мегабайты.
     let phone = crate::canvas::phone();
+    let clay = [0, 1].map(|k| {
+        std::thread::spawn(move || {
+            let (mut solid, skin) = palms::model(k, palms::Look { skin: grasp::SKIN, glove: true, bare: false }, if phone { 0.0078 } else { 0.0046 });
+            // Кисть кончается у запястья: дальше рукав, и при сгибе из него ничего не должно торчать.
+            for v in &mut solid.at {
+                let over = (v.y - WRIST.y - 0.004).max(0.0);
+                let k = 1.0 / (1.0 + over * 60.0);
+                *v = Vec3::new(v.x * k, v.y - over * 0.92, v.z * k);
+            }
+            (solid, skin)
+        })
+    });
     let twin = |k: usize| crate::canvas::phone() && (HURT..PEOPLE).contains(&k) && (k - HURT) % 2 == 1;
     let done: Vec<_> = std::thread::scope(|s| {
         let jobs: Vec<_> = (0..SETS).filter(|&k| !twin(k)).map(|k| s.spawn(move || figure::body(k).map(|parts| parts.map(|p| p.mesh())))).collect();
@@ -322,8 +383,10 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
         sets,
         spot: (meshes.add(Rectangle::new(1.0, 1.0)), mats.add(spot)),
         pools: [0.0, 1.0, 2.0].map(|k| meshes.add(figure::pool(k).mesh())),
+        goods: usage::models().into_iter().map(|(t, b)| (t, meshes.add(crate::shapes::model(&b)))).collect(),
         arms: ALL_ITEMS.iter().map(|i| crate::arms::weapon(*i).map(|b| meshes.add(crate::shapes::model(&b)))).collect(),
     });
+    commands.insert_resource(Palms { clay: clay.map(|j| j.join().expect("лепка кисти")), ready: vec![] });
 }
 
 /// Наряд тела с этим номером.
@@ -388,9 +451,16 @@ fn spawn(commands: &mut Commands, w: &Wardrobe, skin: &ModelSkin, who: Who, bree
         commands.entity(id(Head)).add_child(lamp);
     }
     let held = commands.spawn((Transform::default(), Visibility::Hidden)).id();
-    commands.entity(id(ForeR)).add_child(held);
+    commands.entity(id(Chest)).add_child(held);
+    let palms = person.map(|_| {
+        [ForeL, ForeR].map(|p| {
+            let e = commands.spawn((MeshMaterial3d(skin.0.clone()), MeshTag::default(), Transform::default(), Visibility::default())).id();
+            commands.entity(id(p)).add_child(e);
+            (e, Handle::default())
+        })
+    });
     let root = commands.spawn((Transform::default(), Visibility::default())).add_child(id(Pelvis)).id();
-    Figure { root, parts, feet: None, shade: None, still: None, held, pool: None, spill: 0.0, spot: None, owed: 0.0, rest: false, weapon: None, set, lod: LODS - 1, close: false, foot: None, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, m: Motion::new(at, phase) }
+    Figure { root, parts, feet: None, shade: None, still: None, held, palms, goods: vec![], pool: None, spill: 0.0, spot: None, owed: 0.0, rest: false, weapon: None, set, lod: LODS - 1, close: false, foot: None, hit: false, flash: 0.0, sky: -1.0, sky_to: 1.0, mark: u32::MAX, m: Motion::new(at, phase) }
 }
 
 /// Что фигура делает сейчас.
@@ -422,8 +492,9 @@ struct Pose {
     rung: Option<f32>,
     /// Перелезает подоконник или забор.
     ledge: bool,
-    gun: bool,
-    armed: bool,
+    /// Чем заняты руки человека, в осях его глаз, и какая рука держит вещь без точного места.
+    show: Show,
+    armed: Option<Item>,
     seed: u32,
     time: f32,
 }
@@ -476,8 +547,11 @@ fn ankle(pitch: f32) -> Vec3 {
 struct Joints {
     turn: [Quat; PARTS],
     hip: Vec3,
-    /// Поворот ружья в кисти, чтобы ствол смотрел туда же, куда глаза.
-    gun: Option<Quat>,
+    /// Кисти в осях предплечий.
+    palms: [Quat; 2],
+    /// Оси глаз и оружие в осях груди.
+    eye: Transform,
+    tool: Option<Transform>,
 }
 
 /// Своё случайное число тела по номеру свойства, 0..1.
@@ -486,11 +560,11 @@ fn trait_of(seed: u32, k: u32) -> f32 {
     ((h ^ (h >> 15)) & 0xFFFF) as f32 / 65535.0
 }
 
-/// Плечо и предплечье, чтобы кисть пришла в точку to от плеча. Локоть уходит в сторону pole.
-fn arm_to(to: Vec3, pole: Vec3) -> (Quat, Quat) {
-    let len = to.length().clamp(0.12, ARM + GRIP - 0.01);
+/// Плечо и предплечье, чтобы его точка на расстоянии low от локтя пришла в точку to от плеча. Локоть уходит в сторону pole.
+fn arm_to(to: Vec3, pole: Vec3, low: f32) -> (Quat, Quat) {
+    let len = to.length().clamp(0.12, ARM + low - 0.004);
     let dir = to.normalize_or(Vec3::NEG_Y);
-    let a = ((ARM * ARM + len * len - GRIP * GRIP) / (2.0 * ARM * len)).clamp(-1.0, 1.0).acos();
+    let a = ((ARM * ARM + len * len - low * low) / (2.0 * ARM * len)).clamp(-1.0, 1.0).acos();
     let side = (pole - dir * pole.dot(dir)).normalize_or(Vec3::X);
     let elbow = (dir * a.cos() + side * a.sin()) * ARM;
     // Предплечье сгибается вокруг X, поэтому ось X плеча смотрит поперёк сгиба.
@@ -510,7 +584,7 @@ fn joints(f: &Motion, p: &Pose, tall: Vec3) -> Joints {
     use Part::*;
     let r = |k: u32| trait_of(p.seed, k);
     let mut t = [Quat::IDENTITY; PARTS];
-    let mut hold = None;
+    let mut palm = [Quat::IDENTITY; 2];
     let rx = Quat::from_rotation_x;
     let up = 1.0 - f.fall;
     let run = f.run;
@@ -558,6 +632,10 @@ fn joints(f: &Motion, p: &Pose, tall: Vec3) -> Joints {
     let tic = if p.alive || p.reach || p.asleep { 0.0 } else { ((p.time * 0.37 + r(9) * 9.0).fract() * 14.0 - 13.0).max(0.0) * 0.35 * (p.time * 31.0).sin() };
     t[Head as usize] = Quat::from_euler(EulerRot::YXZ, (sway * 0.12 * calm * if p.alive { 0.4 } else { 1.0 } + tic + scan + f.look.x * 0.75) * up, (nod + gape + f.look.y) * up, tilt * (1.0 - 0.7 * f.reach) * up);
 
+    // Глаза человека в осях груди: корпус качается, а взгляд и ствол смотрят, куда надо. Отдача толкает всё назад.
+    let look = (t[Pelvis as usize] * t[Chest as usize]).inverse() * rx(p.pitch + 0.10 * f.kick);
+    let eye = Transform::from_translation(Vec3::new(0.0, NECK + 0.150, -0.045) + look * Vec3::new(0.012 * f.swing, 0.0, 0.035 * f.kick + 0.010 * f.swing.abs())).with_rotation(look);
+
     for k in 0..2 {
         let s = if k == 0 { -1.0f32 } else { 1.0 };
         // Руки: болтаются в такт противоположной ноге, у погони вытянуты вперёд вразнобой.
@@ -566,8 +644,8 @@ fn joints(f: &Motion, p: &Pose, tall: Vec3) -> Joints {
         // У свежего руки ходят в такт, как у живого.
         let quick = p.alive || p.breed == Breed::Fresh;
         let lame = if quick { 0.0 } else { lame };
-        let hang = Quat::from_euler(EulerRot::ZXY, s * (0.10 + 0.08 * lame + 0.10 * run + 0.30 * own.wide), swing * (0.32 + 0.45 * run) * (1.0 - 0.6 * lame) + hunch * 0.5 + if p.alive { 0.06 } else { 0.12 }, 0.0);
-        let elbow = 0.22 + 0.5 * lame * hunch * 2.0 + run * if quick { 1.15 } else { 0.3 } + 0.12 * swing.max(0.0);
+        let hang = Quat::from_euler(EulerRot::ZXY, s * (0.10 + 0.08 * lame + 0.10 * run + 0.30 * own.wide), swing * (0.32 + if quick { 0.62 } else { 0.45 } * run) * (1.0 - 0.6 * lame) + hunch * 0.5 + if p.alive { 0.06 } else { 0.12 } - if quick { 0.24 * run } else { 0.0 }, 0.0);
+        let elbow = 0.22 + 0.5 * lame * hunch * 2.0 + run * if quick { 1.30 + 0.25 * swing } else { 0.3 } + 0.12 * swing.max(0.0);
         let first = if (side > 0.0) == (k == 1) { 1.0 } else { 0.0 };
         let paw = (p.time * (2.3 + r(12)) + k as f32 * 2.1 + r(13) * TAU).sin();
         let high = 1.28 - 0.38 * lame + 0.13 * paw + lean * 0.8;
@@ -576,10 +654,10 @@ fn joints(f: &Motion, p: &Pose, tall: Vec3) -> Joints {
         let claw = Quat::from_euler(EulerRot::ZXY, s * (0.06 + 0.16 * lame), high + hit, -s * 0.12);
         let grab = 0.42 + 0.35 * lame + 0.12 * paw + 0.75 * wind - 0.25 * strike;
         let (mut a, mut b) = (hang.slerp(claw, f.reach), elbow + (grab - elbow) * f.reach);
-        if p.alive && !p.gun {
+        if p.alive && f.busy[k] < 0.5 {
             // Удар человека: оружие уходит за плечо, к касанию рука распрямляется вперёд, потом опускается к другому боку.
             let part = if k == 1 { 1.0 } else { 0.35 };
-            b += if p.armed && k == 1 { 0.55 } else { 0.0 };
+            b += if p.armed.is_some() && k == 1 { 0.45 } else { 0.0 };
             if p.blow > 0.0 {
                 let up = soft((p.blow / 0.55).min(1.0));
                 let hit = soft(((p.blow - 0.55) / 0.45).clamp(0.0, 1.0));
@@ -615,19 +693,36 @@ fn joints(f: &Motion, p: &Pose, tall: Vec3) -> Joints {
         }
         t[ArmL as usize + k] = a.slerp(Quat::IDENTITY, f.fall);
         t[ForeL as usize + k] = rx(b * up);
-        if p.gun && up > 0.5 && f.hang < 0.5 {
-            // Ружьё у плеча: правая кисть на рукояти, левая на цевье.
-            let aim = Quat::from_rotation_x(p.pitch + lean * 0.75);
-            let chest = Vec3::new(s * SHOULDER[0], SHOULDER[1], 0.0);
-            let to = if k == 1 { Vec3::new(0.10, 0.27, -0.30) } else { Vec3::new(0.06, 0.29, -0.52) };
-            let to = aim * (to - Vec3::Y * 0.3) + Vec3::Y * 0.3 - chest;
-            let (u, l) = arm_to(to, Vec3::new(s * 0.6, -1.0, 0.1));
-            (t[ArmL as usize + k], t[ForeL as usize + k]) = (u, l);
-            if k == 1 {
-                hold = Some((u * l).inverse() * aim);
+        // Рука занята делом: кисть там, где её держит своя рука от первого лица, плечо и локоть подстраиваются.
+        let on = f.busy[k] * (1.0 - f.fall) * (1.0 - f.hang.max(f.over));
+        if let Some(h) = f.fists[k].filter(|_| on > 0.001) {
+            let turn = eye.rotation * h.turn;
+            let wrist = eye.transform_point(h.at) + turn * (WRIST - grasp::palm(k));
+            let (u, l) = arm_to(wrist - Vec3::new(s * SHOULDER[0], SHOULDER[1], 0.0), Vec3::new(s * 0.75, -1.0, 0.25), -WRIST.y);
+            let mut q = (u * l).inverse() * turn;
+            // Дальше этого запястье не гнётся.
+            let bend = (q * Vec3::Y).angle_between(Vec3::Y);
+            if bend > 1.1 {
+                q = Quat::IDENTITY.slerp(Quat::from_rotation_arc(q * Vec3::Y, Vec3::Y), (bend - 1.1) / bend) * q;
             }
+            let (a, b) = (ArmL as usize + k, ForeL as usize + k);
+            (t[a], t[b], palm[k]) = (t[a].slerp(u, on), t[b].slerp(l, on), palm[k].slerp(q, on));
         }
     }
+    // Оружие: там, где его показывает поза, а в опущенной руке — в кулаке.
+    let tool = p.armed.map(|i| {
+        let k = if grasp::bow(i) { 0 } else { 1 };
+        let s = if k == 0 { -1.0 } else { 1.0 };
+        let hand = Transform::from_xyz(s * SHOULDER[0], SHOULDER[1], 0.0).with_rotation(t[ArmL as usize + k]) * Transform::from_xyz(0.0, -ARM, 0.0).with_rotation(t[ForeL as usize + k]) * Transform::from_translation(WRIST).with_rotation(palm[k]) * Transform::from_translation(grasp::palm(k) - WRIST);
+        let grip = grasp::grips(i)[k].map_or(Transform::IDENTITY, |g| Transform::from_translation(g.at).with_rotation(g.turn));
+        let back = grip.rotation.inverse();
+        let held = hand * Transform::from_translation(back * -grip.translation).with_rotation(back);
+        let on = f.busy[k] * (1.0 - f.fall) * (1.0 - f.hang.max(f.over));
+        f.tool.map_or(held, |to| {
+            let to = eye * to;
+            Transform::from_translation(held.translation.lerp(to.translation, on)).with_rotation(held.rotation.slerp(to.rotation, on))
+        })
+    });
 
     // Ноги: стопа стоит там, где её поставили, бедро и колено сгибаются под неё.
     let body = t[Pelvis as usize];
@@ -715,14 +810,16 @@ fn joints(f: &Motion, p: &Pose, tall: Vec3) -> Joints {
             }
         }
     }
-    Joints { turn: t, hip: seat, gun: hold }
+    Joints { turn: t, hip: seat, palms: palm, eye, tool }
 }
 
 /// Куда поставить фигуру и её части.
 struct Placed {
     root: Transform,
     parts: [Transform; PARTS],
-    gun: Option<Quat>,
+    palms: [Transform; 2],
+    eye: Transform,
+    tool: Option<Transform>,
 }
 
 /// Ноги: стоящая стопа держится за землю, другая переносится вперёд, туда, где через мгновение окажется таз.
@@ -949,6 +1046,22 @@ fn pose(f: &mut Motion, p: &mut Pose, dt: f32, ground: &dyn Fn(Vec3) -> f32) -> 
     let hip = mix(if p.alive { 0.893 } else { 0.88 } - 0.015 * f.stride - 0.055 * f.run + if stands == [0.0; 2] { 0.05 * f.run } else { 0.0 }, 0.56, f.low);
     ease(&mut f.hip, hip, 16.0);
 
+    // Кисти и вещь ведёт дело; сменилось — переходят плавно.
+    let free = !p.flat && p.rung.is_none();
+    for k in 0..2 {
+        let to = p.show.hands[k].filter(|_| free);
+        ease(&mut f.busy[k], f32::from(u8::from(to.is_some())), if to.is_some() { 14.0 } else { 9.0 });
+        if let Some(h) = to {
+            if f.busy[k] < 0.05 || f.fists[k].is_none() {
+                f.wrists[k].forget();
+            }
+            let t = f.wrists[k].ease(p.show.id, Transform::from_translation(h.at).with_rotation(h.turn), 0.20, dt);
+            f.fists[k] = Some(Fist { at: t.translation, turn: t.rotation, pose: h.pose });
+        }
+    }
+    f.tool = p.show.tool.map(|t| f.pass.ease(p.show.id, t, 0.20, dt));
+    f.kick *= (-11.0 * dt).exp();
+
     let j = joints(f, p, size);
     // Нечётные падают ничком. Тело ложится серединой на прежнее место.
     let face_down = p.crawl || trait_of(p.seed, 14) >= 0.5;
@@ -970,7 +1083,7 @@ fn pose(f: &mut Motion, p: &mut Pose, dt: f32, ground: &dyn Fn(Vec3) -> f32) -> 
             Part::FootL | Part::FootR => Vec3::Y * -CALF,
         }
     };
-    Placed { root, parts: std::array::from_fn(|k| Transform::from_translation(place(k)).with_rotation(j.turn[k])), gun: j.gun }
+    Placed { root, parts: std::array::from_fn(|k| Transform::from_translation(place(k)).with_rotation(j.turn[k])), palms: j.palms.map(|q| Transform::from_translation(WRIST - q * WRIST).with_rotation(q)), eye: j.eye, tool: j.tool }
 }
 
 /// Стена за лестницей, на которой держится стоящий в p: куда к ней повернуться. None — стоит на полу.
@@ -1031,7 +1144,7 @@ pub fn sky_at(s: &Session, p: Vec3) -> f32 {
     best
 }
 
-fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardrobe>, Res<ModelSkin>, Res<crate::effects::News>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>, (parade, film, quality): (Res<Parade>, Res<crate::finale::Film>, Res<crate::quality::Quality>), views: Query<&ViewVisibility>, (mut tick, mut close, mut meshes): (Local<u32>, ResMut<Close>, ResMut<Assets<Mesh>>), sight: Single<(&GlobalTransform, &Projection), With<crate::player::Eye>>) {
+fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardrobe>, Res<ModelSkin>, Res<crate::effects::News>), time: Res<Time>, mut crowd: ResMut<Crowd>, mut places: Query<&mut Transform>, mut lamps: Query<(&Lamp, &mut SpotLight)>, (parade, film, quality): (Res<Parade>, Res<crate::finale::Film>, Res<crate::quality::Quality>), views: Query<&ViewVisibility>, (mut tick, mut close, mut meshes, mut palms): (Local<u32>, ResMut<Close>, ResMut<Assets<Mesh>>, ResMut<Palms>), sight: Single<(&GlobalTransform, &Projection), With<crate::player::Eye>>) {
     let dt = time.delta_secs();
     let now = s.now();
     // В финальной сцене рисуем её людей и толпу, а расстояния считаем от камеры.
@@ -1115,7 +1228,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
         let mark = tag(f.sky, f.flash, shade);
         if f.mark != mark.value {
             f.mark = mark.value;
-            for e in f.parts.into_iter().chain(f.feet.into_iter().flatten()).chain([f.held]) {
+            for e in f.parts.into_iter().chain(f.feet.into_iter().flatten()).chain([f.held]).chain(f.palms.iter().flatten().map(|p| p.0)).chain(f.goods.iter().map(|g| g.1)) {
                 commands.entity(e).insert(mark.clone());
             }
         }
@@ -1167,10 +1280,8 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
         if f.weapon != held {
             f.weapon = held;
             match held.and_then(|i| Some((i, w.arms[i as usize].clone()?))) {
-                Some((i, m)) => {
-                    // Ствол вдоль предплечья, клинок поперёк.
-                    let turn = if melee(i) { Quat::from_rotation_x(-0.25) } else { Quat::from_rotation_x(-FRAC_PI_2) };
-                    commands.entity(f.held).insert((Mesh3d(m), MeshMaterial3d(skin.0.clone()), Transform::from_xyz(0.0, -GRIP, 0.0).with_rotation(turn), Visibility::Inherited));
+                Some((_, m)) => {
+                    commands.entity(f.held).insert((Mesh3d(m), MeshMaterial3d(skin.0.clone()), Visibility::Inherited));
                 }
                 None => {
                     commands.entity(f.held).insert(Visibility::Hidden);
@@ -1225,8 +1336,41 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
         };
         set(f.root, placed.root);
         f.parts.into_iter().chain(f.feet.into_iter().flatten()).zip(placed.parts).for_each(|(e, t)| set(e, t));
-        if let Some(q) = placed.gun {
-            set(f.held, Transform::from_xyz(0.0, -GRIP, 0.0).with_rotation(q));
+        if let Some(t) = placed.tool {
+            set(f.held, t);
+        }
+        if let Some(two) = &mut f.palms {
+            for (k, (e, was)) in two.iter_mut().enumerate() {
+                set(*e, placed.palms[k]);
+                // В опущенной руке пальцы лежат на рукояти, пустая расслаблена.
+                let pose = f.m.fists[k].filter(|_| f.m.busy[k] > 0.4).map(|h| h.pose).or_else(|| p.armed.filter(|_| k == 1).and_then(|i| Some(grasp::grips(i)[1]?.pose)));
+                let mesh = palms.ask(f.set, k, &pose.unwrap_or(Fingers::curl(grasp::LOOSE)), &mut meshes);
+                if mesh != *was {
+                    commands.entity(*e).insert(Mesh3d(mesh.clone()));
+                    *was = mesh;
+                }
+            }
+            // Еда, бинт, бутылка: по одной сетке на вещь, лишние убираем.
+            let shows = f.m.busy[0].max(f.m.busy[1]) > 0.6 && !p.flat && p.rung.is_none();
+            let now = p.show.goods.iter().flatten().filter(|_| shows);
+            if !now.clone().map(|g| g.0).eq(f.goods.iter().map(|g| g.0)) {
+                f.goods.drain(..).for_each(|g| commands.entity(g.1).despawn());
+                for (g, _) in now.clone() {
+                    let Some(m) = w.goods.get(g) else { continue };
+                    let e = commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(skin.0.clone()), mark.clone(), Transform::default())).id();
+                    commands.entity(f.parts[Part::Chest as usize]).add_child(e);
+                    f.goods.push((*g, e));
+                }
+            }
+            for ((_, e), (_, t)) in f.goods.iter().zip(now) {
+                let t = placed.eye * *t;
+                match places.get_mut(*e) {
+                    Ok(mut place) => *place = t,
+                    Err(_) => {
+                        commands.entity(*e).insert(t);
+                    }
+                }
+            }
         }
         if flat && f.lod < LODS - 1 && p.rung.is_none() {
             let e = *f.spot.get_or_insert_with(|| commands.spawn((Mesh3d(w.spot.0.clone()), MeshMaterial3d(w.spot.1.clone()), Transform::default(), NotShadowCaster)).id());
@@ -1276,9 +1420,27 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             let off = if climb { Vec3::new([-0.8, 0.8][k as usize % 2], 0.0, pace * s.gap * k as f32 - 8.0) } else { Vec3::new((k as f32 - 4.5) * 1.15, 0.0, -6.0) };
             // Крайние видны под углом: каждую доворачиваем, чтобы все были сняты с одной стороны.
             let yaw = me.yaw + PI + s.turn + if climb { 0.0 } else { off.x.atan2(off.z) - PI * off.x.signum() };
-            let p = Pose { at: Vec3::from(me.p) + ahead * off, yaw, pitch: 0.0, reach: run && s.breed.is_some(), prey: None, flat: false, crawl: false, blow: 0.0, walk: 0.0, crouch: false, stun: false, alive: s.breed.is_none(), breed, lame: false, asleep: false, rung: None, ledge: false, gun: false, armed: false, seed: 6, time: 0.0 };
+            let p = Pose { at: Vec3::from(me.p) + ahead * off, yaw, pitch: 0.0, reach: run && s.breed.is_some(), prey: None, flat: false, crawl: false, blow: 0.0, walk: 0.0, crouch: false, stun: false, alive: s.breed.is_none(), breed, lame: false, asleep: false, rung: None, ledge: false, show: default(), armed: None, seed: 6, time: 0.0 };
             let who = if s.breed.is_none() { Who::Person(90 + 4 * k as usize) } else { Who::Body(SHOW + 26 * k) };
             show(who, breed, p, false, None, 0.0, Some(Act { what: s.act, pace, until: s.from + s.gap * k as f32 }), &mut c.all, &mut commands, &mut places);
+        }
+    } else if parade.0 >= KINDS + 8 {
+        // Люди за делом, вплотную: оружие, еда, лечение, ноша.
+        use sim::Job::{Reload, Use};
+        let me = &now.people[s.me()];
+        let turn = Quat::from_rotation_y(me.yaw);
+        let arm = |i: Item| Busy { weapon: Some(i), ..default() };
+        let act = |i: Item, t: f32| Busy { act: Some((Use(i), t, s.secs(i))), ..default() };
+        let bear = |i: Item| Busy { thing: Some(i), ..default() };
+        let hit = |i: Item, t: f32| Busy { swing: Some(Swing { t, lead: 0.2, full: 0.7, far: -0.7, ..default() }), ..arm(i) };
+        let all = match parade.0 - KINDS {
+            8 => [Busy { aim: 1.0, ..arm(Item::Rifle) }, Busy { act: Some((Reload, 0.45, 2.5)), ..arm(Item::Rifle) }, act(Item::Water, 0.5), act(Item::Can, 0.6), act(Item::Bandage, 0.5), Busy { draw: 1.0, ..arm(Item::SportBow) }],
+            9 => [arm(Item::Knife), arm(Item::Shotgun), bear(Item::Fuel), bear(Item::Bread), bear(Item::Boards), arm(Item::Pistol)],
+            _ => [hit(Item::Axe, 0.02), hit(Item::Axe, 0.2), hit(Item::Machete, 0.05), hit(Item::Machete, 0.2), hit(Item::Sledge, 0.1), Busy { weapon: None, ..hit(Item::Knife, 0.2) }],
+        };
+        for (k, b) in all.into_iter().enumerate() {
+            let p = Pose { at: Vec3::from(me.p) + turn * Vec3::new((k as f32 - 2.5) * 0.85, 0.0, -2.1), yaw: me.yaw + PI + 0.45, pitch: 0.0, reach: false, prey: None, flat: false, crawl: false, blow: 0.0, walk: 0.0, crouch: false, stun: false, alive: true, breed: Breed::Plain, lame: false, asleep: false, rung: None, ledge: false, show: acting::show(&b), armed: b.weapon, seed: k as u32, time: k as f32 };
+            show(Who::Person(90 + k), Breed::Plain, p, false, b.weapon, 0.0, None, &mut c.all, &mut commands, &mut places);
         }
     } else if parade.0 >= KINDS {
         // Все виды в ряд за одним делом: стоят, идут, гонятся, лезут в окно, висят на лестнице.
@@ -1325,8 +1487,8 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
                 asleep: does == 5,
                 rung: if place.is_some() { rung(w, at) } else { (does == 4).then_some(yaw) },
                 ledge: does == 3,
-                gun: false,
-                armed: false,
+                show: default(),
+                armed: None,
                 seed: 2 * k as u32,
                 time: 1.0 + k as f32,
             };
@@ -1348,7 +1510,9 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             let row = if parade.0 == 2 && place < 2 { 5 + place } else { place };
             let at = Vec3::from(me.p) + turn * Vec3::new((col as f32 - 3.5) * 1.05, 0.0, -3.0 - 1.9 * place as f32);
             let person = row == 0;
-            let gun = person && col % 2 == 1;
+            // Люди показывают хват, прицел, перезарядку, еду и бинт.
+            let held = person.then_some([Item::Axe, Item::Rifle, Item::Bat, Item::Shotgun, Item::Machete, Item::Pistol, Item::Crowbar, Item::Carbine][col as usize]).filter(|_| parade.0 == 1);
+            let busy = person.then(|| Busy { weapon: held, aim: if col == 3 || col == 5 { 1.0 } else { 0.0 }, act: (col == 7).then_some((sim::Job::Reload, 0.35, 2.5)), swing: (col == 4).then_some(Swing { t: 0.2, lead: 0.2, full: 0.6, far: -0.7, ..default() }), ..default() });
             // Последние в ряду в форме.
             let breed = [Breed::Police, Breed::Police, Breed::Soldier, Breed::Soldier].get((col as usize).wrapping_sub(4)).copied().unwrap_or_default();
             let p = Pose {
@@ -1369,15 +1533,15 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
                 asleep: false,
                 rung: None,
                 ledge: false,
-                gun,
-                armed: person,
+                show: if let Some(b) = busy { acting::show(&b) } else { default() },
+                armed: held,
                 seed: 7 * k + col,
                 time: k as f32,
             };
             let pace = [if col > 5 { 1.8 } else { 0.0 }, 1.3, 2.8, 0.0, 0.0, 0.0, 0.7][row as usize];
             // Номер подобран так, чтобы наряды шли по порядку: 7 · 2 ≡ 1 по модулю 13. Последние в ряду в форме.
             let who = if person { Who::Person(90 + k as usize) } else { Who::Body(SHOW + k * 2 % 13 + 13 * k) };
-            show(who, breed, p, false, person.then_some([Item::Axe, Item::Rifle, Item::Bat, Item::Shotgun, Item::Machete, Item::Pistol, Item::Crowbar, Item::Carbine][col as usize]), 0.0, Act::stroll(pace, 1.0, col as f32 / 8.0), &mut c.all, &mut commands, &mut places);
+            show(who, breed, p, false, held, 0.0, Act::stroll(pace, 1.0, col as f32 / 8.0), &mut c.all, &mut commands, &mut places);
         }
     }
     // Глаза живых: на них смотрят те, кто гонится.
@@ -1405,14 +1569,37 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             asleep: b.asleep && !b.dead,
             rung: if b.dead { None } else { rung(s.world(), b.p.into()) },
             ledge: !b.dead && b.speed > 0.2 && b.p[1].fract() < 0.98 && over(s.world(), b.p.into(), b.yaw),
-            gun: false,
-            armed: false,
+            show: default(),
+            armed: None,
             seed: b.id,
             time: now.time,
         };
         show(Who::Body(b.id), b.breed, p, b.hit, None, b.walk, None, &mut c.all, &mut commands, &mut places);
     }
     for (k, b) in persons.iter().enumerate().filter(|(k, p)| (cast.is_some() || *k != s.me()) && p.here) {
+        // На лестнице руки заняты перекладинами, оружие убрано.
+        let rung = rung(s.world(), b.p.into());
+        let eats = matches!(b.act, Some((sim::Job::Use(_), _)));
+        let held = b.weapon.filter(|_| rung.is_none() && !eats);
+        let mut busy = Busy { weapon: held, thing: b.thing.filter(|_| b.weapon.is_none()), draw: b.draw, ..default() };
+        busy.act = b.act.map(|(j, done)| (j, done, if let sim::Job::Use(i) = j { s.secs(i).max(0.5) } else { 3.0 }));
+        if let Some(f) = c.all.get_mut(&Who::Person(k)) {
+            let m = &mut f.m;
+            m.raise = (m.raise + if b.aim { dt / 0.22 } else { -dt / 0.25 }).clamp(0.0, 1.0);
+            busy.aim = crate::motion::soft(m.raise);
+            let a = s.arm(b.weapon.filter(|i| melee(*i)));
+            if b.weapon.is_some_and(|i| !melee(i)) {
+                // Выстрел виден по тому, что перезарядка снова выросла.
+                if b.swing > m.left + 0.02 && busy.act.is_none() {
+                    m.kick = 1.0;
+                }
+            } else if b.swing > 0.0 {
+                let t = (a.cooldown - b.swing).max(0.0);
+                m.count += usize::from(b.swing > m.left + 0.02);
+                busy.swing = Some(Swing { t, lead: a.lead, full: a.cooldown, way: m.count % grasp::strikes(b.weapon).len(), far: -(a.reach - 0.24 - crate::arms::length(b.weapon)).clamp(0.42, 0.74), ..default() });
+            }
+            m.left = b.swing;
+        }
         let p = Pose {
             at: b.p.into(),
             yaw: b.yaw,
@@ -1429,15 +1616,13 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             breed: Breed::Plain,
             lame: false,
             asleep: false,
-            rung: rung(s.world(), b.p.into()),
+            rung,
             ledge: false,
-            gun: b.weapon.is_some_and(|w| !melee(w)),
-            armed: b.weapon.is_some(),
+            show: acting::show(&busy),
+            armed: held,
             seed: k as u32,
             time: now.time,
         };
-        // На лестнице руки заняты перекладинами, оружие убрано.
-        let held = b.weapon.filter(|_| p.rung.is_none());
         show(Who::Person(k), Breed::Plain, p, false, held, 0.0, None, &mut c.all, &mut commands, &mut places);
     }
     for (l, mut spot) in &mut lamps {
@@ -1494,7 +1679,7 @@ mod tests {
     fn play_on(breed: Option<Breed>, what: What, pace: f32, secs: f32, seed: u32, slope: f32) -> Vec<Seen> {
         let act = Act { what, pace, until: secs };
         let alive = breed.is_none();
-        let end = Pose { at: Vec3::ZERO, yaw: 0.7, pitch: 0.0, reach: !alive && pace > 2.0, prey: None, flat: false, crawl: false, blow: 0.0, walk: 0.0, crouch: false, stun: false, alive, breed: breed.unwrap_or_default(), lame: false, asleep: false, rung: None, ledge: false, gun: false, armed: false, seed, time: 0.0 };
+        let end = Pose { at: Vec3::ZERO, yaw: 0.7, pitch: 0.0, reach: !alive && pace > 2.0, prey: None, flat: false, crawl: false, blow: 0.0, walk: 0.0, crouch: false, stun: false, alive, breed: breed.unwrap_or_default(), lame: false, asleep: false, rung: None, ledge: false, show: default(), armed: None, seed, time: 0.0 };
         let mut m = Motion::new(act.at(0.0, &end).at, 0.0);
         (0..(secs * 60.0) as u32)
             .map(|k| {
@@ -1619,9 +1804,10 @@ mod tests {
     /// Кисть приходит в заданную точку, куда бы ни тянулись.
     #[test]
     fn hand_reaches() {
+        const LOW: f32 = 0.29;
         for to in [Vec3::new(0.1, -0.1, -0.35), Vec3::new(-0.2, 0.2, -0.3), Vec3::new(0.0, -0.5, 0.05)] {
-            let (a, b) = arm_to(to, Vec3::new(0.6, -1.0, 0.1));
-            let got = a * (Vec3::NEG_Y * ARM + b * (Vec3::NEG_Y * GRIP));
+            let (a, b) = arm_to(to, Vec3::new(0.6, -1.0, 0.1), LOW);
+            let got = a * (Vec3::NEG_Y * ARM + b * (Vec3::NEG_Y * LOW));
             assert!(got.distance(to) < 0.01, "{to} {got}");
         }
     }

@@ -246,7 +246,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--parade" => s.parade = 1,
             "--dead" => s.parade = 2,
-            "--kinds" => s.parade = KINDS + value()?.parse::<u8>().ok().filter(|n| *n < 8).ok_or("--kinds: нужно число от 0 до 7")?,
+            "--kinds" => s.parade = KINDS + value()?.parse::<u8>().ok().filter(|n| *n < 11).ok_or("--kinds: нужно число от 0 до 10")?,
             "--strobe" => {
                 let v = value()?;
                 s.strobe = Some(Strobe::named(&v).ok_or(format!("--strobe: нужно вроде fresh,chase,90,1.0,0.07, а не {v}"))?);

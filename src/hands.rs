@@ -3,21 +3,29 @@
 //! и вытягивается ровно до цели, а мимо проносится во всю длину: по картинке видно, достал или нет.
 use crate::{
     Phase,
-    arms::{PARTS, Part, length, muffler, muzzle, parts, port, round, sights, support},
+    arms::{PARTS, Part, length, muffler, muzzle, parts, port, round},
     bodies::{rung, sky_at},
     effects::News,
-    figure,
+    grasp::*,
     input::Controls,
     look::{ModelSkin, tag},
-    motion::{Blend, Soft, Spring, part, path, poses, soft},
+    motion::{Blend, Soft, Spring, part, soft},
+    palms::{self, Pose, WRIST},
     player::{Eye, Rig},
     props::flying,
-    sculpt::Lumps,
     session::{Session, melee},
-    shapes::{Block, Ink, Solid, Stuff, model, solid},
+    shapes::{Block, Ink, Stuff, model, solid},
     usage::{self, Thing},
 };
-use bevy::{light::NotShadowCaster, mesh::MeshTag, prelude::*};
+use bevy::{
+    camera::visibility::NoFrustumCulling,
+    light::NotShadowCaster,
+    mesh::{
+        MeshTag,
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+    },
+    prelude::*,
+};
 use sim::{ALL_ITEMS, Item, Job, Touch};
 use std::f32::consts::{PI, TAU};
 use world::{B, Fx, cell};
@@ -34,7 +42,10 @@ struct Own;
 #[derive(Component)]
 struct Held(Item, Part);
 #[derive(Component)]
-struct Palm(usize, usize);
+struct Palm(usize);
+/// Косточка кисти: чья рука и номер, см. `palms::skeleton`.
+#[derive(Component)]
+struct Bone(usize, usize);
 #[derive(Component)]
 struct Fore(usize);
 #[derive(Component)]
@@ -50,457 +61,6 @@ enum Bit {
     Bullet,
     Arrow,
     Cord(bool),
-}
-
-// Модели
-
-const SKIN: Ink = Ink::new([0.46, 0.265, 0.18], Stuff::Flesh);
-const GLOVE: Ink = Ink::new([0.034, 0.030, 0.026], Stuff::Cloth);
-const SEAM: Ink = Ink::new([0.075, 0.064, 0.05], Stuff::Cloth);
-const SLEEVE: Ink = Ink::new([0.060, 0.068, 0.045], Stuff::Cloth);
-/// Насколько согнуты пальцы: раскрытая ладонь, свободная, на цевье, на рукояти, кулак.
-const OPEN: f32 = 0.35;
-const LOOSE: f32 = 0.75;
-const HOLD: f32 = 1.05;
-const GRIP: f32 = 1.35;
-const FIST: f32 = 2.0;
-/// Кисть вылеплена в стольких положениях от раскрытой до кулака: пальцы сжимаются постепенно, а не сменяются разом.
-const LEVELS: usize = 9;
-fn level(curl: f32) -> usize {
-    ((curl - OPEN) / (FIST - OPEN) * (LEVELS - 1) as f32).round().clamp(0.0, (LEVELS - 1) as f32) as usize
-}
-/// Середина рукояти, зажатой в правой ладони, в осях кисти из `figure::hand`; у левой x другого знака.
-const PALM: Vec3 = Vec3::new(-0.027, -0.322, 0.0);
-const WRIST: Vec3 = Vec3::new(0.0, -0.212, 0.0);
-/// Предплечье от запястья до локтя и плечо.
-const FORE: f32 = 0.27;
-const UPPER: f32 = 0.30;
-/// Где плечи относительно глаз.
-const SHOULDER: Vec3 = Vec3::new(0.21, -0.33, 0.06);
-
-pub fn sign(k: usize) -> f32 {
-    if k == 0 { -1.0 } else { 1.0 }
-}
-fn palm(k: usize) -> Vec3 {
-    Vec3::new(PALM.x * sign(k), PALM.y, 0.0)
-}
-/// Кисть в перчатке без пальцев, рукоять в нуле.
-fn hand_model(k: usize, level: usize) -> Solid {
-    let s = sign(k);
-    let mut l = Lumps::new(3.0 + s);
-    l.crisp = true;
-    figure::hand(&mut l, s, SKIN, OPEN + (FIST - OPEN) * level as f32 / (LEVELS - 1) as f32, false);
-    // Костяшки и подушка большого пальца: без них кулак выглядит варежкой.
-    for f in 0..4 {
-        l.ball([s * 0.009, -0.322, -0.03 + f as f32 * 0.0195], [0.0085, 0.011, 0.0088], 0.006, SKIN);
-    }
-    l.ball([-s * 0.012, -0.272, -0.026], [0.013, 0.024, 0.016], 0.01, SKIN);
-    l.dye([0.0, -0.268, 0.002], [0.05, 0.05, 0.056], GLOVE);
-    // Кант по краю перчатки и ремешок на запястье.
-    l.dye_slab([0.0, -0.3125, 0.0], [0.04, 0.0028, 0.05], SEAM);
-    l.dye_slab([s * 0.02, -0.232, 0.0], [0.02, 0.008, 0.05], SEAM);
-    l.mesh(0.0046).moved(Transform::from_translation(-palm(k)))
-}
-/// Предплечье: запястье в нуле, локоть на +Z. Рукав подвёрнут.
-fn fore_model() -> Solid {
-    let mut l = Lumps::new(10.0);
-    l.crisp = true;
-    l.fold = 0.0045;
-    let p = |z: f32| [0.0, 0.0, z];
-    l.rod(p(0.0), p(0.05), 0.0235, 0.029, 0.0, GLOVE);
-    l.rod(p(0.02), p(0.075), 0.0275, 0.031, 0.002, SKIN);
-    // Подвёрнутая манжета в два слоя.
-    l.rod(p(0.072), p(0.10), 0.0405, 0.043, 0.002, SLEEVE.dim(0.78));
-    l.rod(p(0.088), p(0.112), 0.043, 0.044, 0.002, SLEEVE.dim(0.9));
-    l.rod(p(0.10), p(FORE), 0.0385, 0.050, 0.01, SLEEVE);
-    l.mesh(0.0075)
-}
-/// Плечо от локтя на +Z. Длиннее настоящего: конец всегда за краем экрана.
-fn upper_model() -> Solid {
-    let mut l = Lumps::new(12.0);
-    l.fold = 0.005;
-    l.rod([0.0; 3], [0.0, 0.0, 0.55], 0.051, 0.072, 0.0, SLEEVE);
-    l.mesh(0.011)
-}
-
-/// Где кисть: середина ладони, поворот, как согнуты пальцы.
-#[derive(Clone, Copy, Debug)]
-pub struct Fist {
-    pub at: Vec3,
-    pub turn: Quat,
-    pub curl: f32,
-}
-impl Fist {
-    /// fingers — куда смотрят костяшки, thumb — где большой палец.
-    pub fn new(at: Vec3, fingers: Vec3, thumb: Vec3, curl: f32) -> Self {
-        let f = fingers.normalize();
-        let t = (thumb - f * thumb.dot(f)).normalize();
-        Fist { at, turn: Quat::from_mat3(&Mat3::from_cols(f.cross(t), -f, -t)), curl }
-    }
-    fn mix(self, o: Fist, k: f32) -> Self {
-        Fist { at: self.at.lerp(o.at, k), turn: self.turn.slerp(o.turn, k), curl: self.curl + (o.curl - self.curl) * k }
-    }
-    /// Кисть поворачивается вокруг рукояти вслед за локтем: иначе запястье ломается под прямым углом.
-    fn ease(self, to: Vec3) -> Self {
-        let axis = self.turn * Vec3::Z;
-        let flat = |v: Vec3| (v - axis * v.dot(axis)).normalize_or(Vec3::Y);
-        let (a, b) = (flat(self.turn * Vec3::Y), flat(to - self.at));
-        let angle = a.cross(b).dot(axis).atan2(a.dot(b)).clamp(-0.95, 0.95);
-        let lean = (self.turn * Vec3::Y).cross((to - self.at).normalize_or(Vec3::Y));
-        let turn = Quat::from_axis_angle(axis, angle) * self.turn;
-        // И немного вдоль неё: рукоять ложится в ладонь наискось.
-        let side = (turn * Vec3::Y).cross(axis).normalize_or(Vec3::X);
-        Fist { turn: Quat::from_axis_angle(side, lean.dot(side).clamp(-0.38, 0.38)) * turn, ..self }
-    }
-    fn on(self, t: &Transform) -> Self {
-        Fist { at: t.transform_point(self.at), turn: t.rotation * self.turn, curl: self.curl }
-    }
-}
-
-/// Двумя ли руками держат.
-fn both(i: Item) -> bool {
-    matches!(i, Item::Sledge | Item::Bat | Item::Axe)
-}
-fn bow(i: Item) -> bool {
-    matches!(i, Item::SportBow | Item::CompoundBow)
-}
-
-/// Как кисти держат оружие, в его осях: левая и правая. Кулаки держат каждая себя.
-fn grips(i: Item) -> [Option<Fist>; 2] {
-    if melee(i) {
-        let (y, near, far) = match i {
-            Item::Axe => (0.046, 0.12, -0.06),
-            Item::Sledge => (0.05, 0.13, -0.14),
-            Item::Bat => (0.03, 0.115, 0.01),
-            _ => (0.031, 0.0, -0.035),
-        };
-        let grip = |z: f32| Fist::new(Vec3::new(0.0, y, z), Vec3::NEG_Y, Vec3::NEG_Z, GRIP);
-        return [both(i).then(|| grip(near)), Some(grip(far))];
-    }
-    if bow(i) {
-        // Лук держит левая, тетиву — правая.
-        return [Some(Fist::new(Vec3::new(0.0, -0.01, 0.0), Vec3::NEG_Z, Vec3::Y, GRIP)), Some(Fist::new(Vec3::new(0.012, 0.0, 0.10), Vec3::new(-0.55, 0.1, -0.83), Vec3::Y, HOLD))];
-    }
-    let tilt = Quat::from_rotation_x(-0.24);
-    // У дробовика и карабина нет отдельной рукояти: кисть лежит на шейке приклада.
-    let right = if matches!(i, Item::Shotgun | Item::Carbine) { Fist::new(Vec3::new(0.004, 0.036, 0.072), Vec3::new(-0.40, 0.10, -0.91), Vec3::new(-0.1, 0.80, -0.60), GRIP) } else { Fist::new(Vec3::new(0.0, 0.0, 0.004), tilt * Vec3::NEG_Z, tilt * Vec3::Y, GRIP) };
-    let left = match support(i) {
-        Some(p) => Fist::new(Vec3::from(p) + Vec3::Y * 0.004, Vec3::new(0.94, 0.34, 0.0), Vec3::NEG_Z, HOLD),
-        // Пистолет обнимает и вторая ладонь.
-        None => Fist::new(Vec3::new(-0.012, -0.012, 0.0), tilt * Vec3::new(0.35, 0.0, -0.94), tilt * Vec3::Y, GRIP),
-    };
-    [Some(left), Some(right)]
-}
-
-/// Как оружие стоит перед глазами в покое.
-fn rest(i: Option<Item>) -> Transform {
-    let Some(i) = i else { return Transform::from_translation(Vec3::new(0.18, -0.25, -0.40)).with_rotation(pose([-0.12, 0.42, -0.9], [0.45, -0.85, -0.3])) };
-    if melee(i) {
-        let (at, point, edge) = match i {
-            Item::Knife => ([0.235, -0.235, -0.44], [-0.34, 0.50, -0.80], [-0.35, -0.8, -0.45]),
-            Item::Machete => ([0.26, -0.27, -0.45], [-0.30, 0.66, -0.69], [-0.3, -0.7, -0.6]),
-            Item::Crowbar => ([0.27, -0.27, -0.45], [-0.26, 0.72, -0.64], [-0.2, -0.7, -0.7]),
-            Item::Axe => ([0.20, -0.36, -0.46], [0.30, 0.72, -0.62], [-0.45, -0.45, -0.8]),
-            Item::Sledge => ([0.16, -0.35, -0.49], [0.42, 0.72, -0.55], [-0.4, -0.4, -0.8]),
-            _ => ([0.18, -0.31, -0.47], [0.42, 0.72, -0.55], [-0.3, -0.5, -0.8]),
-        };
-        return Transform::from_translation(at.into()).with_rotation(pose(point, edge));
-    }
-    if bow(i) {
-        return Transform::from_xyz(-0.02, -0.15, -0.55).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.06, 0.02, -0.42));
-    }
-    let at = match i {
-        Item::Shotgun | Item::Carbine => Vec3::new(0.16, -0.215, -0.44),
-        _ if support(i).is_some() => Vec3::new(0.15, -0.205, -0.31),
-        _ => Vec3::new(0.12, -0.18, -0.50),
-    };
-    Transform::from_translation(at).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.045, 0.02, 0.0))
-}
-
-/// Поворот оружия: куда смотрит клинок и куда повёрнуто лезвие.
-fn pose(point: [f32; 3], edge: [f32; 3]) -> Quat {
-    let z = -Vec3::from(point).normalize();
-    let y = -Vec3::from(edge);
-    let x = y.cross(z).normalize();
-    Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z))
-}
-
-// Удары
-
-/// Опорное положение: время (−1 начало, 0 касание, 1 конец), место рукояти, куда смотрят клинок и лезвие.
-type Key = (f32, [f32; 3], [f32; 3], [f32; 3]);
-/// Первое и последнее положения — покой, их здесь нет.
-type Strike = &'static [Key];
-
-/// Нож: наискось сверху справа, обратный слева и выпад.
-const KNIFE: [Strike; 3] = [
-    &[(-0.42, [0.33, -0.08, -0.33], [0.30, 0.72, -0.62], [-0.75, 0.05, -0.65]), (0.0, [0.17, -0.20, -0.70], [-0.80, 0.42, -0.42], [-0.45, -0.88, -0.02]), (0.22, [-0.24, -0.25, -0.58], [-0.90, -0.10, -0.42], [-0.40, -0.85, 0.35]), (0.42, [-0.20, -0.32, -0.46], [-0.86, 0.12, -0.50], [-0.20, -0.95, 0.10])],
-    &[(-0.42, [-0.17, -0.14, -0.36], [-0.85, 0.36, -0.38], [0.45, 0.35, -0.82]), (0.0, [-0.09, -0.21, -0.68], [0.60, 0.64, -0.48], [0.78, -0.62, 0.10]), (0.22, [0.36, -0.17, -0.56], [0.88, 0.12, -0.46], [0.42, -0.60, 0.68]), (0.42, [0.34, -0.24, -0.46], [0.62, 0.35, -0.70], [0.30, -0.85, -0.42])],
-    &[(-0.46, [0.24, -0.17, -0.20], [-0.10, 0.10, -0.99], [-0.55, -0.83, 0.0]), (0.0, [0.17, -0.28, -0.76], [-0.36, 0.50, -0.79], [-0.45, -0.82, -0.31]), (0.16, [0.15, -0.29, -0.75], [-0.33, 0.47, -0.82], [0.72, -0.65, -0.34]), (0.45, [0.18, -0.19, -0.44], [-0.16, 0.26, -0.95], [-0.10, -0.95, -0.25])],
-];
-/// Мачете: рубит с плеча наискось и обратно, шире ножа.
-const MACHETE: [Strike; 2] = [
-    &[(-0.38, [0.30, 0.0, -0.34], [0.48, 0.86, -0.02], [-0.50, 0.10, -0.86]), (0.0, [0.17, -0.24, -0.68], [-0.42, 0.46, -0.78], [-0.72, -0.68, 0.0]), (0.20, [-0.24, -0.36, -0.56], [-0.80, -0.48, -0.36], [-0.40, -0.80, 0.45]), (0.44, [-0.18, -0.40, -0.46], [-0.80, -0.14, -0.56], [-0.2, -0.95, 0.10])],
-    &[(-0.38, [-0.20, -0.06, -0.30], [-0.90, 0.42, 0.05], [0.10, 0.45, -0.88]), (0.0, [-0.10, -0.24, -0.68], [0.40, 0.42, -0.81], [0.90, -0.36, 0.25]), (0.20, [0.36, -0.20, -0.54], [0.93, -0.04, -0.34], [0.32, -0.55, 0.77]), (0.44, [0.36, -0.28, -0.46], [0.62, 0.40, -0.66], [0.20, -0.85, -0.48])],
-];
-/// Бита: с разворота поперёк, потом обратно.
-const BAT: [Strike; 2] = [
-    &[(-0.36, [0.25, -0.16, -0.33], [0.66, 0.74, 0.02], [-0.30, 0.0, -0.95]), (0.0, [0.10, -0.29, -0.62], [-0.22, 0.38, -0.90], [-0.96, -0.10, 0.19]), (0.18, [-0.26, -0.18, -0.46], [-0.96, 0.10, -0.24], [-0.24, -0.10, 0.96]), (0.42, [-0.26, -0.24, -0.38], [-0.90, 0.42, 0.10], [0.0, -0.4, 0.9])],
-    &[(-0.36, [-0.23, -0.15, -0.34], [-0.70, 0.70, 0.02], [0.24, 0.0, -0.97]), (0.0, [-0.04, -0.29, -0.62], [0.20, 0.38, -0.90], [0.96, -0.10, 0.17]), (0.18, [0.30, -0.18, -0.46], [0.95, 0.12, -0.26], [0.26, -0.10, 0.96]), (0.42, [0.30, -0.25, -0.40], [0.78, 0.60, 0.05], [0.0, -0.4, 0.9])],
-];
-/// Монтировка: сверху крюком и обратным махом.
-const CROWBAR: [Strike; 2] = [
-    &[(-0.36, [0.27, 0.02, -0.33], [0.24, 0.92, 0.30], [-0.15, 0.32, -0.93]), (0.0, [0.15, -0.25, -0.66], [-0.34, 0.45, -0.82], [-0.35, -0.85, -0.32]), (0.20, [-0.04, -0.40, -0.62], [-0.16, -0.70, -0.70], [-0.1, -0.70, 0.70]), (0.46, [0.08, -0.40, -0.50], [-0.24, -0.10, -0.96], [-0.1, -0.98, 0.10])],
-    &[(-0.36, [-0.18, 0.0, -0.28], [-0.74, 0.66, 0.10], [0.10, 0.25, -0.96]), (0.0, [-0.08, -0.25, -0.66], [0.36, 0.42, -0.83], [0.80, -0.60, 0.05]), (0.20, [0.34, -0.26, -0.56], [0.86, -0.28, -0.42], [0.25, -0.50, 0.82]), (0.46, [0.34, -0.32, -0.46], [0.56, 0.36, -0.74], [0.1, -0.90, -0.42])],
-];
-/// Топор: с правого плеча, потом с левого.
-const AXE: [Strike; 2] = [
-    &[(-0.34, [0.22, 0.03, -0.33], [0.42, 0.82, 0.38], [-0.25, 0.42, -0.87]), (0.0, [0.10, -0.31, -0.62], [-0.20, 0.42, -0.88], [-0.45, -0.84, -0.30]), (0.22, [-0.14, -0.44, -0.58], [-0.38, -0.70, -0.60], [-0.35, -0.55, 0.76]), (0.50, [-0.06, -0.44, -0.48], [-0.26, -0.20, -0.94], [-0.2, -0.95, 0.26])],
-    &[(-0.34, [-0.15, 0.03, -0.34], [-0.46, 0.80, 0.38], [0.25, 0.42, -0.87]), (0.0, [-0.04, -0.31, -0.62], [0.18, 0.42, -0.89], [0.45, -0.84, -0.30]), (0.22, [0.18, -0.44, -0.58], [0.38, -0.70, -0.60], [0.35, -0.55, 0.76]), (0.50, [0.16, -0.44, -0.48], [0.26, -0.16, -0.95], [0.2, -0.95, 0.24])],
-];
-/// Кувалда: из-за головы вниз, после удара её вес тянет руки к земле.
-const SLEDGE: [Strike; 1] = [&[(-0.62, [0.18, -0.08, -0.34], [0.34, 0.90, 0.26], [-0.1, 0.30, -0.95]), (-0.30, [0.10, 0.08, -0.30], [0.14, 0.72, 0.68], [-0.05, 0.68, -0.73]), (0.0, [0.06, -0.30, -0.64], [-0.10, 0.36, -0.93], [-0.06, -0.93, -0.36]), (0.16, [0.02, -0.48, -0.66], [0.0, -0.80, -0.60], [0.0, -0.60, 0.80]), (0.45, [0.04, -0.52, -0.58], [0.04, -0.72, -0.69], [0.0, -0.69, 0.72])]];
-/// Прикладом: у стреляющего кончились патроны.
-const BUTT: [Strike; 1] = [&[(-0.40, [0.22, -0.18, -0.16], [0.30, 0.45, -0.84], [0.0, -0.88, -0.47]), (0.0, [0.03, -0.12, -0.72], [0.62, 0.62, -0.48], [0.0, -0.61, -0.79]), (0.30, [0.10, -0.18, -0.46], [0.35, 0.40, -0.85], [0.0, -0.90, -0.42])]];
-/// Кулаки: прямой левой, прямой правой, боковой правой. «Клинок» здесь — костяшки, «лезвие» — от большого пальца.
-const JAB: Strike = &[(-0.40, [-0.20, -0.20, -0.30], [0.10, 0.30, -0.95], [-0.60, -0.80, 0.0]), (0.0, [-0.05, -0.15, -0.98], [0.04, 0.09, -1.0], [-1.0, -0.12, 0.0]), (0.25, [-0.08, -0.15, -0.62], [0.06, 0.18, -0.98], [-0.90, -0.42, 0.0])];
-const CROSS: Strike = &[(-0.40, [0.24, -0.18, -0.24], [-0.10, 0.25, -0.96], [0.60, -0.80, 0.0]), (0.0, [0.05, -0.15, -1.0], [-0.04, 0.09, -1.0], [1.0, -0.12, 0.0]), (0.25, [0.08, -0.15, -0.62], [-0.06, 0.18, -0.98], [0.90, -0.42, 0.0])];
-const HOOK: Strike = &[(-0.40, [0.38, -0.16, -0.30], [-0.10, 0.20, -0.97], [0.75, -0.66, 0.0]), (0.0, [0.10, -0.15, -0.84], [-0.80, 0.05, -0.60], [0.55, -0.35, -0.75]), (0.25, [-0.14, -0.14, -0.66], [-0.95, 0.0, -0.30], [0.30, -0.45, -0.84])];
-
-fn strikes(i: Option<Item>) -> &'static [Strike] {
-    match i {
-        None => &[JAB, CROSS, HOOK],
-        Some(Item::Knife) => &KNIFE,
-        Some(Item::Machete) => &MACHETE,
-        Some(Item::Bat) => &BAT,
-        Some(Item::Crowbar) => &CROWBAR,
-        Some(Item::Axe) => &AXE,
-        Some(Item::Sledge) => &SLEDGE,
-        _ => &BUTT,
-    }
-}
-
-/// Положение через t секунд от касания (до него — меньше нуля). Клинок идёт одной дугой через все опорные положения,
-/// нигде не останавливаясь: замах, разгон, касание, проводка, возврат. lead и tail — сколько длится до касания и после.
-fn along(rest: Transform, k: Strike, t: f32, far: f32, lead: f32, tail: f32) -> Transform {
-    // Дальность удара: всё, что впереди покоя, подтягивается к цели.
-    let hit = k.iter().find(|k| k.0 == 0.0).map_or(-0.8, |k| k.1[2]);
-    let stretch = (far - rest.translation.z) / (hit - rest.translation.z);
-    let mut way = vec![(-lead, rest)];
-    way.extend(k.iter().map(|&(x, at, point, edge)| {
-        let z = if at[2] < rest.translation.z { rest.translation.z + (at[2] - rest.translation.z) * stretch } else { at[2] };
-        (x * if x < 0.0 { lead } else { tail }, Transform::from_xyz(at[0], at[1], z).with_rotation(pose(point, edge)))
-    }));
-    way.push((tail, rest));
-    poses(t, &way)
-}
-
-/// Во что пришёлся удар.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-enum Met {
-    #[default]
-    Air,
-    Body,
-    Wall,
-}
-#[derive(Clone, Copy, Debug, Default)]
-struct Swing {
-    /// Секунд с начала.
-    t: f32,
-    /// Когда касание и когда всё кончится.
-    lead: f32,
-    full: f32,
-    way: usize,
-    /// Докуда дошло оружие.
-    far: f32,
-    met: Met,
-    landed: bool,
-}
-/// Сколько секунд оружие стоит в ране. Тяжёлое вязнет дольше.
-fn stuck(i: Option<Item>) -> f32 {
-    match i {
-        Some(Item::Sledge) => 0.10,
-        Some(Item::Axe) => 0.12,
-        Some(Item::Bat | Item::Crowbar | Item::Machete) => 0.07,
-        _ => 0.045,
-    }
-}
-/// Проходит ли оружие тело насквозь или отскакивает от него.
-fn cuts(i: Option<Item>) -> bool {
-    matches!(i, Some(Item::Knife | Item::Machete | Item::Sledge))
-}
-impl Swing {
-    fn stop(&self, i: Option<Item>) -> f32 {
-        match self.met {
-            Met::Air => 0.0,
-            Met::Body => stuck(i),
-            Met::Wall => 0.03,
-        }
-    }
-    /// Сколько секунд рука возвращается. Чуть дольше самого удара: следующий начинается прямо из проводки, без остановки.
-    fn tail(&self, i: Option<Item>) -> f32 {
-        ((self.full - self.lead - self.stop(i)) * 1.3).max(0.16)
-    }
-    fn over(&self, i: Option<Item>) -> f32 {
-        self.lead + self.stop(i) + self.tail(i)
-    }
-    fn place(&self, i: Option<Item>, rest: Transform) -> Transform {
-        let k = strikes(i)[self.way];
-        let tail = self.tail(i);
-        if self.t < self.lead {
-            return along(rest, k, self.t - self.lead, self.far, self.lead, tail);
-        }
-        let (after, stop) = (self.t - self.lead, self.stop(i));
-        let hit = along(rest, k, 0.0, self.far, self.lead, tail);
-        if after < stop {
-            // Встало: мелкая дрожь от удара.
-            let shake = (after * 190.0).sin() * 0.006 * (1.0 - after / stop);
-            return Transform { translation: hit.translation + Vec3::new(shake, shake * 0.6, 0.012 * after / stop), ..hit };
-        }
-        if self.met == Met::Air || self.met == Met::Body && cuts(i) {
-            return along(rest, k, after - stop, self.far, self.lead, tail);
-        }
-        // Отскок: немного назад по той же дуге, потом в покой.
-        let back = along(rest, k, -0.28 * self.lead, self.far, self.lead, tail);
-        let bounce = Transform::from_translation(hit.translation.lerp(back.translation, 0.45)).with_rotation(hit.rotation.slerp(back.rotation, 0.4));
-        poses(after - stop, &[(-0.05, hit), (0.0, hit), (0.07, bounce), (tail, rest)])
-    }
-}
-
-// Отдача
-
-/// Отдача: насколько оружие уходит назад и задирается, как резко возвращается и насколько толкает взгляд.
-struct Recoil {
-    back: f32,
-    rise: f32,
-    rate: f32,
-    head: f32,
-}
-fn recoil(i: Item) -> Recoil {
-    let (back, rise, rate, head) = match i {
-        Item::Pistol => (0.045, 0.16, 26.0, 0.006),
-        Item::Pistol45 => (0.055, 0.21, 23.0, 0.009),
-        Item::Revolver => (0.060, 0.34, 17.0, 0.013),
-        Item::Shotgun => (0.110, 0.20, 15.0, 0.022),
-        Item::Sawnoff => (0.120, 0.40, 14.0, 0.028),
-        Item::Carbine => (0.080, 0.12, 18.0, 0.014),
-        Item::Rifle => (0.032, 0.035, 26.0, 0.0045),
-        Item::MachineGun => (0.034, 0.028, 24.0, 0.0055),
-        Item::Crossbow => (0.040, 0.05, 18.0, 0.004),
-        _ => (0.02, 0.04, 18.0, 0.002),
-    };
-    Recoil { back, rise, rate, head }
-}
-/// Насколько отходит затвор.
-fn travel(i: Item) -> f32 {
-    match i {
-        Item::Pistol => 0.042,
-        Item::Pistol45 => 0.048,
-        Item::Shotgun => 0.085,
-        Item::Carbine | Item::Rifle | Item::MachineGun => 0.07,
-        _ => 0.0,
-    }
-}
-/// Где затвор через t секунд после выстрела, 1 — отведён до конца. У дробовика его передёргивает рука.
-fn cycle(i: Item, t: f32) -> f32 {
-    if i == Item::Shotgun {
-        let x = (t - 0.12) / 0.26;
-        return if (0.0..1.0).contains(&x) { (x * PI).sin().powf(0.7) } else { 0.0 };
-    }
-    let (open, shut) = (0.022, 0.085);
-    if t < open { t / open } else { (1.0 - (t - open) / (shut - open)).max(0.0) }
-}
-
-// Перезарядка
-
-/// Чем занята левая рука и что сдвинуто, пока оружие заряжают. t — доля дела.
-struct Load {
-    left: Fist,
-    /// Правая отрывается от рукояти, только чтобы дёрнуть затвор длинного оружия: его ручка справа.
-    right: Option<Fist>,
-    /// Сдвиг магазина от своего места, None — его не видно.
-    mag: Option<Vec3>,
-    /// Насколько отведён затвор.
-    slide: f32,
-    /// Патрон в пальцах.
-    round: Option<Vec3>,
-}
-/// Место между опорными точками пути.
-fn track(t: f32, k: &[(f32, Vec3)]) -> Vec3 {
-    let k: Vec<(f32, [f32; 3])> = k.iter().map(|k| (k.0, k.1.to_array())).collect();
-    path(t, &k).into()
-}
-fn bump(t: f32, from: f32, top: f32, to: f32) -> f32 {
-    if t < top { part(t, from, top) } else { 1.0 - part(t, top, to) }
-}
-fn loading(i: Item, t: f32, jammed: bool) -> Load {
-    let [left, right] = grips(i);
-    let hold = left.expect("левая рука на оружии");
-    let under = |at: Vec3| Fist::new(at, Vec3::new(0.92, 0.38, -0.1), Vec3::NEG_Z, HOLD);
-    let over = |at: Vec3| Fist::new(at, Vec3::new(0.92, 0.12, -0.32), Vec3::new(0.0, 0.15, 1.0), HOLD);
-    let bolt = match i {
-        Item::Pistol => Vec3::new(0.0, 0.098, 0.0),
-        Item::Pistol45 => Vec3::new(0.0, 0.102, 0.002),
-        _ => Vec3::new(0.022, 0.108, -0.12),
-    };
-    // Ручка затвора у длинного: берут сверху и справа, тянут на себя.
-    let long = matches!(i, Item::Rifle | Item::Carbine | Item::MachineGun);
-    let knob = Vec3::new(0.040, if i == Item::MachineGun { 0.084 } else { 0.092 }, if i == Item::MachineGun { -0.08 } else { -0.118 });
-    let rack = |slide: f32| Fist::new(knob + Vec3::new(0.010, 0.004, 0.012 + travel(i) * slide), Vec3::new(-0.62, 0.12, -0.78), Vec3::new(-0.25, 0.92, 0.20), 1.45);
-    if jammed && !matches!(i, Item::Crossbow) {
-        // Осечка: затвор дёргают дважды.
-        let slide = bump(t, 0.22, 0.38, 0.46).max(bump(t, 0.54, 0.72, 0.80));
-        let k = bump(t, 0.02, 0.2, 0.22).max(if (0.2..0.84).contains(&t) { 1.0 } else { bump(t, 0.7, 0.84, 1.0) });
-        if long {
-            return Load { left: hold, right: right.map(|r| r.mix(rack(slide), k)), mag: Some(Vec3::ZERO), slide, round: None };
-        }
-        return Load { right: None, left: hold.mix(over(bolt + Vec3::Z * travel(i) * slide), k), mag: Some(Vec3::ZERO), slide, round: None };
-    }
-    let low = Vec3::new(-0.10, -0.34, 0.10);
-    match i {
-        Item::Shotgun | Item::Sawnoff | Item::Revolver => {
-            // По одному: рука ныряет за патроном и вталкивает его. Кисть остаётся на виду.
-            let near = Vec3::new(-0.13, -0.19, 0.09);
-            let port = match i {
-                Item::Shotgun => Vec3::new(0.0, 0.020, -0.075),
-                Item::Sawnoff => Vec3::new(0.0125, 0.085, -0.045),
-                _ => Vec3::new(-0.052, 0.090, 0.030),
-            };
-            let at = track(t, &[(0.0, port + near), (0.42, port + Vec3::new(-0.01, if i == Item::Shotgun { -0.05 } else { 0.02 }, 0.05)), (0.56, port), (0.66, port + Vec3::new(0.0, 0.0, -0.012)), (1.0, port + near)]);
-            let round = (t < 0.6).then_some(at);
-            Load { right: None, left: under(at + Vec3::new(-0.012, -0.026, 0.03)), mag: Some(Vec3::ZERO), slide: 0.0, round }
-        }
-        Item::Crossbow => {
-            // Тетиву тянут к замку, потом кладут болт.
-            let front = Vec3::new(0.0, 0.10, -0.29);
-            let lock = Vec3::new(0.0, 0.10, -0.02);
-            let at = track(t, &[(0.0, front + Vec3::new(-0.1, -0.1, 0.0)), (0.14, front), (0.50, lock), (0.56, lock), (0.70, lock + low), (0.84, Vec3::new(0.0, 0.11, -0.12)), (0.92, Vec3::new(0.0, 0.10, -0.16)), (1.0, hold.at)]);
-            let pulled = ((t - 0.14) / 0.36).clamp(0.0, 1.0);
-            Load { right: None, left: if t > 0.94 { hold } else { over(at) }, mag: (t > 0.72).then(|| if t < 0.92 { at - Vec3::new(0.0, 0.10, -0.16) } else { Vec3::ZERO }), slide: pulled, round: None }
-        }
-        _ => {
-            let mag = match i {
-                Item::Pistol | Item::Pistol45 => Vec3::new(0.0, -0.062, 0.018),
-                Item::Rifle => Vec3::new(0.0, -0.075, -0.155),
-                Item::Carbine => Vec3::new(0.0, -0.022, -0.14),
-                _ => Vec3::new(-0.03, -0.085, -0.12),
-            };
-            // Магазин идёт вниз вдоль своей шахты, новый приходит снизу и садится с толчком.
-            let drop = Vec3::new(-0.06, -0.36, 0.10);
-            let shift = track(t, &[(0.0, Vec3::ZERO), (0.17, Vec3::ZERO), (0.29, drop), (0.35, drop), (0.50, Vec3::new(-0.055, -0.160, 0.050)), (0.60, Vec3::new(-0.01, -0.060, 0.014)), (0.67, Vec3::ZERO), (1.0, Vec3::ZERO)]);
-            let reach = under(mag + shift);
-            let slide = if travel(i) > 0.0 { bump(t, 0.80, 0.885, 0.918) } else { 0.0 };
-            let pull = over(bolt + Vec3::Z * travel(i) * slide);
-            let s = |a: f32, b: f32| part(t, a, b);
-            if long {
-                let left = if t < 0.14 { hold.mix(reach, s(0.0, 0.14)) } else { reach.mix(hold, s(0.68, 0.80)) };
-                let right = right.map(|r| r.mix(rack(slide), s(0.70, 0.80) * (1.0 - s(0.92, 1.0))));
-                return Load { left, right, mag: Some(shift), slide, round: None };
-            }
-            let left = if t < 0.14 { hold.mix(reach, s(0.0, 0.14)) } else if t < 0.70 { reach } else if t < 0.90 { reach.mix(pull, s(0.70, 0.79)) } else { pull.mix(hold, s(0.90, 1.0)) };
-            Load { left, right: None, mag: Some(shift), slide, round: None }
-        }
-    }
 }
 
 // Лестница
@@ -617,7 +177,7 @@ pub struct Moves {
     /// Переходы между движениями: оружия и каждой кисти.
     pass: Blend,
     wrists: [Blend; 2],
-    curls: [Soft; 2],
+    fingers: [[Soft; palms::ANGLES]; 2],
     /// Где дуло сейчас, в мире, и только что вылетевшая гильза: место, скорость, размер. Рисует `effects`.
     pub muzzle: Vec3,
     /// Где оружие в осях камеры: для раскадровки.
@@ -632,7 +192,7 @@ impl Moves {
 }
 impl Default for Moves {
     fn default() -> Self {
-        Moves { still: None, swing: None, count: 0, last: 0.0, blow: 0.0, shot: 9.0, kick: default(), twist: default(), climb: default(), turn: 0.4, rounds: 0, head: default(), nod: 0.0, low: default(), run: default(), load: default(), shown: None, weapon: None, leave: None, carry: None, right: false, drawn: 0.0, raise: 0.0, sight: 0.0, aim: 0.0, draw: default(), toss: 9.0, vault: default(), hang: default(), reach: default(), noise: vec![], fired: false, job: None, done: 0.0, was: 0.0, look: Vec2::ZERO, lag: default(), heave: default(), feet: f32::NAN, sky: 0.0, pass: default(), wrists: default(), curls: [Soft::new(LOOSE); 2], muzzle: Vec3::ZERO, tool: Transform::IDENTITY, brass: None }
+        Moves { still: None, swing: None, count: 0, last: 0.0, blow: 0.0, shot: 9.0, kick: default(), twist: default(), climb: default(), turn: 0.4, rounds: 0, head: default(), nod: 0.0, low: default(), run: default(), load: default(), shown: None, weapon: None, leave: None, carry: None, right: false, drawn: 0.0, raise: 0.0, sight: 0.0, aim: 0.0, draw: default(), toss: 9.0, vault: default(), hang: default(), reach: default(), noise: vec![], fired: false, job: None, done: 0.0, was: 0.0, look: Vec2::ZERO, lag: default(), heave: default(), feet: f32::NAN, sky: 0.0, pass: default(), wrists: default(), fingers: [Pose::curl(LOOSE).0.map(Soft::new); 2], muzzle: Vec3::ZERO, tool: Transform::IDENTITY, brass: None }
     }
 }
 
@@ -654,21 +214,21 @@ pub enum Cue {
 /// Сколько длится бросок.
 const TOSS: f32 = 0.42;
 
-fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, skin: Res<ModelSkin>) {
+fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut binds: ResMut<Assets<SkinnedMeshInverseBindposes>>, skin: Res<ModelSkin>) {
     let look = MeshMaterial3d(skin.0.clone());
     let hand = commands.spawn((Hand, Transform::default(), Visibility::default())).id();
     let mut made: Vec<(Entity, Handle<Mesh>)> = vec![];
-    let mut shapes: Vec<Solid> = std::thread::scope(|s| {
-        let hands: Vec<_> = (0..2).flat_map(|k| (0..LEVELS).map(move |c| (k, c))).map(|(k, c)| s.spawn(move || hand_model(k, c))).collect();
-        let arms = [s.spawn(fore_model), s.spawn(upper_model)];
-        hands.into_iter().chain(arms).map(|j| j.join().expect("лепка рук")).collect()
+    // Телефону хватает сетки пореже.
+    let fine = if crate::canvas::phone() { 0.0048 } else { 0.0030 };
+    let (palms, [fore, upper]) = std::thread::scope(|s| {
+        let palms = [0, 1].map(|k| s.spawn(move || palms::mesh(k, palms::Look { skin: SKIN, glove: true, bare: true }, fine)));
+        let arms = [s.spawn(|| fore_model().mesh()), s.spawn(|| upper_model().mesh())];
+        (palms.map(|j| j.join().expect("лепка кисти")), arms.map(|j| meshes.add(j.join().expect("лепка руки"))))
     });
-    let upper = meshes.add(shapes.pop().expect("плечо").mesh());
-    let fore = meshes.add(shapes.pop().expect("предплечье").mesh());
-    for k in 0..2 {
-        for c in 0..LEVELS {
-            made.push((commands.spawn(Palm(k, c)).id(), meshes.add(shapes[k * LEVELS + c].mesh())));
-        }
+    for (k, mesh) in palms.into_iter().enumerate() {
+        let joints: Vec<Entity> = (0..palms::BONES).map(|n| commands.spawn((Bone(k, n), Transform::default(), Visibility::default(), ChildOf(hand))).id()).collect();
+        let e = commands.spawn((Palm(k), SkinnedMesh { inverse_bindposes: binds.add(SkinnedMeshInverseBindposes::from(palms::rest_bones(k))), joints }, NoFrustumCulling)).id();
+        made.push((e, meshes.add(mesh)));
         made.push((commands.spawn(Fore(k)).id(), fore.clone()));
         made.push((commands.spawn(Upper(k)).id(), upper.clone()));
     }
@@ -697,18 +257,6 @@ fn attach(mut commands: Commands, hand: Single<Entity, With<Hand>>, eye: Single<
     commands.entity(*hand).insert(ChildOf(*eye));
 }
 
-/// Локоть и плечо: рука длиной `FORE` + `UPPER`, если не хватает — плечо подаётся вперёд вместе с корпусом.
-fn elbow(shoulder: Vec3, wrist: Vec3, pole: Vec3) -> (Vec3, Vec3) {
-    let way = wrist - shoulder;
-    let len = way.length().max(1e-4);
-    let most = (FORE + UPPER) * 0.985;
-    let shoulder = if len > most { shoulder + way * ((len - most) / len) } else { shoulder };
-    let len = len.clamp(0.08, most);
-    let dir = way.normalize_or(Vec3::NEG_Z);
-    let a = ((UPPER * UPPER + len * len - FORE * FORE) / (2.0 * UPPER * len)).clamp(-1.0, 1.0);
-    let bend = (pole - dir * pole.dot(dir)).normalize_or(Vec3::NEG_Y);
-    (shoulder + (dir * a + bend * (1.0 - a * a).sqrt()) * UPPER, shoulder)
-}
 
 /// Что где стоит в этом кадре.
 struct Scene {
@@ -739,28 +287,10 @@ const USES: u32 = 3000;
 const TOSSES: u32 = 4000;
 const SWINGS: u32 = 5000;
 
-/// Кисть, которой нечего делать, — за нижним краем экрана: оттуда она и появляется.
-fn parked(k: usize) -> Fist {
-    Fist::new(Vec3::new(0.29 * sign(k), -0.60, -0.28), Vec3::new(-0.35 * sign(k), 0.45, -0.80), Vec3::new(-0.7 * sign(k), 0.6, 0.2), LOOSE)
-}
 /// Сколько секунд прежнее оружие опускают и новое поднимают.
 const LEAVE: f32 = 0.13;
 const COME: f32 = 0.36;
 
-/// Оружие у глаз: целик и мушка стоят на линии взгляда.
-fn aimed(i: Item) -> Transform {
-    if bow(i) {
-        return Transform::from_xyz(-0.028, -0.075, -0.56).with_rotation(Quat::from_euler(EulerRot::YXZ, 0.0, 0.0, -0.14));
-    }
-    let s = sights(i);
-    let (rear, front) = (Vec3::new(0.0, s.rear[0], s.rear[1]), Vec3::new(0.0, s.front[0], s.front[1]));
-    let turn = Quat::from_rotation_arc((front - rear).normalize(), Vec3::NEG_Z);
-    Transform::from_translation(Vec3::new(0.0, 0.0, -s.eye) - turn * rear).with_rotation(turn)
-}
-/// На сколько правая кисть у глаз уходит вниз и назад: у длинного с высоким прикладом она иначе закрывает низ прицела.
-fn clear(i: Item) -> Vec3 {
-    if matches!(i, Item::Carbine | Item::Rifle | Item::MachineGun) { Vec3::new(0.0, -0.045, 0.05) } else { Vec3::ZERO }
-}
 /// Во сколько раз приближает взгляд поднятое к глазам оружие.
 pub fn zoom(i: Option<Item>) -> f32 {
     match i {
@@ -779,6 +309,7 @@ fn hand(
     mut m: ResMut<Moves>,
     eye: Single<&Transform, (With<Eye>, Without<Own>)>,
     mut own: Query<(&mut Transform, &mut Visibility, (Option<&Held>, Option<&Palm>, Option<&Fore>, Option<&Upper>, Option<&Bit>, Option<&Good>)), With<Own>>,
+    mut bones: Query<(&mut Transform, &Bone), (Without<Own>, Without<Eye>)>,
 ) {
     let (me, now) = (&s.now().people[s.me()], &s.now().me);
     let m = &mut *m;
@@ -889,7 +420,7 @@ fn hand(
                 _ => (Met::Air, reach - 0.24),
             };
             // Мимо бьют не на вытянутой руке: иначе рукав закрывает клинок.
-            let far = -(far - length(held)).clamp(0.42, if met == Met::Air { 0.82 } else { 1.05 });
+            let far = -(far - length(held)).clamp(0.42, if met == Met::Air { 0.74 } else { 1.0 });
             // Прицел прошёл мимо тела — рука не дёргается к новой дальности, а доходит до неё.
             w.far = if w.far == 0.0 { far } else { w.far + (far - w.far) * (1.0 - (-28.0 * dt).exp()) };
             w.met = met;
@@ -1069,12 +600,15 @@ fn hand(
         let climb = m.climb.x;
         tool.rotation = Quat::from_euler(EulerRot::YXZ, m.twist.at.y, m.twist.at.x + climb, m.twist.at.z) * tool.rotation;
     }
-    let tool = around(tool);
+    let mut tool = around(tool);
+    if let Some(i) = held.filter(|i| melee(*i) || striking.is_some()) {
+        tool = relax(i, tool);
+    }
     m.tool = tool;
 
     // Вещь в правой руке, пока рука свободна: за делом, броском и на лестнице её убирают.
     let mut bring = None;
-    let mut look = Scene { tool, tool_on: held.is_some() && hang[1] < 0.8 && m.low.x < 0.93, hands: [0, 1].map(|k| (parked(k), PARKED)), shoulders: [0, 1].map(|k| Vec3::new(SHOULDER.x * sign(k), SHOULDER.y, SHOULDER.z)), poles: [Vec3::new(-0.6, -0.9, 0.25), Vec3::new(0.6, -0.9, 0.25)], slide: Transform::IDENTITY, slide_on: true, bare: false, mag: Some(Vec3::ZERO), round: None, muffled: mine && now.muffled, draw: None, goods: vec![], flip: Transform::IDENTITY };
+    let mut look = Scene { tool, tool_on: held.is_some() && hang[1] < 0.8 && m.low.x < 0.93, hands: [0, 1].map(|k| (parked(k), PARKED)), shoulders: [0, 1].map(|k| Vec3::new(SHOULDER.x * sign(k), SHOULDER.y, SHOULDER.z)), poles: [0, 1].map(|k| Vec3::new(POLE.x * sign(k), POLE.y, POLE.z)), slide: Transform::IDENTITY, slide_on: true, bare: false, mag: Some(Vec3::ZERO), round: None, muffled: mine && now.muffled, draw: None, goods: vec![], flip: Transform::IDENTITY };
     match held {
         None if striking.is_none() && let Some((i, (f, t, lid))) = m.carry.and_then(|i| Some((i, usage::carry(i)?))) => {
             // Наклоняется вокруг самой вещи, как и оружие.
@@ -1102,14 +636,19 @@ fn hand(
             }
         }
         Some(i) => {
-            let near = [0, 1].map(|k| look.shoulders[k] + look.poles[k].normalize() * 0.22);
             for (k, g) in grips(i).into_iter().enumerate() {
                 if let Some(mut g) = g {
                     if k == 1 {
                         g.at += clear(i) * aim * (1.0 - m.load.x.clamp(0.0, 1.0));
+                        // Палец ложится на спуск, только когда целятся или стреляют.
+                        if gun.is_some() && !bow(i) && reloading.is_none() && (aim > 0.4 || m.shot < 1.2) {
+                            let pull = (1.0 - m.shot / 0.12).clamp(0.0, 1.0) * 0.22;
+                            g.pose = g.pose.with_index([TRIGGER[0], TRIGGER[1] + pull, TRIGGER[2] + pull * 0.5, TRIGGER[3]]);
+                        }
                     }
                     let f = g.on(&tool);
-                    look.hands[k] = (if melee(i) { f.ease(near[k]) } else { f }, GRIPS + tag);
+                    let near = elbow(look.shoulders[k], f.at + f.turn * (WRIST - palm(k)), look.poles[k]).0;
+                    look.hands[k] = (f.ease(near, play(i)), GRIPS + tag);
                 }
             }
             let empty = mine && matches!(now.ammo, Some((Some(0), _)));
@@ -1203,7 +742,7 @@ fn hand(
         let x = part(m.drawn, 0.06, 0.46);
         let (q, grip) = (Quat::from_rotation_x(TAU * (1.0 - x)), Vec3::new(0.0, 0.031, -0.035));
         look.flip = Transform::from_translation(grip - q * grip).with_rotation(q);
-        look.hands[1].0.curl = GRIP - 0.75 * (x * PI).sin();
+        look.hands[1].0.pose = look.hands[1].0.pose.mix(Pose::curl(LOOSE), 0.6 * (x * PI).sin());
     }
     // Бросок: левой, а то, что держат в правой, — правой. Из-за плеча вперёд и вниз.
     if m.toss < TOSS {
@@ -1235,7 +774,7 @@ fn hand(
         let (f, id) = look.hands[k];
         if !still && !first {
             let t = m.wrists[k].ease(id, Transform::from_translation(f.at).with_rotation(f.turn), if id >= SWINGS { quick } else { 0.18 }, dt);
-            look.hands[k].0 = Fist { at: t.translation, turn: t.rotation, curl: m.curls[k].chase(f.curl, 26.0, dt) };
+            look.hands[k].0 = Fist { at: t.translation, turn: t.rotation, pose: Pose(std::array::from_fn(|n| m.fingers[k][n].chase(f.pose.0[n], 26.0, dt))) };
         }
     }
     // Перелезает: ладони ложатся на край и уходят вниз, пока тело поднимается.
@@ -1262,7 +801,7 @@ fn hand(
             let mut f = l.fist(k, at);
             f.at = inside(at);
             f.turn = back * f.turn;
-            f.curl -= (GRIP - LOOSE) * (r.t.clamp(0.0, 1.0) * PI).sin();
+            f.pose = f.pose.mix(Pose::curl(LOOSE), (r.t.clamp(0.0, 1.0) * PI).sin());
             look.hands[k].0 = look.hands[k].0.mix(f, w);
             let shoulder = back * (side * sign(k) * 0.20 + Vec3::Y * -0.27 - l.wall * 0.10);
             look.shoulders[k] = look.shoulders[k].lerp(shoulder, w);
@@ -1294,6 +833,19 @@ fn hand(
         [false, true].map(|up| (nock, look.tool.transform_point(Vec3::new(0.0, if up { h } else { -h }, 0.088))))
     });
     let show = alive && look.tool_on;
+    // Предплечье продолжает кисть без скрутки: излом только в запястье.
+    let joints = [0, 1].map(|k| {
+        arms[k].map(|(f, w, e, _)| {
+            let bend = Quat::from_rotation_arc(Vec3::Y, f.turn.inverse() * (e - w).normalize_or(Vec3::Y));
+            let root = Transform::from_translation(f.at - f.turn * palm(k)).with_rotation(f.turn);
+            palms::skeleton(k, &f.pose, bend).map(|b| root * b)
+        })
+    });
+    for (mut t, Bone(k, n)) in &mut bones {
+        if let Some(j) = &joints[*k] {
+            *t = j[*n];
+        }
+    }
     for (mut t, mut v, what) in &mut own {
         let to = match what {
             (Some(Held(i, part)), ..) if show && Some(*i) == held => match part {
@@ -1302,7 +854,8 @@ fn hand(
                 Part::Mag => look.mag.map(|d| look.tool * Transform::from_translation(d)),
                 Part::Bare => look.bare.then_some(look.tool),
             },
-            (_, Some(Palm(k, n)), ..) => arms[*k].filter(|a| level(a.0.curl) == *n).map(|a| Transform::from_translation(a.0.at).with_rotation(a.0.turn)),
+            // Место кисти задают косточки, сама сетка только видна или нет.
+            (_, Some(Palm(k)), ..) => arms[*k].map(|_| Transform::IDENTITY),
             (_, _, Some(Fore(k)), ..) => arms[*k].map(|(_, w, e, _)| Transform::from_translation(w).with_rotation(Quat::from_rotation_arc(Vec3::Z, (e - w).normalize_or(Vec3::Z)))),
             (_, _, _, Some(Upper(k)), ..) => arms[*k].map(|(_, _, e, s)| Transform::from_translation(e).with_rotation(Quat::from_rotation_arc(Vec3::Z, (s - e).normalize_or(Vec3::Z)))),
             (.., Some(bit), _) if show => match bit {

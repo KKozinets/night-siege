@@ -37,6 +37,12 @@ pub struct Person {
     pub weapon: Option<Item>,
     /// Сколько секунд осталось до следующего удара.
     pub swing: f32,
+    /// Что в руке, кроме оружия, и чем заняты руки: дело и его доля.
+    pub thing: Option<Item>,
+    pub act: Option<(sim::Job, f32)>,
+    /// Целится; насколько натянут лук.
+    pub aim: bool,
+    pub draw: f32,
 }
 
 /// Тело улья для рисования. Между снимками тела сопоставляют по `id`: список может быть неполным и в другом порядке.
@@ -484,6 +490,10 @@ impl Session {
         }
     }
     /// Правила того, что в руках. У пустых рук — кулаки.
+    /// Сколько секунд едят, пьют или накладывают эту вещь.
+    pub fn secs(&self, i: Item) -> f32 {
+        self.parts().1.item(i).secs
+    }
     pub fn arm(&self, i: Option<Item>) -> &sim::rules::Weapon {
         let r = self.parts().1;
         i.and_then(|i| r.weapon(i)).unwrap_or(&r.fists)
@@ -889,6 +899,10 @@ fn person(p: &Player) -> Person {
         fallen: p.fallen.filter(|_| p.away.is_none()),
         weapon: p.weapon,
         swing: p.swing,
+        thing: p.cells.get(p.hand as usize).and_then(|c| Some(c.as_ref()?.item)).filter(|i| !i.arm()),
+        act: p.act.map(|a| (a.job, (a.done / a.need.max(0.01)).clamp(0.0, 1.0))),
+        aim: p.sight > 0.0,
+        draw: p.draw,
     }
 }
 

@@ -501,7 +501,7 @@ mod tests {
     impl Desk {
         fn new() -> Self {
             let me = Me { hp: 100.0, food: 75.0, water: 60.0, stamina: 100.0, bag: vec![0; sim::ITEMS], ..default() };
-            let own = Person { p: [0.0; 3], yaw: 0.0, pitch: 0.0, crouch: false, prone: false, moving: true, running: false, light: false, down: false, here: true, fallen: None, weapon: None, swing: 0.0 };
+            let own = Person { p: [0.0; 3], yaw: 0.0, pitch: 0.0, crouch: false, prone: false, moving: true, running: false, light: false, down: false, here: true, fallen: None, weapon: None, swing: 0.0, thing: None, act: None, aim: false, draw: 0.0 };
             let mut d = Desk { g: Guide::default(), me, own, a: Around::default(), clock: DAY, screen: Screen::Game, aim: None };
             d.g.reset(&d.me);
             d
