@@ -437,7 +437,7 @@ fn woods(rim: &Rim, plain: bool, out: &mut Parts) {
 
 /// На слабом наборе ветками стоят только деревья у самой стены: мимо них смотрит камера в кадре с именами.
 fn plainer(d: f32) -> f32 {
-    if d < 240.0 { d.max(SHADED + 1.0) } else { d + BOUGHS }
+    if d < 150.0 { d.max(SHADED + 1.0) } else { d + BOUGHS }
 }
 
 /// Дерево ветками, как в городе вблизи.
