@@ -113,8 +113,7 @@ pub enum L {
     Lining,
     LogIn,
     Plaster,
-    /// Клетки ровной краски и клетки с картинами, часами, листками: номера — в `decor`.
-    Swatch,
+    /// Клетки с картинами, часами, листками: номера — в `decor`.
     Art,
     SofaB,
     SofaC,
@@ -157,6 +156,34 @@ pub enum L {
     SteelTop,
     /// Решётка на окне.
     Grille,
+    /// Клетки ровной краски: номера — в `decor`. Сразу за ним слои, которые шейдер красит этими красками.
+    Swatch,
+    // Белёсые слои под краску: рисунок свой, цвет у каждой квартиры свой. От `Swatch` до качающихся.
+    /// Обивка: рогожка, велюр, кожа, клетка.
+    Weave,
+    Velvet,
+    Hide,
+    Check,
+    /// Обои: штоф, широкая полоса, крупные листья, семидесятые, крашеная стена валиком.
+    Damask,
+    Stripe,
+    Leafy,
+    Disco,
+    Rolled,
+    /// Дерево, эмаль фасадов, камень.
+    Oak,
+    Gloss,
+    Marble,
+    /// Полы: широкая доска, ёлочка, узорная плитка. Стены: плитка кабанчиком.
+    Plank,
+    Herring,
+    Mosaic,
+    Metro,
+    /// Ковёр на полу с каймой.
+    Kilim,
+    /// Филёнчатая дверь.
+    PanelLow,
+    PanelTop,
     // Дальше только то, что качается на ветру: шейдер узнаёт эти слои по номеру. Новые неподвижные слои — выше.
     /// Пучок травы, ветка листьев, ветка хвои.
     Tuft,
@@ -171,8 +198,9 @@ pub const ALL: [L; LAYERS] = {
     [
         Grass, GrassSide, Dirt, Sand, Water, Asphalt, MarkX, MarkZ, Walk, Concrete, Panel, PanelB, Brick, BrickY, Stucco, StuccoG, Wood, WoodD, Roof, RoofR, Metal, Floor, Tile, PaperA, PaperB, PaperC, PaperD, Paint, Ceiling, Glass,
         DoorLow, DoorTop, LockLow, LockTop, PlankLow, PlankTop, Ladder, Rail, Gravel, Fence, Bark, LogEnd, Leaves, Crop, Burnt, Slime, Cloth, Wax, Flame, Moss, Pine, Snow, Sheet, Blanket, Sofa, Screen, Plastic, Enamel, CarA, CarB, CarC,
-        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, PaperE, PaperF, PaperG, PaperH, PaperI, PaperJ, DadoG, DadoB, DadoT, TileW, TileB, Lining, LogIn, Plaster, Swatch, Art, SofaB, SofaC, BlanketB, BlanketC, DrapeA, DrapeB, Rug, Veneer, VeneerD, CabinetB, WardrobeB, Carton, Trim, Tin, Kerb,
-        CarE, CarF, CarG, CarH, CarSoot, Livery, Iron, Picket, Profile, Bloom, Hollow, Leftover, Cold, ColdLeft, SteelLow, SteelTop, Grille,
+        CarD, CarGlass, Tire, HeadLight, TailLight, FridgeFront, CabinetFront, WardrobeFront, MedFront, Books, Crate, LockerFront, Board, BrickW, StuccoR, StuccoB, PanelT, Carpet, Parquet, Lino, StuccoY, Clinker, Siding, Paver, Granite, Hedge, Hob, Oven, PaperE, PaperF, PaperG, PaperH, PaperI, PaperJ, DadoG, DadoB, DadoT, TileW, TileB, Lining, LogIn, Plaster, Art, SofaB, SofaC, BlanketB, BlanketC, DrapeA, DrapeB, Rug, Veneer, VeneerD, CabinetB, WardrobeB, Carton, Trim, Tin, Kerb,
+        CarE, CarF, CarG, CarH, CarSoot, Livery, Iron, Picket, Profile, Bloom, Hollow, Leftover, Cold, ColdLeft, SteelLow, SteelTop, Grille, Swatch,
+        Weave, Velvet, Hide, Check, Damask, Stripe, Leafy, Disco, Rolled, Oak, Gloss, Marble, Plank, Herring, Mosaic, Metro, Kilim, PanelLow, PanelTop,
         Tuft, Sprig, Twig,
     ]
 };
@@ -181,7 +209,11 @@ impl L {
     /// Рисунок на всю грань формы: дверца, экран, корешки книг. Остальные слои тянутся по миру.
     pub fn whole(self) -> bool {
         use L::*;
-        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven | Swatch | Art | Rug | CabinetB | WardrobeB | Carton | Livery | Hollow | Leftover | Cold | ColdLeft | SteelLow | SteelTop)
+        matches!(self, DoorLow | DoorTop | LockLow | LockTop | PlankLow | PlankTop | Screen | FridgeFront | CabinetFront | WardrobeFront | MedFront | LockerFront | Crate | Books | HeadLight | TailLight | Flame | Hob | Oven | Swatch | Art | Rug | Kilim | PanelLow | PanelTop | CabinetB | WardrobeB | Carton | Livery | Hollow | Leftover | Cold | ColdLeft | SteelLow | SteelTop)
+    }
+    /// Слой красит шейдер: сам он белёсый.
+    pub fn dyed(self) -> bool {
+        self > L::Swatch && self < L::Tuft
     }
     /// Сколько блоков накрывает один повтор текстуры.
     pub fn span(self) -> f32 {

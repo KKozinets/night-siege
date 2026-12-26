@@ -32,6 +32,9 @@ fn plain(on: Plain, d: &mut RenderPipelineDescriptor) {
     }
 }
 
+/// Слой с красками: все слои за ним до качающихся шейдер красит.
+const DYED: f32 = L::Swatch as u8 as f32;
+
 /// Добавка к стандартному материалу: массивы текстур и номера особых слоёв.
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 #[bind_group_data(Plain)]
@@ -49,7 +52,7 @@ pub struct BlockLook {
     /// x: 1 — с пятнами, потёками и зерном поверх текстур. y, z, w: слои пламени, слизи и коры.
     #[uniform(106)]
     rich: Vec4,
-    /// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт.
+    /// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт, w: слой красок.
     #[uniform(107)]
     air: Vec4,
     /// Сетка города для лучей и таблица видов, см. `trace`.
@@ -66,7 +69,7 @@ pub struct BlockLook {
 }
 impl BlockLook {
     pub fn weather(&mut self, wet: f32, gloom: f32, rain: f32) {
-        self.air = Vec4::new(wet, gloom, rain, 0.0);
+        self.air = Vec4::new(wet, gloom, rain, DYED);
     }
     pub fn trace(&mut self, level: usize, [cells, facts, glow]: [Handle<Image>; 3], clouds: &Handle<Image>) {
         (self.traced, self.cells, self.facts, self.glow, self.clouds) = (level, cells, facts, glow, (level > 1).then(|| clouds.clone()));
@@ -121,7 +124,7 @@ impl Looks {
         let (side, rich) = (colors.width() as usize, quality.rich());
         let (colors, details, blank) = (images.add(colors), images.add(details), crate::trace::blank(images));
         let water = waters.add(WaterMaterial::new(colors.clone(), details.clone(), blank.clone(), Kind::of(quality)));
-        let look = BlockLook { colors: colors.clone(), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, L::Bark as u8 as f32), air: Vec4::ZERO, cells: blank[0].clone(), facts: blank[1].clone(), glow: blank[2].clone(), clouds: None, traced: 0 };
+        let look = BlockLook { colors: colors.clone(), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, L::Bark as u8 as f32), air: Vec4::W * DYED, cells: blank[0].clone(), facts: blank[1].clone(), glow: blank[2].clone(), clouds: None, traced: 0 };
         let mut make = |alpha_mode: AlphaMode| all.add(ExtendedMaterial { base: StandardMaterial { alpha_mode, ..default() }, extension: look.clone() });
         Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend), water, colors, blank }
     }

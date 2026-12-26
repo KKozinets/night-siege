@@ -16,6 +16,56 @@ pub enum Ink {
     Flat(usize),
     /// Картинка: номер клетки слоя `Art`.
     Art(usize),
+    /// Белёсый слой под краской: слой и номер краски. Дальше то же поперёк волокна и рисунком на всю грань.
+    Dyed(L, usize),
+    DyedSide(L, usize),
+    DyedWhole(L, usize),
+}
+impl Ink {
+    /// Та же деталь волокном поперёк.
+    pub fn across(self) -> Ink {
+        match self {
+            Ink::Tex(l) => Ink::Side(l),
+            Ink::Dyed(l, d) => Ink::DyedSide(l, d),
+            i => i,
+        }
+    }
+}
+
+/// Номер краски едет в развёртке: v сдвинут на столько повторов рисунка за каждую краску. Рисунку целый сдвиг не виден,
+/// шейдер по нему находит краску. Число то же, что в block.wesl.
+pub const DYE: f32 = 32.0;
+/// На сколько сдвинуть v под эту краску.
+fn dyed(paint: usize) -> f32 {
+    (paint + 1) as f32 * DYE
+}
+/// Спрятать краску в готовую развёртку: сами координаты подтягиваются к нулю.
+pub fn tinted(uv: &mut [[f32; 2]; 4], paint: usize) {
+    let low = uv.iter().map(|v| v[1]).fold(f32::MAX, f32::min).floor() + 8.0;
+    uv.iter_mut().for_each(|v| v[1] += dyed(paint) - low);
+}
+
+/// Чем отделано: слой и краска для белёсого слоя (номер + 1, 0 — как есть).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Coat {
+    pub layer: L,
+    pub dye: u8,
+}
+impl Coat {
+    pub const fn raw(layer: L) -> Self {
+        Coat { layer, dye: 0 }
+    }
+    pub const fn of(layer: L, paint: usize) -> Self {
+        Coat { layer, dye: paint as u8 + 1 }
+    }
+    pub fn ink(self) -> Ink {
+        if self.dye == 0 { Ink::Tex(self.layer) } else { Ink::Dyed(self.layer, self.dye as usize - 1) }
+    }
+}
+impl From<L> for Coat {
+    fn from(l: L) -> Self {
+        Coat::raw(l)
+    }
 }
 
 /// Кусок поверхности: углы против часовой стрелки с лица.
@@ -101,12 +151,13 @@ impl Kit {
         };
         const BOX: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
         let (layer, uv) = match ink {
-            Ink::Tex(l) | Ink::Side(l) => (l, p.map(|q| flat(std::array::from_fn(|i| q[i] + self.at[i]), matches!(ink, Ink::Side(_))).map(|v| v / l.span()))),
-            Ink::Whole(l) => (l, BOX),
+            Ink::Tex(l) | Ink::Side(l) | Ink::Dyed(l, _) | Ink::DyedSide(l, _) => (l, p.map(|q| flat(std::array::from_fn(|i| q[i] + self.at[i]), matches!(ink, Ink::Side(_) | Ink::DyedSide(..))).map(|v| v / l.span()))),
+            Ink::Whole(l) | Ink::DyedWhole(l, _) => (l, BOX),
             Ink::Flat(k) => (L::Swatch, [[(k % 8) as f32 / 8.0 + 0.0625, (k / 8) as f32 / 8.0 + 0.0625]; 4]),
             // Чуть отступаем от края клетки: издали соседние картинки не просвечивают.
             Ink::Art(k) => (L::Art, BOX.map(|v| [((k % 4) as f32 + 0.02 + 0.96 * v[0]) / 4.0, ((k / 4) as f32 + 0.02 + 0.96 * v[1]) / 4.0])),
         };
+        let uv = if let Ink::Dyed(_, d) | Ink::DyedSide(_, d) | Ink::DyedWhole(_, d) = ink { uv.map(|v: [f32; 2]| [v[0], v[1] + dyed(d)]) } else { uv };
         let q = p.map(|p| self.place(p));
         let m = n.map(|n| self.aim(n));
         // Диагонали четырёхугольника дают его сторону, даже если одна из граней сжалась в точку.

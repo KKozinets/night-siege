@@ -282,7 +282,7 @@ fn bark(u: f32, v: f32) -> Px {
 /// Точка слоя со всей мелкой подробностью. u вправо, v вниз, обе 0..1.
 pub fn rich(l: L, u: f32, v: f32) -> Px {
     // Эти слои рисуются целиком здесь.
-    let whole = matches!(l, L::Grass | L::Moss | L::GrassSide | L::Tuft | L::Sprig | L::Twig | L::Bloom | L::Crop | L::Leaves | L::Pine | L::Hedge | L::Asphalt | L::MarkX | L::MarkZ | L::Brick | L::Clinker | L::BrickW | L::BrickY | L::Gravel | L::Livery | L::Dirt | L::Bark);
+    let whole = matches!(l, L::Grass | L::Moss | L::GrassSide | L::Tuft | L::Sprig | L::Twig | L::Bloom | L::Crop | L::Leaves | L::Pine | L::Hedge | L::Asphalt | L::MarkX | L::MarkZ | L::Brick | L::Clinker | L::BrickW | L::BrickY | L::Gravel | L::Livery | L::Dirt | L::Bark) || l.dyed();
     let p = if whole { px([0.0; 3], 0.0, 0.0) } else { paint(l, u, v) };
     // У половинок одной двери и у родственных слоёв мелочь общая.
     let s = 500 + l as u32 * 31;
@@ -597,5 +597,6 @@ pub fn rich(l: L, u: f32, v: f32) -> Px {
         L::Hollow | L::Leftover | L::Cold | L::ColdLeft => woody(p, u, v, (0.06..0.94).contains(&u), 0.5, s),
         // Вода, пламя, воск, ровные краски и экран мелочей не просят.
         L::Water | L::Flame | L::Wax | L::Swatch | L::Screen => p,
+        l => crate::dyes::paint(l, u, v, true),
     }
 }
