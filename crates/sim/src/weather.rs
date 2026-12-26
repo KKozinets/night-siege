@@ -131,10 +131,10 @@ impl Game {
             let storm = self.weather.sky == Sky::Storm;
             for k in 0..self.players.len() {
                 if storm {
-                    self.say(k, "Гроза. Под раскат грома выстрел слышно не так далеко");
+                    self.say(k, "Гроза. Гром заглушает выстрелы");
                 }
                 if self.players[k].has(Item::Bottle) > 0 {
-                    self.say(k, "Пошёл дождь. Выложите пустые бутылки под открытое небо, они наполнятся");
+                    self.say(k, "Пошёл дождь. Он наполнит пустые бутылки на улице");
                 }
             }
         }

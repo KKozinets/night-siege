@@ -232,7 +232,7 @@ pub fn drive(mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, time: Res<Time<Real>>
             // Почему не началась одиночная партия, сказано в новостях: лобби у неё нет.
             menu.error = Some(match why {
                 net::Why::Start => std::mem::take(&mut l.news),
-                net::Why::Silent if c.far().is_some() => "Создатель не отвечает. Проверьте интернет у себя и у него и войдите ещё раз".into(),
+                net::Why::Silent if c.far().is_some() => "Создатель не отвечает. Проверьте интернет и войдите ещё раз".into(),
                 _ => why.to_string(),
             });
             menu.page = if !l.solo { Page::Net } else if l.loaded { Page::Saves } else { Page::New };
@@ -287,8 +287,8 @@ pub fn play(mut s: ResMut<Session>, mut c: ResMut<Controls>, time: Res<Time<Real
 /// Почему партия кончилась для гостя и как в неё вернуться. `over` — уже показан итог, возвращаться некуда.
 fn farewell(why: net::Why, over: bool) -> String {
     match why {
-        net::Why::Closed if !over => "Создатель закрыл партию. Когда он её продолжит, войдите в его лобби: вещи и место останутся за вами".into(),
-        net::Why::Silent if !over => "Создатель не отвечает две минуты. Когда он снова откроет партию, войдите в его лобби: место осталось за вами".into(),
+        net::Why::Closed if !over => "Создатель закрыл партию. Когда он её продолжит, войдите снова, вещи сохранятся".into(),
+        net::Why::Silent if !over => "Создатель не отвечает. Когда он снова откроет партию, войдите ещё раз, вещи сохранятся".into(),
         _ => why.to_string(),
     }
 }
@@ -390,7 +390,7 @@ fn line(p: &mut ChildSpawnerCommands, f: &Fonts, name: &str, fill: impl FnOnce(&
         fill(p);
     });
 }
-const HELP: &str = "Код присылает создатель, по нему входят через интернет. Если вы в одной сети, а в списке пусто, введите адрес из его лобби";
+const HELP: &str = "Введите код или адрес, который прислал создатель";
 
 /// Страница поиска.
 pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
@@ -515,7 +515,7 @@ fn write(
             l.answer = format!("Лобби «{}» ответило, оно в списке выше", f.name);
             l.asked = None;
         } else if *t > PATIENCE {
-            menu.error = Some(format!("По адресу {a} никто не отвечает. Проверьте адрес и что создатель разрешил игру в брандмауэре Windows"));
+            menu.error = Some(format!("{a} не отвечает. Проверьте адрес и брандмауэр Windows у создателя"));
             l.asked = None;
         }
     }
@@ -600,9 +600,9 @@ fn list(p: &mut ChildSpawnerCommands, f: &Fonts, found: &[Found]) {
     // Больше на экран не влезет, да и компьютеров в одной сети столько не бывает.
     for l in found.iter().take(6) {
         let note = if !l.same_version {
-            "другая версия игры, войти нельзя. Поставьте у всех одну и ту же".into()
+            "другая версия игры".into()
         } else if l.yours() {
-            if l.open { "ваше место ждёт вас".into() } else { "партия идёт, ваше место свободно".into() }
+            if l.open { "можно вернуться".into() } else { "партия идёт, можно вернуться".into() }
         } else if !l.open {
             "партия уже идёт".into()
         } else if l.players >= l.max {
@@ -649,7 +649,7 @@ fn mates(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
         }
         let all = net::addresses();
         p.spawn(Node { margin: UiRect::top(px(f.pick(22.0, 6.0))), ..column(f.pick(8.0, 2.0)) }).with_children(|p| {
-            p.spawn(text(f, "Друзья в вашей сети увидят лобби сами. Если нет, пусть введут адрес:", TEXT, DIM));
+            p.spawn(text(f, "В вашей сети лобби видно само. Если нет, вот адрес:", TEXT, DIM));
             if all.is_empty() {
                 p.spawn(text(f, f.pick("Этот компьютер не подключён к сети", "Телефон не подключён к сети"), TEXT, ALARM));
             }
@@ -712,7 +712,7 @@ fn doors(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
             p.spawn(text(f, format!("Ещё не готовы: {}", wait.join(", ")), TEXT, DIM));
         }
         if !gone.is_empty() {
-            p.spawn(text(f, format!("Можно начать без них: {}. Вещи и место сохранятся, войти можно и посреди партии", gone.join(", ")), TEXT, DIM));
+            p.spawn(text(f, format!("Ещё не вошли: {}. Можно начать без них", gone.join(", ")), TEXT, DIM));
         }
         let mut e = primary(p, f, "Начать", Press::Go);
         if !s.start {
@@ -985,7 +985,7 @@ mod tests {
     #[test]
     fn farewell_tells_how_to_return() {
         for why in [net::Why::Closed, net::Why::Silent] {
-            assert!(farewell(why, false).contains("войдите в его лобби"));
+            assert!(farewell(why, false).contains("вещи сохранятся"));
             assert_eq!(farewell(why, true), why.to_string());
         }
         assert_eq!(farewell(net::Why::World, false), net::Why::World.to_string());

@@ -158,7 +158,7 @@ impl Hud {
     fn advice(&self, me: &Me, touch: bool) -> Vec<Tip> {
         let mut v = advice(me, self.early > 0.0, self.full > 0.0, touch);
         if self.broken > 0.0 && me.act.is_none() && !me.down {
-            v.insert(0, Tip { key: None, text: "Прервано".into(), note: "Вещь осталась в сумке".into() });
+            v.insert(0, Tip { key: None, text: "Прервано".into(), note: String::new() });
             v.truncate(TIPS);
         }
         v
@@ -229,7 +229,7 @@ fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
         return vec![];
     }
     if let Some(d) = &me.doing {
-        return vec![Tip { key: None, text: d.text.clone(), note: if d.still { "Стойте на месте, иначе прервётся" } else { "" }.into() }];
+        return vec![Tip { key: None, text: d.text.clone(), note: if d.still { "Стойте на месте" } else { "" }.into() }];
     }
     if me.act.is_some() {
         return vec![];
@@ -248,7 +248,7 @@ fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
     }
     v.truncate(TIPS - usize::from(full));
     if full {
-        v.push(Tip { key: Some(Action::Bag), text: "Открыть сумку".into(), note: "Лишнее можно выбросить".into() });
+        v.push(Tip { key: Some(Action::Bag), text: "Открыть сумку".into(), note: "Выбросить лишнее".into() });
     }
     v
 }
@@ -276,15 +276,15 @@ fn fallen(s: &Session) -> String {
     let v = s.now();
     let own = &v.people[s.me()];
     if s.phase() == net::Phase::Returning {
-        format!("Связь с создателем пропала. Ждём ещё {:.0} с, место в партии останется за вами", s.patience().ceil())
+        format!("Связь с создателем пропала. Ждём ещё {:.0} с", s.patience().ceil())
     } else if v.summary.is_some() {
         String::new()
     } else if v.me.down {
         "Вы погибли, остальные ещё держатся".into()
     } else if let Some(t) = own.fallen {
         let has = |i: Item| v.me.bag.get(i as usize).is_some_and(|n| *n > 0);
-        let how = if has(Item::Bandage) { "Товарищ поднимет вас вашим бинтом" } else if has(Item::Medkit) { "Товарищ поднимет вас вашей аптечкой" } else { "Товарищ с бинтом или аптечкой поднимет вас" };
-        format!("Вы упали. {how}, если успеет за {:.0} с", t.ceil())
+        let who = if has(Item::Bandage) || has(Item::Medkit) { "Товарищ" } else { "Товарищ с бинтом или аптечкой" };
+        format!("Вы упали. {who} может вас поднять, осталось {:.0} с", t.ceil())
     } else {
         // Кому времени осталось меньше, к тому и бежать.
         let mates = v.people.iter().enumerate().filter_map(|(k, p)| Some((p.fallen?, k, p.p)));

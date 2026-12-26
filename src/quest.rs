@@ -64,16 +64,16 @@ impl What {
     /// Зачем это и чего будет стоить.
     pub fn about(self) -> &'static str {
         match self {
-            Magneto => "Без него в моторе нет искры. Хватит одного, любого из отмеченных",
-            Battery => "Крутит стартёр. Тяжёлый: с ним далеко не убежать, поэтому сначала разведайте дорогу",
-            Fuel => "Канистры тяжёлые, за один раз все не унести. Носите по одной и ставьте в самолёт",
-            Strip => "Машины, бочки и железо оттаскивают на обочину руками. Скрежет слышат зомби вокруг",
-            Engine => "Мотор греется пять минут и ревёт на весь город. Запускайте, когда готовы: зомби придут отовсюду",
-            Gate => "В осаду зомби не пройдут через ворота, пока целы доски. Доски лежат у самолёта",
-            Breach => "Вместе с воротами оставит зомби один путь, по полосе. Доски лежат у самолёта",
-            Lamps => "Ночью видно, кто идёт по полосе. Горят пятнадцать минут, генератор слышно, поэтому включайте перед запуском",
-            Armory => "Автоматы, гранаты, патроны: на осаду уйдёт сотни две. Ключи у Лизуна дома и в штабе. Без ключа двери ломать долго и громко",
-            Police => "В железных шкафах пистолеты, автоматы, ружьё и патроны, хватит на нескольких человек",
+            Magneto => "Без него мотор не заведётся. Хватит одного",
+            Battery => "Без него мотор не заведётся. Тяжёлый, далеко с ним не убежать",
+            Fuel => "Канистры тяжёлые, носите по одной",
+            Strip => "Оттащите хлам на обочину. Это шумно",
+            Engine => "Греется пять минут. На шум придут зомби со всего города",
+            Gate => "Чтобы зомби не прошли через ворота. Доски у самолёта",
+            Breach => "Чтобы зомби не прошли через пролом. Доски у самолёта",
+            Lamps => "Ночью осветят полосу. Горят 15 минут, генератор шумит",
+            Armory => "Автоматы, гранаты, патроны. Ключи дома у Лизуна и в штабе части",
+            Police => "Пистолеты, автоматы, ружьё и патроны в железных шкафах",
         }
     }
 }
@@ -237,12 +237,12 @@ impl Quest {
                 // Последняя минута: счёт по секундам и кого не возьмут.
                 let Some(s) = self.secs.filter(|s| *s <= 60) else { return format!("Не подпускать зомби к мотору, до взлёта {}", span(self.warm)) };
                 return match (self.far.iter().find(|f| f.0 == k), self.far.iter().map(|f| f.1).max()) {
-                    (Some((_, d)), _) => format!("Взлёт через {s} с, до самолёта {d} м. Без вас улетят"),
+                    (Some((_, d)), _) => format!("Взлёт через {s} с, до самолёта {d} м"),
                     (None, Some(d)) => format!("Взлёт через {s} с. Не все здесь, до дальнего {d} м"),
                     _ => format!("Взлёт через {s} с. Все здесь"),
                 };
             }
-            Stage::Board | Stage::Flown => return "Самолёт прогрет и ждёт. Подойти к нему".into(),
+            Stage::Board | Stage::Flown => return "Подойти к самолёту".into(),
             _ => {}
         }
         let list = |of: &dyn Fn(&Task) -> bool, count: bool| {
@@ -250,10 +250,10 @@ impl Quest {
             all.join(", ")
         };
         match self.next(k, self.near(me)) {
-            Strip => format!("Расчистить полосу, осталось убрать: {}", self.task(Strip).map_or(0, |t| t.need - t.set.min(t.need))),
+            Strip => format!("Расчистить полосу, осталось: {}", self.task(Strip).map_or(0, |t| t.need - t.set.min(t.need))),
             w if w.thing() && self.task(w).is_some_and(|t| t.hold.iter().any(|h| h.0 == k)) && (self.near(me) || self.task(w).is_some_and(Task::found)) => format!("Отнести в самолёт: {}", list(&|t| t.hold.iter().any(|h| h.0 == k), false)),
             w if w.thing() => format!("Найти: {}", list(&|t| !t.found(), true)),
-            _ => "Запустить мотор, когда все готовы к осаде".into(),
+            _ => "Запустить мотор".into(),
         }
     }
     /// Куда идти за этим: ближайшее нужное место, а с находкой к самолёту.
@@ -313,7 +313,7 @@ pub fn reached(v: &StoryView) -> String {
     let (have, all) = v.needs.iter().fold((0, 0), |s, n| (s.0 + n.1.min(n.2), s.1 + n.2));
     match v.stage {
         Stage::Gather => format!("в самолёт поставили {have} из {all}"),
-        Stage::Clear => format!("всё в самолёте, на полосе остался хлам, {} из {}", v.litter(), v.cleared.len()),
+        Stage::Clear => format!("на полосе остался хлам, {} из {}", v.litter(), v.cleared.len()),
         Stage::Ready => "оставалось запустить мотор".into(),
         Stage::Siege => format!("мотор прогрелся на {}%", v.warm),
         Stage::Board | Stage::Flown => "мотор прогрелся, до самолёта не добрались".into(),
@@ -395,7 +395,7 @@ impl Spot {
         let inside = c.place_at(here).is_some() && c.place_at(here) == c.place_at(self.at);
         let up = level(self.at) - level(here);
         if flat(me, self.at) < 6.0 && up == 0 {
-            return format!("Где-то здесь на полу {thing}");
+            return format!("Где-то здесь {thing}");
         }
         let tail = |s: &str| if s.is_empty() { String::new() } else { format!(", {s}") };
         if !inside || c.places[c.place_at(here).unwrap_or(0)].kind == Kind::Army {
@@ -501,7 +501,7 @@ mod tests {
         v.choke = 60;
         assert_eq!(Quest::new(&CITY, &v, 300.0).goal(0, home()), "Отогнать зомби от винта, мотор глохнет");
         (v.stage, v.choke) = (Stage::Ready, 0);
-        assert_eq!(Quest::new(&CITY, &v, 300.0).goal(0, home()), "Запустить мотор, когда все готовы к осаде");
+        assert_eq!(Quest::new(&CITY, &v, 300.0).goal(0, home()), "Запустить мотор");
     }
 
     /// Стрелка ведёт к ближайшему месту, где вещь ещё лежит. Забрали — ведёт к другому, а найденного лишним не ищут.
@@ -571,7 +571,7 @@ mod tests {
         assert_eq!(r.story.needs, [(Need::Magneto, 1), (Need::Battery, 1), (Need::Fuel, 3)]);
         assert!(t.contains("Три канистры бензина") && t.contains("Магнето.") && t.contains("Аккумулятор.") && t.contains(citygen::UNIT));
         assert_eq!((r.story.motor.warm, t.contains("пять минут")), (300.0, true));
-        assert_eq!((r.story.lamps.lasts, Lamps.about().contains("пятнадцать минут")), (900.0, true));
+        assert_eq!((r.story.lamps.lasts, Lamps.about().contains("15 минут")), (900.0, true));
         assert!(!t.contains('—'));
     }
 

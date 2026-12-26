@@ -76,16 +76,16 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
                 p.spawn(item(&f, "Идти", ITEM, Press::Resume));
                 p.spawn(item(&f, "Открыть список", ITEM, Press::List));
                 if f.touch {
-                    p.spawn(text(&f, "Список открывается и потом: коснитесь строки с целью слева вверху", TEXT, DIM));
+                    p.spawn(text(&f, "Открыть потом: строка с целью слева вверху", TEXT, DIM));
                     return;
                 }
                 p.spawn(row(14.0)).with_children(|p| {
                     p.spawn(cap(&f, Action::List, DIM));
-                    p.spawn(text(&f, "Список в любую минуту", TEXT, DIM));
+                    p.spawn(text(&f, "Открыть список потом", TEXT, DIM));
                 });
                 p.spawn(row(14.0)).with_children(|p| {
                     p.spawn(cap(&f, Action::Look, DIM));
-                    p.spawn(text(&f, "Держать: в какую сторону идти", TEXT, DIM));
+                    p.spawn(text(&f, "Держать: куда идти", TEXT, DIM));
                 });
             });
         });
@@ -197,7 +197,7 @@ enum Left {
 }
 fn left(q: &Quest) -> Vec<Left> {
     let mut out = vec![];
-    let groups: [(&str, fn(What) -> bool); 3] = [("Найти", |w| w.thing()), ("На аэродроме", |w| w.must() && !w.thing()), ("По желанию, поможет в осаду", |w| !w.must())];
+    let groups: [(&str, fn(What) -> bool); 3] = [("Найти", |w| w.thing()), ("На аэродроме", |w| w.must() && !w.thing()), ("По желанию", |w| !w.must())];
     for (head, of) in groups {
         out.push(Left::Head(head));
         out.extend(ALL.into_iter().filter(|w| of(*w)).filter_map(|w| q.task(w)).map(|t| Left::Entry(Entry { pick: Pick::Task(t.what), name: t.what.name().into(), count: t.count(), done: t.done(), paper: false })));

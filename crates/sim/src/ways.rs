@@ -118,7 +118,7 @@ impl Game {
         let door = |what: &str| self.c.flats.get(&at).map_or(what.to_string(), |n| format!("Квартира {n}, {}", what.to_lowercase()));
         let head = match gate {
             Gate::Lock => self.c.flats.get(&at).map_or("Дверь заперта".into(), |n| format!("Квартира {n} заперта")),
-            Gate::Steel if all.is_empty() => return Some(format!("{}. Нужен ключ или отмычка, иначе только взрывчатка", door("Железная дверь на замке"))),
+            Gate::Steel if all.is_empty() => return Some(format!("{}. Нужен ключ, отмычка или взрывчатка", door("Железная дверь на замке"))),
             Gate::Bolt => "Дверь заперта на замок".into(),
             Gate::Bars if all.is_empty() => return Some("Окно за решёткой. Нужна монтировка или кувалда".into()),
             Gate::Bars => "Окно за решёткой".into(),
@@ -293,7 +293,7 @@ impl Game {
     pub(crate) fn begin_prop(&mut self, k: usize) -> bool {
         let Some((from, _)) = self.prop_spot(k) else { return false };
         if self.loot.get(&from).is_some_and(|v| !v.is_empty()) || self.loot.contains_key(&from) && !self.opened.contains(&from) {
-            self.say(k, "Шкаф набит вещами, не сдвинуть. Сначала обыщите его");
+            self.say(k, "Шкаф тяжёлый. Сначала обыщите его");
         } else {
             self.players[k].act = Some(Act { at: from, job: Job::Prop, done: 0.0, need: self.rules.ways.prop.secs });
         }
@@ -391,7 +391,7 @@ impl Game {
     pub(crate) fn begin_rope(&mut self, k: usize) {
         match self.drop_line(k) {
             Some((at, _)) => self.players[k].act = Some(Act { at, job: Job::Rope, done: 0.0, need: self.rules.ways.rope.secs }),
-            None => self.say(k, "Верёвку спускают с края крыши, с балкона или из открытого окна. Встаньте к нему лицом"),
+            None => self.say(k, "Встаньте лицом к краю крыши, балкона или к открытому окну"),
         }
     }
     pub(crate) fn roped(&mut self, k: usize, at: Cell) {
