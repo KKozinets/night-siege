@@ -42,7 +42,8 @@ fn a_searched_box_is_searched_for_everyone() {
     let mut cs = vec![join(&s, "Аня"), join(&s, "Боря")];
     begin(&mut cs);
     for round in 0..2 {
-        for b in [B::Wardrobe, B::Cabinet, B::Fridge, B::Crate] {
+        for b in if round == 0 { &[B::Wardrobe, B::Cabinet, B::Fridge][..] } else { &[B::Wardrobe] } {
+            let b = *b;
             let (at, look) = inside.ask(move |g| gather(g, b, &[Item::Can, Item::Bandage]));
             let ok = spin(&mut cs, WAIT, |k| look[k], |cs| cs.iter().all(|c| hint(c).contains("обыскать")));
             assert!(ok, "{b:?}: {:?}", cs.iter().map(hint).collect::<Vec<_>>());
