@@ -3,7 +3,7 @@
 use crate::{
     arms::{sights, support},
     motion::{part, path, poses},
-    palms::{PALM, Pose, WRIST, seat},
+    palms::{PALM, PINCH, Pose, WRIST, pinched, seat},
     sculpt::{Crease, Lumps},
     session::melee,
     shapes::{Ink, Solid, Stuff},
@@ -117,6 +117,11 @@ pub fn clench(k: usize, middle: Vec3, fingers: Vec3, thumb: Vec3, half: [f32; 2]
     let f = Fist::new(middle, fingers, thumb, Pose::around(half.into(), round));
     let off = (PALM - seat(half[0])) * Vec3::new(sign(k), 1.0, 1.0);
     Fist { at: middle + f.turn * off, ..f }
+}
+/// Мелочь в щепоти: point — где она, остальное как у `Fist::new`.
+pub fn nip(k: usize, point: Vec3, fingers: Vec3, thumb: Vec3) -> Fist {
+    let f = Fist::new(point, fingers, thumb, PINCH);
+    Fist { at: point - f.turn * ((pinched() - PALM) * Vec3::new(sign(k), 1.0, 1.0)), ..f }
 }
 /// Указательный палец: вытянут вдоль рамы, пока не стреляют, и на спуске.
 pub const ALONG: [f32; 4] = [0.06, 0.12, 0.08, -0.10];
@@ -422,8 +427,9 @@ pub fn bump(t: f32, from: f32, top: f32, to: f32) -> f32 {
 pub fn loading(i: Item, t: f32, jammed: bool) -> Load {
     let [left, right] = grips(i);
     let hold = left.expect("левая рука на оружии");
-    let under = |at: Vec3| Fist::new(at, Vec3::new(0.92, 0.38, -0.1), Vec3::NEG_Z, HOLD);
-    let over = |at: Vec3| Fist::new(at, Vec3::new(0.92, 0.12, -0.32), Vec3::new(0.0, 0.15, 1.0), HOLD);
+    // Магазин лежит в ладони, затвор тянут всей кистью сверху.
+    let under = |at: Vec3| clench(0, at, Vec3::new(0.92, 0.38, -0.1), Vec3::NEG_Z, [0.0140, 0.0260], 0.006);
+    let over = |at: Vec3| clench(0, at, Vec3::new(0.92, 0.12, -0.32), Vec3::new(0.0, 0.15, 1.0), [0.0170, 0.0200], 0.010);
     let bolt = match i {
         Item::Pistol => Vec3::new(0.0, 0.098, 0.0),
         Item::Pistol45 => Vec3::new(0.0, 0.102, 0.002),
@@ -454,7 +460,7 @@ pub fn loading(i: Item, t: f32, jammed: bool) -> Load {
             };
             let at = track(t, &[(0.0, port + near), (0.42, port + Vec3::new(-0.01, if i == Item::Shotgun { -0.05 } else { 0.02 }, 0.05)), (0.56, port), (0.66, port + Vec3::new(0.0, 0.0, -0.012)), (1.0, port + near)]);
             let round = (t < 0.6).then_some(at);
-            Load { right: None, left: under(at + Vec3::new(-0.012, -0.026, 0.03)), mag: Some(Vec3::ZERO), slide: 0.0, round }
+            Load { right: None, left: nip(0, at + Vec3::Z * 0.012, Vec3::new(0.80, 0.52, -0.30), Vec3::new(-0.25, 0.75, -0.60)), mag: Some(Vec3::ZERO), slide: 0.0, round }
         }
         Item::Crossbow => {
             // Тетиву тянут к замку, потом кладут болт.
