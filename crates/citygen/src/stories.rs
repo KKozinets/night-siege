@@ -168,7 +168,7 @@ impl City {
         }
     }
     /// Комнаты квартиры за входной дверью: меньшая из двух сторон двери.
-    fn behind(&self, door: Cell) -> Vec<Cell> {
+    pub(crate) fn behind(&self, door: Cell) -> Vec<Cell> {
         let mut best: Option<Vec<Cell>> = None;
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let s = [door[0] + dx, door[1], door[2] + dz];

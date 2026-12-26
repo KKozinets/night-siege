@@ -1,0 +1,1 @@
+fn main() { let a: Vec<u64> = std::env::args().skip(1).map(|x| x.parse().unwrap()).collect(); for s in a[1]..a[1]+a[2] { eprint!("{s}: "); let c = citygen::City::sized(s, citygen::SIZES[a[0] as usize]); if c.field.relics.len() < 7 { eprintln!("  МАЛО {}", c.field.relics.len()); } } }
