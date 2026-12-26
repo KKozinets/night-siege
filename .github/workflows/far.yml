@@ -83,7 +83,10 @@ jobs:
           cat code.txt
       - name: Партия
         run: |
+          card=$(ip route show default | awk '{print $5; exit}')
           if [ -n "${{ matrix.netem }}" ]; then
-            sudo tc qdisc add dev "$(ip route show default | awk '{print $5; exit}')" root netem ${{ matrix.netem }}
+            sudo tc qdisc add dev "$card" root netem ${{ matrix.netem }}
+            # Плохая сеть только на партию: журнал и кэш уходят по обычной.
+            trap 'sudo tc qdisc del dev "$card" root' EXIT
           fi
           target/release/net-check join --name "Гость ${{ strategy.job-index }}" --code "$(cat code.txt)" --secs 100 ${{ matrix.args }}
