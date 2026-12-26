@@ -164,10 +164,8 @@ const ACROSS: f32 = 36.0;
 const SLACK: f32 = 6.0;
 /// Квадрат расстояния в чанках, до которого деревья остаются ветками, дальше кроны облаками.
 const TREES: i32 = 4;
-/// С такой дальности, в чанках, город за `CLOSE` рисуется плитками. Меньше — одними столбами, как раньше.
-pub const VAST_FROM: i32 = 16;
-/// Ближе этого вместо плитки стоят столбы. Тени кончаются раньше, поэтому смены не видно. Отошли на чанк дальше — снова плитка, м.
-const CLOSE: f32 = 208.0;
+/// С такой дальности, в чанках, город за `Quality::near` рисуется плитками. Меньше — одними столбами.
+pub const VAST_FROM: i32 = 11;
 /// Расстояние по земле до столба чанков.
 fn gap(p: [f32; 3], k: Key) -> f32 {
     span(p, k, S)
@@ -356,7 +354,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     }
     // Далёкое убираем с запасом в чанк, чтобы на границе не строить туда-сюда.
     let vast_on = !film.on && reach >= VAST_FROM;
-    tiles(&mut commands, c, me, vast_on.then_some(reach));
+    tiles(&mut commands, c, me, vast_on.then_some(reach), quality.near());
     let gone: Vec<Key> = c.done.keys().filter(|k| if vast_on { c.tiles.get(&tile_of(**k)).is_none_or(|t| t.shown && !t.close) } else { far(k) > (reach + 1).pow(2) }).copied().collect();
     for k in gone {
         for e in c.done.remove(&k).into_iter().flat_map(|c| c.parts).flatten().flatten() {
@@ -381,7 +379,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     // Мелочи и круглые рёбра в комнатах видны только вблизи и на своём этаже с соседними.
     let level = tier(me[1] as i32);
     // Простой набор лепит всё на шаг грубее.
-    let trim = |k: &Key, d: i32, slack: f32| match (gap(me, *k) - slack, quality.rich()) {
+    let trim = |k: &Key, d: i32, slack: f32| match (gap(me, *k) - slack, quality.whole()) {
         (g, true) if g < NEAR => Trim::Full(level),
         (g, true) if d <= fine && g < ACROSS => Trim::Big(None),
         (g, false) if g < NEAR => Trim::Big(Some(level)),
@@ -444,7 +442,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         // Запас, чтобы пучки появились ещё под землёй.
         let sod = sod(&key, 8.0);
         r.sod = sod;
-        let (detail, trim, rich) = (detail(d), trim(&key, d, 0.0), quality.trim());
+        let (detail, trim, rich) = (detail(d), trim(&key, d, 0.0), quality.whole());
         tell(Did::Asked, 1);
         c.jobs.push(Job { key, detail, trim, sod, task: pool.spawn(async move { compute(r.fill(&w), detail, trim, rich) }), ready: None });
     }
@@ -458,8 +456,8 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         if let Some(t) = c.tiles.get_mut(&key) {
             t.old = false;
         }
-        let list: Vec<_> = columns(key).map(&mut plot).collect();
-        let rich = quality.trim();
+        let list: Vec<_> = columns(key).map(|k| { let (w, mut r) = plot(k); r.coarse = quality.coarse(); (w, r) }).collect();
+        let rich = quality.whole();
         let task = pool.spawn(async move {
             let m = vast(list.into_iter().map(|(w, r)| r.fill(&w)), rich);
             let n = m.iter().map(Buf::quads).sum();
@@ -509,7 +507,7 @@ impl Tile {
 
 /// Какие места заняты столбами, а какие плитками. Смена происходит за один кадр, когда новое уже собрано целиком: ни дыр, ни двойных стен.
 /// reach — дальность в чанках, None — плиток нет вовсе.
-fn tiles(commands: &mut Commands, c: &mut Chunks, me: [f32; 3], reach: Option<i32>) {
+fn tiles(commands: &mut Commands, c: &mut Chunks, me: [f32; 3], reach: Option<i32>, near: f32) {
     let side = S * VAST;
     // На самой большой дальности виден весь город, из любого угла.
     let edge = reach.map_or(-1.0, |r| if r * S >= NX { f32::MAX } else { (r * S) as f32 });
@@ -530,7 +528,7 @@ fn tiles(commands: &mut Commands, c: &mut Chunks, me: [f32; 3], reach: Option<i3
             }
             return false;
         }
-        t.close = away < if t.close { CLOSE + S as f32 } else { CLOSE };
+        t.close = away < if t.close { near + S as f32 } else { near };
         let full = columns(*k).all(|k| done.contains_key(&k));
         let on = t.built && if t.close { !full } else { !(t.old && full) };
         if on != t.shown {

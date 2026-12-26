@@ -47,6 +47,8 @@ pub struct Region {
     pub sod: u8,
     /// «Подробные» модели: вблизи машины рисуются со всеми деталями.
     pub models: bool,
+    /// Плитка дали попроще: границы грунтов ровные по клеткам, слизь плоская. Издали это точка-другая экрана, а граней почти половина.
+    pub coarse: bool,
 }
 
 pub(crate) fn at(x: i32, y: i32, z: i32) -> usize {
@@ -61,7 +63,7 @@ impl Region {
     }
     /// Место столба пока без блоков: их снимает с копии мира `fill` уже в фоне.
     pub fn plot(x: i32, z: i32) -> Self {
-        Region { x, z, b: vec![], cars: vec![], trunks: vec![], homes: vec![], dens: vec![], marks: vec![], sod: 0, models: false }
+        Region { x, z, b: vec![], cars: vec![], trunks: vec![], homes: vec![], dens: vec![], marks: vec![], sod: 0, models: false, coarse: false }
     }
     pub fn fill(mut self, w: &World) -> Self {
         let mut b = Vec::with_capacity((W * W * NY) as usize);
@@ -337,6 +339,24 @@ impl Buf {
         self.uv.extend(b.uv);
         self.tint.extend(b.tint);
         self.index.extend(b.index.into_iter().map(|i| i + k));
+    }
+    /// Оставить только треугольники, у которых хоть один угол годится.
+    pub fn keep(&mut self, good: impl Fn(V3) -> bool) {
+        let mut to = vec![u32::MAX; self.pos.len()];
+        let mut out = Buf::default();
+        for t in self.index.chunks(3).filter(|t| t.iter().any(|i| good(self.pos[*i as usize]))) {
+            for i in t.iter().map(|i| *i as usize) {
+                if to[i] == u32::MAX {
+                    to[i] = out.pos.len() as u32;
+                    out.pos.push(self.pos[i]);
+                    out.normal.push(self.normal[i]);
+                    out.uv.push(self.uv[i]);
+                    out.tint.push(self.tint[i]);
+                }
+                out.index.push(to[i]);
+            }
+        }
+        *self = out;
     }
     /// Место ещё под n граней.
     fn room(&mut self, n: usize) {
@@ -648,7 +668,7 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, deta
 /// Чем была клетка, пока её не залило слизью: пол и стена под потёками остаются такими же, как рядом.
 fn clean(r: &Region, c: Cell) -> B {
     let b = r.get(c);
-    if b != B::Slime {
+    if b != B::Slime || r.coarse {
         return b;
     }
     // Пол или стена, видно по тому, есть ли опора под ногами рядом: над полом пусто, над стеной тоже стена.
@@ -669,6 +689,9 @@ fn up(c: Cell) -> Cell {
 
 /// Потёки слизи поверх пола и стен: выпуклая плёнка с рваным краем, который не знает о клетках.
 fn slime(r: &Region, l: &Light, level: usize, detail: Detail, m: &mut ChunkMesh) {
+    if r.coarse {
+        return;
+    }
     let y0 = level as i32 * S;
     let n = if detail.fine() { 14usize } else { 5 };
     for z in r.z..r.z + S {
@@ -1686,7 +1709,7 @@ pub(crate) mod tests {
                 b.extend((0..NY).map(|y| f([x, y, z])));
             }
         }
-        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], homes: vec![], dens: vec![], marks: vec![], sod: 0, models: false }
+        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], homes: vec![], dens: vec![], marks: vec![], sod: 0, models: false, coarse: false }
     }
     fn list(r: &Region, level: usize) -> Vec<Face> {
         let l = Light::new(r);
@@ -1968,7 +1991,7 @@ pub(crate) mod tests {
             let edge = c[0].rem_euclid(9) == 0 || c[2].rem_euclid(9) == 0;
             if c[1] <= 8 || c[1] % 4 == 0 && c[1] < 40 { B::Floor } else if c[1] < 40 && edge && c[1] % 4 != 2 { B::Brick } else { B::Air }
         };
-        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], homes: vec![], dens: vec![], marks: vec![], sod: 0, models: false }, region(house)] {
+        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], homes: vec![], dens: vec![], marks: vec![], sod: 0, models: false, coarse: false }, region(house)] {
             for level in 0..LEVELS {
                 let v = list(&r, level);
                 let c = cells(&v);
@@ -2176,12 +2199,13 @@ pub(crate) mod tests {
     fn vast_times() {
         let c = citygen::City::new(5);
         let tastes = Tastes::new(&c);
-        for detail in [Detail::Far, Detail::Vast] {
+        for (detail, coarse) in [(Detail::Far, false), (Detail::Vast, false), (Detail::Vast, true)] {
             let (t, mut parts, mut by, mut most) = (std::time::Instant::now(), [0usize; 4], [0usize; 256], 0);
             for key in 0..(world::NX / S) * (world::NZ / S) {
-                let r = Region::plot(key % (world::NX / S) * S, key / (world::NX / S) * S).graded(&c).owned(&tastes).with(&c.cars).fill(&c.w);
+                let mut r = Region::plot(key % (world::NX / S) * S, key / (world::NX / S) * S).graded(&c).owned(&tastes).with(&c.cars).fill(&c.w);
+                r.coarse = coarse;
                 let mut sum = 0;
-                for m in build(&r, detail, Trim::None, true) {
+                for m in build(&r, detail, Trim::None, !coarse) {
                     for (k, b) in [&m.solid, &m.cut, &m.clear, &m.water].into_iter().enumerate() {
                         parts[k] += b.quads();
                         sum += b.quads();
@@ -2192,7 +2216,7 @@ pub(crate) mod tests {
             }
             let mut by: Vec<_> = by.iter().enumerate().filter(|b| *b.1 > 0).map(|(k, n)| (*n, ALL[k])).collect();
             by.sort_by_key(|b| std::cmp::Reverse(b.0));
-            println!("{detail:?}: {:.1} с одним потоком, граней {parts:?}, в самом полном столбе {most}", t.elapsed().as_secs_f32());
+            println!("{detail:?}, попроще {coarse}: {:.1} с одним потоком, граней {parts:?}, в самом полном столбе {most}", t.elapsed().as_secs_f32());
             println!("{:?}", by.iter().take(24).map(|b| (b.0, b.1)).collect::<Vec<_>>());
         }
     }
