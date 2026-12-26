@@ -1,6 +1,6 @@
 //! Сборка сеток города: свет по клеткам, жадное слияние граней, формы мебели.
 //! Чистые функции без Bevy: работают в фоновых потоках и проверяются тестами.
-use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home::{self, Mark}, kit::{Coat, Quad, tinted}, relief::{self, Shell}, shore, taste::{self, Den, Owner, Tastes}};
+use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home::{self, Mark}, kit::{Coat, Quad, tinted, whole}, relief::{self, Shell}, shore, taste::{self, Den, Owner, Tastes}};
 use citygen::{Auto, City, Rect, State};
 use std::collections::HashMap;
 use crate::textures::swirl;
@@ -16,8 +16,6 @@ pub const PAD: i32 = 12;
 pub const SKY: u8 = 12;
 /// Вдали грани темнее этого не строятся.
 const DEEP: u8 = 5;
-/// В комнате, где света меньше, мебель с улицы не разглядеть: до окна пять клеток и больше.
-const DIM: u8 = 8;
 /// Вдали простой набор не строит брусков, которые тоньше этого сразу в двух направлениях, м.
 const THIN: f32 = 0.16;
 pub(crate) const W: i32 = S + PAD * 2;
@@ -246,7 +244,85 @@ pub struct Buf {
     pub tint: Vec<[u8; 4]>,
     pub index: Vec<u32>,
 }
+/// На столько каждая плоская грань шире своего места, м. Рядом с длинной гранью стоят короткие, их углы лежат посреди её края, и
+/// видеокарта, округляя, оставляла на таком шве пустые точки: на ходу по полу и косякам бегали искры того, что за стеной.
+const LAP: f32 = 0.0006;
+/// На столько меньшая из двух граней в одной плоскости выходит вперёд, м.
+const STEP: f32 = 0.0012;
+/// Ближе этого две плоскости видеокарта не различает, м.
+const FLUSH: f32 = 3e-4;
+
 impl Buf {
+    /// Развести грани, которые лежат в одной плоскости и смотрят в одну сторону. Иначе из двух красок в каждой точке побеждает
+    /// случайная, и на ходу там бежит рябь. Вперёд выходит меньшая: наклейка на дверце, ножка на полу, планка на стене.
+    fn apart(&mut self) {
+        struct Flat { side: u8, d: f32, lo: [f32; 2], hi: [f32; 2], quad: usize }
+        let mut all: Vec<Flat> = vec![];
+        for (quad, (p, n)) in self.pos.chunks_exact(4).zip(self.normal.chunks_exact(4)).enumerate() {
+            let Some(a) = (0..3).find(|a| n[0][*a].abs() > 0.9999) else { continue };
+            let d = p[0][a];
+            if n[1..].iter().any(|m| *m != n[0]) || p[1..].iter().any(|q| (q[a] - d).abs() > 1e-4) {
+                continue;
+            }
+            let (u, v) = ((a + 1) % 3, (a + 2) % 3);
+            let edge = |f: fn(f32, f32) -> f32| [u, v].map(|k| p[1..].iter().fold(p[0][k], |m, q| f(m, q[k])));
+            all.push(Flat { side: a as u8 * 2 + (n[0][a] < 0.0) as u8, d, lo: edge(f32::min), hi: edge(f32::max), quad });
+        }
+        all.sort_unstable_by(|a, b| a.side.cmp(&b.side).then(a.d.total_cmp(&b.d)));
+        let size = |f: &Flat| (f.hi[0] - f.lo[0]) * (f.hi[1] - f.lo[1]);
+        for flat in all.chunk_by_mut(|a, b| a.side == b.side && b.d - a.d < FLUSH) {
+            if flat.len() < 2 {
+                continue;
+            }
+            // Пары с общей площадью: идём вдоль плоскости и держим открытыми те, что ещё не кончились.
+            flat.sort_unstable_by(|a, b| a.lo[0].total_cmp(&b.lo[0]));
+            let mut open: Vec<usize> = vec![];
+            let mut pairs: Vec<(usize, usize)> = vec![];
+            for i in 0..flat.len() {
+                open.retain(|j| flat[*j].hi[0] > flat[i].lo[0] + 2e-3);
+                for &j in &open {
+                    let (a, b) = (&flat[i], &flat[j]);
+                    if a.lo[1].max(b.lo[1]) + 2e-3 < a.hi[1].min(b.hi[1]) && a.hi[0] - a.lo[0] > 2e-3 {
+                        // Большая первой, из равных — нарисованная раньше.
+                        let below = size(a).total_cmp(&size(b)).then(b.quad.cmp(&a.quad)).is_gt();
+                        pairs.push(if below { (i, j) } else { (j, i) });
+                    }
+                }
+                open.push(i);
+            }
+            if pairs.is_empty() {
+                continue;
+            }
+            pairs.sort_unstable_by(|a, b| size(&flat[a.0]).total_cmp(&size(&flat[b.0])).reverse().then(flat[a.0].quad.cmp(&flat[b.0].quad)));
+            let mut rank = vec![0u8; flat.len()];
+            for (low, high) in pairs {
+                rank[high] = rank[high].max(rank[low] + 1).min(4);
+            }
+            for (f, up) in flat.iter().zip(rank).filter(|f| f.1 > 0) {
+                let (a, sign) = (f.side as usize / 2, if f.side % 2 == 1 { -1.0 } else { 1.0 });
+                self.pos[f.quad * 4..f.quad * 4 + 4].iter_mut().for_each(|p| p[a] += sign * STEP * up as f32);
+            }
+        }
+    }
+    /// Закрыть швы: плоские грани чуть заходят друг на друга.
+    fn swell(&mut self) {
+        for (p, n) in self.pos.chunks_exact_mut(4).zip(self.normal.chunks_exact(4)) {
+            // У гладких кусков нормали разные, и соседи держатся за общие углы.
+            if n[1..].iter().any(|m| *m != n[0]) {
+                continue;
+            }
+            let q: [V3; 4] = [p[0], p[1], p[2], p[3]];
+            for i in 0..4 {
+                for k in [(i + 1) % 4, (i + 3) % 4] {
+                    let d: V3 = std::array::from_fn(|a| q[i][a] - q[k][a]);
+                    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                    if len > 1e-3 {
+                        (0..3).for_each(|a| p[i][a] += d[a] / len * LAP);
+                    }
+                }
+            }
+        }
+    }
     pub fn is_empty(&self) -> bool {
         self.index.is_empty()
     }
@@ -304,8 +380,6 @@ pub enum Detail {
     Far,
     /// Дома как `Far`, но деревья ещё ветками.
     Trees,
-    /// Как `Fine`, но без мебели в глубине тёмных комнат: для слабых видеокарт.
-    Mid,
     /// Вся мебель, плавный свет, круглые стволы и ветки.
     Fine,
     /// И трава стеблями.
@@ -314,7 +388,7 @@ pub enum Detail {
 impl Detail {
     /// Плавный свет и всё, что внутри домов.
     pub fn fine(self) -> bool {
-        self >= Detail::Mid
+        self >= Detail::Fine
     }
 }
 
@@ -579,12 +653,15 @@ fn clean(r: &Region, c: Cell) -> B {
     }
     // Пол или стена, видно по тому, есть ли опора под ногами рядом: над полом пусто, над стеной тоже стена.
     let wall = full(r.get(up(c)));
-    let near = (1..4i32).flat_map(|n| (-n..=n).flat_map(move |x| [(x, -n), (x, n), (-n, x), (n, x)]));
-    let same = |x: &B| full(*x) && *x != B::Slime && (wall || x.floor());
+    let near = (1..6i32).flat_map(|n| (-n..=n).flat_map(move |x| [(x, -n), (x, n), (-n, x), (n, x)]));
+    let same = |x: &B| full(*x) && *x != B::Slime;
     if wall {
         return [up(c), add(c, [0, -1, 0])].map(|c| r.get(c)).into_iter().find(|b| same(b) && !b.floor()).unwrap_or(B::Wallpaper);
     }
-    near.map(|(x, z)| r.get(add(c, [x, 0, z]))).find(same).unwrap_or(B::Floor)
+    // На дворе это трава или асфальт рядом, в доме — пол: над ним так же пусто. Пол из-за стены на лужайку не попадёт.
+    let open = |c: Cell| (up(c)[1]..NY).all(|y| !full(r.get([c[0], y, c[2]])));
+    let out = open(c);
+    near.map(|(x, z)| add(c, [x, 0, z])).filter(|c| !full(r.get(up(*c))) && open(*c) == out).map(|c| r.get(c)).find(|b| same(b) && (out || b.floor())).unwrap_or(if out { B::Dirt } else { B::Floor })
 }
 fn up(c: Cell) -> Cell {
     add(c, [0, 1, 0])
@@ -759,9 +836,24 @@ fn mix(q: &[[f32; 3]; 8], p: V3, layer: L) -> [u8; 4] {
     [o[0] as u8, o[1] as u8, o[2] as u8, layer as u8]
 }
 
-/// Формы одного чанка: мебель, двери, стёкла, лестницы. `lite` — простой набор: вдали без тонких брусков.
+/// Стоит ли строить мебель и двери в этой клетке: их не видно в глубине тёмных комнат и за сто с лишним блоков.
+fn worth(r: &Region, l: &Light, c: Cell, detail: Detail) -> bool {
+    let (b, fine) = (r.get(c), detail.fine());
+    // Мебель в комнатах за сто с лишним блоков не разглядеть.
+    if !fine && !outer(b) && l.of(r, c).0 < SKY {
+        return false;
+    }
+    // Двери и мебель в темноте, где не строятся и сами стены. Закрытая дверь света не несёт, его берём рядом.
+    let dark = |least: u8| b != B::Candle && [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].iter().all(|d| {
+        let (sky, lamp) = l.of(r, add(c, *d));
+        sky < least && lamp == 0
+    });
+    fine || !dark(DEEP)
+}
+
+/// Формы одного чанка: двери, стёкла, лестницы. `lite` — простой набор: вдали без тонких брусков.
 /// `shut` — окна, уже нарисованные гранями.
-fn shapes(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, detail: Detail, trim: Trim, lite: bool, shut: &[bool], m: &mut ChunkMesh) {
+fn shapes(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, detail: Detail, lite: bool, shut: &[bool], m: &mut ChunkMesh) {
     let fine = detail.fine();
     let y0 = level as i32 * S;
     let get = |c: Cell| r.get(c);
@@ -770,23 +862,14 @@ fn shapes(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, detail:
             for y in y0..(y0 + S).min(NY) {
                 let c = [x, y, z];
                 let b = r.get(c);
-                // Мебель вблизи рисует `home`. Кузова машин, самолёт и хлам на полосе — модели поверх блоков `CarBody`.
-                if !shaped(b) || k.carved(c) || trim.near(y) && home::redone(b) || b == B::CarBody || matches!(b, B::Trunk | B::CarGlass) && r.cars.iter().any(|a| a.has(c)) {
+                // Мебель рисует `home`, плиткам дальнего города хватает брусков. Кузова машин, самолёт и хлам на полосе — модели поверх блоков `CarBody`.
+                if !shaped(b) || k.carved(c) || detail != Detail::Vast && home::redone(b) || b == B::CarBody || matches!(b, B::Trunk | B::CarGlass) && r.cars.iter().any(|a| a.has(c)) {
                     continue;
                 }
                 if !shut.is_empty() && Light::index(r, c).is_some_and(|i| shut[i]) {
                     continue;
                 }
-                // Мебель в комнатах за сто с лишним блоков не разглядеть.
-                if !fine && !outer(b) && l.of(r, c).0 < SKY {
-                    continue;
-                }
-                // Двери и мебель в темноте, где не строятся и сами стены. Закрытая дверь света не несёт, его берём рядом.
-                let dark = |least: u8| b != B::Candle && [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].iter().all(|d| {
-                    let (sky, lamp) = l.of(r, add(c, *d));
-                    sky < least && lamp == 0
-                });
-                if !fine && dark(DEEP) || detail == Detail::Mid && !outer(b) && b != B::Stair && dark(DIM) {
+                if !worth(r, l, c, detail) {
                     continue;
                 }
                 let mut s = match r.mark(c) {
@@ -910,6 +993,7 @@ fn frame(q: [V3; 4], dir: usize, p: &Piece) -> [[f32; 2]; 4] {
             4 => [t[0], 1.0 - t[1]],
             _ => [1.0 - t[0], 1.0 - t[1]],
         }
+        .map(whole)
     })
 }
 
@@ -1479,7 +1563,7 @@ fn grove(r: &Region, l: &Light, level: usize, dusk: bool, m: &mut ChunkMesh) {
 }
 
 /// Отделка и мебель из гладких кусков. Свет берётся в клетке под каждой вершиной: шторы и карнизы длиннее одной клетки.
-fn finish(r: &Region, l: &Light, rooms: &Rooms, level: usize, trim: Trim, m: &mut ChunkMesh) {
+fn finish(r: &Region, l: &Light, rooms: &Rooms, level: usize, detail: Detail, trim: Trim, m: &mut ChunkMesh) {
     let o = [r.x, level as i32 * S, r.z];
     // Свет уже посчитанных узлов: место в списке + 1. Две клетки запаса — на стены за краем чанка.
     const N: i32 = S + 5;
@@ -1498,7 +1582,7 @@ fn finish(r: &Region, l: &Light, rooms: &Rooms, level: usize, trim: Trim, m: &mu
     };
     // Соседние вершины почти всегда в одной клетке: свет её углов держим под рукой.
     let (mut last, mut cube) = ([i32::MIN; 3], [[0.0; 3]; 8]);
-    rooms.build(r, level as i32, trim, |c, quads: Vec<Quad>| {
+    rooms.build(r, level as i32, trim, |c| worth(r, l, c, detail), |c, quads: Vec<Quad>| {
         m.solid.room(quads.len());
         for q in &quads {
             let tint = std::array::from_fn(|i| {
@@ -1540,6 +1624,15 @@ pub fn vast(list: impl Iterator<Item = Region>, rich: bool) -> [Buf; 3] {
 
 /// Все сетки столба чанков снизу вверх. rich — с мелкой отделкой домов.
 pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; LEVELS] {
+    let mut all = exact(r, detail, trim, rich);
+    for m in &mut all {
+        m.solid.apart();
+        m.solid.swell();
+    }
+    all
+}
+/// То же, но каждая грань ровно на своём месте.
+pub(crate) fn exact(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; LEVELS] {
     let (fine, lite) = (detail.fine(), !rich);
     let k = Shell::new(r, rich && fine);
     let lite = lite || detail == Detail::Vast;
@@ -1551,7 +1644,7 @@ pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; 
         let mut m = ChunkMesh::default();
         faces(r, &l, &k, &rooms, level, detail, &shut, |f| emit(&mut m, f));
         slime(r, &l, level, detail, &mut m);
-        shapes(r, &l, &k, &rooms, level, detail, trim, lite, &shut, &mut m);
+        shapes(r, &l, &k, &rooms, level, detail, lite, &shut, &mut m);
         autos(r, &l, level, if !fine { Lod::Far } else if r.models && matches!(trim, Trim::Full(_)) { Lod::Rich } else if rich { Lod::Full } else { Lod::Plain }, &mut m);
         relief::build(r, &l, &k, level, detail, rich, &mut m);
         shore::build(r, &l, level, detail, lite, &mut m);
@@ -1560,8 +1653,8 @@ pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; 
         } else {
             grove(r, &l, level, detail == Detail::Vast, &mut m);
         }
-        if trim != Trim::None {
-            finish(r, &l, &rooms, level, trim, &mut m);
+        if detail != Detail::Vast {
+            finish(r, &l, &rooms, level, detail, trim, &mut m);
         }
         m
     })
@@ -1647,6 +1740,184 @@ pub(crate) mod tests {
                 assert_eq!(r.mark([5, 10, 5]), if tall { Mark::Bare } else { Mark::Shut });
                 assert!(draw(&r) != shut || build(&r, Detail::Fine, trim, false)[0].solid.tint != layers, "{b:?} {trim:?}");
             }
+        }
+    }
+
+    /// Сколько граней в городе вокруг игрока и сколько из них мебель с отделкой. Печатает таблицу: `cargo test ... quads_around -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn quads_around() {
+        let city = City::shared(3, citygen::Size::default());
+        let tastes = Tastes::of(3, city.size);
+        println!("место | набор | столбов | граней | мебель и отделка | из них вблизи | мс на столб");
+        for (name, x, z) in [("центр", 648, 498), ("жилой", 398, 734), ("окраина", 226, 600)] {
+            for (set, fine, rich, models) in [("низкое", 2, false, false), ("высокое", 9, true, false), ("ультра", 16, true, true)] {
+                let (mut n, mut all, mut own, mut close, t) = (0, 0, 0, 0, std::time::Instant::now());
+                for k in (0..81).map(|i| (i % 9 - 4, i / 9 - 4)).filter(|k| k.0 * k.0 + k.1 * k.1 <= fine) {
+                    let (kx, kz) = (x / S + k.0, z / S + k.1);
+                    let side = |v: i32, k: i32| (k * S - v).max(v - (k + 1) * S).max(0) as f32;
+                    let gap = side(x, kx).hypot(side(z, kz));
+                    let near = gap < 12.0;
+                    let mut r = Region::plot(kx * S, kz * S).graded(&city).owned(&tastes).with(&city.cars).fill(&city.w);
+                    r.models = models;
+                    let trim = if rich && near { Trim::Full(2) } else if near { Trim::Big(Some(2)) } else if rich && gap < 36.0 { Trim::Big(None) } else { Trim::Plain };
+                    all += build(&r, Detail::Fine, trim, rich).iter().map(|m| m.solid.quads() + m.cut.quads() + m.clear.quads()).sum::<usize>();
+                    let (l, rooms) = (Light::new(&r), Rooms::new(&r));
+                    let mut m = ChunkMesh::default();
+                    (0..LEVELS).for_each(|level| finish(&r, &l, &rooms, level, Detail::Fine, trim, &mut m));
+                    own += m.solid.quads();
+                    close += if near { m.solid.quads() } else { 0 };
+                    n += 1;
+                }
+                println!("{name} | {set} | {n} | {all} | {own} | {close} | {:.1}", t.elapsed().as_secs_f32() * 1000.0 / n as f32);
+            }
+        }
+    }
+
+    /// На какие вещи уходят грани издали: `cargo test ... dear_things -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn dear_things() {
+        let city = City::shared(3, citygen::Size::default());
+        let tastes = Tastes::of(3, city.size);
+        let mut all = std::collections::BTreeMap::<String, (usize, usize, usize)>::new();
+        for k in (0..9).map(|i| (648 / S + i % 3 - 1, 498 / S + i / 3 - 1)) {
+            let r = Region::plot(k.0 * S, k.1 * S).graded(&city).owned(&tastes).with(&city.cars).fill(&city.w);
+            let rooms = Rooms::new(&r);
+            for (far, trim) in [(true, Trim::Plain), (false, Trim::Full(2))] {
+                for level in 0..LEVELS {
+                    rooms.build(&r, level as i32, trim, |_| true, |c, q| {
+                        let b = r.get(c);
+                        let e = all.entry(if home::redone(b) { format!("{b:?}") } else { "отделка".into() }).or_default();
+                        if far { e.0 += 1; e.1 += q.len() } else { e.2 += q.len() }
+                    });
+                }
+            }
+        }
+        let mut all: Vec<_> = all.into_iter().collect();
+        all.sort_by_key(|a| std::cmp::Reverse(a.1.1));
+        all.iter().take(24).for_each(|(b, (n, far, near))| println!("{b}: {n} штук, вдали {far} ({} на штуку), вблизи {near}", far / n));
+    }
+
+    /// Где две разные грани лежат в одной плоскости и смотрят в одну сторону: на ходу они мерцают. Отдаёт краски, место и площадь.
+    fn clashes(r: &Region, detail: Detail, trim: Trim, rich: bool) -> Vec<(u8, u8, V3, f32)> {
+        type P = [f64; 3];
+        let (dot, cross) = (|a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2], |a: P, b: P| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]);
+        let sub = |a: P, b: P| -> P { std::array::from_fn(|i| a[i] - b[i]) };
+        struct Flat { p: Vec<P>, n: P, d: f64, layer: u8, tint: [u8; 4], uv: [f32; 2] }
+        let mut near: HashMap<([i32; 3], Cell), Vec<usize>> = HashMap::new();
+        let mut all: Vec<Flat> = vec![];
+        let mut built = exact(r, detail, trim, rich);
+        built.iter_mut().for_each(|m| m.solid.apart());
+        for (level, m) in built.iter().enumerate() {
+            for (i, q) in m.solid.pos.chunks(4).enumerate() {
+                let mut p: Vec<P> = q.iter().map(|p| [p[0] as f64, p[1] as f64 + (level as i32 * S) as f64, p[2] as f64]).collect();
+                let n = cross(sub(p[2], p[0]), sub(p[3], p[1]));
+                let len = dot(n, n).sqrt();
+                if len < 1e-6 {
+                    continue;
+                }
+                // Обход вершин у разных сеток разный, лицо знает нормаль.
+                let face = m.solid.normal[i * 4].map(f64::from);
+                let n = n.map(|v| v / len * if dot(n, face) < 0.0 { -1.0 } else { 1.0 });
+                let d = dot(n, p[0]);
+                if p.iter().any(|q| (dot(n, *q) - d).abs() > 2e-4) {
+                    continue;
+                }
+                p.dedup_by(|a, b| dot(sub(*a, *b), sub(*a, *b)) < 1e-10);
+                let (lo, hi) = p.iter().fold(([f64::MAX; 3], [f64::MIN; 3]), |(a, b), p| (std::array::from_fn(|i| a[i].min(p[i])), std::array::from_fn(|i| b[i].max(p[i]))));
+                let key = n.map(|v| (v * 200.0).round() as i32);
+                let span = |a: usize| (lo[a] - 1e-3).floor() as i32..=(hi[a] + 1e-3).floor() as i32;
+                for c in span(0).flat_map(|x| span(1).flat_map(move |y| span(2).map(move |z| [x, y, z]))) {
+                    near.entry((key, c)).or_default().push(all.len());
+                }
+                all.push(Flat { p, n, d, layer: m.solid.tint[i * 4][3], tint: m.solid.tint[i * 4], uv: m.solid.uv[i * 4] });
+            }
+        }
+        let mut seen = BTreeSet::new();
+        let mut out = vec![];
+        for list in near.values() {
+            for (k, &i) in list.iter().enumerate() {
+                for &j in &list[k + 1..] {
+                    let (a, b) = (&all[i], &all[j]);
+                    // Одинаковая краска с одинаковым рисунком не спорит сама с собой.
+                    let same = a.layer == b.layer && (a.uv == b.uv || a.layer == L::Swatch as u8 && a.uv.iter().zip(&b.uv).all(|(p, q)| (p - q).abs() < 0.1)) && a.tint[..3].iter().zip(&b.tint[..3]).all(|(p, q)| p.abs_diff(*q) < 25);
+                    if same || (a.d - b.d).abs() > 3e-4 || !seen.insert((i.min(j), i.max(j))) {
+                        continue;
+                    }
+                    // Общая часть двух выпуклых граней.
+                    let mut p = a.p.clone();
+                    let turn = { let k = b.p.len(); let c = cross(sub(b.p[1], b.p[0]), sub(b.p[k - 1], b.p[0])); if dot(c, b.n) < 0.0 { -1.0 } else { 1.0 } };
+                    for e in 0..b.p.len() {
+                        let (s, t) = (b.p[e], b.p[(e + 1) % b.p.len()]);
+                        let inner = cross(b.n, sub(t, s)).map(|v| v * turn);
+                        let side = |q: P| dot(inner, sub(q, s));
+                        let was = std::mem::take(&mut p);
+                        for (i, q) in was.iter().enumerate() {
+                            let n = was[(i + 1) % was.len()];
+                            let (x, y) = (side(*q), side(n));
+                            if x >= 0.0 { p.push(*q); }
+                            if x * y < 0.0 { p.push(std::array::from_fn(|k| q[k] + (n[k] - q[k]) * x / (x - y))); }
+                        }
+                    }
+                    let size = (2..p.len()).map(|i| { let c = cross(sub(p[i - 1], p[0]), sub(p[i], p[0])); dot(c, c).sqrt() / 2.0 }).sum::<f64>();
+                    if size > 2e-4 {
+                        let mid: P = std::array::from_fn(|k| p.iter().map(|p| p[k]).sum::<f64>() / p.len() as f64);
+                        out.push((a.layer.min(b.layer), a.layer.max(b.layer), [mid[0] as f32 + r.x as f32, mid[1] as f32, mid[2] as f32 + r.z as f32], size as f32));
+                    }
+                }
+            }
+        }
+        out
+    }
+    /// Двух разных красок в одной плоскости в городе почти нет: на ходу они бы рябили.
+    #[test]
+    fn paints_do_not_fight() {
+        let city = City::shared(5, citygen::Size::default());
+        let tastes = Tastes::of(5, city.size);
+        let size = std::thread::scope(|s| {
+            let each: Vec<_> = [(9, 7), (19, 7), (21, 15), (25, 9)].map(|(kx, kz)| {
+                let (city, tastes) = (&city, &tastes);
+                s.spawn(move || {
+                    let r = Region::plot(kx * S, kz * S).graded(city).owned(tastes).with(&city.cars).fill(&city.w);
+                    clashes(&r, Detail::Fine, Trim::Full(2), true).iter().filter(|c| c.0 != c.1).map(|c| c.3).sum::<f32>()
+                })
+            }).into();
+            each.into_iter().map(|t| t.join().unwrap()).sum::<f32>()
+        });
+        assert!(size < 0.1, "спорят {size} м²");
+    }
+    /// Что мерцает в городе, по парам красок: `cargo test ... what_flickers -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn what_flickers() {
+        let city = City::shared(5, citygen::Size::default());
+        let tastes = Tastes::of(5, city.size);
+        let next = std::sync::atomic::AtomicI32::new(0);
+        let all = std::sync::Mutex::new(std::collections::BTreeMap::<(bool, String), (usize, f32, Vec<V3>)>::new());
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if k >= 90 { break; }
+                    let (kx, kz) = (7 + k % 10 * 2, 7 + k / 10 * 2);
+                    let mut r = Region::plot(kx * S, kz * S).graded(&city).owned(&tastes).with(&city.cars).fill(&city.w);
+                    r.models = true;
+                    for (far, trim) in [(false, Trim::Full(2)), (true, Trim::Big(None))] {
+                        for (a, b, at, size) in clashes(&r, Detail::Fine, trim, true) {
+                            let mut all = all.lock().unwrap();
+                            let e = all.entry((far, format!("{:?} и {:?}", ALL[a as usize], ALL[b as usize]))).or_default();
+                            (e.0, e.1) = (e.0 + 1, e.1 + size);
+                            if e.2.len() < 3 { e.2.push(at); }
+                        }
+                    }
+                });
+            }
+        });
+        let mut all: Vec<_> = all.into_inner().unwrap().into_iter().collect();
+        all.sort_by(|a, b| b.1.1.total_cmp(&a.1.1));
+        for ((far, what), (n, size, at)) in all.iter().take(60) {
+            println!("{} {what}: {n} мест, {size:.2} м², {at:?}", if *far { "издали" } else { "вблизи" });
         }
     }
 
@@ -1747,7 +2018,7 @@ pub(crate) mod tests {
         assert_eq!(Light::new(&r).of(&r, [8, 42, 8]).0, 0);
     }
 
-    /// Простой набор: вдали окно сплошное и комнаты за ним нет, поодаль нет только мебели вдали от окна.
+    /// Простой набор: вдали окно сплошное и комнаты за ним нет, ближе вся мебель на месте, и в глубине тоже.
     #[test]
     fn lite_hides_what_is_behind_windows() {
         // Комната 3..13 на 3..25 с окном в торце, у окна и в глубине по столу.
@@ -1759,13 +2030,12 @@ pub(crate) mod tests {
         let count = |detail: Detail, rich: bool| {
             let m = &build(&r, detail, Trim::None, rich)[1];
             let of = |b: &Buf, l: L| b.tint.chunks(4).filter(|t| t[0][3] == l as u8).count();
-            (of(&m.clear, L::Glass), of(&m.solid, L::Glass), of(&m.solid, L::WoodD))
+            (of(&m.clear, L::Glass), of(&m.solid, L::Glass), m.solid.pos.iter().filter(|p| (9.05..9.9).contains(&p[1]) && (6.05..7.95).contains(&p[0])).count())
         };
         // Два стекла рядом сливаются в одну грань, и она смотрит только наружу.
         assert_eq!(count(Detail::Far, false), (0, 1, 0));
         let (near, _, all) = count(Detail::Fine, false);
-        let (glass, _, some) = count(Detail::Mid, false);
-        assert!(near == 4 && glass == 4 && some > 0 && some < all, "{near} {glass} {some} {all}");
+        assert!(near == 4 && all > 0, "{near} {all}");
         assert_eq!(count(Detail::Fine, true).2, all);
     }
 
@@ -1805,7 +2075,7 @@ pub(crate) mod tests {
             for level in 0..LEVELS {
                 for home in [false, true] {
                     let mut m = ChunkMesh::default();
-                    if home { finish(&r, &l, &rooms, level, Trim::Full(2), &mut m) } else { relief::build(&r, &l, &k, level, Detail::Fine, true, &mut m) }
+                    if home { finish(&r, &l, &rooms, level, Detail::Fine, Trim::Full(2), &mut m) } else { relief::build(&r, &l, &k, level, Detail::Fine, true, &mut m) }
                     let b = &m.solid;
                     for (i, q) in b.pos.chunks(4).enumerate() {
                         let q: Vec<V3> = q.iter().map(|p| [p[0] + x as f32, p[1] + (level as i32 * S) as f32, p[2] + z as f32]).collect();
@@ -1868,7 +2138,7 @@ pub(crate) mod tests {
         let near_wall = |broken: bool| {
             let r = room(broken);
             let mut m = ChunkMesh::default();
-            finish(&r, &Light::new(&r), &Rooms::new(&r), 1, Trim::Full(crate::decor::tier(41)), &mut m);
+            finish(&r, &Light::new(&r), &Rooms::new(&r), 1, Detail::Fine, Trim::Full(crate::decor::tier(41)), &mut m);
             assert!(m.solid.quads() > 0);
             m.solid.pos.chunks(4).filter(|q| q.iter().all(|p| p[0] < 4.35 && p[1] + S as f32 > 41.01 && (4.5..9.5).contains(&p[2]))).count()
         };
@@ -1951,16 +2221,16 @@ pub(crate) mod tests {
                     let mut m: [ChunkMesh; LEVELS] = Default::default();
                     (0..LEVELS).for_each(|v| faces(&r, &l, &k, &rooms, v, Detail::Fine, &[], |f| emit(&mut m[v], f)));
                     lap();
-                    (0..LEVELS).for_each(|v| shapes(&r, &l, &k, &rooms, v, Detail::Fine, Trim::Full(2), false, &[], &mut m[v]));
+                    (0..LEVELS).for_each(|v| shapes(&r, &l, &k, &rooms, v, Detail::Fine, false, &[], &mut m[v]));
                     lap();
                     (0..LEVELS).for_each(|v| relief::build(&r, &l, &k, v, Detail::Fine, true, &mut m[v]));
                     lap();
                     (0..LEVELS).for_each(|v| plants(&r, &l, &k, v, true, false, &mut m[v]));
                     lap();
-                    (0..LEVELS).for_each(|v| finish(&r, &l, &rooms, v, Trim::Full(2), &mut m[v]));
+                    (0..LEVELS).for_each(|v| finish(&r, &l, &rooms, v, Detail::Fine, Trim::Full(2), &mut m[v]));
                     lap();
                     let mut n = 0;
-                    (0..LEVELS).for_each(|v| rooms.build(&r, v as i32, Trim::Full(2), |_, q| n += q.len()));
+                    (0..LEVELS).for_each(|v| rooms.build(&r, v as i32, Trim::Full(2), |_| true, |_, q| n += q.len()));
                     assert!(n < usize::MAX);
                     lap();
                     ms.iter_mut().zip(t.windows(2)).for_each(|(m, p)| *m = m.min((p[1] - p[0]).as_secs_f32() * 1000.0));

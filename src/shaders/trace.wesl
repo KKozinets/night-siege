@@ -43,6 +43,8 @@ const NEAR_X: i32 = 64;
 /// Карта облаков из mist.rs, та же, что на небе.
 @if(GLOW) @group(constants::MATERIAL_BIND_GROUP) @binding(108) var clouds: texture_2d_array<f32>;
 const NEAR_Y: i32 = 24;
+/// Сколько кругов ближнего света помнит клетка. Их число лежит в непрозрачности: 0 — клетка в стене или ещё не считалась.
+const AGES: f32 = 64.0;
 const WIDE_GLOW: i32 = WIDE / STEP;
 
 fn hash(p: vec3<f32>) -> f32 {
@@ -292,6 +294,12 @@ fn near_slot(c: vec3<i32>, n: vec3<f32>) -> vec3<i32> {
     return vec3(WIDE_GLOW + (c.x & (NEAR_X - 1)), i32(u32(c.y + 4 * NEAR_Y) % u32(NEAR_Y)) + side * NEAR_Y, c.z & (NEAR_X - 1));
 }
 @if(GLOW)
+/// Свет клетки со стороны n, a: 1 — клетка свободна.
+fn near_cell(c: vec3<i32>, n: vec3<f32>) -> vec4<f32> {
+    let v = textureLoad(glow, near_slot(c, n), 0);
+    return vec4(v.rgb, step(0.001, v.a));
+}
+@if(GLOW)
 /// Свет в комнате у точки p с гранью, которая смотрит в сторону n. up — нормаль с рельефом.
 /// a — насколько ближний объём здесь годится: вдали от глаз и пока он не собран — ноль.
 fn near_at(p: vec3<f32>, n: vec3<f32>, up: vec3<f32>) -> vec4<f32> {
@@ -320,9 +328,9 @@ fn near_at(p: vec3<f32>, n: vec3<f32>, up: vec3<f32>) -> vec4<f32> {
         let c = vec3<i32>(i) + o;
         // В стене света нет: такая клетка не в счёт, и сквозь стену он не просачивается.
         var got = vec4(0.0);
-        if k.x > 0.03 { got += textureLoad(glow, near_slot(c, vec3(s.x, 0.0, 0.0)), 0) * k.x; }
-        if k.y > 0.03 { got += textureLoad(glow, near_slot(c, vec3(0.0, s.y, 0.0)), 0) * k.y; }
-        if k.z > 0.03 { got += textureLoad(glow, near_slot(c, vec3(0.0, 0.0, s.z)), 0) * k.z; }
+        if k.x > 0.03 { got += near_cell(c, vec3(s.x, 0.0, 0.0)) * k.x; }
+        if k.y > 0.03 { got += near_cell(c, vec3(0.0, s.y, 0.0)) * k.y; }
+        if k.z > 0.03 { got += near_cell(c, vec3(0.0, 0.0, s.z)) * k.z; }
         sum += got * w;
     }
     return vec4(sum.rgb / max(sum.a, 0.0001), sure * smoothstep(0.0, 0.02, sum.a));
