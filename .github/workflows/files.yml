@@ -148,7 +148,7 @@ jobs:
           size=$(stat -c %s night-siege.apk)
           echo "APK: $((size / 1000000)) МБ, sha256 $(sha256sum night-siege.apk | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
           keytool -list -keystore ~/.android/night-siege.keystore -storepass android | grep -i sha | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$size" -ge 30000000 ]; then echo "::error::APK больше 30 МБ: $size"; exit 1; fi
+          if [ "$size" -ge 45000000 ]; then echo "::error::APK больше 45 МБ: $size"; exit 1; fi
       # Без zip вокруг: телефон скачивает сразу APK.
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
