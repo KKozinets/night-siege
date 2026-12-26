@@ -1,0 +1,89 @@
+# Игра по коду через настоящий Cloudflare: создатель и трое гостей на четырёх разных машинах GitHub.
+# Запускают руками, когда менялся crates/net/src/far или пришла жалоба, что по коду не войти.
+name: Игра через интернет
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/project-thread-acwjre"]
+    paths: ["crates/net/**", ".github/workflows/far.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: far-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  host:
+    name: Создатель (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: far
+          cache-on-failure: true
+      - run: cargo build --release --locked -p net --bin net-check
+      - name: Лобби и код
+        shell: bash
+        run: |
+          target/release/net-check host --name Создатель --players 4 --wait 1200 --secs 120 --seed 2 --far code.txt > host.txt 2>&1 &
+          for _ in $(seq 60); do [ -s code.txt ] && break; sleep 1; done
+          cat host.txt
+          [ -s code.txt ]
+      # Гости на других машинах берут код отсюда, как друг из переписки.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: code
+          path: code.txt
+      - name: Партия
+        shell: bash
+        run: |
+          for _ in $(seq 1500); do grep -q '^ИТОГ' host.txt && break; tasklist | grep -qi net-check || break; sleep 1; done
+          sleep 2
+          cat host.txt
+          grep -q '^ИТОГ' host.txt
+
+  guest:
+    name: Гость (${{ matrix.way }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { way: "прямой путь разрешён", args: "" }
+          - { way: "только туннель", args: "--direct 0" }
+          - { way: "только туннель, плохая сеть", args: "--direct 0", netem: "delay 80ms 20ms loss 2%" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: far
+          cache-on-failure: true
+      - run: cargo build --release --locked -p net --bin net-check
+      - name: Взять код у создателя
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 240); do gh run download ${{ github.run_id }} -n code 2>/dev/null && break; sleep 5; done
+          cat code.txt
+      - name: Партия
+        run: |
+          if [ -n "${{ matrix.netem }}" ]; then
+            sudo tc qdisc add dev "$(ip route show default | awk '{print $5; exit}')" root netem ${{ matrix.netem }}
+          fi
+          target/release/net-check join --name "Гость ${{ strategy.job-index }}" --code "$(cat code.txt)" --secs 100 ${{ matrix.args }}
