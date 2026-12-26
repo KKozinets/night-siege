@@ -209,6 +209,18 @@ impl Game {
     }
 }
 
+/// «3 минуты».
+fn minutes(secs: f32) -> String {
+    let n = (secs / 60.0).round() as u32;
+    let word = match (n % 10, n % 100) {
+        (_, 11..=14) => "минут",
+        (1, _) => "минуту",
+        (2..=4, _) => "минуты",
+        _ => "минут",
+    };
+    format!("{n} {word}")
+}
+
 /// Место на полу клетки.
 fn lying(c: Cell) -> V3 {
     [c[0] as f32 + 0.5, c[1] as f32, c[2] as f32 + 0.5]
@@ -378,7 +390,7 @@ impl Game {
                         format!("Не хватает: {}", lack.join(", "))
                     }
                     Stage::Clear => format!("Сначала расчистите полосу, осталось: {}", self.story.cleared.iter().filter(|c| !**c).count()),
-                    Stage::Ready => format!("Держите E: запустить мотор. Взлёт через {:.0} минут, на шум придут зомби", r.motor.warm / 60.0),
+                    Stage::Ready => format!("Держите E: запустить мотор. Взлёт через {}, на шум придут зомби", minutes(r.motor.warm)),
                     Stage::Siege => format!("До взлёта {:.0} с. Не отходите", (1.0 - self.story.warm) * r.motor.warm),
                     Stage::Board | Stage::Flown => return None,
                 }
@@ -471,7 +483,7 @@ impl Game {
             Job::Ignite if self.stage() == Stage::Ready => {
                 self.story.motor = true;
                 self.fx.push((Fx::Engine, mid(self.c.field.plane.0)));
-                self.say_all(&format!("Мотор запущен, взлёт через {:.0} минут. Не подпускайте зомби к винту", self.rules.story.motor.warm / 60.0));
+                self.say_all(&format!("Мотор запущен, взлёт через {}. Не подпускайте зомби к винту", minutes(self.rules.story.motor.warm)));
                 let at = self.c.field.stand;
                 self.events.push(Event::Motor { at, on: true });
             }

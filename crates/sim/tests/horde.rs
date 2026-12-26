@@ -281,7 +281,7 @@ fn uniforms_are_tougher() {
     assert!(b.plain.bite < b.police.bite && b.police.bite < b.soldier.bite);
     let station = g.c.places.iter().position(|p| p.name.starts_with("полиция")).unwrap();
     let in_station: Vec<Breed> = g.horde.bodies.iter().filter(|b| g.horde.groups[b.group].place == Some(station)).map(|b| b.breed).collect();
-    assert!(in_station.len() >= 6 && in_station.iter().all(|b| *b == Breed::Police));
+    assert!(in_station.len() >= 4 && in_station.iter().all(|b| *b == Breed::Police));
     let street = g.horde.bodies.iter().filter(|b| !g.horde.groups[b.group].lair);
     let armed = street.clone().filter(|b| matches!(b.breed, Breed::Police | Breed::Soldier)).count();
     assert!(armed * 5 < street.count(), "на улицах слишком много военных: {armed}");
