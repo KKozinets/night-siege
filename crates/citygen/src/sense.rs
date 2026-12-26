@@ -86,11 +86,7 @@ pub fn oddities(c: &City) -> Vec<(&'static str, Cell)> {
                     out.push(("стол, кровать или плита в прихожей", *a));
                 }
             }
-            Role::Kitchen => {
-                if !cells.iter().any(|a| w.get(*a) == B::Table) {
-                    out.push(("кухня без стола", r.at));
-                }
-            }
+            Role::Kitchen if !cells.iter().any(|a| w.get(*a) == B::Table) => out.push(("кухня без стола", r.at)),
             _ => {}
         }
     }
