@@ -10,7 +10,9 @@ use crate::learn::*;
 use crate::houses::*;
 use crate::roads::*;
 use crate::section::Build;
+use crate::shops::*;
 use crate::sights::Sight;
+use crate::stay::*;
 use world::*;
 
 /// Красная линия квартала с одной стороны света: face — куда смотрят фасады,
@@ -109,6 +111,12 @@ impl Slab {
 }
 
 /// Особое здание, которому ещё ищут место.
+/// По какому чертежу строить, если у вида их несколько.
+#[derive(Clone, Copy)]
+enum Sort {
+    Learn(Learn),
+    Shop(Shop),
+}
 struct Site {
     kind: Kind,
     w: i32,
@@ -116,7 +124,7 @@ struct Site {
     floors: i32,
     wall: B,
     what: &'static str,
-    learn: Option<Learn>,
+    plan: Option<Sort>,
 }
 impl Site {
     fn new(r: &mut Rng, kind: Kind, main: bool) -> Self {
@@ -126,19 +134,24 @@ impl Site {
             Kind::School => {
                 // В каждом городе есть большая школа, а садов и школ вокруг зала больше, чем институтов.
                 let (l, wall, what) = if main { (Learn::School, r.pick(&[B::BrickY, B::BrickW, B::StuccoY]), "школа") } else {
-                    r.pick(&[(Learn::School, B::BrickY, "школа"), (Learn::Yard, B::Brick, "школа"), (Learn::Yard, B::StuccoY, "школа"), (Learn::Nursery, B::Stucco, "детский сад"), (Learn::Nursery, B::StuccoB, "детский сад"), (Learn::Trade, B::Brick, "техникум"), (Learn::Uni, B::StuccoG, "институт")])
+                    r.pick(&[(Learn::School, B::BrickY, "школа"), (Learn::Yard, B::Brick, "школа"), (Learn::Nursery, B::Stucco, "детский сад"), (Learn::Nursery, B::StuccoB, "детский сад"), (Learn::Trade, B::Brick, "техникум"), (Learn::Trade, B::StuccoG, "техникум"), (Learn::Uni, B::StuccoY, "институт"), (Learn::Uni, B::StuccoG, "институт")])
                 };
                 let (w, d) = l.size();
-                return Site { kind, w, d, floors: l.floors().len() as i32, wall, what, learn: Some(l) };
+                return Site { kind, w, d, floors: l.floors().len() as i32, wall, what, plan: Some(Sort::Learn(l)) };
             }
-            Kind::Market if main => (r.range(28, 35), 18, 1, B::Concrete, "супермаркет"),
-            Kind::Market => r.pick(&[(30, 18, 1, B::Concrete, "супермаркет"), (22, 14, 1, B::Brick, "продукты"), (26, 20, 1, B::Metal, "крытый рынок"), (20, 13, 1, B::Stucco, "хозтовары")]),
+            Kind::Market => {
+                let (s, wall, what) = if main { (Shop::Super, r.pick(&[B::Concrete, B::StuccoB, B::BrickW]), "супермаркет") } else {
+                    r.pick(&[(Shop::Super, B::Concrete, "супермаркет"), (Shop::Grocer, B::Brick, "продукты"), (Shop::Bazaar, B::BrickY, "крытый рынок"), (Shop::Hardware, B::Stucco, "хозтовары")])
+                };
+                let (w, d) = s.size();
+                return Site { kind, w, d, floors: 1, wall, what, plan: Some(Sort::Shop(s)) };
+            }
             Kind::Police if main => (precinct().0, precinct().1, 2, B::StuccoG, "полиция"),
             Kind::Police => (outpost().0, outpost().1, 1, B::StuccoG, "опорный пункт полиции"),
             Kind::Gas => (14, 21, 1, B::Stucco, "заправка"),
             _ => (r.range(3, 7) * 6, 23, 1, r.pick(&[B::Brick, B::Metal, B::Concrete]), "гаражи"),
         };
-        Site { kind, w, d, floors, wall, what, learn: None }
+        Site { kind, w, d, floors, wall, what, plan: None }
     }
 }
 
@@ -682,15 +695,20 @@ impl City {
         }
         // Дом-муравейник — в части больших кварталов.
         if b.area > 2000 && estate != Estate::Club && self.r.chance(if estate == Estate::Low { 0.15 } else { [0.35, 0.25, 0.1][self.rich.min(2) as usize] }) {
-            let w = self.r.range(34, 47);
-            if let Some((lot, face)) = self.best(b, w, 15, 2, 9).or_else(|| self.best(b, 34, 15, 2, 12)) {
+            let (w, d) = if estate == Estate::Low { dorm_size() } else { (self.r.range(34, 47), 15) };
+            if let Some((lot, face)) = self.best(b, w, d, 2, 9).or_else(|| self.best(b, dorm_size().0, dorm_size().1, 2, 12)) {
                 let (f, era) = if estate == Estate::Low { (self.r.range(4, 6), Era::Khrush) } else { (self.r.range(6, 10), Era::Panel) };
                 let look = Look::of(&mut self.r, era, self.rich);
                 if self.r.chance(0.5) {
                     self.gallery(lot, face, f, &look);
                     self.sign(lot, face, Kind::Flat, f, "галерейный дом");
                 } else {
-                    self.corridor(lot, face, f, &look, Kind::Flat);
+                    if f < 6 {
+                        self.build(lot);
+                        self.dorm(Pen::new(lot, face), f, Look { balcony: Balcony::None, oriel: false, top: Top::Flat, ..look });
+                    } else {
+                        self.corridor(lot, face, f, &look);
+                    }
                     self.sign(lot, face, Kind::Flat, f, if f < 6 { "общежитие" } else { "дом-муравейник" });
                 }
             }
@@ -819,7 +837,7 @@ impl City {
         let shop = |c: &mut City, r: Rect, face: u8| {
             if c.r.chance(0.6) {
                 let wall = c.r.pick(&[B::Metal, B::Brick, B::Concrete]);
-                c.hall(r, face, 6, wall, Kind::Factory);
+                c.warehouse(r, face, wall);
                 c.sign(r, face, Kind::Factory, 1, "склад");
             } else {
                 // Ряд контейнеров.
@@ -938,11 +956,10 @@ impl City {
 
     /// Ставит особое здание в квартал. false, если не влезло.
     fn special(&mut self, b: &Block, site: &Site) -> bool {
-        let &Site { kind: k, w, d, floors: f, wall, what, learn } = site;
+        let &Site { kind: k, w, d, floors: f, wall, what, plan } = site;
         let Some((lot, face)) = self.best(b, w, d, 1, 10) else { return false };
         let p = Pen::new(lot, face);
         match k {
-            Kind::Market => self.hall(lot, face, 6, wall, k),
             Kind::Gas => {
                 // Асфальт от дороги до магазина, перед ним колонки под навесом.
                 for x in lot.x0 - 9..=lot.x1 + 9 {
@@ -953,7 +970,9 @@ impl City {
                     }
                 }
                 let shop = p.rect((1, 13), (12, 20));
-                self.hall(shop, face, 4, wall, k);
+                self.build(shop);
+                let look = Look { wall, base: wall, trim: self.r.pick(&[B::StuccoR, B::StuccoB, B::BrickW]), ..Look::new(&mut self.r, Era::Tower) };
+                self.shop(Pen::new(shop, face), Shop::Pump, look);
                 for (u, v) in [(1, 1), (12, 1), (1, 7), (12, 7)] {
                     for y in 1..5 {
                         self.put(p, u, G + y, v, B::Metal);
@@ -984,13 +1003,13 @@ impl City {
                 let look = Look { wall, base: wall, balcony: Balcony::None, ..Look::new(&mut self.r, era) };
                 self.build(lot);
                 let q = if self.r.chance(0.5) { p.mirror(w) } else { p };
-                match what {
-                    _ if learn.is_some() => _ = learn.map(|l| self.learn(q, l, look)),
-                    "больница" => _ = self.hospital(q, look),
-                    "поликлиника" => _ = self.polyclinic(q, look),
-                    "полиция" => _ = self.station_house(q, look),
-                    "опорный пункт полиции" => _ = self.outpost(q, look),
-                    _ => self.corridor(lot, face, f, &look, k),
+                match (plan, what) {
+                    (Some(Sort::Learn(l)), _) => _ = self.learn(q, l, look),
+                    (Some(Sort::Shop(s)), _) => _ = self.shop(q, s, look),
+                    (_, "больница") => _ = self.hospital(q, look),
+                    (_, "поликлиника") => _ = self.polyclinic(q, look),
+                    (_, "полиция") => _ = self.station_house(q, look),
+                    _ => _ = self.outpost(q, look),
                 }
             }
         }

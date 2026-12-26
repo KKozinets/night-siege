@@ -33,8 +33,10 @@ pub(crate) struct Draft<'a> {
 /// Назначение помещения.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Use {
-    /// Ничего не ставить.
-    Bare,
+    /// Коридор, где стоят только лавки и цветы.
+    Rest,
+    /// Проход вдоль палат: каталка, кресло.
+    Passage,
     /// Где ждут: лавки, автомат, цветы.
     Wait,
     Office,
@@ -51,8 +53,6 @@ pub(crate) enum Use {
     Cloaks,
     Toilets,
     Archive,
-    /// Котёл и трубы.
-    Boiler,
     Laundry,
     // Больница.
     Ward,
@@ -93,14 +93,17 @@ pub(crate) enum Use {
     Bunk,
     Wash,
     Lounge,
+    /// Общая кухня на этаж.
+    Cookery,
+    /// Бар при гостинице.
+    Bar,
     /// Гостиничный номер без своей кухни.
     Suite,
     // Торговля и склады.
-    Sales,
     Stalls,
-    Counter,
+    /// Лавки вдоль стен.
+    Booths,
     Cold,
-    Racks,
     Machines,
     Signals,
     /// Карта на столе, стулья вокруг.
@@ -123,7 +126,8 @@ impl Use {
     fn kit(self) -> Kit {
         use B::*;
         match self {
-            Use::Bare => kit(Tile, 0, (0, 0), &[], &[]),
+            Use::Rest => kit(Lino, 0, (0, 0), &[], &[(Plant, 0.9), (Plant, 0.7), (Bench, 0.9), (Bench, 0.6), (Plant, 0.5)]),
+            Use::Passage => kit(Lino, 0, (0, 0), &[], &[(Gurney, 0.7), (Wheelchair, 0.6), (Bench, 0.8), (Plant, 0.5)]),
             Use::Wait => kit(Tile, 0, (0, 0), &[], &[(Vending, 0.5), (Plant, 0.8), (Cooler, 0.4), (Plant, 0.4), (Bin, 0.5)]),
             Use::Office => kit(Lino, 0, (0, 0), &[(Cabinet, 0.75), (Shelf, 0.6), (Cabinet, 0.25)], &[(Desk, 1.0), (Desk, 0.5), (Hanger, 0.5), (Copier, 0.2), (Plant, 0.35)]),
             Use::Chief => kit(Parquet, 0, (1, 3), &[(Shelf, 0.9), (Cabinet, 0.9)], &[(Desk, 1.0), (Armchair, 1.0), (Clock, 0.4), (Plant, 0.7), (Hanger, 0.6)]),
@@ -134,9 +138,8 @@ impl Use {
             Use::Cloaks => kit(Lino, 0, (0, 0), &[(Wardrobe, 0.5)], &[]),
             Use::Toilets => kit(Tile, 0, (0, 0), &[], &[(Toilet, 1.0), (Toilet, 1.0), (Toilet, 0.6), (Sink, 1.0), (Sink, 0.8)]),
             Use::Archive => kit(Lino, 0, (0, 0), &[(Shelf, 1.0), (Shelf, 0.6)], &[(Desk, 0.8), (Copier, 0.4)]),
-            Use::Boiler => kit(Tile, 0, (0, 0), &[(Crate, 0.7)], &[(Boiler, 1.0), (Boiler, 1.0), (Barrel, 0.7), (Cylinders, 0.4)]),
             Use::Laundry => kit(Tile, 0, (1, 0), &[(Shelf, 0.6)], &[(Washer, 1.0), (Washer, 1.0), (Washer, 0.8), (Laundry, 0.9), (Ironing, 0.9), (Laundry, 0.5)]),
-            Use::Ward => kit(Lino, 8, (0, 0), &[(Cabinet, 0.8), (MedBox, 0.8), (Cabinet, 0.4)], &[(Nightstand, 1.0), (Nightstand, 0.8), (Nightstand, 0.6), (Drip, 0.8), (Drip, 0.4), (Divider, 0.5), (Wheelchair, 0.4), (Sink, 0.7)]),
+            Use::Ward => kit(Lino, 8, (0, 0), &[(MedBox, 1.0), (Cabinet, 0.8), (MedBox, 0.6), (Cabinet, 0.4)], &[(Nightstand, 1.0), (Nightstand, 0.8), (Nightstand, 0.6), (Drip, 0.8), (Drip, 0.4), (Divider, 0.5), (Wheelchair, 0.4), (Sink, 0.7)]),
             Use::Intensive => kit(Tile, 4, (0, 0), &[(MedBox, 1.0), (MedBox, 0.8), (Cabinet, 0.6)], &[(Drip, 1.0), (Drip, 1.0), (Drip, 0.8), (Divider, 0.9), (Divider, 0.7), (Copier, 0.6), (Sink, 0.8)]),
             Use::Surgery => kit(Tile, 0, (0, 0), &[(MedBox, 1.0), (MedBox, 1.0), (Cabinet, 1.0), (Shelf, 0.7)], &[(Drip, 1.0), (Sink, 1.0), (Sink, 0.8), (Cylinders, 0.8), (Copier, 0.6)]),
             Use::Doctor => kit(Lino, 0, (0, 0), &[(MedBox, 0.85), (Shelf, 0.7), (Cabinet, 0.4)], &[(Desk, 1.0), (Gurney, 0.8), (Sink, 0.6), (Hanger, 0.6), (Divider, 0.4), (Plant, 0.3)]),
@@ -144,18 +147,18 @@ impl Use {
             Use::Pharmacy => kit(Tile, 0, (0, 0), &[(MedBox, 1.0), (MedBox, 1.0), (Shelf, 1.0), (Shelf, 0.8), (Cabinet, 0.6)], &[(Freezer, 0.5)]),
             Use::Xray => kit(Tile, 0, (0, 0), &[(Cabinet, 0.6)], &[(Divider, 1.0), (Gurney, 1.0), (Copier, 1.0), (Desk, 0.8)]),
             Use::Morgue => kit(Tile, 0, (0, 0), &[(Cabinet, 0.6)], &[(Gurney, 1.0), (Gurney, 1.0), (Gurney, 0.8), (Freezer, 1.0), (Freezer, 1.0), (Freezer, 0.8), (Sink, 1.0)]),
-            Use::Lab => kit(Tile, 0, (2, 1), &[(MedBox, 0.8), (Cabinet, 0.8), (Shelf, 0.6)], &[(Sink, 1.0), (Freezer, 0.6), (Cooler, 0.3)]),
+            Use::Lab => kit(Tile, 0, (2, 1), &[(Shelf, 0.9), (MedBox, 0.6), (Cabinet, 0.8), (Shelf, 0.6)], &[(Sink, 1.0), (Freezer, 0.6), (Cooler, 0.3)]),
             Use::Nurse => kit(Lino, 0, (0, 0), &[(MedBox, 0.9), (Cabinet, 0.7)], &[(Desk, 1.0), (Hanger, 0.4), (Plant, 0.3)]),
             Use::Duty => kit(Lino, 0, (0, 0), &[(Locker, 1.0), (Cabinet, 0.8)], &[(Desk, 1.0), (Desk, 0.8), (Cooler, 0.5), (Copier, 0.4)]),
             Use::Cell => kit(Tile, 1, (0, 0), &[], &[(Toilet, 1.0), (Bench, 0.5)]),
             Use::Armory => kit(Tile, 0, (1, 0), &[(Locker, 1.0), (Locker, 1.0), (Locker, 1.0), (Locker, 0.7)], &[]),
             Use::Briefing => kit(Lino, 0, (0, 0), &[(Cabinet, 0.6)], &[(Plant, 0.5), (Cooler, 0.4)]),
-            Use::Bullpen => kit(Lino, 0, (0, 0), &[(Cabinet, 1.0), (Cabinet, 0.9), (Shelf, 0.9), (Shelf, 0.6)], &[(Copier, 0.9), (Cooler, 0.8), (Hanger, 0.8), (Plant, 0.6), (Plant, 0.4)]),
+            Use::Bullpen => kit(Lino, 0, (0, 0), &[(Cabinet, 1.0), (Cabinet, 1.0), (Shelf, 0.9), (Cabinet, 0.9), (Shelf, 0.6), (Cabinet, 0.6)], &[(Copier, 0.9), (Cooler, 0.8), (Hanger, 0.8), (Plant, 0.6), (Plant, 0.4)]),
             Use::Questioning => kit(Tile, 0, (1, 2), &[], &[]),
             Use::Lockers => kit(Tile, 0, (0, 0), &[(Wardrobe, 0.7), (Wardrobe, 0.5), (Locker, 0.6)], &[(Bench, 1.0), (Hanger, 0.8), (Sink, 0.6)]),
             Use::Evidence => kit(Lino, 0, (0, 0), &[(Shelf, 1.0), (Shelf, 0.8), (Cabinet, 0.8), (Crate, 0.5)], &[(Desk, 0.8), (Bike, 0.5)]),
             Use::Garage => kit(Tile, 0, (1, 0), &[(Crate, 0.5)], &[(Tyres, 1.0), (Tyres, 0.6), (Barrel, 0.7), (Cylinders, 0.4), (Bike, 0.4)]),
-            Use::Class => kit(Lino, 0, (0, 0), &[(Shelf, 0.8), (Shelf, 0.4)], &[(Desk, 1.0), (Plant, 0.7), (Plant, 0.4)]),
+            Use::Class => kit(Lino, 0, (0, 0), &[(Shelf, 1.0), (Shelf, 0.7)], &[(Desk, 1.0), (Plant, 0.7), (Plant, 0.4)]),
             Use::Gym => kit(Parquet, 0, (0, 0), &[(Crate, 0.4)], &[(Bench, 1.0), (Bench, 1.0), (Trainer, 0.6), (Bench, 0.7)]),
             Use::Assembly => kit(Parquet, 0, (0, 0), &[], &[(Piano, 1.0), (Plant, 0.6)]),
             Use::Library => kit(Parquet, 0, (0, 0), &[(Shelf, 1.0), (Shelf, 0.8)], &[(Desk, 1.0), (Plant, 0.7), (Clock, 0.4)]),
@@ -165,15 +168,15 @@ impl Use {
             Use::Play => kit(Carpet, 0, (2, 2), &[(Shelf, 0.9), (Shelf, 0.6)], &[(Toys, 1.0), (Toys, 1.0), (Toys, 0.8), (Easel, 0.5), (Aquarium, 0.4), (Plant, 0.5), (Piano, 0.15)]),
             Use::Nap => kit(Lino, 0, (0, 0), &[(Wardrobe, 0.5)], &[]),
             Use::Lecture => kit(Parquet, 0, (0, 0), &[], &[]),
-            Use::Bunk => kit(Lino, 3, (1, 2), &[(Wardrobe, 0.8), (Cabinet, 0.7), (Cabinet, 0.4)], &[(Nightstand, 0.8), (Hanger, 0.5), (Bags, 0.4), (Guitar, 0.15)]),
+            Use::Bunk => kit(Lino, 3, (1, 2), &[(Wardrobe, 0.6), (Cabinet, 0.9), (Fridge, 0.4), (Cabinet, 0.6)], &[(Nightstand, 0.8), (Hanger, 0.5), (Bags, 0.4), (Guitar, 0.15)]),
             Use::Wash => kit(Tile, 0, (0, 0), &[], &[(Bath, 1.0), (Bath, 0.8), (Sink, 1.0), (Sink, 0.9), (Toilet, 1.0), (Toilet, 0.8), (Washer, 0.5), (Laundry, 0.4)]),
             Use::Lounge => kit(Carpet, 0, (1, 2), &[(Shelf, 0.5)], &[(Sofa, 1.0), (Armchair, 1.0), (Armchair, 0.8), (Tv, 0.9), (Plant, 0.8), (Torchere, 0.6), (Aquarium, 0.3)]),
-            Use::Suite => kit(Carpet, 2, (0, 0), &[(Wardrobe, 0.8), (Cabinet, 0.6)], &[(Nightstand, 1.0), (Tv, 0.7), (Armchair, 0.5), (Bags, 0.3), (Torchere, 0.4)]),
-            Use::Sales => kit(Tile, 0, (0, 0), &[], &[(Vending, 0.4), (Freezer, 1.0), (Freezer, 0.8)]),
+            Use::Cookery => kit(Tile, 0, (2, 3), &[(Fridge, 1.0), (Fridge, 0.8), (Cabinet, 0.8)], &[(Stove, 1.0), (Stove, 1.0), (Sink, 1.0), (Sink, 0.8), (Bin, 0.6)]),
+            Use::Bar => kit(Carpet, 0, (3, 2), &[(Fridge, 0.8), (Shelf, 0.6), (Cabinet, 0.6)], &[(Sofa, 1.0), (Armchair, 1.0), (Armchair, 0.8), (Plant, 0.9), (Tv, 0.8), (Torchere, 0.6)]),
+            Use::Suite => kit(Carpet, 2, (0, 0), &[(Wardrobe, 0.7), (Cabinet, 0.9), (Fridge, 0.5), (Cabinet, 0.2)], &[(Nightstand, 1.0), (Tv, 0.7), (Armchair, 0.5), (Bags, 0.3), (Torchere, 0.4)]),
             Use::Stalls => kit(Tile, 0, (0, 0), &[], &[]),
-            Use::Counter => kit(Tile, 0, (0, 0), &[(Shelf, 0.8), (Shelf, 0.5)], &[(Till, 1.0), (Freezer, 0.7)]),
+            Use::Booths => kit(Tile, 0, (0, 0), &[(Shelf, 0.9), (Shelf, 0.9), (Shelf, 0.8), (Shelf, 0.6), (Crate, 0.4)], &[(Table, 1.0), (Table, 0.9), (Table, 0.8), (Table, 0.7)]),
             Use::Cold => kit(Tile, 0, (0, 0), &[(Fridge, 0.9), (Fridge, 0.6), (Crate, 0.4)], &[(Freezer, 1.0), (Freezer, 1.0), (Freezer, 0.8), (Freezer, 0.6)]),
-            Use::Racks => kit(Tile, 0, (0, 0), &[], &[]),
             Use::Machines => kit(Tile, 0, (0, 0), &[(Crate, 0.9), (Crate, 0.8), (Crate, 0.6), (Locker, 0.5)], &[(Barrel, 0.9), (Cylinders, 0.8), (Sacks, 0.6), (Tyres, 0.4)]),
             Use::Signals => kit(Lino, 0, (1, 1), &[(Cabinet, 1.0), (Shelf, 0.7)], &[(Desk, 1.0), (Desk, 1.0), (Desk, 0.7), (Copier, 0.7), (Hanger, 0.4)]),
             Use::Maps => kit(Parquet, 0, (0, 0), &[(Cabinet, 0.9), (Cabinet, 0.7), (Shelf, 0.7)], &[(Hanger, 0.7), (Plant, 0.4)]),
@@ -210,6 +213,11 @@ fn thing(c: char) -> Option<B> {
         'x' => B::Crate,
         'y' => B::Hanger,
         'z' => B::Freezer,
+        '5' => B::MedBox,
+        '1' => B::Boiler,
+        '2' => B::Lathe,
+        '3' => B::Barrel,
+        '4' => B::Sacks,
         _ => return None,
     })
 }
@@ -251,7 +259,7 @@ impl Grid {
         self.at(u, v) != ' ' && (-1..=1).any(|a| (-1..=1).any(|b| self.at(u + a, v + b) == ' '))
     }
     fn open(c: char) -> bool {
-        c == '.' || c == '-' || c == '|' || c.is_ascii_alphabetic()
+        c == '.' || c == '-' || c == '|' || c.is_ascii_alphanumeric()
     }
     fn gate(c: char) -> bool {
         matches!(c, '+' | '?' | '&' | '$' | '%')
@@ -367,6 +375,13 @@ impl City {
         let y = G + 1 + f * FLOOR;
         for (u, v) in g.all() {
             if let Some(b) = thing(g.at(u, v)) {
+                // Почти всё давно вынесли: обыскать можно каждую четвёртую полку.
+                let b = match b {
+                    B::Gondola if self.r.chance(0.24) => B::Shelf,
+                    // Аптечка над раковиной есть не в каждой ванной.
+                    B::MedBox if g.at(u, v) == '5' && self.r.chance(0.7) => B::Sink,
+                    _ => b,
+                };
                 self.set(p, y, (u, v), b, d.kind);
             }
         }
@@ -414,7 +429,7 @@ impl City {
     }
 
     /// Ставит вещь в клетку, если комната остаётся проходимой.
-    fn place(&mut self, p: Pen, y: i32, rm: &Room, s: (i32, i32), b: B, kind: Kind) -> bool {
+    pub(crate) fn place(&mut self, p: Pen, y: i32, rm: &Room, s: (i32, i32), b: B, kind: Kind) -> bool {
         let ok = rm.has(s) && self.fits(p, y, rm, &[s], b);
         if ok {
             self.set(p, y, s, b, kind);
@@ -505,7 +520,7 @@ impl City {
             }
             // Стеллажи рядами: обыскать можно те, что ещё не вынесли.
             Use::Library | Use::Archive | Use::Store if area >= 30 => {
-                let full = [0.22, 0.35][usize::from(what == Use::Store)];
+                let full = [0.4, 0.4][usize::from(what == Use::Store)];
                 let (a0, a1, b0, b1) = if long { (r.x0 + 2, r.x1 - 1, r.z0 + 1, r.z1) } else { (r.z0 + 2, r.z1 - 1, r.x0 + 1, r.x1) };
                 for a in (a0..=a1).step_by(3).skip(usize::from(what == Use::Library)) {
                     for b in (b0..b1).filter(|b| (b - b0) % 6 != 4) {
@@ -558,21 +573,6 @@ impl City {
                 for u in (r.x0 + 2..r.x1 - 1).step_by(4) {
                     for v in (r.z0 + 1..r.z1).filter(|v| (v - r.z0) % 5 != 0) {
                         let b = if self.r.chance(0.3) { B::Shelf } else if self.r.chance(0.8) { B::Table } else { continue };
-                        self.place(p, y, rm, (u, v), b, kind);
-                    }
-                }
-            }
-            Use::Racks | Use::Sales => {
-                let odds = if what == Use::Racks { 0.3 } else { 0.24 };
-                for u in (r.x0 + 2..r.x1).step_by(3) {
-                    for v in (r.z0 + 1..r.z1).filter(|v| (v - r.z0) % 7 != 0) {
-                        let b = match what {
-                            Use::Racks if self.r.chance(odds) => B::Crate,
-                            Use::Racks if self.r.chance(0.7) => Self::leftover(Kind::Factory, (u, v)),
-                            Use::Racks => continue,
-                            _ if self.r.chance(odds) => B::Shelf,
-                            _ => B::Gondola,
-                        };
                         self.place(p, y, rm, (u, v), b, kind);
                     }
                 }
