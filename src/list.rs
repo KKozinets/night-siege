@@ -81,7 +81,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
                 }
                 p.spawn(row(14.0)).with_children(|p| {
                     p.spawn(cap(&f, Action::List, DIM));
-                    p.spawn(text(&f, "Открыть список потом", TEXT, DIM));
+                    p.spawn(text(&f, "Список побега", TEXT, DIM));
                 });
                 p.spawn(row(14.0)).with_children(|p| {
                     p.spawn(cap(&f, Action::Look, DIM));
