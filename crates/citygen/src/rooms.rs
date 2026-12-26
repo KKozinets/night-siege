@@ -5,10 +5,12 @@
 //! В каждой квартире есть где спать: сначала ставится кровать, потом остальное.
 use crate::chambers::ROOMY;
 use crate::city::*;
+use crate::flow::Home;
 use world::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
-pub(crate) enum Role {
+/// Назначение комнаты в жилье.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
+pub enum Role {
     Hall,
     Bath,
     Kitchen,
@@ -41,7 +43,7 @@ impl Room {
     pub fn new(r: Rect, keep: Vec<(i32, i32)>) -> Self {
         Room { r, keep, role: Role::Studio, not: None }
     }
-    fn has(&self, s: (i32, i32)) -> bool {
+    pub(crate) fn has(&self, s: (i32, i32)) -> bool {
         self.r.has(s.0, s.1) && self.not.is_none_or(|n| !n.has(s.0, s.1))
     }
 }
@@ -70,6 +72,8 @@ pub(crate) struct Entry<'a> {
     pub pier: &'a dyn Fn(bool, i32) -> bool,
     /// Комнаты сдают порознь.
     pub shared: bool,
+    /// Дверь не с лестницы и не с улицы, а из холла того же дома.
+    pub inner: bool,
     /// Части квартиры за углом: комната над подъездом, крыло. У каждой общая стена с квартирой или с другой частью.
     pub more: &'a [Rect],
 }
@@ -157,8 +161,8 @@ impl City {
     /// Квартира целиком: планировка, назначение комнат, мебель.
     pub(crate) fn dwell(&mut self, p: Pen, y: i32, area: Rect, e: Entry, kind: Kind) {
         let mut rooms = self.plan(p, y, area, e);
-        self.assign(p, y, &mut rooms, e.shared);
-        self.dress(p, y, area, e.more, &rooms, kind);
+        self.assign(p, y, &mut rooms, &e, if e.shared { Home::Shared } else { Home::Flat });
+        self.dress(p, y, area, e.more, &rooms, kind, true);
     }
 
     /// Комнаты квартиры вместе с частями за углом. Тесных комнат не бывает: чертёж, в котором такая вышла, стирают
@@ -167,6 +171,8 @@ impl City {
         let all = e.more.iter().fold(area, |a, r| Rect::new(a.x0.min(r.x0), a.z0.min(r.z0), a.x1.max(r.x1), a.z1.max(r.z1)));
         let cells: Vec<[i32; 3]> = (all.x0 - 1..=all.x1 + 1).flat_map(|u| (all.z0 - 1..=all.z1 + 1).flat_map(move |v| (0..3).map(move |h| [u, y + h, v]))).collect();
         let was: Vec<B> = cells.iter().map(|c| self.look(p, c[0], c[1], c[2])).collect();
+        // Без прихожей, прямо в большую комнату, входят в тесных квартирах и в новых домах.
+        let open = area.w() * area.d() < 64 || self.r.chance([0.1, 0.2, 0.45][self.rich.min(2) as usize]);
         for n in 0..40 {
             let mut rooms = match n {
                 0..30 => self.lay(p, y, area, e),
@@ -179,11 +185,11 @@ impl City {
             // Санузел выгораживают, если под него нет комнаты поменьше.
             let mut sizes: Vec<i32> = rooms.iter().filter(|r| r.role != Role::Hall).map(|r| r.r.w() * r.r.d()).collect();
             sizes.sort();
-            if n < 39 && (sizes.len() < 3 || sizes[0] > 20) {
-                self.nook(p, y, &mut rooms);
+            if n < 39 && (sizes.len() < 3 || sizes[0] > 20 || !self.washable(p, y, &rooms, &e)) {
+                self.nook(p, y, &mut rooms, &e);
             }
             self.mend(p, y, &mut rooms, e);
-            if n == 39 || self.spacious(p, y, &rooms) {
+            if n == 39 || self.spacious(p, y, &rooms) && self.livable(p, y, &rooms, &e, open || n >= 26) {
                 return rooms;
             }
             for (c, b) in cells.iter().zip(&was) {
@@ -281,7 +287,9 @@ impl City {
     }
 
     /// Санузел в углу комнаты: стены с двух сторон и дверь. Окна не закрывает.
-    fn nook(&mut self, p: Pen, y: i32, rooms: &mut Vec<Room>) {
+    fn nook(&mut self, p: Pen, y: i32, rooms: &mut Vec<Room>, e: &Entry) {
+        // Лучше из комнаты, через которую и так ходят, чем из тупиковой.
+        let ways = self.links(p, y, rooms);
         let mut can = vec![];
         for (i, rm) in rooms.iter().enumerate().filter(|(_, r)| r.role != Role::Hall && r.not.is_none()) {
             let r = rm.r;
@@ -298,7 +306,7 @@ impl City {
                     // Двери с обеих сторон, между ними стена.
                     let doors: Vec<_> = (c.x0..=c.x1).map(|u| ((u, wv), (0, wv - if near { c.z1 } else { c.z0 }))).chain((c.z0..=c.z1).map(|v| ((wu, v), (wu - if left { c.x1 } else { c.x0 }, 0)))).filter(|(w, d)| self.void(p, y, step(*w, *d)) && r.has(w.0 + d.0, w.1 + d.1)).collect();
                     if clear && !doors.is_empty() && self.whole(p, y, rm, zone) {
-                        can.push((lit, r.w() * r.d() < 44, i, c, (wu, wv), doors));
+                        can.push(((lit, ways[i].len() < 2 && !rm.has(e.at)), r.w() * r.d() < 44, i, c, (wu, wv), doors));
                     }
                 }
             }
@@ -326,27 +334,13 @@ impl City {
     /// Этаж дома на одну семью: внизу кухня и гостиная, наверху (up) спальни и ванная.
     pub(crate) fn level(&mut self, p: Pen, y: i32, area: Rect, e: Entry, up: bool) {
         let mut rooms = self.plan(p, y, area, e);
-        let mut list: Vec<usize> = (0..rooms.len()).filter(|&i| rooms[i].role != Role::Hall).collect();
-        list.sort_by_key(|&i| rooms[i].r.w() * rooms[i].r.d());
-        let n = list.len();
-        for (k, &i) in list.iter().enumerate() {
-            let small = rooms[i].r.w() * rooms[i].r.d() < 16;
-            rooms[i].role = match (up, n - 1 - k) {
-                (true, 0) => Role::Sleep,
-                (true, _) if k == 0 => Role::Bath,
-                (true, _) if small => Role::Pantry,
-                (true, _) => self.r.pick(&[Role::Kids, Role::Kids, Role::Study, Role::Sleep]),
-                (false, 0) => Role::Living,
-                (false, 1) => Role::Kitchen,
-                (false, _) if k == 0 => Role::Bath,
-                (false, _) => if small { Role::Pantry } else { Role::Study },
-            };
-        }
-        self.dress(p, y, area, e.more, &rooms, Kind::Village);
+        self.assign(p, y, &mut rooms, &e, if up { Home::Up } else { Home::Down });
+        self.dress(p, y, area, e.more, &rooms, Kind::Village, up);
     }
 
     /// Полы, кровати и мебель комнат, которым уже назначено, чем быть.
-    fn dress(&mut self, p: Pen, y: i32, area: Rect, more: &[Rect], rooms: &[Room], kind: Kind) {
+    fn dress(&mut self, p: Pen, y: i32, area: Rect, more: &[Rect], rooms: &[Room], kind: Kind, sleep: bool) {
+        rooms.iter().for_each(|r| self.chart(p, y, r));
         let taste = self.r.pick(&match self.theme {
             Theme::Drunk => [Taste::Poor, Taste::Poor, Taste::Poor, Taste::Soviet, Taste::Soviet, Taste::Bare, Taste::Poor, Taste::Poor],
             Theme::Doctor => [Taste::Modern, Taste::Modern, Taste::Soviet, Taste::Soviet, Taste::Modern, Taste::Modern, Taste::Soviet, Taste::Modern],
@@ -395,8 +389,8 @@ impl City {
         for rm in rooms {
             slept |= self.sleeping(p, y, rm, taste);
         }
-        if !slept {
-            let mut other: Vec<&Room> = rooms.iter().filter(|r| r.role != Role::Bath).collect();
+        if !slept && sleep {
+            let mut other: Vec<&Room> = rooms.iter().filter(|r| !matches!(r.role, Role::Bath | Role::Hall | Role::Pantry)).collect();
             other.sort_by_key(|r| std::cmp::Reverse(r.r.w() * r.r.d()));
             for rm in other {
                 if self.bed(p, y, rm, false, false) {
@@ -703,58 +697,6 @@ impl City {
         done
     }
 
-    /// Кому какая комната. Меньшая — ванная, следующая — кухня, спальня есть всегда.
-    fn assign(&mut self, p: Pen, y: i32, rooms: &mut [Room], shared: bool) {
-        let bright = |c: &City, r: Rect| (r.x0 - 1..=r.x1 + 1).any(|u| (r.z0 - 1..=r.z1 + 1).any(|v| !r.has(u, v) && c.look(p, u, y + 1, v) == B::Glass));
-        let mut list: Vec<usize> = (0..rooms.len()).filter(|&i| rooms[i].role != Role::Hall).collect();
-        // Тёмная комната скорее станет ванной, чем такая же с окном.
-        list.sort_by_key(|&i| rooms[i].r.w() * rooms[i].r.d() * 2 + if bright(self, rooms[i].r) { 5 } else { 0 });
-        if list.is_empty() {
-            rooms.iter_mut().for_each(|r| r.role = Role::Studio);
-            return;
-        }
-        if list.len() == 1 {
-            rooms[list[0]].role = Role::Studio;
-            return;
-        }
-        // Кухня уже есть: остальное, кроме ванной, спальни.
-        if rooms.iter().any(|r| r.role == Role::Salon) {
-            list.retain(|&i| rooms[i].role != Role::Salon);
-            for (n, &i) in list.iter().rev().enumerate() {
-                rooms[i].role = if n == 0 { Role::Sleep } else if n + 1 == list.len() { Role::Bath } else { self.r.pick(&[Role::Kids, Role::Kids, Role::Study, Role::Sleep]) };
-            }
-            return;
-        }
-        rooms[list[0]].role = Role::Bath;
-        if list.len() == 2 {
-            rooms[list[1]].role = Role::Studio;
-            return;
-        }
-        rooms[list[1]].role = Role::Kitchen;
-        let rest = &list[2..];
-        if rest.len() == 1 {
-            rooms[rest[0]].role = Role::Single;
-            return;
-        }
-        if shared {
-            rest.iter().for_each(|&i| rooms[i].role = Role::Lodger);
-            return;
-        }
-        // Большая — гостиная, но бывает, что в ней спят, а в маленькой едят.
-        let (last, others) = rest.split_last().expect("комнат не меньше двух");
-        rooms[*last].role = Role::Living;
-        for (n, &i) in others.iter().rev().enumerate() {
-            let area = rooms[i].r.w() * rooms[i].r.d();
-            rooms[i].role = if n == 0 {
-                Role::Sleep
-            } else if area < 16 && self.r.chance(0.4) {
-                Role::Pantry
-            } else {
-                self.r.pick(&[Role::Kids, Role::Kids, Role::Study, Role::Sleep])
-            };
-        }
-    }
-
     // ---------- Обстановка ----------
 
     /// Кровати комнаты. true, если хоть одна встала.
@@ -817,10 +759,8 @@ impl City {
             }
             Kitchen => {
                 self.counter(p, y, rm, taste, kind);
-                if self.r.chance(0.85) {
-                    let n = self.r.range(1, 4);
-                    self.table(p, y, rm, n);
-                }
+                let n = self.r.range(1, 4);
+                self.table(p, y, rm, n);
                 if self.theme == Theme::Hoarder || odds(self, 0.25) {
                     self.wallside(p, y, rm, B::Shelf, kind);
                 }

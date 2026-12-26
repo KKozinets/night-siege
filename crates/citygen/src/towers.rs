@@ -246,7 +246,7 @@ impl City {
                 let outside: Vec<[i32; 3]> = (area.x0..=area.x1).flat_map(|u| (area.z0..=area.z1).map(move |v| (u, v))).filter(|c| !foot(f, c.0, c.1)).flat_map(|c| (-1..3).map(move |h| [c.0, y + h, c.1])).collect();
                 let was: Vec<B> = outside.iter().map(|q| self.look(p, q[0], q[1], q[2])).collect();
                 self.home(p, door.0, y, door.1);
-                self.dwell(p, y, area, Entry { at, dir, pier: &pier, shared: false, more: &[] }, Kind::Flat);
+                self.dwell(p, y, area, Entry { at, dir, pier: &pier, shared: false, inner: false, more: &[] }, Kind::Flat);
                 for (q, b) in outside.iter().zip(was) {
                     self.put(p, q[0], q[1], q[2], b);
                 }
@@ -315,9 +315,9 @@ impl City {
     /// Дверь из передней квартиры на террасу под ней.
     fn terrace_door(&mut self, p: Pen, y: i32, area: Rect, wall: i32) {
         let out = |c: &City, u: i32| (0..2).all(|h| c.look(p, u, y + h, wall - 1) == B::Air) && c.look(p, u, y - 1, wall - 1) == B::Roof;
-        let mut can: Vec<i32> = (area.x0..=area.x1).filter(|&u| out(self, u) && (0..2).all(|h| self.look(p, u, y + h, wall + 1) == B::Air)).collect();
+        let mut can: Vec<i32> = (area.x0..=area.x1).filter(|&u| out(self, u) && (0..2).all(|h| self.look(p, u, y + h, wall + 1) == B::Air) && !self.wet_room(p, u, y, wall + 1)).collect();
         if can.is_empty() {
-            can = (area.x0..=area.x1).filter(|&u| out(self, u) && self.look(p, u, y, wall + 1) != B::Wallpaper && self.look(p, u, y, wall + 2) == B::Air).collect();
+            can = (area.x0..=area.x1).filter(|&u| out(self, u) && self.look(p, u, y, wall + 1) != B::Wallpaper && self.look(p, u, y, wall + 2) == B::Air && !self.wet_room(p, u, y, wall + 1)).collect();
         }
         if !can.is_empty() {
             let u = self.r.pick(&can);

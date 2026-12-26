@@ -1,6 +1,8 @@
-//! Просторные комнаты, которым чертёж не дал вещей: коридоры школ и участков, холлы коттеджей, комнаты разорённых квартир.
-//! Ставит лавки, стулья, столы и диваны вдоль стен. Обыскивать в них нечего, поэтому добыча города не меняется.
+//! Просторные жилые комнаты, где почти ничего не осталось: разорённые квартиры, недоделанный ремонт.
+//! Ставит вдоль стен то, чему в такой комнате место, а прихожие, коридоры и площадки не трогает.
+//! Обыскивать в этих вещах нечего, поэтому добыча города не меняется.
 use crate::city::*;
+use crate::rooms::Role;
 use world::*;
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -11,19 +13,29 @@ impl City {
         let mut r = Rng::new(self.r.0 ^ 0x4A11);
         for i in 0..self.places.len() {
             let (area, kind, floors) = (self.places[i].r, self.places[i].kind, self.places[i].floors);
-            let home = match kind {
-                Kind::Flat | Kind::Village => true,
-                Kind::School | Kind::Police | Kind::Hospital | Kind::Army => false,
-                _ => continue,
-            };
+            if !matches!(kind, Kind::Flat | Kind::Village) {
+                continue;
+            }
             for f in 0..floors.max(1) {
                 let y = G + 1 + f * FLOOR;
                 let mut seen = vec![false; (area.w() * area.d()) as usize];
                 for z in area.z0..=area.z1 {
                     for x in area.x0..=area.x1 {
                         let room = self.chamber(area, y, (x, z), &mut seen);
-                        if room.len() >= 12 {
-                            self.fill_hall(y, &room, kind, home, &mut r);
+                        if room.len() < 12 {
+                            continue;
+                        }
+                        // Через арку комната продолжается другой: у каждой свои вещи.
+                        let mut parts: Map<Role, Vec<(i32, i32)>> = Map::default();
+                        for c in room {
+                            if let Some(role) = self.role_at([c.0, y, c.1]) {
+                                parts.entry(role).or_default().push(c);
+                            }
+                        }
+                        let mut parts: Vec<_> = parts.into_iter().filter(|p| p.1.len() >= 12).collect();
+                        parts.sort_unstable();
+                        for (role, cells) in parts {
+                            self.fill_hall(y, &cells, role, &mut r);
                         }
                     }
                 }
@@ -58,24 +70,23 @@ impl City {
         room
     }
 
-    fn fill_hall(&mut self, y: i32, room: &[(i32, i32)], kind: Kind, home: bool, r: &mut Rng) {
+    fn fill_hall(&mut self, y: i32, room: &[(i32, i32)], role: Role, r: &mut Rng) {
         let get = |c: &City, x: i32, h: i32, z: i32| c.w.get([x, y + h, z]);
         let near = |c: &City, ok: &dyn Fn(B) -> bool| room.iter().flat_map(|c| SIDES.map(|d| (c.0 + d.0, c.1 + d.1))).filter(|n| (0..2).any(|h| ok(get(c, n.0, h, n.1)))).collect::<Set<_>>().len();
         let things = near(self, &|b| b.solid() && (b.loot() || matches!(b, B::Bed | B::Sofa | B::Table | B::Tv | B::Bath | B::Stove | B::Sink | B::Toilet | B::Chair | B::Bench)));
-        // Площадка подъезда пустая и должна быть. Комната без окна — тёмный коридор.
-        let landing = kind == Kind::Flat && near(self, &|b| matches!(b, B::Stair | B::Ladder)) > 0 || kind == Kind::Flat && get(self, room[0].0, -1, room[0].1) == B::Tile;
-        if landing || things * 12 > room.len() || near(self, &|b| b == B::Glass) == 0 {
+        let sets: &[&[B]] = match role {
+            Role::Living | Role::Salon => &[&[B::Sofa, B::Sofa], &[B::Table, B::Chair], &[B::Sofa, B::Sofa], &[B::Chair]],
+            Role::Kitchen => &[&[B::Table, B::Chair], &[B::Chair]],
+            Role::Single | Role::Studio | Role::Lodger | Role::Study => &[&[B::Sofa, B::Sofa], &[B::Table, B::Chair], &[B::Chair]],
+            Role::Sleep | Role::Kids => &[&[B::Chair]],
+            Role::Hall | Role::Bath | Role::Pantry => return,
+        };
+        if things * 12 > room.len() || near(self, &|b| b == B::Glass) == 0 || near(self, &|b| matches!(b, B::Stair | B::Ladder)) > 0 {
             return;
         }
         let mut free: Vec<(i32, i32)> = room.to_vec();
         for _ in 0..(room.len() / 9).clamp(1, 6) {
-            let set: &[B] = match (home, r.range(0, 5)) {
-                (true, 0 | 1) => &[B::Sofa, B::Sofa],
-                (true, 2 | 3) => &[B::Table, B::Chair],
-                (false, 0..=2) => &[B::Bench, B::Bench],
-                (false, 3) => &[B::Table, B::Chair],
-                _ => &[B::Chair],
-            };
+            let set = r.pick(sets);
             // Место у глухой стены, перед ним проход в три клетки: комната остаётся одним куском, двери не загорожены.
             let can: Vec<Vec<(i32, i32)>> = free
                 .iter()

@@ -5,6 +5,8 @@
 //! которого нет у соседей, поэтому стоящие рядом дома обходят по-разному.
 use crate::city::*;
 use crate::exits::*;
+use crate::flow::Chart;
+use crate::rooms::Role;
 use world::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -201,6 +203,7 @@ impl City {
         let get = |c: Cell| self.w.get(c);
         let bare = |c: Cell| get(c) == B::Air;
         let top = G + 1 + p.floors * FLOOR;
+        let rooms: Vec<Chart> = self.rooms.iter().filter(|q| p.r.has(q.at[0], q.at[2])).copied().collect();
         // Рядом уже есть вход: второй такой же ни к чему.
         let lone = |s: Spot, gap: i32| {
             (-gap..=gap).all(|k| {
@@ -223,13 +226,19 @@ impl City {
                         if !(self.w.stand(i) && bare(i) || junk) || out.has(i) || hall != (w == Way::Back) || !hall && lift == 2 {
                             continue;
                         }
+                        // Из ванной и кладовой на улицу дверей не делают, из спальни редко.
+                        let role = rooms.iter().filter(|r| r.has(i)).min_by_key(|r| r.area()).map(|r| r.role);
+                        if matches!(role, Some(Role::Bath | Role::Pantry)) {
+                            continue;
+                        }
+                        let odd = if matches!(role, Some(Role::Sleep | Role::Kids | Role::Lodger)) { 0.9 } else { 0.0 };
                         let deep = SIDES.iter().filter(|d| self.w.stand([i[0] + d.0, i[1], i[2] + d.1])).count();
                         let wall = (0..=1 + lift).all(|h| masonry(get(s.at(0, G + 1 + h, 0))));
                         let free = (1..=2 + lift).all(|h| bare(s.at(0, G + h, 1))) && (1..=3).all(|h| bare(s.at(0, G + h, 2)));
                         // Ступени к высокой двери идут вдоль стены.
                         let side = [1, -1].into_iter().find(|t| lift < 2 || (1..=2).all(|k| out.has(s.at(k * t, G + 1, 1)) && (1..=5).all(|h| bare(s.at(k * t, G + h, 1)))));
                         if deep >= 1 && wall && free && lone(s, gap) && let Some(t) = side {
-                            can.push(Idea { s, lift, y: t, score: deep as f32 * 0.1 - if junk { 0.8 } else { 0.0 } });
+                            can.push(Idea { s, lift, y: t, score: deep as f32 * 0.1 - odd - if junk { 0.8 } else { 0.0 } });
                         }
                     }
                 }
@@ -340,7 +349,7 @@ impl City {
             }
             for y in (1..p.floors).map(|f| G + 1 + f * FLOOR) {
                 let i = s.at(0, y, -1);
-                if get(s.at(0, y, 1)) == B::Ladder && self.w.stand(i) && get(i) == B::Air && (0..2).all(|h| masonry(get(s.at(0, y + h, 0)))) {
+                if get(s.at(0, y, 1)) == B::Ladder && self.role_at(i) != Some(Role::Bath) && self.w.stand(i) && get(i) == B::Air && (0..2).all(|h| masonry(get(s.at(0, y + h, 0)))) {
                     can.push(Idea { s, lift: 0, y, score: 0.0 });
                 }
             }

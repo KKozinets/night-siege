@@ -1,5 +1,6 @@
 //! У каждого здания своя история: находка, опасность или новый проход, и записка о нём.
 use crate::city::*;
+use crate::rooms::Role;
 use crate::tales::{Facts, Tale, Told, Trace};
 use world::*;
 use std::collections::HashSet;
@@ -525,7 +526,7 @@ impl City {
                         let sides = [[x + a, y, z + b], [x - a, y, z - b]];
                         let ends = [[x + b, y, z + a], [x - b, y, z - a]];
                         let solid = ends.iter().all(|&c| self.w.get(c) == B::Wallpaper);
-                        if solid && sides.iter().all(|&c| self.w.stand(c) && self.w.get(c) == B::Air && !self.by_door(c[0], y, c[2], 1)) {
+                        if solid && sides.iter().all(|&c| self.w.stand(c) && self.w.get(c) == B::Air && !self.by_door(c[0], y, c[2], 1) && self.role_at(c) != Some(Role::Bath)) {
                             can.push([x, y, z]);
                         }
                     }

@@ -3,6 +3,7 @@
 //!
 //! Порядок: `roads` чертит плоский план, `city` кладёт рельеф и окрестности, `quarters` застраивает кварталы,
 //! `section` строит многоэтажные дома, `villa` частные, `lots` обставляет их участки и метит стены по достатку, `roofs` крыши, `houses` остальное и отделку, `rooms` и `plans` чертят и обставляют квартиры,
+//! `flow` решает, какая комната кухня, а какая ванная,
 //! `dwellers` обживает комнаты: кресла, пианино, печи и прочее по занятию хозяев,
 //! `forms` и `towers` — дома непривычной формы, `sights` и `landmarks` ставят приметные места и занимают дворы,
 //! `civic` ставит вокзал, банк и другие особенные здания (чертежи в `station`, `trade` и `rare`),
@@ -23,6 +24,7 @@ mod entries;
 mod events;
 mod exits;
 mod field;
+mod flow;
 mod forms;
 mod halls;
 mod houses;
@@ -39,6 +41,7 @@ mod roofs;
 mod rooms;
 mod scenes;
 mod section;
+mod sense;
 mod sights;
 mod signs;
 mod station;
@@ -57,7 +60,10 @@ pub use civic::Civic;
 pub use events::Event;
 pub use exits::*;
 pub use field::*;
+pub use flow::Chart;
 pub use locks::{Hiding, Locked};
+pub use rooms::Role;
+pub use sense::oddities;
 pub use scenes::{SCENES, Scene};
 pub use signs::{SHOPS, Trade};
 pub use roads::{Bridge, Road, Streets, WAYS, Way, streets};

@@ -491,7 +491,7 @@ impl City {
     /// Балкон в два блока: ходовая часть и перила. С него можно перескочить на соседний.
     fn balcony(&mut self, p: Pen, y: i32, a: i32, b: i32, d: i32, wall: B, glazed: bool) {
         let (inner, wv, s) = if d == 0 { (1, 0, -1) } else { (d - 2, d - 1, 1) };
-        let doors: Vec<i32> = (a..=b).filter(|&u| (0..2).all(|h| self.look(p, u, y + h, inner) == B::Air) && self.indoor(p, y, (u, inner))).collect();
+        let doors: Vec<i32> = (a..=b).filter(|&u| (0..2).all(|h| self.look(p, u, y + h, inner) == B::Air) && self.indoor(p, y, (u, inner)) && !self.wet_room(p, u, y, inner)).collect();
         let v = wv + s;
         // Крыша застеклённого балкона этажом ниже становится полом: иначе с неё некуда уйти.
         let stacked = (a..=b).all(|u| self.look(p, u, y - 2, v + s) == B::Glass && (0..2).all(|k| self.look(p, u, y - 1, v + k * s).solid()));
@@ -673,7 +673,7 @@ impl City {
         let area = Rect::new(1, at.1, w - 2, d - 2);
         let pier = |along: bool, k: i32| !panes.at(k, if along { w } else { d });
         // Изба: печь посередине. Стоит на стыке, поэтому сначала она, потом комнаты вокруг.
-        self.dwell(p, y, area, Entry { at, dir: (0, 1), pier: &pier, shared: false, more: &[] }, Kind::Village);
+        self.dwell(p, y, area, Entry { at, dir: (0, 1), pier: &pier, shared: false, inner: false, more: &[] }, Kind::Village);
         let top = self.r.pick(&[Top::Gable, Top::Gable, Top::Hip]);
         self.roof(p, (w, d), y + 4, top, tiles, wall);
         if self.r.chance(0.6) {
@@ -812,7 +812,7 @@ impl City {
                     } else if flat {
                         let pier = |along: bool, k: i32| !along || !look.panes.at(k, w);
                         let dir = if v0 == 1 { (0, -1) } else { (0, 1) };
-                        self.dwell(p, y, area, Entry { at: (du, near), dir, pier: &pier, shared: false, more: &[] }, kind);
+                        self.dwell(p, y, area, Entry { at: (du, near), dir, pier: &pier, shared: false, inner: false, more: &[] }, kind);
                         if f > 0 {
                             self.porch(p, y, area, d, f, look);
                         }
