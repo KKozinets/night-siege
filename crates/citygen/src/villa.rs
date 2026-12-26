@@ -193,7 +193,12 @@ impl City {
         };
         // Дверь на улицу: из прихожей или из комнаты там, где фасад не закрыт крылом.
         let door = match hall {
-            Some(h) => h.x1 - i32::from(hw == 4 && self.r.chance(0.5)),
+            Some(h) => {
+                // Если перед дверью стоит боковая стена крыла, дверь сдвигают туда, где перед ней свободно.
+                let shut = |u: i32| vols[1..].iter().any(|v| v.r.has(u, main.z0 - 1));
+                let u = h.x1 - i32::from(hw == 4 && self.r.chance(0.5));
+                if shut(u) { (h.x0..=h.x1).rev().find(|&u| !shut(u)).unwrap_or(u) } else { u }
+            }
             None => {
                 let can: Vec<i32> = (main.x0 + 2..main.x1 - 1).filter(|&u| !vols[1..].iter().any(|v| v.r.z0 < main.z0 && u >= v.r.x0 - 1 && u <= v.r.x1 + 1)).collect();
                 if can.is_empty() { main.x0 + 2 } else { self.r.pick(&can) }
@@ -383,7 +388,7 @@ impl City {
                 }
             }
         }
-        let rm = Room::new(q, vec![(mid, q.z0), (mid - 1, q.z0)]);
+        let rm = Room::new(q, vec![(mid, q.z0), (mid - 1, q.z0), (mid + 1, q.z0)]);
         for (b, k) in [(B::Locker, 0.6), (B::Shelf, 1.0), (B::Crate, 0.8), (B::Table, 0.7), (B::Crate, 0.4)] {
             if self.r.chance(k) {
                 self.wallside(p, y, &rm, b, Kind::Garage);

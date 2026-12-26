@@ -231,6 +231,9 @@ fn opening(c: Cell, get: &impl Fn(Cell) -> B) -> bool {
 }
 /// Идёт ли стена с проёмом вдоль X.
 fn runs_x(c: Cell, get: &impl Fn(Cell) -> B) -> bool {
+    if is_door(get(c)) {
+        return world::leaf_along_x(c, get);
+    }
     let n = |d: Cell| {
         let b = get(add(c, d));
         i32::from(full(b) || pane(b)) * 2 + i32::from(is_door(b))

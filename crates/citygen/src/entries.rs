@@ -202,6 +202,7 @@ impl City {
         let mut can: Vec<Idea> = vec![];
         let get = |c: Cell| self.w.get(c);
         let bare = |c: Cell| get(c) == B::Air;
+        let framed = |s: Spot, y: i32, wide: i32| self.framed(s, y, wide);
         let top = G + 1 + p.floors * FLOOR;
         let rooms: Vec<Chart> = self.rooms.iter().filter(|q| p.r.has(q.at[0], q.at[2])).copied().collect();
         // Рядом уже есть вход: второй такой же ни к чему.
@@ -237,7 +238,7 @@ impl City {
                         let free = (1..=2 + lift).all(|h| bare(s.at(0, G + h, 1))) && (1..=3).all(|h| bare(s.at(0, G + h, 2)));
                         // Ступени к высокой двери идут вдоль стены.
                         let side = [1, -1].into_iter().find(|t| lift < 2 || (1..=2).all(|k| out.has(s.at(k * t, G + 1, 1)) && (1..=5).all(|h| bare(s.at(k * t, G + h, 1)))));
-                        if deep >= 1 && wall && free && lone(s, gap) && let Some(t) = side {
+                        if deep >= 1 && wall && free && framed(s, G + 1 + lift, 1) && lone(s, gap) && let Some(t) = side {
                             can.push(Idea { s, lift, y: t, score: deep as f32 * 0.1 - odd - if junk { 0.8 } else { 0.0 } });
                         }
                     }
@@ -291,7 +292,7 @@ impl City {
                     let inner = (0..2).all(|k| (0..4).all(|h| bare(s.at(k, G + 1 + h, -1))) && self.w.stand(s.at(k, G + 1, -1)) && self.w.stand(s.at(k, G + 1, -2)));
                     let wall = (0..2).all(|k| (0..4).all(|h| masonry(get(s.at(k, G + 1 + h, 0)))));
                     let clear = (-2..=3).all(|k| (1..=3).all(|n| out.has(s.at(k, G + 1, n)) && (1..6).all(|h| bare(s.at(k, G + h, n)))));
-                    if inner && wall && clear && lone(s, 3) {
+                    if inner && wall && clear && framed(s, G + 2, 2) && lone(s, 3) {
                         can.push(Idea { s, lift: 1, y: 0, score: 0.0 });
                     }
                 }
@@ -302,7 +303,7 @@ impl City {
                     for y in [top, top + 1] {
                         let i = s.at(0, y, -1);
                         let wall = (0..2).all(|h| masonry(get(s.at(0, y + h, 0)))) && (G + 1..y).all(|y| get(s.at(0, y, 0)).solid());
-                        if self.w.stand(i) && bare(i) && wall && (G + 1..=y + 1).all(|y| bare(s.at(0, y, 1))) && lone(s, 1) && self.way_down(i) {
+                        if self.w.stand(i) && bare(i) && wall && framed(s, y, 1) && (G + 1..=y + 1).all(|y| bare(s.at(0, y, 1))) && lone(s, 1) && self.way_down(i) {
                             can.push(Idea { s, lift: 0, y, score: 0.0 });
                         }
                     }
@@ -318,6 +319,11 @@ impl City {
             i.score += self.r.f() * 0.4 - if taken.contains(&i.s.out) { 0.6 } else { 0.0 };
         }
         can.into_iter().max_by(|a, b| a.score.total_cmp(&b.score))
+    }
+
+    /// По обе стороны проёма шириной wide стена во всю высоту двери: створка не повиснет рядом с дырой.
+    fn framed(&self, s: Spot, y: i32, wide: i32) -> bool {
+        [-1, wide].iter().all(|&k| (y..y + 2).all(|y| { let b = self.w.get(s.at(k, y, 0)); b.solid() && !b.door() && !b.rail() }))
     }
 
     /// С чердака есть спуск в дом: проём над маршем или стремянка.
@@ -349,7 +355,7 @@ impl City {
             }
             for y in (1..p.floors).map(|f| G + 1 + f * FLOOR) {
                 let i = s.at(0, y, -1);
-                if get(s.at(0, y, 1)) == B::Ladder && self.role_at(i) != Some(Role::Bath) && self.w.stand(i) && get(i) == B::Air && (0..2).all(|h| masonry(get(s.at(0, y + h, 0)))) {
+                if get(s.at(0, y, 1)) == B::Ladder && self.role_at(i) != Some(Role::Bath) && self.w.stand(i) && get(i) == B::Air && (0..2).all(|h| masonry(get(s.at(0, y + h, 0)))) && self.framed(s, y, 1) {
                     can.push(Idea { s, lift: 0, y, score: 0.0 });
                 }
             }

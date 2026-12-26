@@ -833,6 +833,7 @@ impl City {
 
     fn industry(&mut self, b: &Block) {
         self.ground_cover(b, B::Gravel, 3);
+        let had = self.places.len();
         let shop = |c: &mut City, r: Rect, face: u8| {
             if c.r.chance(0.6) {
                 let wall = c.r.pick(&[B::Metal, B::Brick, B::Concrete]);
@@ -853,7 +854,30 @@ impl City {
             4
         });
         self.within(b, 4, [0, 2], |r| (r.range(17, 29), 15), shop);
+        for i in had..self.places.len() {
+            self.wall_up(self.places[i].r);
+        }
         self.junk(b, 14);
+    }
+
+    /// Соседний склад встал вплотную к двери: проём закладывают той же стеной.
+    fn wall_up(&mut self, r: Rect) {
+        let y = G + 1;
+        for x in r.x0..=r.x1 {
+            for (z, out) in [(r.z0, -1), (r.z1, 1)] {
+                self.wall_up_at([x, y, z], [x, y, z + out], [x - 1, y, z]);
+            }
+        }
+        for z in r.z0..=r.z1 {
+            for (x, out) in [(r.x0, -1), (r.x1, 1)] {
+                self.wall_up_at([x, y, z], [x + out, y, z], [x, y, z - 1]);
+            }
+        }
+    }
+    fn wall_up_at(&mut self, door: Cell, out: Cell, wall: Cell) {
+        if self.w.get(door).door() && !self.w.get(out).pass() {
+            (0..2).for_each(|h| self.w.put(door[0], door[1] + h, door[2], self.w.get([wall[0], wall[1] + h, wall[2]])));
+        }
     }
 
     /// Лучшее место у улицы под здание w на d: где фасад ближе всего к красной линии. Место сразу занимается.
