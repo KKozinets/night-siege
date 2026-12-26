@@ -323,7 +323,7 @@ impl Solid {
         self.parted().raw()
     }
     /// Вещество внутри треугольника одно: на границе точки удваиваются, иначе между тканью и кожей проступали бы чужие вещества.
-    fn parted(&self) -> Solid {
+    pub fn parted(&self) -> Solid {
         let mut s = self.clone();
         let mut twins = std::collections::BTreeMap::<(u32, u8), u32>::new();
         for t in s.index.chunks_mut(3) {
@@ -343,7 +343,7 @@ impl Solid {
         }
         s
     }
-    fn raw(&self) -> Mesh {
+    pub fn raw(&self) -> Mesh {
         let color: Vec<[f32; 4]> = self.ink.iter().map(|i| [i.color[0], i.color[1], i.color[2], i.rough]).collect();
         let uv: Vec<[f32; 2]> = self.at.iter().map(|p| [p.x, p.y]).collect();
         let more: Vec<[f32; 2]> = self.at.iter().zip(&self.ink).map(|(p, i)| [p.z, i.stuff as u8 as f32]).collect();

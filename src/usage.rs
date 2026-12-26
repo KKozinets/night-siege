@@ -2,7 +2,7 @@
 //! Оси камеры: x вправо, y вверх, вперёд −z. Рот — чуть ниже и ближе нижнего края экрана.
 use crate::{
     arms,
-    hands::{Fist, sign},
+    grasp::{Fist, sign},
     motion::{part, path, poses},
     props,
     shapes::{Block, Ink, Stuff},
