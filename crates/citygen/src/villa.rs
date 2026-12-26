@@ -431,7 +431,7 @@ impl City {
                 self.put(p, u, y - 1, v, if rim && y > G + 1 { look.base } else { B::WoodD });
                 self.over(p, u, v);
                 let side = (u == q.x0 && !foot(u - 1, v)) || (u == q.x1 && !foot(u + 1, v)) || v == q.z0;
-                let post = v == q.z0 && (u == q.x0 || u == q.x1 || (u - gate).rem_euclid(4) == 2);
+                let post = v == q.z0 && u != gate && (u == q.x0 || u == q.x1 || (u - gate).rem_euclid(4) == 2);
                 if post {
                     (0..3).for_each(|h| self.put(p, u, y + h, v, B::Log));
                 } else if side && (u - gate).abs() > 1 {
