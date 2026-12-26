@@ -107,7 +107,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
         p.spawn(title(&f, "СООБЩИТЬ ОБ ОШИБКЕ"));
         let wide = f.pick(820.0, 800.0);
         p.spawn(Node { width: px(wide), flex_direction: FlexDirection::Column, row_gap: px(f.pick(16.0, 10.0)), ..at(f.left(), f.body() - f.pick(0.0, 8.0)) }).with_children(|p| {
-            p.spawn(text(&f, "Что пошло не так и что вы делали перед этим", TEXT, BONE));
+            p.spawn(text(&f, "Что случилось и что вы делали перед этим", TEXT, BONE));
             p.spawn((
                 Words,
                 TextInput,
@@ -122,7 +122,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>) {
             ));
             p.spawn((Line::Wrong, text(&f, "", TEXT, ALARM)));
             p.spawn((Line::Where, text(&f, "", TEXT, BONE)));
-            p.spawn(text(&f, "К тексту добавятся снимок, номер города, ваше место и время в партии, версия игры, система и видеокарта", TEXT, DIM));
+            p.spawn(text(&f, "Добавятся снимок экрана, ваше место в городе и данные об игре и компьютере", TEXT, DIM));
         });
         let shot = |p: &mut ChildSpawnerCommands| {
             p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(12), ..at(f.pick(1020.0, 892.0), f.pick(BODY, 232.0)) }).with_children(|p| {

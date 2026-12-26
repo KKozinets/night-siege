@@ -85,21 +85,21 @@ impl Game {
                     return Some(format!("E: поставить {}", crate::item::whom(&r.item(r.car[n].0).name.to_lowercase())));
                 }
                 let lack: Vec<String> = r.car.iter().enumerate().filter(|(n, need)| self.parts[*n] < need.1).map(|(n, need)| format!("{} ({} из {})", r.item(need.0).name.to_lowercase(), self.parts[n], need.1)).collect();
-                return Some(if lack.is_empty() { "Держите E: завести. Услышит весь квартал".into() } else { format!("Машине нужны: {}", lack.join(", ")) });
+                return Some(if lack.is_empty() { "Держите E: завести, будет шумно".into() } else { format!("Машине нужны: {}", lack.join(", ")) });
             }
             match b {
                 B::Door => return Some("E: открыть.  B: заколотить".into()),
                 B::Steel => return Some("E: открыть".into()),
                 b if b.ajar() => return Some(if self.players[k].keys.contains(&self.door_base(c)) { "E: закрыть на ключ" } else { "E: закрыть" }.into()),
-                B::Welded => return Some("Дверь заварена листом железа. Откроет только взрывчатка".into()),
-                B::Bricked => return Some("Проём заложен кирпичом. Пробьёт только взрывчатка".into()),
+                B::Welded => return Some("Дверь заварена. Нужна взрывчатка".into()),
+                B::Bricked => return Some("Проём заложен кирпичом. Нужна взрывчатка".into()),
                 B::Gravel if self.players[k].has(Item::Stone) < 3 => return Some("Держите E: взять камень".into()),
                 B::Boards => return Some(if self.players[k].has(Item::Boards) > 0 { "Держите E: снять доску.  B: прибить ещё одну" } else { "Держите E: снять доску" }.into()),
                 B::Bed | B::Sofa => {
                     let what = if b == B::Bed { "Кровать" } else { "Диван" };
                     return Some(match self.cannot_sleep(k) {
                         Some(why) => format!("{what}. {why}"),
-                        None => "E: лечь спать. Шум рядом разбудит".into(),
+                        None => "E: лечь спать".into(),
                     });
                 }
                 b if b.loot() => {
@@ -131,7 +131,7 @@ impl Game {
         }
         if self.players[k].slime < 5.0 && self.corpse(k).is_some() {
             let secs = self.rules.needs.slime.smear / self.rules.needs.slime.fade;
-            return Some(format!("Держите E: измазаться слизью. {secs:.0} с зомби не узнают вас, если идти шагом"));
+            return Some(format!("Держите E: измазаться слизью. {secs:.0} с зомби вас не тронут, если не бежать"));
         }
         None
     }
@@ -316,7 +316,7 @@ impl Game {
             Job::Haul(_) | Job::Wall(_) | Job::Lamps | Job::Ignite => self.story_done(k, job),
             Job::Smear => {
                 self.players[k].slime = self.rules.needs.slime.smear;
-                self.say(k, "От вас пахнет ульем. Не бегайте и не подходите вплотную");
+                self.say(k, "Зомби принимают вас за своего. Не бегайте и не подходите вплотную");
             }
         }
     }

@@ -202,8 +202,8 @@ const PAGE: &str = concat!(
 
 fn words(t: &Trouble) -> String {
     match t {
-        Trouble::Away => "Cloudflare не отвечает. Проверьте интернет. Если он есть, выход закрыл брандмауэр или провайдер: игре нужен исходящий порт TCP 7844".into(),
-        Trouble::Busy => "Cloudflare просит подождать: с вашего адреса взяли слишком много кодов. Попробуйте через несколько минут".into(),
+        Trouble::Away => "Cloudflare не отвечает. Проверьте интернет и брандмауэр: нужен исходящий порт TCP 7844".into(),
+        Trouble::Busy => "Слишком много кодов подряд. Попробуйте через несколько минут".into(),
         Trouble::Expired => "Cloudflare отозвал код. Получите новый".into(),
         Trouble::Refused(s) => format!("Cloudflare не дал код: {s}. Попробуйте ещё раз"),
     }

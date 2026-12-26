@@ -90,7 +90,7 @@ pub enum Cause {
 }
 impl Cause {
     pub fn name(self) -> &'static str {
-        ["улей", "потеря крови", "падение", "жажда", "голод", "заражение", "отравление", "болезнь", "холод", "огонь", "взрыв"][self as usize]
+        ["зомби", "потеря крови", "падение", "жажда", "голод", "заражение", "отравление", "болезнь", "холод", "огонь", "взрыв"][self as usize]
     }
 }
 
@@ -200,7 +200,7 @@ impl Game {
                 let h = &mut self.players[k].health;
                 if h.germ <= 0.0 {
                     h.germ = b.dose;
-                    self.say(k, "Рана от улья почернела по краям. Нужен антибиотик");
+                    self.say(k, "Рана заражена. Нужен антибиотик");
                 } else {
                     h.germ += b.dose;
                 }
@@ -212,7 +212,7 @@ impl Game {
             self.wound(k, part, Hurt::Bruise, size);
         }
         if !was && self.players[k].health.bleeding() {
-            self.say(k, format!("Кровь: {}. Нужен бинт, по каплям вас найдут", part.name()));
+            self.say(k, format!("Кровь: {}. Нужен бинт", part.name()));
         }
     }
 
@@ -321,7 +321,7 @@ impl Game {
         h.numb = h.numb.max(s.numb);
         let now = h.germ;
         if was > 0.0 && s.germ > 0.0 {
-            self.say(k, if now > 0.0 { "Заражение отступило, но не ушло. Нужна ещё доза" } else { "Заражение прошло" });
+            self.say(k, if now > 0.0 { "Заражение ослабло. Нужна ещё доза" } else { "Заражение прошло" });
         }
     }
 }

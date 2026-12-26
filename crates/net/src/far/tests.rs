@@ -142,7 +142,7 @@ fn host_is_told_what_is_wrong() {
     let g = Gate::default();
     g.open(f.route.clone());
     until("отказ", || matches!(g.door(), Door::Broken(_)));
-    assert!(matches!(g.door(), Door::Broken(s) if s.contains("подождать")));
+    assert!(matches!(g.door(), Door::Broken(s) if s.contains("Слишком много кодов")));
     // Та же кнопка ещё раз.
     f.busy(false);
     g.open(f.route.clone());

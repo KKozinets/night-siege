@@ -498,7 +498,7 @@ fn bed_offers_sleep_on_e() {
     assert!(g.players[0].asleep.is_none());
     g.players[0].tired = 60.0;
     g.step(DT, &[i]);
-    assert_eq!(g.hint(0).as_deref(), Some("E: лечь спать. Шум рядом разбудит"));
+    assert_eq!(g.hint(0).as_deref(), Some("E: лечь спать"));
     g.step(DT, &[Input { press: true, ..i }]);
     assert!(g.players[0].asleep.is_some_and(|s| !s.faint && s.rest == g.rules.needs.sleep.bed), "{}", log(&g));
 }

@@ -33,7 +33,7 @@ impl fmt::Display for Fail {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Fail::Away => f.write_str("Нет связи с Cloudflare. Проверьте интернет на этом устройстве"),
-            Fail::Gone => f.write_str("По этому коду никого нет. Создатель закрыл лобби, или у него уже другой код: попросите прислать новый"),
+            Fail::Gone => f.write_str("По этому коду никого нет. Попросите прислать новый"),
             Fail::Wrong => f.write_str("Код не подошёл. Сверьте последние шесть знаков"),
             Fail::Full => f.write_str("К создателю уже подключено слишком много людей"),
             Fail::Blocked(n) => write!(f, "Cloudflare не пускает к создателю (ответ {n}). Попробуйте ещё раз через минуту"),

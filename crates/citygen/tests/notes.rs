@@ -10,10 +10,10 @@ fn notes_do_not_repeat_and_are_finished() {
         let mut seen = HashSet::new();
         for (text, _) in c.notes.values() {
             assert!(seen.insert(text), "сид {seed}: дважды записка «{text}»");
-            assert!((60..=300).contains(&text.chars().count()), "сид {seed}: {} знаков: {text}", text.chars().count());
+            assert!((25..=200).contains(&text.chars().count()), "сид {seed}: {} знаков: {text}", text.chars().count());
             assert!(!text.contains(['{', '}']), "сид {seed}: не подставлено число: {text}");
         }
-        assert!(seen.len() > 250, "сид {seed}: записок всего {}", seen.len());
+        assert!((90..=200).contains(&seen.len()), "сид {seed}: записок всего {}", seen.len());
     }
 }
 

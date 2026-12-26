@@ -380,7 +380,7 @@ pub fn waiting_sheet(back: &Back) -> impl Bundle + use<> {
 }
 pub fn waiting_text(p: &mut ChildSpawnerCommands, f: &Fonts, seed: u64) {
     p.spawn(title(f, format!("ГОРОД № {seed}")));
-    p.spawn(at(f.left(), f.body())).with_child(text(f, "Строятся дома, раскладываются вещи", TEXT, BONE));
+    p.spawn(at(f.left(), f.body())).with_child(text(f, "Строим город", TEXT, BONE));
 }
 fn close<T: Component>(mut commands: Commands, all: Query<Entity, With<T>>) {
     all.iter().for_each(|e| commands.entity(e).despawn());
