@@ -106,12 +106,14 @@ impl Shelf {
 
     /// Сохранить партию. name — подпись, которую видит игрок, seats — места игроков, если партия сетевая.
     pub fn write(&self, slot: &str, g: &Game, name: &str, seats: &[Seat], blocks: &Blocks) -> Result<(), Error> {
-        let meta = Meta { seats: seats.to_vec(), ..Meta::new(g, name, now()) };
-        let data = pack(g, &meta, blocks)?;
+        self.store(slot, &pack(g, &Meta { seats: seats.to_vec(), ..Meta::new(g, name, now()) }, blocks)?)
+    }
+    /// Положить в ячейку готовый файл, см. `Draft::file`.
+    pub fn store(&self, slot: &str, data: &[u8]) -> Result<(), Error> {
         let (path, old) = (self.path(slot, EXT)?, self.path(slot, OLD)?);
         // Испорченный файл не должен лечь поверх целой прошлой записи: до конца этой она единственная.
         let whole = fs::read(&path).is_ok_and(|b| crate::meta(&b).is_ok());
-        write_whole(&path, &data, whole.then_some(old.as_path()))
+        write_whole(&path, data, whole.then_some(old.as_path()))
     }
 
     pub fn read(&self, slot: &str, rules: Rules) -> Result<Loaded, Error> {

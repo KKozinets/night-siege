@@ -138,6 +138,10 @@ impl Lobby {
     pub fn door(&self) -> Door {
         self.posed.clone().unwrap_or_else(|| self.client.as_ref().map_or(Door::Shut, Client::door))
     }
+    /// Записать партию, которую держим, не выходя из неё.
+    pub fn save(&self) {
+        keeper::lock(&self.report).ask = true;
+    }
     /// Скопировать ссылку для друга.
     pub fn copy(&mut self, door: &Door, clip: &mut Clipboard) {
         if let Door::Open(c) | Door::Lost(c) = door {
@@ -1150,8 +1154,33 @@ mod tests {
         lobby(&mut all[0]).start();
         until(&mut all, "партия идёт", |a| a.iter().all(|a| playing(a) && client(a).view().time > 3.0));
         assert_eq!(all[1].world().resource::<Menu>().setup, setup, "гость видит номер города, который строится");
-        let was = client(&all[1]).view().me.p;
+        // Сохранили посреди игры: партия идёт дальше у обоих, а из этой записи её можно открыть.
         assert!(shelf.list().unwrap().is_empty());
+        let word = |a: &App| keeper::lock(&a.world().resource::<Lobby>().report).save.clone();
+        assert_eq!(word(&all[0]), keeper::Saved::Never);
+        let (then, spots) = (client(&all[0]).view().time, [0, 1].map(|k| client(&all[k]).view().me.p));
+        lobby(&mut all[0]).save();
+        until(&mut all, "партия записана", |a| matches!(word(&a[0]), keeper::Saved::At(_)));
+        assert_eq!(word(&all[0]).words(), "Сохранено только что");
+        let kept = dir.join("kept.nsave");
+        std::fs::copy(dir.join("save-1.nsave"), &kept).unwrap();
+        until(&mut all, "играют дальше", |a| a.iter().all(|a| playing(a) && client(a).view().time > then + 3.0));
+        assert_eq!(shelf.list().unwrap().len(), 2, "второй раз та же ячейка, рядом только наша копия");
+        let l = shelf.read("kept", Rules::standard()).unwrap();
+        assert!(l.game.time >= then && l.game.time < then + 2.0, "{} и {then}", l.game.time);
+        assert_eq!(l.meta.seats.iter().map(|s| (s.name.as_str(), s.id)).collect::<Vec<_>>(), [("Аня", 1), ("Боря", 2)]);
+        assert!((0..2).all(|k| (0..3).all(|i| (l.game.players[k].p[i] - spots[k][i]).abs() < 0.5)));
+        std::fs::remove_file(&kept).unwrap();
+        // Диск не пишет: создатель видит причину, партия не страдает.
+        let (home, aside) = (dir.join("save-1.nsave"), dir.join("aside"));
+        std::fs::rename(&home, &aside).unwrap();
+        std::fs::create_dir(&home).unwrap();
+        lobby(&mut all[0]).save();
+        until(&mut all, "сказано, почему не вышло", |a| matches!(word(&a[0]), keeper::Saved::Failed(_)));
+        assert!(word(&all[0]).words().starts_with("Не сохранилось. ") && all.iter().all(playing));
+        std::fs::remove_dir(&home).unwrap();
+        std::fs::rename(&aside, &home).unwrap();
+        let was = client(&all[1]).view().me.p;
         let t = Instant::now();
         lobby(&mut all[0]).leave();
         println!("выход с сохранением занял {:?}", t.elapsed());
@@ -1166,6 +1195,8 @@ mod tests {
         meet(&mut all);
         until(&mut all, "все готовы", |a| client(&a[0]).can_start());
         let (file, away) = (dir.join(&slot).with_extension("nsave"), dir.join("away"));
+        // Прошлой записи тоже нет: иначе открылась бы она.
+        std::fs::remove_file(file.with_extension("nsave-old")).unwrap();
         std::fs::rename(&file, &away).unwrap();
         lobby(&mut all[0]).start();
         until(&mut all, "старт сорвался", |a| a[0].world().resource::<Lobby>().news.starts_with("Не удалось открыть"));

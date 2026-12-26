@@ -137,6 +137,8 @@ pub enum Press {
     More,
     /// Подобрать графику под железо.
     Fit,
+    /// Записать партию с друзьями, не выходя из неё.
+    Save,
     /// Выйти в главное меню. Партию создателя при этом сохраняет сервер.
     Leave,
     /// К настройкам новой партии после итога.
@@ -376,6 +378,7 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
             set.rebind(Keys::default());
         }
         Press::Graphic(o, by) => quality.shift(o, by),
+        Press::Save => l.save(),
         Press::Leave | Press::Again => {
             menu.shuffle();
             menu.page = if *p == Press::Again { Page::New } else { Page::Home };

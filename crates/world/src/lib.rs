@@ -8,6 +8,7 @@ mod store;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::BuildHasherDefault;
+use std::sync::Arc;
 
 pub const NX: i32 = 1024;
 pub const NZ: i32 = 1024;
@@ -456,15 +457,17 @@ impl World {
 /// Сколько соседей у клетки графа.
 pub const WAYS: usize = 6;
 
-/// Граф клеток, где тело может стоять. Город почти не меняется, поэтому строится один раз.
+/// Граф клеток, где тело может стоять. Город почти не меняется, поэтому строится один раз. Большие таблицы общие с копиями:
+/// копия для сохранения ничего не стоит, а сама таблица копируется, только если граф изменят, пока копия жива.
+#[derive(Clone)]
 pub struct Nav {
     /// Начало столбца в cells: клетки идут столбцами снизу вверх.
     col: Vec<u32>,
     /// Клетки, появившиеся в разбитых окнах.
     extra: HashMap<Cell, u32>,
-    pub cells: Vec<Cell>,
+    pub cells: Arc<Vec<Cell>>,
     /// Соседи: +X, -X, +Z, -Z, вверх и вниз по лестнице.
-    pub near: Vec<[u32; WAYS]>,
+    pub near: Arc<Vec<[u32; WAYS]>>,
     /// Сколько клеток было при постройке: дальше идут добавленные.
     base: usize,
     /// Клетки, у которых связи изменились после постройки.
@@ -510,13 +513,13 @@ impl Nav {
             cells.extend(c);
         }
         col.push(cells.len() as u32);
-        let mut nav = Nav { col, extra: Default::default(), base: cells.len(), cells, near: vec![], touched: Default::default() };
+        let mut nav = Nav { col, extra: Default::default(), base: cells.len(), cells: Arc::new(cells), near: Arc::default(), touched: Default::default() };
         let (n, r) = (nav.cells.len(), &nav);
         let near: Vec<[u32; WAYS]> = std::thread::scope(|s| {
             let jobs: Vec<_> = (0..8).map(|k| s.spawn(move || r.cells[n * k / 8..n * (k + 1) / 8].iter().map(|&c| r.links(w, c)).collect::<Vec<_>>())).collect();
             jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
         });
-        nav.near = near;
+        nav.near = Arc::new(near);
         nav
     }
     /// Клетка сбоку, куда из этой делают шаг: ровно, на ступень вверх или вниз. Сначала туда, где стоят, и только потом на перекладину:
@@ -553,8 +556,8 @@ impl Nav {
                 let n = self.cells.len() as u32;
                 self.extra.insert(c, n);
                 new.push(n);
-                self.cells.push(c);
-                self.near.push([NONE; WAYS]);
+                Arc::make_mut(&mut self.cells).push(c);
+                Arc::make_mut(&mut self.near).push([NONE; WAYS]);
                 self.touched.insert(n);
             }
         }
@@ -564,7 +567,7 @@ impl Nav {
                     if let Some(n) = self.at([at[0] + x, at[1] + y, at[2] + z]) {
                         let near = self.links(w, self.cells[n as usize]);
                         if self.near[n as usize] != near {
-                            self.near[n as usize] = near;
+                            Arc::make_mut(&mut self.near)[n as usize] = near;
                             self.touched.insert(n);
                         }
                     }
@@ -589,13 +592,14 @@ impl Nav {
         if self.cells.len() != self.base || p.near.iter().any(|(k, v)| *k as usize >= n || v.iter().any(|&m| m != NONE && m as usize >= n)) {
             return Err("изменения графа путей не подходят к этому городу".into());
         }
+        let (cells, near) = (Arc::make_mut(&mut self.cells), Arc::make_mut(&mut self.near));
         for c in p.cells {
-            self.extra.insert(c, self.cells.len() as u32);
-            self.cells.push(c);
-            self.near.push([NONE; WAYS]);
+            self.extra.insert(c, cells.len() as u32);
+            cells.push(c);
+            near.push([NONE; WAYS]);
         }
         for (k, v) in p.near {
-            self.near[k as usize] = v;
+            near[k as usize] = v;
             self.touched.insert(k);
         }
         Ok(())
