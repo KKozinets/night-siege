@@ -124,7 +124,6 @@ impl City {
         let r = p.rect((6, 6), (28, 17));
         let wall = self.r.pick(&[B::StuccoY, B::BrickW, B::Stucco]);
         let look = Look { wall, base: wall, trim: if wall == B::BrickW { B::Brick } else { B::BrickW }, panes: Panes::Pair, skin: Skin::Belts, top: Top::Flat, tiles: B::Roof, balcony: Balcony::None, back: false, oriel: false, soft: false };
-        self.build(r);
         self.staff(Pen::new(r, toward(p, (0, 1))), look);
         self.barracks(p, look);
         self.hangar(p);

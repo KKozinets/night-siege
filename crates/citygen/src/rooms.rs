@@ -45,6 +45,10 @@ impl Room {
     pub fn new(r: Rect, keep: Vec<(i32, i32)>) -> Self {
         Room { r, keep, role: Role::Studio, not: None, own: None }
     }
+    /// Сколько в комнате клеток.
+    pub(crate) fn area(&self) -> i32 {
+        self.own.as_ref().map_or(self.r.w() * self.r.d(), |m| m.iter().filter(|m| **m).count() as i32)
+    }
     pub(crate) fn has(&self, s: (i32, i32)) -> bool {
         self.r.has(s.0, s.1) && self.not.is_none_or(|n| !n.has(s.0, s.1)) && self.own.as_ref().is_none_or(|m| m[((s.1 - self.r.z0) * self.r.w() + s.0 - self.r.x0) as usize])
     }
@@ -995,7 +999,7 @@ impl City {
     /// Предмет к стене.
     pub(crate) fn wallside(&mut self, p: Pen, y: i32, rm: &Room, b: B, kind: Kind) -> bool {
         // Жилую комнату не заставляют: половина пола остаётся свободной.
-        if matches!(kind, Kind::Flat | Kind::Village) && self.spare_cells(p, y, rm) * 2 <= rm.r.w() * rm.r.d() {
+        if matches!(kind, Kind::Flat | Kind::Village) && self.spare_cells(p, y, rm) * 2 <= rm.area() {
             return false;
         }
         let mut can = Self::rim(rm);

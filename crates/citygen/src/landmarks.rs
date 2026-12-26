@@ -576,7 +576,6 @@ impl City {
     pub(crate) fn hotel(&mut self, p: Pen, lot: Rect, face: u8, w: i32) {
         let look = Look { balcony: Balcony::None, oriel: false, top: Top::Flat, ..Look::new(&mut self.r, Era::Stalin) };
         let floors = self.r.range(5, 9);
-        self.build(lot);
         self.rooms_to_let(p, floors, look);
         self.hotel_porch(p, w / 2, look.trim);
         self.sign(lot, face, Kind::Flat, floors, "гостиница");

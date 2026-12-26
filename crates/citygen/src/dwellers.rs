@@ -82,8 +82,7 @@ impl City {
 
     /// Ставит вещь к стене, если комната остаётся просторной. by — рядом с чем ей место.
     pub(crate) fn arrange(&mut self, p: Pen, y: i32, rm: &Room, b: B, by: Option<B>) -> bool {
-        let whole = rm.r.w() * rm.r.d();
-        let (area, free) = (rm.own.as_ref().map_or(whole, |m| m.iter().filter(|m| **m).count() as i32), self.spare_cells(p, y, rm));
+        let (area, free) = (rm.area(), self.spare_cells(p, y, rm));
         let two = matches!(b, B::Piano | B::Bike | B::Gurney);
         // Свободной остаётся больше половины комнаты.
         if free - 1 - i32::from(two) < area * 11 / 20 {

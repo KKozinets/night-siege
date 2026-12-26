@@ -704,7 +704,6 @@ impl City {
                     self.sign(lot, face, Kind::Flat, f, "галерейный дом");
                 } else {
                     if f < 6 {
-                        self.build(lot);
                         self.dorm(Pen::new(lot, face), f, Look { balcony: Balcony::None, oriel: false, top: Top::Flat, ..look });
                     } else {
                         self.corridor(lot, face, f, &look);
@@ -970,7 +969,6 @@ impl City {
                     }
                 }
                 let shop = p.rect((1, 13), (12, 20));
-                self.build(shop);
                 let look = Look { wall, base: wall, trim: self.r.pick(&[B::StuccoR, B::StuccoB, B::BrickW]), ..Look::new(&mut self.r, Era::Tower) };
                 self.shop(Pen::new(shop, face), Shop::Pump, look);
                 for (u, v) in [(1, 1), (12, 1), (1, 7), (12, 7)] {
@@ -1001,7 +999,6 @@ impl City {
             _ => {
                 let era = self.r.pick(&[Era::Stalin, Era::Khrush, Era::Tower]);
                 let look = Look { wall, base: wall, balcony: Balcony::None, ..Look::new(&mut self.r, era) };
-                self.build(lot);
                 let q = if self.r.chance(0.5) { p.mirror(w) } else { p };
                 match (plan, what) {
                     (Some(Sort::Learn(l)), _) => _ = self.learn(q, l, look),
@@ -1057,7 +1054,6 @@ impl City {
             }
             self.take(Self::wide(hall, face, 2), face, 0, 4);
             let look = Look { wall: B::BrickY, base: B::Concrete, trim: B::BrickW, panes: Panes::Pair, skin: Skin::Corners, top: Top::Flat, tiles: B::RoofR, balcony: Balcony::None, back: false, oriel: false, soft: false };
-            self.build(hall);
             let q = if self.r.chance(0.5) { Pen::new(hall, face).mirror(w) } else { Pen::new(hall, face) };
             self.town_hall(q, look);
             self.name(hall, Kind::School, 4, "ратуша", "Соборная площадь");

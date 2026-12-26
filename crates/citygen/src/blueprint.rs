@@ -276,6 +276,9 @@ impl City {
         let grids: Vec<Grid> = d.floors.iter().map(|s| Grid::new(s)).collect();
         let low = d.low.map(Grid::new);
         let n = grids.len() as i32;
+        for (u, v) in grids[0].all().filter(|c| grids[0].at(c.0, c.1) != ' ') {
+            self.build(p.rect((u, v), (u, v)));
+        }
         if let Some(g) = &low {
             self.sheet(p, d, g, None, -1, n);
         }
@@ -297,7 +300,38 @@ impl City {
         if let Some((u, v)) = d.ladder {
             self.escape(p, u, v, n);
         }
+        self.cloister(p, &grids[0]);
         n
+    }
+
+    /// Двор между крыльями: дорожка от двери, деревья и лавки.
+    fn cloister(&mut self, p: Pen, g: &Grid) {
+        let (mut trees, mut path) = (vec![], vec![]);
+        for (u, v) in g.all().filter(|c| c.1 > 0 && g.at(c.0, c.1) == ' ') {
+            if Grid::gate(g.at(u, v - 1)) {
+                path.extend((v..g.d).map(|k| (u, k)));
+            }
+            // До стен не меньше трёх клеток, иначе ветки лезут в окна.
+            if u % 4 == 1 && v % 4 == 2 && (-2..=2).all(|a| (-2..=2).all(|b| g.at(u + a, v + b) == ' ')) {
+                trees.push((u, v));
+            }
+        }
+        for &(u, v) in &path {
+            if self.look(p, u, G, v) == B::Grass {
+                self.put(p, u, G, v, B::Paver);
+            }
+        }
+        for (u, v) in trees {
+            if self.look(p, u, G + 1, v) != B::Air || path.iter().any(|q| (q.0 - u).abs() < 2) {
+                continue;
+            }
+            if self.r.chance(0.6) {
+                let (x, z) = p.at(u, v);
+                self.tree(x, z);
+            } else if self.r.chance(0.5) {
+                self.put(p, u, G + 1, v, B::Bench);
+            }
+        }
     }
 
     /// Плита крыши над клеткой нижнего этажа f - 1, по краю парапет.
@@ -451,7 +485,7 @@ impl City {
                 }
             }
         }
-        let area = (r.w() * r.d()) as usize;
+        let area = rm.area();
         // Вдоль чего идут ряды: вдоль длинной стороны.
         let long = r.w() >= r.d();
         match what {
@@ -589,7 +623,7 @@ impl City {
             _ => {}
         }
         // Койки: сколько влезет, но с проходом.
-        for _ in 0..k.beds.min((area as i32 / 7).max(1)) {
+        for _ in 0..k.beds.min((area / 7).max(1)) {
             self.bed(p, y, rm, false, false);
         }
         for _ in 0..k.tables.0 {
