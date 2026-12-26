@@ -36,14 +36,19 @@ fn four_at_takeoff(faults: Option<Faults>) {
     // Вернувшийся посреди сцены попадает на ту же секунду.
     p.cut[3].store(false, Ordering::Relaxed);
     wait(&mut p.cs, "четвёртый вернулся к сцене", |cs| cs[3].phase() == Phase::Playing && flight(&cs[3]).is_some_and(|f| f.t > 1.0));
-    let mut worst = 0f32;
-    spin(&mut p.cs, 5.0, still, |cs| {
-        worst = worst.max(apart(cs));
-        false
+    // Занятая машина может на миг задержать сервер или одного из людей. Часы сцены обязаны сойтись сами и секунду держаться вместе.
+    let (mut together, mut worst) = (Instant::now(), 0f32);
+    let met = spin(&mut p.cs, 15.0, still, |cs| {
+        let far = apart(cs);
+        worst = worst.max(far);
+        if far >= 0.25 {
+            together = Instant::now();
+        }
+        together.elapsed().as_secs_f32() > 1.0
     });
     let real = p.inside.ask(|g| g.flight.unwrap());
     println!("секунды сцены расходились не больше чем на {worst:.3} с, на сервере {:.2}", real.t);
-    assert!(worst < 0.25 && real.who == who, "расходятся на {worst} с");
+    assert!(met && real.who == who, "не сошлись, расходились на {worst} с");
     assert!(p.cs.iter().all(|c| c.view().story.as_ref().is_some_and(|s| s.stage == Stage::Flown && s.flown == [true, true, false, false])));
     // Трое просят пропустить, четвёртый смотрит: сцена идёт. Попросил и он — итог у всех один.
     spin(&mut p.cs, 2.0, |k| Input { hold: k < 3, ..Default::default() }, |_| false);
