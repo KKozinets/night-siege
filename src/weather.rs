@@ -101,6 +101,10 @@ const NEAR: usize = 4;
 
 /// Верх самого высокого блока в столбце, который останавливает каплю.
 pub fn floor(w: &World, x: i32, z: i32) -> f32 {
+    // За краем карты города нет. Туда вылетает камера финальной сцены.
+    if !world::inside([x, 0, z]) {
+        return 0.0;
+    }
     let col = w.column(x, z);
     (0..NY as usize).rev().find(|y| sim::sheds(col[*y]) || col[*y] == B::Water).map_or(0.0, |y| y as f32 + 1.0 - if col[y] == B::Water { crate::shore::SUNK } else { 0.0 })
 }
@@ -307,6 +311,7 @@ mod tests {
         assert_eq!(floor(&w, 300, 300), 9.0);
         w.set([300, 20, 300], B::Glass);
         assert_eq!(floor(&w, 300, 300), 21.0);
+        assert_eq!([floor(&w, -40, 300), floor(&w, 300, world::NZ + 40)], [0.0; 2], "камера за краем карты");
         assert!(!sim::open_sky(&w, [300, 9, 300]) && sim::open_sky(&w, [300, 21, 300]));
     }
 }
