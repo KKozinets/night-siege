@@ -70,7 +70,15 @@ enum Form {
     Ball,
     /// Гладкое тело по сечениям вдоль Z: z, низ, верх, полуширина внизу и вверху, скругление. Место и поворот — от начала модели.
     Loft(&'static [[f32; 6]]),
+    /// Вырезано из листа по контуру: z, y и радиус угла, контур замкнут. Толщина по X, затем фаска.
+    Cut(&'static [[f32; 3]], f32),
+    /// Точёное вокруг оси 0..3: место на оси и радиус. На изломах снята узкая фаска.
+    Lathe(usize, &'static [[f32; 2]]),
+    /// Гнутый пруток: точки и толщина в каждой, сколько их, замкнут ли. У плоского ширина всегда по X.
+    Wire([[f32; 4]; WIRE], usize, bool, bool),
 }
+/// Больше точек у прутка не бывает.
+pub const WIRE: usize = 14;
 
 /// Простое тело: середина, размер по осям, поворот, краска.
 #[derive(Clone, Copy)]
@@ -93,6 +101,40 @@ impl Block {
     /// Тело по сечениям вдоль Z, см. `Form::Loft`.
     pub fn loft(rows: &'static [[f32; 6]], ink: impl Into<Ink>) -> Self {
         Block { at: Vec3::ZERO, size: Vec3::ONE, turn: Quat::IDENTITY, form: Form::Loft(rows), ink: ink.into(), round: false, part: 0 }
+    }
+    /// Деталь из листа толщиной `wide`, см. `Form::Cut`.
+    pub fn cut(rows: &'static [[f32; 3]], wide: f32, ink: impl Into<Ink>) -> Self {
+        Block { size: Vec3::new(wide, 1.0, 1.0), form: Form::Cut(rows, (wide * 0.16).min(0.0022)), ..Block::loft(&[], ink) }
+    }
+    /// Точёное тело вокруг оси, см. `Form::Lathe`.
+    pub fn lathe(axis: usize, rows: &'static [[f32; 2]], ink: impl Into<Ink>) -> Self {
+        Block { form: Form::Lathe(axis, rows), ..Block::loft(&[], ink) }
+    }
+    /// Круглый пруток плавно через точки; четвёртое число — во сколько раз он толще в этом месте.
+    pub fn wire(way: &[[f32; 4]], d: f32, ink: impl Into<Ink>) -> Self {
+        let n = way.len().min(WIRE);
+        Block { size: Vec3::new(d, d, 1.0), form: Form::Wire(std::array::from_fn(|i| way[i.min(n - 1)]), n, false, true), ..Block::loft(&[], ink) }
+    }
+    /// То же плоской полосой: ширина по X и толщина.
+    pub fn strip(way: &[[f32; 4]], [wide, thick]: [f32; 2], ink: impl Into<Ink>) -> Self {
+        let mut b = Block::wire(way, 1.0, ink);
+        b.size = Vec3::new(wide, thick, 1.0);
+        if let Form::Wire(.., round) = &mut b.form {
+            *round = false;
+        }
+        b
+    }
+    /// Кольцо из прутка: последняя точка снова соединяется с первой.
+    pub fn joined(mut self) -> Self {
+        if let Form::Wire(_, _, shut, _) = &mut self.form {
+            *shut = true;
+        }
+        self
+    }
+    /// Растянуть точёное или вырезанное.
+    pub fn grown(mut self, k: [f32; 3]) -> Self {
+        self.size *= Vec3::from(k);
+        self
     }
     /// Перенести начало.
     pub fn at(mut self, at: [f32; 3]) -> Self {
@@ -135,7 +177,10 @@ impl Block {
         self.turn(Quat::from_axis_angle([Vec3::X, Vec3::Y, Vec3::Z][axis], a))
     }
     pub fn bevel(mut self, r: f32) -> Self {
-        self.form = Form::Bar(r);
+        self.form = match self.form {
+            Form::Cut(rows, _) => Form::Cut(rows, r),
+            _ => Form::Bar(r),
+        };
         self
     }
 }
@@ -283,6 +328,170 @@ impl Solid {
                     }
                 }
             }
+            Form::Cut(rows, r) => {
+                let (edge, half) = (outline(rows, b.round), b.size.x * 0.5);
+                let r = r.min(half * 0.9);
+                let side = |s: &mut Self, x: f32| {
+                    // Стенка, фаска и щека; у стёртого металла кромка светлее.
+                    let worn = if b.ink.stuff == Stuff::Steel { 1.25 } else { 1.06 };
+                    let wall: Vec<u32> = edge.iter().map(|e| put(s, Vec3::new(x * (half - r), e.at.y, e.at.x), Vec3::new(0.0, e.out.y, e.out.x), 0.92 + 0.08 * e.out.y)).collect();
+                    let rim: Vec<u32> = edge.iter().map(|e| put(s, Vec3::new(x * (half - r * 0.35), e.at.y - e.miter.y * r * 0.35, e.at.x - e.miter.x * r * 0.35), Vec3::new(x, e.out.y, e.out.x), worn)).collect();
+                    let cheek: Vec<u32> = edge.iter().map(|e| put(s, Vec3::new(x * half, e.at.y - e.miter.y * r, e.at.x - e.miter.x * r), Vec3::X * x, 1.0)).collect();
+                    (wall, rim, cheek)
+                };
+                let (a, c) = (side(self, -1.0), side(self, 1.0));
+                let flat: Vec<Vec2> = edge.iter().map(|e| e.at - e.miter * r).collect();
+                let n = edge.len();
+                for i in 0..n {
+                    let j = (i + 1) % n;
+                    self.quad([a.0[i], a.0[j], c.0[j], c.0[i]]);
+                    for (w, m, k) in [&a, &c] {
+                        self.quad([w[i], w[j], m[j], m[i]]);
+                        self.quad([m[i], m[j], k[j], k[i]]);
+                    }
+                }
+                for [i, j, k] in ears(&flat) {
+                    self.tri(a.2[i], a.2[j], a.2[k]);
+                    self.tri(c.2[i], c.2[j], c.2[k]);
+                }
+            }
+            Form::Lathe(axis, rows) => {
+                let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
+                let thick = rows.iter().fold(0.0f32, |a, r| a.max(r[1])) * b.size[u].max(b.size[w]);
+                let sides = match (b.round, thick) {
+                    (true, t) if t < 0.008 => 12,
+                    (true, t) if t < 0.03 => 24,
+                    (true, _) => 36,
+                    (false, t) if t < 0.008 => 7,
+                    (false, t) if t < 0.03 => 12,
+                    (false, _) => 18,
+                };
+                let line: Vec<Vec2> = rows.iter().map(|r| Vec2::from(*r)).collect();
+                let way = |i: usize| (line[i + 1] - line[i]).normalize_or(Vec2::X);
+                let out = |d: Vec2| Vec2::new(-d.y, d.x);
+                // Точка на оси и её нормаль: на изломе две, между ними фаска.
+                let mut ring: Vec<(Vec2, Vec2)> = vec![];
+                for i in 0..line.len() {
+                    if i == 0 || i + 1 == line.len() {
+                        ring.push((line[i], out(way(if i == 0 { 0 } else { i - 1 }))));
+                        continue;
+                    }
+                    let (d, e) = (way(i - 1), way(i));
+                    if d.dot(e) > 0.86 {
+                        ring.push((line[i], out((d + e).normalize_or(e))));
+                    } else {
+                        let r = |k: usize| ((line[k + 1] - line[k]).length() * 0.3).min(0.0012);
+                        ring.push((line[i] - d * r(i - 1), out(d)));
+                        ring.push((line[i] + e * r(i), out(e)));
+                    }
+                }
+                let mut old: Vec<u32> = vec![];
+                for (p, n) in ring {
+                    let new: Vec<u32> = (0..sides)
+                        .map(|i| {
+                            let (s, c) = (i as f32 / sides as f32 * TAU).sin_cos();
+                            let (mut q, mut m) = (Vec3::ZERO, Vec3::ZERO);
+                            (q[axis], q[u], q[w]) = (p.x * b.size[axis], c * p.y * b.size[u], s * p.y * b.size[w]);
+                            (m[axis], m[u], m[w]) = (n.x / b.size[axis], c * n.y / b.size[u], s * n.y / b.size[w]);
+                            put(self, q, m, 1.0)
+                        })
+                        .collect();
+                    for i in 0..old.len() {
+                        let j = (i + 1) % sides;
+                        self.quad([old[i], old[j], new[j], new[i]]);
+                    }
+                    old = new;
+                }
+                // Открытый конец закрыт плоско.
+                for (r, way) in [(rows[0], -1.0), (rows[rows.len() - 1], 1.0)] {
+                    if r[1] > 1e-5 {
+                        let cap: Vec<u32> = (0..sides)
+                            .map(|i| {
+                                let (s, c) = (i as f32 / sides as f32 * TAU).sin_cos();
+                                let (mut q, mut m) = (Vec3::ZERO, Vec3::ZERO);
+                                (q[axis], q[u], q[w]) = (r[0] * b.size[axis], c * r[1] * b.size[u], s * r[1] * b.size[w]);
+                                m[axis] = way;
+                                put(self, q, m, 0.96)
+                            })
+                            .collect();
+                        for i in 1..sides - 1 {
+                            self.tri(cap[0], cap[i], cap[i + 1]);
+                        }
+                    }
+                }
+            }
+            Form::Wire(way, n, shut, round) => {
+                let (wide, thick) = (b.size.x * 0.5, b.size.y * 0.5);
+                let fine = if b.round { 4 } else { 2 };
+                let at = |i: i32| Vec4::from(way[if shut { i.rem_euclid(n as i32) } else { i.clamp(0, n as i32 - 1) } as usize]);
+                let spans = if shut { n } else { n - 1 };
+                let mut line: Vec<Vec4> = vec![];
+                for i in 0..spans as i32 {
+                    let [a, c, d, e] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+                    for k in 0..fine {
+                        let t = k as f32 / fine as f32;
+                        line.push(0.5 * (2.0 * c + (d - a) * t + (2.0 * a - 5.0 * c + 4.0 * d - e) * t * t + (3.0 * c - a - 3.0 * d + e) * t * t * t));
+                    }
+                }
+                if !shut {
+                    line.push(at(n as i32 - 1));
+                }
+                let m = line.len();
+                let along = |i: usize| {
+                    let (a, c) = if shut { ((i + m - 1) % m, (i + 1) % m) } else { (i.saturating_sub(1), (i + 1).min(m - 1)) };
+                    (line[c].truncate() - line[a].truncate()).normalize_or(Vec3::Z)
+                };
+                // Сечение: круг или полоса со снятыми углами.
+                let sides = if !round { 8 } else if b.round { if wide < 0.004 { 8 } else { 14 } } else if wide < 0.006 { 5 } else { 8 };
+                let shape: Vec<(Vec2, Vec2)> = (0..sides)
+                    .map(|i| {
+                        if round {
+                            let (s, c) = (i as f32 / sides as f32 * TAU).sin_cos();
+                            return (Vec2::new(c * wide, s * wide), Vec2::new(c, s));
+                        }
+                        let r = wide.min(thick) * 0.4;
+                        let (x, y) = ([1.0, 1.0, -1.0, -1.0][i / 2], [-1.0, 1.0, 1.0, -1.0][i / 2]);
+                        // Две точки на угол: одна на боковой стороне, другая на верхней или нижней.
+                        if matches!(i, 1 | 2 | 5 | 6) { (Vec2::new(x * wide, y * (thick - r)), Vec2::X * x) } else { (Vec2::new(x * (wide - r), y * thick), Vec2::Y * y) }
+                    })
+                    .collect();
+                let mut side = if round { along(0).any_orthonormal_vector() } else { Vec3::X };
+                let first = side;
+                let mut rings: Vec<Vec<u32>> = vec![];
+                for i in 0..m {
+                    let d = along(i);
+                    side = if round { (side - d * side.dot(d)).normalize_or(d.any_orthonormal_vector()) } else { Vec3::X };
+                    let up = d.cross(side);
+                    let k = line[i].w;
+                    rings.push(shape.iter().map(|(p, n)| put(self, line[i].truncate() + (side * p.x + up * p.y) * k, side * n.x + up * n.y, 1.0)).collect());
+                }
+                // У кольца рамка могла провернуться: начало следующего круга ищем ближайшее.
+                let slip = if shut && round {
+                    let d = along(0);
+                    let last = (side - d * side.dot(d)).normalize_or(first);
+                    let a = first.dot(d.cross(last)).atan2(first.dot(last));
+                    (a / TAU * sides as f32).round() as i32
+                } else {
+                    0
+                };
+                for i in 0..if shut { m } else { m - 1 } {
+                    let j = (i + 1) % m;
+                    let move_by = if j == 0 { -slip } else { 0 };
+                    let pick = |k: usize| rings[j][(k as i32 + move_by).rem_euclid(sides as i32) as usize];
+                    for k in 0..sides {
+                        let l = (k + 1) % sides;
+                        self.quad([rings[i][k], rings[i][l], pick(l), pick(k)]);
+                    }
+                }
+                if !shut {
+                    for (r, d) in [(0, -along(0)), (m - 1, along(m - 1))] {
+                        let cap: Vec<u32> = rings[r].iter().map(|i| *i as usize).collect::<Vec<_>>().into_iter().map(|i| self.push(self.at[i], (b.turn * d).normalize_or(Vec3::Y), self.ink[i])).collect();
+                        for k in 1..sides - 1 {
+                            self.tri(cap[0], cap[k], cap[k + 1]);
+                        }
+                    }
+                }
+            }
             Form::Ball => {
                 let (rows, cols) = if b.round { (16, 28) } else { (8, 12) };
                 let mut old: Vec<u32> = vec![];
@@ -357,6 +566,73 @@ impl Solid {
     }
 }
 
+/// Точка контура: где она, куда смотрит стенка и куда сдвигать внутрь на единицу фаски.
+struct Edge {
+    at: Vec2,
+    out: Vec2,
+    miter: Vec2,
+}
+/// Контур против часовой стрелки со скруглёнными углами. На остром углу две точки, у каждой своя нормаль.
+fn outline(rows: &[[f32; 3]], fine: bool) -> Vec<Edge> {
+    let n = rows.len();
+    let area: f32 = (0..n).map(|i| Vec2::new(rows[i][0], rows[i][1]).perp_dot(Vec2::new(rows[(i + 1) % n][0], rows[(i + 1) % n][1]))).sum();
+    let at = |i: usize| {
+        let r = rows[if area > 0.0 { i % n } else { n - 1 - i % n }];
+        (Vec2::new(r[0], r[1]), r[2])
+    };
+    let mut v = vec![];
+    for i in 0..n {
+        let ((a, _), (p, r), (c, _)) = (at(i + n - 1), at(i), at(i + 1));
+        let (d, e) = ((p - a).normalize_or(Vec2::X), (c - p).normalize_or(Vec2::X));
+        let out = |d: Vec2| Vec2::new(d.y, -d.x);
+        let turn = d.perp_dot(e).atan2(d.dot(e));
+        let half = (turn.abs() * 0.5).tan();
+        // Скругление не длиннее половины сторон.
+        let back = (r * half).min((p - a).length() * 0.49).min((c - p).length() * 0.49);
+        if back < 1e-5 || half < 1e-3 {
+            let miter = (out(d) + out(e)) / (1.0 + out(d).dot(out(e))).max(0.25);
+            v.extend([out(d), out(e)].map(|o| Edge { at: p, out: o, miter }));
+            continue;
+        }
+        let r = back / half;
+        let mid = p - d * back - out(d) * r * turn.signum();
+        let steps = (turn.abs() / if fine { 0.28 } else { 0.55 }).ceil().max(1.0) as usize;
+        for k in 0..=steps {
+            let (s, c) = (turn * k as f32 / steps as f32).sin_cos();
+            let o = out(d);
+            let o = Vec2::new(o.x * c - o.y * s, o.x * s + o.y * c);
+            v.push(Edge { at: mid + o * r * turn.signum(), out: o, miter: o });
+        }
+    }
+    v
+}
+/// Разрезать многоугольник против часовой стрелки на треугольники, отсекая уши.
+fn ears(p: &[Vec2]) -> Vec<[usize; 3]> {
+    let mut left: Vec<usize> = (0..p.len()).collect();
+    let mut out = vec![];
+    while left.len() > 3 {
+        let n = left.len();
+        let ear = (0..n).find(|i| {
+            let [a, b, c] = [left[(i + n - 1) % n], left[*i], left[(i + 1) % n]];
+            let area = (p[b] - p[a]).perp_dot(p[c] - p[a]);
+            area.abs() < 1e-10 || area > 0.0 && left.iter().all(|k| {
+                let q = p[*k];
+                if [a, b, c].iter().any(|v| p[*v].distance_squared(q) < 1e-12) {
+                    return true;
+                }
+                [(a, b), (b, c), (c, a)].iter().any(|(s, t)| (p[*t] - p[*s]).perp_dot(q - p[*s]) < 0.0)
+            })
+        });
+        let i = ear.unwrap_or(0);
+        out.push([left[(i + n - 1) % n], left[i], left[(i + 1) % n]]);
+        left.remove(i);
+    }
+    if let [a, b, c] = left[..] {
+        out.push([a, b, c]);
+    }
+    out
+}
+
 /// Модель из тел.
 pub fn solid(blocks: &[Block]) -> Solid {
     let mut s = Solid::default();
@@ -384,6 +660,22 @@ mod tests {
             }
         }
         edges.values().all(|n| *n == 0)
+    }
+
+    /// Вырезанное, точёное и гнутое тоже без дыр, и лицо у них снаружи: объём положительный.
+    #[test]
+    fn shaped_bodies_are_closed() {
+        const L: &[[f32; 3]] = &[[0.0, 0.0, 0.01], [0.2, 0.0, 0.0], [0.2, 0.05, 0.01], [0.06, 0.06, 0.02], [0.05, 0.2, 0.005], [0.0, 0.2, 0.0]];
+        const POT: &[[f32; 2]] = &[[0.0, 0.0], [0.0, 0.05], [0.1, 0.06], [0.14, 0.02], [0.18, 0.02]];
+        let bend = [[0.0, 0.0, 0.0, 1.0], [0.0, 0.05, 0.05, 1.0], [0.0, 0.0, 0.1, 0.5], [0.05, -0.05, 0.05, 1.0]];
+        for b in [Block::cut(L, 0.03, [0.5; 3]), Block::lathe(1, POT, [0.5; 3]), Block::wire(&bend, 0.01, [0.5; 3]), Block::wire(&bend, 0.01, [0.5; 3]).joined(), Block::strip(&bend[..3], [0.02, 0.004], [0.5; 3])] {
+            for b in [b, b.round()] {
+                let s = solid(&[b]);
+                assert!(closed(&s));
+                let size: f32 = s.index.chunks(3).map(|t| [0, 1, 2].map(|k| s.at[t[k] as usize])).map(|[p, q, r]| p.dot(q.cross(r))).sum();
+                assert!(size > 0.0, "{size}");
+            }
+        }
     }
 
     #[test]
