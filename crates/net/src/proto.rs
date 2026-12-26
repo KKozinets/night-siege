@@ -5,6 +5,7 @@
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
 use crate::far::Fail;
 pub use citygen::GEN;
+use save::report::Reject;
 use serde::{Deserialize, Serialize};
 use sim::{Act, Air, BREEDS, Blow, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Pile, Player, Rules, Setup, Size, Sleep, StoryView, Summary, Takeoff, Trap};
 use std::collections::hash_map::RandomState;
@@ -14,13 +15,15 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 15;
+pub const PROTO: u16 = 16;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
 /// Самое длинное сообщение потока от сервера и от клиента.
 pub const MAX_MSG: usize = 16 * 1024;
-pub const MAX_ASK: usize = 64;
+pub const MAX_ASK: usize = PIECE + 8;
+/// Байт отчёта об ошибке в одной просьбе.
+pub const PIECE: usize = 512;
 /// Сколько тиков ввода клиент держит без подтверждения.
 pub const MAX_PENDING: usize = 64;
 /// Долей тика в `Body::Moves::seen`.
@@ -503,6 +506,8 @@ pub enum Msg {
     Takeoff(Takeoff),
     /// Сводка сюжета, целиком при каждом изменении.
     Story(Option<StoryView>),
+    /// Отчёт об ошибке сохранён у создателя, или почему нет.
+    Report(Result<(), Reject>),
 }
 /// Отличие нового списка от старого: с места at убрать cut записей и вставить put.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -563,6 +568,9 @@ pub enum Ask {
     Again,
     /// Действует, пока в партии один человек.
     Pause(bool),
+    /// Отчёт об ошибке такой длины, дальше он идёт кусками.
+    Report { size: u32 },
+    Piece(Vec<u8>),
 }
 
 pub fn pack(p: &Packet) -> Vec<u8> {

@@ -131,6 +131,10 @@ impl Lobby {
             c.invite();
         }
     }
+    /// Под каким именем игрок шлёт отчёты об ошибках и где они лежат: рядом с сохранениями.
+    pub fn signed(&self) -> (String, PathBuf) {
+        (self.name.clone(), self.shelf.beside(keeper::REPORTS))
+    }
     pub fn door(&self) -> Door {
         self.posed.clone().unwrap_or_else(|| self.client.as_ref().map_or(Door::Shut, Client::door))
     }
@@ -787,7 +791,7 @@ fn aim(menu: Res<Menu>, fonts: Res<Fonts>, keys: Res<ButtonInput<KeyCode>>, mut 
 
 /// Клавиатура телефона. Она открывается, когда поле получает фокус, поэтому касание сначала его снимает: клавиатуру,
 /// которую убрали кнопкой «Назад», новое касание поля откроет снова, а касание мимо поля её закроет.
-fn call(touches: Res<Touches>, window: Single<&Window>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>, mut wait: Local<Option<(Option<Entity>, u8)>>) {
+pub fn call(touches: Res<Touches>, window: Single<&Window>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &TextInput, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>, mut wait: Local<Option<(Option<Entity>, u8)>>) {
     if let Some(t) = touches.iter_just_pressed().next() {
         let at = t.start_position() * window.scale_factor();
         let hit = all.iter().find(|f| f.4.get() && !f.2.is_empty() && f.2.contains_point(*f.3, at)).map(|f| f.0);
@@ -807,7 +811,7 @@ fn call(touches: Res<Touches>, window: Single<&Window>, mut focus: ResMut<InputF
     *wait = None;
 }
 /// Буквы, которых нет на английской раскладке: их `Game.java` передаёт файлами.
-fn letters(focus: Res<InputFocus>, mut all: Query<&mut EditableText, With<Field>>) {
+pub fn letters(focus: Res<InputFocus>, mut all: Query<&mut EditableText, With<TextInput>>) {
     let Some(mut t) = focus.get().and_then(|e| all.get_mut(e).ok()) else { return };
     for s in crate::touch::typed() {
         t.queue_edit(TextEdit::Insert(s.as_str().into()));
@@ -1084,6 +1088,42 @@ mod tests {
     }
     fn playing(app: &App) -> bool {
         client(app).phase() == net::Phase::Playing && client(app).view().time > 0.5
+    }
+
+    /// Отчёт гостя ложится файлами в папку создателя, рядом с его сохранениями, и создатель узнаёт, от кого он.
+    #[test]
+    fn report_lands_at_the_host() {
+        let dir = std::env::temp_dir().join(format!("night-siege-report-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        let mut all = [computer("Аня", 1, &Shelf::at(dir.join("Аня/saves"))), computer("Боря", 2, &Shelf::at(dir.join("Боря/saves")))];
+        lobby(&mut all[0]).host(Setup::new(5, &Rules::standard())).unwrap();
+        until(&mut all, "создатель в лобби", |a| client(&a[0]).leads());
+        let port = client(&all[0]).server_port().unwrap();
+        lobby(&mut all[1]).join(([127, 0, 0, 1], port).into()).unwrap();
+        until(&mut all, "гость в лобби", |a| client(&a[1]).phase() == net::Phase::Lobby && client(&a[0]).members().len() == 2);
+        lobby(&mut all[1]).ready();
+        until(&mut all, "все готовы", |a| client(&a[0]).can_start());
+        lobby(&mut all[0]).start();
+        until(&mut all, "партия идёт", |a| a.iter().all(playing));
+        let picture = save::report::picture(1920, 1080, &[120; 1920 * 1080 * 4]).unwrap().jpeg;
+        let r = save::report::Report { text: "Дверь не открывается".into(), seed: 5, picture, ..default() };
+        lobby(&mut all[1]).client.as_mut().unwrap().report(r.pack());
+        until(&mut all, "отчёт дошёл", |a| !keeper::lock(&a[0].world().resource::<Lobby>().report).mail.is_empty());
+        let mail = std::mem::take(&mut keeper::lock(&lobby(&mut all[0]).report).mail);
+        assert_eq!(mail, [("Боря".to_string(), dir.join("Аня/reports/0001.txt"))]);
+        let s = std::fs::read_to_string(&mail[0].1).unwrap();
+        assert!(s.contains("От кого: Боря") && s.contains("Дверь не открывается") && mail[0].1.with_extension("jpg").exists(), "{s}");
+        let mut end = None;
+        for _ in 0..200 {
+            all.iter_mut().for_each(App::update);
+            std::thread::sleep(Duration::from_millis(5));
+            end = lobby(&mut all[1]).client.as_mut().unwrap().posting();
+            if matches!(end, Some(net::Posting::Done(_))) {
+                break;
+            }
+        }
+        assert_eq!(end, Some(net::Posting::Done(Ok(()))));
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Создатель и гость начинают партию, создатель выходит, потом открывает сохранение, и оба продолжают.

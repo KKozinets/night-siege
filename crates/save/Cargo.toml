@@ -12,6 +12,8 @@ sim.workspace = true
 serde.workspace = true
 ron.workspace = true
 postcard.workspace = true
+# Снимок в отчёте об ошибке. Та же библиотека, что у Bevy.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [lints]
 workspace = true

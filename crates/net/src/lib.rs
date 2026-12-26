@@ -35,6 +35,7 @@
 mod client;
 pub mod far;
 mod find;
+mod letter;
 mod link;
 mod proto;
 mod puppet;
@@ -45,9 +46,10 @@ mod wire;
 
 pub use client::{BodyView, Client, Flying, Mate, News, Phase, Place, Ticket, Traffic, View};
 pub use find::{Finder, Found, addresses};
+pub use letter::{Letter, Mail, Posting};
 pub use proto::{GEN, Member, PROTO, Why, random};
 pub use puppet::{Medic, Puppet};
-pub use save::Seat;
+pub use save::{Seat, report::Reject};
 pub use server::{Hosting, Keep, MakeMind, Mind, Resume, Server, Stats};
 pub use sim::{Input, MAX_PLAYERS};
 pub use wire::{Faults, Noisy, Udp, Wire, pipe};

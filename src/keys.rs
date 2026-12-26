@@ -51,6 +51,7 @@ pub enum Action {
     Journal,
     Map,
     List,
+    Report,
 }
 use Action::*;
 
@@ -65,7 +66,7 @@ pub enum Bind {
 }
 use Bind::{Key, Mouse};
 
-const N: usize = List as usize + 1;
+const N: usize = Report as usize + 1;
 /// Действия по порядку перечисления: имя в файле, название для игрока, обычная клавиша.
 const ALL: [(Action, &str, &str, Bind); N] = [
     (Ahead, "ahead", "Идти вперёд", Key(KeyCode::KeyW)),
@@ -101,6 +102,7 @@ const ALL: [(Action, &str, &str, Bind); N] = [
     (Journal, "journal", "Записки", Key(KeyCode::KeyJ)),
     (Map, "map", "Карта", Key(KeyCode::KeyM)),
     (List, "list", "Список побега", Key(KeyCode::KeyL)),
+    (Report, "report", "Сообщить об ошибке", Key(KeyCode::Backquote)),
 ];
 
 impl Action {
@@ -169,7 +171,7 @@ const BINDS: [(Bind, &str); 87] = {
         (Key(End), "End"),
         (Key(PageUp), "PgUp"),
         (Key(PageDown), "PgDn"),
-        (Key(Backquote), "`"),
+        (Key(Backquote), "~"),
         (Key(Minus), "-"),
         (Key(Equal), "="),
         (Key(BracketLeft), "["),
@@ -306,7 +308,12 @@ fn read(acts: &mut ButtonInput<Action>, set: &Keys, keys: &ButtonInput<KeyCode>,
         }
     }
 }
-pub fn translate(mut acts: ResMut<ButtonInput<Action>>, set: Res<Settings>, f: Res<Fonts>, on: Res<Captured>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>) {
+pub fn translate(mut acts: ResMut<ButtonInput<Action>>, set: Res<Settings>, f: Res<Fonts>, on: Res<Captured>, screen: Res<Screen>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>) {
+    if *screen == Screen::Report {
+        // Буквы идут в текст отчёта, а не в игру.
+        acts.reset_all();
+        return;
+    }
     let usual;
     let of = if f.touch {
         usual = Keys::default();

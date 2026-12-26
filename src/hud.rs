@@ -493,7 +493,7 @@ fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, drag: Res<Drag>, a
     let v = s.now();
     let me = &v.me;
     let look = looking(&acts);
-    let game = v.summary.is_none() && !me.asleep && *screen == Screen::Game;
+    let game = v.summary.is_none() && !me.asleep && screen.bare();
     show(&mut over, game);
     // Под пальцы сумка занимает весь экран: ряд появляется, пока вещь в руке, левее мест «На землю» и «В мусор».
     let bag = *screen == Screen::Bag && v.summary.is_none() && !me.asleep;

@@ -140,7 +140,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
     commands.spawn(veil(Sheet::Pause, 4)).with_children(|p| {
         p.spawn(title(&f, "ПАУЗА"));
         p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(26.0, 8.0)), ..at(f.left(), f.body()) }).with_children(|p| {
-            for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Настройки", Press::Settings), ("в меню", Press::Leave), ("из игры", Press::Quit)] {
+            for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Настройки", Press::Settings), ("Сообщить об ошибке", Press::Report), ("в меню", Press::Leave), ("из игры", Press::Quit)] {
                 let exit = matches!(press, Press::Leave | Press::Quit);
                 let mut e = p.spawn(item(&f, if exit { "" } else { t }, ITEM, press));
                 if exit {
@@ -284,7 +284,8 @@ fn hide(mut sheets: Query<&mut Visibility, With<Sheet>>, mut screen: ResMut<Scre
 }
 
 fn keys((keys, acts): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<Action>>), s: Res<Session>, mut screen: ResMut<Screen>, point: Res<Point>, mut c: ResMut<Controls>, window: Single<Ref<Window>>, auto: Option<Res<Shots>>, mut reading: ResMut<Reading>) {
-    if s.now().summary.is_some() {
+    // Отчёт закрывается сам, см. `report`.
+    if s.now().summary.is_some() || matches!(*screen, Screen::Snap | Screen::Report) {
         return;
     }
     let toggle = |now: Screen, to: Screen| if now == to { Screen::Game } else { to };
@@ -502,9 +503,10 @@ fn said(l: Res<crate::lobby::Lobby>, s: Res<Session>, mut t: Single<&mut Text, W
     t.set_if_neq(Text(all.join("\n")));
 }
 
-fn invite(l: Res<crate::lobby::Lobby>, s: Res<Session>, mut block: Single<&mut Node, With<Invite>>, mut t: Single<&mut Text, With<Pass>>) {
+fn invite(l: Res<crate::lobby::Lobby>, s: Res<Session>, desk: Res<crate::report::Desk>, mut block: Single<&mut Node, With<Invite>>, mut t: Single<&mut Text, With<Pass>>) {
     let code = if let Door::Open(c) | Door::Lost(c) = l.posed.clone().unwrap_or_else(|| s.door()) { c.to_string() } else { String::new() };
-    show(&mut block, !code.is_empty());
+    // На снимок для отчёта код не попадает: по нему войдёт кто угодно.
+    show(&mut block, !code.is_empty() && !desk.shooting());
     t.set_if_neq(Text(code));
 }
 

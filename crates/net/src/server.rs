@@ -1,17 +1,20 @@
 //! Сервер партии: лобби, постройка мира, 30 тиков в секунду, рассылка состояния.
 //! Живёт в своём потоке и всё решает сам; игроки присылают только ввод и просьбы.
 use crate::far::{Gate, GateWire};
+use crate::letter::{Inbox, Letter, Mail};
 use crate::link::{HEAD, Link, TIMEOUT};
 use crate::proto::*;
 use crate::wire::{Pipe, Udp, Wire};
 use crate::{DT, HZ, SIGHT, find};
 use citygen::City;
 use save::Seat;
+use save::report::Reject;
 use sim::{Body as Ghoul, Drop as Lying, Fire, Game, Input, Item, MAX_PLAYERS, Mode, Pile, Rules, Trap, lands};
 use std::collections::VecDeque;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -41,6 +44,8 @@ const ABANDONED: Duration = Duration::from_secs(600);
 const CLOSE: Duration = Duration::from_secs(4);
 /// Объявление лобби: в лобби раз в секунду, во время партии реже.
 const CALL: Duration = Duration::from_secs(1);
+/// Отчёт об ошибке с одного места — не чаще.
+const MAIL: Duration = Duration::from_secs(20);
 
 /// Разум улья: вызывается после каждого тика, забирает `Game::events` и раздаёт приказы стаям.
 pub type Mind = Box<dyn FnMut(&mut Game) + Send>;
@@ -78,12 +83,14 @@ pub struct Hosting {
     /// Первая партия — эта. `setup` должен быть её же.
     pub resume: Option<Resume>,
     pub keep: Option<Keep>,
+    /// Куда складывать отчёты об ошибках от гостей. None — отказывать.
+    pub mail: Option<Mail>,
 }
 impl Default for Hosting {
     /// Обычные настройки в случайном городе.
     fn default() -> Self {
         let rules = Rules::standard();
-        Hosting { name: String::new(), setup: sim::Setup::new(random(), &rules), same_city: false, secret: None, rules, port: None, mind: None, resume: None, keep: None }
+        Hosting { name: String::new(), setup: sim::Setup::new(random(), &rules), same_city: false, secret: None, rules, port: None, mind: None, resume: None, keep: None, mail: None }
     }
 }
 
@@ -155,6 +162,7 @@ impl Server {
             stats: Stats::default(),
             second: (now, [0; MAX_PLAYERS]),
             share: stats.clone(),
+            mail: channel(),
         };
         host.vacate();
         let flag = stop.clone();
@@ -217,6 +225,8 @@ struct Conn {
     fires: Vec<Fire>,
     notes: usize,
     bodies: Vec<Sent>,
+    /// Отчёт об ошибке, который ещё идёт.
+    inbox: Inbox,
 }
 /// Тело в последнем снимке этому клиенту.
 #[derive(Clone, Copy, Default)]
@@ -250,6 +260,7 @@ impl Conn {
             fires: vec![],
             notes: 0,
             bodies: vec![],
+            inbox: Inbox::default(),
         }
     }
 
@@ -296,10 +307,12 @@ struct Slot {
     conn: Option<Conn>,
     /// Последние сообщения игроку: нужны, если он вернётся.
     log: VecDeque<(f32, String)>,
+    /// Когда с этого места пришёл последний отчёт об ошибке.
+    mailed: Option<Instant>,
 }
 impl Slot {
     fn new(name: String, id: u64, conn: Option<Conn>) -> Self {
-        Slot { name, id, token: random(), ready: false, built: None, conn, log: VecDeque::new() }
+        Slot { name, id, token: random(), ready: false, built: None, conn, log: VecDeque::new(), mailed: None }
     }
     fn here(&self) -> bool {
         self.conn.is_some()
@@ -366,7 +379,10 @@ struct Host {
     stats: Stats,
     second: (Instant, [u64; MAX_PLAYERS]),
     share: Arc<Mutex<Stats>>,
+    /// Чем кончилась запись отчёта и чьё это соединение.
+    mail: (Sender<Mailed>, Receiver<Mailed>),
 }
+type Mailed = (u64, Result<(), Reject>);
 
 impl Host {
     fn run(mut self, stop: &AtomicBool) {
@@ -374,6 +390,7 @@ impl Host {
         while !stop.load(Ordering::Relaxed) {
             let now = Instant::now();
             self.receive(now);
+            self.mailed();
             self.silent(now);
             self.advance(now);
             self.flush(now);
@@ -587,7 +604,45 @@ impl Host {
                 }
                 self.paused = on;
             }
+            Ask::Report { size } => {
+                let s = &mut self.slots[k];
+                let Some(c) = &mut s.conn else { return };
+                let r = if self.hosting.mail.is_none() {
+                    Err(Reject::Nobody)
+                } else if s.mailed.is_some_and(|t| now.saturating_duration_since(t) < MAIL) {
+                    Err(Reject::Often)
+                } else {
+                    c.inbox.open(size)
+                };
+                if r.is_err() {
+                    c.link.push(&Msg::Report(r));
+                }
+            }
+            Ask::Piece(b) => self.piece(k, &b, now),
             _ => {}
+        }
+    }
+
+    // Отчёты об ошибках
+
+    fn piece(&mut self, k: usize, b: &[u8], now: Instant) {
+        let s = &mut self.slots[k];
+        let Some(c) = &mut s.conn else { return };
+        let (data, mail) = match (c.inbox.take(b), &self.hosting.mail) {
+            (None, _) | (_, None) => return,
+            (Some(Err(why)), _) => return c.link.push(&Msg::Report(Err(why))),
+            (Some(Ok(data)), Some(mail)) => (data, mail.clone()),
+        };
+        s.mailed = Some(now);
+        let (letter, key, back) = (Letter { from: s.name.clone(), data }, c.key, self.mail.0.clone());
+        // Снимок разбирается дольше тика. Гость к концу мог уйти, тогда ответ некому.
+        std::thread::spawn(move || _ = back.send((key, mail(letter))));
+    }
+    fn mailed(&mut self) {
+        while let Ok((key, r)) = self.mail.1.try_recv() {
+            if let Some(c) = self.find(key).and_then(|k| self.slots[k].conn.as_mut()) {
+                c.link.push(&Msg::Report(r));
+            }
         }
     }
 

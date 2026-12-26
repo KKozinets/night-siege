@@ -648,7 +648,7 @@ fn write(s: Res<Session>, stage: Res<Stage>, film: Res<Film>, f: Res<Fonts>, scr
     let v = s.now();
     let end = v.summary.is_some();
     // Поверх сцены только её собственные надписи. Пауза и итог видны как обычно.
-    let hide = !end && *screen == Screen::Game;
+    let hide = !end && screen.bare();
     if hide || *hidden {
         for (e, mut t) in &mut roots {
             let own = e == c.sheet;

@@ -399,6 +399,26 @@ impl Session {
     pub fn door(&self) -> net::far::Door {
         if let Source::Net(c) = &self.from { c.door() } else { net::far::Door::Shut }
     }
+    /// Партию ведёт этот компьютер: отчёты об ошибках остаются на нём же.
+    pub fn hosts(&self) -> bool {
+        if let Source::Net(c) = &self.from { c.hosts() } else { true }
+    }
+    /// Отправить отчёт создателю и узнать, что с ним.
+    pub fn report(&mut self, data: Vec<u8>) {
+        if let Source::Net(c) = &mut self.from {
+            c.report(data);
+        }
+    }
+    pub fn posting(&mut self) -> Option<net::Posting> {
+        if let Source::Net(c) = &mut self.from { c.posting() } else { None }
+    }
+    /// Для отчёта: город, имя создателя, задержка до него в миллисекундах.
+    pub fn facts(&self) -> (Setup, String, u16) {
+        match &self.from {
+            Source::Net(c) => (*c.setup(), c.members().get(c.host_index()).map_or(String::new(), |m| m.name.clone()), if c.hosts() { 0 } else { (c.traffic().rtt * 1000.0) as u16 }),
+            Source::Here(g) => (g.setup, String::new(), 0),
+        }
+    }
     /// Сколько секунд ещё ждать пропавшую связь.
     pub fn patience(&self) -> f32 {
         if let Source::Net(c) = &self.from { c.patience() } else { 0.0 }
