@@ -452,6 +452,8 @@ fn people(mut commands: Commands, s: Res<Session>, chart: Res<Chart>, f: Res<Fon
 
 /// Угол справа внизу, где на телефоне кнопки: метка у края экрана встаёт над ним.
 const BUTTONS: Vec2 = Vec2::new(420.0, 470.0);
+/// Место сообщений на телефоне: правый край, верх и низ.
+const WORDS: Vec3 = Vec3::new(440.0, 90.0, 450.0);
 
 /// Где на экране метка: место, куда указывает стрелка (0 — вниз, на голову) и за краем ли она.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -496,6 +498,9 @@ fn tags(s: Res<Session>, f: Res<Fonts>, eye: Single<&Transform, With<Eye>>, rig:
         let mut m = mark(to, size, half);
         if f.touch && m.out && m.at.x > size.x - BUTTONS.x {
             m.at.y = m.at.y.min(size.y - BUTTONS.y);
+        } else if f.touch && m.out && m.at.x < WORDS.x && m.at.y > WORDS.y {
+            // Слева под шкалами цель и сообщения: метка встаёт ниже них.
+            m.at.y = m.at.y.max(WORDS.z);
         }
         let color = if p.fallen.is_some() { ALARM } else { BONE };
         Some((m, color.with_alpha(if m.out { 0.85 } else { clear(m.at, size) }), to.length()))

@@ -128,7 +128,7 @@ fn bursts(f: Fx) -> &'static [Burst] {
         Fx::Trap => const { &[b(Stuff::Ember, 5, 1.6, 1.0, 9.0, 0.25, 0.025, 0.4)] },
         // Пыль и куски обвалившейся стены.
         Fx::Rubble => const { &[b(Stuff::Smoke, 14, 1.6, 0.4, 0.5, 2.2, 0.35, 2.2), b(Stuff::Chip, 24, 1.4, 0.2, 12.0, 1.1, 0.09, 1.0)] },
-        Fx::Step | Fx::Door | Fx::Swing | Fx::Loot | Fx::Spotted | Fx::Engine | Fx::Drink | Fx::Bow | Fx::Reload | Fx::Click | Fx::Alarm | Fx::Thunder | Fx::Dog | Fx::Dishes | Fx::Clang | Fx::Hum | Fx::Crack | Fx::Creak | Fx::Knock | Fx::Chip => &[],
+        Fx::Step | Fx::Door | Fx::Swing | Fx::Loot | Fx::Spotted | Fx::Engine | Fx::Drink | Fx::Bow | Fx::Reload | Fx::Click | Fx::Alarm | Fx::Thunder | Fx::Dog | Fx::Dishes | Fx::Clang | Fx::Hum | Fx::Crack | Fx::Creak | Fx::Knock | Fx::Chip | Fx::Drip => &[],
     }
 }
 

@@ -127,7 +127,7 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
       - name: Папка с игрой
         shell: bash
-        run: mkdir -p "game/Night Siege" && cp target/dist/night-siege.exe "game/Night Siege/"
+        run: mkdir -p "game/Night Siege" && cp target/dist/night-siege.exe "game/Night Siege/" && cp assets/ЛИЦЕНЗИИ.txt "game/Night Siege/Лицензии.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: night-siege

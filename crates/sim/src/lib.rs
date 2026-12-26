@@ -385,6 +385,7 @@ impl Game {
         self.horde.night = 1.0 - self.sun();
         self.horde.skill = self.day.clamp(1, horde::TOP);
         self.horde.rush = self.story.motor;
+        self.horde.smoke = self.fires.iter().map(|f| f.p).collect();
         let lit = self.horde.lamps.len();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
         if self.horde.lamps.len() < lit {

@@ -256,7 +256,14 @@ impl Game {
         walk(&mut self.players[k], &self.c.w, &self.rules, dt, i, &mut made);
         for m in made {
             match m {
-                Made::Step(p) => self.fx.push((Fx::Step, p)),
+                Made::Step(p) => {
+                    self.fx.push((Fx::Step, p));
+                    // След, по которому приходят тела, виден и людям. В воде его нет.
+                    let me = &self.players[k];
+                    if !me.wet && me.health.wounds.iter().any(Wound::bleeds) {
+                        self.fx.push((Fx::Drip, p));
+                    }
+                }
                 Made::Noise(p, s, r) => self.noise(p, s, r),
                 Made::Fall(p, d) => {
                     self.fell(k, d);

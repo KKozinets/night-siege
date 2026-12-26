@@ -136,3 +136,15 @@ fn crouching_always_shortens_the_range() {
         assert!(crouch <= stand * 0.55, "{clock} ч: стоя {stand}, присев {crouch}");
     }
 }
+
+/// Дым над огнём закрывает человека, но не того, к кому подошли вплотную, и не того, кто стоит в стороне от огня.
+#[test]
+fn smoke_hides_whoever_is_behind_it() {
+    let mut s = Scene::new();
+    let mid = |x: f32| [X as f32 + x, (Y + 1) as f32, Z as f32 + 0.5];
+    s.g.fires.push(Fire { p: mid(8.0), t: 1e6, by: 0 });
+    assert_eq!(s.notices(DAY, Stand, 16.0), None, "видно сквозь дым");
+    assert!(s.notices(DAY, Stand, 5.0).is_some(), "огонь позади тела, а дым мешает");
+    s.g.fires[0].p[2] += 4.0;
+    assert!(s.notices(DAY, Stand, 16.0).is_some(), "огонь в стороне, а дым мешает");
+}

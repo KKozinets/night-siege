@@ -193,7 +193,8 @@ impl Kind {
             Fx::Hum => Kind::Hum,
             Fx::Crack => Kind::Crack,
             Fx::Creak => Kind::Creak,
-            Fx::Knock | Fx::Chip => Kind::Knock,
+            // Капля не звучит: `play` её пропускает.
+            Fx::Knock | Fx::Chip | Fx::Drip => Kind::Knock,
         }
     }
     /// Голос ствола.
@@ -721,7 +722,7 @@ fn play(mut commands: Commands, s: Res<Session>, (news, hands): (Res<News>, Res<
             Cue::Rung(speed) => ears.tread(Kind::Iron, 0.7, speed),
         }
     }
-    for &(f, q) in news.0.iter().filter(|f| f.0 != Fx::Thunder) {
+    for &(f, q) in news.0.iter().filter(|f| !matches!(f.0, Fx::Thunder | Fx::Drip)) {
         let p = Vec3::from(q);
         let own = p.distance_squared(Vec3::from(me.p)) < 0.3;
         if own && (matches!(f, Fx::Shot | Fx::Reload) || f == Fx::Swing && !hands.tossing()) {

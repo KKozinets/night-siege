@@ -191,6 +191,20 @@ fn open(w: &World, a: V3, b: V3) -> bool {
     l < 0.3 || w.ray(from, d.map(|v| v / l), l, |b| b.solid() && !b.rail() && !b.leafy()).is_none()
 }
 
+/// Бежавший останавливается не за один шаг: гасит разгон, пока не упрётся в край своей клетки или в человека.
+fn brake(b: &mut Body, home: Cell, ran: f32, near: f32, dt: f32) {
+    const STOP: f32 = 32.0;
+    let v = ran - STOP * dt;
+    if v <= 0.0 || near < 0.9 {
+        return;
+    }
+    let (s, c) = math::sin_cos(b.yaw);
+    let to = [b.p[0] - s * v * dt, b.p[2] - c * v * dt];
+    if [to[0] - home[0] as f32 - 0.5, to[1] - home[2] as f32 - 0.5].iter().all(|d| d.abs() < 0.42) {
+        (b.p[0], b.p[2], b.speed) = (to[0], to[1], v);
+    }
+}
+
 impl Horde {
     /// Ход тела. near — ближайший человек (для погони — тот, за кем гонится): расстояние и номер.
     pub(crate) fn act_body(&mut self, env: &mut Env, humans: &[Human], i: usize, dt: f32, near: Option<(f32, usize)>, hits: &mut Vec<(usize, f32)>) {
@@ -203,8 +217,11 @@ impl Horde {
         let ready = reaches(&self.bodies[i], REACH) && self.bodies[i].mode == Mode::Chase && self.bodies[i].recover <= dt;
         let crowded = ready && self.bodies.iter().filter(|b| b.alive() && b.hit > 0.0 && b.target == self.bodies[i].target).count() >= CLAWS;
         let b = &mut self.bodies[i];
-        b.speed = 0.0;
+        let ran = std::mem::take(&mut b.speed);
         b.recover -= dt;
+        if ran > 0.0 && (b.hit > 0.0 || b.stun > 0.0) {
+            brake(b, env.nav.cells[b.node as usize], ran, near.map_or(f32::INFINITY, |n| n.0), dt);
+        }
         if b.hit > 0.0 {
             // Замах: ударит, если человек не отскочил.
             b.hit -= dt;

@@ -619,7 +619,7 @@ pub fn block(n: u8) -> Option<B> {
     ALL.get(n as usize).copied()
 }
 
-const FX: [Fx; 30] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm, Fx::Thunder, Fx::Dog, Fx::Dishes, Fx::Clang, Fx::Rubble, Fx::Hum, Fx::Crack, Fx::Creak, Fx::Knock, Fx::Chip];
+const FX: [Fx; 31] = [Fx::Step, Fx::Door, Fx::Glass, Fx::Shot, Fx::Swing, Fx::Hit, Fx::Hurt, Fx::Loot, Fx::Boards, Fx::Spotted, Fx::Engine, Fx::Drink, Fx::Bow, Fx::Reload, Fx::Click, Fx::Blast, Fx::Fire, Fx::Pop, Fx::Trap, Fx::Alarm, Fx::Thunder, Fx::Dog, Fx::Dishes, Fx::Clang, Fx::Rubble, Fx::Hum, Fx::Crack, Fx::Creak, Fx::Knock, Fx::Chip, Fx::Drip];
 /// Номер звука и как далеко он слышен. Новый `Fx` добавь сюда и в конец списка `FX`.
 pub fn fx_code(f: Fx) -> (u8, f32) {
     match f {
@@ -652,6 +652,7 @@ pub fn fx_code(f: Fx) -> (u8, f32) {
         Fx::Creak => (27, 60.0),
         Fx::Knock => (28, 30.0),
         Fx::Chip => (29, 40.0),
+        Fx::Drip => (30, 40.0),
         // Молнию видно отовсюду.
         Fx::Thunder => (20, 1e9),
     }

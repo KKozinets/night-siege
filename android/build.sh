@@ -52,11 +52,13 @@ done
 "$tools/aapt2$exe" link -I "$jar" --manifest AndroidManifest.xml -o "$work/base.apk" "$work/res.zip"
 "$tools/d8$bat" --release --min-api $api --lib "$jar" --output "$work/apk" "$work"/classes/night/siege/*.class
 # Библиотеки сжаты: APK втрое меньше, а при установке система их распакует.
+# Текст лицензий обязателен: шрифты и библиотеки разрешают себя раздавать только вместе с ним.
 "$py" - "$work" <<'PY'
-import os, sys, zipfile
+import glob, os, sys, zipfile
 work = sys.argv[1]
 with zipfile.ZipFile(f"{work}/base.apk", "a") as z:
     z.write(f"{work}/apk/classes.dex", "classes.dex", zipfile.ZIP_DEFLATED)
+    z.write(glob.glob("../assets/*.txt")[0], "assets/licences.txt", zipfile.ZIP_DEFLATED, compresslevel=9)
     for abi in sorted(os.listdir(f"{work}/apk/lib")):
         z.write(f"{work}/apk/lib/{abi}/libnight_siege.so", f"lib/{abi}/libnight_siege.so", zipfile.ZIP_DEFLATED, compresslevel=9)
 PY

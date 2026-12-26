@@ -10,6 +10,19 @@ const WARY: f32 = 0.2;
 const DIN: f32 = 18.0;
 const SPARE: f32 = 3.0;
 
+/// Столб дыма над огнём: полуширина и высота, клетки.
+const SMOKE: [f32; 2] = [1.7, 3.6];
+/// Проходит ли взгляд из a в b сквозь дым над одним из огней.
+fn smoky(fires: &[V3], a: V3, b: V3) -> bool {
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let flat = (d[0] * d[0] + d[2] * d[2]).max(1e-6);
+    fires.iter().any(|f| {
+        let t = (((f[0] - a[0]) * d[0] + (f[2] - a[2]) * d[2]) / flat).clamp(0.0, 1.0);
+        let [x, y, z] = [a[0] + d[0] * t - f[0], a[1] + d[1] * t - f[1], a[2] + d[2] * t - f[2]];
+        x * x + z * z < SMOKE[0] * SMOKE[0] && (-0.5..SMOKE[1]).contains(&y)
+    })
+}
+
 impl Horde {
     pub(crate) fn bodies_step(&mut self, env: &mut Env, humans: &[Human], dt: f32, hits: &mut Vec<(usize, f32)>) {
         self.budget = body::NODES;
@@ -107,7 +120,7 @@ impl Horde {
                     }
                     let side = turn_to(self.bodies[i].yaw, yaw_to(p, h.p), 9.0) - self.bodies[i].yaw;
                     let ahead = side.abs() < eyes.cone;
-                    let sees = d < reach(h) && (blind || ahead || d < eyes.touch || (chase && side.abs() < eyes.cone_chase)) && h.aim.iter().any(|&a| env.city.w.sees(from, a));
+                    let sees = d < reach(h) && (blind || ahead || d < eyes.touch || (chase && side.abs() < eyes.cone_chase)) && h.aim.iter().any(|&a| env.city.w.sees(from, a)) && (blind || d < eyes.touch || !smoky(&self.smoke, from, h.aim[0]));
                     let mut rate = if !sees { -0.25 } else if blind { (0.5 * limit(h) / d.max(1.0)).min(eyes.sure) } else { h.vis * (9.0 * kind.eyes / d.max(2.0)).min(3.0) };
                     if sees && ahead && d < eyes.touch {
                         rate = rate.max(eyes.sure);
