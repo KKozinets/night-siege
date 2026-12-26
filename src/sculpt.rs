@@ -29,6 +29,8 @@ struct Clay {
     ink: Ink,
     /// Рваный край: сила шума в метрах.
     rag: f32,
+    /// Чей комок: 0 — туловища, дальше по номеру отростка. Отростки сплавлены с туловищем, но не друг с другом.
+    limb: u8,
 }
 
 /// Комок из многих тел. Порядок важен: вырез и краска действуют на то, что было раньше.
@@ -44,6 +46,12 @@ pub struct Lumps {
     pub crisp: bool,
     /// Заломы ткани у суставов и свисающие складки.
     pub creases: Vec<Crease>,
+    /// Куда идут новые комки, см. `Clay::limb`: между пальцами остаётся щель, а в ладонь они переходят плавно.
+    pub limb: u8,
+    /// Сколько всего отростков.
+    limbs: u8,
+    /// Насколько плавно отростки переходят в туловище, метры.
+    pub web: f32,
 }
 
 /// Где ткань собирается в складки.
@@ -145,12 +153,23 @@ impl Clay {
     }
 }
 
+/// Два тела, сплавленных с мягкостью k.
+fn melt(d: f32, e: f32, k: f32) -> f32 {
+    if d == f32::MAX || e == f32::MAX {
+        return d.min(e);
+    }
+    let k = k.max(1e-4);
+    let h = (0.5 + 0.5 * (d - e) / k).clamp(0.0, 1.0);
+    d + (e - d) * h - k * h * (1.0 - h)
+}
+
 impl Lumps {
     pub fn new(seed: f32) -> Self {
         Lumps { seed, ..default() }
     }
     fn push(&mut self, lump: Lump, deed: Deed, soft: f32, ink: Ink) -> &mut Self {
-        self.all.push(Clay { lump, turn: Quat::IDENTITY, deed, soft, ink, rag: 0.0 });
+        self.all.push(Clay { lump, turn: Quat::IDENTITY, deed, soft, ink, rag: 0.0, limb: self.limb });
+        self.limbs = self.limbs.max(self.limb);
         self
     }
     pub fn ball(&mut self, at: [f32; 3], r: [f32; 3], soft: f32, ink: Ink) -> &mut Self {
@@ -183,6 +202,22 @@ impl Lumps {
         }
         self
     }
+    /// Поставить последнее тело под этим поворотом.
+    pub fn face(&mut self, q: Quat) -> &mut Self {
+        if let Some(c) = self.all.last_mut() {
+            c.turn = q;
+        }
+        self
+    }
+    /// Последний эллипсоид становится бруском того же размера: граница краски по нему прямая.
+    pub fn flat(&mut self) -> &mut Self {
+        if let Some(c) = self.all.last_mut()
+            && let Lump::Ball(at, r) = c.lump
+        {
+            c.lump = Lump::Slab(at, r, 0.0);
+        }
+        self
+    }
     /// Сделать край последнего тела рваным.
     pub fn rag(&mut self, r: f32) -> &mut Self {
         if let Some(c) = self.all.last_mut() {
@@ -192,22 +227,26 @@ impl Lumps {
     }
 
     /// Расстояние до поверхности.
-    fn field(&self, p: Vec3) -> f32 {
+    pub fn field(&self, p: Vec3) -> f32 {
+        let body = self.sole(p, 0);
+        (1..=self.limbs).fold(body, |d, k| d.min(melt(body, self.sole(p, k), self.web)))
+    }
+    /// До какого отростка ближе всего и сколько до него; отростков нет — до туловища.
+    pub fn nearest(&self, p: Vec3, limbs: std::ops::RangeInclusive<u8>) -> (u8, f32) {
+        limbs.map(|k| (k, self.sole(p, k))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, f32::MAX))
+    }
+    /// Расстояние до одного отростка или туловища.
+    fn sole(&self, p: Vec3, limb: u8) -> f32 {
         let mut d = f32::MAX;
-        for c in self.all.iter().filter(|c| c.deed != Deed::Dye) {
+        for c in self.all.iter().filter(|c| c.deed != Deed::Dye && c.limb == limb) {
             let mut e = c.far(p);
             if c.rag > 0.0 && e.abs() < 0.1 {
                 e += noise(p * 34.0 + self.seed) * c.rag;
             }
-            let k = c.soft.max(1e-4);
             if c.deed == Deed::Add {
-                if d == f32::MAX {
-                    d = e;
-                    continue;
-                }
-                let h = (0.5 + 0.5 * (d - e) / k).clamp(0.0, 1.0);
-                d = d + (e - d) * h - k * h * (1.0 - h);
+                d = melt(d, e, c.soft);
             } else {
+                let k = c.soft.max(1e-4);
                 let h = (0.5 - 0.5 * (d + e) / k).clamp(0.0, 1.0);
                 d = d + (-e - d) * h + k * h * (1.0 - h);
             }
@@ -222,7 +261,7 @@ impl Lumps {
             match c.deed {
                 Deed::Add if e <= best + 0.0015 => (best, who) = (e, k),
                 Deed::Cut if e < 0.0035 => (best, who) = (0.0, k),
-                Deed::Dye if c.rag == 0.0 && e < 0.0 => who = k,
+                Deed::Dye if c.rag == 0.0 && e < 0.0 && c.limb == self.all[who].limb => who = k,
                 _ => {}
             }
         }
@@ -269,10 +308,12 @@ impl Lumps {
     /// Краска в точке поверхности: последнее из тел, которое здесь снаружи.
     fn ink(&self, p: Vec3) -> Ink {
         let mut best = (f32::MAX, Ink::from([0.5; 3]));
+        let mut limb = 0;
         for c in &self.all {
             let e = c.far(p);
             match c.deed {
-                Deed::Add if e <= best.0 + 0.0015 => best = (e, c.ink),
+                Deed::Dye if c.limb != limb => {}
+                Deed::Add if e <= best.0 + 0.0015 => (best, limb) = ((e, c.ink), c.limb),
                 Deed::Cut if e < 0.0035 => best = (if self.crisp { 0.0 } else { -0.01 }, c.ink),
                 // Полосы и карманы ровные, а кровь впиталась: к краю пятна она светлеет до цвета ткани.
                 Deed::Dye if c.rag == 0.0 && e < 0.0 => best = (best.0, c.ink),

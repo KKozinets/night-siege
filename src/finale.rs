@@ -615,7 +615,7 @@ fn cast(c: &Scene, s: &Session, shot: Shot, now: f32, fly: &film::Fly) -> Cast {
     let mut show = |k: usize, at: Vec3, yaw: f32, crouch: bool, speed: f32, pitch: f32| {
         let was = v.people[k];
         let slack = matches!(was.weapon, Some(Item::Knife));
-        people[k] = Person { p: at.into(), yaw, pitch, crouch, prone: false, moving: speed > 0.1, running: speed > 2.0, light: false, down: false, here: true, fallen: None, weapon: was.weapon.filter(|_| !slack && !crouch), swing: 0.0 };
+        people[k] = Person { p: at.into(), yaw, pitch, crouch, prone: false, moving: speed > 0.1, running: speed > 2.0, light: false, down: false, here: true, fallen: None, weapon: was.weapon.filter(|_| !slack && !crouch), swing: 0.0, thing: None, act: None, aim: false, draw: 0.0 };
     };
     // В двери двое смотрят назад. Один человек ведёт самолёт, и в двери пусто.
     let door = |n: usize| body.transform_point(Vec3::new(-0.45, plane::SILL, plane::DOOR.z + 0.42 - 0.80 * n as f32));

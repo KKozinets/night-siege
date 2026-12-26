@@ -239,11 +239,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     } else if stuff == 2 {
         // Кожа: пятна, поры, вены.
+        // У живых она теплее мёртвой: пятна слабее, поры мельче, без крупной зыби.
+        let live = smoothstep(1.35, 1.55, c.r / max(c.g, 0.001));
         let vein = 1.0 - smoothstep(0.0, 0.09, abs(noise(q * 21.0 + seed) - 0.5));
-        c *= 0.78 + 0.4 * noise(q * 32.0 + seed);
-        c = mix(c, c * vec3(0.62, 0.66, 0.74), vein * 0.35);
-        h = noise(q * 420.0) * 0.0005 * near;
-        rough += (spot - 0.5) * 0.25;
+        c *= mix(0.78 + 0.4 * noise(q * 32.0 + seed), 0.93 + 0.12 * noise(q * 55.0 + seed) + 0.05 * noise(q * 420.0), live);
+        c = mix(c, c * vec3(0.62, 0.66, 0.74), vein * mix(0.35, 0.10, live));
+        h = mix(noise(q * 420.0) * 0.0005, noise(q * 1300.0) * 0.00009, live) * near;
+        rough += (spot - 0.5) * mix(0.25, 0.10, live);
         @if(GLOW) {
             let d = decay(q, c, rough, seed, near);
             c = d.rgb;
