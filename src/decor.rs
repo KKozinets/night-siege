@@ -130,8 +130,6 @@ enum What {
     Board(i32),
     Mail,
     Meter,
-    /// Мусоропровод: труба в углу у левого или правого края клетки.
-    Chute(bool),
     /// Выключатель у левого или правого края простенка.
     Switch(bool),
     Socket,
@@ -791,14 +789,7 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
         Use::Stairs => {
             // Щиток и ящики есть только в подъезде, а не на лестнице коттеджа.
             let porch = cells.iter().any(|c| (0..NY).filter(|y| r.get([c[0], *y, c[2]]) == B::Stair).count() > 2);
-            // Труба идёт через весь дом, поэтому угол выбирается по столбцу, а не случайно: на всех этажах он один.
             if porch {
-                let corner = |c: Cell, k: usize, d: i32| (0..3).all(|h| full(r.get(up(along(c, k, d), h))));
-                let spot = free_corner(cells, &|c, k| solid(r, c, k) && r.get(c) == B::Air && r.get(up(c, 1)) == B::Air && Rooms::open(r, c) && (corner(c, k, -1) || corner(c, k, 1)));
-                if let Some((c, k)) = spot {
-                    take(&|a, _| a == c);
-                    put(Some((c, k)), What::Chute(!corner(c, k, -1)));
-                }
                 put(take(&|c, _| low(c) == B::Air), What::Meter);
             }
             // Ящики, где может лежать ключ, стоят блоком: вторые рядом с ними не вешаем.
@@ -817,10 +808,6 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
         }
     }
     Room { style, items }
-}
-/// Угол для трубы: первый по месту, чтобы на каждом этаже вышел тот же.
-fn free_corner(cells: &[Cell], ok: &dyn Fn(Cell, usize) -> bool) -> Option<(Cell, usize)> {
-    cells.iter().flat_map(|c| (0..4).map(move |k| (*c, k))).filter(|(c, k)| ok(*c, *k)).min_by_key(|(c, k)| (c[0], c[2], *k))
 }
 /// Самый длинный свободный кусок стены.
 fn free_run(cells: &[Cell], r: &Region, run: &dyn Fn(Cell, usize) -> i32) -> Option<(Cell, usize, i32)> {
@@ -989,22 +976,6 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
                 }
             }
             k.rod([0.5, 1.9, 0.03], [0.5, 3.0, 0.03], 0.018, 5, Ink::Flat(BLACK));
-        }
-        What::Chute(right) => {
-            // Асбестовая труба от пола до потолка, муфта и ковш с ручкой.
-            let (x, pipe, iron) = (if right { 0.76 } else { 0.24 }, Ink::Flat([GREY, MINT, SAFE][q as usize % 3]), Ink::Flat(IRON));
-            let n = if near { 12 } else { 6 };
-            k.rod([x, 0.0, 0.2], [x, 3.0, 0.2], 0.17, n, pipe);
-            k.rod([x, 2.3, 0.2], [x, 2.46, 0.2], 0.195, n, pipe);
-            k.rod([x, 0.0, 0.2], [x, 0.05, 0.2], 0.21, n, iron);
-            k.slab([x - 0.16, 0.86, 0.2], [x + 0.16, 1.24, 0.4], pipe, BACK);
-            k.sheet([x - 0.13, 0.89], [x + 0.13, 1.2], 0.402, iron);
-            if near {
-                k.rod([x - 0.07, 1.12, 0.43], [x + 0.07, 1.12, 0.43], 0.009, 5, Ink::Flat(BLACK));
-                for e in [-0.07, 0.07] {
-                    k.rod([x + e, 1.12, 0.4], [x + e, 1.12, 0.43], 0.007, 4, Ink::Flat(BLACK));
-                }
-            }
         }
         What::Switch(right) => {
             let x = if right { 0.8 } else { 0.2 };
