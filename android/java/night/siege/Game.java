@@ -3,12 +3,16 @@ package night.siege;
 import android.app.NativeActivity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentValues;
 import android.content.Context;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.FileObserver;
 import android.os.Process;
+import android.provider.MediaStore;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
@@ -23,6 +27,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
@@ -71,6 +76,8 @@ public class Game extends NativeActivity {
             public void onEvent(int event, String name) {
                 if ("copy.ask".equals(name) || "paste.ask".equals(name)) {
                     runOnUiThread(() -> clip(name));
+                } else if ("share.ask".equals(name)) {
+                    share();
                 }
             }
         };
@@ -96,6 +103,34 @@ public class Game extends NativeActivity {
             }
         } catch (IOException e) {
             Log.w("night-siege", name, e);
+        }
+        ask.delete();
+    }
+
+    /** Скопировать отчёт об ошибке в «Загрузки»: папку игры на телефоне открыть нечем. Рядом с текстом лежит снимок. */
+    private void share() {
+        File ask = new File(getFilesDir(), "share.ask");
+        try {
+            File text = new File(new String(Files.readAllBytes(ask.toPath()), StandardCharsets.UTF_8));
+            File shot = new File(text.getPath().replaceAll("txt$", "jpg"));
+            for (File f : new File[] {text, shot}) {
+                if (!f.exists()) {
+                    continue;
+                }
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
+                v.put(MediaStore.MediaColumns.MIME_TYPE, f == text ? "text/plain" : "image/jpeg");
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Night Siege");
+                Uri to = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (to == null) {
+                    throw new IOException("нет места для " + f.getName());
+                }
+                try (OutputStream out = getContentResolver().openOutputStream(to)) {
+                    Files.copy(f.toPath(), out);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            Log.w("night-siege", "share", e);
         }
         ask.delete();
     }

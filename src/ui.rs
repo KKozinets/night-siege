@@ -105,6 +105,16 @@ pub enum Screen {
     /// Письмо в начале партии и список побега.
     Letter,
     List,
+    /// Всё убрано на пару кадров: снимают то, что под паузой.
+    Snap,
+    /// Отчёт об ошибке.
+    Report,
+}
+impl Screen {
+    /// Видна сама игра, поверх неё ничего нет.
+    pub fn bare(self) -> bool {
+        matches!(self, Screen::Game | Screen::Snap)
+    }
 }
 
 /// Что делает пункт.
@@ -159,6 +169,10 @@ pub enum Press {
     Thing(usize),
     /// Записка по порядку в списке.
     Note(usize),
+    /// Отчёт об ошибке: открыть, отправить, показать папку с ними.
+    Report,
+    Post,
+    Folder,
     /// Побег: открыть список, выбрать в нём строку, показать места на карте, раскрыть табличку на карте.
     List,
     Pick(crate::list::Pick),
@@ -403,6 +417,8 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         // Записку, строку списка и метку открывает свой экран, графику подбирает `rig`.
         Press::Note(_) | Press::Tab(_) | Press::More | Press::Fit | Press::Pick(_) | Press::Find(_) | Press::Spot(_) => {}
         Press::Thing(_) => {}
+        // Отчётом занят `report`.
+        Press::Report | Press::Post | Press::Folder => {}
         Press::Apply(k, i) => c.order(Order::Use(k, i)),
         Press::Lay(k, i, n) => c.order(Order::Lay(k, i, n)),
         Press::Shelve(k) => c.orders(s.and_then(|s| s.across(k))),
@@ -479,7 +495,7 @@ fn scale(window: Single<&Window>, f: Res<Fonts>, safe: Res<Safe>, mut s: ResMut<
 
 /// Под открытым экраном мир не в фокусе.
 fn blur(mut commands: Commands, screen: Res<Screen>, s: Option<Res<Session>>, eye: Single<(Entity, Has<DepthOfField>), With<crate::player::Eye>>, window: Single<&Window>) {
-    let want = *screen != Screen::Game || s.is_some_and(|s| s.now().summary.is_some());
+    let want = !screen.bare() || s.is_some_and(|s| s.now().summary.is_some());
     if want && !eye.1 {
         // Всё дальше вытянутой руки расплывается одинаково.
         commands.entity(eye.0).insert(DepthOfField { mode: DepthOfFieldMode::Gaussian, focal_distance: 0.05, aperture_f_stops: 0.02, max_circle_of_confusion_diameter: window.physical_height() as f32 / 24.0, max_depth: 60.0, ..default() });

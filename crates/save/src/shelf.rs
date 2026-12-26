@@ -86,6 +86,11 @@ impl Shelf {
         Shelf { dir: dir.into() }
     }
 
+    /// Папка рядом с сохранениями.
+    pub fn beside(&self, name: &str) -> PathBuf {
+        self.dir.with_file_name(name)
+    }
+
     fn path(&self, slot: &str, ext: &str) -> Result<PathBuf, Error> {
         // Имя ячейки приходит и из сети: наружу из папки оно выводить не должно.
         if slot.is_empty() || !slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {

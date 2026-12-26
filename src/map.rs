@@ -264,7 +264,7 @@ fn visible(s: Res<Session>, screen: Res<Screen>, mut sheet: Single<&mut Visibili
     let on = |on: bool| if on { Visibility::Inherited } else { Visibility::Hidden };
     let free = v.summary.is_none() && !v.me.asleep;
     sheet.set_if_neq(on(free && *screen == Screen::Map));
-    over.set_if_neq(on(free && *screen == Screen::Game));
+    over.set_if_neq(on(free && screen.bare()));
 }
 
 /// Колесо меняет масштаб, левая кнопка тянет карту.

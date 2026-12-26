@@ -1,12 +1,14 @@
 //! Клиентская сторона: опрашивается из кадра, ничего не ждёт. Держит связь, свою копию мира,
 //! предсказание своего движения и состояние для рисования.
 use crate::far::{Code, Dialed, Door, Eye, Far, Route};
-use crate::link::{Link, TIMEOUT};
+use crate::letter::{Outbox, Posting};
+use crate::link::{HEAD, Link, TIMEOUT};
 use crate::proto::*;
 use crate::server::{Hosting, Server, Stats, UDP, city_print};
 use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
+use save::report::Reject;
 use sim::{Air, Breed, Drop as Lying, Fire, Input, Item, Made, Pile, Player, Rules, Setup, Size, Summary, Takeoff, Trap, foresee};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -22,6 +24,8 @@ const KNOCK: Duration = Duration::from_secs(5);
 const RETURN: Duration = Duration::from_secs(120);
 /// Расхождение предсказания больше этого не сглаживается: игрока переставили.
 const JUMP: f32 = 2.0;
+/// Байт потока рядом с вводом.
+const ROOM: usize = 200;
 /// Сколько сообщений хранить в `view().me.log`.
 const LOG: usize = 30;
 
@@ -345,6 +349,9 @@ pub struct Client {
     fx: Vec<(Fx, V3)>,
     news: Vec<News>,
     traffic: Traffic,
+    /// Отчёт об ошибке в пути и чем кончился прошлый.
+    report: Option<Outbox>,
+    posted: Option<Result<(), Reject>>,
 }
 
 impl Client {
@@ -447,6 +454,8 @@ impl Client {
             fx: vec![],
             news: vec![],
             traffic: Traffic::default(),
+            report: None,
+            posted: None,
         }
     }
 
@@ -570,6 +579,21 @@ impl Client {
         self.far.as_ref()
     }
 
+    // Отчёт об ошибке
+
+    /// Сервер в этой же программе: отчёты и сохранения лежат на этом компьютере.
+    pub fn hosts(&self) -> bool {
+        self.server.is_some()
+    }
+    /// Отправить создателю отчёт (`save::report::Report::pack`). Прошлый, если ещё в пути, бросается.
+    pub fn report(&mut self, data: Vec<u8>) {
+        (self.report, self.posted) = (Some(Outbox::new(data)), None);
+    }
+    /// Что с отчётом. Конец говорится один раз.
+    pub fn posting(&mut self) -> Option<Posting> {
+        self.posted.take().map(Posting::Done).or(self.report.as_ref().map(|r| Posting::Going(r.part())))
+    }
+
     // Партия
 
     /// Куда смотреть, пока партия не на экране и взгляд ещё не за игроком: с этого он и начнёт.
@@ -689,6 +713,9 @@ impl Client {
         self.news.push(News::Lost(why));
         self.link = None;
         self.job = None;
+        if self.report.take().is_some() {
+            self.posted = Some(Err(Reject::Lost));
+        }
     }
 
     fn packet(&mut self, from: SocketAddr, b: &[u8], now: Instant) {
@@ -700,6 +727,9 @@ impl Client {
                 self.key = key;
                 self.token = Some(token);
                 self.link = Some(Link::new(key, now));
+                if let Some(r) = &mut self.report {
+                    r.restart();
+                }
                 self.moves.clear();
                 self.next = 1;
                 self.tick = 0;
@@ -797,8 +827,13 @@ impl Client {
         let list: Vec<Move> = self.moves.iter().map(|m| m.1).collect();
         let seen = self.shift.map_or(0.0, |s| (now - self.epoch).as_secs_f64() + s) / DT as f64 * SEEN;
         let body = self.moves.front().map_or(Body::None, |m| Body::Moves { first: m.0, seen: seen as u32, list });
-        // Просьбы короткие, ввод за 64 тика тоже влезает рядом.
-        let b = l.wrap(now, 200, |_| body);
+        // Просьбы короткие, ввод за 64 тика тоже влезает рядом. Отчёт берёт место, которое ввод оставил.
+        let room = self.report.as_mut().map_or(ROOM, |r| {
+            r.feed(l);
+            let taken = postcard::to_stdvec(&body).map_or(MTU, |b| b.len());
+            (MTU - HEAD).saturating_sub(taken).max(ROOM)
+        });
+        let b = l.wrap(now, room, |_| body);
         self.traffic.sent += b.len() as u64 + UDP;
         self.wire.send(self.to, &b);
     }
@@ -844,6 +879,11 @@ impl Client {
                 }
             }
             Msg::Setup(s) => self.setup = s,
+            Msg::Report(r) => {
+                if self.report.take().is_some() {
+                    self.posted = Some(r);
+                }
+            }
             Msg::Load { seed, size } => {
                 if self.phase != Phase::Returning {
                     self.set(Phase::Building, now);

@@ -55,6 +55,11 @@ impl Link {
         self.out.extend(b);
     }
 
+    /// Сколько байт потока ещё не подтверждено.
+    pub fn waiting(&self) -> usize {
+        self.out.len()
+    }
+
     /// Есть зачем отправить пакет, не дожидаясь срока.
     pub fn wants(&self, now: Instant) -> bool {
         self.owes || (self.out.len() <= SHORT && !self.out.is_empty()) || self.more(now)

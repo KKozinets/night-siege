@@ -4,11 +4,14 @@ use hive::Mind;
 use net::Hosting;
 use save::{AUTO_EVERY, Blocks, Draft, Meta, Records, Seat, Shelf, Slot};
 use sim::{End, Game, Mode, Rules, Setup, Summary};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 /// На таком расстоянии слышно, что говорят тела.
 pub const EARSHOT: f32 = 30.0;
+/// Папка с отчётами об ошибках.
+pub const REPORTS: &str = "reports";
 /// Память улья в сохранении.
 const BLOCK: &str = "hive";
 
@@ -59,6 +62,8 @@ pub struct Report {
     pub save: Saved,
     /// Создатель нажал «Сохранить»: сервер запишет партию на ближайшем шаге.
     pub ask: bool,
+    /// Пришедшие отчёты об ошибках, о которых ещё не сказано: от кого и где лежит.
+    pub mail: Vec<(String, PathBuf)>,
     /// Карта улья для отладки, см. `debug`.
     #[cfg(feature = "dev")]
     pub glass: crate::debug::Glass,
@@ -147,6 +152,14 @@ pub fn speak(g: &mut Game, v: &str) {
 pub fn hosting(name: &str, setup: Setup, lan: bool, load: Option<(String, Meta)>, shelf: Shelf, report: &Shared) -> Hosting {
     *lock(report) = Report::default();
     let desk = Arc::new(Mutex::new(Desk { slot: load.as_ref().map(|l| l.0.clone()), ..Desk::default() }));
+    let mail: net::Mail = {
+        let (dir, report) = (shelf.beside(REPORTS), report.clone());
+        Arc::new(move |l: net::Letter| {
+            let to = save::report::store(&dir, &l.data, &l.from)?;
+            lock(&report).mail.push((l.from, to));
+            Ok(())
+        })
+    };
     let resume = load.map(|(slot, meta)| {
         let (desk, shelf) = (desk.clone(), shelf.clone());
         let open = move |rules: Rules| {
@@ -220,7 +233,7 @@ pub fn hosting(name: &str, setup: Setup, lan: bool, load: Option<(String, Meta)>
             }
         })
     });
-    Hosting { name: name.into(), setup, mind: Some(mind), resume, keep: Some(keep), ..Default::default() }
+    Hosting { name: name.into(), setup, mind: Some(mind), resume, keep: Some(keep), mail: Some(mail), ..Default::default() }
 }
 /// Записать итог в таблицу рекордов и сказать, чем он стал.
 pub fn score(s: &Summary, span: impl Fn(f64) -> String) -> Option<String> {

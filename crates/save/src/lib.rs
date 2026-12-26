@@ -8,6 +8,7 @@
 mod layout;
 mod record;
 mod records;
+pub mod report;
 mod shelf;
 mod state;
 

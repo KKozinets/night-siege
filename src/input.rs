@@ -26,7 +26,7 @@ pub enum Hold {
 use Hold::{Fixed, Own};
 
 /// Управление для экрана помощи.
-pub const HELP: [(&[Hold], &str); 23] = [
+pub const HELP: [(&[Hold], &str); 24] = [
     (&[Own(Action::Ahead), Own(Action::Left), Own(Action::Back), Own(Action::Right)], "Идти"),
     (&[Own(Action::Run)], "Бежать: быстро устаёте, вас слышно"),
     (&[Own(Action::Crouch)], "Пригнуться: хуже видно, шагов не слышно"),
@@ -49,6 +49,7 @@ pub const HELP: [(&[Hold], &str); 23] = [
     (&[Own(Action::Drop)], "Выбросить то, что в руках или выбрано в сумке"),
     (&[Own(Action::Journal), Own(Action::List)], "Записки. Что нужно для побега"),
     (&[Own(Action::Map)], "Карта города: где вы и остальные"),
+    (&[Own(Action::Report)], "Сообщить автору об ошибке в игре"),
     (&[Fixed("Esc")], "Пауза"),
 ];
 

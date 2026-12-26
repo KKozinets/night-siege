@@ -427,7 +427,7 @@ fn draw(g: Res<Guide>, s: Option<Res<Session>>, screen: Res<Screen>, (f, set, ic
         let v = s.now();
         v.summary.is_none() && !v.me.asleep && !v.me.down && v.people.iter().all(|p| p.fallen.is_none()) && s.phase() == net::Phase::Playing
     });
-    let now = g.now.filter(|_| clear && g.on && *screen == Screen::Game);
+    let now = g.now.filter(|_| clear && g.on && screen.bare());
     show(&mut place, now.is_some());
     let Some(n) = now else { return };
     let names = n.what.names(f.touch, &set.keys);

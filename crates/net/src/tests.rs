@@ -14,6 +14,7 @@ use world::*;
 
 mod boxes;
 mod finale;
+mod mail;
 mod road;
 mod story;
 

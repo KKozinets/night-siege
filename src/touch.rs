@@ -625,7 +625,7 @@ fn draw(
         let on = match pad.when {
             When::Sheet => open(&[Screen::Bag, Screen::Journal, Screen::Map, Screen::Letter, Screen::List]),
             When::Bag => open(&[Screen::Bag]),
-            When::Page => open(&[Screen::Help, Screen::Settings]) || *phase.get() == Phase::Menu && menu.page != Page::Home,
+            When::Page => open(&[Screen::Help, Screen::Settings]) || *phase.get() == Phase::Play && *screen == Screen::Report || *phase.get() == Phase::Menu && menu.page != Page::Home,
             When::Loading => *phase.get() == Phase::Loading,
             // Погибший смотрит карту и ставит паузу.
             _ if view.is_some_and(|v| v.me.down) => play && matches!(pad.act, Act::Key(KeyCode::Escape | KeyCode::KeyM)),
@@ -698,6 +698,10 @@ pub fn take_clip() -> Option<String> {
     let s = std::fs::read_to_string(&p).ok()?;
     _ = std::fs::remove_file(p);
     Some(s)
+}
+/// Положить отчёт об ошибке в «Загрузки»: внутренней папки игры на телефоне не видно. false — это не телефон.
+pub fn share(p: &std::path::Path) -> bool {
+    post("share", &p.display().to_string())
 }
 /// Письмо для `Game.java`. Появляется целиком: он узнаёт о нём по переименованию.
 fn post(what: &str, s: &str) -> bool {

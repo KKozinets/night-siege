@@ -383,7 +383,7 @@ fn goal(
 ) {
     let v = s.now();
     let own = &v.people[s.me()];
-    let q = escape.now.as_ref().filter(|_| *screen == Screen::Game && v.summary.is_none() && !v.me.asleep && !v.me.down && own.fallen.is_none());
+    let q = escape.now.as_ref().filter(|_| screen.bare() && v.summary.is_none() && !v.me.asleep && !v.me.down && own.fallen.is_none());
     show(&mut line, q.is_some());
     let Some(q) = q else { return };
     let look = acts.pressed(Action::Look) && !f.touch;
