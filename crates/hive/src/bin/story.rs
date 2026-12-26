@@ -1,5 +1,5 @@
 //! Проходит сюжет «Самолёт» ботом от первой секунды до взлёта и меряет каждый этап.
-//! story <первый сид> <сколько сидов> [--people 1] [--style bold|careful] [--calm] [--days 6] [--size 0..2] [--walls] [--lamps] [--stock секунд] [--density 1.0] [--arm] [--threads 4] [--log] [--saves] [--leave секунда] [--data папка]
+//! story <первый сид> <сколько сидов> [--people 1] [--style bold|careful] [--calm] [--days 6] [--size 0..2] [--walls] [--lamps] [--stock секунд] [--density 1.0] [--arm] [--police] [--threads 4] [--log] [--saves] [--leave секунда] [--data папка]
 //! --siege 1 — начать с осады в этот день: всё собрано, в руках автомат, --rounds 150 патронов; --circle — в осаде не стоять у винта, а водить толпу вокруг.
 //! story <первый сид> <сколько> --check — только места: есть ли всё из списка и дойти ли до него. Полминуты на 60 сидов.
 //! --density — плотность улья, как в меню.
@@ -191,13 +191,13 @@ fn main() {
     let check = on(&mut words, "--check");
     let saves = on(&mut words, "--saves");
     let (calm, walls, lamps, log) = (on(&mut words, "--calm"), on(&mut words, "--walls"), on(&mut words, "--lamps"), on(&mut words, "--log"));
-    let (round, arm) = (on(&mut words, "--circle"), on(&mut words, "--arm"));
+    let (round, arm, police) = (on(&mut words, "--circle"), on(&mut words, "--arm"), on(&mut words, "--police"));
     let mut flag = |name: &str| words.iter().position(|w| w == name).map(|i| words.drain(i..=i + 1).nth(1).expect("после ключа нужно значение"));
     let num = |v: Option<String>, d: f32| v.map_or(d, |v| v.parse().expect("после ключа нужно число"));
     let rules = flag("--data").map_or_else(Rules::standard, |d| Rules::load(std::path::Path::new(&d)).expect("правила из папки"));
     let style = if flag("--style").as_deref() == Some("careful") { Style::Careful } else { Style::Bold };
     let size = citygen::SIZES[num(flag("--size"), 1.0) as usize];
-    let a = Args { size, siege: num(flag("--siege"), 0.0) as u32, rounds: num(flag("--rounds"), 150.0) as u32, people: num(flag("--people"), 1.0) as usize, style, calm, days: num(flag("--days"), if calm { 2.0 } else { 6.0 }), prep: Prep { walls, lamps, stock: num(flag("--stock"), 0.0), arm, circle: round }, density: num(flag("--density"), 1.0), log, saves, leave: num(flag("--leave"), 0.0), rules };
+    let a = Args { size, siege: num(flag("--siege"), 0.0) as u32, rounds: num(flag("--rounds"), 150.0) as u32, people: num(flag("--people"), 1.0) as usize, style, calm, days: num(flag("--days"), if calm { 2.0 } else { 6.0 }), prep: Prep { walls, lamps, stock: num(flag("--stock"), 0.0), arm, circle: round, police }, density: num(flag("--density"), 1.0), log, saves, leave: num(flag("--leave"), 0.0), rules };
     let threads = num(flag("--threads"), 4.0) as usize;
     let pos: Vec<u64> = words.iter().map(|v| v.parse().expect("сиды — целые числа")).collect();
     let (from, count) = (pos.first().copied().unwrap_or(1), pos.get(1).copied().unwrap_or(16));

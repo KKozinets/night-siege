@@ -1198,7 +1198,7 @@ pub fn paint(l: L, u: f32, v: f32) -> Px {
             let ring = ((r * 26.0 + fbm(u, v, 4, 3, 66) * 1.5) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
             if r > 0.46 { paint(L::Bark, u * 0.5, v * 0.5) } else { px(mix(rgb(0x8c6a42), rgb(0xc09c68), ring), ring * 0.003, 0.85) }
         }
-        L::Leaves => foliage(u, v, rgb(0x33521f), rgb(0x7c9640), 24, 0.32, 67),
+        L::Leaves => foliage(u, v, rgb(0x2e4219), rgb(0x707933), 24, 0.32, 67),
         L::Pine => foliage(u, v, rgb(0x1c3322), rgb(0x3f5f3a), 30, 0.3, 68),
         L::Crop => {
             // Стебли: у каждого своя высота и наклон.

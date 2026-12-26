@@ -390,6 +390,8 @@ struct Shown {
     state: Option<(u32, u32, Vec<Sign>)>,
     notes: Option<(Vec<String>, usize, String)>,
     end: Option<Summary>,
+    /// Итог досматривают без создателя.
+    alone: bool,
 }
 
 fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fonts>, icons: Res<Icons>, point: Res<Point>, reading: Res<Reading>, set: Res<Settings>, mut shown: Local<Shown>, bodies: Query<(Entity, &Body)>) {
@@ -492,10 +494,10 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
             shown.notes = Some(now);
         }
     }
-    if shown.end != v.summary {
-        shown.end = v.summary.clone();
+    if shown.end != v.summary || shown.alone != s.alone() {
+        (shown.end, shown.alone) = (v.summary.clone(), s.alone());
         if let Some(e) = &v.summary {
-            rebuild(Body::After, &mut |p| after(p, &f, s.can_gather(), v.people.len() > 1));
+            rebuild(Body::After, &mut |p| after(p, &f, s.can_gather(), v.people.len() > 1, s.alone()));
             let score = s.real().then(|| crate::keeper::score(e, span)).flatten();
             rebuild(Body::End, &mut |p| summary(p, &f, e, v, score.as_deref()));
         }
@@ -829,11 +831,11 @@ fn hurts(p: &mut ChildSpawnerCommands, f: &Fonts, wounds: &[Wound], chosen: Opti
 }
 
 /// Что делать после итога. По сети новую партию собирает создатель, остальных переносит в лобби вместе с ним.
-fn after(p: &mut ChildSpawnerCommands, f: &Fonts, gather: bool, many: bool) {
+fn after(p: &mut ChildSpawnerCommands, f: &Fonts, gather: bool, many: bool, alone: bool) {
     if gather {
         p.spawn(item(f, "Собрать всех снова", ITEM, Press::Gather));
     } else if many {
-        p.spawn(text(f, "Новую партию собирает создатель", TEXT, DIM));
+        p.spawn(text(f, if alone { "Создатель вышел из партии" } else { "Новую партию собирает создатель" }, TEXT, DIM));
     }
     p.spawn(if many { item(f, "Выйти из партии", ITEM, Press::Leave) } else { item(f, "Новая партия", ITEM, Press::Again) });
 }

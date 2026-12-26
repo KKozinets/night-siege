@@ -9,13 +9,13 @@ const NAMES: [&str; 4] = ["Аня", "Боря", "Вера", "Глеб"];
 const BAD: Faults = Faults { loss: 0.05, twice: 0.05, lag: Duration::from_millis(60), jitter: Duration::from_millis(40) };
 
 /// Партия на n человек без зомби: проверяем сеть, а не бой. `cut[k]` обрывает связь.
-struct Party {
-    inside: Inside,
-    cs: Vec<Client>,
-    cut: Vec<Arc<AtomicBool>>,
+pub(super) struct Party {
+    pub(super) inside: Inside,
+    pub(super) cs: Vec<Client>,
+    pub(super) cut: Vec<Arc<AtomicBool>>,
     s: Server,
 }
-fn party(name: &str, seed: u64, n: usize, faults: Option<Faults>) -> Party {
+pub(super) fn party(name: &str, seed: u64, n: usize, faults: Option<Faults>) -> Party {
     let inside = Inside::default();
     let s = Server::start(inside.hosting(name, seed)).unwrap();
     let cut: Vec<Arc<AtomicBool>> = (0..n).map(|_| Arc::default()).collect();
@@ -29,8 +29,10 @@ fn party(name: &str, seed: u64, n: usize, faults: Option<Faults>) -> Party {
         })
         .collect();
     begin(&mut cs);
-    // Дальше номер клиента и номер человека совпадают.
-    cs.sort_by_key(|c| c.view().k);
+    // Дальше номер клиента, его обрыва и человека совпадают.
+    let mut all: Vec<_> = cs.into_iter().zip(cut).collect();
+    all.sort_by_key(|(c, _)| c.view().k);
+    let (cs, cut) = all.into_iter().unzip();
     inside.ask(|g| g.horde.bodies.clear());
     Party { inside, cs, cut, s }
 }
@@ -78,7 +80,7 @@ impl Party {
         }
     }
     /// Ставит людей и поворачивает к делу: возвращает взгляд каждого.
-    fn stand(&mut self, at: Vec<V3>) -> Vec<Input> {
+    pub(super) fn stand(&mut self, at: Vec<V3>) -> Vec<Input> {
         let n = at.len();
         let looks = self.inside.ask(move |g| {
             (0..n)

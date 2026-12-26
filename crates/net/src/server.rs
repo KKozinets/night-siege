@@ -973,6 +973,9 @@ fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     let Some(c) = &mut slots[k].conn else { return };
     let l = &mut c.link;
     let me = &p.game.players[k];
+    // Связь та же, а партия новая: у клиента всё пусто, и прежнее не в счёт. Иначе письмо и сумка новой партии не дошли бы.
+    (c.hint, c.notes) = (None, 0);
+    (c.cells, c.drops, c.traps, c.fires, c.bodies) = (vec![], vec![], vec![], vec![], vec![]);
     l.push(&Msg::Begin { k: k as u8, names, look: [me.yaw, me.pitch] });
     let blocks: Vec<(u32, u8)> = p.game.c.w.edits.iter().map(|c| (idx(*c) as u32, p.game.c.w.get(*c) as u8)).collect();
     for part in blocks.chunks(MAX_BLOCKS) {
@@ -991,6 +994,9 @@ fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     }
     if let Some(f) = p.game.flight {
         l.push(&Msg::Takeoff(f));
+    }
+    if let Some(s) = p.game.fate() {
+        l.push(&Msg::End(s));
     }
     if let Some(s) = p.game.summary() {
         l.push(&Msg::End(s));
@@ -1027,9 +1033,14 @@ impl Party {
         // Чужие неполные секунды на клавише никому не нужны, шлём только принятые просьбы.
         if let Some(f) = g.flight.filter(|_| !self.ended) {
             let asked = (0..sim::MAX_PLAYERS).filter(|k| f.voted(*k)).count();
+            let first = self.flight.is_none();
             if self.flight.is_none_or(|w| w.1 != asked || f.t - w.0 > 2.0) {
                 self.flight = Some((f.t, asked));
                 common.push(Msg::Takeoff(f));
+            }
+            // Итог уходит вместе с началом сцены: кто потеряет создателя, досмотрит её сам.
+            if first {
+                common.extend(g.fate().map(Msg::End));
             }
         }
         let story = g.story_view();

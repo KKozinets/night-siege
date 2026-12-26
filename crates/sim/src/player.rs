@@ -335,6 +335,9 @@ const CLIFF: f32 = 0.6;
 /// Нарисованная земля, на которой стоит человек, раньше стоявший на высоте was. Если она далеко внизу под центром тела,
 /// это край крыши или машины, а ноги ещё на нём: склон и лестница так резко не уходят.
 fn tread(w: &World, p: V3, was: f32) -> Option<f32> {
+    if let Some(y) = ground::perch(&|c| w.get(c), p) {
+        return Some(y);
+    }
     let own = w.get(cell([p[0], p[1] - 0.5, p[2]])).solid();
     ground::surface(&|c| w.get(c), p).filter(|s| own || was - s < CLIFF)
 }
@@ -497,9 +500,11 @@ pub fn walk(me: &mut Player, w: &World, rules: &Rules, dt: f32, i: &Input, out: 
     } else if wet {
         me.vy += ((if head { 2.2 } else { -0.4 }) - me.vy) * (dt * 4.0).min(1.0);
     } else {
-        if i.jump && !vault && me.ground && !me.crouch && me.stamina > s.jump_min {
+        // На скамейку или забор перед собой лезет и выдохшийся, иначе он упирается в них и погоня его догоняет.
+        let over = || me.moving && hop(me, w, i.yaw - math::atan2(i.go[0], i.go[1]));
+        if i.jump && !vault && me.ground && !me.crouch && (me.stamina > s.jump_min || over()) {
             me.vy = 7.4;
-            me.stamina -= s.jump;
+            me.stamina = (me.stamina - s.jump).max(0.0);
         } else if me.ground && me.moving {
             // Вниз по лестнице и склону сходит, а не падает с каждой ступени: иначе бегущий летит над ними и цепляет потолок.
             let under = |y: f32| [me.p[0], me.p[1] - y, me.p[2]];

@@ -2,7 +2,7 @@
 //!
 //! Мир партии кончается у стены, ходить сюда нельзя, поэтому всё это одна картинка: земля сеткой, которая вдали крупнее, лес
 //! сплошным пологом, отдельные деревья ближе к стене. Собирается один раз за партию в фоне из того, что подходит к краю:
-//! воды и ворот. Есть только при дальности от 512 м.
+//! воды и ворот. Есть при дальности от 512 м, а в финальной сцене на любом наборе: на слабом проще и ближе.
 use crate::{Phase, blocks::L, chunks, finale::Film, look::Looks, mesher::Buf, player::Eye, quality::Quality, session::Session};
 use bevy::{
     camera::primitives::Aabb,
@@ -31,6 +31,8 @@ const LOT: i32 = 64;
 /// На таком расстоянии от стены деревья ещё отбрасывают тень, а до такого стоят ветками, как в городе.
 const SHADED: f32 = 110.0;
 const BOUGHS: f32 = 260.0;
+/// На слабом наборе лес в финале кончается на таком расстоянии от стены, дальше поля в дымке.
+const PLAIN: f32 = 1300.0;
 
 fn hash(x: i32, z: i32, salt: u32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77) ^ salt.wrapping_mul(0xC2B2_AE3D);
@@ -344,7 +346,7 @@ fn ragged(rim: &Rim, u: f32, v: f32) -> [f32; 2] {
 }
 
 /// Лес сплошным пологом, у опушки стеной до земли. Внутри никто не бывает.
-fn woods(rim: &Rim, out: &mut Parts) {
+fn woods(rim: &Rim, plain: bool, out: &mut Parts) {
     let (e, n) = (RINGS[RINGS.len() - 1].1 / LOT, NX / LOT);
     for (i, j) in (-e..n + e).flat_map(|j| (-e..n + e).map(move |i| (i, j))) {
         let kind = field(rim, i, j);
@@ -353,7 +355,10 @@ fn woods(rim: &Rim, out: &mut Parts) {
         }
         let (u0, v0) = ((i * LOT) as f32, (j * LOT) as f32);
         let d = outside(u0 + 32.0, v0 + 32.0);
-        let (step, wide) = if d < 420.0 { (4.0, 8.0) } else if d < 1000.0 { (8.0, 12.0) } else if d < 2200.0 { (16.0, 24.0) } else { (32.0, 44.0) };
+        if plain && d > PLAIN {
+            continue;
+        }
+        let (step, wide) = if plain { if d < 500.0 { (8.0, 11.0) } else { (16.0, 24.0) } } else if d < 420.0 { (4.0, 8.0) } else if d < 1000.0 { (8.0, 12.0) } else if d < 2200.0 { (16.0, 24.0) } else { (32.0, 44.0) };
         let m = (LOT as f32 / step) as i32;
         // Сосны выше.
         let pines = kind == Field::Pines;
@@ -370,8 +375,9 @@ fn woods(rim: &Rim, out: &mut Parts) {
                 let far = |d: i32, a: f32| if d < 0 { a } else if d > 0 { 1.0 - a } else { 0.0 };
                 far(di, a).max(far(dj, b)) * LOT as f32
             });
+            // На слабом наборе деревьев перед опушкой мало, и стена леса была бы видна: полог там сходит к земле кустами.
             let edge = smooth(0.0, 15.0, to.fold(99.0, f32::min));
-            [x, rim.high(x, z) + canopy(x, z, wide, rim.salt + 20) * grow * (0.62 + 0.38 * edge), z]
+            [x, rim.high(x, z) + canopy(x, z, wide, rim.salt + 20) * grow * if plain { 0.14 + 0.86 * edge } else { 0.62 + 0.38 * edge }, z]
         };
         let point = |a: i32, b: i32| -> Dot {
             let (u, v) = (u0 + a as f32 * step, v0 + b as f32 * step);
@@ -412,7 +418,7 @@ fn woods(rim: &Rim, out: &mut Parts) {
                 out.put(SOLID, [low(a), low(b), high(b), high(a)]);
             }
             // Перед опушкой стоят отдельные деревья, стены леса за ними не видно.
-            let every = if d < BOUGHS { 5.0 } else if d < 1300.0 { 9.0 } else { continue };
+            let every = if plain { if d < 420.0 { 8.0 } else { continue } } else if d < BOUGHS { 5.0 } else if d < 1300.0 { 9.0 } else { continue };
             for k in 0..(LOT as f32 / every) as i32 {
                 let r = |n: u32| dice(i * 97 + k, j * 89 + di * 3 + dj, rim.salt + 50 + n);
                 let (s, o) = ((k as f32 + r(0)) * every, 1.0 - 5.0 * r(1));
@@ -423,10 +429,15 @@ fn woods(rim: &Rim, out: &mut Parts) {
                     _ => (u0 + s, v0 + LOT as f32 - o),
                 };
                 let [x, z] = ragged(rim, u, v);
-                tree(out, [x, rim.high(x, z) - 0.3, z], (8.0 + 5.0 * r(2)) * grow, pines, i * 31 + j * 7 + k, d);
+                tree(out, [x, rim.high(x, z) - 0.3, z], (8.0 + 5.0 * r(2)) * grow, pines, i * 31 + j * 7 + k, if plain { plainer(d) } else { d });
             }
         }
     }
+}
+
+/// На слабом наборе ветками стоят только деревья у самой стены: мимо них смотрит камера в кадре с именами.
+fn plainer(d: f32) -> f32 {
+    if d < 150.0 { d.max(SHADED + 1.0) } else { d + BOUGHS }
 }
 
 /// Дерево ветками, как в городе вблизи.
@@ -498,12 +509,13 @@ fn tree(out: &mut Parts, at: V3, size: f32, pine: bool, salt: i32, d: f32) {
 }
 
 /// Одинокие деревья на лугах и ряды по межам.
-fn trees(rim: &Rim, out: &mut Parts) {
+fn trees(rim: &Rim, plain: bool, out: &mut Parts) {
     const TO: i32 = 1400;
-    for (u, v) in (-TO..NX + TO).step_by(16).flat_map(|v| (-TO..NX + TO).step_by(16).map(move |u| (u, v))) {
+    let to = if plain { 480 } else { TO };
+    for (u, v) in (-to..NX + to).step_by(16).flat_map(|v| (-to..NX + to).step_by(16).map(move |u| (u, v))) {
         let (fu, fv) = (u as f32 + 2.0 + 12.0 * dice(u, v, rim.salt + 11), v as f32 + 2.0 + 12.0 * dice(u, v, rim.salt + 12));
         let d = outside(fu, fv);
-        if !(14.0..TO as f32).contains(&d) {
+        if !(14.0..to as f32).contains(&d) {
             continue;
         }
         let (i, j) = (u.div_euclid(LOT), v.div_euclid(LOT));
@@ -527,7 +539,7 @@ fn trees(rim: &Rim, out: &mut Parts) {
             continue;
         }
         let pine = noise(x / 480.0, z / 480.0, rim.salt + 7) > 0.55;
-        tree(out, [x, rim.high(x, z) - 0.3, z], 9.0 + 6.0 * dice(u, v, rim.salt + 14), pine, u * 3 + v, d);
+        tree(out, [x, rim.high(x, z) - 0.3, z], 9.0 + 6.0 * dice(u, v, rim.salt + 14), pine, u * 3 + v, if plain { plainer(d) } else { d });
     }
 }
 
@@ -649,11 +661,11 @@ fn water(rim: &Rim, out: &mut Parts) {
 }
 
 /// Вся картинка за стеной.
-fn paint(rim: &Rim) -> Parts {
+fn paint(rim: &Rim, plain: bool) -> Parts {
     let mut out = Parts::default();
     ground(rim, &mut out);
-    woods(rim, &mut out);
-    trees(rim, &mut out);
+    woods(rim, plain, &mut out);
+    trees(rim, plain, &mut out);
     roads(rim, &mut out);
     water(rim, &mut out);
     out
@@ -663,19 +675,26 @@ type Ready = Vec<((i32, i32, u8), (Mesh, Aabb))>;
 #[derive(Component)]
 struct Beyond;
 #[derive(Resource, Default)]
-struct Horizon {
+pub struct Horizon {
     task: Option<Task<Ready>>,
     on: bool,
 }
+impl Horizon {
+    /// Всё, что должно быть видно за стеной, уже собрано.
+    pub fn ready(&self) -> bool {
+        self.on && self.task.is_none()
+    }
+}
 
-/// Собрать, когда дальности хватает, чтобы это увидеть, и убрать, когда нет.
-fn build(mut commands: Commands, mut h: ResMut<Horizon>, s: Res<Session>, q: Res<Quality>, looks: Res<Looks>, mut meshes: ResMut<Assets<Mesh>>, all: Query<Entity, With<Beyond>>) {
-    let want = q.reach() >= chunks::VAST_FROM;
+/// Собрать, когда дальности хватает, чтобы это увидеть, и убрать, когда нет. Финал улетает за стену на любом наборе.
+fn build(mut commands: Commands, mut h: ResMut<Horizon>, s: Res<Session>, (q, film): (Res<Quality>, Res<Film>), looks: Res<Looks>, mut meshes: ResMut<Assets<Mesh>>, all: Query<Entity, With<Beyond>>) {
+    let far = q.reach() >= chunks::VAST_FROM;
+    let want = far || film.on;
     if want != h.on {
         *h = Horizon { on: want, task: None };
         if want {
             let rim = Rim::new(s.city());
-            h.task = Some(AsyncComputeTaskPool::get().spawn(async move { paint(&rim).0.into_iter().filter_map(|(k, b)| Some((k, chunks::mesh(b)?))).collect() }));
+            h.task = Some(AsyncComputeTaskPool::get().spawn(async move { paint(&rim, !far).0.into_iter().filter_map(|(k, b)| Some((k, chunks::mesh(b)?))).collect() }));
         } else {
             all.iter().for_each(|e| commands.entity(e).despawn());
         }
@@ -694,14 +713,9 @@ fn build(mut commands: Commands, mut h: ResMut<Horizon>, s: Res<Session>, q: Res
         }
     }
 }
-/// В финальной сцене город с высоты рисует `afar` со своими полями. Без неё камера видит до самых холмов.
-fn look(film: Res<Film>, h: Res<Horizon>, mut all: Query<&mut Visibility, With<Beyond>>, mut eye: Single<&mut Projection, With<Eye>>) {
-    let seen = if film.on { Visibility::Hidden } else { Visibility::Inherited };
-    for mut v in &mut all {
-        v.set_if_neq(seen);
-    }
+/// Камера видит до самых холмов.
+fn look(h: Res<Horizon>, mut eye: Single<&mut Projection, With<Eye>>) {
     if h.on
-        && !film.on
         && matches!(&**eye, Projection::Perspective(p) if p.far != FAR)
         && let Projection::Perspective(p) = &mut **eye
     {
@@ -729,8 +743,11 @@ mod tests {
             let t = std::time::Instant::now();
             let rim = Rim::new(&c);
             assert!(rim.streams.len() >= 2, "{:?}", rim.streams);
-            let parts = paint(&rim);
+            let parts = paint(&rim, false);
             let quads: usize = parts.0.values().map(Buf::quads).sum();
+            let plain: usize = paint(&rim, true).0.values().map(Buf::quads).sum();
+            println!("на слабом наборе граней {plain}");
+            assert!(plain < 200_000);
             println!("номер {seed}: граней {quads}, кусков {}, {:.0} мс, вода {:?}", parts.0.len(), t.elapsed().as_secs_f32() * 1000.0, rim.streams);
             assert!(quads < 700_000);
             // Ветки видны с двух сторон, у них лица нет.

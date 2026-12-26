@@ -36,6 +36,8 @@ pub struct Film {
     /// Чистое небо сцены вместо погоды партии.
     pub own_sky: bool,
     pub reach: Option<f32>,
+    /// Сколько пыли светится в лучах: против солнца над полями её должно быть мало, иначе кадр белый и имён не прочесть.
+    pub haze: f32,
     /// Вокруг каких мест строить город.
     pub foci: Vec<Vec3>,
     pub cast: Option<Cast>,
@@ -85,6 +87,8 @@ struct Scene {
     fov: f32,
     /// Глаза игрока в последний миг осады: первый план выходит из них.
     from: Transform,
+    /// Глаза игрока далеко от самолёта: сцена начинается со склейки.
+    cut: bool,
     /// Живые тела в этот миг: они и есть толпа первого плана.
     siege: Vec<Walker>,
     /// Полный набор графики: зарю в нём снимают с большей выдержкой, а пыль тусклее.
@@ -151,10 +155,11 @@ fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, parked: Query<En
     let fires = (0..200).map(|k| &city.places[(dice(k, 41) * n as f32) as usize % n as usize]).filter(|p| p.floors >= 2).map(|p| Vec3::new((p.r.x0 + p.r.x1) as f32 / 2.0, 0.0, (p.r.z0 + p.r.z1) as f32 / 2.0)).filter(|p| p.xz().distance(place.home.xz()) > 90.0).take(FIRES).map(|p| p.with_y(film::top(s.world(), p.x, p.z) - 1.0)).collect();
     let sheet = sheet(&mut commands, &f, &s, &place, &flight);
     let fov = if let Projection::Perspective(p) = eye.1 { p.fov } else { 1.2 };
+    let from = place.fly(Shot::Wheel, 0.0).at;
     (afar.on, afar.coarse) = (true, !rich);
     film.on = true;
     film.t = flight.t;
-    stage.0 = Some(Scene { place, flight, plane, motes, looks, sheet, crowd: vec![], at: None, many, fires, fov, rich, from: *eye.0, siege: s.now().bodies.iter().filter(|b| !b.dead).copied().collect() });
+    stage.0 = Some(Scene { place, flight, plane, motes, looks, sheet, crowd: vec![], at: None, many, fires, fov, rich, cut: eye.0.translation.distance(from) > 30.0, from: *eye.0, siege: s.now().bodies.iter().filter(|b| !b.dead).copied().collect() });
 }
 
 /// Полосы кинокадра, подписи и имена.
@@ -276,6 +281,8 @@ fn gather(c: &Scene, w: &World, shot: Shot) -> Vec<Extra> {
                 let aim = Vec3::new((r(k, 7) * 2.0 - 1.0) * 3.6, 0.0, 1.5 + r(k, 8) * 5.5);
                 make(k, at, aim, if shot == Shot::Nose { 7.0 } else { 6.4 }, 0.0, true)
             })
+            // Камера сбоку едет сквозь тех, кто бежит рядом с ней: таких в кадре не ставим.
+            .filter(|e| shot != Shot::Side || (e.p - start.at).dot(p.strip.dir.cross(Vec3::Y)) * p.lens().signum() < p.lens().abs() - 5.0)
             .filter(free)
             .collect(),
         Shot::Fence => (0..many)
@@ -482,7 +489,8 @@ fn drive(
     let Frame { plane: fly, eye: mut at, mut fov, clock, reach } = c.place.frame(w, shot, now);
     // Первый план не начинается со склейки: камера выходит из глаз игрока. Час и погода в нём ещё те, что в партии.
     let first = shot == Shot::Wheel;
-    let leave = step(0.0, 1.5, t);
+    // Кто далеко от самолёта, к тому камера через весь город не летит: у него сцена открывается из темноты.
+    let leave = if !c.cut { step(0.0, 1.5, t) } else { 1.0 };
     if first && leave < 1.0 {
         at = Transform { translation: c.from.translation.lerp(at.translation, leave) + Vec3::Y * (leave * PI).sin() * 0.9, rotation: c.from.rotation.slerp(at.rotation, leave), scale: Vec3::ONE };
         fov = c.fov + (fov - c.fov) * leave;
@@ -493,7 +501,17 @@ fn drive(
     if let Projection::Perspective(p) = &mut *eye.1 {
         p.fov = fov;
     }
-    eye.2.global.exposure = quality.exposure() + 0.12 + if first { 0.3 * leave } else if c.rich { 0.75 } else { 0.0 };
+    // Под именами смеркается, чтобы они читались на светлом небе.
+    eye.2.global.exposure = quality.exposure() + 0.12 + if first { 0.3 * leave } else if c.rich { 0.75 } else { 0.0 } - if shot == Shot::Names { 0.55 * step(0.0, 2.4, now) } else { 0.0 };
+    // За стеной поля и холмы: где дальность позволяет, их видно до горизонта.
+    let reach = if matches!(shot, Shot::Door | Shot::Home | Shot::Wall | Shot::Names) { reach.map(|r| r.max(quality.sight())) } else { reach };
+    film.haze = match shot {
+        Shot::Names => 0.16,
+        Shot::Nose | Shot::Wing => 0.7,
+        Shot::Door => 0.4,
+        Shot::Wall => 0.6,
+        _ => 1.0,
+    };
     (film.clock, film.reach, film.foci) = (Some(clock), reach, c.place.foci(&c.flight, t));
 
     // Толпа: новый план — новая расстановка, дальше шагами.
@@ -663,7 +681,7 @@ fn write(s: Res<Session>, stage: Res<Stage>, film: Res<Film>, f: Res<Fonts>, scr
     let fade = step(all - 2.2, all - 0.5, t);
     let voted = (0..v.people.len()).filter(|k| c.flight.voted(*k)).count();
     let many = v.people.iter().filter(|p| p.here).count();
-        // Надпись гаснет вместе со своей тенью.
+    // Надпись гаснет вместе со своей тенью.
     let mut ink = |e: Entity, a: f32| {
         if let Ok((mut c, mut s)) = colors.get_mut(e) {
             c.0.set_alpha(a);
@@ -680,7 +698,10 @@ fn write(s: Res<Session>, stage: Res<Stage>, film: Res<Film>, f: Res<Fonts>, scr
             }
             Part::Black => {
                 if let Some(mut b) = back {
-                    b.0 = Color::BLACK.with_alpha(fade);
+                    let open = if c.cut { 1.0 - step(0.15, 1.1, t) } else { 0.0 };
+                    let cut = film::start(&c.flight, Shot::Nose);
+                    let dip = if c.place.gap { step(cut - 0.55, cut - 0.05, t) * (1.0 - step(cut + 0.1, cut + 0.75, t)) } else { 0.0 };
+                    b.0 = Color::BLACK.with_alpha(fade.max(open).max(dip));
                 }
             }
             Part::Home => {
@@ -709,7 +730,7 @@ fn write(s: Res<Session>, stage: Res<Stage>, film: Res<Film>, f: Res<Fonts>, scr
 }
 
 /// Партия ушла с экрана: всё, что сцена поставила, убрать, обзор вернуть.
-fn close(mut commands: Commands, mut stage: ResMut<Stage>, mut film: ResMut<Film>, mut afar: ResMut<Afar>, tiles: Query<Entity, Or<(With<afar::Tile>, With<afar::Beyond>)>>, mut eye: Single<(&mut Projection, &mut ColorGrading), With<Eye>>, (quality, mut desk): (Res<Quality>, ResMut<Desk>), mut roots: Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>) {
+fn close(mut commands: Commands, mut stage: ResMut<Stage>, mut film: ResMut<Film>, mut afar: ResMut<Afar>, tiles: Query<Entity, With<afar::Tile>>, mut eye: Single<(&mut Projection, &mut ColorGrading), With<Eye>>, (quality, mut desk): (Res<Quality>, ResMut<Desk>), mut roots: Query<&mut UiTransform, (Without<ChildOf>, Without<crate::canvas::Picture>)>) {
     let Some(c) = stage.0.take() else { return };
     c.motes.into_iter().chain([c.sheet]).for_each(|e| commands.entity(e).despawn());
     afar::clear(&mut commands, &mut afar, &tiles);

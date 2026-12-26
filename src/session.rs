@@ -399,6 +399,10 @@ impl Session {
     pub fn door(&self) -> net::far::Door {
         if let Source::Net(c) = &self.from { c.door() } else { net::far::Door::Shut }
     }
+    /// Создателя партии больше нет, гость досматривает финал и итог.
+    pub fn alone(&self) -> bool {
+        matches!(&self.from, Source::Net(c) if c.alone())
+    }
     /// Сколько секунд ещё ждать пропавшую связь.
     pub fn patience(&self) -> f32 {
         if let Source::Net(c) = &self.from { c.patience() } else { 0.0 }

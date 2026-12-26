@@ -337,6 +337,23 @@ impl City {
                 flats.extend(self.on_view(&inside).filter(|at| self.walks_out(*at)).map(|at| (at, n, rooms)));
             }
         }
+        // В маленьком городе невысоких домов бывает мало: тогда годятся нижние этажи любых.
+        if flats.len() < 2 {
+            let used: Vec<u32> = flats.iter().map(|f| f.1).collect();
+            let mut doors: Vec<(Cell, u32)> = self.flats.iter().map(|(d, n)| (*d, *n)).filter(|(d, n)| {
+                let far = |i: usize| Some(i) != home && self.places[i].kind == Kind::Flat && way(self, mid_of(&self.places[i]), (start[0], start[2])) >= 60;
+                self.w.get(*d) == B::Door && (G + 1..=G + 1 + 2 * FLOOR).contains(&d[1]) && !used.contains(n) && self.place_at(*d).is_some_and(far)
+            }).collect();
+            doors.sort_unstable();
+            while flats.len() < 12 && !doors.is_empty() {
+                let (d, n) = doors.swap_remove(self.r.range(0, doors.len() as i32) as usize);
+                let rooms = self.behind(d);
+                if rooms.len() > 5 {
+                    let inside: Vec<Cell> = rooms.iter().copied().filter(|c| self.place_at(d).is_some_and(|i| self.places[i].r.has(c[0], c[2]))).collect();
+                    flats.extend(self.on_view(&inside).filter(|at| self.walks_out(*at)).map(|at| (at, n, rooms)));
+                }
+            }
+        }
         // Аккумуляторы и бензин: заправки, гаражи и автосервис.
         let mut sheds: Vec<(Cell, Kind)> = vec![];
         for i in 0..self.places.len() {

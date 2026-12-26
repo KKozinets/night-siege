@@ -336,7 +336,7 @@ fn update(
     // Пыль в воздухе: гуще на заре, ночью её освещает только луна.
     haze.0.translation = eye.0.translation().with_y(33.0);
     // Пыли мало, а светит она сильно: густая гасила бы даль и всё небо на заре.
-    haze.1.density_factor = (0.008 + 0.02 * h.dusk) * (1.0 - hidden) * THIN;
+    haze.1.density_factor = (0.008 + 0.02 * h.dusk) * (1.0 - hidden) * THIN * if film.on { film.haze } else { 1.0 };
     haze.1.light_tint = Color::WHITE;
     haze.1.light_intensity = 0.5 / THIN;
     if let Some(v) = &mut eye.2 {

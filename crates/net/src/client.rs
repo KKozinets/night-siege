@@ -334,6 +334,10 @@ pub struct Client {
     /// Брошенное и стрелы из последнего снимка.
     flights: [Vec<Flight>; 2],
     view: View,
+    /// Итог, который ждёт после финальной сцены.
+    fate: Option<Summary>,
+    /// Связи больше нет и не будет, но сцену или итог ещё смотрят.
+    alone: bool,
     /// Сумка этой партии уже пришла. После возвращения её присылают заново.
     packed: bool,
     /// Ячейки пришли целиком; человеку их отдаст ближайший снимок.
@@ -436,6 +440,8 @@ impl Client {
             ghosts: BTreeMap::new(),
             flights: [vec![], vec![]],
             view: View::new(0, me),
+            fate: None,
+            alone: false,
             packed: false,
             came: false,
             fx: vec![],
@@ -632,10 +638,8 @@ impl Client {
         let mut fresh = false;
         if self.phase == Phase::Playing && !self.paused {
             fresh = self.advance(dt, input);
-            if let Some(f) = &mut self.view.flight {
-                f.t = (f.t + dt).min(f.length());
-            }
         }
+        self.film(dt, input);
         self.transmit(now, fresh);
         if self.phase == Phase::Playing {
             self.show(now, dt, input);
@@ -650,7 +654,37 @@ impl Client {
         }
     }
 
+    /// Секунды финальной сцены. Они идут и без связи: город и итог у каждого уже есть.
+    fn film(&mut self, dt: f32, input: &Input) {
+        let lost = self.alone || self.phase == Phase::Returning;
+        let (false, true, Some(f)) = (self.paused, lost || self.phase == Phase::Playing, &mut self.view.flight) else { return };
+        f.t = (f.t + dt).min(f.length());
+        if !lost || self.view.summary.is_some() {
+            return;
+        }
+        let k = self.view.k;
+        if self.alone && !f.voted(k) {
+            f.skip[k] = if input.hold { f.skip[k].max(0.0) + dt } else { 0.0 };
+        }
+        if f.t >= f.length() || self.alone && f.voted(k) {
+            f.t = f.length();
+            self.view.summary = self.fate.clone();
+        }
+    }
+    /// Партия решена: идёт финальная сцена или показан итог. Связь для этого больше не нужна.
+    fn decided(&self) -> bool {
+        self.view.summary.is_some() || self.view.flight.is_some() && self.fate.is_some()
+    }
+    /// Создателя больше нет, но сцену и итог досматривают.
+    pub fn alone(&self) -> bool {
+        self.alone
+    }
+
     fn lose(&mut self, why: Why) {
+        if matches!(self.phase, Phase::Playing | Phase::Returning) && self.decided() && why != Why::World {
+            (self.phase, self.link, self.alone) = (Phase::Playing, None, true);
+            return;
+        }
         self.phase = Phase::Lost(why);
         self.news.push(News::Lost(why));
         self.link = None;
@@ -720,6 +754,9 @@ impl Client {
     }
 
     fn watch(&mut self, now: Instant) {
+        if self.alone {
+            return;
+        }
         if self.server.as_ref().is_some_and(|s| !s.alive()) {
             return self.lose(Why::Crashed);
         }
@@ -837,6 +874,7 @@ impl Client {
                 let me = Player::new([0.0; 3], &self.rules);
                 let stock = v.stock + 1;
                 *v = View { stock, ..View::new(k as usize, me.clone()) };
+                self.fate = None;
                 self.pred = me;
                 self.cells.clear();
                 (self.packed, self.came) = (false, false);
@@ -895,8 +933,14 @@ impl Client {
             }
             Msg::Note(text, at) => v.me.journal.push((text, at.and_then(place))),
             Msg::Fx(list) => self.fx.extend(list.into_iter().filter_map(|(n, p)| Some((fx(n)?, spot(p))))),
+            // Первый итог приходит вместе со сценой, показывать его рано.
+            Msg::End(s) if v.flight.is_some() && self.fate.is_none() => self.fate = Some(s),
             Msg::End(s) => v.summary = Some(s),
-            Msg::Takeoff(f) => v.flight = Some(f),
+            // Часы сцены идут и сами. Сообщение опаздывает на дорогу, поэтому назад отступаем понемногу, а вперёд сразу.
+            Msg::Takeoff(f) => {
+                let own = v.flight.map(|w| w.t).filter(|t| *t > f.t && *t - f.t < 2.0);
+                v.flight = Some(Takeoff { t: own.map_or(f.t, |t| t + (f.t - t) * 0.3), ..f });
+            }
         }
     }
 
