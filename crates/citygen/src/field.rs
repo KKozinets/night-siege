@@ -327,8 +327,16 @@ impl City {
         let mut houses: Vec<usize> = (0..self.places.len())
             .filter(|&i| Some(i) != home && self.places[i].kind == Kind::Flat && (2..=5).contains(&self.places[i].floors) && way(self, mid_of(&self.places[i]), (start[0], start[2])) >= 60)
             .collect();
+        // Где невысоких домов мало, годятся нижние этажи высоких: без магнето не улететь.
+        let mut tall: Vec<usize> = (0..self.places.len()).filter(|&i| Some(i) != home && self.places[i].kind == Kind::Flat && self.places[i].floors > 5).collect();
         let mut flats: Vec<(Cell, u32, Vec<Cell>)> = vec![];
-        while flats.len() < 12 && !houses.is_empty() {
+        while flats.len() < 12 {
+            if houses.is_empty() && flats.len() < 4 {
+                houses.append(&mut tall);
+            }
+            if houses.is_empty() {
+                break;
+            }
             let i = houses.swap_remove(self.r.range(0, houses.len() as i32) as usize);
             let r = self.places[i].r;
             if let Some((_, rooms, n)) = self.flat_of(i, 0).filter(|(d, ..)| self.w.get(*d) == B::Door && d[1] <= G + 1 + 2 * FLOOR) {
