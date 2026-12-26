@@ -144,7 +144,7 @@ impl Site {
                     r.pick(&[(Shop::Super, B::Concrete, "супермаркет"), (Shop::Grocer, B::Brick, "продукты"), (Shop::Bazaar, B::BrickY, "крытый рынок"), (Shop::Hardware, B::Stucco, "хозтовары")])
                 };
                 let (w, d) = s.size();
-                return Site { kind, w, d, floors: 1, wall, what, plan: Some(Sort::Shop(s)) };
+                return Site { kind, w, d, floors: s.floors().len() as i32, wall, what, plan: Some(Sort::Shop(s)) };
             }
             Kind::Police if main => (precinct().0, precinct().1, 2, B::StuccoG, "полиция"),
             Kind::Police => (outpost().0, outpost().1, 1, B::StuccoG, "опорный пункт полиции"),

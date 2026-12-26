@@ -53,7 +53,7 @@ impl Horde {
             let n = r.range(0, nav.cells.len() as i32) as usize;
             let c = nav.cells[n];
             // Под крышей, на полу, куда можно дойти, и не посреди улицы.
-            if env.links[n] == FAR || w.get(c) != B::Air || dist(mid(c), start) < START || near.contains(&slot(c)) {
+            if env.links[n] == FAR || w.get(c) != B::Air || w.get([c[0], c[1] - 1, c[2]]).furniture() || dist(mid(c), start) < START || near.contains(&slot(c)) {
                 continue;
             }
             if !(3..7).any(|y| w.get([c[0], c[1] + y, c[2]]).solid()) || env.city.place_at(c).is_none_or(|p| busy[p]) || !dark(w, c) {
