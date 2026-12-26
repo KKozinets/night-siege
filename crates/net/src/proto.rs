@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 15;
+pub const PROTO: u16 = 16;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -358,7 +358,12 @@ pub struct MateState {
     kills: u32,
     /// Лежит: сколько секунд ещё можно поднять.
     fallen: Option<u8>,
+    /// Вещь в руке, если это не оружие, и чем занят: дело и сколько его пройдено. По ним рисуются руки.
+    thing: Option<Item>,
+    act: Option<(Job, u8)>,
 }
+/// Прицел поднят: у своего игрока он приходит числом, у чужого хватает этого.
+const RAISED: usize = 10;
 impl MateState {
     pub fn new(k: usize, p: &Player, here: bool) -> Self {
         MateState {
@@ -366,13 +371,16 @@ impl MateState {
             p: point(p.p),
             yaw: angle(p.yaw),
             pitch: (p.pitch / FRAC_PI_2 * 127.0) as i8,
-            flags: flags(p, here),
+            flags: flags(p, here) | ((p.sight > 0.0) as u16) << RAISED,
             hp: p.hp.clamp(0.0, 100.0).ceil() as u8,
             swing: (p.swing * 50.0) as u8,
             draw: (p.draw * 100.0) as u8,
             weapon: p.weapon,
             kills: p.kills,
             fallen: p.fallen.map(|t| t.ceil() as u8),
+            thing: p.cells.get(p.hand as usize).and_then(|c| Some(c.as_ref()?.item)).filter(|i| !i.arm()),
+            // Номера замков и дверей другим ни к чему: со стороны видно только, что человек возится руками.
+            act: p.act.map(|a| (if matches!(a.job, Job::Use(_) | Job::Reload | Job::Vault) { a.job } else { Job::Search }, (a.done / a.need.max(0.01) * 250.0).clamp(0.0, 250.0) as u8)),
         }
     }
     /// Переносит состояние в игрока, отвечает, на связи ли он.
@@ -387,6 +395,10 @@ impl MateState {
         p.kills = self.kills;
         p.fallen = self.fallen.map(f32::from);
         set_flags(p, self.flags);
+        p.sight = f32::from(self.flags >> RAISED & 1);
+        p.cells = vec![self.thing.map(|item| Pile { item, n: 1, things: vec![] })];
+        p.hand = 0;
+        p.act = self.act.map(|(job, done)| Act { at: cell(p.p), job, done: done as f32 / 250.0, need: 1.0 });
         self.flags >> HERE & 1 == 1
     }
 }

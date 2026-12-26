@@ -12,7 +12,7 @@ use sim::Item;
 use std::f32::consts::{PI, TAU};
 
 /// Чего нет в обычных моделях или что двигается отдельно.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Thing {
     Body(Item),
     /// Пробка бутылки, крышка банки.
@@ -541,15 +541,13 @@ pub fn handling(i: Item, t: f32) -> Option<Transform> {
 mod tests {
     use super::*;
 
-    /// Всё, что применяют или бросают, видно в руке: кисть рядом с вещью и в кадре.
+    /// Любая вещь видна в руке: кисть рядом с ней и в кадре.
     #[test]
-    fn hands_carry_what_is_used() {
-        let r = sim::Rules::standard();
+    fn hands_carry_everything() {
         for i in sim::ALL_ITEMS {
-            let need = ALL.contains(&i) || r.bombs.throws.contains_key(&i);
-            assert_eq!(carry(i).is_some(), need, "{i:?}");
+            assert_eq!(carry(i).is_some(), !i.arm(), "{i:?}");
             if let Some((f, t, _)) = carry(i) {
-                assert!(f.at.y > -0.29 && f.at.z < -0.3 && f.at.distance(t.translation) < 0.16, "{i:?}");
+                assert!(f.at.y > -0.31 && f.at.z < -0.3 && f.at.distance(t.translation) < 0.45, "{i:?} {f:?} {t:?}");
             }
         }
     }

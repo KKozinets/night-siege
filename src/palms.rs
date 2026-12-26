@@ -514,6 +514,18 @@ pub fn mesh(k: usize, look: Look, step: f32) -> Mesh {
     solid.raw().with_inserted_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(skin.iter().map(|s| s.0).collect())).with_inserted_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, skin.iter().map(|s| s.1).collect::<Vec<_>>())
 }
 
+/// Вылепленная кисть, согнутая в позу раз и навсегда: у чужих людей косточек нет.
+pub fn posed(k: usize, (solid, skin): &(Solid, Vec<([u16; 4], [f32; 4])>), pose: &Pose) -> Solid {
+    let m: Vec<Mat4> = skeleton(k, pose, Quat::IDENTITY).iter().zip(rest_bones(k)).map(|(b, r)| b.to_matrix() * r).collect();
+    let mut out = solid.clone();
+    for (i, (j, w)) in skin.iter().enumerate() {
+        let t = (0..4).fold(Mat4::ZERO, |a, n| a + m[j[n] as usize] * w[n]);
+        out.at[i] = t.transform_point3(solid.at[i]);
+        out.normal[i] = t.transform_vector3(solid.normal[i]).normalize_or(Vec3::Y);
+    }
+    out
+}
+
 /// Чья точка: суставы режут кисть плоскостями, у самого сустава точку тянут обе косточки.
 struct Binding<'a> {
     clay: &'a Lumps,

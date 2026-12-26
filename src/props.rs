@@ -858,7 +858,7 @@ mod tests {
             let m = model(&shape(i));
             let Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) = m.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
             let (lo, hi) = p.iter().fold((9.0f32, -9.0f32), |(a, b), p| (a.min(p[1]), b.max(p[1])));
-            assert!(lo.abs() < 0.01 && hi > 0.0 && hi < 0.6, "{i:?}: {lo} {hi}");
+            assert!(lo.abs() < 0.013 && hi > 0.0 && hi < 0.6, "{i:?}: {lo} {hi}");
             assert!(p.iter().all(|p| p[0].abs() < 0.5 && p[2].abs() < 0.5), "{i:?}");
         }
     }

@@ -214,6 +214,10 @@ const ALL_DRESS: [Dress; PEOPLE + 4] = [
     dress([0.31, 0.17, 0.10], [0.135, 0.105, 0.045], Sleeve::Long, [0.035, 0.035, 0.04], Some([0.02, 0.02, 0.02]), (Hair::Bald, [0.02, 0.015, 0.012]), Over::Pack([0.06, 0.06, 0.055]), 1.06, true, 23.0),
 ];
 pub const SETS: usize = ALL_DRESS.len();
+/// Цвет кожи наряда.
+pub fn skin(set: usize) -> [f32; 3] {
+    ALL_DRESS[set].skin
+}
 
 impl Dress {
     fn skin(&self) -> Ink {
@@ -721,8 +725,9 @@ impl Dress {
             l.chop([0.0, -end - 0.01 - deep, 0.0], [0.2, deep, 0.2], top).rag(if self.alive { 0.0 } else { rag });
             l.rod([0.0, -end + 0.02, 0.0], [0.0, -0.235, 0.0], 0.032 * w, 0.025 * w, 0.0, skin);
         }
-        hand(l, s, skin, if self.alive { 1.15 } else { 0.55 }, !self.alive);
+        // У людей кисть отдельная, с запястьем: её ставит `bodies`.
         if !self.alive {
+            hand(l, s, skin, 0.55, true);
             l.dye([0.0, -0.36, -0.01], [0.05, 0.075, 0.06], BLOOD).rag(0.05);
             l.dye([0.0, -0.15, -0.03], [0.03, 0.06, 0.04], DRY).rag(0.04);
         }
