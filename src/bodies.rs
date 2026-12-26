@@ -30,6 +30,9 @@ const FAR: f32 = 170.0;
 /// Докуда хватает каждой ступени частей, кроме последней. Счёт такой: на экране в 1600 строк ребро треугольника следующей ступени
 /// на её ближнем краю — полторы-две точки. Мельче точки треугольники не видны, а стоят как видные.
 const STEPS: [f32; LODS - 1] = [11.0, 18.0, 45.0];
+/// Во сколько раз дальше считается тело на «Низком»: самые подробные части там до пяти метров, а не до одиннадцати.
+/// Экраны у таких машин меньше, и треугольник в пару точек на них всё ещё гладкий.
+const THRIFT: f32 = 2.2;
 /// Раз в сколько кадров шевелим тело, которого никто не видит.
 const REST: u32 = 5;
 /// Какие части нужны на этом расстоянии. was — какие сейчас: обратно меняем с запасом, чтобы не мигали.
@@ -1154,6 +1157,10 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
     let near = |p: [f32; 3]| Vec3::from(p).distance_squared(eye) < FAR * FAR;
     // В прицеле тело крупнее, как если бы стояло ближе. Мерка — угол обзора в 70 градусов.
     let zoom = if let Projection::Perspective(l) = sight.1 { (l.fov * 0.5).tan() / 0.7 } else { 1.0 };
+    // В толпе фигуры тяжелее всего города.
+    let thrift = if quality.rich() { 1.0 } else { THRIFT };
+    // До какой ступени тень отбрасывает двойник и из каких он частей.
+    let (upto, stand_in) = if quality.rich() { (0, 1) } else { (1, 2) };
     let c = &mut *crowd;
     // Новый снимок — новые фигуры.
     let anew = parade.is_changed();
@@ -1192,7 +1199,7 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
     let mut show = |who: Who, breed: Breed, mut p: Pose, hit: bool, held: Option<Item>, phase: f32, act: Option<Act>, all: &mut HashMap<Who, Figure>, commands: &mut Commands, places: &mut Query<&mut Transform>| {
         let f = all.entry(who).or_insert_with(|| spawn(commands, &w, &skin, who, breed, p.at, phase));
         let far = p.at.distance(eye) * zoom;
-        let need = lod(far, f.lod);
+        let need = lod(far * thrift, f.lod);
         let want = need == 0 && few.iter().any(|q| q.1 == who);
         // Изредка всё же проверяем: над трупом могли проломить крышу.
         if f.still == Some(p.at.into()) && need == f.lod && want == f.close && !struck.contains(&who) && !(*tick).wrapping_add(p.seed).is_multiple_of(64) {
@@ -1254,14 +1261,14 @@ fn figures(mut commands: Commands, s: Res<Session>, (w, skin, news): (Res<Wardro
             }
             // Двойники — дети своих частей: двигаются с ними и вместе с ними исчезают.
             let own = f.parts.into_iter().chain(f.feet.into_iter().flatten());
-            if need == 0 && shadows && f.shade.is_none() {
-                let mut all = own.zip(&w.sets[f.set][1]).map(|(e, m)| {
+            if need <= upto && shadows && f.shade.is_none() {
+                let mut all = own.zip(&w.sets[f.set][stand_in]).map(|(e, m)| {
                     let twin = commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(skin.0.clone()), MeshTag::default(), Transform::default(), RenderLayers::layer(SHADE))).id();
                     commands.entity(e).insert(NotShadowCaster).add_child(twin);
                     twin
                 });
                 f.shade = Some(std::array::from_fn(|_| all.next().expect("двойник у каждой части")));
-            } else if need > 0 && let Some(twins) = f.shade.take() {
+            } else if need > upto && let Some(twins) = f.shade.take() {
                 // Стопы дальше держит следующая ступень, поэтому двойники убираем сами.
                 twins.into_iter().for_each(|e| commands.entity(e).try_despawn());
                 own.for_each(|e| {
