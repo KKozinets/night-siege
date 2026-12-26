@@ -428,10 +428,15 @@ fn woods(rim: &Rim, plain: bool, out: &mut Parts) {
                     _ => (u0 + s, v0 + LOT as f32 - o),
                 };
                 let [x, z] = ragged(rim, u, v);
-                tree(out, [x, rim.high(x, z) - 0.3, z], (8.0 + 5.0 * r(2)) * grow, pines, i * 31 + j * 7 + k, if plain { d + BOUGHS } else { d });
+                tree(out, [x, rim.high(x, z) - 0.3, z], (8.0 + 5.0 * r(2)) * grow, pines, i * 31 + j * 7 + k, if plain { plainer(d) } else { d });
             }
         }
     }
+}
+
+/// На слабом наборе ветками стоят только деревья у самой стены: мимо них смотрит камера в кадре с именами.
+fn plainer(d: f32) -> f32 {
+    if d < 150.0 { d.max(SHADED + 1.0) } else { d + BOUGHS }
 }
 
 /// Дерево ветками, как в городе вблизи.
@@ -533,7 +538,7 @@ fn trees(rim: &Rim, plain: bool, out: &mut Parts) {
             continue;
         }
         let pine = noise(x / 480.0, z / 480.0, rim.salt + 7) > 0.55;
-        tree(out, [x, rim.high(x, z) - 0.3, z], 9.0 + 6.0 * dice(u, v, rim.salt + 14), pine, u * 3 + v, if plain { d + BOUGHS } else { d });
+        tree(out, [x, rim.high(x, z) - 0.3, z], 9.0 + 6.0 * dice(u, v, rim.salt + 14), pine, u * 3 + v, if plain { plainer(d) } else { d });
     }
 }
 

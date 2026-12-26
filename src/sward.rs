@@ -258,7 +258,8 @@ pub enum Crown {
 pub fn crown(u: f32, v: f32, kind: Crown) -> Px {
     static ALL: [OnceLock<Meadow>; 3] = [const { OnceLock::new() }; 3];
     let (a, b) = match kind {
-        Crown::Leaves => (rgb(0x3b5b1f), rgb(0x83a040)),
+        // Вдали листва того же цвета, что ветки вблизи с их просветами и тенью.
+        Crown::Leaves => (rgb(0x354919), rgb(0x768133)),
         Crown::Pine => (rgb(0x213a27), rgb(0x4d7048)),
         Crown::Hedge => (rgb(0x2c4322), rgb(0x587539)),
     };

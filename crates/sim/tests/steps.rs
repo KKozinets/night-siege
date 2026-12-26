@@ -57,6 +57,26 @@ fn a_railing_takes_a_jump() {
     }
 }
 
+/// Выдохшийся человек всё равно лезет через скамейку на своём пути, хоть боком, хоть прямо. Просто подпрыгнуть сил у него нет.
+#[test]
+fn the_exhausted_still_climb_over_a_bench() {
+    let rules = Rules::standard();
+    let w = balcony(B::Bench);
+    for go in [[0.0, 1.0], [1.0, 0.0], [-1.0, 0.0], [0.0, -1.0]] {
+        // Взгляд такой, чтобы шаг вёл к скамейке.
+        let yaw = math::atan2(go[0], go[1]);
+        let mut me = Player::new([15.5, 21.0, 11.5], &rules);
+        for t in 0..18 {
+            me.stamina = 0.0;
+            foresee(&mut me, &w, &rules, 1.0 / 30.0, &Input { go, yaw, jump: t < 6, ..Default::default() }, &mut vec![]);
+        }
+        assert!(me.p[2] < 11.0 && me.stamina >= 0.0, "шаг {go:?}: стоит {:?}", me.p);
+    }
+    let mut me = Player::new([15.5, 21.0, 12.5], &rules);
+    me.stamina = 0.0;
+    assert_eq!(go(&mut me, &w, &rules, 1.0 / 30.0, Input { jump: true, ..Default::default() }, 0.2), 21.0);
+}
+
 /// То же в настоящем городе: ни у одних перил и ни у одного забора не подбрасывает, с какой стороны ни подойди.
 #[test]
 fn no_railing_in_town_lifts_anyone() {

@@ -99,6 +99,8 @@ pub struct Place {
     pub dusk: bool,
     /// Взлетают утром, когда солнце уже встало: заря в сцене позже, чтобы из дня не прыгать обратно в рассвет.
     late: bool,
+    /// Между первым планом, который идёт в час партии, и следующим прошло время: на склейке кадр гаснет.
+    pub gap: bool,
     pub seed: u64,
 }
 
@@ -211,7 +213,7 @@ impl Place {
         let over = (0..=60).map(|k| pass(yard, k as f32 / 10.0)).flat_map(|p| [(0.0, 0.0), (5.0, 0.0), (-5.0, 0.0), (0.0, 5.0), (0.0, -5.0)].map(|(x, z)| top(w, p.x + x, p.z + z))).fold(roof + 8.0, |a, h| a.max(h + 5.0));
         // Круг над домом выше всего, что стоит под самолётом и под камерой снаружи круга.
         let ring = (0..180).map(|k| Vec2::from_angle(k as f32 * std::f32::consts::TAU / 180.0)).flat_map(|d| [68.0, 74.0, 80.0, 87.0].map(|r| top(w, mid.x + d.x * r, mid.z + d.y * r))).fold(roof + 34.0, |a, h| a.max(h + 6.0));
-        let mut p = Place { bank: (0.0, 1.4), over, ring, strip, park, rise, climb, extra: 0.0, home, roof, name, yard, wall, out, sun, dusk, late: (6.2..10.5).contains(&clock), seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 };
+        let mut p = Place { bank: (0.0, 1.4), over, ring, strip, park, rise, climb, extra: 0.0, home, roof, name, yard, wall, out, sun, dusk, late: (6.2..10.5).contains(&clock), gap: !(20.2..21.4).contains(&clock) && !(4.9..6.9).contains(&clock), seed: c.w.edits.len() as u64 ^ (start[0] as u64) << 20 ^ start[2] as u64 };
         p.bank = p.bank(w);
         p.extra = (0..=40).map(|k| k as f32 * 0.2).map(|s| (s, p.fly(Shot::Left, s).at)).map(|(s, a)| (crest(w, a, 8) + 3.0 - a.y) / smooth(0.0, 2.4, s).max(0.05)).fold(0.0, f32::max).min(40.0);
         p
@@ -408,7 +410,7 @@ impl Place {
             }
         }
         // На закате часы идут вперёд, как и утром: на полосе солнце ещё над деревьями, у стены садится.
-        let clock = if self.dusk { evening(shot) + 0.008 * s } else if self.late { clock + 1.0 } else { clock };
+        let clock = if self.dusk { evening(shot) + 0.008 * s } else if self.late { clock + 0.35 } else { clock };
         Frame { plane, eye, fov: fov.to_radians(), clock, reach }
     }
 
@@ -444,19 +446,16 @@ impl Place {
     }
 }
 
-/// Час плана, если взлетают днём или вечером.
+/// Час плана, если взлетают днём или вечером: солнце садится на полосе, а с высоты его ещё видно.
 fn evening(shot: Shot) -> f32 {
     match shot {
-        Shot::Wheel | Shot::Nose => 19.9,
-        Shot::Side => 19.98,
-        Shot::Wing => 20.05,
-        Shot::Fence => 20.1,
-        Shot::Left => 20.2,
-        Shot::Door => 20.55,
-        Shot::Home => 20.6,
-        Shot::Yard => 20.65,
-        Shot::Wall => 20.7,
-        Shot::Names => 20.76,
+        Shot::Wheel | Shot::Nose => 20.95,
+        Shot::Side => 20.97,
+        Shot::Wing | Shot::Fence => 21.0,
+        Shot::Left | Shot::Door => 20.95,
+        Shot::Home | Shot::Yard => 20.9,
+        Shot::Wall => 20.93,
+        Shot::Names => 20.97,
     }
 }
 

@@ -501,11 +501,13 @@ fn drive(
     if let Projection::Perspective(p) = &mut *eye.1 {
         p.fov = fov;
     }
-    eye.2.global.exposure = quality.exposure() + 0.12 + if first { 0.3 * leave } else if c.rich { 0.75 } else { 0.0 };
+    // Под именами смеркается, чтобы они читались на светлом небе.
+    eye.2.global.exposure = quality.exposure() + 0.12 + if first { 0.3 * leave } else if c.rich { 0.75 } else { 0.0 } - if shot == Shot::Names { 0.55 * step(0.0, 2.4, now) } else { 0.0 };
     // За стеной поля и холмы: где дальность позволяет, их видно до горизонта.
     let reach = if matches!(shot, Shot::Door | Shot::Home | Shot::Wall | Shot::Names) { reach.map(|r| r.max(quality.sight())) } else { reach };
     film.haze = match shot {
         Shot::Names => 0.16,
+        Shot::Nose | Shot::Wing => 0.7,
         Shot::Door => 0.4,
         Shot::Wall => 0.6,
         _ => 1.0,
@@ -679,7 +681,7 @@ fn write(s: Res<Session>, stage: Res<Stage>, film: Res<Film>, f: Res<Fonts>, scr
     let fade = step(all - 2.2, all - 0.5, t);
     let voted = (0..v.people.len()).filter(|k| c.flight.voted(*k)).count();
     let many = v.people.iter().filter(|p| p.here).count();
-        // Надпись гаснет вместе со своей тенью.
+    // Надпись гаснет вместе со своей тенью.
     let mut ink = |e: Entity, a: f32| {
         if let Ok((mut c, mut s)) = colors.get_mut(e) {
             c.0.set_alpha(a);
@@ -697,7 +699,9 @@ fn write(s: Res<Session>, stage: Res<Stage>, film: Res<Film>, f: Res<Fonts>, scr
             Part::Black => {
                 if let Some(mut b) = back {
                     let open = if c.cut { 1.0 - step(0.15, 1.1, t) } else { 0.0 };
-                    b.0 = Color::BLACK.with_alpha(fade.max(open));
+                    let cut = film::start(&c.flight, Shot::Nose);
+                    let dip = if c.place.gap { step(cut - 0.55, cut - 0.05, t) * (1.0 - step(cut + 0.1, cut + 0.75, t)) } else { 0.0 };
+                    b.0 = Color::BLACK.with_alpha(fade.max(open).max(dip));
                 }
             }
             Part::Home => {

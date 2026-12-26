@@ -30,7 +30,8 @@ fn every_size_is_whole() {
     std::thread::scope(|s| {
         for size in [Size::Small, Size::Large] {
             s.spawn(move || {
-                for seed in 1..=4 {
+                // В маленьких городах 206 и 223 почти нет невысоких домов: магнето там не лежало нигде.
+                for seed in (1..=4).chain([206, 223].into_iter().filter(|_| size == Size::Small)) {
                     let c = City::sized(seed, size);
                     let r = check(&c, &Nav::new(&c.w));
                     assert!(r.ok(), "{size:?}, сид {seed}:\n{r}");
