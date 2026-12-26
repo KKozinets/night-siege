@@ -127,7 +127,9 @@ pub fn climb(get: &impl Fn(Cell) -> B, c: Cell) -> usize {
     let climbs = |k: usize| {
         let d = TURNS[k];
         let full = |b: B| b.solid() && b != B::Stair;
-        i32::from(at(d, 1, 1) == B::Stair) * 4 + i32::from(at(d, -1, -1) == B::Stair) * 4 + i32::from(full(at(d, 0, 1)) && at(d, 1, 1) == B::Air) + i32::from(at(d, 0, -1) == B::Air)
+        // Рядом бывает встречный марш, и его крайняя ступень похожа на соседнюю. Свой марш узнают по второй ступени подряд.
+        let run = |s: i32| if at(d, s, s) != B::Stair { 0 } else if at(d, 2 * s, 2 * s) == B::Stair { 6 } else { 4 };
+        run(1) + run(-1) + i32::from(full(at(d, 0, 1)) && at(d, 1, 1) == B::Air) + i32::from(at(d, 0, -1) == B::Air)
     };
     (0..4).max_by_key(|&k| (climbs(k), 4 - k)).unwrap_or(0)
 }

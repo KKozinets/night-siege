@@ -30,7 +30,9 @@ fn barricade_makes_a_detour() {
         for (_, at) in c.events.iter().filter(|e| e.0 == Event::Barricade) {
             // Преграда в два блока высотой не дальше шести клеток от ящика, за ней снова улица. Столб фонаря может стоять дальше неё.
             let wall = |x: i32, z: i32| (1..=2).all(|y| matches!(c.w.get([x, G + y, z]), B::WoodD | B::Wood | B::Metal | B::Sofa | B::Stove | B::Table | B::Post));
-            let far = SIDES.into_iter().filter_map(|(a, b)| (2..=6).find(|k| wall(at[0] + a * k, at[2] + b * k)).map(|k| (k, (at[0] + a * (k + 1), at[2] + b * (k + 1))))).min().map(|f| f.1);
+            // Преграда тянется поперёк улицы: у одинокого столба фонаря сбоку от ящика соседей нет.
+            let row = |x: i32, z: i32, (a, b): (i32, i32)| wall(x, z) && (wall(x + b, z + a) || wall(x - b, z - a));
+            let far = SIDES.into_iter().filter_map(|(a, b)| (2..=6).find(|k| row(at[0] + a * k, at[2] + b * k, (a, b))).map(|k| (k, (at[0] + a * (k + 1), at[2] + b * (k + 1))))).min().map(|f| f.1);
             let to = far.unwrap_or_else(|| panic!("сид {seed}: у ящика {at:?} нет баррикады"));
             let from = SIDES.map(|(a, b)| (at[0] + a, at[2] + b));
             let (mut seen, mut q) = (HashSet::from(from), VecDeque::from(from.map(|c| (c, 0))));

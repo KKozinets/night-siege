@@ -353,7 +353,15 @@ fn packs_do_not_clump_at_a_house() {
             }
         }
         println!("сид {seed}, дом {}: с четырёх сторон {sides:?}, у дома {all}, друг в друге {stacked}", house + 1);
-        assert!(sides.iter().filter(|s| **s > 0).count() >= 3, "сид {seed}: дом {} обступили не со всех сторон: {sides:?}", house + 1);
+        // У больницы выходы только с двух сторон: там достаточно закрыть их, стену без дверей не сторожат.
+        let mut exits = [false; 4];
+        for p in ways(&g.c, &g.nav, r).iter().map(|e| g.nav.cells[e.post as usize]) {
+            for (s, out) in [p[0] < r.x0, p[0] > r.x1, p[2] < r.z0, p[2] > r.z1].into_iter().enumerate() {
+                exits[s] |= out;
+            }
+        }
+        let closed = exits.contains(&true) && (0..4).all(|s| !exits[s] || sides[s] > 0);
+        assert!(closed || sides.iter().filter(|s| **s > 0).count() >= 3, "сид {seed}: дом {} обступили не со всех сторон: {sides:?}", house + 1);
     }
     assert!(all > 200 && stacked * 50 < all, "тела стоят друг в друге: {stacked} из {all}");
 }
