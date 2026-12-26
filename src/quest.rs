@@ -484,7 +484,7 @@ mod tests {
     fn goal_follows_the_match() {
         assert_eq!(at(0).goal(0, home()), "Найти: магнето, аккумулятор, бензин 0 из 3");
         assert_eq!(at(1).goal(0, home()), "Найти: магнето, бензин 2 из 3");
-        assert_eq!(at(2).goal(0, home()), "Расчистить полосу, осталось убрать: 8");
+        assert_eq!(at(2).goal(0, home()), "Расчистить полосу, осталось: 8");
         assert_eq!(at(3).goal(0, home()), "Не подпускать зомби к мотору, до взлёта 3:21");
         // Последнее уже несут: кто несёт, тому в самолёт, остальным на полосу.
         let mut v = sample(&CITY, 1);
@@ -555,7 +555,7 @@ mod tests {
         let s = q.spots.iter().find(|s| s.what == Magneto && s.site.door.starts_with("квартира")).expect("квартира прапорщика");
         let [x, y, z] = s.at;
         let floor = |k: i32| [x as f32 + 0.5, (G + 1 + k * FLOOR) as f32, z as f32 + 0.5];
-        assert_eq!(s.hint(&CITY, world::mid(s.at)), "Где-то здесь на полу магнето");
+        assert_eq!(s.hint(&CITY, world::mid(s.at)), "Где-то здесь магнето");
         let k = (y - G - 1) / FLOOR;
         assert_eq!(s.hint(&CITY, floor(k + 2)), format!("Спуститься на 2 этажа, {}, там магнето", s.site.door));
         let r = CITY.places[CITY.place_at(s.at).unwrap()].r;
@@ -580,7 +580,7 @@ mod tests {
     fn summary_names_the_last_step() {
         let all = [0, 1, 2, 3].map(|k| reached(&sample(&CITY, k)));
         assert_eq!(all[..2], ["в самолёт поставили 0 из 5", "в самолёт поставили 1 из 5"]);
-        assert_eq!(all[2], format!("всё в самолёте, на полосе остался хлам, 8 из {}", CITY.field.junk.len()));
+        assert_eq!(all[2], format!("на полосе остался хлам, 8 из {}", CITY.field.junk.len()));
         assert_eq!(all[3], "мотор прогрелся на 33%");
     }
 

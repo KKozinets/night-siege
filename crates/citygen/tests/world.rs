@@ -5,7 +5,7 @@ use world::Digest;
 const HASHES: [u64; 20] = [
     0x38ffc0d8f4c79da8,
     0x9cc24c97fbc569ad,
-    0x92a7e9ca447dee4c,
+    0xf141c692cfae7544,
     0x6859f94e898c981a,
     0x9f70c64dee7cf804,
     0x9091e4fed045d6fa,

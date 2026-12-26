@@ -309,6 +309,8 @@ impl City {
         c.relics(&base);
         c.tops();
         c.scenes();
+        // Листки, которым не хватило текста.
+        c.notes.retain(|_, page| !page.0.is_empty());
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();
