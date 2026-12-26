@@ -15,6 +15,7 @@ mod loot;
 mod mode;
 mod needs;
 mod keys;
+pub mod person;
 mod player;
 mod revive;
 pub mod pilot;
@@ -383,7 +384,7 @@ impl Game {
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
         self.horde.night = 1.0 - self.sun();
-        self.horde.skill = self.day.clamp(1, horde::TOP);
+        self.horde.skill = self.rules.level.skill(self.day);
         self.horde.rush = self.story.motor;
         self.horde.smoke = self.fires.iter().map(|f| f.p).collect();
         let lit = self.horde.lamps.len();
@@ -393,9 +394,8 @@ impl Game {
         }
         let (lived, groups) = (self.lived, self.setup.groups());
         self.hive(|h, env| h.grow(env, &humans, lived, groups, dt));
-        let bite = self.rules.level.bite;
         for (k, d) in hits {
-            self.bitten(k, d * bite);
+            self.bitten(k, d);
             self.wake(k, "Вас ударили во сне");
         }
         self.hear_horde(from);

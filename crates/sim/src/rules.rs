@@ -666,15 +666,33 @@ pub struct Scale {
     pub max: f32,
     pub usual: f32,
 }
-/// Уровень сложности: множители к числам из остальных файлов.
+/// Уровень сложности: насколько умён улей и внимательны тела. Вещей, урона и голода он не меняет.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Level {
     pub name: String,
-    pub bite: f32,
-    pub needs: f32,
-    pub loot: f32,
+    /// Чем ведут себя иначе, словами для экрана создания партии.
+    pub about: String,
+    /// На какой ступени умения улей начинает и через сколько суток поднимается на следующую (crates/hive/src/skill.rs).
+    pub first: u32,
+    pub learn: f32,
+    /// Во сколько раз больше обычного стай он ведёт сам (`minds`) и приводит к самолёту (`crowd`).
+    pub minds: f32,
+    pub crowd: f32,
+    /// Погоня: с какого расстояния держит цель, с какого зовут на помощь и сколько тел собирают (`Eyes`).
+    pub chase: f32,
+    pub help: f32,
+    pub most: usize,
+    /// Сколько тел идёт проверять шум или труп (`Reflex`).
+    pub reflex: usize,
+    /// Насколько заметны люди и далеко ли слышен их шум.
     pub notice: f32,
     pub hearing: f32,
+}
+impl Level {
+    /// Ступень умения улья в такой день.
+    pub fn skill(&self, day: u32) -> u32 {
+        (self.first + ((day.max(1) - 1) as f32 / self.learn) as u32).clamp(1, horde::TOP)
+    }
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Modes {
@@ -855,9 +873,6 @@ impl Rules {
     pub fn tune(&mut self, s: &Setup) {
         let l = self.modes.level(s.difficulty).clone();
         let n = &mut self.needs;
-        for v in [&mut n.hunger, &mut n.thirst, &mut n.thirst_run] {
-            *v *= l.needs;
-        }
         // То, что идёт сутками, идёт по игровым часам: воды хватает на двое суток, какой бы длины они ни были.
         // Бег, кровь, холод и яд считаются в секундах и от длины суток не зависят.
         let slow = HOUR / s.hour();
@@ -883,11 +898,10 @@ impl Rules {
         for w in self.weapons.iter_mut().flatten() {
             w.thud *= l.hearing;
         }
-        let tables = self.loot.tables.iter_mut().map(|t| &mut t.items).chain(self.loot.themes.iter_mut().map(|t| &mut t.items));
-        for (_, chance) in tables.flatten() {
-            *chance *= l.loot;
-        }
-        self.loot.pick.chance *= l.loot;
+        let e = &mut self.horde.eyes;
+        (e.chase, e.help, e.most) = (l.chase, l.help, l.most);
+        (self.chase, self.horde.reflex.bodies) = (l.chase, l.reflex);
+        self.horde.minds.iter_mut().for_each(|m| *m = (*m * l.minds).min(1.0));
         self.level = l;
     }
 

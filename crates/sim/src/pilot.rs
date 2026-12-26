@@ -125,7 +125,9 @@ impl Pilot {
     /// Следующий шкаф главного участка. None — автомат и патроны есть или брать там больше нечего.
     fn arsenal(&self, g: &Game, k: usize) -> Option<Cell> {
         let me = &g.players[k];
-        if !self.prep.police || me.has(Item::Rifle) > 0 && me.has(Item::Ammo545) >= ENOUGH / g.players.iter().filter(|p| p.up()).count().max(1) as u32 {
+        // Без патронов мотор не заводят: не нашлось в части — идёт за ними в полицию.
+        let bare = self.prep.arm && matches!(g.stage(), Stage::Ready) && g.players.iter().filter(|p| p.up()).map(|p| p.has(Item::Ammo545)).sum::<u32>() < ENOUGH / 2;
+        if !(self.prep.police || bare) || me.has(Item::Rifle) > 0 && me.has(Item::Ammo545) >= ENOUGH / g.players.iter().filter(|p| p.up()).count().max(1) as u32 {
             return None;
         }
         let r = g.c.police()?.r;
@@ -263,7 +265,11 @@ impl Pilot {
         // Перед взлётом надо быть у двери: последние секунды идёт к ней напролом.
         let soon = g.stage() == Stage::Board || g.stage() == Stage::Siege && (1.0 - g.story.warm) * g.rules.story.motor.warm < 10.0;
         if self.prep.circle && ready && !soon {
-            return circle(g, k);
+            let Some(p) = &mut self.scout.person else { return circle(g, k, &|_| true) };
+            p.watch(g, k);
+            let mut i = circle(g, k, &|n| p.knows(n, g.time));
+            p.hands(g, k, &mut i);
+            return i;
         }
         let e = self.next(g, k, mates);
         let base = g.c.place_at(g.c.field.armory[0]).map(|i| g.c.places[i].r);
@@ -286,13 +292,14 @@ impl Pilot {
 }
 
 /// Водит толпу вокруг самолёта: бежит туда, где дальше до зубов, но не уходит от мотора. Облепили винт — стреляет.
-pub fn circle(g: &Game, k: usize) -> Input {
+/// `knows` — какие тела человек заметил.
+pub fn circle(g: &Game, k: usize, knows: &dyn Fn(usize) -> bool) -> Input {
     let me = &g.players[k];
     let mut i = Input { yaw: me.yaw, ..Default::default() };
     if me.down {
         return i;
     }
-    let foes: Vec<V3> = g.horde.bodies.iter().filter(|b| b.alive() && dist(b.p, me.p) < 30.0).map(|b| b.p).collect();
+    let foes: Vec<V3> = g.horde.bodies.iter().enumerate().filter(|(n, b)| b.alive() && dist(b.p, me.p) < 30.0 && knows(*n)).map(|b| b.1.p).collect();
     let near = foes.iter().map(|f| dist(*f, me.p)).fold(99.0, f32::min);
     let hurt = me.health.bleeding() || me.hp < 45.0;
     if me.act.is_some() && near > 3.0 {
@@ -337,8 +344,8 @@ pub fn circle(g: &Game, k: usize) -> Input {
     };
     let best = (0..24).map(|n| n as f32 * std::f32::consts::TAU / 24.0).max_by(|a, b| worth(*a).total_cmp(&worth(*b))).expect("направления есть");
     // Стреляет в ближнего, а облепили винт — в того, кто у винта, пока до него самого не добежали.
-    let sees = |b: &&horde::Body| b.alive() && dist(b.p, me.p) < 25.0 && g.c.w.sees(e, [b.p[0], b.p[1] + 1.5, b.p[2]]);
-    let at_hull = g.horde.bodies.iter().filter(sees).min_by(|a, b| {
+    let sees = |(n, b): &(usize, &horde::Body)| b.alive() && dist(b.p, me.p) < 25.0 && knows(*n) && g.c.w.sees(e, [b.p[0], b.p[1] + 1.5, b.p[2]]);
+    let at_hull = g.horde.bodies.iter().enumerate().filter(sees).map(|b| b.1).min_by(|a, b| {
         let far = |b: &horde::Body| dist(b.p, me.p) + if g.to_plane(b.p) < 2.5 { -12.0 } else { 0.0 };
         far(a).total_cmp(&far(b))
     });

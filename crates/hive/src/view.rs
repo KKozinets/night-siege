@@ -1,6 +1,5 @@
 //! Что улей может знать напрямую: план города, свои тела, часы. Людей здесь нет намеренно:
 //! о них разум узнаёт только из событий, которые передали тела (U-02). Игроки остаются за этой границей.
-use crate::skill;
 use citygen::City;
 use horde::{Body, Horde, Mode};
 use sim::Game;
@@ -53,12 +52,13 @@ pub struct Pack {
 
 impl<'a> View<'a> {
     pub fn new(g: &'a Game) -> Self {
+        let skill = g.rules.level.skill(g.day);
         let minds = &g.rules.horde.minds;
-        let share = minds.get(g.day.max(1) as usize - 1).or(minds.last()).copied().unwrap_or(1.0);
+        let share = minds.get(skill as usize - 1).or(minds.last()).copied().unwrap_or(1.0);
         let (s, f) = (&g.story, &g.c.field);
         let warm = g.rules.story.motor.warm;
-        let engine = s.motor.then(|| Engine { at: f.stand, left: (1.0 - s.warm).max(0.0) * warm, lamps: f.gen_set.first().copied().filter(|_| s.lamps > 0.0), crowd: g.rules.story.motor.mob(g.day) * g.players.iter().filter(|p| p.up()).count().max(1) });
-        View { share, engine, prize: g.prize(), skill: g.day.clamp(1, skill::TOP), murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
+        let engine = s.motor.then(|| Engine { at: f.stand, left: (1.0 - s.warm).max(0.0) * warm, lamps: f.gen_set.first().copied().filter(|_| s.lamps > 0.0), crowd: (g.rules.story.motor.mob(skill, g.players.iter().filter(|p| p.up()).count()) as f32 * g.rules.level.crowd).round() as usize });
+        View { share, engine, prize: g.prize(), skill, murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
     }
 
     /// Все стаи, в которых кто-то есть. Молчащее тело улей числит там, где оно было.

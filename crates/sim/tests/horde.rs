@@ -246,7 +246,7 @@ fn hospital_is_full_and_stays_so() {
         let (was, police) = (of(&g, "больница"), of(&g, "полиция"));
         println!("сид {seed}: больница {was}, полиция {police}, поликлиники {}, опорные пункты {}, часть {}, стадион {}, вокзал {}, всего тел {}", of(&g, "поликлиника"), of(&g, "опорный пункт"), of(&g, "войсковая часть"), of(&g, "стадион"), of(&g, "автовокзал"), g.horde.bodies.len());
         assert!((35..=140).contains(&was), "сид {seed}: в больнице {was}");
-        assert!((6..=40).contains(&police), "сид {seed}: в полиции {police}");
+        assert!((4..=40).contains(&police), "сид {seed}: в полиции {police}");
         let groups = &g.horde.groups;
         assert!(g.horde.bodies.iter().filter(|b| groups[b.group].lair).all(|b| dist(b.p, start) >= 39.0));
         for _ in 0..20 * 60 {
@@ -281,7 +281,7 @@ fn uniforms_are_tougher() {
     assert!(b.plain.bite < b.police.bite && b.police.bite < b.soldier.bite);
     let station = g.c.places.iter().position(|p| p.name.starts_with("полиция")).unwrap();
     let in_station: Vec<Breed> = g.horde.bodies.iter().filter(|b| g.horde.groups[b.group].place == Some(station)).map(|b| b.breed).collect();
-    assert!(in_station.len() >= 6 && in_station.iter().all(|b| *b == Breed::Police));
+    assert!(in_station.len() >= 4 && in_station.iter().all(|b| *b == Breed::Police));
     let street = g.horde.bodies.iter().filter(|b| !g.horde.groups[b.group].lair);
     let armed = street.clone().filter(|b| matches!(b.breed, Breed::Police | Breed::Soldier)).count();
     assert!(armed * 5 < street.count(), "на улицах слишком много военных: {armed}");

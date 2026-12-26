@@ -1,8 +1,9 @@
 //! Проходит сюжет «Самолёт» ботом от первой секунды до взлёта и меряет каждый этап.
-//! story <первый сид> <сколько сидов> [--people 1] [--style bold|careful] [--calm] [--days 6] [--size 0..2] [--walls] [--lamps] [--stock секунд] [--density 1.0] [--arm] [--police] [--threads 4] [--log] [--saves] [--leave секунда] [--data папка]
+//! story <первый сид> <сколько сидов> [--people 1] [--style bold|careful] [--calm] [--days 6] [--size 0..2] [--walls] [--lamps] [--stock секунд] [--density 1.0] [--level 0..2] [--arm] [--police] [--person] [--threads 4] [--log] [--saves] [--leave секунда] [--data папка]
 //! --siege 1 — начать с осады в этот день: всё собрано, в руках автомат, --rounds 150 патронов; --circle — в осаде не стоять у винта, а водить толпу вокруг.
 //! story <первый сид> <сколько> --check — только места: есть ли всё из списка и дойти ли до него. Полминуты на 60 сидов.
-//! --density — плотность улья, как в меню.
+//! --person — руки и глаза обычного игрока: угол обзора, промахи, задержка (sim::person). Без него бот видит всё и не промахивается.
+//! --density — плотность улья, как в меню. --level — сложность: 0 лёгкая, 1 обычная, 2 тяжёлая.
 //! --calm — без зомби: проверка, что всё нужное есть и до него можно дойти. Код возврата 1, если хоть одна такая партия не долетела.
 use hive::Mind;
 use sim::pilot::{Pilot, Prep};
@@ -21,6 +22,7 @@ struct Args {
     people: usize,
     style: Style,
     calm: bool,
+    person: bool,
     days: f32,
     prep: Prep,
     log: bool,
@@ -34,6 +36,7 @@ struct Args {
     rounds: u32,
     /// Плотность улья: 1 обычная.
     density: f32,
+    level: Difficulty,
     rules: Rules,
 }
 
@@ -111,7 +114,7 @@ fn close(g: &Game, k: usize) -> String {
 }
 
 fn play(seed: u64, a: &Args) -> Row {
-    let mut g = Game::start(Setup { size: a.size, density: a.density, ..Setup::new(seed, &a.rules) }, a.rules.clone()).expect("обычные настройки подходят");
+    let mut g = Game::start(Setup { size: a.size, density: a.density, difficulty: a.level, ..Setup::new(seed, &a.rules) }, a.rules.clone()).expect("обычные настройки подходят");
     for _ in 1..a.people {
         g.join().expect("в партии есть место");
     }
@@ -120,8 +123,13 @@ fn play(seed: u64, a: &Args) -> Row {
     }
     let mut mind = Mind::new(&g);
     let mut bots: Vec<Pilot> = (0..a.people).map(|_| Pilot::new(a.style, a.prep)).collect();
+    if a.person {
+        bots.iter_mut().enumerate().for_each(|(k, b)| b.scout.person = Some(sim::person::Person::new(seed * 4 + k as u64)));
+    }
     let mut r = Row { seed, at: vec![(Stage::Gather, 0.0)], end: 0.0, flown: 0, stalls: 0, cause: None, place: String::new(), plan: String::new(), warm: 0.0, left: String::new(), broken: false };
     let (mut n, mut top) = (0u32, 0.0f32);
+    // Где стоит первый и с какого времени: залез туда, куда толпе не добраться, и стоит там сутками.
+    let mut perch = (cell(g.players[0].p), 0.0f32);
     while g.end.is_none() && g.time < a.days * DAY {
         if a.calm {
             g.horde.bodies.iter_mut().for_each(|b| b.mode = Mode::Dead);
@@ -138,10 +146,17 @@ fn play(seed: u64, a: &Args) -> Row {
         if let Some(k) = (0..a.people).rfind(|k| g.players[*k].up()) {
             (r.plan, r.place) = (bots[k].plan(), place(&g, k));
         }
+        if cell(g.players[0].p) != perch.0 || g.horde.hunting(0) < 10 {
+            perch = (cell(g.players[0].p), g.time);
+        } else if g.time - perch.1 > 300.0 {
+            r.plan = "сидит там, куда зомби не достают".into();
+            break;
+        }
         let was = g.stage();
         if a.leave > 0.0 && a.people > 1 && g.time >= a.leave && g.players[1].away.is_none() && g.players[1].up() {
             g.leave(1, false);
         }
+        let hp: Vec<f32> = g.players.iter().map(|p| p.hp).collect();
         g.step(DT, &all);
         if !a.calm {
             mind.tick(&mut g);
@@ -163,6 +178,12 @@ fn play(seed: u64, a: &Args) -> Row {
                     r.broken = true;
                     break;
                 }
+            }
+        }
+        if a.log {
+            // Каждый удар отдельной строкой: видно, от чего бот гибнет.
+            for (k, p) in g.players.iter().enumerate().filter(|(k, p)| hp[*k] - p.hp > 4.0) {
+                println!("{:7.1} УДАР {k}: -{:.0}, осталось {:.0}, {}; в руках {:?}, сидит {}, бежит {}, силы {:.0}, дело {:?}, {}; рядом {}", g.time, hp[k] - p.hp, p.hp, place(&g, k), p.weapon, all[k].crouch, all[k].run, p.stamina, p.act.map(|a| a.job), bots[k].plan(), close(&g, k));
             }
         }
         if a.log && n.is_multiple_of(if now == Stage::Gather { 150 } else { 30 }) {
@@ -191,13 +212,13 @@ fn main() {
     let check = on(&mut words, "--check");
     let saves = on(&mut words, "--saves");
     let (calm, walls, lamps, log) = (on(&mut words, "--calm"), on(&mut words, "--walls"), on(&mut words, "--lamps"), on(&mut words, "--log"));
-    let (round, arm, police) = (on(&mut words, "--circle"), on(&mut words, "--arm"), on(&mut words, "--police"));
+    let (round, arm, police, person) = (on(&mut words, "--circle"), on(&mut words, "--arm"), on(&mut words, "--police"), on(&mut words, "--person"));
     let mut flag = |name: &str| words.iter().position(|w| w == name).map(|i| words.drain(i..=i + 1).nth(1).expect("после ключа нужно значение"));
     let num = |v: Option<String>, d: f32| v.map_or(d, |v| v.parse().expect("после ключа нужно число"));
     let rules = flag("--data").map_or_else(Rules::standard, |d| Rules::load(std::path::Path::new(&d)).expect("правила из папки"));
     let style = if flag("--style").as_deref() == Some("careful") { Style::Careful } else { Style::Bold };
     let size = citygen::SIZES[num(flag("--size"), 1.0) as usize];
-    let a = Args { size, siege: num(flag("--siege"), 0.0) as u32, rounds: num(flag("--rounds"), 150.0) as u32, people: num(flag("--people"), 1.0) as usize, style, calm, days: num(flag("--days"), if calm { 2.0 } else { 6.0 }), prep: Prep { walls, lamps, stock: num(flag("--stock"), 0.0), arm, circle: round, police }, density: num(flag("--density"), 1.0), log, saves, leave: num(flag("--leave"), 0.0), rules };
+    let a = Args { size, siege: num(flag("--siege"), 0.0) as u32, rounds: num(flag("--rounds"), 150.0) as u32, people: num(flag("--people"), 1.0) as usize, style, calm, person, days: num(flag("--days"), if calm { 2.0 } else { 6.0 }), prep: Prep { walls, lamps, stock: num(flag("--stock"), 0.0), arm, circle: round, police }, density: num(flag("--density"), 1.0), level: [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard][num(flag("--level"), 1.0) as usize], log, saves, leave: num(flag("--leave"), 0.0), rules };
     let threads = num(flag("--threads"), 4.0) as usize;
     let pos: Vec<u64> = words.iter().map(|v| v.parse().expect("сиды — целые числа")).collect();
     let (from, count) = (pos.first().copied().unwrap_or(1), pos.get(1).copied().unwrap_or(16));
@@ -233,6 +254,8 @@ fn main() {
                         return;
                     }
                     let r = play(seed, &a);
+                    // Долгий замер видно по ходу: какие города уже посчитаны.
+                    eprintln!("сид {seed}: {}, {:.0} с", if r.flown > 0 { "улетел" } else { stage_name(r.at.last().expect("этап есть").0) }, r.end);
                     rows.lock().expect("другой поток не падал").push(r);
                 }
             });
@@ -240,7 +263,7 @@ fn main() {
     });
     let mut rows = rows.into_inner().expect("потоки закончили");
     rows.sort_by_key(|r| r.seed);
-    println!("== {:?}, людей {}, {:?}{}", a.style, a.people, a.prep, if calm { ", без зомби" } else { "" });
+    println!("== {:?}{}, людей {}, {:?}{}", a.style, if a.person { ", руки человека" } else { "" }, a.people, a.prep, if calm { ", без зомби" } else { "" });
     for r in &rows {
         let steps: Vec<String> = r.at.iter().map(|(s, t)| format!("{} {:.0}", stage_name(*s), t)).collect();
         let what = if r.broken { r.plan.clone() } else if r.flown > 0 { format!("улетели {}", r.flown) } else { format!("{} у «{}», лучший прогрев {:.0}%, {}, {}", r.cause.map_or("не успел", Cause::name), r.place, r.warm * 100.0, r.left, r.plan) };

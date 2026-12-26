@@ -41,13 +41,17 @@ pub struct Motor {
     pub every: f32,
     /// Сколько тел улей держит у самолёта на каждого живого человека. Убитых сменяют следующие.
     pub crowd: usize,
-    /// И ещё столько за каждый прожитый день, до шестого.
+    /// И ещё столько за каждую следующую ступень умения улья, до шестой.
     pub more: usize,
+    /// Какую долю от этого прибавляет каждый следующий человек. Меньше единицы: патроны и бинты у всех из одного города,
+    /// а мотор один, и чем больше тел вокруг, тем чаще он глохнет.
+    pub mates: f32,
 }
 impl Motor {
-    /// Сколько тел на человека идёт к самолёту в такой день.
-    pub fn mob(&self, day: u32) -> usize {
-        self.crowd + self.more * (day.clamp(1, 6) as usize - 1)
+    /// Сколько тел разом идёт к самолёту, когда улей на такой ступени, а людей столько.
+    pub fn mob(&self, skill: u32, people: usize) -> usize {
+        let one = (self.crowd + self.more * (skill.clamp(1, 6) as usize - 1)) as f32;
+        (one * (1.0 + self.mates * (people.max(1) - 1) as f32)).round() as usize
     }
 }
 #[derive(Deserialize, Clone, Debug)]
@@ -203,6 +207,18 @@ impl Game {
         let held = needs.iter().flat_map(|n| self.players.iter().enumerate().map(move |(k, p)| (n.0, k as u8, p.has(item_of(n.0))))).filter(|h| h.2 > 0).collect();
         Some(StoryView { stage: self.stage(), needs, marks, held, fitters: s.fitters.clone(), found: s.found.clone(), cleared: s.cleared.clone(), hauled: s.hauled.iter().map(|h| (h * 20.0) as u8).collect(), walled, lamps: s.lamps > 0.0, motor: s.motor, warm: part(s.warm), choke: part(s.choke), secs: s.motor.then(|| ((1.0 - s.warm) * self.rules.story.motor.warm).ceil() as u16), far: if s.motor { self.behind().into_iter().map(|(k, d)| (k, d as u16)).collect() } else { vec![] }, flown: s.flown.clone() })
     }
+}
+
+/// «3 минуты».
+fn minutes(secs: f32) -> String {
+    let n = (secs / 60.0).round() as u32;
+    let word = match (n % 10, n % 100) {
+        (_, 11..=14) => "минут",
+        (1, _) => "минуту",
+        (2..=4, _) => "минуты",
+        _ => "минут",
+    };
+    format!("{n} {word}")
 }
 
 /// Место на полу клетки.
@@ -374,7 +390,7 @@ impl Game {
                         format!("Не хватает: {}", lack.join(", "))
                     }
                     Stage::Clear => format!("Сначала расчистите полосу, осталось: {}", self.story.cleared.iter().filter(|c| !**c).count()),
-                    Stage::Ready => format!("Держите E: запустить мотор. Взлёт через {:.0} минут, на шум придут зомби", r.motor.warm / 60.0),
+                    Stage::Ready => format!("Держите E: запустить мотор. Взлёт через {}, на шум придут зомби", minutes(r.motor.warm)),
                     Stage::Siege => format!("До взлёта {:.0} с. Не отходите", (1.0 - self.story.warm) * r.motor.warm),
                     Stage::Board | Stage::Flown => return None,
                 }
@@ -467,7 +483,7 @@ impl Game {
             Job::Ignite if self.stage() == Stage::Ready => {
                 self.story.motor = true;
                 self.fx.push((Fx::Engine, mid(self.c.field.plane.0)));
-                self.say_all(&format!("Мотор запущен, взлёт через {:.0} минут. Не подпускайте зомби к винту", self.rules.story.motor.warm / 60.0));
+                self.say_all(&format!("Мотор запущен, взлёт через {}. Не подпускайте зомби к винту", minutes(self.rules.story.motor.warm)));
                 let at = self.c.field.stand;
                 self.events.push(Event::Motor { at, on: true });
             }

@@ -68,7 +68,7 @@ impl What {
             Battery => "Без него мотор не заведётся. Тяжёлый, далеко с ним не убежать",
             Fuel => "Канистры тяжёлые, носите по одной",
             Strip => "Оттащите хлам на обочину. Это шумно",
-            Engine => "Греется пять минут. На шум придут зомби со всего города",
+            Engine => "Греется три минуты. На шум придут зомби со всего города",
             Gate => "Чтобы зомби не прошли через ворота. Доски у самолёта",
             Breach => "Чтобы зомби не прошли через пролом. Доски у самолёта",
             Lamps => "Ночью осветят полосу. Горят 15 минут, генератор шумит",
@@ -253,6 +253,8 @@ impl Quest {
             Strip => format!("Расчистить полосу, осталось: {}", self.task(Strip).map_or(0, |t| t.need - t.set.min(t.need))),
             w if w.thing() && self.task(w).is_some_and(|t| t.hold.iter().any(|h| h.0 == k)) && (self.near(me) || self.task(w).is_some_and(Task::found)) => format!("Отнести в самолёт: {}", list(&|t| t.hold.iter().any(|h| h.0 == k), false)),
             w if w.thing() => format!("Найти: {}", list(&|t| !t.found(), true)),
+            // Без патронов у мотора не выстоять, а о закрытой оружейной легко забыть.
+            _ if self.task(Armory).is_some_and(|t| !t.done()) => "Взять патроны в оружейной, потом запустить мотор".into(),
             _ => "Запустить мотор".into(),
         }
     }
@@ -501,7 +503,10 @@ mod tests {
         v.choke = 60;
         assert_eq!(Quest::new(&CITY, &v, 300.0).goal(0, home()), "Отогнать зомби от винта, мотор глохнет");
         (v.stage, v.choke) = (Stage::Ready, 0);
-        assert_eq!(Quest::new(&CITY, &v, 300.0).goal(0, home()), "Запустить мотор");
+        let mut q = Quest::new(&CITY, &v, 300.0);
+        assert_eq!(q.goal(0, home()), "Взять патроны в оружейной, потом запустить мотор");
+        q.tasks.iter_mut().filter(|t| t.what == Armory).for_each(|t| t.set = t.need);
+        assert_eq!(q.goal(0, home()), "Запустить мотор");
     }
 
     /// Стрелка ведёт к ближайшему месту, где вещь ещё лежит. Забрали — ведёт к другому, а найденного лишним не ищут.
@@ -570,7 +575,7 @@ mod tests {
         let (t, r) = (&CITY.field.letter, sim::Rules::standard());
         assert_eq!(r.story.needs, [(Need::Magneto, 1), (Need::Battery, 1), (Need::Fuel, 3)]);
         assert!(t.contains("Три канистры бензина") && t.contains("Магнето.") && t.contains("Аккумулятор.") && t.contains(citygen::UNIT));
-        assert_eq!((r.story.motor.warm, t.contains("пять минут")), (300.0, true));
+        assert_eq!((r.story.motor.warm, t.contains("три минуты")), (180.0, true));
         assert_eq!((r.story.lamps.lasts, Lamps.about().contains("15 минут")), (900.0, true));
         assert!(!t.contains('—'));
     }
