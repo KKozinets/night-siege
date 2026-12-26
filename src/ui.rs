@@ -4,8 +4,7 @@
 use crate::{
     Menu, Phase, Quit,
     icons::{Glyph, Icons, PAD},
-    input::Controls,
-    keeper::Head,
+    input::{Controls, Order},
     keys::{Action, Keys, Rebind},
     lobby::{Lobby, Seek, save_name},
     menu::Page,
@@ -39,6 +38,8 @@ pub const LOW: f32 = 40.0;
 pub const DANGER: f32 = 20.0;
 /// Затемнение мира под открытым экраном. Прозрачность складывается в линейном свете, поэтому число кажется большим.
 pub const VEIL: Color = Color::srgba(0.035, 0.031, 0.026, 0.94);
+/// Насколько темна полоса под надписью поверх мира. Меньше — и на траве в полдень её не прочесть.
+pub const PLATE: f32 = 0.85;
 /// Поле экрана слева, верх заголовка и верх содержимого.
 pub const LEFT: f32 = 120.0;
 pub const TOP: f32 = 84.0;
@@ -101,6 +102,9 @@ pub enum Screen {
     Bag,
     Journal,
     Map,
+    /// Письмо в начале партии и список побега.
+    Letter,
+    List,
 }
 
 /// Что делает пункт.
@@ -119,10 +123,12 @@ pub enum Press {
     /// Сменить клавишу действия, вернуть все обычные.
     Bind(Action),
     Restore,
-    /// Кто думает за зомби.
-    Think(Head),
     /// Графика: на вариант дальше или ближе.
     Graphic(Opt, i32),
+    /// Показать или спрятать остальную графику.
+    More,
+    /// Подобрать графику под железо.
+    Fit,
     /// Выйти в главное меню. Партию создателя при этом сохраняет сервер.
     Leave,
     /// К настройкам новой партии после итога.
@@ -140,19 +146,26 @@ pub enum Press {
     /// Собрать всех снова после итога.
     Gather,
     /// Под пальцы: применить выбранную вещь, положить столько штук на землю. Вкладка настроек.
-    Apply(Item),
-    Lay(Item, u32),
+    Apply(usize, Item),
+    Lay(usize, Item, u32),
+    /// Под пальцы: переложить в нижний ряд или из него в сумку.
+    Shelve(usize),
     Tab(Tab),
-    /// Вещь в сумке: левая кнопка — главное действие, правая — положить.
-    Thing(Item),
+    /// Ячейка сумки: левая кнопка — главное действие с вещью, правая — выбросить.
+    Thing(usize),
     /// Записка по порядку в списке.
     Note(usize),
+    /// Побег: открыть список, выбрать в нём строку, показать места на карте, раскрыть табличку на карте.
+    List,
+    Pick(crate::list::Pick),
+    Find(crate::quest::What),
+    Spot(world::Cell),
     /// Длина суток и число тел: на ступень меньше или больше.
     Day(i32),
     Density(i32),
     Level(Difficulty),
     Size(Size),
-    Escape(bool),
+    Aim(sim::Aim),
     Seed,
     /// Экранные цифры: в номер города или, если true, в адрес. None стирает.
     Digit(Option<char>, bool),
@@ -255,7 +268,7 @@ pub struct Safe(pub [f32; 4]);
 pub fn page(p: &mut ChildSpawnerCommands, f: &Fonts, mut n: Node, what: impl Bundle, fill: impl FnOnce(&mut ChildSpawnerCommands)) {
     if f.touch {
         (n.bottom, n.overflow) = (px(0), Overflow::scroll_y());
-        n.padding.bottom = px(24);
+        n.padding.bottom = px(SPARE);
         p.spawn((what, n, Scroll)).with_children(fill);
     } else {
         p.spawn((what, n)).with_children(fill);
@@ -347,7 +360,6 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
             rebind.forget();
             set.rebind(Keys::default());
         }
-        Press::Think(h) => l.think(h),
         Press::Graphic(o, by) => quality.shift(o, by),
         Press::Leave | Press::Again => {
             menu.shuffle();
@@ -375,15 +387,18 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
                 s.gather();
             }
         }
-        // Записку открывает свой экран.
-        Press::Note(_) | Press::Tab(_) => {}
-        Press::Thing(i) | Press::Apply(i) => c.apply(i),
-        Press::Lay(i, n) => c.put_down(i, n),
+        Press::List => *screen = Screen::List,
+        // Записку, строку списка и метку открывает свой экран, графику подбирает `rig`.
+        Press::Note(_) | Press::Tab(_) | Press::More | Press::Fit | Press::Pick(_) | Press::Find(_) | Press::Spot(_) => {}
+        Press::Thing(_) => {}
+        Press::Apply(k, i) => c.order(Order::Use(k, i)),
+        Press::Lay(k, i, n) => c.order(Order::Lay(k, i, n)),
+        Press::Shelve(k) => c.orders(s.and_then(|s| s.across(k))),
         Press::Day(d) => menu.day(d),
         Press::Density(d) => menu.density(d),
         Press::Level(l) => menu.setup.difficulty = l,
         Press::Size(s) => menu.setup.size = s,
-        Press::Escape(on) => menu.setup.escape = on,
+        Press::Aim(a) => menu.setup.aim = a,
         Press::Seed => menu.shuffle(),
         Press::Digit(c, true) => commands.trigger(crate::lobby::Digit(c)),
         Press::Digit(c, false) => menu.type_in(c.and_then(|c| c.to_digit(10)).map(u64::from)),
@@ -462,13 +477,55 @@ fn blur(mut commands: Commands, screen: Res<Screen>, s: Option<Res<Session>>, ey
     }
 }
 
+/// Полоса прокрутки: у длинного списка видно, что он продолжается и какая его часть на экране. Списков на странице не больше двух.
+#[derive(Component)]
+struct Bar(usize);
+const BARS: usize = 3;
+/// Пустое место под последней строкой страницы на телефоне.
+const SPARE: f32 = 24.0;
+
+fn bars(mut commands: Commands) {
+    for k in 0..BARS {
+        commands.spawn((Bar(k), Pickable::IGNORE, Node { position_type: PositionType::Absolute, width: px(4), display: Display::None, ..default() }, BackgroundColor(DIM), GlobalZIndex(12)));
+    }
+}
+/// Верх и высота ползунка в окне списка такой высоты.
+fn thumb(window: f32, content: f32, at: f32) -> (f32, f32) {
+    let tall = (window * window / content).clamp(40.0_f32.min(window), window);
+    ((window - tall) * (at / (content - window)).clamp(0.0, 1.0), tall)
+}
+fn slide(lists: Query<(&ScrollPosition, &ComputedNode, &UiGlobalTransform, &InheritedVisibility), With<Scroll>>, mut bars: Query<(&Bar, &mut Node)>) {
+    // Запас внизу страницы ещё не продолжение: ради него полосу не показывают.
+    let long: Vec<_> = lists.iter().filter(|(_, n, _, seen)| seen.get() && !n.is_empty() && (n.content_size().y - n.size().y) * n.inverse_scale_factor() > SPARE + 4.0).collect();
+    for (b, mut node) in &mut bars {
+        show(&mut node, b.0 < long.len());
+        let Some((pos, n, to, _)) = long.get(b.0) else { continue };
+        let k = n.inverse_scale_factor();
+        let (size, content) = (n.size() * k, n.content_size().y * k);
+        let (top, tall) = thumb(size.y, content, pos.y);
+        let corner = to.translation * k - size / 2.0;
+        let new = [corner.x + size.x + 8.0, corner.y + top, tall].map(|v| px(v.round()));
+        if [node.left, node.top, node.height] != new {
+            [node.left, node.top, node.height] = new;
+        }
+    }
+}
+
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Fonts>().init_resource::<Safe>().init_resource::<crate::icons::Icons>().init_resource::<Screen>().add_systems(Update, (scale, tint, wheel, blur)).add_observer(pressed);
+    app.init_resource::<Fonts>().init_resource::<Safe>().init_resource::<crate::icons::Icons>().init_resource::<Screen>().add_systems(Startup, bars).add_systems(Update, (scale, tint, (wheel, slide).chain(), blur)).add_observer(pressed);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ползунок стоит у верха списка, пока его не листали, и доходит до самого низа.
+    #[test]
+    fn thumb_reaches_both_ends() {
+        assert_eq!(thumb(500.0, 1000.0, 0.0), (0.0, 250.0));
+        assert_eq!(thumb(500.0, 1000.0, 500.0), (250.0, 250.0));
+        assert_eq!(thumb(500.0, 100_000.0, 99_500.0), (460.0, 40.0));
+    }
 
     /// На телефоне кнопка не меньше 44 dp и текст не меньше 14 sp, под мышью масштаб прежний.
     #[test]

@@ -111,7 +111,7 @@ fn main() {
                             return;
                         }
                         let r = play(seed, style, days, people, &rules);
-                        eprintln!("{name}, сид {seed}: {:.2} сут, {}", r.days, r.cause.map_or("дожил", Cause::name));
+                        eprintln!("{name}, сид {seed}: {:.2} сут, {}", r.days, r.cause.map_or("дожил", |c| c.name().base()));
                         rows.lock().expect("другой поток не падал").push(r);
                     }
                 });
@@ -122,7 +122,7 @@ fn main() {
         println!("== {name}, людей {people}, до {days:.0} суток");
         for r in &rows {
             let first = if people > 1 { format!(", первый упал на {:.2}", r.first) } else { String::new() };
-            println!("сид {:3}: {:4.2} сут{first}, {}, погонь {} {:?}, ран {}, без погонь до {:.2} сут, ящиков {}, убито {}; {}", r.seed, r.days, r.cause.map_or("дожил", Cause::name), r.chases.iter().sum::<u32>(), r.chases, r.hits, r.quiet, r.boxes, r.kills, r.place);
+            println!("сид {:3}: {:4.2} сут{first}, {}, погонь {} {:?}, ран {}, без погонь до {:.2} сут, ящиков {}, убито {}; {}", r.seed, r.days, r.cause.map_or("дожил", |c| c.name().base()), r.chases.iter().sum::<u32>(), r.chases, r.hits, r.quiet, r.boxes, r.kills, r.place);
         }
         let mut d: Vec<f32> = rows.iter().map(|r| r.days).collect();
         d.sort_by(f32::total_cmp);
@@ -135,7 +135,7 @@ fn main() {
         }
         let mut why: Vec<(&str, usize)> = vec![];
         for r in &rows {
-            let c = r.cause.map_or("дожил", Cause::name);
+            let c = r.cause.map_or("дожил", |c| c.name().base());
             match why.iter_mut().find(|w| w.0 == c) {
                 Some(w) => w.1 += 1,
                 None => why.push((c, 1)),

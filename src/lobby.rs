@@ -4,7 +4,7 @@ use lang::t;
 use crate::{
     Phase,
     input::Controls,
-    keeper::{self, Brain, Head, Shared, label},
+    keeper::{self, Shared, label},
     menu::{Menu, Page, fields, low},
     session::Session,
     ui::*,
@@ -22,7 +22,6 @@ use sim::{Input, Rules, Setup};
 use std::{
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, Mutex},
 };
 
 /// Сколько секунд ждать ответа по введённому адресу, прежде чем сказать, что там пусто.
@@ -52,10 +51,6 @@ pub struct Lobby {
     news: String,
     /// Пропуск на своё место в партии, из которой выбросило.
     ticket: Option<Ticket>,
-    /// Кто думает за улей в партиях, которые создаёт этот игрок.
-    pub brain: Brain,
-    /// Поиск модели на этом компьютере.
-    probe: Arc<Mutex<Probe>>,
     /// Куда сохраняются партии, которые он создаёт.
     shelf: Shelf,
     /// Что сервер на этом компьютере говорит создателю.
@@ -73,31 +68,6 @@ fn keep(name: &str, text: &str) {
     }
 }
 
-/// Кто думает за улей: файл рядом с игрой, иначе в профиле.
-fn brain_file() -> PathBuf {
-    let near = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("brain.txt")));
-    near.filter(|p| p.exists()).unwrap_or_else(|| file("brain.txt"))
-}
-fn choice() -> Brain {
-    std::fs::read_to_string(brain_file()).map(|t| Brain::parse(&t)).unwrap_or_default()
-}
-
-/// Чем занят поиск модели и что он нашёл.
-#[derive(Default)]
-struct Probe {
-    busy: bool,
-    said: String,
-    found: Option<(String, String)>,
-}
-/// Модель отвечает: какая и успевает ли.
-fn verdict(model: &str, r: Result<f32, String>) -> String {
-    match r {
-        Ok(s) if s <= keeper::WAIT.as_secs_f32() => t!("lobby.model_fits", model, s = format_args!("{s:.0}")),
-        Ok(s) => t!("lobby.model_slow", model, s = format_args!("{s:.0}"), max = keeper::WAIT.as_secs()),
-        Err(e) => t!("lobby.model_bad", model, e),
-    }
-}
-
 /// Номер игрока придумывается один раз на этом компьютере.
 fn identity() -> u64 {
     let old = std::fs::read_to_string(file("player.txt")).ok().and_then(|t| u64::from_str_radix(t.trim(), 16).ok());
@@ -112,62 +82,7 @@ impl Lobby {
     pub fn new() -> Self {
         let name = std::fs::read_to_string(file("name.txt")).ok().or_else(|| std::env::var("USERNAME").ok()).unwrap_or_default();
         let ticket = std::fs::read_to_string(file("ticket.txt")).ok().and_then(|t| t.parse().ok());
-        Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, brain: choice(), probe: default(), shelf: Shelf::default(), report: default() }
-    }
-    /// Кто будет думать за улей в следующей партии.
-    pub fn think(&mut self, h: Head) {
-        self.brain.head = h;
-        self.keep_brain();
-        if h == Head::Local {
-            self.hunt();
-        }
-    }
-    fn keep_brain(&self) {
-        let path = brain_file();
-        if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, self.brain.text())) {
-            warn!("{}: {e}", path.display());
-        }
-    }
-    /// Найти модель и спросить её о чём-нибудь. Идёт в стороне: ответа ждут долго.
-    fn hunt(&mut self) {
-        let mut p = keeper::lock(&self.probe);
-        if p.busy {
-            return;
-        }
-        (p.busy, p.said) = (true, t!("lobby.model_search").into());
-        drop(p);
-        let (probe, old) = (self.probe.clone(), (self.brain.url.clone(), self.brain.model.clone()));
-        std::thread::spawn(move || {
-            // Адрес, вписанный руками, может быть и на другом компьютере: он важнее найденного.
-            let known = (!old.0.is_empty()).then(|| hive::Local::check(&old.0, &old.1, keeper::WAIT * 2)).filter(Result::is_ok).map(|r| (old.clone(), r));
-            let Some((url, model)) = known.as_ref().map(|k| k.0.clone()).or_else(|| hive::Local::find(&hive::PORTS)) else {
-                *keeper::lock(&probe) = Probe { said: t!("lobby.model_silent").into(), ..default() };
-                return;
-            };
-            let r = match known {
-                Some((_, r)) => r,
-                None => {
-                    let mut p = keeper::lock(&probe);
-                    (p.said, p.found) = (t!("lobby.model_found", model), Some((url.clone(), model.clone())));
-                    drop(p);
-                    hive::Local::check(&url, &model, keeper::WAIT * 2)
-                }
-            };
-            let mut p = keeper::lock(&probe);
-            (p.busy, p.said) = (false, verdict(&model, r));
-        });
-    }
-    /// Что показать под выбором разума. Найденная модель сразу запоминается.
-    pub fn thinker(&mut self) -> String {
-        let (found, said) = {
-            let mut p = keeper::lock(&self.probe);
-            (p.found.take(), p.said.clone())
-        };
-        if let Some((url, model)) = found {
-            (self.brain.url, self.brain.model) = (url, model);
-            self.keep_brain();
-        }
-        if self.brain.head == Head::Local && !said.is_empty() { said } else { self.brain.about() }
+        Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, shelf: Shelf::default(), report: default() }
     }
     fn begin(&mut self, c: std::io::Result<Client>, solo: bool) -> Result<(), String> {
         // Прошлая связь закрывается раньше, чем начнётся новая.
@@ -194,7 +109,7 @@ impl Lobby {
         self.begin(Client::host(&self.name, self.hosting(setup, true, None)), false)
     }
     fn hosting(&self, setup: Setup, lan: bool, load: Option<(String, Meta)>) -> Hosting {
-        keeper::hosting(&self.name, setup, &self.brain, lan, load, self.shelf.clone(), &self.report)
+        keeper::hosting(&self.name, setup, lan, load, self.shelf.clone(), &self.report)
     }
     pub fn join(&mut self, addr: SocketAddr) -> Result<(), String> {
         self.guest();
@@ -328,9 +243,20 @@ pub fn play(mut s: ResMut<Session>, mut c: ResMut<Controls>, time: Res<Time<Real
     }
 }
 
+/// Почему партия кончилась для гостя и как в неё вернуться. `over` — уже показан итог, возвращаться некуда.
+fn farewell(why: net::Why, over: bool) -> String {
+    match why {
+        net::Why::Closed if !over => t!("lobby.host_closed").into(),
+        net::Why::Silent if !over => t!("lobby.host_silent").into(),
+        _ => why.to_string(),
+    }
+}
+
 /// Партия ушла с экрана. Если все собираются снова, связь остаётся, иначе закрывается.
 fn back(world: &mut World) {
-    let Some(mut c) = world.remove_resource::<Session>().and_then(Session::into_client) else { return };
+    let Some(s) = world.remove_resource::<Session>() else { return };
+    let over = s.now().summary.is_some();
+    let Some(mut c) = s.into_client() else { return };
     // Кто ушёл и вернулся за партию, в лобби уже не новость.
     c.take_news();
     let phase = c.phase();
@@ -349,7 +275,7 @@ fn back(world: &mut World) {
                 l.forget();
             }
             let mut m = world.resource_mut::<Menu>();
-            m.error = Some(why.to_string());
+            m.error = Some(farewell(why, over));
             m.page = if solo { Page::New } else { Page::Net };
         }
         _ => l.forget(),
@@ -358,7 +284,7 @@ fn back(world: &mut World) {
 
 /// Город построен, и первый снимок пришёл: забрать партию на экран.
 pub fn arrived(l: &mut Lobby) -> Option<Session> {
-    let ok = |c: &Client| c.phase() == net::Phase::Playing && c.view().time > 0.0 && c.city().is_some();
+    let ok = |c: &Client| c.settled() && c.city().is_some();
     if !l.client.as_ref().is_some_and(ok) {
         return None;
     }
@@ -519,6 +445,7 @@ fn write(
     mut l: ResMut<Lobby>,
     mut menu: ResMut<Menu>,
     time: Res<Time<Real>>,
+    (mouse, touches): (Res<ButtonInput<MouseButton>>, Res<Touches>),
     mut shown: Local<Option<Shown>>,
     bodies: Query<(Entity, &Body)>,
     mut mine: Query<&mut Node, (With<Mine>, Without<Body>)>,
@@ -586,7 +513,9 @@ fn write(
         page: menu.page,
         root: bodies.iter().find(|b| *b.1 == Body::List).map(|b| b.0),
     };
-    if shown.as_ref() == Some(&now) {
+    // Пока кнопка нажата, пункты стоят на месте: соседнее лобби, пропавшее в этот миг, отменило бы вход в своё.
+    let held = mouse.pressed(MouseButton::Left) || touches.iter().next().is_some();
+    if held || shown.as_ref() == Some(&now) {
         return;
     }
     for (e, b) in &bodies {
@@ -634,6 +563,10 @@ fn list(p: &mut ChildSpawnerCommands, f: &Fonts, found: &[Found]) {
         };
         p.spawn(Node { flex_shrink: 0.0, ..row(28.0) }).with_children(|p| {
             let mut e = p.spawn(item(f, l.name.clone(), 32.0, Press::Join(l.addr)));
+            if !f.touch {
+                // В короткое имя трудно попасть мышью, а пояснения так стоят столбцом.
+                e.insert(Node { min_width: px(200), ..default() });
+            }
             if !l.can_join() {
                 e.insert(InteractionDisabled);
             }
@@ -677,9 +610,9 @@ fn mates(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
 /// Настройки, на которые соглашается гость.
 fn conditions(p: &mut ChildSpawnerCommands, f: &Fonts, c: &Client) {
     let s = c.setup();
-    let level = c.rules().modes.level(s.difficulty).name.clone();
+    let level = c.rules().modes.level(s.difficulty).name.text().to_string();
     for (name, v) in [
-        (t!("menu.mode"), if s.escape { t!("menu.escape").into() } else { t!("menu.survive").to_string() }),
+        (t!("menu.mode"), s.aim.name().text().to_string()),
         (t!("menu.difficulty"), level),
         (t!("menu.day"), t!("menu.minutes", n = format_args!("{:.0}", s.day))),
         (t!("menu.density"), format!("{:.0}%", s.density * 100.0)),
@@ -689,7 +622,7 @@ fn conditions(p: &mut ChildSpawnerCommands, f: &Fonts, c: &Client) {
             p.spawn(stencil(f, v, 32.0, 400, BONE));
         });
     }
-    p.spawn(text(f, c.goal(), TEXT, DIM));
+    p.spawn(text(f, c.goal().text(), TEXT, DIM));
 }
 
 fn doors(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
@@ -803,9 +736,13 @@ pub fn save_name(l: &Lobby) {
 /// Enter в поле адреса и пункт «Найти».
 #[derive(Event)]
 pub struct Seek;
-fn seek(_: On<Seek>, mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, all: Query<(&Field, &EditableText)>) {
-    if let Some((_, t)) = all.iter().find(|f| *f.0 == Field::Address) {
+fn seek(_: On<Seek>, fonts: Res<Fonts>, mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field, &EditableText)>) {
+    if let Some((e, _, t)) = all.iter().find(|f| *f.1 == Field::Address) {
         menu.error = l.ask(&address(&t.value().to_string())).err();
+        // Щелчок по «Найти» забирает клавиатуру, а ошибку в адресе исправляют сразу. На телефоне фокус закрыл бы ответ клавиатурой.
+        if !fonts.touch {
+            focus.set(e, FocusCause::Navigated);
+        }
     }
 }
 /// Цифра с экранной клавиатуры в конец адреса, None стирает последнюю.
@@ -861,14 +798,52 @@ mod tests {
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(e));
     }
 
+    /// После «Найти» клавиатура снова в поле: ошибку в адресе исправляют без лишнего щелчка.
+    #[test]
+    fn seek_returns_the_keyboard() {
+        let mut app = computer("Аня", 1, &Shelf::at(std::env::temp_dir().join("night-siege-seek")));
+        let fonts = Fonts { head: default(), text: default(), hand: default(), touch: false };
+        app.world_mut().commands().spawn(Node::default()).with_children(|p| field(p, &fonts, Field::Address, "", 280.0));
+        app.insert_resource(fonts).init_resource::<InputFocus>().add_observer(seek);
+        app.world_mut().flush();
+        app.world_mut().trigger(Seek);
+        let mut q = app.world_mut().query::<(Entity, &Field)>();
+        let e = q.single(app.world()).unwrap().0;
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(e));
+    }
+
+    /// Пока кнопка мыши нажата, пункты не пересобираются: иначе нажатие терялось бы.
+    #[test]
+    fn list_waits_for_the_mouse() {
+        let mut app = computer("Аня", 1, &Shelf::at(std::env::temp_dir().join("night-siege-hold")));
+        app.insert_resource(Fonts { head: default(), text: default(), hand: default(), touch: false }).init_resource::<ButtonInput<MouseButton>>().init_resource::<Touches>().add_systems(Update, write);
+        let list = app.world_mut().spawn((Body::List, Node::default())).id();
+        let rows = |app: &App| app.world().get::<Children>(list).map_or(0, |c| c.len());
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.update();
+        assert_eq!(rows(&app), 0);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().release(MouseButton::Left);
+        app.update();
+        assert_eq!(rows(&app), 1);
+    }
+
+    #[test]
+    fn farewell_tells_how_to_return() {
+        for why in [net::Why::Closed, net::Why::Silent] {
+            assert!(farewell(why, false).contains("войдите в его лобби"));
+            assert_eq!(farewell(why, true), why.to_string());
+        }
+        assert_eq!(farewell(net::Why::World, false), net::Why::World.to_string());
+    }
+
     /// G доходит до сервера: топор из рук ложится на землю, и в сумке его больше нет.
     #[test]
     fn drop_key_puts_the_axe_down() {
         let rules = Rules::standard();
         let setup = Setup::new(1, &rules);
         let mut g = sim::Game::start(setup, rules).unwrap();
-        g.players[0].put(sim::Item::Axe, 1, Some(sim::Thing::new(sim::Item::Axe)));
-        g.players[0].weapon = Some(sim::Item::Axe);
+        g.players[0].strip();
+        g.players[0].put(sim::Item::Axe, 1, None);
         g.players[0].put(sim::Item::Can, 3, None);
         let once = std::sync::Mutex::new(Some(g));
         let hosting = net::Hosting { setup, resume: Some(net::Resume { seats: vec![], open: std::sync::Arc::new(move |_| once.lock().unwrap().take().ok_or("партию уже забрали".into())) }), ..default() };
@@ -894,7 +869,8 @@ mod tests {
         // Мусор: консервов не остаётся ни в сумке, ни на земле.
         let (can, lying) = (sim::Item::Can as usize, s.now().drops.len());
         assert_eq!(s.now().me.bag[can], 3);
-        ctl.scrap(sim::Item::Can, 3);
+        let from = s.find(sim::Item::Can).unwrap();
+        ctl.order(crate::input::Order::Scrap(from, sim::Item::Can, 3));
         for _ in 0..30 {
             s.step(0.016, ctl.take(0.016));
             std::thread::sleep(Duration::from_millis(16));
@@ -906,7 +882,7 @@ mod tests {
     #[test]
     fn keys_move_the_player() {
         let setup = Setup::new(1, &Rules::standard());
-        let hosting = keeper::hosting("Один", setup, &Brain::default(), false, None, Shelf::at(std::env::temp_dir().join("night-siege-keys")), &Shared::default());
+        let hosting = keeper::hosting("Один", setup, false, None, Shelf::at(std::env::temp_dir().join("night-siege-keys")), &Shared::default());
         let mut c = Client::solo("Один", hosting).unwrap();
         let t = Instant::now();
         while !(c.phase() == net::Phase::Playing && c.view().time > 0.0) {
@@ -940,7 +916,7 @@ mod tests {
 
     /// Меню одного компьютера без окна: связь, лобби и загрузка, как в игре.
     fn computer(name: &str, id: u64, shelf: &Shelf) -> App {
-        let l = Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.into(), id, told: None, news: String::new(), ticket: None, brain: Brain::default(), probe: default(), shelf: shelf.clone(), report: default() };
+        let l = Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.into(), id, told: None, news: String::new(), ticket: None, shelf: shelf.clone(), report: default() };
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin)).insert_state(Phase::Menu).insert_resource(l).insert_resource(Menu::new(5)).add_systems(Update, drive);
         app
@@ -1015,7 +991,10 @@ mod tests {
         let now = client(&all[1]).view().me.p;
         assert!((0..3).all(|i| (was[i] - now[i]).abs() < 0.5), "{was:?} и {now:?}");
         assert!(client(&all[1]).view().time > 3.0, "время идёт дальше");
-        drop(all);
+        // В титрах у каждого своё имя, а не «Игрок 2».
+        let s = Session::net(lobby(&mut all[1]).client.take().unwrap());
+        assert_eq!((s.now().name(0), s.now().name(1)), ("Аня".into(), "Боря".into()));
+        drop((s, all));
         assert_eq!(shelf.list().unwrap().len(), 1, "та же ячейка");
         std::fs::remove_dir_all(&dir).unwrap();
     }

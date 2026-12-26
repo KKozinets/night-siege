@@ -5,7 +5,8 @@ use crate::{
     keys::{Action, cap},
     player::{Eye, camera},
     plan::{self, Label, SIDE, Street},
-    quality::Quality,
+    marks::Focus,
+    quest::{Escape, Spot},
     session::{Person, Session, View},
     ui::*,
 };
@@ -19,7 +20,7 @@ use bevy::{
 };
 use citygen::Size;
 use sim::MAX_PLAYERS;
-use world::{NX, cell};
+use world::{Cell, NX, cell};
 
 /// Сторона окна карты и его место на образце 1920×1080. Под пальцы — сторона и отступ справа, где стоит кнопка «Закрыть».
 const FIELD: f32 = 960.0;
@@ -47,7 +48,7 @@ const HALO: Color = Color::srgba(0.92, 0.885, 0.795, 0.75);
 
 /// Какой кусок мира в окне карты: середина и ширина, блоков.
 #[derive(Resource, Clone, Copy, PartialEq, Debug)]
-struct Look {
+pub struct Look {
     mid: Vec2,
     wide: f32,
     /// Сторона окна карты, точек.
@@ -70,11 +71,20 @@ impl Look {
         Look { wide, side: self.side, mid: self.mid.clamp(Vec2::splat(wide / 2.0), Vec2::splat(NX as f32 - wide / 2.0)) }
     }
     /// Точек на блок.
-    fn scale(&self) -> f32 {
+    pub fn scale(&self) -> f32 {
         self.side / self.wide
     }
+    /// Сторона окна карты, точек.
+    pub fn side(&self) -> f32 {
+        self.side
+    }
+    /// Только эти места, с полем вокруг.
+    fn on(all: impl Iterator<Item = Vec2>, side: f32) -> Self {
+        let (a, b) = all.fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(p), b.max(p)));
+        Look { mid: (a + b) / 2.0, wide: (b - a).max_element() + 3.0 * ROOM, side }.fit()
+    }
     /// Место на окне карты.
-    fn place(&self, p: Vec2) -> Vec2 {
+    pub fn place(&self, p: Vec2) -> Vec2 {
         (p - self.mid) * self.scale() + self.side / 2.0
     }
     /// Крупнее в `k` раз; то, что под курсором, остаётся на месте. `at` — от середины окна, в долях его ширины.
@@ -94,7 +104,7 @@ struct Chart {
 #[derive(Component)]
 struct Sheet;
 #[derive(Component)]
-struct Field;
+pub struct Field;
 /// Картинка города.
 #[derive(Component)]
 struct Town;
@@ -169,8 +179,9 @@ fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
             p.spawn(title(&f, t!("map.title")));
             page(p, &f, Node { width: px(f.pick(RIGHT - LEFT - 60.0, 420.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(28.0, 14.0)), ..at(f.left(), f.body()) }, People, |_| {});
             // Под пальцы столбец людей листают до низа, а слова стоят справа от карты, под «Закрыть».
-            let words = if f.touch { Node { right: px(24), top: px(124), width: px(200), ..default() } } else { Node { left: px(f.left()), bottom: px(TOP), ..column(14.0) } };
+            let words = if f.touch { Node { right: px(24), top: px(124), width: px(200), ..column(14.0) } } else { Node { left: px(f.left()), bottom: px(TOP), ..column(14.0) } };
             p.spawn(Node { position_type: PositionType::Absolute, ..words }).with_children(|p| {
+                p.spawn((crate::marks::Legend, Node { flex_wrap: FlexWrap::Wrap, row_gap: px(f.pick(12.0, 8.0)), ..row(10.0) }));
                 if f.touch {
                     p.spawn(text(&f, t!("map.touch_help"), 25.0, DIM));
                     return;
@@ -189,7 +200,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
             p.spawn((Field, RelativeCursorPosition::default(), Node { overflow: Overflow::clip(), ..place })).with_children(|p| {
                 p.spawn((Town, Node { position_type: PositionType::Absolute, ..default() }, ImageNode { image_mode: NodeImageMode::Stretch, ..default() }));
                 for k in 0..MAX_PLAYERS {
-                    p.spawn((Plate(k), ZIndex(2), Node { position_type: PositionType::Absolute, height: px(plate(&f)), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(INK.with_alpha(0.86)), children![(text(&f, "", 22.0, BONE), TextLayout::no_wrap())]));
+                    p.spawn((Plate(k), ZIndex(2), Node { position_type: PositionType::Absolute, height: px(plate(&f)), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(INK), children![(text(&f, "", 22.0, BONE), TextLayout::no_wrap())]));
                 }
                 for k in 0..MAX_PLAYERS {
                     p.spawn((Node { position_type: PositionType::Absolute, ..default() }, UiTransform::from_translation(Val2::percent(-50, -50)), Pin(k), ZIndex(3))).with_children(|p| arrow(p, &a, PIN, BONE, Point(MAX_PLAYERS + k)));
@@ -200,7 +211,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, a: Res<Arrow>) {
     commands.spawn((Over, full(), FocusPolicy::Pass, GlobalZIndex(1), Visibility::Hidden)).with_children(|p| {
         for k in 0..MAX_PLAYERS {
             p.spawn((Tag(k), Node { position_type: PositionType::Absolute, align_items: AlignItems::Center, ..column(2.0) })).with_children(|p| {
-                p.spawn((Words(k), stencil(&f, "", 21.0, 500, BONE), shade()));
+                p.spawn((Words(k), stencil(&f, "", 21.0, 500, BONE), Node { padding: UiRect::axes(px(8), px(1)), ..default() }, BackgroundColor::default(), shade()));
                 arrow(p, &a, 20.0, BONE, Point(k));
             });
         }
@@ -226,17 +237,25 @@ fn leave(mut town: Single<&mut ImageNode, With<Town>>, mut all: Query<&mut Visib
 }
 
 /// Клавиша карты открывает её и закрывает. Мёртвый тоже может посмотреть, где остальные.
-fn open(acts: Res<ButtonInput<Action>>, f: Res<Fonts>, s: Res<Session>, mut screen: ResMut<Screen>, mut look: ResMut<Look>, mut was: Local<Screen>) {
+fn open(acts: Res<ButtonInput<Action>>, f: Res<Fonts>, s: Res<Session>, (escape, focus): (Res<Escape>, Res<Focus>), mut screen: ResMut<Screen>, mut look: ResMut<Look>, mut was: Local<Screen>) {
     let v = s.now();
-    if acts.just_pressed(Action::Map) && v.summary.is_none() && !v.me.asleep {
+    if acts.just_pressed(Action::Map) && v.summary.is_none() && v.flight.is_none() && !v.me.asleep {
         *screen = match *screen {
             Screen::Map => Screen::Game,
-            Screen::Game | Screen::Bag | Screen::Journal => Screen::Map,
+            Screen::Game | Screen::Bag | Screen::Journal | Screen::List => Screen::Map,
             other => other,
         };
     }
     if *screen == Screen::Map && *was != Screen::Map {
-        *look = Look::around(s.city().size, v.people.iter().filter(|p| alive(p)).map(flat), f.pick(FIELD, HAND[0]));
+        let side = f.pick(FIELD, HAND[0]);
+        let on = |c: Cell| Vec2::new(c[0] as f32, c[2] as f32);
+        let people = v.people.iter().filter(|p| alive(p)).map(flat);
+        let spots = |of: &dyn Fn(&Spot) -> bool| escape.now.iter().flat_map(|q| &q.spots).filter(|s| of(s)).map(|s| on(s.at)).collect::<Vec<_>>();
+        *look = match focus.0.map(|w| spots(&|s| s.what == w)).filter(|v| !v.is_empty()) {
+            // Просили показать места одной вещи: только они и вы.
+            Some(want) => Look::on(want.into_iter().chain([flat(&v.people[v.k])]), side),
+            None => Look::around(s.city().size, people.chain(spots(&|_| true)).chain(escape.now.iter().flat_map(|q| q.runway).map(on)), side),
+        };
     }
     *was = *screen;
 }
@@ -432,15 +451,18 @@ fn people(mut commands: Commands, s: Res<Session>, chart: Res<Chart>, f: Res<Fon
     *shown = lines;
 }
 
+/// Угол справа внизу, где на телефоне кнопки: метка у края экрана встаёт над ним.
+const BUTTONS: Vec2 = Vec2::new(420.0, 470.0);
+
 /// Где на экране метка: место, куда указывает стрелка (0 — вниз, на голову) и за краем ли она.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Mark {
-    at: Vec2,
-    turn: f32,
-    out: bool,
+pub struct Mark {
+    pub at: Vec2,
+    pub turn: f32,
+    pub out: bool,
 }
 /// `p` — точка относительно глаз: вправо, вверх, назад. `size` — экран, `half` — тангенс половины угла обзора по высоте.
-fn mark(p: Vec3, size: Vec2, half: f32) -> Mark {
+pub fn mark(p: Vec3, size: Vec2, half: f32) -> Mark {
     // Поля: снизу знаки, сообщения и быстрые клавиши.
     let (low, high) = (Vec2::new(120.0, 90.0), size - Vec2::new(120.0, 260.0));
     let mid = size / 2.0;
@@ -463,15 +485,19 @@ fn clear(at: Vec2, size: Vec2) -> f32 {
     0.3 + 0.7 * ((at - size / 2.0).length() / 130.0 - 0.4).clamp(0.0, 1.0)
 }
 
-fn tags(s: Res<Session>, eye: Single<&Transform, With<Eye>>, quality: Res<Quality>, window: Single<&Window>, scale: Res<UiScale>, mut tags: Query<(&Tag, &mut Node, &mut UiTransform), Without<Point>>, mut words: Query<(&Words, &mut Text, &mut TextColor, &mut TextShadow)>, mut points: Query<(&Point, &mut UiTransform, &mut ImageNode, &Children), Without<Tag>>, mut fills: Query<&mut ImageNode, Without<Point>>) {
+#[allow(clippy::too_many_arguments)]
+fn tags(s: Res<Session>, f: Res<Fonts>, eye: Single<&Transform, With<Eye>>, rig: Res<crate::player::Rig>, window: Single<&Window>, scale: Res<UiScale>, mut tags: Query<(&Tag, &mut Node, &mut UiTransform), Without<Point>>, mut words: Query<(&Words, &mut Text, &mut TextColor, &mut TextShadow, &mut BackgroundColor)>, mut points: Query<(&Point, &mut UiTransform, &mut ImageNode, &Children), Without<Tag>>, mut fills: Query<&mut ImageNode, Without<Point>>) {
     let v = s.now();
     let size = window.size() / scale.0;
-    let half = (quality.fov() / 2.0).tan();
+    let half = rig.half();
     let marks: [Option<(Mark, Color, f32)>; MAX_PLAYERS] = std::array::from_fn(|k| {
         let p = v.people.get(k).filter(|p| k != v.k && alive(p))?;
         let top = if p.fallen.is_some() || p.prone { 0.9 } else if p.crouch { 1.6 } else { 2.15 };
         let to = eye.rotation.inverse() * (Vec3::from(p.p) + Vec3::Y * top - eye.translation);
-        let m = mark(to, size, half);
+        let mut m = mark(to, size, half);
+        if f.touch && m.out && m.at.x > size.x - BUTTONS.x {
+            m.at.y = m.at.y.min(size.y - BUTTONS.y);
+        }
         let color = if p.fallen.is_some() { ALARM } else { BONE };
         Some((m, color.with_alpha(if m.out { 0.85 } else { clear(m.at, size) }), to.length()))
     });
@@ -483,7 +509,7 @@ fn tags(s: Res<Session>, eye: Single<&Transform, With<Eye>>, quality: Res<Qualit
         // Остриё на голове, у края — серединой.
         shift.set_if_neq(UiTransform::from_translation(Val2::percent(-50, if m.out { -50 } else { -100 })));
     }
-    for (w, mut t, mut c, mut dark) in &mut words {
+    for (w, mut t, mut c, mut dark, mut back) in &mut words {
         let Some((_, color, far)) = at(w.0) else { continue };
         let name = v.name(w.0);
         // Вплотную число только мешает.
@@ -491,6 +517,7 @@ fn tags(s: Res<Session>, eye: Single<&Transform, With<Eye>>, quality: Res<Qualit
         if c.0 != color {
             c.0 = color;
             dark.color.set_alpha(color.alpha() * 0.75);
+            back.0 = INK.with_alpha(color.alpha() * crate::ui::PLATE);
         }
     }
     for (p, mut turn, mut base, kids) in &mut points {
@@ -508,6 +535,10 @@ fn tags(s: Res<Session>, eye: Single<&Transform, With<Eye>>, quality: Res<Qualit
     }
 }
 
+/// Карта этого кадра уже стоит на месте: метки ставят после неё.
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Drawn;
+
 pub fn plugin(app: &mut App) {
     let on_map = |s: Res<Screen>| *s == Screen::Map;
     app.init_resource::<Arrow>()
@@ -516,7 +547,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, setup)
         .add_systems(OnEnter(Phase::Play), enter)
         .add_systems(OnExit(Phase::Play), leave)
-        .add_systems(Update, (open, visible, (steer, town, pins, people).chain().run_if(on_map)).chain().run_if(in_state(Phase::Play)))
+        .add_systems(Update, (open, visible, (steer, town, pins, people).chain().run_if(on_map)).chain().in_set(Drawn).run_if(in_state(Phase::Play)))
         .add_systems(Update, tags.after(camera).run_if(in_state(Phase::Play)));
 }
 

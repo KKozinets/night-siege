@@ -3,6 +3,7 @@
 //! Этаж сначала сплошной, потом в нём вырезают лестницу, квартиры и залы: стены получаются там, где ничего не вырезано.
 //! Тело дома у каждого этажа своё: верхние отступают от улицы или от торца, и на уступе терраса. Спереди к телу
 //! приставляют выступы (`swell`): ризалит, эркер, круглую башенку.
+use crate::chambers::ROOMY;
 use crate::city::*;
 use crate::houses::*;
 use crate::roads;
@@ -147,8 +148,8 @@ impl City {
             Climb::Hall => (4, if d >= 14 { 7 } else { d - 2 }),
         };
         let cv = if kind == Climb::Hall { 1 } else { d - 1 - ch };
-        // Лестница с краю или между двумя сторонами дома, в каждой не уже пяти клеток.
-        let cu = if w >= cw + 14 && self.r.chance(0.85) { self.r.range(7, w - 6 - cw) } else { 1 };
+        // Лестница между двумя сторонами дома, если в каждой встанет просторная квартира, иначе с краю: на этаже одна квартира.
+        let cu = if w >= cw + 19 && self.r.chance(0.8) { self.r.range(9, w - 8 - cw) } else { 1 };
         let core = Core { kind, r: Rect::new(cu, cv, cu + cw - 1, cv + ch - 1) };
         // Над лестницей у края вальма слишком низкая, а в узком доме и пологий скат: на чердак не выйти.
         let look = &Look { top: if cu == 1 && look.top == Top::Hip { Top::Gable } else { look.top }, soft: look.soft && d >= 13, ..*look };
@@ -177,7 +178,8 @@ impl City {
 
         // Как этаж делится на квартиры, одинаково по всей высоте: стены встают друг на друга.
         let split = self.r.range(cu + 1, cu + cw - 1);
-        let tpl = self.r.pick(&[0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 3]);
+        // Чаще по квартире на сторону, в большом доме бывает третья.
+        let tpl = if w * d >= 440 { self.r.pick(&[0, 0, 0, 2, 3]) } else { 0 };
         let over = self.r.chance(0.5);
         // Проезд во двор, в большом доме в два этажа высотой.
         let arch = (floors > 2 && lr >= 9 && nicks[0].is_none() && self.r.chance(0.2)).then(|| (self.r.range(3, 5), if floors > 4 && self.r.chance(0.6) { 2 } else { 1 }));
@@ -274,7 +276,7 @@ impl City {
                         if b - a < 2 {
                             continue;
                         }
-                        let one = wide && s == 1 || self.r.chance(0.5);
+                        let one = wide && s == 1 || !shop[s] || self.r.chance(0.5);
                         units.push(Unit { parts: if some && one { vec![front(a, b), q] } else { vec![front(a, b)] }, shop: shop[s] });
                         if some && !one {
                             units.push(Unit { parts: vec![q], shop: false });
@@ -301,7 +303,7 @@ impl City {
                             add(vec![front(cu, i1), rear(rl, i1)]);
                         }
                     } else {
-                        match if left && right { tpl } else if left || right { [10, 12, 12, 10][tpl as usize] } else { 20 } {
+                        match if left && right { tpl } else if left || right { if w >= 28 { [10, 12, 12, 12][tpl as usize] } else { 10 } } else { 20 } {
                             0 => {
                                 add(if over { vec![whole(i0, lr), mid] } else { vec![whole(i0, lr)] });
                                 add(if over { vec![whole(rl, i1)] } else { vec![whole(rl, i1), mid] });
@@ -332,7 +334,7 @@ impl City {
                     }
                 }
             }
-            units.iter_mut().for_each(|q| q.parts.retain(|r| r.w() >= 3 && r.d() >= 2));
+            units.iter_mut().for_each(|q| q.parts.retain(|r| r.w() >= 3 && r.d() >= 3 && r.w() * r.d() >= ROOMY));
             units.retain(|q| !q.parts.is_empty());
             for h in &halls {
                 self.carve(p, y, *h, &inner);

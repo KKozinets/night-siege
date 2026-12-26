@@ -9,7 +9,8 @@ use crate::{
     Phase,
     input::Captured,
     menu::{Menu, Page},
-    session::{QUICK, Session},
+    belt::QUICK,
+    session::Session,
     settings::Settings,
     ui::*,
 };
@@ -28,29 +29,34 @@ pub enum Action {
     Jump,
     Use,
     Board,
+    Way,
     Light,
     Sleep,
     Look,
     Strike,
+    Aim,
     Throw,
     Reload,
     Blast,
-    Melee,
-    Bow,
-    Gun,
-    Eat,
-    Drink,
-    Heal,
-    Toss,
+    Slot1,
+    Slot2,
+    Slot3,
+    Slot4,
+    Slot5,
+    Slot6,
+    Slot7,
+    Slot8,
+    Slot9,
     Bag,
     Drop,
     Journal,
     Map,
+    List,
 }
 use Action::*;
 
-/// Быстрые клавиши по порядку `Me::quick`.
-pub const SLOTS: [Action; QUICK] = [Melee, Bow, Gun, Eat, Drink, Heal, Toss];
+/// Клавиши ячеек нижнего ряда по порядку.
+pub const SLOTS: [Action; QUICK] = [Slot1, Slot2, Slot3, Slot4, Slot5, Slot6, Slot7, Slot8, Slot9];
 
 /// Клавиша или кнопка мыши.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -60,7 +66,7 @@ pub enum Bind {
 }
 use Bind::{Key, Mouse};
 
-const N: usize = Map as usize + 1;
+const N: usize = List as usize + 1;
 /// Действия по порядку перечисления: имя в файле, название для игрока, обычная клавиша.
 const ALL: [(Action, &str, lang::Key, Bind); N] = [
     (Ahead, "ahead", key!("act.ahead"), Key(KeyCode::KeyW)),
@@ -73,24 +79,29 @@ const ALL: [(Action, &str, lang::Key, Bind); N] = [
     (Jump, "jump", key!("act.jump"), Key(KeyCode::Space)),
     (Use, "use", key!("act.use"), Key(KeyCode::KeyE)),
     (Board, "board", key!("act.board"), Key(KeyCode::KeyB)),
+    (Way, "way", key!("act.way"), Key(KeyCode::KeyX)),
     (Light, "light", key!("act.light"), Key(KeyCode::KeyF)),
     (Sleep, "sleep", key!("act.sleep"), Key(KeyCode::KeyZ)),
     (Look, "look", key!("act.look"), Key(KeyCode::KeyQ)),
     (Strike, "strike", key!("act.strike"), Mouse(MouseButton::Left)),
-    (Throw, "throw", key!("act.throw"), Mouse(MouseButton::Right)),
+    (Aim, "aim", key!("act.aim"), Mouse(MouseButton::Right)),
+    (Throw, "throw", key!("act.throw"), Key(KeyCode::KeyV)),
     (Reload, "reload", key!("act.reload"), Key(KeyCode::KeyR)),
     (Blast, "blast", key!("act.blast"), Key(KeyCode::KeyT)),
-    (Melee, "melee", key!("act.melee"), Key(KeyCode::Digit1)),
-    (Bow, "bow", key!("act.bow"), Key(KeyCode::Digit2)),
-    (Gun, "gun", key!("act.gun"), Key(KeyCode::Digit3)),
-    (Eat, "eat", key!("act.eat"), Key(KeyCode::Digit4)),
-    (Drink, "drink", key!("act.drink"), Key(KeyCode::Digit5)),
-    (Heal, "heal", key!("act.heal"), Key(KeyCode::Digit6)),
-    (Toss, "toss", key!("act.toss"), Key(KeyCode::Digit7)),
+    (Slot1, "slot1", key!("act.slot1"), Key(KeyCode::Digit1)),
+    (Slot2, "slot2", key!("act.slot2"), Key(KeyCode::Digit2)),
+    (Slot3, "slot3", key!("act.slot3"), Key(KeyCode::Digit3)),
+    (Slot4, "slot4", key!("act.slot4"), Key(KeyCode::Digit4)),
+    (Slot5, "slot5", key!("act.slot5"), Key(KeyCode::Digit5)),
+    (Slot6, "slot6", key!("act.slot6"), Key(KeyCode::Digit6)),
+    (Slot7, "slot7", key!("act.slot7"), Key(KeyCode::Digit7)),
+    (Slot8, "slot8", key!("act.slot8"), Key(KeyCode::Digit8)),
+    (Slot9, "slot9", key!("act.slot9"), Key(KeyCode::Digit9)),
     (Bag, "bag", key!("act.bag"), Key(KeyCode::Tab)),
     (Drop, "drop", key!("act.drop"), Key(KeyCode::KeyG)),
     (Journal, "journal", key!("act.journal"), Key(KeyCode::KeyJ)),
     (Map, "map", key!("act.map"), Key(KeyCode::KeyM)),
+    (List, "list", key!("act.list"), Key(KeyCode::KeyL)),
 ];
 
 impl Action {

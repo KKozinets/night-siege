@@ -156,6 +156,12 @@ pub struct City {
     /// Записки в ящиках: текст и место, о котором речь.
     pub notes: Map<Cell, (String, Option<Cell>)>,
     pub nests: Vec<Cell>,
+    /// По домам: запертые квартиры и места, где может лежать ключ.
+    pub hiding: Vec<crate::Hiding>,
+    /// Проёмы, которые откроет только взрывчатка.
+    pub sealed: Vec<Cell>,
+    /// Ящики за ними и за железными дверями на замке: ничего, без чего не обойтись, туда не кладут.
+    pub guarded: Set<Cell>,
     /// Ворота в карантинной стене на концах шоссе.
     pub gates: Vec<Cell>,
     /// Что клиент дорисовывает поверх блоков: вещь, её клетка и куда она смотрит (0 север, 1 юг, 2 запад, 3 восток).
@@ -164,6 +170,8 @@ pub struct City {
     pub cars: Vec<Auto>,
     /// Следы катастрофы: что случилось и где. Клетка — ящик, который там стоит.
     pub events: Vec<(crate::Event, Cell)>,
+    /// Лётное поле войсковой части: самолёт, полоса и всё, что нужно для побега.
+    pub field: crate::Field,
     pub(crate) river: Vec<i32>,
     /// Расстояние до воды, не больше 60; 0 в воде.
     shore: Vec<u8>,
@@ -275,7 +283,7 @@ impl City {
     pub fn sized(seed: u64, size: Size) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, size, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], gates: vec![], fittings: vec![], cars: vec![], events: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], shops: vec![], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
+        let mut c = City { w, size, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], hiding: vec![], sealed: vec![], guarded: Set::default(), gates: vec![], fittings: vec![], cars: vec![], events: vec![], field: crate::Field::default(), river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], shops: vec![], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
         let river = River { base: C as f32 + (c.r.range(NX * 2 / 5, NX * 3 / 5) - C) as f32 * size.scale(), p: [c.r.f() * 6.3, c.r.f() * 6.3] };
         let bones = Bones::new(&mut c.r, &river, size);
         c.plan.enclose(&bones.ring);
@@ -300,6 +308,10 @@ impl City {
         c.bloom();
         c.signs();
         c.bars();
+        c.apart(1, 0, City::locks);
+        c.relics(&base);
+        c.tops();
+        c.scenes();
         // Разметка стройки больше не нужна.
         (c.built, c.busy) = (vec![], vec![]);
         c.plan.fold();
@@ -328,11 +340,14 @@ impl City {
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
         // built, busy, shops, sides, rich и parks нужны только стройке, дальше их никто не читает.
-        let City { w: _, size, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, gates, fittings, cars, events, river, shore, built: _, plan, busy: _, shops: _, sides: _, parks: _, core, theme, last: _, r } = self;
+        let City { w: _, size, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, hiding, sealed, guarded, gates, fittings, cars, events, field, river, shore, built: _, plan, busy: _, shops: _, sides: _, parks: _, core, theme, last: _, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
         (boxes, flats, places, blocks, grade, bridges, spans, start, car).hash(d);
-        (nests, gates, fittings, cars, events, river, shore, core, theme, r.0).hash(d);
+        (nests, gates, fittings, cars, events, field, river, shore, core, theme, r.0).hash(d);
+        let mut guarded: Vec<_> = guarded.iter().collect();
+        guarded.sort();
+        (hiding, sealed, guarded).hash(d);
         plan.digest(d);
         // У обычного города сверка прежняя.
         if *size != Size::default() {
@@ -429,7 +444,7 @@ impl City {
             let (x, z, r) = (self.r.range(40, NX - 40), self.r.range(40, NZ - 40), self.r.range(14, 34));
             let out = x + r + 14 < a || x - r - 14 > e || z + r + 14 < a || z - r - 14 > e;
             let road = hx.iter().any(|h| (h - x).abs() < r + 16) || hz.iter().any(|h| (h - z).abs() < r + 16);
-            let farm = farms.iter().chain([&base.r, &base.road]).any(|f| x + r + 8 > f.x0 && x - r - 8 < f.x1 && z + r + 8 > f.z0 && z - r - 8 < f.z1);
+            let farm = farms.iter().chain(&base.lands()).any(|f| x + r + 8 > f.x0 && x - r - 8 < f.x1 && z + r + 8 > f.z0 && z - r - 8 < f.z1);
             if !out || road || farm || lakes >= 7 {
                 continue;
             }
@@ -583,7 +598,7 @@ impl City {
                 break;
             }
             let (x, z) = (self.r.range(12, NX - 26), self.r.range(12, NZ - 26));
-            let r = Rect::new(x, z, x + self.r.range(8, 11), z + self.r.range(8, 10));
+            let r = Rect::new(x, z, x + self.r.range(10, 13), z + self.r.range(9, 12));
             let near = Rect::new(r.x0 - 3, r.z0 - 3, r.x1 + 3, r.z1 + 3);
             if (x > a - 16 && x < e + 4 && z > a - 16 && z < e + 4) || !self.free(near) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| base.near(x, z, 8))) || (near.x0..=near.x1).any(|x| (near.z0..=near.z1).any(|z| self.w.get([x, G, z]) != B::Grass)) {
                 continue;
@@ -609,6 +624,10 @@ impl City {
                     continue;
                 }
                 let (x, z) = (x + self.r.range(0, 3), z + self.r.range(0, 3));
+                // Сюда оттащат хлам с полосы. Над самой полосой ветвей нет.
+                if self.field.junk.iter().any(|j| j.aside(2).has(x, z)) || base.near(x, z, 4) {
+                    continue;
+                }
                 let t = self.ground_at(x, z);
                 let clear = (-1..=1).all(|a| (-1..=1).all(|b| self.w.get([x + a, t + 1, z + b]).pass() && !matches!(self.w.get([x + a, t + 3, z + b]), B::Log)));
                 if !matches!(self.w.get([x, t, z]), B::Grass | B::Moss) || !clear || self.wet(x, z, 2) || self.by_door(x, t + 1, z, 2) {
@@ -654,11 +673,11 @@ impl City {
     fn lots(&mut self, r: Rect, face: u8, street: &str) {
         {
             let mut u = 0;
-            while r.w() - u >= 16 {
+            while r.w() - u >= 18 {
                 // Чем богаче посёлок, тем шире участки.
-                let mut w = [self.r.range(16, 20), self.r.range(17, 23), self.r.range(21, 27)][self.rich.min(2) as usize].min(r.w() - u);
-                if r.w() - u - w < 16 {
-                    w = (r.w() - u).min(26);
+                let mut w = [self.r.range(18, 23), self.r.range(20, 26), self.r.range(24, 30)][self.rich.min(2) as usize].min(r.w() - u);
+                if r.w() - u - w < 18 {
+                    w = (r.w() - u).min(29);
                 }
                 let lot = Rect::new(r.x0 + u, r.z0, r.x0 + u + w - 1, r.z1);
                 if self.free(lot) {
@@ -674,6 +693,9 @@ impl City {
         self.apart(lot.x0, lot.z0, |c| c.settle_lot(lot, face, street));
     }
     fn settle_lot(&mut self, lot: Rect, face: u8, street: &str) {
+        if self.odd_house(lot, face, street) {
+            return;
+        }
         let p = Pen::new(lot, face);
         let (lw, ld) = if face < 2 { (lot.w(), lot.d()) } else { (lot.d(), lot.w()) };
         let rich = self.rich.min(2) as usize;
@@ -688,9 +710,9 @@ impl City {
         self.last = style;
         let big = i32::from(style == Villa::Manor);
         let (w, d) = match rich {
-            0 => (self.r.range(11, 14), self.r.range(10, 12)),
-            2 => (self.r.range(14 + big, 20 + big), self.r.range(12, 16)),
-            _ => (self.r.range(11 + 2 * big, 17 + big), self.r.range(10 + big, 15)),
+            0 => (self.r.range(13, 16), self.r.range(11, 14)),
+            2 => (self.r.range(17 + big, 23 + big), self.r.range(14, 18)),
+            _ => (self.r.range(14 + 2 * big, 20 + big), self.r.range(12 + big, 17)),
         };
         let (w, d) = (w.min(lw - 3), d.min(ld - 7));
         // Богатый дом стоит дальше от улицы, если участок глубокий.
@@ -744,6 +766,40 @@ impl City {
             }
             n += 1;
             self.flats.insert([x, y, z], n);
+        }
+    }
+
+    // ---------- Верх лестниц ----------
+
+    /// Последняя ступень каждого марша. Марш в три ступени кончается на блок ниже пола следующего этажа, поэтому крайняя
+    /// клетка пола над ним тоже ступень. Для ходьбы ничего не меняется: ступень такой же твёрдый блок.
+    fn tops(&mut self) {
+        // Коврик, стул или цветы на последней ступени не нужны: они остались бы висеть над ней.
+        let minor = |b: B| matches!(b, B::Air | B::Flowers | B::Crop | B::Mat | B::Chair | B::Puddle);
+        let mut last = vec![];
+        for z in 1..NZ - 1 {
+            for x in 1..NX - 1 {
+                let col = self.w.column(x, z);
+                for y in 1..NY - 3 {
+                    if col[y as usize] != B::Stair {
+                        continue;
+                    }
+                    for (d, e) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let t = [x + d, y + 1, z + e];
+                        let b = self.w.get(t);
+                        let ground = b.floor() || ground::soil(b).is_some() || matches!(b, B::Roof | B::RoofR | B::Slime | B::Burnt | B::Wood | B::WoodD | B::Metal);
+                        if ground && self.w.get([x - d, y - 1, z - e]) == B::Stair && minor(self.w.get([t[0], t[1] + 1, t[2]])) && self.w.get([t[0], t[1] + 2, t[2]]) == B::Air && !self.notes.contains_key(&[t[0], t[1] + 1, t[2]]) {
+                            last.push(t);
+                        }
+                    }
+                }
+            }
+        }
+        for [x, y, z] in last {
+            self.w.put(x, y, z, B::Stair);
+            self.w.put(x, y + 1, z, B::Air);
+            // Под убранным ковриком ключа уже нет.
+            self.hiding.iter_mut().flat_map(|h| &mut h.locked).filter(|l| l.mat == Some([x, y + 1, z])).for_each(|l| l.mat = None);
         }
     }
 

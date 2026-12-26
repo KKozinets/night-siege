@@ -13,6 +13,7 @@ fn main() {
     println!("cargo::rerun-if-changed={}", root.display());
     let mut bad = vec![];
     let ru = read(&root.join(MAIN), &mut bad);
+    bad.extend(odd_forms(&ru));
     assert!(bad.is_empty(), "lang/{MAIN}: {}", bad.join("; "));
     let mut others: Vec<(String, Texts)> = vec![];
     for dir in std::fs::read_dir(&root).expect("папка lang").flatten().map(|d| d.path()).filter(|p| p.is_dir() && !p.ends_with(MAIN)) {
@@ -27,6 +28,7 @@ fn main() {
                 _ => {}
             }
         }
+        wrong.extend(odd_forms(&t));
         bad.extend(wrong.into_iter().map(|w| format!("lang/{code}: {w}")));
         others.push((code, t));
     }
@@ -112,10 +114,20 @@ fn clean(v: &str) -> String {
 
 /// Имена вставок `{имя}` по алфавиту, без повторов.
 fn slots(v: &str) -> Vec<&str> {
-    let mut all: Vec<&str> = v.split('{').skip(1).filter_map(|p| p.split_once('}')).map(|p| p.0).collect();
+    let mut all: Vec<&str> = v.split('{').skip(1).filter_map(|p| p.split_once('}')).map(|p| p.0.split(':').next().unwrap_or(p.0)).collect();
     all.sort_unstable();
     all.dedup();
     all
+}
+/// Сколько форм у слова при числе, по правилу языка. None: такого правила нет.
+fn forms(t: &Texts) -> Option<usize> {
+    [("slavic", 3), ("one", 2), ("none", 1)].into_iter().find(|r| t.get("lang.plural").is_some_and(|p| p == r.0)).map(|r| r.1)
+}
+/// Слова при числе `{n:день|дня|дней}`, где форм не столько, сколько нужно языку.
+fn odd_forms(t: &Texts) -> Vec<String> {
+    let Some(want) = forms(t) else { return vec!["lang.plural: нужно slavic, one или none".into()] };
+    let wrong = |v: &str| v.split('{').skip(1).filter_map(|p| p.split_once('}')?.0.split_once(':')).any(|p| p.1.split('|').count() != want);
+    t.iter().filter(|(_, v)| wrong(v)).map(|(k, _)| format!("{k}: форм слова должно быть {want}")).collect()
 }
 fn slots_closed(v: &str) -> bool {
     v.matches('{').count() == v.matches('}').count()

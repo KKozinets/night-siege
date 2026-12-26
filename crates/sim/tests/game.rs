@@ -6,7 +6,6 @@ use world::{B, Cell, mid};
 fn rules_load() {
     let r = Rules::standard();
     assert_eq!(r.items.len(), ITEMS);
-    assert!(r.locks.last().unwrap().tool.is_none());
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
     assert!(Rules::load(&dir).is_ok());
 }
@@ -62,7 +61,7 @@ fn setup_limits() {
     let r = Rules::standard();
     let s = setup(1);
     assert!(s.check(&r).is_ok());
-    assert!(!s.escape, "побег по умолчанию выключен");
+    assert_eq!(s.aim, Aim::Plane, "обычная партия про самолёт");
     for bad in [Setup { day: 1.0, ..s }, Setup { day: f32::NAN, ..s }, Setup { density: 50.0, ..s }, Setup { density: 0.0, ..s }] {
         assert!(bad.check(&r).is_err(), "{bad:?}");
         assert!(Game::start(bad, r.clone()).is_err());
@@ -110,8 +109,8 @@ fn escape_is_off_unless_asked() {
     let car = [Item::Key, Item::Battery, Item::Fuel];
     let hold = start(setup(3));
     assert!(car.iter().all(|&i| !has(&hold, i)), "без побега деталей машины в городе нет");
-    assert!(hold.players[0].log.iter().any(|l| l.1 == hold.goal()), "цель названа в начале партии");
-    let escape = start(Setup { escape: true, ..setup(3) });
+    assert!(hold.players[0].log.iter().any(|l| hold.goal().wrote(&l.1)), "цель названа в начале партии");
+    let escape = start(Setup { aim: Aim::Car, ..setup(3) });
     assert!(car.iter().all(|&i| has(&escape, i)));
     assert_ne!(hold.goal(), escape.goal());
 }
@@ -120,11 +119,11 @@ fn escape_is_off_unless_asked() {
 #[test]
 fn car_works_only_in_escape() {
     for escape in [true, false] {
-        let mut g = start(Setup { escape, ..setup(3) });
+        let mut g = start(Setup { aim: if escape { Aim::Car } else { Aim::Hold }, ..setup(3) });
         g.horde.bodies.clear();
         let (car, need) = (g.c.car, g.rules.car.clone());
         for (i, n) in need {
-            g.players[0].bag[i as usize] = n;
+            g.players[0].put(i, n, None);
         }
         // Встать рядом с машиной и смотреть на неё.
         let at = [car[0] as f32 - 0.8, car[1] as f32, car[2] as f32 + 1.5];
@@ -215,4 +214,24 @@ fn door_opens_from_the_ladder() {
     g.players[0].pitch = 0.0;
     g.players[0].yaw = world::math::atan2(-side.0 as f32, -side.1 as f32);
     assert_eq!(g.target(0).map(|t| t.1), Some(B::Door), "лестница у {at:?}");
+}
+
+/// С верха лестницы шагают на уступ рядом: иначе у бортика крыши или края подвала человек висел бы на месте.
+#[test]
+fn ladder_top_leads_onto_a_ledge() {
+    let mut g = Game::new(5);
+    g.horde.bodies.clear();
+    let at = world::cell(g.players[0].p);
+    // Чистое место: пол, лестница в три блока и рядом стена той же высоты.
+    for x in -2..=2 {
+        for z in -2..=2 {
+            g.c.w.put(at[0] + x, at[1] - 1, at[2] + z, B::Concrete);
+            (0..7).for_each(|y| g.c.w.put(at[0] + x, at[1] + y, at[2] + z, if y < 4 && z < 0 { B::Concrete } else { B::Air }));
+        }
+    }
+    (0..3).for_each(|y| g.c.w.put(at[0], at[1] + y, at[2], B::Ladder));
+    g.players[0].p = mid(at);
+    (0..80).for_each(|_| g.step(0.05, &[Input { go: [0.0, 1.0], ..Default::default() }]));
+    let p = g.players[0].p;
+    assert!(p[1] >= at[1] as f32 + 4.0 && p[2] < at[2] as f32, "залез на {p:?}, лестница у {at:?}");
 }

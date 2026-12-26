@@ -4,7 +4,6 @@
 //! не быстрее бега человека (через реку только по мостам или вплавь, медленно), тают там, где смотрят тела и где
 //! прошёл обыск, и стягиваются к месту, откуда пришла весть. Настоящего положения людей здесь нет: на вход идут
 //! только события и собственные тела (`View`). Всё считается по игровому времени и одинаково на любой машине.
-use lang::t;
 use crate::habits::{Habits, passages};
 use crate::view::View;
 use citygen::{City, Kind, Rect};
@@ -88,8 +87,14 @@ pub struct Heard {
     pub at: Cell,
 }
 
+/// Как в отметках назван шум: остальное — следы и трупы.
+pub(crate) const NOISE: &str = "шум";
 /// Дальше стольких клеток ошибки уже не ясно, в каком доме шумели.
 const SURE: f32 = 7.0;
+/// Нашли в соседнем доме не позже чем через столько секунд — туда он ушёл, не выходя на улицу.
+const SLIP: f32 = 240.0;
+/// С такой вероятности шум в доме улей приписывает человеку, а не городу.
+const SELF: f32 = 0.2;
 /// При такой вероятности встретить человека рядом с шумом улей верит ему наполовину.
 const CITY: f32 = 0.01;
 
@@ -109,7 +114,7 @@ pub struct Knowledge {
     near: Vec<Vec<usize>>,
     /// От и до скольких клеток по каждой оси тянется город.
     #[serde(skip)]
-    town: std::ops::Range<i32>,
+    pub(crate) town: std::ops::Range<i32>,
     pub fields: Vec<Field>,
     /// Когда здание обыскали целиком.
     pub searched: Vec<Option<f32>>,
@@ -267,10 +272,18 @@ impl Knowledge {
         };
         match e {
             Event::Sight { who, at, .. } => {
+                let site = self.site_at(*at);
+                let was = self.fields[*who].seen.filter(|s| t - s.t < SLIP).and_then(|s| self.site_at(s.at));
+                if let (Some(a), Some(b)) = (was, site) {
+                    self.habits.slips += u32::from(self.links[a].iter().any(|l| l.0 == b));
+                }
                 self.point(*who, *at, t);
                 self.fields[*who].seen = Some(Contact { t, at: *at, dir: [0.0; 2], now: true });
-                let house = self.site_at(*at).map(|i| (self.sites[i].kind, self.sites[i].floors));
-                self.habits.meet(house, *at, t);
+                self.habits.meet(site.map(|i| (self.sites[i].kind, self.sites[i].floors)), *at, t);
+                match site {
+                    Some(i) => self.habits.home(i, t),
+                    None => self.habits.road(*at, t),
+                }
             }
             Event::Lost { who, at, dir } => {
                 self.point(*who, *at, t);
@@ -279,7 +292,7 @@ impl Knowledge {
             // Громкий звук мог быть и приманкой, поэтому верят ему не до конца.
             Event::Noise { quiet, at, err, .. } => {
                 if !quiet {
-                    mark(*at, t!("trace.noise"));
+                    mark(*at, NOISE);
                     if let Some(site) = self.site_at(*at).filter(|_| *err <= SURE) {
                         let h = Heard { t, site, at: *at };
                         self.heard = Some(h);
@@ -288,8 +301,18 @@ impl Knowledge {
                 }
                 // Мог шуметь и сам город. Чем меньше шансов, что человек успел туда дойти, тем меньше веры.
                 let r = err + 12.0;
+                // Шаги в доме, где он и так скорее всего: он там живёт.
+                if let Some(i) = self.site_at(*at).filter(|&i| *err <= SURE && self.fields.iter().any(|f| f.inn[i] > SELF)) {
+                    self.habits.home(i, t);
+                }
                 let there = self.fields.iter().map(|f| self.within(f, mid(*at), r + 40.0)).fold(0.0, f32::max);
                 self.hint(t, *at, r, if *quiet { 0.6 } else { 0.8 } * there / (there + CITY));
+            }
+            Event::Motor { at, on } => {
+                if *on {
+                    mark(*at, "завели самолёт");
+                    self.hint(t, *at, 12.0, 0.9);
+                }
             }
             // Когда человек оставил след, неизвестно: он мог уйти далеко.
             Event::Trace { at, what, .. } => {
@@ -297,18 +320,18 @@ impl Knowledge {
                 self.hint(t, *at, 60.0, 0.5);
             }
             Event::Silent { at, .. } => {
-                mark(*at, t!("trace.killed"));
+                mark(*at, "здесь убили тело");
                 self.hint(t, *at, 12.0, 0.9);
             }
             Event::Corpse { at, age, .. } => {
-                mark(*at, t!("trace.corpse"));
+                mark(*at, "труп нашего тела");
                 self.hint(t, *at, (age * 3.0).clamp(12.0, 150.0), if *age < 40.0 { 0.85 } else { 0.5 });
             }
             Event::Done { search: true, place: Some(p), g, .. } if floors.get(*g).copied().flatten().is_none() => {
                 self.searched[*p] = Some(t);
                 self.habits.checked(*p, t);
             }
-            Event::Done { .. } => {}
+            Event::Done { .. } | Event::Fled { .. } => {}
         }
     }
 
@@ -426,7 +449,7 @@ impl Knowledge {
     fn look(&mut self, v: &View, k: usize) {
         let light = 0.35 + 0.65 * v.sun;
         let f = &mut self.fields[k];
-        for b in v.horde.bodies.iter().filter(|b| b.alive()) {
+        for b in v.horde.bodies.iter().filter(|b| b.alive() && !b.asleep) {
             let c = cell(b.p);
             let s = slot(c[0], c[2]);
             match self.near[s].iter().copied().find(|&i| self.sites[i].r.has(c[0], c[2])) {
@@ -471,6 +494,7 @@ impl Knowledge {
             && self.fields.len() <= humans
             && self.fields.iter().all(|f| f.out.len() == N * N && f.reach.len() == N * N && f.inn.len() == n)
             && self.left.iter().flatten().all(|l| l.0 < n)
+            && self.habits.fits(n)
             && self.heard.is_none_or(|h| h.site < n);
         if !fits {
             return Err("память улья не подходит к этой партии".into());

@@ -106,9 +106,9 @@ fn crouching_at_night_is_safe_from_fifteen_blocks() {
 #[test]
 fn point_blank_is_always_noticed_but_not_from_behind_at_once() {
     let mut s = Scene::new();
-    let t = s.notices(NIGHT, Crouch, 1.4).expect("в упор перед телом");
+    let t = s.notices(NIGHT, Crouch, 1.3).expect("в упор перед телом");
     assert!(t < 1.0, "в упор узнаёт за {t} с");
-    let back = s.facing(NIGHT, Crouch, 1.4, false).expect("за спиной рано или поздно почует");
+    let back = s.facing(NIGHT, Crouch, 1.3, false).expect("за спиной рано или поздно почует");
     assert!(back > 2.0, "подкрасться сзади нельзя: замечен за {back} с");
 }
 

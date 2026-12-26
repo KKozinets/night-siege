@@ -41,7 +41,10 @@ fn field(at: &[(f32, f32)]) -> Game {
         // Спиной к игроку: он стоит с юга.
         b.yaw = 0.0;
     }
-    g.players[0].put(Item::Jacket, 1, None);
+    // Карманы пусты: вещи каждая проверка даёт сама.
+    let me = &mut g.players[0];
+    me.strip();
+    me.put(Item::Jacket, 1, None);
     g
 }
 /// Взгляд на точку на высоте h над ногами тела.
@@ -56,7 +59,8 @@ fn look(e: V3, p: V3) -> Input {
 fn armed(g: &mut Game, w: Item, ammo: Item, n: u32) {
     give(g, w, 1);
     give(g, ammo, n);
-    g.players[0].weapon = Some(w);
+    g.players[0].wield(w, None);
+    g.players[0].swing = 0.0;
     run(g, 0.1, Input::default());
     g.step(DT, &[Input { reload: true, ..Default::default() }]);
     run(g, 8.0, Input::default());
@@ -64,6 +68,13 @@ fn armed(g: &mut Game, w: Item, ammo: Item, n: u32) {
 fn hit(g: &mut Game, i: Input) {
     g.step(DT, &[i]);
     g.step(DT, &[Input { attack: true, ..i }]);
+}
+/// Удар холодным: от нажатия до касания проходит замах.
+fn blow(g: &mut Game, i: Input) {
+    hit(g, i);
+    while g.players[0].blow.is_some() {
+        g.step(DT, &[i]);
+    }
 }
 fn load(g: &Game) -> u32 {
     g.players[0].armed().map_or(0, |t| t.load)
@@ -159,10 +170,11 @@ fn shotgun_loads_one_by_one_and_swaps_shells() {
 #[test]
 fn quiet_kill_from_behind_is_not_told() {
     let (mut dead, mut told) = (0, 0);
-    // Ближе 1,6 клетки тело чувствует человека и спиной: бить надо с полного замаха.
-    let mut g = field(&[(0.0, -1.75)]);
+    // Ближе 1,35 клетки тело чувствует человека и спиной: бить надо с полного замаха.
+    let mut g = field(&[(0.0, -1.55)]);
     give(&mut g, Item::Knife, 4);
-    g.players[0].weapon = Some(Item::Knife);
+    g.players[0].wield(Item::Knife, None);
+    g.players[0].swing = 0.0;
     let at = g.horde.bodies[0].p;
     for _ in 0..60 {
         // После удара тело приходит в себя и уходит: каждый раз ставим его спиной на то же место.
@@ -171,7 +183,7 @@ fn quiet_kill_from_behind_is_not_told() {
         (b.hp, b.mode, b.aware, b.told, b.stun) = (60.0, Mode::Duty, 0.0, false, 1e6);
         g.events.clear();
         let i = aim(&g, 0, 1.1);
-        hit(&mut g, i);
+        blow(&mut g, i);
         if !g.horde.bodies[0].alive() {
             dead += 1;
             told += g.events.iter().filter(|e| matches!(e, Event::Silent { told: true, .. })).count();
@@ -186,13 +198,14 @@ fn quiet_kill_from_behind_is_not_told() {
 fn blades_wear_out() {
     let mut g = field(&[(0.0, -1.3)]);
     give(&mut g, Item::Knife, 1);
-    g.players[0].weapon = Some(Item::Knife);
+    g.players[0].wield(Item::Knife, None);
+    g.players[0].swing = 0.0;
     let mut blows = 0;
     while g.players[0].has(Item::Knife) > 0 {
         g.horde.bodies[0].hp = 1000.0;
         g.horde.bodies[0].aware = 1.0;
         let i = aim(&g, 0, 1.1);
-        hit(&mut g, i);
+        blow(&mut g, i);
         run(&mut g, 0.5, Input::default());
         blows += 1;
         assert!(blows < 500, "нож не сломался");
@@ -206,7 +219,8 @@ fn arrows_fly_in_an_arc_and_can_be_picked_up() {
     let mut g = field(&[(0.0, -20.0)]);
     give(&mut g, Item::SportBow, 1);
     give(&mut g, Item::Arrow, 40);
-    g.players[0].weapon = Some(Item::SportBow);
+    g.players[0].wield(Item::SportBow, None);
+    g.players[0].swing = 0.0;
     let mut hits = 0;
     for _ in 0..20 {
         let b = &mut g.horde.bodies[0];
@@ -271,7 +285,7 @@ fn worn_gun_jams_and_reload_clears_it() {
     armed(&mut g, Item::Pistol, Item::Ammo, 300);
     let mut jams = 0;
     for _ in 0..150 {
-        for t in &mut g.players[0].things {
+        for t in g.players[0].cells.iter_mut().flatten().flat_map(|p| &mut p.things) {
             t.wear = 0.05;
         }
         g.step(DT, &[Input { attack: true, ..Default::default() }]);
@@ -430,6 +444,7 @@ fn guns_in_city(seed: u64) -> (usize, usize, f32) {
     let loud = |i: &Item| matches!(i, Item::Rifle | Item::MachineGun);
     let hoard: f32 = g.rules.loot.themes.iter().filter(|t| t.theme == Theme::Stash).flat_map(|t| &t.items).filter(|t| loud(&t.0)).map(|t| t.1).sum();
     {
+        assert!(g.c.police().is_some(), "сид {seed}: нет участка");
         let guns = |c: &world::Cell| g.loot[c].iter().filter(|i| g.rules.weapon(**i).is_some_and(|w| w.gun())).count();
         let inside = |p: &citygen::Place, only: Option<B>| g.c.boxes.iter().map(|b| b.0).filter(|c| p.r.has(c[0], c[2]) && only.is_none_or(|b| g.c.w.get(*c) == b)).collect::<Vec<world::Cell>>();
         for (c, k, t) in &g.c.boxes {
@@ -444,7 +459,14 @@ fn guns_in_city(seed: u64) -> (usize, usize, f32) {
         }
         for p in g.c.places.iter().filter(|p| p.kind == Kind::Police) {
             let n: usize = inside(p, None).iter().map(guns).sum();
-            assert!((1..=5).contains(&n), "сид {seed}: {}, стволов {n}", p.name);
+            // В главном участке лежит ещё и запас на нескольких человек, со стволами разных калибров и полутысячей патронов.
+            let stock: usize = if g.c.police().is_some_and(|s| std::ptr::eq(s, p)) { g.rules.loot.arsenal.iter().filter(|a| g.rules.weapon(a.0).is_some_and(|w| w.gun())).map(|a| a.1 as usize).sum() } else { 0 };
+            assert!((stock.max(1)..=stock + 8).contains(&n), "сид {seed}: {}, стволов {n}", p.name);
+            if stock > 0 {
+                let ammo = [Item::Ammo, Item::Ammo45, Item::Ammo545, Item::Ammo762, Item::Buck, Item::Slug];
+                let rounds: f32 = inside(p, Some(B::Locker)).iter().flat_map(|c| &g.loot[c]).filter(|i| ammo.contains(i)).map(|i| (g.rules.item(*i).pack as f32 + 1.0) / 2.0).sum();
+                assert!(stock >= 10 && (450.0..700.0).contains(&rounds), "сид {seed}: в участке патронов {rounds}");
+            }
         }
         // Оружейная за двумя дверями богаче всей остальной части: по стволу на шкаф, а в прочих ящиках они случайны.
         let base = g.c.places.iter().find(|p| p.kind == Kind::Army).expect("войсковая часть есть");
@@ -476,4 +498,123 @@ fn held_trigger_does_not_restart_reload() {
     let had = g.players[0].has(Item::Buck);
     run(&mut g, 6.0, fire);
     assert!(g.players[0].has(Item::Buck) < had, "патроны ложатся в ружьё, пока курок зажат");
+}
+
+/// Урон приходит вместе с оружием, а не с нажатием, и чем тяжелее оружие, тем позже.
+#[test]
+fn blow_lands_when_the_weapon_arrives() {
+    let mut last = 0;
+    for w in [Item::Knife, Item::Bat, Item::Sledge] {
+        let mut g = field(&[(0.0, -1.3)]);
+        give(&mut g, w, 1);
+        g.players[0].wield(w, None);
+        g.players[0].swing = 0.0;
+        g.horde.bodies[0].hp = 1000.0;
+        let i = aim(&g, 0, 1.1);
+        hit(&mut g, i);
+        assert_eq!(g.horde.bodies[0].hp, 1000.0, "{w:?} только замахнулся");
+        let mut n = 0;
+        while g.horde.bodies[0].hp == 1000.0 {
+            g.step(DT, &[i]);
+            n += 1;
+            assert!(n < 40, "{w:?} не попал");
+        }
+        assert!(n > last, "{w:?}: {n} шагов, у прошлого {last}");
+        last = n;
+    }
+    // Отвернулся до касания — промахнулся. Сменил оружие — замах пропал.
+    for swap in [false, true] {
+        let mut g = field(&[(0.0, -1.3)]);
+        give(&mut g, Item::Sledge, 1);
+        give(&mut g, Item::Knife, 1);
+        g.players[0].wield(Item::Sledge, None);
+        g.players[0].swing = 0.0;
+        g.horde.bodies[0].hp = 1000.0;
+        let i = aim(&g, 0, 1.1);
+        hit(&mut g, i);
+        let i = if swap { Input { item: Some(Item::Knife), ..i } } else { Input { yaw: i.yaw + 3.0, ..i } };
+        run(&mut g, 1.0, i);
+        assert_eq!(g.horde.bodies[0].hp, 1000.0);
+    }
+}
+
+/// Дальность разная: на одном и том же расстоянии одно оружие достаёт, другое нет.
+#[test]
+fn weapons_reach_differently() {
+    let far = |w: Option<Item>| {
+        let hits = |d: f32| {
+            let mut g = field(&[(0.0, -d)]);
+            if let Some(w) = w {
+                give(&mut g, w, 1);
+            }
+            g.horde.bodies[0].hp = 1000.0;
+            let i = aim(&g, 0, 1.1);
+            blow(&mut g, i);
+            g.horde.bodies[0].hp < 1000.0
+        };
+        let (mut near, mut out) = (1.0, 4.0);
+        for _ in 0..6 {
+            let d = (near + out) / 2.0;
+            if hits(d) { near = d } else { out = d }
+        }
+        near
+    };
+    let all: Vec<f32> = [None, Some(Item::Knife), Some(Item::Crowbar), Some(Item::Axe), Some(Item::Bat), Some(Item::Sledge)].into_iter().map(far).collect();
+    assert!(all.windows(2).all(|w| w[1] >= w[0] + 0.1), "{all:?}");
+    assert!(all[5] > all[0] + 1.2, "{all:?}");
+}
+
+/// Прицеливание поднимает оружие не сразу, сужает разброс и увод, замедляет шаг и не даёт бежать. Холодным не целятся.
+#[test]
+fn aiming_steadies_the_gun() {
+    let mut g = Game::new(3);
+    g.horde.bodies.clear();
+    for i in [Item::Pistol, Item::Pistol45, Item::Revolver, Item::Shotgun, Item::Sawnoff, Item::Carbine, Item::Rifle, Item::MachineGun, Item::Crossbow, Item::SportBow, Item::CompoundBow] {
+        let w = g.rules.weapon(i).unwrap().clone();
+        let me = &mut g.players[0];
+        (me.weapon, me.sight, me.kick, me.act) = (Some(i), 0.0, 0.0, None);
+        let hip = me.spread(&w);
+        let aim = Input { aim: true, ..Input::idle(me) };
+        g.step(DT, &[aim]);
+        let part = g.players[0].sight;
+        assert!(part > 0.0 && part < 0.5, "{i:?}: сразу у глаз {part}");
+        run(&mut g, 0.6, aim);
+        let me = &g.players[0];
+        assert!(me.sight == 1.0 && me.spread(&w) < hip * 0.65, "{i:?}: разброс {} и {hip}", me.spread(&w));
+        // Со стволом у глаз не бегут.
+        g.step(DT, &[Input { go: [0.0, 1.0], run: true, ..aim }]);
+        assert!(!g.players[0].running && g.players[0].sight == 1.0);
+        run(&mut g, 0.3, Input { aim: false, ..aim });
+        assert_eq!(g.players[0].sight, 0.0);
+    }
+    g.players[0].weapon = Some(Item::Knife);
+    let aim = Input { aim: true, ..Input::idle(&g.players[0]) };
+    run(&mut g, 0.5, aim);
+    assert_eq!(g.players[0].sight, 0.0);
+}
+
+/// Другое оружие берут, не дожидаясь конца перезарядки, а патроны при этом целы. Еду и питьё смена оружия не прерывает.
+#[test]
+fn another_weapon_breaks_reloading() {
+    let mut g = field(&[]);
+    give(&mut g, Item::Pistol, 1);
+    give(&mut g, Item::Rifle, 1);
+    give(&mut g, Item::Ammo, 20);
+    give(&mut g, Item::Water, 1);
+    g.players[0].wield(Item::Pistol, None);
+    g.players[0].swing = 0.0;
+    let take = |i: Item| Input { item: Some(i), ..Default::default() };
+    run(&mut g, 0.1, Input::default());
+    g.step(DT, &[Input { reload: true, ..Default::default() }]);
+    run(&mut g, 0.3, Input::default());
+    assert!(g.players[0].act.is_some_and(|a| a.job == Job::Reload));
+    // То же самое оружие перезарядку не сбивает.
+    g.step(DT, &[take(Item::Pistol)]);
+    assert!(g.players[0].act.is_some_and(|a| a.job == Job::Reload));
+    g.step(DT, &[take(Item::Rifle)]);
+    assert_eq!((g.players[0].weapon, g.players[0].has(Item::Ammo)), (Some(Item::Rifle), 20));
+    run(&mut g, 0.5, Input::default());
+    g.step(DT, &[take(Item::Water)]);
+    g.step(DT, &[take(Item::Pistol)]);
+    assert!(g.players[0].act.is_some_and(|a| a.job == Job::Use(Item::Water)) && g.players[0].weapon == Some(Item::Rifle));
 }

@@ -10,6 +10,10 @@
 //! Опечатка в ключе или забытая вставка не соберётся. Текст нужен только человеку и модели: на ход партии, сверку
 //! и сохранения он не влияет. Где слово всё-таки лежит в состоянии (имена домов и улиц), берут `base!` — оно одно
 //! на всех языках, — а показывают через `local`.
+//!
+//! Что пишет ход партии, читают на разных машинах и на разных языках. Поэтому там берут `code!`: он даёт не готовую
+//! фразу, а ключ со вставками внутри обычной строки. Такая строка ходит по сети, лежит в сохранении и сверке одинаковой,
+//! а словами её делает `read` у того, кто показывает.
 use std::fmt::{Display, Write};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -47,7 +51,7 @@ pub fn keys() -> &'static [&'static str] {
 }
 
 /// Один текст. Номер верен только в этой сборке: в сохранения и в сеть его не пишут.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
 pub struct Key(u16);
 
 impl Key {
@@ -95,6 +99,142 @@ impl Key {
     pub fn fill(self, with: &[(&str, &dyn Display)]) -> String {
         fill(self.text(), with)
     }
+    pub fn name(self) -> &'static str {
+        KEYS[self.0 as usize]
+    }
+    /// Ключ со вставками вместо фразы, см. `read`.
+    pub fn code(self, with: &[(&str, &dyn Display)]) -> String {
+        let mut out = format!("{OPEN}{}", self.name());
+        for (name, v) in with {
+            _ = write!(out, "{NEXT}{name}={v}");
+        }
+        out.push(CLOSE);
+        out
+    }
+    /// То же для середины фразы: с маленькой буквы там, где в языке так пишут.
+    pub fn code_low(self) -> String {
+        format!("{OPEN}{LOW}{}{CLOSE}", self.name())
+    }
+    /// Вставка из строки, записанной по этому ключу: `slot("…", "words")`.
+    pub fn slot<'a>(self, coded: &'a str, name: &str) -> Option<&'a str> {
+        let (mut deep, mut from) = (0, None);
+        for (i, c) in coded.char_indices().filter(|_| self.wrote(coded)) {
+            match c {
+                OPEN => deep += 1,
+                NEXT | CLOSE if deep == 1 => {
+                    if let Some(from) = from {
+                        return Some(&coded[from..i]);
+                    }
+                    from = coded[i + 1..].strip_prefix(name).filter(|s| c == NEXT && s.starts_with('=')).map(|_| i + name.len() + 2);
+                }
+                CLOSE => deep -= 1,
+                _ => {}
+            }
+        }
+        None
+    }
+    /// Написана ли строка по этому ключу.
+    pub fn wrote(self, coded: &str) -> bool {
+        coded.strip_prefix(OPEN).and_then(|s| s.strip_prefix(self.name())).is_some_and(|s| s.starts_with([NEXT, CLOSE]))
+    }
+}
+
+/// Есть ли в строке хода партии что-то из этих ключей, хоть внутри вставки.
+pub fn has(coded: &str, any: &[Key]) -> bool {
+    coded.split(OPEN).skip(1).any(|s| any.iter().any(|k| s.strip_prefix(k.name()).is_some_and(|s| s.starts_with([NEXT, CLOSE]))))
+}
+
+const OPEN: char = '\u{1}';
+const NEXT: char = '\u{2}';
+const CLOSE: char = '\u{3}';
+const LOW: char = '\u{4}';
+/// Глубже вставки во вставках не бывает, а строка могла прийти от чужой программы.
+const DEEP: usize = 6;
+
+/// Строка из хода партии на выбранном языке. Обычный текст, например имя игрока, остаётся как есть.
+pub fn read(s: &str) -> String {
+    Reader { lang: current(), rest: s }.all(0)
+}
+/// Та же строка по-русски при любом языке.
+pub fn read_base(s: &str) -> String {
+    Reader { lang: 0, rest: s }.all(0)
+}
+struct Reader<'a> {
+    lang: usize,
+    rest: &'a str,
+}
+impl Reader<'_> {
+    /// Читает до конца или до знака, который закрывает вставку.
+    fn all(&mut self, deep: usize) -> String {
+        let mut out = String::new();
+        while let Some(k) = self.rest.find([OPEN, NEXT, CLOSE]) {
+            out.push_str(&self.rest[..k]);
+            self.rest = &self.rest[k..];
+            if !self.rest.starts_with(OPEN) {
+                if deep > 0 {
+                    return out;
+                }
+                self.rest = &self.rest[1..];
+                continue;
+            }
+            self.rest = &self.rest[1..];
+            let words = self.one(deep + 1);
+            if deep < DEEP {
+                out.push_str(&words);
+            }
+        }
+        out.push_str(std::mem::take(&mut self.rest));
+        out
+    }
+    /// Ключ и его вставки.
+    fn one(&mut self, deep: usize) -> String {
+        let end = self.rest.find([OPEN, NEXT, CLOSE]).unwrap_or(self.rest.len());
+        let (name, tail) = self.rest.split_at(end);
+        self.rest = tail;
+        let mut with: Vec<(&str, String)> = vec![];
+        while let Some(s) = self.rest.strip_prefix(NEXT) {
+            let Some((slot, tail)) = s.split_once('=') else { break };
+            self.rest = tail;
+            // Слишком глубокое читаем, чтобы не сбиться, но не показываем.
+            with.push((slot, if deep > DEEP { self.skip() } else { self.all(deep) }));
+        }
+        self.rest = self.rest.strip_prefix(CLOSE).unwrap_or(self.rest);
+        let (name, low) = name.strip_prefix(LOW).map_or((name, false), |n| (n, true));
+        // Ключа нет, если строку писала другая сборка.
+        let Ok(k) = KEYS.binary_search(&name) else { return "…".into() };
+        let with: Vec<(&str, &dyn Display)> = with.iter().map(|(n, v)| (*n, v as &dyn Display)).collect();
+        let text = fill_in(self.lang, TEXTS[self.lang][k], &with);
+        if low { low_in(self.lang, &text) } else { text }
+    }
+    fn skip(&mut self) -> String {
+        self.rest = "";
+        String::new()
+    }
+}
+
+/// Название посреди фразы: «Бинт» → «бинт». По-немецки существительные и там с большой.
+pub fn low(text: &str) -> String {
+    low_in(current(), text)
+}
+fn low_in(lang: usize, text: &str) -> String {
+    if TEXTS[lang][key!("lang.low").0 as usize] == "yes" { text.to_lowercase() } else { text.into() }
+}
+
+/// Какую из форм слова взять при числе n: правило языка лежит в `lang.plural`.
+fn form(lang: usize, n: &str) -> usize {
+    let whole = n.trim_start_matches('-').parse::<u64>();
+    match (TEXTS[lang][key!("lang.plural").0 as usize], whole) {
+        ("none", _) => 0,
+        ("one", Ok(1)) => 0,
+        ("one", _) => 1,
+        // Русское: 1 день, 2 дня, 5 дней. При дроби «1,5 дня».
+        (_, Ok(n)) => match (n % 10, n % 100) {
+            (1, k) if k != 11 => 0,
+            (2..=4, k) if !(12..=14).contains(&k) => 1,
+            _ => 2,
+        },
+        (_, Err(_)) => 1,
+    }
 }
 
 /// Подпись: текст по ключу или то, что на всех языках пишут одинаково (E, Esc, 50%).
@@ -112,8 +252,12 @@ impl Word {
     }
 }
 
-/// Подставить значения вместо `{имён}`. Незнакомое имя остаётся как было.
+/// Подставить значения вместо `{имён}`, а вместо `{имя:день|дня|дней}` — форму слова при этом числе.
+/// Незнакомое имя остаётся как было.
 pub fn fill(text: &str, with: &[(&str, &dyn Display)]) -> String {
+    fill_in(current(), text, with)
+}
+fn fill_in(lang: usize, text: &str, with: &[(&str, &dyn Display)]) -> String {
     let mut out = String::with_capacity(text.len() + 16);
     let mut rest = text;
     while let Some((head, tail)) = rest.split_once('{') {
@@ -123,9 +267,11 @@ pub fn fill(text: &str, with: &[(&str, &dyn Display)]) -> String {
             rest = tail;
             continue;
         };
-        match with.iter().find(|w| w.0 == name) {
-            Some(w) => _ = write!(out, "{}", w.1),
-            None => _ = write!(out, "{{{name}}}"),
+        let (slot, forms) = name.split_once(':').map_or((name, None), |(n, f)| (n, Some(f)));
+        match (with.iter().find(|w| w.0 == slot), forms) {
+            (Some(w), None) => _ = write!(out, "{}", w.1),
+            (Some(w), Some(f)) => out.push_str(f.split('|').nth(form(lang, &w.1.to_string())).unwrap_or_default()),
+            (None, _) => _ = write!(out, "{{{name}}}"),
         }
         rest = after;
     }
@@ -222,6 +368,21 @@ macro_rules! filled {
     (@ $k:expr; [$($done:tt)*]; $n:ident = $e:expr, $($rest:tt)*) => { $crate::filled!(@ $k; [$($done)* ($n $e)]; $($rest)*) };
     (@ $k:expr; [$($done:tt)*]; $n:ident, $($rest:tt)*) => { $crate::filled!(@ $k; [$($done)* ($n $n)]; $($rest)*) };
 }
+/// Строка для хода партии: ключ со вставками, а не готовая фраза. Записывается так же, как `t!`, читает её `read`.
+#[macro_export]
+macro_rules! code {
+    ($k:expr) => { const { $crate::Key::of($k, &[]) }.code(&[]) };
+    ($k:expr, $($rest:tt)+) => { $crate::coded!(@ $k; []; $($rest)+,) };
+}
+#[doc(hidden)]
+#[macro_export]
+macro_rules! coded {
+    (@ $k:expr; [$(($n:ident $e:expr))*]; $(,)?) => {
+        const { $crate::Key::of($k, &[$(stringify!($n)),*]) }.code(&[$((stringify!($n), &$e as &dyn ::std::fmt::Display)),*])
+    };
+    (@ $k:expr; [$($done:tt)*]; $n:ident = $e:expr, $($rest:tt)*) => { $crate::coded!(@ $k; [$($done)* ($n $e)]; $($rest)*) };
+    (@ $k:expr; [$($done:tt)*]; $n:ident, $($rest:tt)*) => { $crate::coded!(@ $k; [$($done)* ($n $n)]; $($rest)*) };
+}
 /// Ключ для таблиц, `const` и `static`. Вставки, если есть, перечисляются: `key!("scrawl.nest", floor)`.
 #[macro_export]
 macro_rules! key {
@@ -266,6 +427,31 @@ mod tests {
         assert_eq!(fill("{n} из {max}, {n}", &[("n", &3), ("max", &"пяти")]), "3 из пяти, 3");
         assert_eq!(fill("{кто}? {", &[]), "{кто}? {");
         assert_eq!(fill("без вставок", &[("n", &1)]), "без вставок");
+    }
+
+    /// Формы слова при числе и запись ключом вместо фразы.
+    #[test]
+    fn numbers_choose_the_word() {
+        let day = |n: &dyn Display| fill("{n} {n:день|дня|дней}", &[("n", n)]);
+        assert_eq!([1, 3, 5, 11, 12, 21, 112].map(|n| day(&n)), ["1 день", "3 дня", "5 дней", "11 дней", "12 дней", "21 день", "112 дней"]);
+        assert_eq!(day(&"1,5"), "1,5 дня");
+    }
+
+    #[test]
+    fn coded_text_is_read_back() {
+        let name = key!("item.Can").code_low();
+        let line = code!("say.found", name = format!("{name}, 2"));
+        assert_eq!(read(&line), "Нашли: консервы, 2");
+        assert!(key!("say.found", name).wrote(&line) && !key!("say.took", name).wrote(&line));
+        assert_eq!(key!("say.hive", words).slot(&code!("say.hive", words = code!("voice.drive_wait", to = "на юг")), "words").map(read).as_deref(), Some("Гоним его на юг. Там уже ждут."));
+        assert!(has(&format!("{line}{}", code!("hint.prop")), &[key!("hint.prop")]) && !has(&line, &[key!("hint.prop")]));
+        assert_eq!(read(&format!("Аня: {line}.")), "Аня: Нашли: консервы, 2.");
+        // Чужое и испорченное не роняет и не зацикливает.
+        for bad in ["\u{1}", "\u{1}нет.такого\u{3}", "\u{1}say.found\u{2}name", "\u{3}\u{2}", "\u{1}say.found\u{2}name=\u{1}say.found"] {
+            read(bad);
+        }
+        read(&"\u{1}say.found\u{2}name=".repeat(20_000));
+        assert_eq!(read("просто текст"), "просто текст");
     }
 
     /// Ни один текст не пуст: пустая строка в файле — забытый перевод.

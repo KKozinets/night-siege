@@ -6,8 +6,8 @@ use crate::server::{Hosting, Server, Stats, UDP, city_print};
 use crate::wire::{HERE, Udp, Wire, pipe};
 use crate::{DT, SIGHT};
 use citygen::City;
-use lang::t;
-use sim::{Air, Breed, Drop as Lying, Fire, ITEMS, Input, Item, Made, Player, Rules, Setup, Size, Summary, Trap, foresee};
+use sim::{Air, Breed, Drop as Lying, Fire, Input, Item, Made, Pile, Player, Rules, Setup, Size, Summary, Takeoff, Trap, foresee};
+use lang::{Key, t};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
@@ -105,6 +105,9 @@ pub struct BodyView {
     pub breaking: bool,
     pub breed: Breed,
     pub lame: bool,
+    pub asleep: bool,
+    /// Притаилось в засаде: молчит.
+    pub hush: bool,
 }
 
 /// Брошенная вещь или стрела в полёте.
@@ -148,6 +151,8 @@ pub struct View {
     pub hint: Option<String>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
+    /// Идёт финальная сцена. Между письмами сервера её секунды считает сам клиент.
+    pub flight: Option<Takeoff>,
     /// Обысканные ящики.
     pub opened: Set<Cell>,
     /// Вынесенные до игроков и обысканные, где что-то осталось.
@@ -157,6 +162,8 @@ pub struct View {
     pub stock: u32,
     /// Детали в машине по порядку `Rules::car`.
     pub parts: Vec<u32>,
+    /// Сводка сюжета. None, если партия не про самолёт.
+    pub story: Option<sim::StoryView>,
 }
 impl View {
     fn new(k: usize, me: Player) -> Self {
@@ -179,11 +186,13 @@ impl View {
             air: Air::default(),
             hint: None,
             summary: None,
+            flight: None,
             opened: Set::default(),
             bare: Set::default(),
             kept: Set::default(),
             stock: 0,
             parts: vec![],
+            story: None,
         }
     }
 }
@@ -281,7 +290,11 @@ pub struct Client {
     built: Option<Built>,
     // Предсказание
     pred: Player,
+    /// Ячейки, как их знает сервер: своё перекладывание предсказано уже в `pred`.
+    cells: Vec<Option<Pile>>,
     prev: V3,
+    /// Сдвиг глаз (`Player::lift`) на том же тике, что и `prev`.
+    rise: f32,
     /// Остаток сглаживаемого расхождения.
     off: V3,
     acc: f32,
@@ -303,6 +316,10 @@ pub struct Client {
     /// Брошенное и стрелы из последнего снимка.
     flights: [Vec<Flight>; 2],
     view: View,
+    /// Сумка этой партии уже пришла. После возвращения её присылают заново.
+    packed: bool,
+    /// Ячейки пришли целиком; человеку их отдаст ближайший снимок.
+    came: bool,
     fx: Vec<(Fx, V3)>,
     news: Vec<News>,
     traffic: Traffic,
@@ -367,7 +384,9 @@ impl Client {
             job: None,
             built: None,
             pred: me.clone(),
+            cells: vec![],
             prev: [0.0; 3],
+            rise: 0.0,
             off: [0.0; 3],
             acc: 0.0,
             held: Input::default(),
@@ -383,6 +402,8 @@ impl Client {
             ghosts: BTreeMap::new(),
             flights: [vec![], vec![]],
             view: View::new(0, me),
+            packed: false,
+            came: false,
             fx: vec![],
             news: vec![],
             traffic: Traffic::default(),
@@ -400,6 +421,14 @@ impl Client {
 
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+    /// Партию можно показывать: пришли и первый снимок, и сумка. Раньше сумка пуста, а люди стоят в углу карты.
+    pub fn settled(&self) -> bool {
+        self.phase == Phase::Playing && self.view.time > 0.0 && self.packed
+    }
+    /// Связь пропала: сколько секунд ещё ждём сервер.
+    pub fn patience(&self) -> f32 {
+        if self.phase == Phase::Returning { RETURN.saturating_sub(self.since.elapsed()).as_secs_f32() } else { 0.0 }
     }
     /// Игроки лобби и партии по номерам.
     pub fn members(&self) -> &[Member] {
@@ -442,8 +471,8 @@ impl Client {
         Ok(())
     }
     /// Цель партии словами.
-    pub fn goal(&self) -> &str {
-        self.base.modes.goal(self.setup.escape)
+    pub fn goal(&self) -> Key {
+        self.setup.aim.goal()
     }
     /// Кнопка «Готов».
     pub fn ready(&mut self, on: bool) {
@@ -513,7 +542,7 @@ impl Client {
     /// Блок, на который смотрит игрок, в пределах руки: для рамки вокруг него.
     pub fn target(&self) -> Option<Cell> {
         let me = &self.view.me;
-        self.city()?.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers)).map(|t| t.0)
+        self.city()?.w.ray(me.eye(), me.dir(), 3.0, B::grab).map(|t| t.0)
     }
     pub fn traffic(&self) -> Traffic {
         Traffic { rtt: self.link.as_ref().map_or(0.0, |l| l.rtt), ..self.traffic }
@@ -548,6 +577,9 @@ impl Client {
         let mut fresh = false;
         if self.phase == Phase::Playing && !self.paused {
             fresh = self.advance(dt, input);
+            if let Some(f) = &mut self.view.flight {
+                f.t = (f.t + dt).min(f.length());
+            }
         }
         self.transmit(now, fresh);
         if self.phase == Phase::Playing {
@@ -730,7 +762,7 @@ impl Client {
                 }
             }
             Msg::Cancel(text) => {
-                self.news.push(News::Cancelled(text));
+                self.news.push(News::Cancelled(lang::read(&text)));
                 if self.solo {
                     // Лобби, где об этом можно сказать, нет, а сам старт повторять незачем: выйдет то же.
                     self.lose(Why::Start);
@@ -744,6 +776,8 @@ impl Client {
                 let stock = v.stock + 1;
                 *v = View { stock, ..View::new(k as usize, me.clone()) };
                 self.pred = me;
+                self.cells.clear();
+                (self.packed, self.came) = (false, false);
                 v.others = names.into_iter().enumerate().filter(|n| n.0 != v.k).map(|(k, name)| Mate { k, name, here: true, player: Player::new([0.0; 3], &self.rules) }).collect();
                 self.mates = v.others.iter().map(|_| Track::new()).collect();
                 self.ghosts.clear();
@@ -782,12 +816,11 @@ impl Client {
                 v.stock += 1;
             }
             Msg::Parts(p) => v.parts = p,
-            Msg::Bag { bag, weapon, toss } => {
-                self.pred.bag = [0; ITEMS];
-                bag.into_iter().for_each(|(i, n)| self.pred.bag[i as usize] = n);
-                (self.pred.weapon, self.pred.toss) = (weapon, toss);
+            Msg::Story(s) => v.story = s,
+            Msg::Cells { part, more } => {
+                part.apply(&mut self.cells);
+                self.came = !more;
             }
-            Msg::Things(p) => p.apply(&mut self.pred.things),
             Msg::Drops(p) => p.apply(&mut v.drops),
             Msg::Traps(p) => p.apply(&mut v.traps),
             Msg::Fires(p) => p.apply(&mut v.fires),
@@ -801,6 +834,7 @@ impl Client {
             Msg::Note(text, at) => v.me.journal.push((text, at.and_then(place))),
             Msg::Fx(list) => self.fx.extend(list.into_iter().filter_map(|(n, p)| Some((fx(n)?, spot(p))))),
             Msg::End(s) => v.summary = Some(s),
+            Msg::Takeoff(f) => v.flight = Some(f),
         }
     }
 
@@ -809,6 +843,8 @@ impl Client {
     /// Тики ввода за этот кадр. Каждый сразу исполняется у себя той же физикой, что на сервере.
     fn advance(&mut self, dt: f32, input: &Input) -> bool {
         let h = &mut self.held;
+        // Ячейка относится к той же просьбе, что и вещь.
+        let from = if input.item.is_some() || input.drop.is_some() || input.scrap.is_some() { input.from } else { h.from };
         *h = Input {
             jump: h.jump | input.jump,
             press: h.press | input.press,
@@ -816,6 +852,9 @@ impl Client {
             throw: h.throw | input.throw,
             board: h.board | input.board,
             item: input.item.or(h.item),
+            slot: input.slot.or(h.slot),
+            shift: input.shift.or(h.shift),
+            from,
             sleep: h.sleep | input.sleep,
             drop: input.drop.or(h.drop),
             scrap: input.scrap.or(h.scrap),
@@ -842,9 +881,9 @@ impl Client {
             self.held = Input { attack: input.attack, ..Move::new(&self.held).again().input() };
             self.moves.push_back((self.next, m));
             self.next += 1;
-            self.prev = self.pred.p;
+            (self.prev, self.rise) = (self.pred.p, self.pred.lift);
             if let Some(b) = &self.built
-                && self.view.summary.is_none() {
+                && self.view.summary.is_none() && self.view.flight.is_none() {
                     let mut made = vec![];
                     foresee(&mut self.pred, &b.city.w, &self.rules, DT, &m.input(), &mut made);
                     self.fx.extend(made.into_iter().filter_map(|m| if let Made::Step(p) = m { Some((Fx::Step, p)) } else { None }));
@@ -884,10 +923,14 @@ impl Client {
         while self.moves.front().is_some_and(|m| m.0 <= s.ack) {
             self.moves.pop_front();
         }
-        let was = self.pred.p;
+        let (was, stood) = (self.pred.p, self.pred.lift);
+        if self.came {
+            self.pred.cells.clone_from(&self.cells);
+            self.packed = true;
+        }
         s.me.put(&mut self.pred, &self.rules);
         if let Some(b) = &self.built
-            && self.view.summary.is_none() {
+            && self.view.summary.is_none() && self.view.flight.is_none() {
                 for (_, m) in &self.moves {
                     foresee(&mut self.pred, &b.city.w, &self.rules, DT, &m.input(), &mut vec![]);
                 }
@@ -895,9 +938,10 @@ impl Client {
         let diff: V3 = std::array::from_fn(|i| was[i] - self.pred.p[i]);
         let miss = dist(was, self.pred.p);
         if first || miss > JUMP {
-            self.prev = self.pred.p;
+            (self.prev, self.rise) = (self.pred.p, self.pred.lift);
             self.off = [0.0; 3];
         } else {
+            self.rise -= stood - self.pred.lift;
             // Картинка остаётся на месте и плавно съезжает к верному месту.
             for i in 0..3 {
                 self.prev[i] -= diff[i];
@@ -922,6 +966,8 @@ impl Client {
         v.me = self.pred.clone();
         (v.me.log, v.me.journal) = (log, journal);
         v.me.p = std::array::from_fn(|i| self.prev[i] + (self.pred.p[i] - self.prev[i]) * k + self.off[i]);
+        // На ступеньке высота ног и сдвиг глаз скачут навстречу друг другу: порознь их показывать нельзя, взгляд дёргается.
+        v.me.lift = self.rise + (self.pred.lift - self.rise) * k;
         if !v.me.down {
             (v.me.yaw, v.me.pitch) = (input.yaw, input.pitch);
         }
@@ -983,7 +1029,7 @@ impl Drop for Client {
 }
 
 fn ghost(b: &BodyState) -> BodyView {
-    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed, lame: b.lame }
+    BodyView { id: b.id, p: b.p, yaw: b.yaw, speed: 0.0, walk: 0.0, alive: b.mode != 3, chase: b.mode == 2, look: b.mode == 1, hit: 0.0, stun: 0.0, breaking: b.breaking, breed: b.breed, lame: b.lame, asleep: b.asleep, hush: b.hush }
 }
 
 fn mix(a: V3, b: V3, k: f32) -> V3 {

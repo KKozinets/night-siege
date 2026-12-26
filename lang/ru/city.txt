@@ -87,6 +87,19 @@ park_pond = парк с прудом
 grove = роща
 memorial = мемориал
 park_stage = парк со сценой
+cabin_barn = дом-амбар
+cabin_flat = дом с плоской крышей
+cabin_tent = дом-шалаш
+cabin_double = дом на две семьи
+cabin_wagon = вагончик
+cabin_shell = недостроенный дом
+round = круглая башня
+faceted = гранёная башня
+terraced = дом уступами
+pinwheel = дом-вертушка
+round_stilts = круглая башня на опорах
+faceted_stilts = гранёная башня на опорах
+terraced_stilts = дом уступами на опорах
 
 # Как складывается адрес: {what} — здание, {street} — улица, {no} — номер дома.
 [address]

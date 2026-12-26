@@ -7,37 +7,47 @@ mod bars;
 mod bombs;
 pub mod bot;
 mod deeds;
+mod flight;
 mod hands;
 mod health;
 mod item;
 mod loot;
 mod mode;
 mod needs;
+mod keys;
 mod player;
 mod revive;
+pub use revive::who;
+pub mod pilot;
 pub mod rules;
 pub mod scout;
 mod shelter;
+mod story;
 mod stray;
+pub mod survey;
+mod ways;
 mod weather;
 
 pub use horde::{BREEDS, Body, Breed, Clue, Event, Group, Horde, Mode, Task, ledge};
-pub use arms::{Shaft, Zone};
+pub use arms::{Blow, Shaft, Touch, Zone, lands, touch};
 pub use bombs::{Bottle, Fire, Trap};
 pub use deeds::foresee;
+pub use flight::{BAR, BARS, SKIP, STAY, Seat, Takeoff};
 pub use health::{Cause, Health, Hurt, Part, Wound};
-pub use item::{ALL_ITEMS, Drop, ITEMS, Item, Thing};
-pub use mode::{DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
+pub use item::{ALL_ITEMS, CELLS, Drop, ITEMS, Item, Pile, ROW, Thing};
+pub use mode::{AIMS, Aim, DIFFICULTIES, Difficulty, Fate, Origin, Setup, Summary, span};
 pub use needs::Sleep;
-pub use player::{Act, Job, Made, Player, walk};
+pub use player::{Act, Job, Made, Player, hop, walk};
 pub use rules::{Rules, Sound};
+pub use story::{Haul, Stage, Story, StoryView, item_of};
+pub use ways::{By, Gate, relink};
 pub use stray::Stray;
 pub use weather::{Air, Sky, Weather, open_sky, sheds};
 
+use lang::{Key, code};
 use citygen::City;
 pub use citygen::{SIZES, Size};
 use horde::{Env, Human};
-use lang::t;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use world::*;
@@ -66,6 +76,12 @@ pub struct Input {
     pub light: bool,
     /// Съесть, выпить, применить лекарство или взять в руки.
     pub item: Option<Item>,
+    /// Взяться за ячейку нижнего ряда.
+    pub slot: Option<u8>,
+    /// Переложить из ячейки в ячейку столько штук.
+    pub shift: Option<(u8, u8, u32)>,
+    /// Из какой ячейки item, drop и scrap. Если там уже другое, ничего не происходит. Без ячейки вещь ищется сама.
+    pub from: Option<u8>,
     /// Ползти.
     pub crawl: bool,
     /// Лечь спать. Разбудит любое действие.
@@ -78,6 +94,10 @@ pub struct Input {
     pub reload: bool,
     /// Подорвать свои заряды с пульта.
     pub trigger: bool,
+    /// Взяться за дверь другим способом.
+    pub switch: bool,
+    /// Целиться: стрелковое поднимают к глазам, пока держат.
+    pub aim: bool,
 }
 impl Input {
     /// Ничего не делать и смотреть туда же, куда смотрел.
@@ -88,7 +108,7 @@ impl Input {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum End {
-    /// Уехали из города (только в режиме «Побег»).
+    /// Выбрались из города: улетели или уехали.
     Won,
     /// Схвачены все.
     Taken,
@@ -108,6 +128,10 @@ pub struct Game {
     pub loot: Map<Cell, Vec<Item>>,
     /// Обысканные ящики.
     pub opened: Set<Cell>,
+    /// Ключи: ящик или коврик, где они лежат, и нижние клетки дверей, к которым подходят. Знает только сервер.
+    pub keys: Map<Cell, Vec<Cell>>,
+    /// Записки на дверях квартир.
+    pub signs: Map<Cell, String>,
     /// Прочность заколоченных и запертых дверей.
     pub boards: Map<Cell, f32>,
     /// Окна, которые били или заколачивали: нижняя клетка и цело ли стекло под досками.
@@ -134,6 +158,8 @@ pub struct Game {
     pub parts: Vec<u32>,
     pub engine: f32,
     pub end: Option<End>,
+    /// Самолёт взлетел: идёт финальная сцена.
+    pub flight: Option<Takeoff>,
     /// Где ключи: здание и этаж.
     pub key_at: (usize, i32),
     /// Шаги от старта: чего здесь нет, туда не дойти.
@@ -142,6 +168,8 @@ pub struct Game {
     /// Город, который шумит сам.
     pub stray: Stray,
     pub weather: Weather,
+    /// Побег на самолёте.
+    pub story: Story,
 }
 
 impl Game {
@@ -169,6 +197,8 @@ impl Game {
             horde: Horde::default(),
             loot: Map::default(),
             opened: Set::default(),
+            keys: Map::default(),
+            signs: Map::default(),
             boards: Map::default(),
             windows: Map::default(),
             bottles: vec![],
@@ -185,11 +215,13 @@ impl Game {
             parts: vec![0; rules.car.len()],
             engine: 0.0,
             end: None,
+            flight: None,
             key_at: (0, 0),
             links: vec![],
             stray: Stray::new(setup.seed, &rules),
             rng: Rng::new(setup.seed ^ 0xBEE ^ secret),
             weather: Weather::new(setup.seed, &rules),
+            story: Story::default(),
             setup,
             origin: Origin::default(),
             rules,
@@ -199,6 +231,8 @@ impl Game {
         g.links = g.nav.field(g.nav.snap(g.c.start).unwrap_or(0), FAR - 1);
         g.origin = Origin::new(&g.c, &g.links);
         g.fill();
+        g.hide_keys();
+        g.story_begin();
         g.horde.night = 1.0 - g.sun();
         g.hive(|h, env| h.populate(env, start, setup.groups()));
         g.join().expect("первый игрок");
@@ -222,8 +256,25 @@ impl Game {
             mid(self.nav.cells[spots[k % spots.len()] as usize])
         };
         self.players.push(Player { yaw: self.open_side(p), ..Player::new(p, &self.rules) });
+        // Своя случайность: износ ножа не должен менять остальную партию.
+        let mut rng = Rng::new(self.setup.seed ^ 0xCA44 ^ (k as u64) << 32);
+        for (i, n) in self.rules.loot.carry.clone() {
+            for _ in 0..n {
+                let t = item::found(i, &self.rules, &mut rng);
+                self.players[k].put(i, 1, t);
+            }
+        }
+        // Еда и бинты с самого начала под рукой, рядом свободные ячейки для оружия.
+        for (c, i) in [(5, Item::Can), (6, Item::Water), (7, Item::Bandage), (8, Item::Medkit)] {
+            let me = &mut self.players[k];
+            let from = me.piles().find(|p| p.1.item == i).map(|p| p.0);
+            if let Some(from) = from {
+                me.shift(&self.rules, from, c, u32::MAX);
+            }
+        }
+        self.read_letter(k);
         self.horde.join();
-        self.say(k, self.goal().to_string());
+        self.say(k, self.goal().code(&[]));
         Some(k)
     }
 
@@ -248,14 +299,14 @@ impl Game {
     /// Звук в точке: ближайшие тела идут проверить.
     pub fn noise(&mut self, at: V3, s: Sound, radius: f32) {
         let spec = self.rules.sound(s);
-        let (what, quiet) = (spec.label.clone(), spec.quiet);
-        self.loud(at, radius, &what, quiet);
+        let (what, quiet) = (spec.label, spec.quiet);
+        self.loud(at, radius, what, quiet);
     }
     /// Любой звук, и человека, и самого города: он будит спящих и доходит до тел.
-    pub(crate) fn loud(&mut self, at: V3, radius: f32, what: &str, quiet: bool) {
+    pub(crate) fn loud(&mut self, at: V3, radius: f32, what: Key, quiet: bool) {
         let radius = radius * self.hush(at, quiet);
         self.stir(at, radius, what);
-        self.hive(|h, env| h.noise(env, at, radius, what, quiet));
+        self.hive(|h, env| h.noise(env, at, radius, what.base(), quiet));
     }
     /// Звук со стандартным радиусом.
     pub fn sound(&mut self, at: V3, s: Sound) {
@@ -299,6 +350,9 @@ impl Game {
             return;
         }
         let dt = dt.min(0.05);
+        if self.flight.is_some() {
+            return self.fly(dt, inputs);
+        }
         self.pass(dt);
         self.weather_step(dt);
         self.horde.waves(&self.c.w, &self.nav);
@@ -326,17 +380,24 @@ impl Game {
         self.shafts_fly(dt);
         self.burn(dt);
         self.traps_step(dt);
+        self.story_step(dt);
         self.stray_step(dt);
         let humans: Vec<Human> = (0..self.players.len()).map(|k| self.human(k)).collect();
         let from = self.fx.len();
         self.horde.night = 1.0 - self.sun();
+        self.horde.skill = self.day.clamp(1, horde::TOP);
+        self.horde.rush = self.story.motor;
+        let lit = self.horde.lamps.len();
         let hits = self.hive(|h, env| h.step(env, &humans, dt));
+        if self.horde.lamps.len() < lit {
+            self.blackout();
+        }
         let (lived, groups) = (self.lived, self.setup.groups());
         self.hive(|h, env| h.grow(env, &humans, lived, groups, dt));
         let bite = self.rules.level.bite;
         for (k, d) in hits {
             self.bitten(k, d * bite);
-            self.wake(k, t!("say.hit_asleep"));
+            self.wake(k, code!("say.hit_asleep"));
         }
         self.hear_horde(from);
         let Game { horde, events, nav, .. } = self;
@@ -358,7 +419,7 @@ impl Game {
             if what == Fx::Glass {
                 s.radius = self.rules.sound(Sound::Window).radius;
             }
-            self.stir(at, s.radius * self.hush(at, s.quiet), &s.label);
+            self.stir(at, s.radius * self.hush(at, s.quiet), s.label);
         }
     }
 
@@ -457,8 +518,9 @@ impl Game {
             for v in [p.hp, p.food, p.water, p.stamina, p.slime, p.yaw] {
                 d.f(v);
             }
-            for v in p.bag {
-                d.put(v as u64);
+            d.put(p.hand as u64);
+            for (c, v) in p.piles() {
+                d.put((c as u64) << 40 | (v.item as u64) << 32 | v.n as u64);
             }
             let h = &p.health;
             for v in [p.tired, p.heat, p.soaked, h.germ, h.poison, h.illness, h.numb] {
@@ -468,7 +530,7 @@ impl Game {
                 d.put((w.part as u64) << 8 | (w.kind as u64) << 4 | w.dressed as u64);
                 d.f(w.size);
             }
-            for t in &p.things {
+            for t in p.things() {
                 d.put(t.item as u64);
                 d.f(t.wear);
                 d.f(t.until);
@@ -504,6 +566,12 @@ impl Game {
             d.put((t.item as u64) << 32 | t.n as u64);
         }
         self.horde.digest(&mut d);
+        // Пока самолёт на земле, сверка прежняя.
+        if let Some(f) = &self.flight {
+            d.f(f.t);
+            f.who.iter().for_each(|s| d.put(*s as u64));
+            f.skip.iter().for_each(|s| d.f(*s));
+        }
         d
     }
 }

@@ -1,8 +1,8 @@
 //! Данные игры из data/*.ron: предметы, оружие, потребности, шум, добыча, поведение улья.
 //! Файлы встроены в программу при сборке; `Rules::load` читает их из папки, чтобы подбирать баланс без пересборки.
-use crate::{DIFFICULTIES, Difficulty, HOUR, Hurt, Item, Part, Setup, Sky};
+use lang::Key;
+use crate::{By, DIFFICULTIES, Difficulty, Gate, HOUR, Hurt, Item, Part, Setup, Sky};
 use citygen::{Kind, Theme};
-use lang::t;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -13,7 +13,7 @@ use world::{B, Fx};
 pub struct ItemSpec {
     /// Из lang/, группа `item`.
     #[serde(skip)]
-    pub name: String,
+    pub name: Key,
     #[serde(default = "one")]
     pub pack: u32,
     #[serde(default)]
@@ -88,6 +88,9 @@ pub struct Weapon {
     pub reach: f32,
     pub damage: f32,
     pub cooldown: f32,
+    /// Холодное: секунд от начала замаха до касания.
+    #[serde(default)]
+    pub lead: f32,
     #[serde(default)]
     pub aim: f32,
     #[serde(default)]
@@ -100,6 +103,9 @@ pub struct Weapon {
     pub stealth: f32,
     #[serde(default)]
     pub thud: f32,
+    /// Холодное: во сколько раз дольше обычного тело приходит в себя после удара.
+    #[serde(default = "whole")]
+    pub daze: f32,
     #[serde(default)]
     pub mag: u32,
     #[serde(default)]
@@ -110,6 +116,11 @@ pub struct Weapon {
     pub spread: f32,
     #[serde(default)]
     pub kick: f32,
+    /// За сколько секунд оружие поднимают к глазам и во сколько раз меньше тогда разброс и увод ствола.
+    #[serde(default)]
+    pub raise: f32,
+    #[serde(default = "whole")]
+    pub steady: f32,
     #[serde(default)]
     pub jam: f32,
     #[serde(default)]
@@ -120,8 +131,6 @@ pub struct Weapon {
     pub draw: f32,
     #[serde(default)]
     pub sound: Option<Sound>,
-    #[serde(default)]
-    pub equip: bool,
 }
 
 impl Weapon {
@@ -169,6 +178,9 @@ pub struct ArrowBreak {
 pub struct Blast {
     pub radius: f32,
     pub damage: f32,
+    /// В таком радиусе рушатся стены, вылетают железные двери, сварка и кладка.
+    #[serde(default)]
+    pub breach: f32,
 }
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 pub enum Throw {
@@ -208,19 +220,67 @@ pub struct Bombs {
     pub traps: BTreeMap<Item, TrapSpec>,
 }
 
-/// Способ открыть запертую дверь.
+/// Способ войти: смысл полей описан в data/ways.ron.
 #[derive(Deserialize, Clone, Debug)]
-pub struct Lock {
-    pub tool: Option<Item>,
-    pub how: String,
+pub struct Way {
+    pub gates: Vec<Gate>,
+    pub by: By,
+    /// Имя в группе `way.how` из lang/: чем открывают, «Держите E: открыть ключом».
+    pub label: String,
+    #[serde(skip)]
+    pub how: Key,
     pub secs: f32,
     pub noise: f32,
+    #[serde(default = "knock")]
+    pub sound: Sound,
     #[serde(default)]
     pub knock: bool,
     #[serde(default)]
     pub breaks: f32,
     #[serde(default)]
     pub open: bool,
+}
+
+fn knock() -> Sound {
+    Sound::Knock
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct PropRules {
+    pub secs: f32,
+    pub reach: i32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct RopeRules {
+    pub secs: f32,
+    pub coil: f32,
+    pub len: i32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Ways {
+    #[serde(rename = "ways")]
+    pub list: Vec<Way>,
+    pub loose: f32,
+    pub prop: PropRules,
+    pub rope: RopeRules,
+    pub mat: f32,
+    pub splash: f32,
+}
+
+/// Где лежат ключи от квартир: смысл полей описан в data/keys.ron.
+#[derive(Deserialize, Clone, Debug)]
+pub struct KeyRules {
+    pub share: f32,
+    pub spots: KeySpots,
+    pub sign: f32,
+    pub bundle: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct KeySpots {
+    pub mat: f32,
+    pub mail: f32,
+    pub neighbour: f32,
+    pub body: f32,
+    pub trunk: f32,
 }
 
 #[derive(Deserialize)]
@@ -231,7 +291,6 @@ struct Weapons {
     zones: Zones,
     arrow_break: ArrowBreak,
     muffled: f32,
-    locks: Vec<Lock>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -297,14 +356,6 @@ pub struct BoardRules {
     pub layers: u32,
     pub reach: i32,
 }
-/// Чем снимают решётку с окна.
-#[derive(Deserialize, Clone, Debug)]
-pub struct BarRule {
-    pub tool: Item,
-    pub how: String,
-    pub secs: f32,
-    pub noise: f32,
-}
 /// Шанс отравиться и насколько сильно.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Taint {
@@ -337,7 +388,6 @@ pub struct Needs {
     pub cold: Cold,
     pub load: Load,
     pub boards: BoardRules,
-    pub bars: Vec<BarRule>,
     pub tap: f32,
     pub sip: f32,
     pub raw: Taint,
@@ -424,14 +474,20 @@ pub enum Sound {
     Alarm,
     Boombox,
     Siren,
+    /// Двигают шкаф.
+    Drag,
+    /// Радиус у вещи с полосы (story.ron).
+    Haul,
+    Generator,
+    Plane,
 }
-pub const SOUNDS: [Sound; 25] = [Sound::Steps, Sound::Stomp, Sound::Fall, Sound::Door, Sound::Hammer, Sound::Window, Sound::Bottle, Sound::Engine, Sound::Shot, Sound::Knock, Sound::Pound, Sound::Rustle, Sound::Vault, Sound::Rifle, Sound::Bow, Sound::Thud, Sound::Reload, Sound::Stone, Sound::Firecracker, Sound::Fire, Sound::Blast, Sound::Snare, Sound::Alarm, Sound::Boombox, Sound::Siren];
+pub const SOUNDS: [Sound; 29] = [Sound::Steps, Sound::Stomp, Sound::Fall, Sound::Door, Sound::Hammer, Sound::Window, Sound::Bottle, Sound::Engine, Sound::Shot, Sound::Knock, Sound::Pound, Sound::Rustle, Sound::Vault, Sound::Rifle, Sound::Bow, Sound::Thud, Sound::Reload, Sound::Stone, Sound::Firecracker, Sound::Fire, Sound::Blast, Sound::Snare, Sound::Alarm, Sound::Boombox, Sound::Siren, Sound::Drag, Sound::Haul, Sound::Generator, Sound::Plane];
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct SoundSpec {
     /// Из lang/, группа `noise`.
     #[serde(skip)]
-    pub label: String,
+    pub label: Key,
     pub radius: f32,
     #[serde(default)]
     pub crouch: Option<f32>,
@@ -486,8 +542,12 @@ pub struct Loot {
     pub pick: Chance,
     pub spread: Vec<Spread>,
     pub duty: Duty,
+    /// Запас главного участка полиции и сколько чего: раскладывается поровну по его железным шкафам.
+    pub arsenal: Vec<(Item, u32)>,
     pub key: KeySpot,
     pub start: Vec<Item>,
+    /// Что у человека с собой в начале и сколько.
+    pub carry: Vec<(Item, u32)>,
 }
 
 /// Насколько человек заметен для тел: смысл чисел описан в data/sight.ron.
@@ -530,8 +590,10 @@ pub enum Nook {
 /// Шум самого города: смысл чисел описан в data/stray.ron.
 #[derive(Deserialize, Clone, Debug)]
 pub struct StrayKind {
-    /// В файле — имя в группе `stray` из lang/, после чтения сам текст.
+    /// Имя в группе `stray` из lang/.
     pub label: String,
+    #[serde(skip)]
+    pub name: Key,
     pub radius: f32,
     pub at: Nook,
     pub fx: Fx,
@@ -619,7 +681,7 @@ pub struct Scale {
 pub struct Level {
     /// Из lang/, группа `mode`.
     #[serde(skip)]
-    pub name: String,
+    pub name: Key,
     pub bite: f32,
     pub needs: f32,
     pub loot: f32,
@@ -628,16 +690,11 @@ pub struct Level {
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Modes {
-
     pub day: Scale,
     pub density: Scale,
     levels: HashMap<Difficulty, Level>,
 }
 impl Modes {
-    /// Цель партии словами.
-    pub fn goal(&self, escape: bool) -> &str {
-        if escape { t!("mode.goal_escape") } else { t!("mode.goal") }
-    }
     pub fn level(&self, d: Difficulty) -> &Level {
         &self.levels[&d]
     }
@@ -659,7 +716,8 @@ pub struct Rules {
     pub arrow_break: ArrowBreak,
     pub muffled: f32,
     pub bombs: Bombs,
-    pub locks: Vec<Lock>,
+    pub ways: Ways,
+    pub keys: KeyRules,
     pub needs: Needs,
     pub health: HealthRules,
     /// По номеру звука.
@@ -673,6 +731,7 @@ pub struct Rules {
     /// Дальность зрения тел в погоне при ясном небе: в `horde` лежит поправленная на погоду.
     pub chase: f32,
     pub weather: WeatherRules,
+    pub story: crate::story::StoryRules,
     pub modes: Modes,
     /// Сверка текста файлов данных: повтор партии возможен только с теми же данными.
     pub print: u64,
@@ -682,9 +741,11 @@ pub struct Rules {
     pub hour: f32,
 }
 
-const FILES: [(&str, &str); 13] = [
+const FILES: [(&str, &str); 16] = [
     ("items.ron", include_str!("../data/items.ron")),
     ("weapons.ron", include_str!("../data/weapons.ron")),
+    ("ways.ron", include_str!("../data/ways.ron")),
+    ("keys.ron", include_str!("../data/keys.ron")),
     ("bombs.ron", include_str!("../data/bombs.ron")),
     ("needs.ron", include_str!("../data/needs.ron")),
     ("health.ron", include_str!("../data/health.ron")),
@@ -696,12 +757,13 @@ const FILES: [(&str, &str); 13] = [
     ("hearing.ron", include_str!("../data/hearing.ron")),
     ("stray.ron", include_str!("../data/stray.ron")),
     ("weather.ron", include_str!("../data/weather.ron")),
+    ("story.ron", include_str!("../data/story.ron")),
 ];
 
-/// Слово для строки данных на языке игрока.
-fn word(group: &str, name: impl std::fmt::Display) -> Result<String, String> {
+/// Слово для строки данных.
+fn word(group: &str, name: impl std::fmt::Display) -> Result<Key, String> {
     let key = format!("{group}.{name}");
-    lang::Key::find(&key).map(|k| k.text().into()).ok_or(format!("в lang/ru нет ключа {key}"))
+    Key::find(&key).ok_or(format!("в lang/ru нет ключа {key}"))
 }
 
 impl Rules {
@@ -727,6 +789,11 @@ impl Rules {
         let print = print.value();
         let items: Items = get(&read, "items.ron")?;
         let weapons: Weapons = get(&read, "weapons.ron")?;
+        let mut ways: Ways = get(&read, "ways.ron")?;
+        for w in &mut ways.list {
+            w.how = word("way.how", &w.label)?;
+        }
+        let keys: KeyRules = get(&read, "keys.ron")?;
         let bombs: Bombs = get(&read, "bombs.ron")?;
         let needs: Needs = get(&read, "needs.ron")?;
         let health: HealthRules = get(&read, "health.ron")?;
@@ -739,7 +806,7 @@ impl Rules {
         let horde: horde::Tuning = horde::Tuning { hearing: get(&read, "hearing.ron")?, ..get(&read, "horde.ron")? };
         let mut stray: StrayRules = get(&read, "stray.ron")?;
         for k in &mut stray.kinds {
-            k.label = word("stray", &k.label)?;
+            k.name = word("stray", &k.label)?;
         }
         if stray.kinds.is_empty() {
             return Err("stray.ron: kinds пуст".into());
@@ -749,6 +816,13 @@ impl Rules {
             l.name = word("mode", format!("{d:?}"))?;
         }
         let weather: WeatherRules = get(&read, "weather.ron")?;
+        let mut story: crate::story::StoryRules = get(&read, "story.ron")?;
+        for (j, spec) in &mut story.junk {
+            spec.how = word("junk", format!("{j:?}"))?;
+        }
+        if let Some(j) = citygen::JUNK.iter().find(|j| !story.junk.contains_key(j)) {
+            return Err(format!("story.ron: нет {j:?}"));
+        }
         if let Some(d) = DIFFICULTIES.iter().find(|d| !modes.levels.contains_key(d)) {
             return Err(format!("modes.ron: нет уровня сложности {d:?}"));
         }
@@ -763,8 +837,8 @@ impl Rules {
             let spec = sounds.get(&s).cloned().ok_or(format!("noise.ron: нет звука {s:?}"))?;
             list.push(SoundSpec { label: word("noise", format!("{s:?}"))?, ..spec });
         }
-        if weapons.locks.last().is_none_or(|l| l.tool.is_some()) {
-            return Err("weapons.ron: последний способ открыть замок должен обходиться без инструмента".into());
+        if !ways.list.iter().any(|w| w.gates.contains(&Gate::Lock) && w.by == By::Hands) {
+            return Err("ways.ron: деревянную дверь должно быть можно открыть и без инструмента".into());
         }
         Ok(Rules {
             items: by_item,
@@ -776,7 +850,8 @@ impl Rules {
             arrow_break: weapons.arrow_break,
             muffled: weapons.muffled,
             bombs,
-            locks: weapons.locks,
+            ways,
+            keys,
             needs,
             health,
             sounds: list,
@@ -786,6 +861,7 @@ impl Rules {
             horde,
             stray,
             weather,
+            story,
             print,
             level: modes.level(Difficulty::Normal).clone(),
             modes,
@@ -819,11 +895,8 @@ impl Rules {
         for n in &mut self.stray.kinds {
             n.radius *= l.hearing;
         }
-        for w in &mut self.locks {
+        for w in &mut self.ways.list {
             w.noise *= l.hearing;
-        }
-        for b in &mut self.needs.bars {
-            b.noise *= l.hearing;
         }
         for w in self.weapons.iter_mut().flatten() {
             w.thud *= l.hearing;

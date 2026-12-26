@@ -1857,6 +1857,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 name = "citygen"
 version = "0.1.0"
 dependencies = [
+ "ron",
  "serde",
  "world",
 ]
@@ -2652,7 +2653,6 @@ dependencies = [
  "aws-lc-rs",
  "citygen",
  "horde",
- "lang",
  "postcard",
  "save",
  "serde",
@@ -3009,14 +3009,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "lang"
-version = "0.1.0"
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lewton"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "777b48df9aaab155475a83a7df3070395ea1ac6902f5cd062b8f2b028075c030"
+dependencies = [
+ "byteorder",
+ "ogg",
+ "tinyvec",
+]
 
 [[package]]
 name = "lexical"
@@ -3353,11 +3360,13 @@ dependencies = [
  "bevy",
  "citygen",
  "hive",
- "lang",
+ "lewton",
  "net",
  "save",
  "sim",
  "swash",
+ "sysinfo",
+ "wgpu-types",
  "world",
 ]
 
@@ -3823,6 +3832,15 @@ checksum = "e234d535da3521eb95106f40f0b73483d80bfb3aacf27c40d7e2b72f1a3e00a2"
 dependencies = [
  "log",
  "nonmax",
+]
+
+[[package]]
+name = "ogg"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6951b4e8bf21c8193da321bcce9c9dd2e13c858fe078bf9054a288b419ae5d6e"
+dependencies = [
+ "byteorder",
 ]
 
 [[package]]
@@ -4478,7 +4496,6 @@ version = "0.1.0"
 dependencies = [
  "citygen",
  "horde",
- "lang",
  "ron",
  "serde",
  "world",
@@ -5279,8 +5296,6 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
 dependencies = [
  "android_system_properties",
  "arrayvec",

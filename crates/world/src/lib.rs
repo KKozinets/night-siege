@@ -5,7 +5,7 @@ pub mod ground;
 pub mod math;
 mod store;
 
-use lang::t;
+use lang::{Key, key};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::BuildHasherDefault;
@@ -17,6 +17,8 @@ pub const NY: i32 = 72;
 pub const G: i32 = 8;
 /// Высота этажа вместе с перекрытием.
 pub const FLOOR: i32 = 4;
+/// Четыре стороны: вперёд по Z, вправо по X и обратно.
+pub const TURNS: [Cell; 4] = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]];
 pub const FAR: u16 = u16::MAX;
 pub const NONE: u32 = u32::MAX;
 
@@ -130,22 +132,112 @@ pub enum B {
     Flowers,
     /// Газон спортивного поля с белой линией разметки.
     Chalk,
+    /// Железная дверь: закрыта, распахнута, заперта на замок. Плечом и топором её не взять.
+    Steel,
+    SteelOpen,
+    SteelLocked,
+    /// Дверь, заваренная листом железа, и проём, заложенный кирпичом: откроет только взрывчатка.
+    Welded,
+    Bricked,
+    /// Шкаф, которым подпёрли дверь. Тела его сдвигают, человек тоже.
+    Prop,
+    /// Коврик у двери: под ним бывает ключ.
+    Mat,
+    /// Почтовые ящики подъезда.
+    Mail,
+    /// Тело жильца. Его можно обыскать.
+    Remains,
+    /// Вода по щиколотку на полу затопленной квартиры.
+    Puddle,
+    /// Распахнутая створка окна.
+    Sash,
+    /// Верёвка, спущенная с крыши. По ней лазит только человек.
+    Rope,
     /// Окно за решёткой: видно насквозь, но ни человек, ни тело не пролезет, пока решётку не выломают.
     Grate,
+    // Обстановка, которую нельзя обыскать. Рисует её `src/pieces.rs`, расставляет `citygen::dwellers`.
+    /// Дом: кресло, письменный стол, тумбочка, стиральная машина, пианино на две клетки, растение в кадке, торшер,
+    /// вешалка с одеждой, детская кроватка, игрушки, трюмо, камин, печь-голландка, велосипед на две клетки, тренажёр,
+    /// аквариум, напольные часы, швейная машина, гладильная доска, чемоданы, мольберт, гитара, бельё в корзине, бойлер.
+    Armchair,
+    Desk,
+    Nightstand,
+    Washer,
+    Piano,
+    Plant,
+    Torchere,
+    Hanger,
+    Crib,
+    Toys,
+    Vanity,
+    Hearth,
+    Kiln,
+    Bike,
+    Trainer,
+    Aquarium,
+    Clock,
+    Sewing,
+    Ironing,
+    Bags,
+    Easel,
+    Guitar,
+    Laundry,
+    Boiler,
+    /// Магазины и учреждения: касса, морозильный ларь, торговый автомат, кулер, копир, капельница, кресло-каталка, ширма,
+    /// каталка на две клетки.
+    Till,
+    Freezer,
+    Vending,
+    Cooler,
+    Copier,
+    Drip,
+    Wheelchair,
+    Divider,
+    Gurney,
+    /// Цеха и гаражи: бочка, мешки, станок, покрышки, газовые баллоны.
+    Barrel,
+    Sacks,
+    Lathe,
+    Tyres,
+    Cylinders,
+    /// Улица: таксофон, почтовый ящик, мусорный бак, качалка на пружине, теннисный стол на две клетки, вазон с цветами.
+    Booth,
+    Postbox,
+    Dumpster,
+    Rocker,
+    PingPong,
+    Planter,
+    /// Пустой торговый стеллаж: соседние складываются в ряд.
+    Gondola,
+    /// Перекладина турника.
+    Crossbar,
 }
 
 impl B {
+    /// Обстановка без ящиков: из `pieces.rs`.
+    pub fn thing(self) -> bool {
+        (B::Armchair as u8..=B::Crossbar as u8).contains(&(self as u8))
+    }
+    /// Вещь в две клетки высотой.
+    pub fn high(self) -> bool {
+        matches!(self, B::Kiln | B::Clock | B::Vending | B::Divider | B::Booth | B::Boiler)
+    }
     /// Сквозь блок проходят тела. Дверь они открывают сами.
     pub fn pass(self) -> bool {
-        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle | B::Flowers)
+        matches!(self, B::Air | B::Door | B::DoorOpen | B::Crop | B::Locked | B::Boards | B::Planks | B::Ladder | B::Candle | B::Flowers | B::Steel | B::SteelOpen | B::SteelLocked | B::Prop | B::Mat | B::Puddle | B::Sash | B::Rope)
     }
     /// Блок останавливает игрока.
     pub fn solid(self) -> bool {
-        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle | B::Flowers)
+        !matches!(self, B::Air | B::DoorOpen | B::Crop | B::Water | B::Ladder | B::Candle | B::Flowers | B::SteelOpen | B::Mat | B::Puddle | B::Sash | B::Rope)
     }
     /// Сквозь блок видно.
     pub fn clear(self) -> bool {
-        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers | B::Grate)
+        matches!(self, B::Air | B::DoorOpen | B::Glass | B::Water | B::CarGlass | B::Fence | B::Ladder | B::Candle | B::Crop | B::Chair | B::Bench | B::Cross | B::Post | B::Lamp | B::Bin | B::Iron | B::Picket | B::Flowers | B::SteelOpen | B::Mat | B::Remains | B::Puddle | B::Sash | B::Rope | B::Grate)
+            || matches!(self, B::Torchere | B::Crib | B::Toys | B::Bike | B::Trainer | B::Ironing | B::Bags | B::Easel | B::Guitar | B::Laundry | B::Drip | B::Wheelchair | B::Rocker | B::PingPong | B::Crossbar)
+    }
+    /// Ветви с листвой или хвоей: голову, руку и пулю они не держат.
+    pub fn leafy(self) -> bool {
+        matches!(self, B::Leaves | B::Pine)
     }
     /// Решётчатый забор: сквозь него видно, стреляют и достают руками.
     pub fn rail(self) -> bool {
@@ -155,21 +247,87 @@ impl B {
     pub fn floor(self) -> bool {
         matches!(self, B::Floor | B::Tile | B::Carpet | B::Parquet | B::Lino)
     }
-    pub fn loot(self) -> bool {
-        matches!(self, B::Fridge | B::Cabinet | B::Wardrobe | B::MedBox | B::Shelf | B::Crate | B::Locker | B::Trunk)
+    /// Дверь в любом виде: створка в два блока высотой.
+    pub fn door(self) -> bool {
+        matches!(self, B::Door | B::DoorOpen | B::Locked | B::Boards | B::Steel | B::SteelOpen | B::SteelLocked)
     }
-    pub fn name(self) -> &'static str {
+    /// Распахнутая дверь.
+    pub fn ajar(self) -> bool {
+        matches!(self, B::DoorOpen | B::SteelOpen)
+    }
+    /// Дверь закрыта, но не заперта: её открывают рукой.
+    pub fn latched(self) -> bool {
+        matches!(self, B::Door | B::Steel)
+    }
+    /// Дверь заперта на замок.
+    pub fn locked(self) -> bool {
+        matches!(self, B::Locked | B::SteelLocked)
+    }
+    /// Проём, который откроет только взрывчатка.
+    pub fn sealed(self) -> bool {
+        matches!(self, B::Welded | B::Bricked)
+    }
+    /// Та же дверь распахнутой, закрытой и запертой. Остальные блоки не меняются.
+    pub fn opened(self) -> B {
         match self {
-            B::Fridge => t!("box.fridge"),
-            B::Cabinet => t!("box.cabinet"),
-            B::Wardrobe => t!("box.wardrobe"),
-            B::MedBox => t!("box.medbox"),
-            B::Shelf => t!("box.shelf"),
-            B::Crate => t!("box.crate"),
-            B::Locker => t!("box.locker"),
-            B::Trunk => t!("box.trunk"),
-            _ => "",
+            B::Door | B::Locked | B::Boards => B::DoorOpen,
+            B::Steel | B::SteelLocked => B::SteelOpen,
+            b => b,
         }
+    }
+    pub fn closed(self) -> B {
+        match self {
+            B::DoorOpen | B::Locked => B::Door,
+            B::SteelOpen | B::SteelLocked => B::Steel,
+            b => b,
+        }
+    }
+    pub fn bolted(self) -> B {
+        match self {
+            B::Door | B::DoorOpen => B::Locked,
+            B::Steel | B::SteelOpen => B::SteelLocked,
+            b => b,
+        }
+    }
+    /// За этот блок цепляется рука и взгляд игрока. Воздух, посевы, лестницу и то, что лежит на полу, луч пропускает.
+    pub fn grab(self) -> bool {
+        !matches!(self, B::Air | B::Water | B::Ladder | B::Crop | B::Flowers | B::Mat | B::Puddle | B::Rope)
+    }
+    /// По этому лезут вверх и вниз. Тела лазят только по лестницам.
+    pub fn grip(self) -> bool {
+        matches!(self, B::Ladder | B::Rope)
+    }
+    /// Дощатая стена: её берут и топор, и кувалда.
+    pub fn planking(self) -> bool {
+        matches!(self, B::Wood | B::WoodD | B::Siding)
+    }
+    /// Перегородка: её пробивает кувалда.
+    pub fn partition(self) -> bool {
+        self == B::Wallpaper || self.planking()
+    }
+    /// Несущая стена: её берёт только взрывчатка.
+    pub fn bearing(self) -> bool {
+        use B::*;
+        matches!(self, Panel | PanelB | PanelT | Brick | BrickY | BrickW | Clinker | Stucco | StuccoG | StuccoR | StuccoB | StuccoY | Granite | Concrete | Burnt | Log | Metal)
+    }
+    pub fn loot(self) -> bool {
+        matches!(self, B::Fridge | B::Cabinet | B::Wardrobe | B::MedBox | B::Shelf | B::Crate | B::Locker | B::Trunk | B::Mail | B::Remains)
+    }
+    /// Что здесь обыскивают, в винительном падеже: «обыскать шкаф».
+    pub fn searched(self) -> Option<Key> {
+        Some(match self {
+            B::Fridge => key!("box.fridge"),
+            B::Cabinet => key!("box.cabinet"),
+            B::Wardrobe => key!("box.wardrobe"),
+            B::MedBox => key!("box.medbox"),
+            B::Shelf => key!("box.shelf"),
+            B::Crate => key!("box.crate"),
+            B::Locker => key!("box.locker"),
+            B::Trunk => key!("box.trunk"),
+            B::Mail => key!("box.mail"),
+            B::Remains => key!("box.remains"),
+            _ => return None,
+        })
     }
 }
 
@@ -529,6 +687,9 @@ pub enum Fx {
     Hum,
     Crack,
     Creak,
+    /// Удар и пуля в стену, землю, мебель. Точка чуть внутри блока.
+    Knock,
+    Chip,
 }
 
 /// Хеш-таблица с одинаковым порядком обхода в любом процессе и на любой машине.

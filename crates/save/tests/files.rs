@@ -50,8 +50,8 @@ fn shelf_keeps_the_previous_file() {
 }
 
 fn end(seed: u64, lived: f64, difficulty: Difficulty, end: End) -> Summary {
-    let setup = Setup { difficulty, escape: end == End::Won, ..Setup::new(seed, &Rules::standard()) };
-    Summary { setup, end, lived, day: 1, kills: 0, searched: 0, players: vec![Fate { lived, kills: 0, cause: None }] }
+    let setup = Setup { difficulty, aim: if end == End::Won { sim::Aim::Car } else { sim::Aim::Hold }, ..Setup::new(seed, &Rules::standard()) };
+    Summary { setup, end, lived, day: 1, kills: 0, searched: 0, players: vec![Fate { lived, kills: 0, cause: None, flown: false }] }
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn records_rank_parties() {
     assert!(r.add(end(4, 10.0, Hard, End::Taken), 4).best(), "у другой сложности своя таблица");
     assert_eq!(r.add(end(3, 150.0, Normal, End::Taken), 5).rank, None, "тот же город, хуже прежнего");
     assert!(r.add(end(3, 250.0, Normal, End::Taken), 6).best());
-    let setup = Setup::new(0, &Rules::standard());
+    let setup = Setup { aim: sim::Aim::Hold, ..Setup::new(0, &Rules::standard()) };
     let top: Vec<f64> = r.top(&setup, 1).iter().map(|e| e.summary.lived).collect();
     assert_eq!(top, [250.0, 100.0, 50.0]);
     assert!(r.top(&setup, 2).is_empty(), "партии вдвоём считаются отдельно");
@@ -89,7 +89,7 @@ fn records_file() {
     let mut r = Records::load(&p).unwrap();
     r.add(end(7, 4000.5, Difficulty::Easy, End::Taken), 1_790_000_000);
     r.save(&p).unwrap();
-    let setup = Setup { difficulty: Difficulty::Easy, ..Setup::new(0, &Rules::standard()) };
+    let setup = Setup { difficulty: Difficulty::Easy, aim: sim::Aim::Hold, ..Setup::new(0, &Rules::standard()) };
     let l = Records::load(&p).unwrap();
     assert_eq!(l.top(&setup, 1), r.top(&setup, 1));
     assert_eq!(l.top(&setup, 1)[0].summary.lived, 4000.5);
@@ -107,7 +107,7 @@ fn old_records_stay_readable() {
     let text = "[(at: 1790000000, summary: (setup: (seed: 7, day: 20.0, density: 1.0, difficulty: Hard, escape: false), end: Taken, lived: 812.5, day: 1, kills: 3, searched: 12, players: [(lived: 812.5, kills: 3, cause: Some(Thirst))]))]";
     fs::write(&p, text).unwrap();
     let r = Records::load(&p).unwrap();
-    let setup = Setup { difficulty: Difficulty::Hard, ..Setup::new(1, &Rules::standard()) };
+    let setup = Setup { difficulty: Difficulty::Hard, aim: sim::Aim::Hold, ..Setup::new(1, &Rules::standard()) };
     assert_eq!(r.top(&setup, 1)[0].summary.players[0].cause, Some(Cause::Thirst));
     fs::remove_dir_all(&d).unwrap();
 }

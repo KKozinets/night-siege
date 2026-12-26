@@ -4,49 +4,61 @@
 //! партии оно должно совпадать. Перевод появляется только там, где имя показывают: на карте, табличке, в записке
 //! и в докладе улью. Все слова лежат в lang/<язык>/city.txt.
 use crate::City;
-use lang::{Key, key, list, local, t};
+use lang::{Key, List, code, key, list, read};
 
 /// Имя места: «школа, Садовая 7к2».
 pub fn place(name: &str) -> String {
-    let what = |w| match w == army(key!("place.army", n).base()) {
-        true => army(key!("place.army", n).text()),
-        false => local(list!("place"), w).to_string(),
-    };
-    let Some((w, rest)) = name.split_once(", ") else { return what(name) };
-    match house(rest) {
-        Some((s, no)) => t!("address.full", what = what(w), street = street(s), no = number(no)),
-        None => t!("address.bare", what = what(w), street = street(rest)),
-    }
-}
-fn army(text: &str) -> String {
-    lang::fill(text, &[("n", &crate::UNIT)])
+    read(&place_code(name))
 }
 /// Улица и номер: «Садовая 7к2».
 pub fn address(name: &str) -> String {
+    read(&address_code(name))
+}
+/// Улица, переулок или деревня.
+pub fn street(name: &str) -> String {
+    read(&street_code(name))
+}
+/// Номер дома с корпусом.
+pub(crate) fn number(no: &str) -> String {
+    read(&number_code(no))
+}
+
+/// Слово ключом. Чего нет в списке, остаётся как есть.
+fn word(all: List, w: &str) -> String {
+    all.keys().find(|k| k.base() == w).map_or_else(|| w.into(), |k| k.code(&[]))
+}
+/// Имя места для записки: ключами, чтобы каждый прочёл её на своём языке.
+pub fn place_code(name: &str) -> String {
+    let what = |w| if w == unit() { code!("place.army", n = crate::UNIT) } else { word(list!("place"), w) };
+    let Some((w, rest)) = name.split_once(", ") else { return what(name) };
+    match house(rest) {
+        Some((s, no)) => code!("address.full", what = what(w), street = street_code(s), no = number_code(no)),
+        None => code!("address.bare", what = what(w), street = street_code(rest)),
+    }
+}
+pub(crate) fn address_code(name: &str) -> String {
     let rest = name.split_once(", ").map_or(name, |n| n.1);
-    house(rest).map_or_else(|| street(rest), |(s, no)| t!("address.house", street = street(s), no = number(no)))
+    house(rest).map_or_else(|| street_code(rest), |(s, no)| code!("address.house", street = street_code(s), no = number_code(no)))
 }
 /// Улица отдельно от номера дома.
 pub(crate) fn house(rest: &str) -> Option<(&str, &str)> {
     rest.rsplit_once(' ').filter(|r| r.1.starts_with(|c: char| c.is_ascii_digit()))
 }
-/// Улица, переулок или деревня.
-pub fn street(name: &str) -> String {
+fn street_code(name: &str) -> String {
     if let Some(k) = list!("street").keys().find(|k| k.base() == name) {
-        return k.text().into();
+        return k.code(&[]);
     }
     // «2-й Банный переулок»: номер есть, только если имена кончились.
     let Some((rest, kind)) = name.rsplit_once(' ') else { return name.into() };
-    let kind = local(list!("street.kind"), kind);
-    let lane = |w| local(list!("street.lane"), w);
+    let kind = word(list!("street.kind"), kind);
+    let lane = |w| word(list!("street.lane"), w);
     match rest.split_once("-й ") {
-        Some((n, w)) => t!("street.nth", n, name = lane(w), kind),
-        None => t!("street.side", name = lane(rest), kind),
+        Some((n, w)) => code!("street.nth", n, name = lane(w), kind),
+        None => code!("street.side", name = lane(rest), kind),
     }
 }
-/// Номер дома с корпусом.
-pub(crate) fn number(no: &str) -> String {
-    no.split_once('к').map_or_else(|| no.into(), |(n, k)| t!("address.block", n, k))
+fn number_code(no: &str) -> String {
+    no.split_once('к').map_or_else(|| no.into(), |(n, k)| code!("address.block", n, k))
 }
 
 /// Имя переулка для состояния города: n — который круг по списку имён.
@@ -58,7 +70,7 @@ pub(crate) fn plain(what: &str, street: &str) -> String {
     format!("{what}, {street}")
 }
 pub(crate) fn unit() -> String {
-    army(key!("place.army", n).base())
+    lang::fill(key!("place.army", n).base(), &[("n", &crate::UNIT)])
 }
 
 impl City {
@@ -66,9 +78,9 @@ impl City {
     pub fn called(&self, i: usize) -> String {
         place(&self.places[i].name)
     }
-    /// Адрес здания без слова, что это: «Садовая 17».
+    /// Адрес здания для записки, без слова, что это: «Садовая 17».
     pub(crate) fn address(&self, i: usize) -> String {
-        address(&self.places[i].name)
+        address_code(&self.places[i].name)
     }
 }
 

@@ -144,7 +144,7 @@ impl City {
     }
 
     /// Клетки первого этажа у лестницы: подъезд, общий коридор, площадка между этажами.
-    fn lobby(&self, r: Rect) -> Set<Cell> {
+    pub(crate) fn lobby(&self, r: Rect) -> Set<Cell> {
         let mut seen: Set<Cell> = Set::default();
         let walk = |c: Cell| self.w.stand(c) && !shut(self.w.get(c));
         let mut q: Vec<Cell> = vec![];

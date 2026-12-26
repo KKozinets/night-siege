@@ -10,8 +10,14 @@ const DAY: f32 = HOUR * 24.0;
 fn quiet() -> Game {
     let mut g = Game::new(5);
     g.horde.bodies.clear();
+    // Вещи, которые сюжет разложил у самолёта, счёту не мешают.
+    g.drops.clear();
+    // Карманы пусты: вещи каждая проверка даёт сама.
+    for p in &mut g.players {
+        p.strip();
+    }
     // И новые стаи не приходят: за трое суток они нашли бы человека раньше болезни.
-    g.rules.horde.growth.most = 0;
+    g.rules.horde.growth.every = f32::INFINITY;
     g
 }
 fn run(g: &mut Game, secs: f32, i: Input) {
@@ -270,7 +276,7 @@ fn raw_water_poisons_sometimes_and_boiled_never() {
     use_item(&mut g, Item::Burner, 9.0);
     let me = &g.players[0];
     assert_eq!((me.has(Item::RawWater), me.has(Item::Water), me.has(Item::Burner)), (0, 1, 1));
-    assert!(me.things.iter().any(|t| t.item == Item::Burner && t.wear < 1.0), "газ потрачен");
+    assert!(me.things().any(|t| t.item == Item::Burner && t.wear < 1.0), "газ потрачен");
 }
 
 #[test]
@@ -323,15 +329,19 @@ fn night_swim_without_a_jacket_chills() {
 #[test]
 fn bag_has_limits() {
     let r = Rules::standard();
+    // И без рюкзака место есть: двадцать банок и пять бутылок воды.
+    let mut bare = quiet();
+    give(&mut bare, Item::Can, 20);
+    assert!(bare.players[0].fits(Item::Water, &r) >= 5);
     let mut g = quiet();
     for it in [Item::Backpack, Item::Vest] {
         give(&mut g, it, 1);
     }
-    // Рюкзак большой, но не бездонный: с рюкзаком и разгрузкой 60 банок и 100 патронов вместе не унести.
-    let cans = g.players[0].fits(Item::Can, &r).min(60);
+    // Рюкзак большой, но не бездонный: с рюкзаком и разгрузкой 100 банок и 100 патронов вместе не унести.
+    let cans = g.players[0].fits(Item::Can, &r).min(100);
     give(&mut g, Item::Can, cans);
     let ammo = g.players[0].fits(Item::Ammo, &r);
-    assert!(cans < 60 || ammo < 100, "влезло {cans} банок и {ammo} патронов");
+    assert!(cans < 100 || ammo < 100, "влезло {cans} банок и {ammo} патронов");
     assert!(g.players[0].litres(&r) <= g.players[0].room(&r) + 1e-3);
     // Груз замедляет.
     let light = g.players[0].over(&r);
@@ -349,7 +359,7 @@ fn dropped_things_can_be_picked_up() {
     let v = [q[0] - e[0], q[1] + 0.15 - e[1], q[2] - e[2]];
     let look = Input { yaw: world::math::atan2(-v[0], -v[2]), pitch: world::math::atan2(v[1], world::math::hypot(v[0], v[2])), ..Default::default() };
     run(&mut g, 0.1, look);
-    assert!(g.hint(0).is_some_and(|h| h.contains("взять")), "{:?}", g.hint(0));
+    assert!(g.hint(0).map(|h| lang::read(&h)).is_some_and(|h| h.contains("взять")), "{:?}", g.hint(0).map(|h| lang::read(&h)));
     g.step(DT, &[Input { press: true, ..look }]);
     assert_eq!((g.players[0].has(Item::Bandage), g.drops.len()), (3, 0));
 }
@@ -360,12 +370,13 @@ fn scrapped_things_are_gone() {
     let mut g = quiet();
     give(&mut g, Item::Bandage, 3);
     give(&mut g, Item::Axe, 1);
-    g.players[0].weapon = Some(Item::Axe);
+    g.players[0].wield(Item::Axe, None);
+    g.players[0].swing = 0.0;
     press(&mut g, Input { scrap: Some((Item::Bandage, 2)), ..Default::default() }, 0.1);
     assert_eq!((g.players[0].has(Item::Bandage), g.players[0].has(Item::Axe), g.drops.len()), (1, 1, 0));
     press(&mut g, Input { scrap: Some((Item::Axe, 9)), ..Default::default() }, 0.1);
     assert_eq!((g.players[0].has(Item::Axe), g.players[0].weapon, g.drops.len()), (0, None, 0));
-    assert!(g.players[0].things.iter().all(|t| t.item != Item::Axe));
+    assert!(g.players[0].things().all(|t| t.item != Item::Axe));
     press(&mut g, Input { scrap: Some((Item::Medkit, 1)), ..Default::default() }, 0.1);
     assert_eq!(g.players[0].has(Item::Bandage), 1);
 }
@@ -411,7 +422,7 @@ fn bag_and_things_agree() {
         keep(&mut g, true, true, true);
         g.players[0].hp = 100.0;
         for it in ALL_ITEMS.into_iter().filter(|i| r.tracked(*i)) {
-            let n = g.players[0].things.iter().filter(|t| t.item == it).count() as u32;
+            let n = g.players[0].things().filter(|t| t.item == it).count() as u32;
             assert_eq!(n, g.players[0].has(it), "{it:?}");
         }
     }
@@ -482,12 +493,25 @@ fn bed_offers_sleep_on_e() {
     let i = Input { yaw: world::math::atan2(-look[0], -look[1]), pitch: -0.9, ..Default::default() };
     g.players[0].tired = 0.0;
     run(&mut g, 0.3, i);
-    assert_eq!(g.hint(0).as_deref(), Some("Кровать. Спать не хочется"));
+    assert_eq!(g.hint(0).map(|h| lang::read(&h)).as_deref(), Some("Кровать. Спать не хочется"));
     g.step(DT, &[Input { press: true, ..i }]);
     assert!(g.players[0].asleep.is_none());
     g.players[0].tired = 60.0;
     g.step(DT, &[i]);
-    assert_eq!(g.hint(0).as_deref(), Some("E: лечь спать. Шум рядом разбудит"));
+    assert_eq!(g.hint(0).map(|h| lang::read(&h)).as_deref(), Some("E: лечь спать. Шум рядом разбудит"));
     g.step(DT, &[Input { press: true, ..i }]);
     assert!(g.players[0].asleep.is_some_and(|s| !s.faint && s.rest == g.rules.needs.sleep.bed), "{}", log(&g));
+}
+
+/// Каждый выходит с ножом в руке, лекарствами, едой и водой, и тот, кто вошёл позже, тоже.
+#[test]
+fn everyone_starts_with_a_kit() {
+    let mut g = Game::new(5);
+    g.join().unwrap();
+    for p in &g.players {
+        assert_eq!(p.weapon, Some(Item::Knife));
+        for (i, n) in &g.rules.loot.carry {
+            assert_eq!(p.has(*i), *n, "{i:?}");
+        }
+    }
 }

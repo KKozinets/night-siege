@@ -5,9 +5,9 @@ use crate::proto::*;
 use crate::wire::{Pipe, Udp, Wire};
 use crate::{DT, HZ, SIGHT, find};
 use citygen::City;
-use lang::{Key, key, t};
+use lang::{Key, code, key, t};
 use save::Seat;
-use sim::{Body as Ghoul, Drop as Lying, Fire, Game, Input, Item, MAX_PLAYERS, Mode, Rules, Thing, Trap};
+use sim::{Body as Ghoul, Drop as Lying, Fire, Game, Input, Item, MAX_PLAYERS, Mode, Pile, Rules, Trap, lands};
 use std::collections::VecDeque;
 use std::io;
 use std::net::SocketAddr;
@@ -204,8 +204,7 @@ struct Conn {
     late: i8,
     /// Отправленное, чтобы не повторять.
     hint: Option<String>,
-    bag: Option<(Vec<(Item, u32)>, Option<Item>, Item)>,
-    things: Vec<Thing>,
+    cells: Vec<Option<Pile>>,
     drops: Vec<Lying>,
     traps: Vec<Trap>,
     fires: Vec<Fire>,
@@ -238,8 +237,7 @@ impl Conn {
             last: Move::default(),
             late: 0,
             hint: None,
-            bag: None,
-            things: vec![],
+            cells: vec![],
             drops: vec![],
             traps: vec![],
             fires: vec![],
@@ -317,6 +315,7 @@ struct Party {
     bare: Vec<u8>,
     kept: Vec<u32>,
     parts: Vec<u32>,
+    story: Option<sim::StoryView>,
     mind: Option<Mind>,
     /// Фаза шага и место тел в прошлом тике: ноги идут, а тело стоит — ломает преграду.
     walk: Vec<(f32, V3)>,
@@ -324,6 +323,8 @@ struct Party {
     past: VecDeque<Vec<V3>>,
     breaking: Vec<bool>,
     ended: bool,
+    /// На какой секунде сцены и со сколькими просьбами её пропустить клиенты знают о ней.
+    flight: Option<(f32, usize)>,
     seats: Vec<Seat>,
 }
 /// Своя программа шлёт пакеты не реже десяти раз в секунду. Дольше этого молчит только свёрнутая.
@@ -331,6 +332,8 @@ const HUSH: Duration = Duration::from_secs(1);
 /// Столько тиков партия считается только что начатой.
 const FRESH: u32 = 2 * crate::HZ;
 
+// Стадия на сервер одна, её размер ничего не стоит.
+#[allow(clippy::large_enum_variant)]
 enum Stage {
     Lobby,
     Building { job: Option<JoinHandle<Result<Built, String>>>, game: Option<Box<Built>>, seed: u64, since: Instant },
@@ -602,7 +605,7 @@ impl Host {
     /// Сообщение остальным об игроке k.
     fn tell(&mut self, k: usize, what: Key) {
         let Stage::Play(p) = &self.stage else { return };
-        let m = Msg::Say(p.game.time, what.fill(&[("name", &self.slots[k].name)]));
+        let m = Msg::Say(p.game.time, what.code(&[("name", &self.slots[k].name)]));
         for (n, s) in self.slots.iter_mut().enumerate() {
             if let Some(c) = s.conn.as_mut().filter(|c| n != k && c.live) {
                 c.link.push(&m);
@@ -713,7 +716,7 @@ impl Host {
                 Some(r) => {
                     let g = (r.open)(rules)?;
                     if g.players.len() != r.seats.len().max(1) {
-                        return Err(t!("net.seats").into());
+                        return Err(code!("net.seats"));
                     }
                     g
                 }
@@ -749,7 +752,7 @@ impl Host {
                     match job.take().map(|j| j.join()) {
                         Some(Ok(Ok(b))) => *game = Some(Box::new(b)),
                         Some(Ok(Err(why))) => return self.cancel(why),
-                        _ => return self.cancel(t!("net.city_failed").into()),
+                        _ => return self.cancel(code!("net.city_failed")),
                     }
                 }
                 let late = now.saturating_duration_since(*since) > BUILD;
@@ -763,7 +766,7 @@ impl Host {
                 if let Some(k) = bad {
                     let (name, why) = (self.slots[k].name.clone(), if self.slots[k].built.is_some() { Why::World } else { Why::Slow });
                     self.leave(k, Some(why));
-                    return self.cancel(if why == Why::World { t!("net.city_other", name) } else { t!("net.city_slow", name) });
+                    return self.cancel(if why == Why::World { code!("net.city_other", name) } else { code!("net.city_slow", name) });
                 }
                 if hash.is_some() && self.slots.iter().filter(|s| s.here()).all(|s| s.built.is_some()) {
                     self.begin();
@@ -786,7 +789,7 @@ impl Host {
         // Первый игрок уже есть, новые встают рядом с тем, кто играет.
         while game.players.len() < self.slots.len() && game.join().is_some() {}
         let mind = self.hosting.mind.as_mut().map(|m| m(&game));
-        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), bare: bare(&game), kept: vec![], parts: game.parts.clone(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
+        let mut party = Party { seed, hash, tick: 1, opened: Set::default(), bare: bare(&game), kept: vec![], parts: game.parts.clone(), story: game.story_view(), mind, walk: vec![], past: VecDeque::new(), breaking: vec![], ended: false, flight: None, seats: self.slots.iter().map(|s| Seat { name: s.name.clone(), id: s.id }).collect(), game: Box::new(game) };
         for k in 0..self.slots.len() {
             enter(&mut party, &mut self.slots, k);
         }
@@ -829,7 +832,7 @@ impl Host {
                     for (i, at) in now.drain(..) {
                         g.horde.bodies[i].p = at;
                     }
-                } else if inputs[k].attack && g.players[k].swing <= 0.0 {
+                } else if inputs[k].attack && g.players[k].swing <= 0.0 || lands(&g.players[k], DT) {
                     now = rewind(g, past, ago[k], g.players[k].p);
                 }
             });
@@ -973,8 +976,12 @@ fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     l.push(&Msg::Bare(p.bare.clone()));
     l.push(&Msg::Kept(p.kept.clone()));
     l.push(&Msg::Parts(p.parts.clone()));
+    l.push(&Msg::Story(p.story.clone()));
     for (t, s) in log {
         l.push(&Msg::Say(t, s));
+    }
+    if let Some(f) = p.game.flight {
+        l.push(&Msg::Takeoff(f));
     }
     if let Some(s) = p.game.summary() {
         l.push(&Msg::End(s));
@@ -1008,6 +1015,19 @@ impl Party {
             self.parts.clone_from(&g.parts);
             common.push(Msg::Parts(g.parts.clone()));
         }
+        // Чужие неполные секунды на клавише никому не нужны, шлём только принятые просьбы.
+        if let Some(f) = g.flight.filter(|_| !self.ended) {
+            let asked = (0..sim::MAX_PLAYERS).filter(|k| f.voted(*k)).count();
+            if self.flight.is_none_or(|w| w.1 != asked || f.t - w.0 > 2.0) {
+                self.flight = Some((f.t, asked));
+                common.push(Msg::Takeoff(f));
+            }
+        }
+        let story = g.story_view();
+        if story != self.story {
+            self.story.clone_from(&story);
+            common.push(Msg::Story(story));
+        }
         if let Some(s) = g.summary().filter(|_| !self.ended) {
             self.ended = true;
             common.push(Msg::End(s));
@@ -1032,15 +1052,13 @@ impl Party {
                 c.link.push(&Msg::Note(clip(text, 8000), at.map(|c| idx(c) as u32)));
             }
             c.notes = me.journal.len();
-            let bag = (sim::ALL_ITEMS.into_iter().filter(|i| me.has(*i) > 0).map(|i| (i, me.has(i))).collect::<Vec<_>>(), me.weapon, me.toss);
-            if c.bag.as_ref() != Some(&bag) {
-                c.link.push(&Msg::Bag { bag: bag.0.clone(), weapon: bag.1, toss: bag.2 });
-                c.bag = Some(bag);
+            let mut parts = Patch::update(&mut c.cells, &me.cells, MAX_PILES).into_iter().peekable();
+            while let Some(part) = parts.next() {
+                c.link.push(&Msg::Cells { part, more: parts.peek().is_some() });
             }
-            Patch::update(&mut c.things, &me.things).into_iter().for_each(|p| c.link.push(&Msg::Things(p)));
-            Patch::update(&mut c.drops, &g.drops).into_iter().for_each(|p| c.link.push(&Msg::Drops(p)));
-            Patch::update(&mut c.traps, &traps).into_iter().for_each(|p| c.link.push(&Msg::Traps(p)));
-            Patch::update(&mut c.fires, &fires).into_iter().for_each(|p| c.link.push(&Msg::Fires(p)));
+            Patch::update(&mut c.drops, &g.drops, MAX_THINGS).into_iter().for_each(|p| c.link.push(&Msg::Drops(p)));
+            Patch::update(&mut c.traps, &traps, MAX_THINGS).into_iter().for_each(|p| c.link.push(&Msg::Traps(p)));
+            Patch::update(&mut c.fires, &fires, MAX_THINGS).into_iter().for_each(|p| c.link.push(&Msg::Fires(p)));
             // Подсказка меняется с поворотом головы: десяти раз в секунду достаточно.
             if (self.tick as usize + k).is_multiple_of(3) {
                 let hint = if !me.up() || me.asleep.is_some() { None } else { g.hint(k).map(|h| clip(&h, 1000)) };
@@ -1115,7 +1133,7 @@ impl Party {
                 sent[i].tick = 0;
                 continue;
             }
-            let data = ghoul(i, b, self.breaking.get(i) == Some(&true)).pack();
+            let data = ghoul(i, b, self.breaking.get(i) == Some(&true), self.game.horde.silent(i)).pack();
             let s = &sent[i];
             // Стоящее тело уже известно точно: напоминаем раз в секунду.
             let gap = if data == s.data && s.same >= REPEATS { HZ } else { every(d) };
@@ -1170,12 +1188,12 @@ fn near(list: impl Iterator<Item = (V3, V3, Item)>, me: V3) -> Vec<Flight> {
 }
 
 /// Тело глазами игрока.
-fn ghoul(i: usize, b: &Ghoul, breaking: bool) -> BodyState {
+fn ghoul(i: usize, b: &Ghoul, breaking: bool, hush: bool) -> BodyState {
     let mode = match b.mode {
         _ if !b.alive() => 3,
         Mode::Chase => 2,
         Mode::Look { .. } => 1,
         _ => 0,
     };
-    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed, lame: b.limps() }
+    BodyState { id: i as u16, p: b.p, yaw: b.yaw, mode, hit: b.hit > 0.0, stun: b.stun > 0.0, breaking, breed: b.breed, lame: b.limps(), asleep: b.asleep, hush }
 }

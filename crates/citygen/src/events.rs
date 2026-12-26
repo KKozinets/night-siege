@@ -478,6 +478,7 @@ impl City {
                 }
             }
         }
+        // На обломок стены в завале тоже встают: и с него нужен шаг не выше ступени.
         let settle = |w: &World, h: &mut HashMap<(i32, i32), i32>| {
             let mut keys: Vec<(i32, i32)> = h.keys().copied().collect();
             keys.sort_unstable();
@@ -486,7 +487,7 @@ impl City {
                 for &(x, z) in &keys {
                     let low = SIDES.iter().filter_map(|(a, b)| {
                         let n = (x + a, z + b);
-                        h.get(&n).copied().or_else(|| w.stand([n.0, G + 1, n.1]).then_some(0))
+                        h.get(&n).copied().or_else(|| (0..4).find(|y| w.stand([n.0, G + 1 + y, n.1])))
                     });
                     let most = low.min().map_or(9, |l| l + 1);
                     if h[&(x, z)] > most {

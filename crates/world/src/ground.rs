@@ -121,13 +121,35 @@ fn corner(get: &impl Fn(Cell) -> B, c: Cell, sx: i32, sz: i32) -> Corner {
     Corner { h, lean: [sum(&D, &W), sum(&W, &D)] }
 }
 
+/// Куда поднимается лестница: туда, где следующая ступень выше или пол этажа. Номер стороны в `TURNS`.
+pub fn climb(get: &impl Fn(Cell) -> B, c: Cell) -> usize {
+    let at = |d: [i32; 3], y: i32, s: i32| get([c[0] + d[0] * s, c[1] + y, c[2] + d[2] * s]);
+    let climbs = |k: usize| {
+        let d = TURNS[k];
+        let full = |b: B| b.solid() && b != B::Stair;
+        i32::from(at(d, 1, 1) == B::Stair) * 4 + i32::from(at(d, -1, -1) == B::Stair) * 4 + i32::from(full(at(d, 0, 1)) && at(d, 1, 1) == B::Air) + i32::from(at(d, 0, -1) == B::Air)
+    };
+    (0..4).max_by_key(|&k| (climbs(k), 4 - k)).unwrap_or(0)
+}
+
+/// На сколько ступени под точкой ниже верха клетки лестницы: у нижнего края почти на блок, у верхнего вровень.
+fn tread(get: &impl Fn(Cell) -> B, c: Cell, p: V3) -> f32 {
+    let d = TURNS[climb(get, c)];
+    let (x, z) = (p[0] - c[0] as f32 - 0.5, p[2] - c[2] as f32 - 0.5);
+    let t = (x * d[0] as f32 + z * d[2] as f32 + 0.5).clamp(0.0, 1.0);
+    let more = |s: i32| get([c[0] + d[0] * s, c[1] + s, c[2] + d[2] * s]) == B::Stair;
+    // Нога стоит на доске, а не на прямой через края ступеней: в среднем это на полступеньки выше.
+    let up = 0.125 * if more(-1) { 1.0 } else { (t * 8.0).min(1.0) } * if more(1) { 1.0 } else { ((1.0 - t) * 8.0).min(1.0) };
+    t + up - 1.0
+}
+
 /// Верх земли под точкой: клетка не ниже чем на `deep` блоков под ногами.
 pub fn under(get: &impl Fn(Cell) -> B, p: V3, deep: i32) -> Option<Cell> {
     let c = cell([p[0], p[1] - 0.5, p[2]]);
-    (0..=deep).map(|n| [c[0], c[1] - n, c[2]]).find(|c| get(*c) != B::Air && get(*c) != B::Water).filter(|c| top(get, *c))
+    (0..=deep).map(|n| [c[0], c[1] - n, c[2]]).find(|c| get(*c) != B::Air && get(*c) != B::Water).filter(|c| get(*c) == B::Stair || top(get, *c))
 }
 
-/// На сколько нарисованная земля в точке выше блоков под ней. На ровном месте и в домах 0.
+/// На сколько нарисованная земля в точке выше блоков под ней. На ровном месте 0, на лестнице до блока ниже.
 pub fn lift(get: &impl Fn(Cell) -> B, p: V3) -> f32 {
     under(get, p, 2).map_or(0.0, |c| rise(get, c, p))
 }
@@ -136,6 +158,9 @@ pub fn surface(get: &impl Fn(Cell) -> B, p: V3) -> Option<f32> {
     under(get, p, 2).map(|c| (c[1] + 1) as f32 + rise(get, c, p))
 }
 fn rise(get: &impl Fn(Cell) -> B, c: Cell, p: V3) -> f32 {
+    if get(c) == B::Stair {
+        return tread(get, c, p);
+    }
     if level_around(get, c) {
         return 0.0;
     }
@@ -171,6 +196,31 @@ mod tests {
                 assert!(now >= last - 1e-4 && now - last < 0.05 * 2.0 / run as f32 + 1e-3, "ступень {run}: {last} -> {now}");
                 last = now;
             }
+        }
+    }
+
+    /// Марш в четыре ступени от пола до пола: ноги поднимаются ровно, без скачков ни внизу, ни вверху.
+    #[test]
+    fn stairs_have_no_jumps() {
+        for d in TURNS {
+            let along = |c: Cell| c[0] * d[0] + c[2] * d[2];
+            let get = |c: Cell| match along(c) {
+                n if n < 0 => if c[1] < 20 { B::Tile } else { B::Air },
+                n if n < 4 => if c[1] == 20 + n { B::Stair } else { B::Air },
+                _ => if c[1] == 23 { B::Tile } else { B::Air },
+            };
+            let mut last = 20.0;
+            for k in 0..700 {
+                let s = -1.5 + k as f32 * 0.01;
+                // Место ног: верх блока под ними.
+                let p = [0.5 + d[0] as f32 * s, 0.0, 0.5 + d[2] as f32 * s];
+                let c = cell(p);
+                let y = (19..25).rev().find(|y| get([c[0], *y, c[2]]) != B::Air).unwrap() + 1;
+                let now = surface(&get, [p[0], y as f32, p[2]]).unwrap_or(y as f32);
+                assert!(now >= last - 1e-3 && now - last < 0.035, "{d:?} {s}: {last} -> {now}");
+                last = now;
+            }
+            assert_eq!(last, 24.0);
         }
     }
 

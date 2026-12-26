@@ -37,7 +37,15 @@ jobs:
       # Хеш мира на сидах 1–20 сравнивается с эталоном.
       - name: Тесты
         if: ${{ !cancelled() }}
-        run: cargo test --release --workspace --exclude night-siege --no-fail-fast
+        shell: bash
+        # Упавшие тесты видны прямо на странице запуска, без журнала.
+        run: |
+          code=0
+          cargo test --release --workspace --exclude night-siege --exclude net --no-fail-fast 2>&1 | tee tests.txt || code=1
+          # Сеть идёт в настоящем времени: рядом с другими тестами, которые строят города, сервер здесь отстаёт на полсекунды.
+          cargo test --release -p net --no-fail-fast -- --test-threads 1 2>&1 | tee -a tests.txt || code=1
+          grep -aA1 'panicked at' tests.txt | grep -v '^--$' | tr -d '\r' | paste -sd' ' | cut -c1-900 | sed '/./s/^/::error::/' || true
+          exit $code
 
   # На Linux: та же партия должна идти на другой системе, и сборка здесь быстрее.
   party:
@@ -98,7 +106,7 @@ jobs:
           LC_ALL=C awk -F' [|] ' '
             NR > 1 { n++; if ($3 > 33) { bad = 1; print "::error::" $1 " тел, " $2 ": тик " $3 " мс, партия замедлится" } if ($3 > 10) print "::warning::" $1 " тел, " $2 ": тик " $3 " мс, норма 10"
               if ($2 == "осада" && $7 < $1 / 10) { print "::error::осада без погони: замер пустой"; bad = 1 } }
-            END { if (n != 6) { print "::error::замер не дал шести строк"; exit 1 } exit bad }' bench.txt
+            END { if (n != 10) { print "::error::замер не дал десяти строк"; exit 1 } exit bad }' bench.txt
 
   client:
     name: Клиент
@@ -119,7 +127,7 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
       - name: Папка с игрой
         shell: bash
-        run: mkdir -p "game/Night Siege" && cp target/dist/night-siege.exe dist/* "game/Night Siege/"
+        run: mkdir -p "game/Night Siege" && cp target/dist/night-siege.exe "game/Night Siege/"
       - uses: actions/upload-artifact@v4
         with:
           name: night-siege

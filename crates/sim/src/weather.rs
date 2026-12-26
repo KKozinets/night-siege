@@ -1,6 +1,6 @@
 //! Погода: дождь, гроза и туман. Одна на всех, её ведёт партия своим генератором случайных чисел.
 //! Прячет шаги и людей, мочит и холодит, наполняет бутылки. Числа в data/weather.ron.
-use lang::t;
+use lang::code;
 use crate::*;
 
 /// Что сейчас надвигается или идёт.
@@ -132,10 +132,10 @@ impl Game {
             let storm = self.weather.sky == Sky::Storm;
             for k in 0..self.players.len() {
                 if storm {
-                    self.say(k, t!("say.storm"));
+                    self.say(k, code!("say.storm"));
                 }
                 if self.players[k].has(Item::Bottle) > 0 {
-                    self.say(k, t!("say.rain"));
+                    self.say(k, code!("say.rain"));
                 }
             }
         }

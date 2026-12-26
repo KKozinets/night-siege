@@ -30,6 +30,8 @@ fn sight(at: Cell) -> Event {
 fn hive_does_not_know_where_the_human_is() {
     let play = |at: V3| {
         let mut g = game(4, at);
+        // Вдали от человека тела ходят крупными шагами и оказываются на долю клетки в стороне. Здесь сравнивается разум, поэтому шаг у всех один.
+        g.rules.horde.away = f32::INFINITY;
         let mut m = Mind::new(&g);
         let mut all = vec![];
         for n in 0..1800 {
@@ -123,7 +125,7 @@ fn new_mind_joins_an_old_party() {
 fn house_with_a_human_is_surrounded_and_searched() {
     let mut g = game(3, [12.5, 40.0, 12.5]);
     // Улей в полной силе: в первые сутки рядом с домом может не быть послушной стаи.
-    g.lived = 12_000.0;
+    g.day = 9;
     let mut m = Mind::new(&g);
     m.tick(&mut g);
     let house = m.know.sites.iter().position(|s| s.floors > 2 && s.r.x0 > 300 && s.r.z0 > 300).expect("дом в городе");
@@ -141,7 +143,7 @@ fn house_with_a_human_is_surrounded_and_searched() {
 fn hive_stops_falling_for_decoys() {
     let mut g = game(3, [12.5, 40.0, 12.5]);
     // Улей в полной силе: в первые сутки рядом с домом может не быть послушной стаи.
-    g.lived = 12_000.0;
+    g.day = 9;
     let mut m = Mind::new(&g);
     m.tick(&mut g);
     let house = m.know.sites.iter().position(|s| s.floors > 2 && s.r.x0 > 300 && s.r.z0 > 300).expect("дом в городе");
@@ -153,7 +155,7 @@ fn hive_stops_falling_for_decoys() {
         g.events.push(noise());
         m.tick(&mut g);
         let rings = m.orders.iter().any(|o| o.contains(&ring));
-        assert_eq!(m.know.habits.fooled(), n == 2, "шум {n}");
+        assert_eq!(m.know.habits.fooled(6), n == 2, "шум {n}");
         assert!(rings == (n < 2) || n == 1, "шум {n}: {:?}", m.orders);
         g.time += 5.0;
         g.events.push(Event::Done { g: 0, what: String::new(), search: true, place: Some(house) });
@@ -193,7 +195,7 @@ fn hive_speaks_when_it_sees() {
     g.time += 30.0;
     g.events.push(sight(c));
     m.tick(&mut g);
-    assert!(m.voice.take().is_some_and(|v| v.contains("втором")));
+    assert!(m.voice.take().is_some_and(|v| lang::read(&v).contains("втором")));
     g.time += 10.0;
     g.events.push(sight(c));
     m.tick(&mut g);
@@ -221,16 +223,16 @@ fn packs_are_not_thrown_back_and_forth() {
     }
     let worst = count.iter().max().copied().unwrap_or(0);
     // В начале партии разум командует только частью стай.
-    let mean = count.iter().sum::<i32>() as f32 / (g.horde.groups.len() as f32 * g.rules.horde.growth.mind);
+    let mean = count.iter().sum::<i32>() as f32 / (g.horde.groups.len() as f32 * g.rules.horde.minds[0]);
     println!("приказов стае за 4 минуты: в среднем {mean}, больше всего {worst}");
-    assert!(mean > 0.9, "стаи стоят без дела");
+    assert!(mean > 0.45, "стаи стоят без дела");
     assert!(worst <= 6 && mean < 3.5, "стаи мечутся: в среднем {mean}, худшая {worst}");
 }
 
 /// P-04: после загрузки улей помнит то же и решает так же, шаг в шаг.
 #[test]
 fn saved_mind_goes_on_the_same() {
-    let mut a = play::Play::new(10, false);
+    let mut a = play::Play::new(10, sim::Aim::Hold);
     a.mind = Some(Mind::new(&a.g));
     let play = |a: &mut play::Play, till: f32| {
         while a.g.time < till {
@@ -286,7 +288,7 @@ fn siege_closes_every_way_out() {
     for seed in [2, 3, 5, 7] {
         let mut g = game(seed, [12.5, 40.0, 12.5]);
         // Улей в полной силе: командует всеми стаями.
-        g.lived = 3600.0;
+        g.day = 9;
         let mut m = Mind::new(&g);
         let near = |i: usize| g.horde.bodies.iter().filter(|b| m.know.sites[i].gap(b.p) < 90.0).count();
         let house = (0..m.know.sites.len()).filter(|&i| m.know.sites[i].floors > 1 && !m.know.links[i].is_empty()).max_by_key(|&i| (near(i), i)).expect("дом с проходом к соседу");
@@ -307,9 +309,11 @@ fn siege_closes_every_way_out() {
             }
         }
         let has = |what: &str, i: usize| orders.iter().any(|o| o.contains(&format!("{what} здание {}", i + 1)));
-        assert!(has("окружить", house) && has("обыскать", house), "сид {seed}, дом {}: {orders:?}", house + 1);
+        // Ловушка тоже держит дом, только один выход у неё свободен нарочно.
+        let trap = has("запереть со щелью", house);
+        assert!((has("окружить", house) || trap) && has("обыскать", house), "сид {seed}, дом {}: {orders:?}", house + 1);
         assert!(m.know.links[house].iter().any(|l| has("окружить", l.0)), "сид {seed}, дом {}: соседа не закрыли, {orders:?}", house + 1);
-        assert!(held.iter().all(|h| *h), "сид {seed}, дом {}: выходы {edge:?}, закрыты {held:?}", house + 1);
+        assert!(held.iter().filter(|h| !**h).count() <= usize::from(trap), "сид {seed}, дом {}: выходы {edge:?}, закрыты {held:?}", house + 1);
     }
 }
 
@@ -319,9 +323,9 @@ fn packs_do_not_clump_at_a_house() {
     let (mut all, mut stacked) = (0, 0);
     for seed in [2, 5, 7, 12] {
         let mut g = game(seed, [12.5, 40.0, 12.5]);
-        g.lived = 3600.0;
-        // Новые стаи здесь ни при чём: за пропущенный час они пришли бы все разом.
-        g.rules.horde.growth.most = 0;
+        g.day = 9;
+        // Человек убран на край карты, чтобы не мешал, а тела у дома ходят так, как их видел бы игрок рядом.
+        g.rules.horde.away = f32::INFINITY;
         let mut m = Mind::new(&g);
         let near = |i: usize| g.horde.bodies.iter().filter(|b| m.know.sites[i].gap(b.p) < 90.0).count();
         let house = (0..m.know.sites.len()).filter(|&i| m.know.sites[i].floors > 1).max_by_key(|&i| (near(i), i)).expect("жилой дом");
@@ -352,4 +356,120 @@ fn packs_do_not_clump_at_a_house() {
         assert!(sides.iter().filter(|s| **s > 0).count() >= 3, "сид {seed}: дом {} обступили не со всех сторон: {sides:?}", house + 1);
     }
     assert!(all > 200 && stacked * 50 < all, "тела стоят друг в друге: {stacked} из {all}");
+}
+
+/// Дом, где есть напротив чего спрятаться и с какой стороны войти.
+fn house_of(m: &Mind) -> usize {
+    m.know.sites.iter().position(|s| (3..8).contains(&s.floors) && s.r.x0 > 300 && s.r.z0 > 300).expect("дом в городе")
+}
+/// Партия в этот день и всё, что улей приказал и задумал за secs секунд после того, как человека видели в точке at. Настоящий человек далеко.
+fn after(seed: u64, day: u32, secs: usize, at: impl Fn(&Mind) -> Cell) -> (Vec<String>, std::collections::BTreeSet<&'static str>, Vec<String>) {
+    let mut g = game(seed, [12.5, 40.0, 12.5]);
+    let mut m = Mind::new(&g);
+    (g.day, g.time) = (day, 30.0);
+    let at = at(&m);
+    g.events.push(sight(at));
+    let (mut orders, mut plans, mut words) = (vec![], std::collections::BTreeSet::new(), vec![]);
+    for _ in 0..secs * 30 {
+        g.players[0].p = [12.5, 40.0, 12.5];
+        (g.players[0].hp, g.players[0].health, g.day) = (1000.0, Health::default(), day);
+        g.step(DT, &[]);
+        m.tick(&mut g);
+        orders.append(&mut m.orders);
+        plans.extend(m.builtin.plans().map(|p| p.0.name()));
+        words.extend(m.voice.take().map(|v| lang::read(&v)));
+    }
+    (orders, plans, words)
+}
+
+/// P-01: тел столько же, а приёмы прибавляются: в первый день улей просто входит, со второго окружает, с третьего гонит дальше, когда дом пуст.
+#[test]
+fn hive_learns_day_by_day() {
+    let play = |day| after(3, day, 200, |m| cell(m.know.sites[house_of(m)].mid()));
+    let house = house_of(&Mind::new(&Game::new(3))) + 1;
+    let has = |o: &[String], what: &str| o.iter().any(|o| o.contains(&format!("{what} здание {house}")));
+    let (one, plans, _) = play(1);
+    assert!(!has(&one, "окружить") && plans.is_empty(), "первый день: {one:?}, {plans:?}");
+    let (two, plans, _) = play(2);
+    assert!(has(&two, "окружить") && plans.iter().all(|p| ["штурм", "измор"].contains(p)) && !plans.is_empty(), "второй день: {two:?}, {plans:?}");
+    assert!(two.iter().all(|o| !o.contains("мост") || !o.contains("окружить")));
+}
+
+/// Облава: одни обыскивают дома с одной стороны, другие ждут впереди, и об этом говорят вслух.
+#[test]
+fn drive_has_beaters_and_an_ambush() {
+    let mut found = false;
+    for seed in [2, 3, 5, 7] {
+        let (orders, plans, words) = after(seed, 3, 240, |m| {
+            let c = m.know.sites[house_of(m)].mid();
+            let r = m.know.sites[house_of(m)].r;
+            [c[0] as i32, G + 1, r.z1 + 5]
+        });
+        if plans.contains("облава") {
+            assert!(orders.iter().any(|o| o.contains("засада")) && orders.iter().any(|o| o.contains("обыскать")), "{orders:?}");
+            found |= words.iter().any(|w| ["север", "юг", "восток", "запад"].iter().any(|s| w.contains(s)));
+        }
+    }
+    assert!(found, "ни одной облавы со словами о том, куда гонят");
+}
+
+/// Ловушка: один выход свободен, рядом с ним никто не стоит, а засада от двери не видна. Остальные выходы закрыты.
+#[test]
+fn trap_leaves_one_way_out() {
+    let mut seen = 0;
+    for seed in [2, 3, 5] {
+        let mut game = game(seed, [12.5, 40.0, 12.5]);
+        let pack = game.horde.groups.iter().position(|o| !o.lair).expect("стая есть");
+        for p in (0..game.c.places.len()).step_by(9) {
+            let exits = ways(&game.c, &game.nav, game.c.places[p].r);
+            if exits.len() < 2 || command(&mut game, &hive::Order::new(pack, hive::Act::Trap, (p + 1).to_string())).is_err() {
+                continue;
+            }
+            let Task::Trap { hide } = game.horde.groups[pack].task.clone() else { panic!("приказ понят иначе") };
+            seen += 1;
+            let spots = &game.horde.groups[pack].spots;
+            let at = |n: u32| mid(game.nav.cells[n as usize]);
+            let free: Vec<&Exit> = exits.iter().filter(|e| spots.iter().all(|&s| dist(at(s), mid(e.at)) > 8.0)).collect();
+            assert!(!free.is_empty(), "сид {seed}, здание {}: свободного выхода нет", p + 1);
+            assert!(free.iter().any(|e| hide.iter().all(|&s| !game.c.w.sees([mid(e.at)[0], e.at[1] as f32 + 1.6, mid(e.at)[2]], [at(s)[0], at(s)[1] + 1.0, at(s)[2]]))), "сид {seed}, здание {}: засаду видно от двери", p + 1);
+            if seen % 4 == 0 {
+                break;
+            }
+        }
+    }
+    println!("ловушек {seen}");
+    assert!(seen >= 5);
+}
+
+/// Человек трижды возвращался в один дом: на пятый день улей приходит туда ночью сам, без новой вести.
+#[test]
+fn hive_comes_to_the_den_at_night() {
+    let mut g = game(3, [12.5, 40.0, 12.5]);
+    let mut m = Mind::new(&g);
+    let house = house_of(&m);
+    let at = cell(m.know.sites[house].mid());
+    for n in 0..3 {
+        g.time = 100.0 + n as f32 * 300.0;
+        g.events.push(sight(at));
+        m.tick(&mut g);
+    }
+    assert_eq!(m.know.habits.den(g.time), Some(house));
+    assert!(m.know.habits.text().contains(&format!("здание {}", house + 1)));
+    (g.time, g.clock) = (g.time + 400.0, 1.0);
+    let raid = |day: u32, g: &mut Game, m: &mut Mind| {
+        let mut all = vec![];
+        for _ in 0..30 * 300 {
+            g.players[0].p = [12.5, 40.0, 12.5];
+            (g.day, g.clock) = (day, 1.0);
+            g.step(DT, &[]);
+            m.tick(g);
+            all.append(&mut m.orders);
+        }
+        all
+    };
+    let early = raid(4, &mut g, &mut m);
+    assert!(!m.builtin.plans().any(|p| p.0 == skill::Ploy::Den), "на четвёртый день ещё не умеет: {early:?}");
+    let late = raid(5, &mut g, &mut m);
+    let has = |what: &str| late.iter().any(|o| o.contains(&format!("{what} здание {}", house + 1)));
+    assert!(has("окружить") && has("обыскать"), "к убежищу не пришли: {late:?}");
 }

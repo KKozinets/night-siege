@@ -7,7 +7,7 @@ use crate::city::*;
 use crate::events::Event;
 use crate::roads::Bridge;
 use crate::tales::{self, Tale, Told, Trace, Words};
-use lang::{base, list, t};
+use lang::{base, code, list};
 use std::collections::HashSet;
 use world::*;
 
@@ -370,13 +370,13 @@ impl City {
         let list: Vec<Auto> = self.cars.iter().copied().filter(|a| a.at[1] == G + 1 && near(a) && a.state != State::Burnt).collect();
         for a in list {
             let what = match a.model {
-                Model::Sedan | Model::Limo => t!("car.body.sedan"),
-                Model::Hatch => t!("car.body.hatch"),
-                Model::Wagon => t!("car.body.wagon"),
-                Model::Jeep => t!("car.body.jeep"),
-                Model::Van => t!("car.body.van"),
-                Model::Pickup => t!("car.body.pickup"),
-                Model::Minibus => t!("car.body.minibus"),
+                Model::Sedan | Model::Limo => code!("car.body.sedan"),
+                Model::Hatch => code!("car.body.hatch"),
+                Model::Wagon => code!("car.body.wagon"),
+                Model::Jeep => code!("car.body.jeep"),
+                Model::Van => code!("car.body.van"),
+                Model::Pickup => code!("car.body.pickup"),
+                Model::Minibus => code!("car.body.minibus"),
                 _ => continue,
             };
             let at = a.cell(0, 0, 0);
@@ -386,8 +386,8 @@ impl City {
             if twins > 1 || self.notes.contains_key(&at) {
                 continue;
             }
-            let paint = list!("car.paint").key(a.paint as usize % 8).text();
-            if self.page(i, Some(at), at, Tale::Trunk, vec![("car", t!("car.full", paint, body = what))], told) {
+            let paint = list!("car.paint").key(a.paint as usize % 8).code(&[]);
+            if self.page(i, Some(at), at, Tale::Trunk, vec![("car", code!("car.full", paint, body = what))], told) {
                 self.boxes[k].2 = Theme::Stash;
                 return true;
             }

@@ -1,6 +1,5 @@
 //! Стаи и их задания: приказ, движение издалека, донесение о выполнении.
 use crate::*;
-use lang::t;
 use std::collections::VecDeque;
 
 /// Через столько секунд после выполнения приказ забывается, если нового нет.
@@ -14,16 +13,19 @@ pub enum Task {
     Guard,
     Ambush,
     Surround,
+    /// Окружить, но один выход оставить свободным: `spots` стаи — посты у остальных выходов и кольцо, hide — где прятаться напротив свободного.
+    Trap { hide: Vec<u32> },
 }
 impl Task {
     pub fn name(&self) -> &'static str {
         match self {
-            Task::Rest => t!("task.rest"),
-            Task::Go => t!("task.go"),
-            Task::Search { .. } => t!("task.search"),
-            Task::Guard => t!("task.guard"),
-            Task::Ambush => t!("task.ambush"),
-            Task::Surround => t!("task.surround"),
+            Task::Rest => "ждёт приказа",
+            Task::Go => "идёт",
+            Task::Search { .. } => "обыскивает",
+            Task::Guard => "сторожит",
+            Task::Ambush => "в засаде",
+            Task::Surround => "окружает",
+            Task::Trap { .. } => "ставит ловушку",
         }
     }
 }
@@ -39,6 +41,18 @@ pub struct Group {
     pub arrived: bool,
     /// Живёт в этом здании с начала партии (`Tuning::lairs`): разум её не трогает.
     pub lair: bool,
+    /// Как стая исполняет приказ. None — просто идёт и делает.
+    pub plan: Option<Plan>,
+    /// Только что кончила обыск: пора решить, кто останется.
+    pub(crate) searched: bool,
+    /// После обыска в доме кто-то остался.
+    pub(crate) left: bool,
+    /// Отошла из драки и ещё не вернулась.
+    pub(crate) flee: Option<Flee>,
+    /// Секунд, пока засада не прячется: она уже бросилась или её обстреляли.
+    pub(crate) roused: f32,
+    /// Секунд до следующей приметы тихой засады.
+    pub(crate) omen: f32,
     /// Кто-то из стаи стоит и ждёт, пока до него досчитают дорогу.
     pub(crate) wait: bool,
     /// Секунд до того, как стая без приказа пойдёт дальше.
@@ -55,7 +69,7 @@ pub struct Group {
 }
 impl Group {
     pub fn new(task: Task, what: String, spots: Vec<u32>, place: Option<usize>, arrived: bool) -> Self {
-        Group { task, what, spots, place, arrived, lair: false, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new(), done: 0 }
+        Group { task, what, spots, place, arrived, lair: false, plan: None, searched: false, left: false, flee: None, roused: 0.0, omen: 8.0, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new(), done: 0 }
     }
 }
 
@@ -65,6 +79,10 @@ pub enum Order {
     Task { g: usize, task: Task, what: String, spots: Vec<u32>, place: Option<usize> },
     Split { k: usize },
     Merge { k: usize, to: usize },
+    /// Улей научился новому.
+    Learn(Crafts),
+    /// Как исполнять приказ, который стая только что получила.
+    Plan { g: usize, plan: Plan },
 }
 
 /// Шагов за вход в клетку: запертую дверь стая обходит.
@@ -95,11 +113,16 @@ impl Horde {
         let (n, cells) = (self.groups.len(), nav.cells.len());
         let fits = match &o {
             Order::Task { g, task, spots, place, .. } => {
-                let left = if let Task::Search { left, .. } = task { &left[..] } else { &[] };
+                let left = match task {
+                    Task::Search { left: more, .. } | Task::Trap { hide: more } => &more[..],
+                    _ => &[],
+                };
                 *g < n && spots.iter().chain(left).all(|&s| (s as usize) < cells) && place.is_none_or(|p| p < city.places.len())
             }
             Order::Split { k } => *k < n,
             Order::Merge { k, to } => *k < n && *to < n,
+            Order::Learn(_) => true,
+            Order::Plan { g, plan } => *g < n && plan.fits() && plan.cells().iter().all(|&s| (s as usize) < cells),
         };
         if !fits {
             return Err("приказ не подходит к этой партии".into());
@@ -110,6 +133,8 @@ impl Horde {
                 self.split(k);
             }
             Order::Merge { k, to } => self.merge(k, to),
+            Order::Learn(c) => self.learn(c),
+            Order::Plan { g, plan } => self.plan(&city.w, nav, g, plan),
         }
         Ok(())
     }
@@ -118,7 +143,10 @@ impl Horde {
     pub fn order(&mut self, rng: &mut Rng, g: usize, task: Task, what: String, spots: Vec<u32>, place: Option<usize>) {
         self.said.push(Order::Task { g, task: task.clone(), what: what.clone(), spots: spots.clone(), place });
         self.leave_route(g);
-        self.groups[g] = Group::new(task, what, spots, place, false);
+        let left = self.groups[g].left;
+        self.groups[g] = Group { left, ..Group::new(task, what, spots, place, false) };
+        // Кто остался ждать в доме, того новый приказ не касается.
+        self.bodies.iter_mut().filter(|b| b.group == g && !matches!(b.part, Role::Stay { .. })).for_each(|b| b.part = Role::Free);
         for b in self.bodies.iter_mut().filter(|b| b.group == g && b.mode == Mode::Duty) {
             b.path.clear();
             b.want = None;
@@ -132,7 +160,7 @@ impl Horde {
         let new = self.groups.len();
         let half: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].group == k && self.bodies[i].alive()).step_by(2).collect();
         for i in half {
-            self.bodies[i].group = new;
+            (self.bodies[i].group, self.bodies[i].part) = (new, Role::Free);
         }
         let o = &self.groups[k];
         let n = Group::new(Task::Guard, String::new(), o.spots.clone(), o.place, true);
@@ -143,7 +171,7 @@ impl Horde {
     /// Все тела стаи k переходят в стаю to.
     pub fn merge(&mut self, k: usize, to: usize) {
         self.said.push(Order::Merge { k, to });
-        self.bodies.iter_mut().filter(|b| b.group == k).for_each(|b| b.group = to);
+        self.bodies.iter_mut().filter(|b| b.group == k).for_each(|b| (b.group, b.part) = (to, Role::Free));
     }
 
     /// Стаи без приказа не стоят на одном месте: время от времени перебираются на соседнюю улицу.
@@ -235,7 +263,7 @@ impl Horde {
             if !g.arrived {
                 let by = |n: &u32| dist(b.p, mid(nav.cells[*n as usize])) < 26.0;
                 // Кольцо вокруг длинного дома больше этого круга: считается ближайшее место кольца.
-                let near = if matches!(g.task, Task::Surround | Task::Guard) { g.spots.iter().any(by) } else { g.spots.first().is_some_and(by) };
+                let near = if matches!(g.task, Task::Surround | Task::Trap { .. } | Task::Guard) { g.spots.iter().any(by) } else { g.spots.first().is_some_and(by) };
                 let s = &mut sum[b.group];
                 for (k, is) in [true, b.mode != Mode::Duty, b.path.is_empty() && b.want.is_none(), near].into_iter().enumerate() {
                     s[k] += is as usize;
@@ -249,8 +277,10 @@ impl Horde {
             let (whole, still) = (still == all, still * 3 >= all * 2);
             // Обыск кончен, когда осмотрена и последняя точка: к ней ещё могут идти.
             let done = match &self.groups[g].task {
+                // Штурм ещё не вошёл: осматривать рано.
+                Task::Search { .. } if matches!(self.groups[g].plan, Some(Plan::Storm { stage: Stage::Close | Stage::Knock, .. })) => false,
                 Task::Search { left, .. } => left.is_empty() && whole && busy == 0,
-                Task::Ambush | Task::Surround => near * 3 >= all * 2 && still,
+                Task::Ambush | Task::Surround | Task::Trap { .. } => near * 3 >= all * 2 && still,
                 // Эти на месте не стоят, а бродят.
                 _ => near * 3 >= all * 2,
             };
@@ -262,7 +292,11 @@ impl Horde {
                 let what = self.groups[g].what.clone();
                 let search = matches!(self.groups[g].task, Task::Search { .. });
                 events.push(Event::Done { g, what, search, place: self.groups[g].place });
+                if matches!(self.groups[g].plan, Some(Plan::Storm { .. })) {
+                    self.settle_down(g);
+                }
                 if search {
+                    self.groups[g].searched = true;
                     self.groups[g].task = Task::Guard;
                 }
             }
@@ -272,7 +306,7 @@ impl Horde {
     /// Маршруты стай считаются понемногу, чтобы игра не дёргалась, и только до тех тел, которым они нужны. Вызывать в начале шага.
     /// Запертую дверь стая обходит, а ломает, только если другого пути нет или он длиннее на два квартала.
     pub fn waves(&mut self, w: &World, nav: &Nav) {
-        let mut left = 45_000;
+        let mut left = 30_000;
         for g in self.groups.iter_mut().filter(|g| g.wait) {
             g.wait = left == 0;
             while left > 0 {

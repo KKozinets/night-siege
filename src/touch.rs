@@ -5,10 +5,12 @@
 use lang::{key, t};
 use crate::{
     Menu, Phase,
+    belt::{Grip, QUICK},
     hud::Cell,
     icons::{Glyph, Icons},
     input::{Controls, DIGITS},
     keys::Action,
+    list::Goal,
     menu::Page,
     session::{Me, Session, melee},
     settings::Settings,
@@ -34,6 +36,7 @@ pub fn name(a: Action) -> &'static str {
     match a {
         Action::Use => t!("touch.use"),
         Action::Board => t!("touch.board"),
+        Action::Way => t!("touch.swap"),
         Action::Reload => t!("touch.reload"),
         Action::Strike => t!("touch.strike"),
         a => a.name(),
@@ -41,9 +44,10 @@ pub fn name(a: Action) -> &'static str {
 }
 /// Знак на кнопке с таким названием. Подсказки и страница управления показывают его же.
 pub fn mark(name: &str) -> Option<Glyph> {
-    const SIGNS: [(lang::Key, Glyph); 14] = [
+    const SIGNS: [(lang::Key, Glyph); 15] = [
         (key!("touch.strike"), Glyph::Fist),
         (key!("touch.shot"), Glyph::Aim),
+        (key!("touch.sight"), Glyph::Sight),
         (key!("touch.use"), Glyph::Hand),
         (key!("touch.jump"), Glyph::Jump),
         (key!("touch.crouch"), Glyph::Crouch),
@@ -65,17 +69,19 @@ pub fn say(s: &str) -> String {
 }
 
 /// То же, что `input::HELP`, для телефона. Число строк чётное: они стоят в два столбца.
-pub const HELP: [(&[lang::Key], lang::Key); 14] = [
+pub const HELP: [(&[lang::Key], lang::Key); 16] = [
     (&[key!("touch.left")], key!("touch.help_walk")),
     (&[key!("touch.right")], key!("touch.help_look")),
     (&[key!("touch.strike"), key!("touch.shot")], key!("touch.help_strike")),
+    (&[key!("touch.sight")], key!("touch.help_sight")),
     (&[key!("touch.use")], key!("help.use")),
     (&[key!("touch.jump")], key!("touch.help_jump")),
     (&[key!("touch.crouch")], key!("touch.help_crouch")),
     (&[key!("touch.lie")], key!("touch.help_lie")),
     (&[key!("touch.reload")], key!("touch.help_reload")),
-    (&[key!("touch.board")], key!("help.board")),
+    (&[key!("touch.board"), key!("touch.swap")], key!("help.board")),
     (&[key!("touch.blast")], key!("help.blast")),
+    (&[key!("help.pause")], key!("touch.help_pause")),
     (&[key!("touch.below")], key!("touch.help_slots")),
     (&[key!("touch.light")], key!("touch.help_light")),
     (&[key!("touch.bag")], key!("touch.help_bag")),
@@ -106,6 +112,8 @@ enum Act {
     Smart,
     /// Касание: пригнуться или встать. Держать: лечь.
     Pose,
+    /// Касание поднимает оружие к глазам, ещё одно опускает.
+    Aim,
     /// Закрыть сумку и лечь: пока экран открыт, партия клавиш не слышит.
     Sleep,
 }
@@ -115,6 +123,8 @@ enum When {
     Always,
     Gun,
     Board,
+    /// Запертое берут не одним способом.
+    Way,
     Charge,
     /// Поверх открытой сумки, записок и карты.
     Sheet,
@@ -127,7 +137,7 @@ enum When {
 impl When {
     /// Кнопки поверх игры, а не открытого экрана.
     fn play(self) -> bool {
-        matches!(self, When::Always | When::Gun | When::Board | When::Charge)
+        matches!(self, When::Always | When::Gun | When::Board | When::Way | When::Charge)
     }
 }
 struct Pad {
@@ -161,13 +171,15 @@ const fn upper(act: Act, label: lang::Key, right: f32, width: f32, when: When) -
     Pad { act, label, at: (right, 16.0), top: true, size: (width, 84.0), when }
 }
 /// Под большим пальцем три кнопки: удар, действие и поза. Редкое — в верхнем ряду, сон и записки — в сумке.
-const PADS: [Pad; 15] = [
+const PADS: [Pad; 17] = [
     pad(Act::Strike, key!("touch.strike"), 40.0, 124.0, 172.0, When::Always),
     pad(Act::Smart, key!("touch.use"), 246.0, 110.0, 128.0, When::Always),
     pad(Act::Pose, key!("touch.crouch"), 230.0, 246.0, 108.0, When::Always),
     Pad { act: Act::Key(KeyCode::KeyR), label: key!("touch.reload"), at: (24.0, 10.0), top: false, size: (212.0, 96.0), when: When::Gun },
     // Эти появляются, только когда для них есть дело.
-    pad(Act::Key(KeyCode::KeyB), key!("touch.board"), 96.0, 326.0, 108.0, When::Board),
+    pad(Act::Aim, key!("touch.sight"), 24.0, 318.0, 108.0, When::Gun),
+    pad(Act::Key(KeyCode::KeyB), key!("touch.board"), 140.0, 336.0, 108.0, When::Board),
+    pad(Act::Key(KeyCode::KeyX), key!("touch.swap"), 248.0, 384.0, 108.0, When::Way),
     pad(Act::Key(KeyCode::KeyT), key!("touch.blast"), 352.0, 298.0, 108.0, When::Charge),
     upper(Act::Key(KeyCode::Escape), key!("help.pause"), 20.0, 88.0, When::Always),
     upper(Act::Key(KeyCode::Tab), key!("touch.bag"), 116.0, 88.0, When::Always),
@@ -205,6 +217,8 @@ enum Role {
     Scroll,
     /// Второй палец на экране: вместе с первым меняет масштаб.
     Pinch,
+    /// Палец на финальной сцене: пока его держат, это просьба её пропустить.
+    Skip,
     /// Палец остался с прошлого экрана и ничего не значит, пока его не поднимут.
     Spent,
 }
@@ -230,6 +244,8 @@ struct Hands {
     /// Клавиши, которые нажаты отсюда: чужие не отпускаем.
     keys: Vec<KeyCode>,
     strike: bool,
+    /// Оружие у глаз: держится без пальца, пока не коснутся ещё раз.
+    aim: bool,
     /// Пригнулись или легли: клавиша остаётся нажатой без пальца.
     pose: Option<KeyCode>,
     /// Список, который листают, и его скорость, точек макета в секунду.
@@ -253,16 +269,19 @@ fn pull(d: Vec2) -> (Vec2, bool) {
 }
 
 /// Есть ли у клавиши действия дело: партия говорит о нём подсказкой.
-fn deed(me: &Me) -> bool {
-    me.hint.as_ref().is_some_and(|h| h.contains("E: "))
+/// Кто идёт вперёд на распахнутое окно, тот лезет на подоконник, а не закрывает створку.
+fn deed(me: &Me, h: &Hands) -> bool {
+    let ahead = h.fingers.iter().any(|f| f.role == Role::Stick && pull(f.at - f.from).0.y > 0.0);
+    me.hint.as_ref().is_some_and(|t| lang::read(t).contains(t!("mark.use")) && !(ahead && lang::has(t, &[key!("hint.sash"), key!("hint.sash_board")])))
 }
 /// Что нарисовано на кнопке сейчас.
 fn face(p: &Pad, me: Option<&Me>, h: &Hands) -> Option<Glyph> {
     let finger = h.fingers.iter().find(|f| matches!(f.role, Role::Pad(k) if PADS[k].act == p.act)).and_then(|f| f.key);
     Some(match p.act {
         Act::Strike if me.is_some_and(|m| m.weapon.is_some_and(|w| !melee(w))) => Glyph::Aim,
+        Act::Strike if me.is_some_and(|m| m.grip != Grip::Hit) => Glyph::Hand,
         // Пока палец держит действие, знак не меняется.
-        Act::Smart => if finger.map_or(me.is_some_and(deed), |k| k == KeyCode::KeyE) { Glyph::Hand } else { Glyph::Jump },
+        Act::Smart => if finger.map_or(me.is_some_and(|m| deed(m, h)), |k| k == KeyCode::KeyE) { Glyph::Hand } else { Glyph::Jump },
         Act::Pose if h.pose == Some(KeyCode::KeyC) => Glyph::Prone,
         _ => mark(p.label.text())?,
     })
@@ -318,14 +337,14 @@ fn read(
     time: Res<Time<Real>>,
     (phase, mut screen, s): (Res<State<Phase>>, ResMut<Screen>, Option<Res<Session>>),
     window: Single<(Entity, &mut Window)>,
-    (pads, cells): (Query<(&Shown, &ComputedNode, &UiGlobalTransform)>, Query<(&Cell, &ComputedNode, &UiGlobalTransform)>),
+    (pads, cells, goal): (Query<(&Shown, &ComputedNode, &UiGlobalTransform)>, Query<(&Cell, &ComputedNode, &UiGlobalTransform)>, Query<(&ComputedNode, &UiGlobalTransform), With<Goal>>),
     mut lists: Query<(Entity, &mut ScrollPosition, &ComputedNode, &UiGlobalTransform, &InheritedVisibility), With<Scroll>>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut motion: ResMut<AccumulatedMouseMotion>,
     (mut all, mut buttons, mut wheel): (MessageWriter<WindowEvent>, MessageWriter<MouseButtonInput>, MessageWriter<MouseWheel>),
     mut typed: MessageReader<KeyboardInput>,
-    mut was: Local<Option<(Phase, Screen, bool)>>,
+    mut was: Local<Option<(Phase, Screen, bool, bool)>>,
 ) {
     let (e, mut window) = window.into_inner();
     // Системной мыши на телефоне нет: окно не должно пытаться передвинуть её вслед за пальцем.
@@ -335,6 +354,7 @@ fn read(
     let (h, dt) = (&mut *h, time.delta_secs());
     let view = s.as_ref().map(|s| s.now());
     let play = *phase.get() == Phase::Play && *screen == Screen::Game && view.is_some_and(|v| v.summary.is_none());
+    let flight = play && view.is_some_and(|v| v.flight.is_some());
     let asleep = play && view.is_some_and(|v| v.me.asleep);
     let mut want: Vec<KeyCode> = vec![];
 
@@ -343,7 +363,7 @@ fn read(
         want.push(KeyCode::Escape);
     }
     // Экран сменился под пальцами: старые касания к новому не относятся.
-    let now = (*phase.get(), *screen, play);
+    let now = (*phase.get(), *screen, play, flight);
     if was.replace(now).is_some_and(|w| w != now) {
         if h.fingers.iter().any(|f| f.role.mouse()) {
             m.button(ButtonState::Released);
@@ -394,6 +414,8 @@ fn read(
                     }
                     if f.role == Role::Scroll {
                         h.list = list.map(|l| (l, 0.0));
+                        // Список без сдвига в этом же кадре считался бы отпущенным и тут же забывался.
+                        pulled = Some(by.y / scale.0);
                     }
                 }
                 if f.role.mouse() {
@@ -419,14 +441,17 @@ fn read(
         }
     }
     // Новые касания.
+    let mut use_it = false;
     for t in touches.iter_just_pressed() {
         let at = t.start_position();
         let on = |n: &ComputedNode, g: &UiGlobalTransform| !n.is_empty() && n.contains_point(*g, at * dots);
         let pad = pads.iter().find(|p| on(p.1, p.2)).map(|p| p.0.0);
-        let cell = cells.iter().find(|c| on(c.1, c.2)).map(|c| c.0.0);
+        // Пустая ячейка не кнопка: под ней рычаг и взгляд.
+        let cell = cells.iter().find(|c| on(c.1, c.2)).map(|c| c.0.0).filter(|k| *k < QUICK && view.is_some_and(|v| v.me.quick[*k].is_some()));
         let first = !h.fingers.iter().any(|f| f.role.mouse() || matches!(f.role, Role::Scroll | Role::Pinch));
         let mut key = None;
         let role = match (pad, cell) {
+            _ if flight => Role::Skip,
             _ if asleep => {
                 // Лежащего поднимает то же, что и действие.
                 want.push(KeyCode::KeyE);
@@ -434,12 +459,13 @@ fn read(
             }
             (Some(k), _) => {
                 match PADS[k].act {
-                    Act::Smart => key = Some(if view.is_some_and(|v| deed(&v.me)) { KeyCode::KeyE } else { KeyCode::Space }),
+                    Act::Smart => key = Some(if view.is_some_and(|v| deed(&v.me, h)) { KeyCode::KeyE } else { KeyCode::Space }),
                     Act::Pose => {
                         key = h.pose;
                         // Пригибаются сразу, а встают, когда ясно, что кнопку не держат.
                         h.pose = h.pose.or(pose(None, false));
                     }
+                    Act::Aim => h.aim = !h.aim,
                     _ => {}
                 }
                 if PADS[k].act == Act::Sleep {
@@ -449,6 +475,11 @@ fn read(
                 Role::Pad(k)
             }
             (_, Some(k)) if play => Role::Cell(k),
+            // Строка цели сама и есть кнопка списка.
+            _ if play && goal.iter().any(|g| on(g.0, g.1)) => {
+                want.push(KeyCode::KeyL);
+                Role::Spent
+            }
             _ if play && at.x < m.window.width() * 0.42 && !h.fingers.iter().any(|f| f.role == Role::Stick) => Role::Stick,
             _ if play => Role::Look,
             _ if first => {
@@ -462,14 +493,17 @@ fn read(
         };
         // Нажатие ряда — одно на касание.
         match role {
-            Role::Cell(6) => mouse.press(MouseButton::Right),
+            // Выбранную ячейку нажимают ещё раз, чтобы съесть, выпить, применить или бросить.
+            Role::Cell(k) if view.is_some_and(|v| v.me.hand as usize == k && v.me.grip != Grip::Hit) => use_it = true,
             Role::Cell(k) => want.push(DIGITS[k]),
             _ => {}
         }
         h.fingers.push(Finger { id: t.id(), role, from: at, at, time: 0.0, key });
     }
-    if !h.fingers.iter().any(|f| f.role == Role::Cell(6)) && mouse.pressed(MouseButton::Right) {
-        mouse.release(MouseButton::Right);
+    // Оружие убрали или экран открыли: прицел сам опускается.
+    h.aim &= play && view.is_some_and(|v| v.me.ammo.is_some() && !v.me.down);
+    if h.aim != mouse.pressed(MouseButton::Right) {
+        if h.aim { mouse.press(MouseButton::Right) } else { mouse.release(MouseButton::Right) }
     }
 
     // Два пальца на карте: середина стоит под мышью, расстояние меняет масштаб.
@@ -499,13 +533,16 @@ fn read(
         }
     }
     want.extend(h.fingers.iter().filter(|f| matches!(f.role, Role::Pad(k) if PADS[k].act == Act::Smart)).filter_map(|f| f.key));
+    if h.fingers.iter().any(|f| f.role == Role::Skip) {
+        want.push(KeyCode::KeyE);
+    }
     if h.sleep > 0 {
         h.sleep -= 1;
         if h.sleep == 0 {
             want.push(KeyCode::KeyZ);
         }
     }
-    let strike = held(Act::Strike);
+    let strike = held(Act::Strike) || use_it;
     if play {
         want.extend(h.pose);
         if h.fingers.iter().any(|f| f.role == Role::Stick && pull((f.at - f.from) / scale.0).1) {
@@ -552,7 +589,7 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
         let mut e = commands.spawn((ChildOf(root), Shown(k), Pickable::IGNORE, FocusPolicy::Pass, node, GlobalZIndex(w), BorderColor::all(DIM), BackgroundColor(Color::NONE)));
         match mark(p.label.text()) {
             // Число патронов со своим знаком рисует `hud`.
-            _ if p.when == When::Gun => {}
+            _ if p.act == Act::Key(KeyCode::KeyR) => {}
             Some(g) if play => {
                 let (node, all) = glyph(if p.top { 50.0 } else { p.size.0 * 0.5 });
                 e.with_children(|p| {
@@ -581,12 +618,13 @@ fn draw(
     mut knob: Single<&mut Node, (With<Knob>, Without<Base>)>,
 ) {
     let view = s.as_ref().map(|s| s.now()).filter(|v| *phase.get() == Phase::Play && v.summary.is_none());
-    let play = *screen == Screen::Game && view.is_some_and(|v| !v.me.asleep);
+    // На финальной сцене кнопок нет: весь экран — просьба её пропустить.
+    let play = *screen == Screen::Game && view.is_some_and(|v| !v.me.asleep && v.flight.is_none());
     let open = |all: &[Screen]| view.is_some_and(|v| !v.me.asleep) && all.contains(&screen);
     for (p, mut n, mut line, mut back) in &mut pads {
         let pad = &PADS[p.0];
         let on = match pad.when {
-            When::Sheet => open(&[Screen::Bag, Screen::Journal, Screen::Map]),
+            When::Sheet => open(&[Screen::Bag, Screen::Journal, Screen::Map, Screen::Letter, Screen::List]),
             When::Bag => open(&[Screen::Bag]),
             When::Page => open(&[Screen::Help, Screen::Settings]) || *phase.get() == Phase::Menu && menu.page != Page::Home,
             When::Loading => *phase.get() == Phase::Loading,
@@ -594,12 +632,13 @@ fn draw(
             _ if view.is_some_and(|v| v.me.down) => play && matches!(pad.act, Act::Key(KeyCode::Escape | KeyCode::KeyM)),
             When::Always => play,
             When::Gun => play && view.is_some_and(|v| v.me.ammo.is_some()),
-            When::Board => play && view.is_some_and(|v| v.me.boards && v.me.hint.as_ref().is_some_and(|h| h.contains("B: "))),
+            When::Board => play && view.is_some_and(|v| crate::hud::boarding(&v.me)),
+            When::Way => play && view.is_some_and(|v| v.me.hint.as_ref().is_some_and(|h| lang::has(h, &[key!("way.other", how)]))),
             When::Charge => play && view.is_some_and(|v| v.traps.iter().any(|t| t.0 == sim::Item::Charge)),
         };
         show(&mut n, on);
         let held = h.fingers.iter().any(|f| f.role == Role::Pad(p.0));
-        line.set_if_neq(BorderColor::all(if pad.act == Act::Pose && h.pose.is_some() { RUST } else if held { BONE } else { BONE.with_alpha(0.6) }));
+        line.set_if_neq(BorderColor::all(if pad.act == Act::Pose && h.pose.is_some() || pad.act == Act::Aim && h.aim { RUST } else if held { BONE } else { BONE.with_alpha(0.6) }));
         back.set_if_neq(BackgroundColor(INK.with_alpha(if held { 0.8 } else if pad.bare() { 0.0 } else { 0.5 })));
         let [right, edge, wide, high] = pad.place(set.buttons()).map(px);
         if n.width != wide || n.right != right {
@@ -614,7 +653,7 @@ fn draw(
         if image.image != new {
             image.image = new;
         }
-        let on = pad.act == Act::Pose && h.pose.is_some() || pad.act == Act::Key(KeyCode::KeyF) && c.light;
+        let on = pad.act == Act::Pose && h.pose.is_some() || pad.act == Act::Aim && h.aim || pad.act == Act::Key(KeyCode::KeyF) && c.light;
         let color = if !solid { Color::WHITE } else if on { RUST } else { BONE };
         if image.color != color {
             image.color = color;
@@ -746,7 +785,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((bevy::state::app::StatesPlugin, InputPlugin)).insert_state(Phase::Play).init_resource::<Screen>().init_resource::<Hands>().init_resource::<UiScale>().init_resource::<Time<Real>>();
         app.add_message::<WindowEvent>().add_message::<CursorMoved>().add_systems(PreUpdate, read.after(InputSystems));
-        app.insert_resource(Session::here(sim::Setup::new(3, &sim::Rules::standard())).expect("город"));
+        app.insert_resource(Session::here(sim::Setup::new(3, &sim::Rules::standard())).expect("город").bare());
         let window = app.world_mut().spawn(Window { resolution: (1600, 720).into(), ..default() }).id();
         let spot = |label: &str| Vec2::new(1000.0 + 200.0 * PADS.iter().position(|p| p.label.text() == label).unwrap() as f32, 400.0);
         for (k, p) in PADS.iter().enumerate().take(3) {
@@ -774,6 +813,29 @@ mod tests {
         assert_eq!([go("Удар", Some(Started), 0.02).1, go("Удар", Some(Ended), 0.1).1], [true, false]);
     }
 
+    /// Длинный список едет за пальцем с первого же сдвига, в меню и на паузе.
+    #[test]
+    fn finger_scrolls_the_list() {
+        use bevy::input::{InputPlugin, touch::TouchInput};
+        for screen in [Screen::Game, Screen::Settings] {
+            let mut app = App::new();
+            app.add_plugins((bevy::state::app::StatesPlugin, InputPlugin)).insert_state(Phase::Menu).insert_resource(screen).init_resource::<Hands>().init_resource::<UiScale>().init_resource::<Time<Real>>();
+            app.add_message::<WindowEvent>().add_message::<CursorMoved>().add_systems(PreUpdate, read.after(InputSystems));
+            let window = app.world_mut().spawn(Window { resolution: (1600, 720).into(), ..default() }).id();
+            let node = ComputedNode { size: Vec2::new(1000.0, 600.0), content_size: Vec2::new(1000.0, 1200.0), ..default() };
+            let list = app.world_mut().spawn((Scroll, ScrollPosition::default(), node, UiGlobalTransform::from_translation(Vec2::new(600.0, 400.0)), InheritedVisibility::VISIBLE)).id();
+            let mut go = |phase: TouchPhase, y: f32| {
+                app.world_mut().write_message(TouchInput { phase, position: Vec2::new(300.0, y), window, force: None, id: 7 });
+                app.world_mut().resource_mut::<Time<Real>>().update_with_duration(std::time::Duration::from_millis(16));
+                app.update();
+                app.world().get::<ScrollPosition>(list).unwrap().y
+            };
+            assert_eq!([go(TouchPhase::Started, 600.0), go(TouchPhase::Moved, 580.0), go(TouchPhase::Moved, 500.0)], [0.0, 20.0, 100.0], "{screen:?}");
+            // Отпущенный докатывается дальше.
+            assert!(go(TouchPhase::Ended, 500.0) > 100.0);
+        }
+    }
+
     /// Рядом с дверью кнопка открывает её, без дела прыгает. Начатый обыск знака не меняет.
     #[test]
     fn one_button_for_deed_and_jump() {
@@ -782,6 +844,13 @@ mod tests {
         let mut h = Hands::default();
         assert_eq!(face(&PADS[smart], Some(&me(Some("Держите E: обыскать шкаф"))), &h), Some(Glyph::Hand));
         assert_eq!([None, Some("B: заколотить окно"), Some("Нужен ключ")].map(|s| face(&PADS[smart], Some(&me(s)), &h)), [Some(Glyph::Jump); 3]);
+        // У распахнутого окна стоящий закрывает створку, а идущий вперёд запрыгивает на подоконник.
+        let window = me(Some("E: закрыть окно.  B: заколотить"));
+        assert_eq!(face(&PADS[smart], Some(&window), &h), Some(Glyph::Hand));
+        h.fingers.push(Finger { id: 2, role: Role::Stick, from: Vec2::new(0.0, 80.0), at: Vec2::ZERO, time: 0.0, key: None });
+        assert_eq!(face(&PADS[smart], Some(&window), &h), Some(Glyph::Jump));
+        assert_eq!(face(&PADS[smart], Some(&me(Some("E: открыть дверь"))), &h), Some(Glyph::Hand));
+        h.fingers.clear();
         h.fingers.push(Finger { id: 1, role: Role::Pad(smart), from: Vec2::ZERO, at: Vec2::ZERO, time: 0.0, key: Some(KeyCode::KeyE) });
         assert_eq!(face(&PADS[smart], Some(&me(None)), &h), Some(Glyph::Hand));
         assert!(PADS.iter().filter(|p| p.when.play()).all(|p| mark(p.label.text()).is_some()));
@@ -808,7 +877,7 @@ mod tests {
         let r = sim::Rules::standard();
         let all = sim::ALL_ITEMS.map(|i| crate::about::about(i, &r)).into_iter().chain(["Нашли записку. J: читать".into()]);
         for s in all.map(|s| say(&s)) {
-            let keys = s.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "E" | "B" | "R" | "T" | "G" | "J" | "M" | "F" | "Z" | "Tab" | "Esc" | "ЛКМ" | "ПКМ"));
+            let keys = s.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "E" | "B" | "R" | "T" | "X" | "G" | "J" | "M" | "F" | "Z" | "Tab" | "Esc" | "ЛКМ" | "ПКМ"));
             assert!(!keys, "{s}");
         }
     }

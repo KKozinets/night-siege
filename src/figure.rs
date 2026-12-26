@@ -6,6 +6,8 @@ use crate::{
 };
 use bevy::math::Vec3;
 
+pub mod rich;
+
 /// Части фигуры. Правые и левые разные: раны не симметричны.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(usize)]
@@ -21,16 +23,23 @@ pub enum Part {
     ThighR,
     ShinL,
     ShinR,
+    /// Стопы отдельны только вблизи: поодаль ботинок сидит на голени.
+    FootL,
+    FootR,
 }
-pub const PARTS: usize = Part::ShinR as usize + 1;
+pub const PARTS: usize = Part::FootR as usize + 1;
+/// Частей без стоп.
+pub const BODY: usize = Part::FootL as usize;
 pub const ALL: [Part; PARTS] = {
     use Part::*;
-    [Pelvis, Chest, Head, ArmL, ArmR, ForeL, ForeR, ThighL, ThighR, ShinL, ShinR]
+    [Pelvis, Chest, Head, ArmL, ArmR, ForeL, ForeR, ThighL, ThighR, ShinL, ShinR, FootL, FootR]
 };
 
 /// Размеры скелета, метры.
 pub const HIP: f32 = 0.90;
 pub const THIGH: f32 = 0.42;
+/// От колена до щиколотки. Ниже стопа.
+pub const CALF: f32 = 0.40;
 pub const SPINE: f32 = 0.13;
 pub const NECK: f32 = 0.42;
 pub const SHOULDER: [f32; 2] = [0.178, 0.338];
@@ -40,8 +49,8 @@ pub const LEG: f32 = 0.09;
 pub const GRIP: f32 = 0.315;
 
 type C = [f32; 3];
-const BLOOD: Ink = Ink::new([0.085, 0.005, 0.004], Stuff::Wet).rough(0.3);
-const DRY: Ink = Ink::new([0.055, 0.010, 0.007], Stuff::Cloth);
+const BLOOD: Ink = Ink::new([0.058, 0.006, 0.004], Stuff::Wet).rough(0.3);
+const DRY: Ink = Ink::new([0.028, 0.007, 0.006], Stuff::Cloth);
 const MEAT: Ink = Ink::new([0.17, 0.018, 0.014], Stuff::Wet).rough(0.25);
 const BONE: Ink = Ink::new([0.42, 0.35, 0.24], Stuff::Flesh);
 const PIT: Ink = Ink::new([0.012, 0.004, 0.004], Stuff::Wet).rough(0.5);
@@ -220,19 +229,30 @@ impl Dress {
     fn legs(&self) -> Ink {
         Ink::new(self.legs, if self.legs == self.skin { Stuff::Flesh } else { Stuff::Cloth })
     }
-    fn part(&self, p: Part) -> Lumps {
+    /// whole — голень вместе с ботинком.
+    fn part(&self, p: Part, whole: bool) -> Lumps {
         let mut l = Lumps::new(self.seed * 13.7 + p as usize as f32);
+        self.fill(&mut l, p, whole);
+        l
+    }
+    fn fill(&self, l: &mut Lumps, p: Part, whole: bool) {
         l.fold = if self.alive { 0.0035 } else { 0.0045 };
         match p {
-            Part::Pelvis => self.pelvis(&mut l),
-            Part::Chest => self.chest(&mut l),
-            Part::Head => self.head(&mut l),
-            Part::ArmL | Part::ArmR => self.arm(&mut l, if p == Part::ArmL { -1.0 } else { 1.0 }),
-            Part::ForeL | Part::ForeR => self.fore(&mut l, if p == Part::ForeL { -1.0 } else { 1.0 }),
-            Part::ThighL | Part::ThighR => self.thigh(&mut l, if p == Part::ThighL { -1.0 } else { 1.0 }),
-            Part::ShinL | Part::ShinR => self.shin(&mut l, if p == Part::ShinL { -1.0 } else { 1.0 }),
+            Part::Pelvis => self.pelvis(l),
+            Part::Chest => self.chest(l),
+            Part::Head => self.head(l),
+            Part::ArmL | Part::ArmR => self.arm(l, if p == Part::ArmL { -1.0 } else { 1.0 }),
+            Part::ForeL | Part::ForeR => self.fore(l, if p == Part::ForeL { -1.0 } else { 1.0 }),
+            Part::ThighL | Part::ThighR => self.thigh(l, if p == Part::ThighL { -1.0 } else { 1.0 }),
+            Part::ShinL | Part::ShinR => {
+                let s = if p == Part::ShinL { -1.0 } else { 1.0 };
+                self.shin(l, s);
+                if whole {
+                    self.foot(l, s, 0.0);
+                }
+            }
+            Part::FootL | Part::FootR => self.foot(l, if p == Part::FootL { -1.0 } else { 1.0 }, CALF),
         }
-        l
     }
 
     fn pelvis(&self, l: &mut Lumps) {
@@ -257,6 +277,11 @@ impl Dress {
                 l.chop([0.0, -0.1, -0.2], [0.045, 0.4, 0.115], coat.dim(0.6));
                 l.ball([0.0, 0.08, -0.005], [0.14 * w, 0.14, 0.108], 0.0, top);
                 l.ball([0.0, -0.03, -0.005], [0.14 * w, 0.09, 0.11], 0.0, legs);
+                if l.crisp {
+                    for s in [-1.0, 1.0] {
+                        l.dye_slab([s * 0.30, -0.05, 0.0], [0.253, 0.3, 0.3], coat);
+                    }
+                }
             }
             Over::Puffer => {
                 l.ball([0.0, 0.1, 0.0], [0.146 * w, 0.14, 0.108 * w], 0.02, top);
@@ -341,7 +366,8 @@ impl Dress {
                 [a.sin() * 0.062, 0.414 + a.cos() * 0.017, 0.004 + a.cos() * 0.058]
             });
             l.rod([0.0, 0.33, 0.01], [0.0, 0.37, 0.012], 0.064, 0.06, 0.02, top);
-            for k in 0..12 {
+            // Вплотную воротник свой, `rich`.
+            for k in 0..if l.crisp { 0 } else { 12 } {
                 l.rod(ring[k], ring[(k + 1) % 12], 0.0145, 0.0145, 0.004, top.dim(0.82));
             }
             l.rod([0.0, 0.34, 0.01], [0.0, 0.455, -0.012], 0.05 * w.min(1.0), 0.048 * w.min(1.0), 0.0, skin);
@@ -412,7 +438,16 @@ impl Dress {
                 let coat = Ink::new(c, Stuff::Cloth);
                 l.ball([0.0, 0.19, 0.004], [0.176 * w, 0.215, 0.126], 0.012, coat);
                 l.ball([0.0, 0.03, 0.002], [0.156 * w, 0.15, 0.114], 0.03, coat);
-                l.dye([0.0, 0.17, -0.13], [0.05, 0.24, 0.09], top);
+                if l.crisp {
+                    // Под халатом одежда не проступает.
+                    for s in [-1.0, 1.0] {
+                        l.dye_slab([s * 0.30, 0.10, 0.0], [0.25, 0.34, 0.3], coat);
+                    }
+                    l.dye_slab([0.0, 0.08, 0.2], [0.1, 0.34, 0.16], coat);
+                    l.dye_slab([0.0, 0.10, -0.2], [0.05, 0.25, 0.17], top);
+                } else {
+                    l.dye([0.0, 0.17, -0.13], [0.05, 0.24, 0.09], top);
+                }
                 for s in [-1.0, 1.0] {
                     // Лацканы и карман.
                     l.rod([s * 0.052, 0.36, -0.07], [s * 0.052, 0.12, -0.12], 0.016, 0.009, 0.002, coat.dim(0.85));
@@ -510,7 +545,7 @@ impl Dress {
         if dead {
             // Открытый рот с зубами, кровь на подбородке.
             l.cut([0.0, 0.087, -0.084], [0.026, 0.0165, 0.03], 0.006, PIT);
-            for k in 0..6 {
+            for k in 0..if l.crisp { 0 } else { 6 } {
                 let x = (k as f32 - 2.5) * 0.0078;
                 let z = -0.083 + x * x * 14.0;
                 if (k + self.seed as i32) % 5 != 0 {
@@ -682,7 +717,8 @@ impl Dress {
                     l.ball([0.0, -0.02 - k as f32 * 0.068, 0.0], [0.06 * w, 0.043, 0.06 * w], 0.006, top);
                 }
             }
-            l.chop([0.0, -end - 0.06, 0.0], [0.2, 0.05, 0.2], top).rag(if self.alive { 0.0 } else { 0.03 });
+            let (deep, rag) = if l.crisp { (0.12, 0.016) } else { (0.05, 0.03) };
+            l.chop([0.0, -end - 0.01 - deep, 0.0], [0.2, deep, 0.2], top).rag(if self.alive { 0.0 } else { rag });
             l.rod([0.0, -end + 0.02, 0.0], [0.0, -0.235, 0.0], 0.032 * w, 0.025 * w, 0.0, skin);
         }
         hand(l, s, skin, if self.alive { 1.15 } else { 0.55 }, !self.alive);
@@ -723,7 +759,8 @@ impl Dress {
         let torn = !self.alive && (self.seed as i32 + s as i32) % 3 == 0;
         let end = if torn { 0.2 } else if bare { 0.33 } else { 0.4 };
         l.rod([0.0, 0.0, 0.0], [0.0, -end - 0.03, 0.008], 0.058 * w, 0.056 * w, 0.02, legs);
-        l.chop([0.0, -end - 0.06, 0.0], [0.2, 0.05, 0.2], legs).rag(if self.alive { 0.0 } else { 0.03 });
+        let deep = if l.crisp { 0.12 } else { 0.05 };
+        l.chop([0.0, -end - 0.01 - deep, 0.0], [0.2, deep, 0.2], legs).rag(if self.alive { 0.0 } else { 0.03 });
         l.rod([0.0, -end + 0.02, 0.01], [0.0, -0.42, 0.012], 0.038, 0.031, 0.0, skin);
         if s > 0.0 {
             match self.leg {
@@ -731,7 +768,6 @@ impl Dress {
                 Leg::Cast => {
                     let plaster = Ink::new([0.55, 0.54, 0.50], Stuff::Paint).rough(0.95);
                     l.rod([0.0, 0.01, 0.0], [0.0, -0.40, 0.010], 0.071, 0.062, 0.006, plaster).rag(0.003);
-                    l.rod([0.0, -0.40, 0.012], [0.0, -0.435, -0.055], 0.058, 0.050, 0.02, plaster);
                     l.dye([0.03, -0.10, -0.05], [0.05, 0.07, 0.05], DRY).rag(0.04);
                 }
                 Leg::Torn => {
@@ -740,27 +776,37 @@ impl Dress {
                 }
             }
         }
+    }
+
+    /// Ботинок или босая ступня. up — на сколько начало части ниже колена.
+    fn foot(&self, l: &mut Lumps, s: f32, up: f32) {
+        let skin = self.skin();
+        let at = |x: f32, y: f32, z: f32| [x, y + up, z];
+        if self.leg == Leg::Cast && s > 0.0 {
+            l.rod(at(0.0, -0.40, 0.012), at(0.0, -0.435, -0.055), 0.058, 0.050, 0.02, Ink::new([0.55, 0.54, 0.50], Stuff::Paint).rough(0.95));
+        }
         match self.shoes {
             Some(c) => {
                 let shoe = Ink::new(c, Stuff::Rubber).rough(0.55);
-                l.rod([0.0, -0.375, 0.012], [0.0, -0.43, 0.012], 0.046, 0.044, 0.01, shoe);
-                l.ball([0.0, -0.43, -0.055], [0.044, 0.04, 0.105], 0.03, shoe);
-                l.ball([0.0, -0.435, 0.022], [0.041, 0.043, 0.05], 0.02, shoe);
-                l.slab([0.0, -0.467, -0.03], [0.045, 0.013, 0.125], 0.012, 0.004, SOLE);
+                l.rod(at(0.0, -0.375, 0.012), at(0.0, -0.43, 0.012), 0.046, 0.044, 0.01, shoe);
+                l.ball(at(0.0, -0.43, -0.055), [0.044, 0.04, 0.105], 0.03, shoe);
+                l.ball(at(0.0, -0.435, 0.022), [0.041, 0.043, 0.05], 0.02, shoe);
+                l.slab(at(0.0, -0.467, -0.03), [0.045, 0.013, 0.125], 0.012, 0.004, SOLE);
                 // Шнурки.
                 for k in 0..4 {
-                    let z = -0.03 - k as f32 * 0.018;
-                    l.rod([-0.018, -0.392 - k as f32 * 0.006, z], [0.018, -0.392 - k as f32 * 0.006, z], 0.0035, 0.0035, 0.0, SOLE.dim(3.0));
+                    let (y, z) = (-0.392 - k as f32 * 0.006, -0.03 - k as f32 * 0.018);
+                    l.rod(at(-0.018, y, z), at(0.018, y, z), 0.0035, 0.0035, 0.0, SOLE.dim(3.0));
                 }
             }
             None => {
-                l.rod([0.0, -0.41, 0.015], [0.0, -0.452, -0.08], 0.033, 0.024, 0.03, skin);
-                l.ball([0.0, -0.445, 0.025], [0.029, 0.03, 0.032], 0.02, skin);
+                l.ball(at(0.0, -0.405, 0.012), [0.032, 0.034, 0.033], 0.02, skin);
+                l.rod(at(0.0, -0.41, 0.015), at(0.0, -0.452, -0.08), 0.033, 0.024, 0.03, skin);
+                l.ball(at(0.0, -0.445, 0.025), [0.029, 0.03, 0.032], 0.02, skin);
                 for k in 0..5 {
                     let x = (k as f32 - 2.0) * 0.0145;
-                    l.rod([x * 0.9, -0.462, -0.085], [x, -0.467, -0.118 + (k as f32 - if s < 0.0 { 4.0 } else { 0.0 }).abs() * 0.005], 0.0095, 0.008, 0.005, skin);
+                    l.rod(at(x * 0.9, -0.462, -0.085), at(x, -0.467, -0.118 + (k as f32 - if s < 0.0 { 4.0 } else { 0.0 }).abs() * 0.005), 0.0095, 0.008, 0.005, skin);
                 }
-                l.dye([0.0, -0.47, -0.03], [0.06, 0.03, 0.14], Ink::new([0.05, 0.04, 0.028], Stuff::Flesh)).rag(0.03);
+                l.dye(at(0.0, -0.47, -0.03), [0.06, 0.03, 0.14], Ink::new([0.05, 0.04, 0.028], Stuff::Flesh)).rag(0.03);
             }
         }
     }
@@ -768,16 +814,19 @@ impl Dress {
 
 /// Кисть под запястьем. curl — насколько согнуты пальцы, 0 — ладонь прямая, 1.6 — кулак. s: −1 левая, 1 правая.
 pub fn hand(l: &mut Lumps, s: f32, skin: Ink, curl: f32, claw: bool) {
+    if !claw {
+        return palm(l, s, skin, curl);
+    }
     l.rod([0.0, -0.205, 0.0], [0.0, -0.25, 0.0], 0.025, 0.026, 0.012, skin);
     l.slab([0.0, -0.288, 0.0], [0.0145, 0.044, 0.04], 0.013, 0.016, skin);
-    let nail = if claw { Ink::new([0.05, 0.04, 0.025], Stuff::Rubber) } else { Ink::new([skin.color[0] * 1.1, skin.color[1] * 1.05, skin.color[2]], Stuff::Flesh).rough(0.35) };
+    let nail = Ink::new([0.05, 0.04, 0.025], Stuff::Rubber);
     // Пальцы сгибаются к ладони, она смотрит на тело.
     for k in 0..4 {
         let z = -0.03 + k as f32 * 0.0195;
         let long = [0.036, 0.041, 0.039, 0.031][k];
-        let spread = (k as f32 - 1.5) * if claw { 0.14 } else { 0.03 };
+        let spread = (k as f32 - 1.5) * 0.14;
         let mut p = [0.0, -0.325, z];
-        let mut a = 0.12 + if claw { (k as f32 * 2.3).sin().abs() * 0.3 } else { 0.0 };
+        let mut a = 0.12 + (k as f32 * 2.3).sin().abs() * 0.3;
         for j in 0..3 {
             let len = long * [1.0, 0.72, 0.6][j];
             let q = [p[0] - s * a.sin() * len, p[1] - a.cos() * len, p[2] + spread * len];
@@ -793,6 +842,67 @@ pub fn hand(l: &mut Lumps, s: f32, skin: Ink, curl: f32, claw: bool) {
     let (b, c) = ([-s * 0.012, -0.295, -0.052], [-s * (0.016 + 0.022 * curl.min(1.0)), -0.328, -0.056 + 0.016 * curl.min(1.0)]);
     l.rod([0.0, -0.262, -0.026], b, 0.0145, 0.0115, 0.01, skin);
     l.rod(b, c, 0.0108, 0.009, 0.004, skin);
+}
+
+/// Кисть живого человека: костяшки, сухожилия, подушечки ладони, ногти. Пальцы раздельные.
+fn palm(l: &mut Lumps, s: f32, skin: Ink, curl: f32) {
+    if !crate::canvas::phone() {
+        l.fine = 0.7;
+    }
+    let nail = Ink::new([skin.color[0] * 1.22, skin.color[1] * 1.2, skin.color[2] * 1.18], Stuff::Flesh).rough(0.3);
+    let red = Ink::new([skin.color[0] * 0.98, skin.color[1] * 0.78, skin.color[2] * 0.74], Stuff::Flesh);
+    l.rod([0.0, -0.238, 0.0], [0.0, -0.258, 0.0], 0.0235, 0.025, 0.012, skin);
+    l.slab([0.0, -0.287, 0.001], [0.0125, 0.042, 0.038], 0.012, 0.018, skin);
+    // Подушечки у большого пальца и под мизинцем.
+    l.ball([-s * 0.010, -0.282, -0.022], [0.013, 0.027, 0.017], 0.010, skin);
+    l.ball([-s * 0.008, -0.284, 0.024], [0.011, 0.030, 0.013], 0.010, skin);
+    let z = |k: usize| -0.0305 + k as f32 * 0.0202;
+    for k in 0..4 {
+        // Сухожилие от запястья к костяшке.
+        l.rod([s * 0.010, -0.258, z(k) * 0.45], [s * 0.0125, -0.3175, z(k)], 0.003, 0.0045, 0.009, skin);
+    }
+    for k in 0..4 {
+        let z = z(k);
+        let long = [0.037, 0.042, 0.039, 0.030][k];
+        let thick = [1.0, 1.04, 1.0, 0.86][k];
+        let drop = [0.002, 0.0, 0.002, 0.007][k];
+        let mut p = [s * 0.001, -0.325 + drop, z];
+        // Согнутые пальцы чуть сходятся к середине ладони.
+        let lean = -(k as f32 - 1.4) * 0.05 * curl.min(1.5);
+        let mut a = 0.12_f32;
+        l.ball([s * 0.0045, p[1] + 0.002, z], [0.0098 * thick, 0.0108, 0.0094 * thick], 0.006, skin);
+        for j in 0..3 {
+            let len = long * [1.0, 0.70, 0.58][j];
+            let q = [p[0] - s * a.sin() * len, p[1] - a.cos() * len, p[2] + lean * len];
+            let r = [0.0090, 0.0081, 0.0072][j] * thick;
+            l.rod(p, q, r, r * 0.94, 0.0016, skin);
+            // Наружу от сгиба: там сустав и ноготь.
+            let back = |t: f32, h: f32| [p[0] + (q[0] - p[0]) * t + s * a.cos() * h, p[1] + (q[1] - p[1]) * t - a.sin() * h, p[2] + (q[2] - p[2]) * t];
+            if j < 2 {
+                let c = back(1.0, r * 0.22);
+                l.ball(c, [r * 1.02; 3], 0.003, skin);
+                l.dye(back(1.0, r * 1.1), [0.0055; 3], red).rag(0.002);
+            } else {
+                l.ball(back(0.80, r * 0.80), [0.0024, 0.0068, 0.0050 * thick], 0.0006, nail).tip(0.0, 0.0, -s * a);
+            }
+            p = q;
+            a += curl * [0.75, 0.95, 0.6][j];
+        }
+    }
+    // Большой палец: в кулаке ложится поперёк остальных.
+    let bent = (curl - 1.5).clamp(0.0, 0.5) * 2.0;
+    let mix = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * bent);
+    let k = curl.min(1.0);
+    let b: [f32; 3] = mix([-s * 0.014, -0.292, -0.051], [-s * 0.030, -0.302, -0.047]);
+    let c: [f32; 3] = mix([-s * (0.016 + 0.018 * k), -0.324, -0.058 + 0.012 * k], [-s * 0.043, -0.334, -0.033]);
+    let d: [f32; 3] = mix([-s * (0.020 + 0.030 * k), -0.348, -0.055 + 0.022 * k], [-s * 0.045, -0.345, -0.006]);
+    l.rod([-s * 0.004, -0.262, -0.026], b, 0.0140, 0.0118, 0.010, skin);
+    l.rod(b, c, 0.0108, 0.0098, 0.003, skin);
+    l.ball(c, [0.0104; 3], 0.003, skin);
+    l.rod(c, d, 0.0098, 0.0082, 0.002, skin);
+    let out = if bent > 0.5 { [-s * 0.0072, -0.001, 0.0] } else { [-s * 0.001, -0.002, -0.0070] };
+    let at: [f32; 3] = std::array::from_fn(|i| c[i] + (d[i] - c[i]) * 0.72 + out[i]);
+    l.ball(at, if bent > 0.5 { [0.0024, 0.0052, 0.0075] } else { [0.0055, 0.0075, 0.0024] }, 0.0006, nail);
 }
 
 /// Лужа крови: плоское пятно с неровным краем.
@@ -816,16 +926,19 @@ pub fn pool(seed: f32) -> Solid {
     s
 }
 
-/// Подробностей у фигуры: вблизи, поодаль и вдали.
-pub const LODS: usize = 3;
-/// Наряд целиком: части вблизи, поодаль и вдали.
+/// Подробностей у фигуры: вблизи, в десятке шагов, поодаль и вдали.
+pub const LODS: usize = 4;
+/// Наряд целиком, от ближней ступени к дальней. Стопы отдельные у первых двух.
 pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
     let d = &ALL_DRESS[set];
-    [0, 1, 2].map(|lod| {
+    [0, 1, 2, 3].map(|lod| {
         ALL.map(|p| {
-            if lod == 2 {
+            if lod > 1 && matches!(p, Part::FootL | Part::FootR) {
+                return Solid::default();
+            }
+            if lod == 3 {
                 // Дальше полусотни метров треугольник такого размера меньше точки экрана.
-                return d.part(p).mesh(match p {
+                return d.part(p, true).mesh(match p {
                     Part::Head | Part::ForeL | Part::ForeR => 0.03,
                     Part::Pelvis | Part::Chest => 0.05,
                     _ => 0.04,
@@ -837,7 +950,10 @@ pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
                 Part::Pelvis | Part::Chest => 0.0098,
                 _ => 0.0092,
             } * if crate::canvas::phone() { 1.35 } else { 1.0 };
-            d.part(p).mesh(if lod == 1 { step * 2.3 } else { step })
+            if lod == 1 && crate::canvas::phone() {
+                return Solid::default();
+            }
+            d.part(p, lod > 1).mesh(step * [1.0, 1.5, 2.3][lod])
         })
     })
 }
@@ -846,19 +962,117 @@ pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
 mod tests {
     use super::*;
 
+    /// Фигуры картинками за секунды, без игры: `FIGURES=папка SETS=0,3 VIEW=body|face|hand cargo test --release -p night-siege --features dev figures_to_files -- --ignored`.
+    #[test]
+    #[ignore]
+    fn figures_to_files() {
+        let Ok(dir) = std::env::var("FIGURES") else { return };
+        let old = std::env::var("OLD").is_ok();
+        let view = std::env::var("VIEW").unwrap_or("body".into());
+        for set in std::env::var("SETS").unwrap_or("0".into()).split(',').map(|k| k.parse::<usize>().unwrap()) {
+            let now = std::time::Instant::now();
+            let parts: Vec<Solid> = if old { body(set)[0].to_vec() } else { ALL.map(|p| rich::part(set, p)).to_vec() };
+            let faces: usize = parts.iter().map(|p| p.index.len() / 3).sum();
+            println!("наряд {set}: {faces} граней, {} мс, по частям {:?}", now.elapsed().as_millis(), parts.iter().map(|p| p.index.len() / 3000).collect::<Vec<_>>());
+            let place = |p: Part| {
+                let s = if matches!(p, Part::ArmL | Part::ForeL | Part::ThighL | Part::ShinL | Part::FootL) { -1.0 } else { 1.0 };
+                let (hip, chest) = (HIP, HIP + SPINE);
+                Vec3::from(match p {
+                    Part::Pelvis => [0.0, hip, 0.0],
+                    Part::Chest => [0.0, chest, 0.0],
+                    Part::Head => [0.0, chest + NECK, 0.0],
+                    Part::ArmL | Part::ArmR => [s * SHOULDER[0], chest + SHOULDER[1], 0.0],
+                    Part::ForeL | Part::ForeR => [s * SHOULDER[0], chest + SHOULDER[1] - ARM, 0.0],
+                    Part::ThighL | Part::ThighR => [s * LEG, hip, 0.0],
+                    Part::ShinL | Part::ShinR => [s * LEG, hip - THIGH, 0.0],
+                    Part::FootL | Part::FootR => [s * LEG, hip - THIGH - CALF, 0.0],
+                })
+            };
+            let (w, h, mid, tall, turn) = match view.as_str() {
+                "face" => (900usize, 900usize, Vec3::new(0.0, HIP + SPINE + NECK + 0.14, 0.0), 0.36, 0.45f32),
+                "hand" => (900, 900, Vec3::new(0.18, 0.80, 0.0), 0.42, 0.9),
+                "chest" => (900, 900, Vec3::new(0.0, 1.24, 0.0), 0.62, 0.4),
+                _ => (800, 1500, Vec3::new(0.0, 0.90, 0.0), 1.95, 0.4),
+            };
+            let (sin, cos) = turn.sin_cos();
+            // Камера смотрит на лицо: лицо глядит на −Z.
+            let see = |v: Vec3| Vec3::new(-(v.x * cos - v.z * sin), v.y, v.x * sin + v.z * cos);
+            let mut depth = vec![f32::MAX; w * h];
+            let mut out = vec![[0.62f32, 0.66, 0.70]; w * h];
+            let sun = Vec3::new(-0.55, 0.65, -0.55).normalize();
+            for (p, solid) in ALL.iter().zip(&parts) {
+                for t in solid.index.chunks(3) {
+                    let v: [(Vec3, Vec3, Ink); 3] = std::array::from_fn(|k| {
+                        let i = t[k] as usize;
+                        let q = see(solid.at[i] + place(*p) - mid) / tall * h as f32;
+                        (Vec3::new(q.x + w as f32 * 0.5, h as f32 * 0.5 - q.y, q.z), see(solid.normal[i]), solid.ink[i])
+                    });
+                    let area = (v[1].0 - v[0].0).truncate().perp_dot((v[2].0 - v[0].0).truncate());
+                    if area.abs() < 1e-6 {
+                        continue;
+                    }
+                    let lo = v[0].0.min(v[1].0).min(v[2].0).floor().max(Vec3::ZERO);
+                    let hi = v[0].0.max(v[1].0).max(v[2].0).ceil();
+                    for y in lo.y as usize..(hi.y.max(0.0) as usize).min(h) {
+                        for x in lo.x as usize..(hi.x.max(0.0) as usize).min(w) {
+                            let c = bevy::math::Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                            let e = |a: Vec3, b: Vec3| (b - a).truncate().perp_dot(c - a.truncate()) / area;
+                            let k = [e(v[1].0, v[2].0), e(v[2].0, v[0].0), e(v[0].0, v[1].0)];
+                            let z = k[0] * v[0].0.z + k[1] * v[1].0.z + k[2] * v[2].0.z;
+                            if k.iter().any(|k| *k < 0.0) || z >= depth[y * w + x] {
+                                continue;
+                            }
+                            depth[y * w + x] = z;
+                            let n = (v[0].1 * k[0] + v[1].1 * k[1] + v[2].1 * k[2]).normalize_or(Vec3::Y);
+                            let light = n.dot(sun).max(0.0) * 2.4 + 0.55 + 0.45 * n.y;
+                            out[y * w + x] = std::array::from_fn(|i| (v[0].2.color[i] * k[0] + v[1].2.color[i] * k[1] + v[2].2.color[i] * k[2]) * light);
+                        }
+                    }
+                }
+            }
+            let mut file = format!("P6\n{w} {h}\n255\n").into_bytes();
+            file.extend(out.iter().flatten().map(|c| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8));
+            std::fs::write(format!("{dir}/{view}-{set}{}.ppm", if old { "-old" } else { "" }), file).unwrap();
+        }
+    }
+
+    /// Наряд вплотную того же размера, что ближняя ступень, и не тяжелее предела.
+    #[test]
+    fn close_figures_match_near_ones() {
+        for set in [0, 8, POLICE, HEAVY, SHARP, PEOPLE] {
+            let near = &body(set)[0];
+            let mut faces = 0;
+            for (k, p) in ALL.into_iter().enumerate() {
+                let close = rich::part(set, p);
+                faces += close.index.len() / 3;
+                assert!(close.at.iter().chain(&close.normal).all(|v| v.is_finite()), "наряд {set}, {p:?}");
+                let low = |s: &Solid| s.at.iter().fold(9.0f32, |a, v| a.min(v.y));
+                let high = |s: &Solid| s.at.iter().fold(-9.0f32, |a, v| a.max(v.y));
+                // Волосы торчат, шея и подол чуть длиннее.
+                assert!((low(&close) - low(&near[k])).abs() < 0.13 && (high(&close) - high(&near[k])).abs() < 0.08, "наряд {set}, {p:?}");
+            }
+            println!("наряд {set}: вплотную {faces}, дальше {:?}", body(set).map(|l| l.iter().map(|p| p.index.len() / 3).sum::<usize>()));
+            assert!(faces < 250_000, "наряд {set}: {faces}");
+        }
+    }
+
     /// Каждая часть не пустая и не вылезает за рост человека; рук и ног хватает на рост 1,8 м.
     #[test]
     fn parts_fit_a_person() {
         for set in 0..SETS {
             let all = body(set);
-            for part in all[1].iter().chain(&all[2]) {
+            for part in all[2][..BODY].iter().chain(&all[3][..BODY]).chain(&all[0][BODY..]).chain(&all[1]) {
                 assert!(part.at.len() > 40);
                 assert!(part.at.iter().all(|p| p.abs().max_element() < 0.6));
             }
             let faces = |lod: usize| all[lod].iter().map(|p| p.index.len() / 3).sum::<usize>();
-            assert!(faces(2) * 3 < faces(1) && faces(1) * 3 < faces(0), "наряд {set}: {} {} {}", faces(0), faces(1), faces(2));
+            assert!(faces(3) * 3 < faces(2) && faces(2) * 2 < faces(1) && faces(1) * 2 < faces(0), "наряд {set}: {:?}", [0, 1, 2, 3].map(faces));
         }
-        let foot = body(0)[0][Part::ShinL as usize].at.iter().fold(9.0f32, |a, p| a.min(p.y));
-        assert!((HIP - THIGH + foot).abs() < 0.02, "подошва на {}", HIP - THIGH + foot);
+        // Подошва на одной высоте и у отдельной стопы, и у голени с ботинком.
+        let all = body(0);
+        let low = |s: &Solid| s.at.iter().fold(9.0f32, |a, p| a.min(p.y));
+        for foot in [low(&all[0][Part::FootL as usize]) - CALF, low(&all[1][Part::FootL as usize]) - CALF, low(&all[2][Part::ShinL as usize])] {
+            assert!((HIP - THIGH + foot).abs() < 0.02, "подошва на {}", HIP - THIGH + foot);
+        }
     }
 }

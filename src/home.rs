@@ -1,10 +1,14 @@
 //! Мебель вблизи: у каждого предмета несколько видов, выбор по комнате и по координатам.
 //! Издали её заменяют простые бруски из `blocks::shape`.
-use crate::blocks::{L, TURNS, add, facing, full};
+use crate::blocks::{L, TURNS, add, braced, facing, full};
 use crate::decor::{Style, Use, hash, paint::*};
 use crate::kit::*;
 use std::f32::consts::TAU;
 use world::*;
+
+/// Кресла, пианино, печи и прочее, чего нельзя обыскать.
+#[path = "pieces.rs"]
+pub mod pieces;
 
 /// Что видно по ящику, шкафу или полке.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -66,21 +70,21 @@ impl Doors {
 /// Рисуется ли блок здесь.
 pub fn redone(b: B) -> bool {
     use B::*;
-    matches!(b, Bed | Sofa | Table | Chair | Tv | Bath | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Stove | Sink | Toilet | Stair)
+    b.thing() || matches!(b, Bed | Sofa | Table | Chair | Tv | Bath | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Stove | Sink | Toilet | Stair | Prop | Mat | Mail | Remains | Rope)
 }
 
 /// Мебель в клетке. Кровать и ванна рисуются целиком из клетки изголовья, шкаф и холодильник — из нижней.
-pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, mark: Mark) -> Vec<Quad> {
+pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, mark: Mark, fine: bool) -> Vec<Quad> {
     let kind = room.map_or(Use::Public, |r| r.kind);
     // Одно число на комнату, чтобы гарнитур был один, и своё у каждой вещи.
     let set = room.map_or(0, |r| r.key) >> 7;
     let own = hash(c, 41);
     let below = get(add(c, [0, -1, 0])) == b;
     let above = get(add(c, [0, 1, 0])) == b;
-    if below && matches!(b, B::Fridge | B::Wardrobe | B::Shelf) {
+    if below && matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Prop | B::Mail) {
         return vec![];
     }
-    let mut k = Kit::new(0);
+    let mut k = Kit { fine, ..Kit::new(0) };
     match b {
         B::Bed => match lying(c, b, get) {
             Lie::Head(turn) => {
@@ -107,12 +111,22 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
         B::Table => table(&mut k, c, get, kind, set, own),
         B::Chair => {
             // Лицом к столу, если он рядом, иначе спиной к стене.
-            k.turn = (0..4).find(|&k| get(add(c, TURNS[k])) == B::Table).unwrap_or_else(|| facing(c, get));
+            k.turn = (0..4).find(|&k| matches!(get(add(c, TURNS[k])), B::Table | B::Desk | B::Piano)).unwrap_or_else(|| facing(c, get));
             // Стулья отодвинуты кто как.
             k.at = [((own >> 4 & 7) as f32 - 3.5) * 0.02, 0.0, ((own >> 7 & 7) as f32 - 3.5) * 0.02];
             chair(&mut k, kind, set);
         }
         B::Stair => stair(&mut k, c, get),
+        B::Prop => {
+            k.turn = braced(c, get);
+            wardrobe(&mut k, if above { 2.0 } else { 1.0 }, own, Doors { mark: Mark::Shut, room: false, floor: false, h: own });
+        }
+        B::Mat => {
+            k.turn = braced(c, get);
+            mat(&mut k, own);
+        }
+        B::Rope => rope(&mut k, c, get),
+        b if b.thing() => pieces::draw(&mut k, b, c, get, set, own),
         _ => {
             k.turn = facing(c, get);
             let hi = if above { 2.0 } else { 1.0 };
@@ -136,6 +150,8 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
                 B::Stove => stove(&mut k, set, own),
                 B::Sink => sink(&mut k, kind == Use::Kitchen || kind == Use::Living, set),
                 B::Toilet => toilet(&mut k, own),
+                B::Mail => mail(&mut k, own, o),
+                B::Remains => remains(&mut k, own, o),
                 _ => {}
             }
         }
@@ -349,7 +365,7 @@ fn bed(k: &mut Kit, kind: Use, h: u32) {
             let w = Ink::Tex([L::Sofa, L::SofaB, L::SofaC][(h >> 6) as usize % 3]);
             k.soft([0.02, 0.06, 0.02], [0.98, 0.34, 1.96], 0.03, w, 0);
             for i in 0..3 {
-                k.soft([0.02 + 0.32 * i as f32, 0.30, 0.0], [0.34 + 0.32 * i as f32, 0.98, 0.10], 0.035, w, 0);
+                k.cushion([0.02 + 0.32 * i as f32, 0.30, 0.0], [0.34 + 0.32 * i as f32, 0.98, 0.10], 0.035, w, 0);
             }
             for (x, z) in [(0.06, 0.06), (0.88, 0.06), (0.06, 1.86), (0.88, 1.86)] {
                 k.slab([x, 0.0, z], [x + 0.06, 0.07, z + 0.06], Ink::Flat(DARK), TOP | DOWN);
@@ -389,7 +405,7 @@ fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, set: u32) {
         0 => {
             // Мягкий: пухлые подушки и валики подлокотников.
             k.slab([if l { 0.02 } else { 0.0 }, 0.09, 0.08], [if r { 0.98 } else { 1.0 }, 0.27, 0.90], cloth, if r { 0 } else { RIGHT } | if l { 0 } else { LEFT });
-            k.soft([x0 + 0.005, 0.25, 0.22], [x1 - 0.005, 0.45, 0.94], 0.055, cloth, DOWN);
+            k.cushion([x0 + 0.005, 0.25, 0.22], [x1 - 0.005, 0.45, 0.94], 0.055, cloth, DOWN);
             let back = |y: f32, z: f32| vec![[x0 + 0.005, y, z], [x0 + 0.05, y, z + 0.03], [0.5, y, z + 0.055], [x1 - 0.05, y, z + 0.03], [x1 - 0.005, y, z]];
             k.skin(&[back(0.40, 0.27), back(0.56, 0.30), back(0.78, 0.24), back(0.90, 0.13), back(0.90, 0.02)], Out::To([0.0, 0.5, 1.0]), cloth);
             k.slab([x0, 0.27, 0.0], [x1, 0.88, 0.14], cloth, FRONT | TOP);
@@ -405,8 +421,8 @@ fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, set: u32) {
         1 => {
             // Лёгкий, с деревянными подлокотниками, на ножках.
             k.soft([0.0, 0.22, 0.08], [1.0, 0.29, 0.88], 0.01, wood, if r { 0 } else { RIGHT } | if l { 0 } else { LEFT });
-            k.soft([x0.min(0.1) + 0.005, 0.28, 0.18], [x1.max(0.9) - 0.005, 0.42, 0.92], 0.035, cloth, DOWN);
-            k.soft([x0.min(0.1) + 0.005, 0.38, 0.05], [x1.max(0.9) - 0.005, 0.86, 0.21], 0.04, cloth, 0);
+            k.cushion([x0.min(0.1) + 0.005, 0.28, 0.18], [x1.max(0.9) - 0.005, 0.42, 0.92], 0.035, cloth, DOWN);
+            k.cushion([x0.min(0.1) + 0.005, 0.38, 0.05], [x1.max(0.9) - 0.005, 0.86, 0.21], 0.04, cloth, 0);
             for (on, a) in [(l, 0.02), (r, 0.92)] {
                 if on {
                     k.soft([a, 0.56, 0.06], [a + 0.06, 0.60, 0.92], 0.012, wood, 0);
@@ -419,8 +435,8 @@ fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, set: u32) {
         _ => {
             // Диван-книжка: ровная спинка, строчка, ящик под сиденьем.
             k.slab([if l { 0.02 } else { 0.0 }, 0.05, 0.08], [if r { 0.98 } else { 1.0 }, 0.26, 0.86], wood, if r { 0 } else { RIGHT } | if l { 0 } else { LEFT });
-            k.soft([0.004, 0.26, 0.16], [0.996, 0.44, 0.94], 0.03, cloth, DOWN);
-            k.soft([0.004, 0.38, 0.03], [0.996, 0.92, 0.20], 0.03, cloth, 0);
+            k.cushion([0.004, 0.26, 0.16], [0.996, 0.44, 0.94], 0.03, cloth, DOWN);
+            k.cushion([0.004, 0.38, 0.03], [0.996, 0.92, 0.20], 0.03, cloth, 0);
             for (on, a) in [(l, 0.0), (r, 0.88)] {
                 if on {
                     k.soft([a, 0.04, 0.03], [a + 0.12, 0.58, 0.95], 0.03, cloth, DOWN);
@@ -432,6 +448,19 @@ fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, set: u32) {
         // Подушка, прислонённая к спинке.
         let x = 0.36 + (own >> 4 & 7) as f32 * 0.04;
         let ink = Ink::Flat([MUSTARD, TEAL, BRICK, CREAM][(own >> 7) as usize & 3]);
+        if k.fine {
+            // Пухлая, уголки вытянуты, бока вогнуты, чехол из ткани.
+            let rows: Vec<Vec<V3>> = (0..=8).map(|i| (0..=8).map(|j| {
+                let (u, v) = (j as f32 / 4.0 - 1.0, i as f32 / 4.0 - 1.0);
+                let h = ((1.0 - u.powi(4)) * (1.0 - v.powi(4))).sqrt();
+                let (a, b) = (u * (1.0 - 0.09 * (1.0 - v * v)), v * (1.0 - 0.09 * (1.0 - u * u)));
+                [x + a * 0.20 + b * 0.03, 0.61 + b * 0.19 - a * 0.03, 0.335 - b * 0.06 + h * 0.10]
+            }).collect()).collect();
+            k.skin(&rows, Out::To([0.0, 0.0, 1.0]), Ink::Tex(cover(own >> 7)));
+            let back: Vec<Vec<V3>> = rows.iter().map(|r| r.iter().map(|p| [p[0], p[1], 0.335 - (p[1] - 0.61) * 0.31]).collect()).collect();
+            k.skin(&back, Out::To([0.0, 0.0, -1.0]), Ink::Tex(cover(own >> 7)));
+            return;
+        }
         let rows: Vec<Vec<V3>> = (0..=4).map(|i| (0..=4).map(|j| {
             let (u, v) = (j as f32 / 2.0 - 1.0, i as f32 / 2.0 - 1.0);
             let h = (1.0 - u.powi(4)) * (1.0 - v.powi(4));
@@ -479,18 +508,30 @@ fn table(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, kind: Use, set: u32, ow
         }
         k.slab([0.12, 0.42, 0.19], [0.88, 0.7, 0.205], Ink::Tex(L::Veneer), 0);
     } else {
-        k.soft([x0, 0.725, z0], [x1, top, z1], 0.01, wood, 0);
+        k.soft([x0, 0.725, z0], [x1, top, z1], if k.fine { 0.012 } else { 0.01 }, wood, 0);
         k.slab([x0 + 0.07, 0.63, z0 + 0.07], [x1 - 0.07, 0.725, z1 - 0.07], wood, TOP);
         for (x, z, a, b) in [(0.10, 0.10, 3, 2), (0.90, 0.10, 1, 2), (0.10, 0.90, 3, 0), (0.90, 0.90, 1, 0)] {
             if link[a] || link[b] {
                 continue;
             }
             k.slab([x - 0.04, 0.5, z - 0.04], [x + 0.04, 0.725, z + 0.04], wood, TOP);
-            k.lathe(x, z, &[(0.022, 0.0), (0.03, 0.12), (0.022, 0.18), (0.038, 0.42), (0.03, 0.5)], 7, wood);
+            if k.fine {
+                // Точёная ножка: пятка, перехваты, пояски.
+                k.lathe(x, z, &[(0.017, 0.0), (0.021, 0.015), (0.025, 0.05), (0.018, 0.075), (0.018, 0.085), (0.026, 0.10), (0.026, 0.115), (0.019, 0.13), (0.024, 0.20), (0.034, 0.36), (0.037, 0.41), (0.033, 0.445), (0.024, 0.46), (0.024, 0.468), (0.035, 0.48), (0.035, 0.50)], 14, wood);
+            } else {
+                k.lathe(x, z, &[(0.022, 0.0), (0.03, 0.12), (0.022, 0.18), (0.038, 0.42), (0.03, 0.5)], 7, wood);
+            }
         }
-        if form == 1 && lone {
+        let cloth = Ink::Tex([L::DrapeB, L::Sheet, L::BlanketB, L::DrapeA][(set >> 5) as usize & 3]);
+        if k.fine && lone && form == 0 {
+            // Ящик для ложек.
+            k.slab([0.30, 0.645, 0.885], [0.70, 0.715, 0.900], wood, BACK);
+            k.lathe(0.5, 0.905, &[(0.011, 0.672), (0.013, 0.68), (0.011, 0.688), (0.0, 0.69)], 10, Ink::Flat(BRASS));
+        }
+        if form == 1 && lone && k.fine {
+            tablecloth(k, top, set, cloth);
+        } else if form == 1 && lone {
             // Скатерть с фестонами по краю.
-            let cloth = Ink::Tex([L::DrapeB, L::Sheet, L::BlanketB, L::DrapeA][(set >> 5) as usize & 3]);
             k.put([[0.01, top + 0.006, 0.99], [0.99, top + 0.006, 0.99], [0.99, top + 0.006, 0.01], [0.01, top + 0.006, 0.01]], [[0.0, 1.0, 0.0]; 4], cloth);
             let rim = |t: f32| -> V3 {
                 let (i, f) = ((t as usize) & 3, t.fract());
@@ -1332,44 +1373,38 @@ fn crate_box(k: &mut Kit, h: u32, o: Doors) {
             }
         }
         _ => {
-            // Сундук: выпуклая крышка, железные полосы, замок.
-            let (w, iron) = (Ink::Side(L::WoodD), Ink::Flat(STEEL));
-            k.slab([0.05, 0.04, 0.18], [0.95, 0.50, 0.82], w, TOP);
-            // Крышка откидывается на задних петлях.
-            let back = |x: f32, y: f32, z: f32| -> V3 { if o.open() { [x, 0.51 + (z - 0.17) * 0.98 + (y - 0.51) * 0.17, 0.17 + (z - 0.17) * 0.17 - (y - 0.51) * 0.98 + 0.12] } else { [x, y, z] } };
-            let lid = |x: f32, r: f32| -> Vec<V3> {
-                (0..=6).map(|i| {
-                    let (s, c) = (i as f32 / 6.0 * TAU * 0.5).sin_cos();
-                    back(x, 0.51 + s * (0.24 + r), 0.5 + c * (0.33 + r))
-                }).collect()
-            };
-            let core = |x: f32| back(x, 0.4, 0.5);
-            k.skin(&[lid(0.04, 0.0), lid(0.96, 0.0)], Out::From(core(0.5)), w);
-            if o.open() {
-                k.skin(&[lid(0.06, -0.015), lid(0.94, -0.015)], Out::Into(core(0.5)), Ink::Flat(BROWN));
-                pit(k, [0.08, 0.07, 0.21], [0.92, 0.50, 0.79], Ink::Flat(BROWN));
-                for (lo, hi) in [([0.05, 0.18], [0.95, 0.21]), ([0.05, 0.79], [0.95, 0.82]), ([0.05, 0.21], [0.08, 0.79]), ([0.92, 0.21], [0.95, 0.79])] {
-                    k.flat([[lo[0], 0.50, lo[1]], [hi[0], 0.50, lo[1]], [hi[0], 0.50, hi[1]], [lo[0], 0.50, hi[1]]], [0.0, 1.0, 0.0], w);
+            // Пластиковый контейнер для вещей: стенки сужаются книзу, крышка на защёлках.
+            let (ink, rim) = (Ink::Flat([NAVY, GREY, GREEN][(h >> 3) as usize % 3]), Ink::Flat([GREY, DARK, GREY][(h >> 3) as usize % 3]));
+            let (lo, hi) = ([0.11, 0.21], [0.05, 0.15]);
+            let ring = |[x, z]: [f32; 2], y: f32| [[x, y, z], [1.0 - x, y, z], [1.0 - x, y, 1.0 - z], [x, y, 1.0 - z]];
+            let (low, top) = (ring(lo, 0.0), ring(hi, 0.54));
+            for (i, out) in [[0.0, -0.1, -1.0], [1.0, -0.1, 0.0], [0.0, -0.1, 1.0], [-1.0, -0.1, 0.0]].into_iter().enumerate() {
+                let j = (i + 1) % 4;
+                k.flat([low[i], low[j], top[j], top[i]], out, ink);
+            }
+            // Рёбра жёсткости и борт.
+            for x in [0.26, 0.42, 0.58, 0.74] {
+                for (z, back) in [(0.82, BACK), (0.15, FRONT)] {
+                    k.slab([x - 0.015, 0.12, z], [x + 0.015, 0.50, z + 0.03], ink, DOWN | back);
                 }
+            }
+            if !o.open() {
+                k.soft([0.03, 0.50, 0.13], [0.97, 0.58, 0.87], 0.012, rim, 0);
+                k.soft([0.12, 0.58, 0.22], [0.88, 0.605, 0.78], 0.01, rim, DOWN);
+            } else {
+                pit(k, [0.08, 0.03, 0.18], [0.92, 0.54, 0.82], ink);
+                for (lo, hi) in [([0.03, 0.13], [0.97, 0.18]), ([0.03, 0.82], [0.97, 0.87]), ([0.03, 0.18], [0.08, 0.82]), ([0.92, 0.18], [0.97, 0.82])] {
+                    k.slab([lo[0], 0.50, lo[1]], [hi[0], 0.54, hi[1]], ink, 0);
+                }
+                // Крышку сняли и поставили за контейнер.
+                k.soft([0.05, 0.0, 0.03], [0.95, 0.74, 0.08], 0.012, rim, DOWN);
                 if o.mark == Mark::Kept {
-                    goods(k, [0.14, 0.86], 0.07, 0.55, h);
+                    goods(k, [0.14, 0.86], 0.03, 0.55, h);
                 }
             }
-            for (x, e) in [(0.04, -1.0), (0.96, 1.0)] {
-                let v = lid(x, 0.0);
-                for i in (0..6).step_by(2) {
-                    k.flat([back(x, 0.51, 0.5), v[i], v[i + 1], v[i + 2]], [e, 0.0, 0.0], w);
-                    if o.open() {
-                        k.flat([back(x, 0.51, 0.5), v[i], v[i + 1], v[i + 2]], [-e, 0.0, 0.0], w);
-                    }
-                }
+            for (x, side) in [(0.02, RIGHT), (0.95, LEFT)] {
+                k.slab([x, 0.40, 0.42], [x + 0.03, 0.56, 0.58], rim, side);
             }
-            for x in [0.14, 0.80] {
-                k.skin(&[lid(x, 0.008), lid(x + 0.06, 0.008)], Out::From(core(x + 0.03)), iron);
-                k.slab([x, 0.04, 0.172], [x + 0.06, 0.51, 0.828], iron, TOP | DOWN | if o.open() { LEFT | RIGHT } else { 0 });
-            }
-            k.soft([0.44, 0.40, 0.82], [0.56, 0.54, 0.86], 0.012, Ink::Flat(BRASS), BACK);
-            k.sheet([0.492, 0.44], [0.508, 0.48], 0.862, Ink::Flat(BLACK));
         }
     }
     mess(k, o);
@@ -1432,7 +1467,239 @@ fn locker(k: &mut Kit, h: u32, o: Doors) {
     mess(k, o);
 }
 
+/// Коврик у порога: тёмная резина и ворс.
+fn mat(k: &mut Kit, h: u32) {
+    // Сдвинут ногами.
+    k.at = [((h >> 3 & 7) as f32 - 3.5) * 0.01, 0.0, ((h >> 6 & 7) as f32 - 3.5) * 0.01];
+    k.soft([0.10, 0.0, 0.18], [0.90, 0.016, 0.78], 0.006, Ink::Flat(RUBBER), DOWN);
+    k.slab([0.14, 0.016, 0.22], [0.86, 0.026, 0.74], Ink::Flat([BROWN, WINE, OLIVE][h as usize % 3]), DOWN);
+    for z in [0.27, 0.67] {
+        k.flat([[0.17, 0.0265, z], [0.83, 0.0265, z], [0.83, 0.0265, z + 0.02], [0.17, 0.0265, z + 0.02]], [0.0, 1.0, 0.0], Ink::Flat(DARK));
+    }
+}
+/// Верёвка: в верхней клетке уходит узлом на край крыши.
+fn rope(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B) {
+    let ink = Ink::Flat(HONEY);
+    k.rod([0.5, 0.0, 0.5], [0.5, 1.0, 0.5], 0.022, 6, ink);
+    // По узлам удобнее держаться.
+    if c[1] & 1 == 0 {
+        k.soft([0.462, 0.46, 0.462], [0.538, 0.53, 0.538], 0.02, ink, 0);
+    }
+    if get(add(c, [0, 1, 0])) != B::Rope
+        && let Some(turn) = (0..4).find(|&t| full(get(add(c, TURNS[t]))))
+    {
+        k.turn = turn;
+        k.rod([0.5, 1.0, 0.48], [0.5, 1.03, 1.04], 0.022, 6, ink);
+        k.soft([0.44, 1.0, 0.93], [0.56, 1.08, 1.06], 0.03, ink, DOWN);
+        k.turn = 0;
+    }
+}
+/// Почтовые ящики подъезда: два столбца дверец на стене, у каждой прорезь и замок.
+fn mail(k: &mut Kit, h: u32, o: Doors) {
+    let ink = Ink::Flat(BLUE);
+    let steel = Ink::Flat(CHROME);
+    k.soft([0.05, 0.70, 0.0], [0.95, 1.80, 0.26], 0.008, ink, BACK);
+    for i in 0..8 {
+        let (x, y) = (0.08 + (i % 2) as f32 * 0.43, 0.73 + (i / 2) as f32 * 0.265);
+        let (x1, y1) = (x + 0.41, y + 0.245);
+        // Открыт тот, который обыскали; у вынесенных до игроков сорвана и вторая дверца.
+        let open = o.open() && i == (h >> 5 & 3) + 2;
+        let torn = o.mark == Mark::Bare && i == (h >> 5 & 3) + 4;
+        if open || torn {
+            k.sheet([x, y], [x1, y1], 0.2615, Ink::Flat(BLACK));
+            if o.mark == Mark::Kept && open {
+                k.slab([x + 0.06, y + 0.01, 0.2], [x + 0.3, y + 0.05, 0.31], Ink::Flat(PAPER), BACK);
+                k.slab([x + 0.09, y + 0.05, 0.2], [x + 0.28, y + 0.07, 0.29], Ink::Flat(CARD), BACK);
+            }
+        }
+        if torn {
+            continue;
+        }
+        if open {
+            let (s, c) = f32::to_radians(if o.room { 105.0 } else { 20.0 }).sin_cos();
+            k.hinge = Some([x, 0.262, s, c]);
+        }
+        k.soft([x, y, 0.258], [x1, y1, 0.270], 0.004, ink, if open { 0 } else { BACK });
+        k.sheet([x + 0.07, y + 0.185], [x + 0.34, y + 0.2], 0.2705, Ink::Flat(BLACK));
+        k.sheet([x + 0.33, y + 0.09], [x + 0.36, y + 0.12], 0.2705, steel);
+        k.hinge = None;
+    }
+    // Из чужой прорези торчит газета.
+    if h >> 9 & 1 == 0 {
+        k.slab([0.17, 1.44, 0.24], [0.37, 1.455, 0.33], Ink::Flat(PAPER), BACK);
+    }
+}
+/// Тело жильца: сидит спиной к стене, голова упала на грудь. Обысканному вывернули карманы.
+fn remains(k: &mut Kit, h: u32, o: Doors) {
+    let coat = Ink::Flat([NAVY, BROWN, OLIVE][(h >> 4) as usize % 3]);
+    let (jeans, boot, skin) = (Ink::Flat([DARK, NAVY, GREY][(h >> 6) as usize % 3]), Ink::Flat(BLACK), Ink::Flat(BIRCH));
+    // Завалился набок к косяку.
+    k.at = [((h >> 8 & 7) as f32 - 3.5) * 0.02, 0.0, 0.0];
+    k.soft([0.31, 0.0, 0.08], [0.69, 0.2, 0.42], 0.05, jeans, DOWN | BACK);
+    k.soft([0.30, 0.15, 0.03], [0.70, 0.66, 0.29], 0.07, coat, BACK);
+    k.soft([0.25, 0.54, 0.05], [0.75, 0.70, 0.27], 0.06, coat, BACK);
+    // Голова и вязаная шапка.
+    k.soft([0.42, 0.66, 0.12], [0.58, 0.87, 0.32], 0.06, skin, 0);
+    k.soft([0.405, 0.78, 0.10], [0.595, 0.93, 0.31], 0.06, Ink::Flat([WINE, DARK, GREEN][(h >> 11) as usize % 3]), 0);
+    for (x, out) in [(0.28, -1.0), (0.72, 1.0)] {
+        // Руки лежат на полу ладонями вверх.
+        k.cone([x, 0.62, 0.16], [x + 0.05 * out, 0.30, 0.20], 0.06, 0.052, 7, coat);
+        k.cone([x + 0.05 * out, 0.32, 0.19], [x + 0.02 * out, 0.06, 0.44], 0.052, 0.042, 7, coat);
+        k.soft([x + 0.02 * out - 0.035, 0.0, 0.42], [x + 0.02 * out + 0.035, 0.07, 0.53], 0.02, skin, DOWN);
+    }
+    for (x, turn) in [(0.40, -0.05), (0.60, 0.06)] {
+        k.cone([x, 0.10, 0.34], [x + turn, 0.075, 0.90], 0.085, 0.06, 8, jeans);
+        k.soft([x + turn - 0.05, 0.0, 0.86], [x + turn + 0.05, 0.21, 0.98], 0.03, boot, DOWN);
+    }
+    if o.open() {
+        // Куртка распахнута, рядом бумажник и мелочь из карманов.
+        k.soft([0.43, 0.20, 0.27], [0.57, 0.60, 0.30], 0.01, Ink::Flat(GREY), BACK);
+        k.soft([0.88, 0.0, 0.50], [1.0, 0.02, 0.59], 0.006, Ink::Flat(BROWN), DOWN);
+        for (x, z) in [(0.84, 0.64), (0.93, 0.68)] {
+            k.flat([[x, 0.006, z], [x + 0.07, 0.006, z + 0.02], [x + 0.05, 0.006, z + 0.12], [x - 0.02, 0.006, z + 0.1]], [0.0, 1.0, 0.0], Ink::Flat(PAPER));
+        }
+    }
+}
+
+/// Плоские кольца лицом вверх: радиус и высота по точкам от края к середине.
+fn rings(k: &mut Kit, x: f32, z: f32, line: &[(f32, f32)], n: usize, ink: Ink) {
+    let rows: Vec<Vec<V3>> = line.iter().map(|&(r, y)| (0..=n).map(|i| {
+        let (s, c) = (i as f32 / n as f32 * TAU).sin_cos();
+        [x + c * r, y, z + s * r]
+    }).collect()).collect();
+    k.skin(&rows, Out::To([0.0, 1.0, 0.0]), ink);
+}
+/// Плита для «Ультра»: чугунные блины с кольцами или газовые горелки под решёткой, бортик, ручки с рисками, дверца с щелью и рамой.
+fn range(k: &mut Kit, set: u32, own: u32) {
+    let ink = if set & 3 == 0 { Ink::Flat(CREAM) } else { Ink::Tex(L::Enamel) };
+    let (steel, black, iron) = (Ink::Flat(CHROME), Ink::Flat(BLACK), Ink::Flat(RUBBER));
+    k.slab([0.08, 0.05, 0.05], [0.92, 0.87, 0.80], ink, TOP | FRONT);
+    k.slab([0.10, 0.0, 0.08], [0.90, 0.05, 0.74], black, TOP | DOWN);
+    // За дверцами темно: по краям видна щель.
+    k.sheet([0.08, 0.05], [0.92, 0.87], 0.80, black);
+    k.soft([0.088, 0.205, 0.803], [0.912, 0.685, 0.836], 0.012, ink, BACK);
+    k.soft([0.088, 0.055, 0.803], [0.912, 0.195, 0.830], 0.012, ink, BACK);
+    k.slab([0.40, 0.165, 0.830], [0.60, 0.177, 0.842], steel, BACK);
+    // Окно духовки в стальной раме, за стеклом решётка.
+    for (lo, hi) in [([0.19, 0.27], [0.81, 0.285]), ([0.19, 0.545], [0.81, 0.56]), ([0.19, 0.285], [0.205, 0.545]), ([0.795, 0.285], [0.81, 0.545])] {
+        k.slab([lo[0], lo[1], 0.836], [hi[0], hi[1], 0.842], steel, BACK);
+    }
+    k.sheet([0.205, 0.285], [0.795, 0.545], 0.837, Ink::Flat(SCREEN));
+    for y in [0.36, 0.45] {
+        k.sheet([0.215, y], [0.785, y + 0.004], 0.8375, Ink::Flat(DARK));
+    }
+    k.rod([0.17, 0.625, 0.878], [0.83, 0.625, 0.878], 0.011, 12, steel);
+    for x in [0.2, 0.8] {
+        k.cone([x, 0.625, 0.834], [x, 0.625, 0.878], 0.013, 0.008, 8, steel);
+    }
+    // Панель с ручками: юбка, барабан, гребень и риска над каждой.
+    k.soft([0.08, 0.698, 0.79], [0.92, 0.872, 0.845], 0.014, ink, BACK);
+    let grip = if set >> 2 & 1 == 0 { black } else { Ink::Flat(MILK) };
+    for i in 0..5 {
+        let (x, y) = (0.20 + i as f32 * 0.15, 0.775);
+        k.cone([x, y, 0.845], [x, y, 0.850], 0.033, 0.031, 16, steel);
+        disc_z(k, [x, y, 0.850], 0.031, steel);
+        k.cone([x, y, 0.850], [x, y, 0.868], 0.025, 0.021, 16, grip);
+        disc_z(k, [x, y, 0.868], 0.021, grip);
+        // Одну забыли повёрнутой.
+        let (s, q) = if (own >> 3 & 7) as usize == i { (0.75, 0.66) } else { (0.0f32, 1.0f32) };
+        let at = |a: f32, b: f32, z: f32| [x + a * q + b * s, y - a * s + b * q, z];
+        let (w, h) = (0.0055, 0.021);
+        k.flat([at(-w, -h, 0.884), at(w, -h, 0.884), at(w, h, 0.884), at(-w, h, 0.884)], [0.0, 0.0, 1.0], grip);
+        k.flat([at(-w, -h, 0.866), at(-w, h, 0.866), at(-w, h, 0.884), at(-w, -h, 0.884)], [-q, s, 0.0], grip);
+        k.flat([at(w, -h, 0.866), at(w, h, 0.866), at(w, h, 0.884), at(w, -h, 0.884)], [q, -s, 0.0], grip);
+        k.flat([at(-w, h, 0.866), at(w, h, 0.866), at(w, h, 0.884), at(-w, h, 0.884)], [s, q, 0.0], grip);
+        k.sheet([x - 0.002, y + 0.040], [x + 0.002, y + 0.054], 0.8455, black);
+    }
+    // Стол плиты утоплен, по краю бортик: пролитое не стекает.
+    k.slab([0.08, 0.86, 0.05], [0.92, 0.873, 0.845], ink, DOWN | FRONT);
+    for (lo, hi) in [([0.08, 0.05], [0.92, 0.074]), ([0.08, 0.815], [0.92, 0.845]), ([0.08, 0.074], [0.104, 0.815]), ([0.896, 0.074], [0.92, 0.815])] {
+        k.soft([lo[0], 0.866, lo[1]], [hi[0], 0.886, hi[1]], 0.011, ink, DOWN);
+    }
+    let gas = set >> 3 & 1 == 0;
+    for (i, (x, z)) in [(0.305, 0.26), (0.695, 0.26), (0.305, 0.63), (0.695, 0.63)].into_iter().enumerate() {
+        let lid = if gas {
+            // Чаша, рассекатель с прорезями, крышка и решётка на ножках.
+            rings(k, x, z, &[(0.085, 0.873), (0.082, 0.878), (0.07, 0.878), (0.052, 0.8745), (0.0, 0.8745)], 20, steel);
+            let r = if i % 3 == 0 { 0.046 } else { 0.036 };
+            k.lathe(x, z, &[(r, 0.8745), (r, 0.892), (r - 0.004, 0.894), (0.0, 0.894)], 18, Ink::Flat(TIN));
+            for j in 0..12 {
+                let (s, q) = (j as f32 / 12.0 * TAU).sin_cos();
+                k.rod([x + q * (r - 0.004), 0.887, z + s * (r - 0.004)], [x + q * (r + 0.0015), 0.887, z + s * (r + 0.0015)], 0.0028, 4, black);
+            }
+            k.lathe(x, z, &[(r - 0.006, 0.894), (r - 0.005, 0.899), (r - 0.010, 0.902), (0.0, 0.9025)], 18, iron);
+            let (a, y) = (0.150, 0.912);
+            for (p, q) in [([-a, -a], [a, -a]), ([a, -a], [a, a]), ([a, a], [-a, a]), ([-a, a], [-a, -a])] {
+                k.rod([x + p[0], y, z + p[1]], [x + q[0], y, z + q[1]], 0.0055, 6, iron);
+                k.rod([x + p[0], 0.873, z + p[1]], [x + p[0], y + 0.004, z + p[1]], 0.006, 6, iron);
+                let m = [(p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5];
+                k.rod([x + m[0], y, z + m[1]], [x + m[0] * 0.27, y + 0.002, z + m[1] * 0.27], 0.0055, 6, iron);
+            }
+            0.918
+        } else {
+            // Блин в стальном кольце, на чугуне проточки.
+            let r = if i % 3 == 0 { 0.112 } else { 0.092 };
+            rings(k, x, z, &[(r + 0.014, 0.873), (r + 0.012, 0.879), (r + 0.004, 0.880), (r + 0.001, 0.876)], 28, steel);
+            k.lathe(x, z, &[(r, 0.874), (r, 0.888), (r - 0.004, 0.892)], 28, iron);
+            for (a, b) in [(r - 0.004, r * 0.78), (r * 0.75, r * 0.58), (r * 0.55, r * 0.36)] {
+                rings(k, x, z, &[(a, 0.892), (b, 0.892)], 28, iron);
+                rings(k, x, z, &[(b, 0.892), (b - 0.0012, 0.8895), (b - r * 0.03, 0.892)], 28, black);
+            }
+            k.disc([x, 0.8895, z], r * 0.33, 16, true, if i == 1 { Ink::Flat(WINE) } else { black });
+            0.892
+        };
+        let h = hash([own as i32, i as i32, 5], 3);
+        if h.is_multiple_of(4) {
+            stuff(k, if h >> 4 & 1 == 0 { 9 } else { 10 }, [x, lid, z], h >> 6);
+        }
+    }
+    // Крышка откинута к стене на двух петлях.
+    k.soft([0.09, 0.895, 0.022], [0.91, 1.25, 0.046], 0.011, ink, 0);
+    for x in [0.2, 0.8] {
+        k.rod([x - 0.03, 0.888, 0.040], [x + 0.03, 0.888, 0.040], 0.010, 8, steel);
+    }
+}
+
+/// Скатерть для «Ультра»: ткань перегибается через край стола и висит складками, углы свисают ниже.
+fn tablecloth(k: &mut Kit, top: f32, set: u32, cloth: Ink) {
+    const SIDE: usize = 20;
+    // Обход края: сторона, скруглённый угол и так четыре раза. Точка, наружу и насколько это угол.
+    let rim: Vec<([f32; 2], [f32; 2], f32)> = (0..=SIDE * 4)
+        .map(|i| {
+            let (n, f) = (i / SIDE % 4, (i % SIDE) as f32 / SIDE as f32);
+            let (half, r) = (0.482, 0.05);
+            // От середины стороны до середины следующей.
+            let t = (f - 0.5) * 2.0;
+            let turn = ((t.abs() - 0.86) / 0.14).max(0.0) * t.signum();
+            let (s, q) = (turn * TAU / 8.0).sin_cos();
+            let along = t.clamp(-0.86, 0.86) / 0.86 * (half - r) + s * r;
+            let (p, o) = ([along, half - r + q * r], [s, q]);
+            let spin = |v: [f32; 2]| (0..n).fold(v, |v, _| [v[1], -v[0]]);
+            (spin(p), spin(o), t.abs().powi(6))
+        })
+        .collect();
+    let wave = |i: usize| {
+        let a = i as f32 / (SIDE * 4) as f32 * TAU;
+        0.6 * (a * 14.0 + (set & 7) as f32).sin() + 0.4 * (a * 9.0 + 1.3).sin()
+    };
+    let row = |down: f32, out: f32, fold: f32| -> Vec<V3> {
+        rim.iter().enumerate().map(|(i, (p, o, corner))| {
+            let d = out + fold * wave(i) + 0.012 * corner * (down * 5.0);
+            [0.5 + p[0] + o[0] * d, top + 0.005 - down * (1.0 + 0.30 * corner), 0.5 + p[1] + o[1] * d]
+        }).collect()
+    };
+    let hem = row(0.0, -0.012, 0.0);
+    // Верх веером из середины: край у него тот же, что у складок.
+    for w in hem.windows(3).step_by(2) {
+        k.put([[0.5, top + 0.005, 0.5], w[0], w[1], w[2]], [[0.0, 1.0, 0.0]; 4], cloth);
+    }
+    k.skin(&[hem, row(0.004, -0.002, 0.0), row(0.018, 0.004, 0.001), row(0.08, 0.010, 0.006), row(0.16, 0.017, 0.012), row(0.235, 0.022, 0.017)], Out::From([0.5, top - 0.15, 0.5]), cloth);
+}
+
 fn stove(k: &mut Kit, set: u32, own: u32) {
+    if k.fine {
+        return range(k, set, own);
+    }
     let ink = if set & 3 == 0 { Ink::Flat(CREAM) } else { Ink::Tex(L::Enamel) };
     let (steel, black) = (Ink::Flat(CHROME), Ink::Flat(BLACK));
     k.soft([0.08, 0.05, 0.05], [0.92, 0.87, 0.80], 0.012, ink, TOP);
@@ -1571,69 +1838,145 @@ fn toilet(k: &mut Kit, h: u32) {
     }
 }
 
-/// Лестница: в подъезде бетон и железные перила, в доме доски на тетивах.
+/// Из чего сделан марш.
+#[derive(Clone, Copy, PartialEq)]
+enum Flight {
+    Wood,
+    Concrete,
+    /// Эскалатор: стоит на железной раме.
+    Steel,
+}
+
+/// Лестница: в подъезде и на улице бетон и железные перила, в доме доски на тетивах, в торговом центре эскалатор.
+/// Весь марш до самого пола снизу косой, перила начинаются и кончаются столбиком.
 fn stair(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B) {
     k.turn = crate::blocks::climb(c, get);
+    let ahead = TURNS[k.turn];
+    let step = |n: i32| add(c, [ahead[0] * n, n, ahead[2] * n]);
+    // Нижняя ступень марша: по полу под ней видно, что это за лестница.
+    let low = (0..8).take_while(|n| get(step(-n)) == B::Stair).last().unwrap_or(0);
+    let (first, last) = (low == 0, get(step(1)) != B::Stair);
+    let ground = get(add(step(-low), [0, -1, 0]));
     let flights = (0..NY).filter(|y| get([c[0], *y, c[2]]) == B::Stair).count();
-    let wood = flights < 3;
+    let make = match ground {
+        B::Metal => Flight::Steel,
+        B::Tile | B::Walk | B::Asphalt | B::Mark | B::Concrete | B::Granite | B::Gravel | B::Panel => Flight::Concrete,
+        _ if flights < 3 => Flight::Wood,
+        _ => Flight::Concrete,
+    };
+    let wood = make == Flight::Wood;
     let right = TURNS[(k.turn + 1) % 4];
-    let sides = [right, right.map(|v| -v)].map(|d| get(add(c, d)));
-    let open = sides.map(|b| !full(b) && b != B::Stair);
-    let under = full(get(add(c, [0, -1, 0])));
-    let (tread, riser) = if wood { (Ink::Side(L::Wood), Ink::Side(L::WoodD)) } else { (Ink::Tex(L::Concrete), Ink::Tex(L::Concrete)) };
+    let sides = [right, right.map(|v| -v)].map(|d| add(c, d));
+    // Рядом такой же марш: ступени идут сплошь. Рядом стена: перил нет.
+    let twin = sides.map(|n| get(n) == B::Stair && crate::blocks::climb(n, get) == k.turn);
+    let open = [0, 1].map(|i| !twin[i] && !full(get(sides[i])));
+    let (tread, riser) = match make {
+        Flight::Wood => (Ink::Side(L::Wood), Ink::Side(L::WoodD)),
+        Flight::Concrete => (Ink::Tex(L::Concrete), Ink::Tex(L::Concrete)),
+        Flight::Steel => (Ink::Flat(STEEL), Ink::Flat(IRON)),
+    };
+    // Толщина тетивы или щитка: доски ступеней кончаются в ней, а не торчат наружу.
+    let board = if make == Flight::Concrete { 0.0 } else { 0.06 };
+    let (l, r) = (if twin[1] { 0.0 } else { board * 0.5 }, if twin[0] { 1.0 } else { 1.0 - board * 0.5 });
+    let skip = FRONT | if open[0] && board == 0.0 { 0 } else { RIGHT } | if open[1] && board == 0.0 { 0 } else { LEFT };
     for i in 0..4 {
         let (y, z) = ((i + 1) as f32 * 0.25, i as f32 * 0.25);
-        k.sheet_back([0.0, y - 0.25], [1.0, y - 0.03], z, riser);
-        if wood {
+        k.sheet_back([l, y - 0.25], [r, y - 0.03], z, riser);
+        match make {
             // Ступень нависает над подступёнком.
-            k.soft([0.0, y - 0.035, z - 0.03], [1.0, y, z + 0.25], 0.008, tread, FRONT | if open[0] { 0 } else { RIGHT } | if open[1] { 0 } else { LEFT });
-        } else {
-            k.slab([0.0, y - 0.03, z - 0.012], [1.0, y, z + 0.25], tread, FRONT | if open[0] { 0 } else { RIGHT } | if open[1] { 0 } else { LEFT });
+            Flight::Wood => k.soft([l, y - 0.035, z - 0.03], [r, y, z + 0.25], 0.008, tread, skip),
+            Flight::Concrete => k.slab([l, y - 0.03, z - 0.012], [r, y, z + 0.25], tread, skip),
+            Flight::Steel => {
+                k.slab([l, y - 0.03, z], [r, y, z + 0.25], tread, skip);
+                // Жёлтая кромка, как на настоящем эскалаторе.
+                k.slab([l, y - 0.028, z - 0.004], [r, y + 0.002, z + 0.018], Ink::Flat(BRASS), skip);
+            }
         }
         for (s, x) in [(0, 1.0), (1, 0.0)] {
-            if open[s] && !wood {
+            if open[s] && make == Flight::Concrete {
                 let n = [if s == 0 { 1.0 } else { -1.0 }, 0.0, 0.0];
-                let low = |z: f32| if under { 0.0 } else { (z - 0.2).max(0.0) };
+                let low = |z: f32| if first { (z - 0.2).max(0.0) } else { z - 0.2 };
                 k.flat([[x, low(z), z], [x, low(z + 0.25), z + 0.25], [x, y - 0.03, z + 0.25], [x, y - 0.03, z]], n, riser);
             }
         }
     }
-    if !under {
-        // Снизу марш ровный, без зубцов.
-        let ink = if wood { Ink::Side(L::Wood) } else { Ink::Tex(L::Ceiling) };
-        k.flat([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.2], [0.0, 0.0, 0.2]], [0.0, -1.0, 0.0], ink);
-        k.flat([[0.0, 0.0, 0.2], [1.0, 0.0, 0.2], [1.0, 0.8, 1.0], [0.0, 0.8, 1.0]], [0.0, -1.0, 1.0], ink);
+    // Снизу марш ровный, без зубцов.
+    let ink = match make {
+        Flight::Wood => Ink::Side(L::Wood),
+        Flight::Concrete => Ink::Tex(L::Ceiling),
+        Flight::Steel => Ink::Flat(IRON),
+    };
+    // Прошлая клетка марша кончается на 0,2 ниже этой: без хвоста вниз между клетками видно насквозь.
+    let (y, z) = if first { (0.0, 0.2) } else { (-0.2, 0.0) };
+    k.flat([[0.0, y, z], [1.0, y, z], [1.0, 0.8, 1.0], [0.0, 0.8, 1.0]], [0.0, -1.0, 1.0], ink);
+    // Торец верхней ступени.
+    if last && !full(get(add(c, ahead))) {
+        k.sheet([0.0, 0.8], [1.0, 1.0], 1.0, riser);
     }
-    // Марш закрыт сзади, если следующей ступени нет. Нижняя ступень стоит на полу: у неё сзади видно и всё под ней.
-    if get(add(c, TURNS[k.turn])) == B::Air {
-        k.sheet([0.0, if under { 0.0 } else { 0.8 }], [1.0, 1.0], 1.0, riser);
-    }
-    for (s, x) in [(0, 0.965), (1, 0.035)] {
-        if wood {
-            // Тетива: косая доска вдоль стены или открытого края.
-            let (a, b) = (x - 0.025, x + 0.025);
-            let out = Ink::Side(L::WoodD);
-            let line = |x: f32| [[x, 0.0, 0.0], [x, 0.80, 1.0], [x, 1.30, 1.0], [x, 0.30, 0.0]];
-            k.flat(line(a), [-1.0, 0.0, 0.0], out);
-            k.flat(line(b), [1.0, 0.0, 0.0], out);
-            k.flat([[a, 0.30, 0.0], [b, 0.30, 0.0], [b, 1.30, 1.0], [a, 1.30, 1.0]], [0.0, 1.0, -1.0], out);
-            k.flat([[a, 0.0, 0.0], [b, 0.0, 0.0], [b, 0.80, 1.0], [a, 0.80, 1.0]], [0.0, -1.0, 1.0], out);
+    for s in [0, 1] {
+        if twin[s] {
+            continue;
+        }
+        let at = |v: f32| if s == 0 { 1.0 - v } else { v };
+        if board > 0.0 {
+            // Косая доска вдоль края: ступени уходят в неё торцами. У эскалатора щиток выше, до поручня.
+            let (a, b) = (at(0.0).min(at(board)), at(0.0).max(at(board)));
+            let (top, ink) = if wood { (0.31, Ink::Side(L::WoodD)) } else { (0.95, Ink::Flat(GREY)) };
+            // Нижний край косой, но в пол не уходит.
+            let line = |x: f32| if first { vec![[[x, 0.0, 0.0], [x, 0.0, 0.2], [x, top + 0.2, 0.2], [x, top, 0.0]], [[x, 0.0, 0.2], [x, 0.8, 1.0], [x, top + 1.0, 1.0], [x, top + 0.2, 0.2]]] } else { vec![[[x, -0.2, 0.0], [x, 0.8, 1.0], [x, top + 1.0, 1.0], [x, top, 0.0]]] };
+            for (x, n) in [(a, -1.0), (b, 1.0)] {
+                for q in line(x) {
+                    k.flat(q, [n, 0.0, 0.0], ink);
+                }
+            }
+            k.flat([[a, top, 0.0], [b, top, 0.0], [b, top + 1.0, 1.0], [a, top + 1.0, 1.0]], [0.0, 1.0, -1.0], ink);
+            let (z, y) = if first { (0.2, 0.0) } else { (0.0, -0.2) };
+            k.flat([[a, y, z], [b, y, z], [b, 0.8, 1.0], [a, 0.8, 1.0]], [0.0, -1.0, 1.0], ink);
+            if first {
+                k.sheet_back([a, 0.0], [b, top], 0.0, ink);
+            }
+            if last {
+                k.sheet([a, 0.8], [b, top + 1.0], 1.0, ink);
+            }
+        }
+        if make == Flight::Steel {
+            // Поручень на щитке: внизу и вверху заворачивает.
+            let x = at(board * 0.5);
+            k.rod([x, 0.97, 0.0], [x, 1.97, 1.0], 0.045, 6, Ink::Flat(BLACK));
+            continue;
         }
         if !open[s] {
             continue;
         }
+        let x = at(0.035);
         let (post, rail) = if wood { (Ink::Tex(L::Wood), Ink::Side(L::WoodD)) } else { (Ink::Flat([GREY, SKY, BROWN][flights % 3]), Ink::Flat(BROWN)) };
-        for z in [0.12, 0.62] {
-            let y = 0.25 + (z * 4.0_f32).floor() * 0.25;
-            k.rod([x, y - 0.02, z], [x, z + 1.0, z], if wood { 0.022 } else { 0.010 }, if wood { 6 } else { 4 }, post);
-            if !wood {
-                k.rod([x, y + 0.23, z + 0.25], [x, z + 1.25, z + 0.25], 0.010, 4, post);
+        let foot = |z: f32| 0.25 + (z * 4.0_f32).floor() * 0.25 - 0.02;
+        if wood {
+            for z in [0.125, 0.375, 0.625, 0.875] {
+                k.rod([x, foot(z), z], [x, z + 1.0, z], 0.017, 5, post);
             }
+        } else {
+            for z in [0.125, 0.625] {
+                k.rod([x, foot(z), z], [x, z + 1.0, z], 0.010, 4, post);
+            }
+            for z in [0.375, 0.875] {
+                k.rod([x, z + 0.33, z], [x, z + 1.0, z], 0.007, 4, post);
+            }
+            let from = if first { 0.045 } else { 0.0 };
+            k.rod([x, from + 0.33, from], [x, 1.33, 1.0], 0.009, 4, post);
         }
-        if !wood {
-            k.rod([x, 0.45, 0.0], [x, 1.45, 1.0], 0.009, 4, post);
+        // Столбики на концах держат поручень.
+        let half = if wood { 0.04 } else { 0.022 };
+        let mut end = |z: f32, y: f32, top: f32| {
+            k.soft([(x - half).max(0.0), y, z - half], [(x + half).min(1.0), top, z + half], if wood { 0.008 } else { 0.0 }, if wood { rail } else { post }, 0);
+        };
+        if first {
+            end(0.045, 0.0, 1.10);
         }
-        k.rod([x, 1.0, 0.0], [x, 2.0, 1.0], 0.028, 7, rail);
+        if last {
+            end(0.955, 0.97, 2.01);
+        }
+        k.rod([x, 1.0, 0.0], [x, 2.0, 1.0], if wood { 0.028 } else { 0.022 }, 7, rail);
     }
 }
 
@@ -1641,7 +1984,7 @@ fn stair(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B) {
 mod tests {
     use super::*;
 
-    const ALL: [B; 17] = [B::Bed, B::Sofa, B::Table, B::Chair, B::Tv, B::Bath, B::Fridge, B::Cabinet, B::Wardrobe, B::MedBox, B::Shelf, B::Crate, B::Locker, B::Stove, B::Sink, B::Toilet, B::Stair];
+    const ALL: [B; 22] = [B::Bed, B::Sofa, B::Table, B::Chair, B::Tv, B::Bath, B::Fridge, B::Cabinet, B::Wardrobe, B::MedBox, B::Shelf, B::Crate, B::Locker, B::Stove, B::Sink, B::Toilet, B::Stair, B::Prop, B::Mat, B::Mail, B::Remains, B::Rope];
 
     /// Каждый предмет рисуется при любом повороте и месте и не вылезает за свои клетки в проход.
     #[test]
@@ -1655,16 +1998,15 @@ mod tests {
                     let get = |c: Cell| {
                         if c == [at[0] - d[0], at[1], at[2] - d[2]] {
                             B::Brick
-                        } else if c == at || matches!(b, B::Bed | B::Bath) && c == add(at, *d) || matches!(b, B::Fridge | B::Wardrobe | B::Shelf) && c == add(at, [0, 1, 0]) {
+                        } else if c == at || matches!(b, B::Bed | B::Bath) && c == add(at, *d) || matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Prop | B::Mail) && c == add(at, [0, 1, 0]) {
                             b
                         } else {
                             B::Air
                         }
                     };
-                    let v = furnish(b, at, &get, None, Mark::Shut);
-                    assert!(!v.is_empty(), "{b:?} пропал");
-                    for q in &v {
-                        for p in q.at {
+                    for v in [false, true].map(|fine| furnish(b, at, &get, None, Mark::Shut, fine)) {
+                        assert!(!v.is_empty(), "{b:?} пропал");
+                        for p in v.iter().flat_map(|q| q.at) {
                             let long = matches!(b, B::Bed | B::Bath);
                             let hi = |a: usize| if long { d[a].max(0) as f32 } else { 0.0 } + 1.07;
                             let lo = |a: usize| if long { d[a].min(0) as f32 } else { 0.0 } - 0.07;
@@ -1689,7 +2031,7 @@ mod tests {
                         let get = |c: Cell| {
                             if c == [at[0] - d[0], at[1], at[2] - d[2]] || c[1] < at[1] {
                                 B::Brick
-                            } else if c == at || matches!(b, B::Fridge | B::Wardrobe | B::Shelf) && c == add(at, [0, 1, 0]) {
+                            } else if c == at || matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Mail) && c == add(at, [0, 1, 0]) {
                                 b
                             } else if busy && c == add(at, d) {
                                 B::Table
@@ -1697,9 +2039,9 @@ mod tests {
                                 B::Air
                             }
                         };
-                        let shut = furnish(b, at, &get, None, Mark::Shut);
+                        let shut = furnish(b, at, &get, None, Mark::Shut, false);
                         for mark in [Mark::Empty, Mark::Kept, Mark::Bare] {
-                            let v = furnish(b, at, &get, None, mark);
+                            let v = furnish(b, at, &get, None, mark, false);
                             assert!(v != shut, "{b:?} {mark:?} выглядит закрытым");
                             for p in v.iter().flat_map(|q| q.at) {
                                 let q = [p[0] - 0.5, p[2] - 0.5];
@@ -1718,11 +2060,11 @@ mod tests {
     fn bed_has_one_head() {
         for wall in [-1, 2] {
             let get = |c: Cell| if c == [0, 0, 0] || c == [1, 0, 0] { B::Bed } else if c == [wall, 0, 0] { B::Brick } else { B::Air };
-            let drawn = [0, 1].map(|x| !furnish(B::Bed, [x, 0, 0], &get, None, Mark::Shut).is_empty());
+            let drawn = [0, 1].map(|x| !furnish(B::Bed, [x, 0, 0], &get, None, Mark::Shut, false).is_empty());
             // Изголовье у стены.
             assert_eq!(drawn, [wall < 0, wall > 0]);
         }
         let half = |c: Cell| if c == [1, 0, 0] { B::Bed } else { B::Air };
-        assert!(!furnish(B::Bed, [1, 0, 0], &half, None, Mark::Shut).is_empty());
+        assert!(!furnish(B::Bed, [1, 0, 0], &half, None, Mark::Shut, false).is_empty());
     }
 }

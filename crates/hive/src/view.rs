@@ -1,5 +1,6 @@
 //! Что улей может знать напрямую: план города, свои тела, часы. Людей здесь нет намеренно:
 //! о них разум узнаёт только из событий, которые передали тела (U-02). Игроки остаются за этой границей.
+use crate::skill;
 use citygen::City;
 use horde::{Body, Horde, Mode};
 use sim::Game;
@@ -16,8 +17,27 @@ pub struct View<'a> {
     pub sun: f32,
     /// По номеру человека: схвачен. Остальные ещё на свободе.
     pub taken: Vec<bool>,
-    /// Какой долей стай командует встроенный разум: улей набирает силу со временем (P-01).
+    /// Какой долей стай командует встроенный разум (`minds` в данных) и на какой ступени его умение (`skill`): то и другое растёт по дням (P-01).
     pub share: f32,
+    pub skill: u32,
+    /// Дождь и туман: 0 — ясно, 1 — самая сильная непогода.
+    pub murk: f32,
+    /// Где люди готовят побег: машина или самолёт. Улей стережёт это место, когда заметит, что там кто-то был.
+    pub prize: Option<Cell>,
+    /// Мотор самолёта работает. Его слышит весь город, поэтому улей узнаёт о нём сразу: это единственное, что он знает не от тел.
+    pub engine: Option<Engine>,
+}
+
+/// Самолёт, который вот-вот улетит.
+#[derive(Clone, Copy, Debug)]
+pub struct Engine {
+    /// Где он стоит и сколько секунд ещё греется.
+    pub at: Cell,
+    pub left: f32,
+    /// Генератор прожекторов, пока они горят.
+    pub lamps: Option<Cell>,
+    /// Больше тел сразу туда не ведут: в толпе они мешают друг другу.
+    pub crowd: usize,
 }
 
 /// Стая глазами улья.
@@ -33,15 +53,19 @@ pub struct Pack {
 
 impl<'a> View<'a> {
     pub fn new(g: &'a Game) -> Self {
-        let growth = &g.rules.horde.growth;
-        let share = growth.mind + (1.0 - growth.mind) * growth.power(g.lived);
-        View { share, c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
+        let minds = &g.rules.horde.minds;
+        let share = minds.get(g.day.max(1) as usize - 1).or(minds.last()).copied().unwrap_or(1.0);
+        let (s, f) = (&g.story, &g.c.field);
+        let warm = g.rules.story.motor.warm;
+        let engine = s.motor.then(|| Engine { at: f.stand, left: (1.0 - s.warm).max(0.0) * warm, lamps: f.gen_set.first().copied().filter(|_| s.lamps > 0.0), crowd: g.rules.story.motor.mob(g.day) * g.players.iter().filter(|p| p.up()).count().max(1) });
+        View { share, engine, prize: g.prize(), skill: g.day.clamp(1, skill::TOP), murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
     }
 
     /// Все стаи, в которых кто-то есть. Молчащее тело улей числит там, где оно было.
     pub fn packs(&self) -> Vec<Pack> {
         let mut all: Vec<Pack> = (0..self.horde.groups.len()).map(|g| Pack { g, n: 0, at: [0.0; 3], chase: 0, look: 0 }).collect();
-        let here = |b: &&Body| b.alive() || b.missed;
+        // Спящими улей не командует и о них не знает.
+        let here = |b: &&Body| (b.alive() || b.missed) && !b.asleep;
         for b in self.horde.bodies.iter().filter(here) {
             let p = &mut all[b.group];
             p.n += 1;

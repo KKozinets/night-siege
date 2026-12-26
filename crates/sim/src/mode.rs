@@ -1,6 +1,6 @@
 //! Партия целиком: настройки, цель, прожитое время, итог.
 //! Границы настроек и уровни сложности лежат в data/modes.ron.
-use lang::t;
+use lang::{Key, key, t};
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, Serialize, Deserialize)]
@@ -24,14 +24,50 @@ pub struct Setup {
     /// Во сколько раз стай больше обычного.
     pub density: f32,
     pub difficulty: Difficulty,
-    /// Режим «Побег»: из города можно уехать на машине. По умолчанию выключен (P-02).
-    pub escape: bool,
+    /// Чем партия кончается. В рекордах до самолёта этого поля нет: там продержаться.
+    #[serde(default = "Aim::old")]
+    pub aim: Aim,
 }
+
+/// Цель партии.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, Serialize, Deserialize)]
+pub enum Aim {
+    /// Улететь на самолёте войсковой части: сюжет, docs/story.md.
+    #[default]
+    Plane,
+    /// Продержаться как можно дольше.
+    Hold,
+    /// Починить машину и уехать (P-02). Игроку не предлагается.
+    Car,
+}
+impl Aim {
+    /// Название режима.
+    pub fn name(self) -> Key {
+        match self {
+            Aim::Plane => key!("mode.plane"),
+            Aim::Hold => key!("mode.hold"),
+            Aim::Car => key!("mode.car"),
+        }
+    }
+    /// Цель партии словами: для меню и первых минут игры.
+    pub fn goal(self) -> Key {
+        match self {
+            Aim::Plane => key!("mode.goal_plane"),
+            Aim::Hold => key!("mode.goal_hold"),
+            Aim::Car => key!("mode.goal_car"),
+        }
+    }
+    fn old() -> Self {
+        Aim::Hold
+    }
+}
+/// Что игрок выбирает в меню. Машины здесь нет: режим убран, код остался для старых сохранений и проверок.
+pub const AIMS: [Aim; 2] = [Aim::Plane, Aim::Hold];
 
 impl Setup {
     /// Обычные настройки на этом сиде.
     pub fn new(seed: u64, r: &Rules) -> Self {
-        Setup { seed, size: Size::default(), day: r.modes.day.usual, density: r.modes.density.usual, difficulty: Difficulty::default(), escape: false }
+        Setup { seed, size: Size::default(), day: r.modes.day.usual, density: r.modes.density.usual, difficulty: Difficulty::default(), aim: Aim::default() }
     }
 
     /// Можно ли начать партию с такими настройками. Ошибка — готовый текст для экрана.
@@ -74,7 +110,8 @@ impl Origin {
     fn fixed(self, c: &City, links: &[u16]) -> Self {
         let (mut city, mut steps) = (Digest::default(), Digest::default());
         c.digest(&mut city);
-        links.iter().for_each(|&l| steps.put(l as u64));
+        // То, что открылось в партии, повторит `relink` при загрузке.
+        links.iter().for_each(|&l| steps.put(if l == crate::ways::LATE { FAR } else { l } as u64));
         Origin { city: city.value(), links: steps.value(), ..self }
     }
 }
@@ -94,6 +131,9 @@ pub struct Fate {
     pub kills: u32,
     /// Отчего выбыл. None — до конца на ногах.
     pub cause: Option<Cause>,
+    /// Улетел на самолёте.
+    #[serde(default)]
+    pub flown: bool,
 }
 
 /// Итог партии для последнего экрана и таблицы рекордов.
@@ -114,8 +154,8 @@ pub struct Summary {
 
 impl Game {
     /// Цель партии словами: для меню и первых минут игры.
-    pub fn goal(&self) -> &str {
-        self.rules.modes.goal(self.setup.escape)
+    pub fn goal(&self) -> Key {
+        self.setup.aim.goal()
     }
 
     /// Итог, когда партия кончилась.
@@ -127,7 +167,7 @@ impl Game {
             day: self.day,
             kills: self.kills(),
             searched: self.opened.len(),
-            players: self.players.iter().map(|p| Fate { lived: p.fell.unwrap_or(self.lived), kills: p.kills, cause: p.health.cause.filter(|_| p.down) }).collect(),
+            players: self.players.iter().enumerate().map(|(k, p)| Fate { flown: self.story.flown.get(k).is_some_and(|f| *f), lived: p.fell.unwrap_or(self.lived), kills: p.kills, cause: p.health.cause.filter(|_| p.down) }).collect(),
         })
     }
 

@@ -1,5 +1,6 @@
 //! Брошенное, огонь, взрывы и ловушки. Числа в data/bombs.ron.
 //! Звук ловушки идёт через тот же `Game::noise`, что и шум человека: тела не знают, кто шумел.
+use lang::code;
 use crate::rules::{Blast, Throw, TrapKind};
 use crate::*;
 
@@ -36,10 +37,7 @@ pub struct Trap {
 impl Game {
     pub(crate) fn throw(&mut self, k: usize) {
         let me = &self.players[k];
-        let it = if me.has(me.toss) > 0 { me.toss } else { Item::Bottle };
-        if me.has(it) == 0 {
-            return;
-        }
+        let Some(it) = me.toss(&self.rules) else { return };
         let Some(&how) = self.rules.bombs.throws.get(&it) else { return };
         let (e, d, s, p) = (me.eye(), me.dir(), self.rules.bombs.throw_speed * me.health.grip(), me.p);
         self.players[k].take(it, self.time);
@@ -87,7 +85,7 @@ impl Game {
             let wall = self.c.w.ray(b.p, d, l * dt, |b| b.solid());
             if let Some((_, i, _)) = self.trace(b.p, d, wall.map_or(l * dt, |w| w.2)) {
                 let at = self.horde.bodies[i].p;
-                self.wound_body(b.by, i, self.rules.bombs.hit, Zone::Torso, 0.0, true);
+                self.wound_body(b.by, i, self.rules.bombs.hit, Zone::Torso, 0.0, Some(1.0));
                 b.p = [at[0], b.p[1], at[2]];
                 if !self.land(&mut b, how) {
                     self.bottles.push(b);
@@ -164,7 +162,7 @@ impl Game {
                 let inside = |p: V3| math::hypot(p[0] - f.p[0], p[2] - f.p[2]) < r.radius && (p[1] - f.p[1]).abs() < 1.5;
                 for i in 0..self.horde.bodies.len() {
                     if self.horde.bodies[i].alive() && inside(self.horde.bodies[i].p) {
-                        self.wound_body(f.by, i, r.body * 0.5, Zone::Torso, 0.0, false);
+                        self.wound_body(f.by, i, r.body * 0.5, Zone::Torso, 0.0, None);
                     }
                 }
                 for k in 0..self.players.len() {
@@ -207,7 +205,7 @@ impl Game {
         };
         for i in 0..self.horde.bodies.len() {
             let f = force(self, self.horde.bodies[i].p);
-            if f > 0.0 && self.horde.bodies[i].alive() && !self.wound_body(by, i, f, Zone::Torso, 0.0, false) {
+            if f > 0.0 && self.horde.bodies[i].alive() && !self.wound_body(by, i, f, Zone::Torso, 0.0, None) {
                 self.horde.bodies[i].stun = 2.5;
             }
         }
@@ -230,27 +228,64 @@ impl Game {
                         continue;
                     }
                     match self.c.w.get(q) {
+                        B::Glass => self.smash(q),
                         B::Grate => {
                             self.c.w.set(q, B::Glass);
                             self.smash(q);
                         }
-                        B::Glass => self.smash(q),
                         B::Planks => {
                             self.boards.remove(&q);
                             self.c.w.set(q, B::Air);
                         }
-                        B::Door | B::Locked | B::Boards => {
+                        B::Door | B::Locked | B::Boards | B::Steel => {
                             self.boards.remove(&q);
-                            self.c.w.set(q, B::DoorOpen);
+                            self.c.w.set(q, if self.c.field.gap(q).is_some() { B::Air } else { self.c.w.get(q).opened() });
+                        }
+                        B::Prop => {
+                            self.boards.remove(&q);
+                            self.c.w.set(q, B::Air);
                         }
                         _ => {}
                     }
                 }
             }
         }
+        self.breach(c, b.breach);
         // Соседние заряды и баллоны срабатывают следом.
         while let Some(n) = (0..self.traps.len()).find(|&n| dist(self.traps[n].p, p) < b.radius * 0.7 && matches!(self.kind(n), TrapKind::Tank { .. } | TrapKind::Remote { .. } | TrapKind::Mine { .. })) {
             self.set_off(n);
+        }
+    }
+
+    /// Рядом со взрывом рушатся стены в рост человека, вылетают железные двери, сварка и кладка.
+    fn breach(&mut self, c: Cell, far: f32) {
+        let r = far as i32;
+        let mut holes = vec![];
+        for x in -r..=r {
+            for z in -r..=r {
+                if far <= 0.0 || (x * x + z * z) as f32 > far * far || !(3..NX - 3).contains(&(c[0] + x)) || !(3..NZ - 3).contains(&(c[2] + z)) {
+                    continue;
+                }
+                let low = [c[0] + x, c[1], c[2] + z];
+                let mut hole = false;
+                for q in [low, [low[0], low[1] + 1, low[2]]] {
+                    let b = self.c.w.get(q);
+                    if b == B::SteelLocked {
+                        self.boards.remove(&q);
+                        self.c.w.set(q, b.opened());
+                    } else if b.sealed() || b.bearing() || b.partition() {
+                        self.c.w.set(q, B::Air);
+                        hole = true;
+                    }
+                }
+                if hole {
+                    holes.push(low);
+                }
+            }
+        }
+        if let Some(&at) = holes.first() {
+            self.horde.traces.leave(Clue::Breach, at, self.time);
+            self.passage(&holes);
         }
     }
 
@@ -298,7 +333,7 @@ impl Game {
         }
         if !any {
             let far = self.traps.iter().any(|t| t.by == k && t.item == Item::Charge);
-            self.say(k, if far { "Пульт не достаёт до заряда, подойдите ближе" } else { "Взрывать нечего, сначала поставьте заряд" });
+            self.say(k, if far { code!("say.charge_far") } else { code!("say.no_charge") });
         }
     }
     /// Ловушка, на которую смотрит игрок: её можно снять.
@@ -323,7 +358,7 @@ impl Game {
                 TrapKind::Jaws { damage, hold } => {
                     if let Some(i) = near(0.6) {
                         self.traps.remove(n);
-                        self.wound_body(t.by, i, damage, Zone::Leg, 0.0, false);
+                        self.wound_body(t.by, i, damage, Zone::Leg, 0.0, None);
                         self.horde.bodies[i].stun = hold;
                         self.fx.push((Fx::Trap, t.p));
                         self.sound(t.p, Sound::Snare);

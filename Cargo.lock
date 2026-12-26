@@ -2196,6 +2196,7 @@ name = "citygen"
 version = "0.1.0"
 dependencies = [
  "lang",
+ "ron",
  "serde",
  "world",
 ]
@@ -3163,7 +3164,7 @@ name = "horde"
 version = "0.1.0"
 dependencies = [
  "citygen",
- "lang",
+ "ron",
  "serde",
  "world",
 ]
@@ -3920,10 +3921,13 @@ dependencies = [
  "hive",
  "horde",
  "lang",
+ "lewton",
  "net",
  "save",
  "sim",
  "swash",
+ "sysinfo",
+ "wgpu-types",
  "winresource",
  "world",
 ]

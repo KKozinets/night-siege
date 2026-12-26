@@ -1,61 +1,97 @@
 версия 1
 файл: (Meta, {str → [u8]}, State)
 Act: at (i32, i32, i32), job Job, done f32, need f32
-B = Air | Grass | Dirt | Sand | Water | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Glass | Door | DoorOpen | Locked | Ladder | Rail | Gravel | Stair | Fence | Log | Leaves | Crop | Burnt | Slime | Cloth | Candle | Moss | Pine | Snow | Bed | Sofa | Table | Tv | Bath | CarBody | CarGlass | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Trunk | Boards | Planks | BrickW | StuccoR | StuccoB | PanelT | Carpet | Stove | Sink | Toilet | Chair | Bench | Cross | Parquet | Lino | StuccoY | Clinker | Siding | Paver | Granite | Hedge | Post | Lamp | Bin
-Body: p (f32, f32, f32), yaw f32, hp f32, group u64, mode Mode, target ?u64, aware f32, sending f32, told bool, missed bool, stun f32, hit f32, recover f32, walk f32, speed f32, since f32, sees bool, saw ?(f32, f32, f32), node u32, path [u32], want ?u32, rest f32, off (f32, f32), turn f32, pace f32, flank ?Side
+Aim = Plane | Hold | Car
+Air: cloud f32, rain f32, fog f32
+B = Air | Grass | Dirt | Sand | Water | Asphalt | Mark | Walk | Concrete | Panel | PanelB | Brick | BrickY | Stucco | StuccoG | Wood | WoodD | Roof | RoofR | Metal | Floor | Tile | Wallpaper | Glass | Door | DoorOpen | Locked | Ladder | Rail | Gravel | Stair | Fence | Log | Leaves | Crop | Burnt | Slime | Cloth | Candle | Moss | Pine | Snow | Bed | Sofa | Table | Tv | Bath | CarBody | CarGlass | Fridge | Cabinet | Wardrobe | MedBox | Shelf | Crate | Locker | Trunk | Boards | Planks | BrickW | StuccoR | StuccoB | PanelT | Carpet | Stove | Sink | Toilet | Chair | Bench | Cross | Parquet | Lino | StuccoY | Clinker | Siding | Paver | Granite | Hedge | Post | Lamp | Bin | Iron | Picket | Profile | Flowers | Chalk | Steel | SteelOpen | SteelLocked | Welded | Bricked | Prop | Mat | Mail | Remains | Puddle | Sash | Rope | Grate | Armchair | Desk | Nightstand | Washer | Piano | Plant | Torchere | Hanger | Crib | Toys | Vanity | Hearth | Kiln | Bike | Trainer | Aquarium | Clock | Sewing | Ironing | Bags | Easel | Guitar | Laundry | Boiler | Till | Freezer | Vending | Cooler | Copier | Drip | Wheelchair | Divider | Gurney | Barrel | Sacks | Lathe | Tyres | Cylinders | Booth | Postbox | Dumpster | Rocker | PingPong | Planter | Gondola | Crossbar
+Blow: left f32, force f32, with ?Item
+Body: p (f32, f32, f32), yaw f32, hp f32, breed Breed, group u64, mode Mode, target ?u64, aware f32, sending f32, told bool, missed bool, stun f32, hit f32, lame f32, recover f32, walk f32, speed f32, since f32, sees bool, asleep bool, late f32, saw ?(f32, f32, f32), node u32, path [u32], want ?u32, rest f32, off (f32, f32), turn f32, pace f32, rush bool, flank ?Side, part Role
 Bottle: p (f32, f32, f32), v (f32, f32, f32), item Item, fuse f32, pops u32, by u64
+Breed = Plain | Police | Soldier | Hurt | Fresh | Heavy | Blind | Sharp
 Cause = Horde | Blood | Fall | Thirst | Hunger | Infection | Poison | Illness | Cold | Fire | Blast
-Chase: field ([(u32, u16)], u32), at u32, t f32, last ?(f32, f32, f32), sides (Way, Way), turn f32
+Chase: field ([(u32, u16)], u32), at u32, t f32, last ?(f32, f32, f32), sides (Way, Way), turn f32, back Way, doors ?(u64, [[u32]]), front ?u64, din f32, until f32, stall bool, fallen [f32], bite f32, anchor (f32, f32, f32), moved f32
+Clue = Window | Boards | Blood | Shells | Breach
+Crafts: u16
 Difficulty = Easy | Normal | Hard
+Din: kind u64, at (f32, f32, f32), left f32, times u32
 Drop: p (f32, f32, f32), item Item, n u32, thing ?Thing
 End = Won | Taken
-Event = Sight | Lost | Noise | Trace | Silent | Corpse | Done
+Event = Sight | Lost | Noise | Trace | Silent | Corpse | Motor | Fled | Done
 Event::Sight: who u64, g u64, at (i32, i32, i32), slime bool, gun bool
 Event::Lost: who u64, at (i32, i32, i32), dir (f32, f32)
 Event::Noise: what str, quiet bool, at (i32, i32, i32), g u64, near bool, err f32
 Event::Trace: g u64, at (i32, i32, i32), what str
 Event::Silent: g u64, at (i32, i32, i32), told bool
 Event::Corpse: g u64, at (i32, i32, i32), age f32
+Event::Motor: at (i32, i32, i32), on bool
+Event::Fled: g u64, at (i32, i32, i32), left u64
 Event::Done: g u64, what str, search bool, place ?u64
 Fire: p (f32, f32, f32), t f32, by u64
-Flow: goal u32, len u32, done u32, fix [(u32, u16)], wave ?[u32]
-Group: task Task, what str, spots [u32], place ?u64, arrived bool, wait bool, drift f32
+Flee: to u32, back u32, t f32
+Flow: len u32, done u32, pins [(u32, u16)], wave [u32]
+Gate: at u32, post u32
+Group: task Task, what str, spots [u32], place ?u64, arrived bool, lair bool, plan ?Plan, searched bool, left bool, flee ?Flee, roused f32, omen f32, wait bool, drift f32
+Guest: name str, id u64
 Health: wounds [Wound], germ f32, poison f32, illness f32, numb f32, cause ?Cause
-Horde: bodies [Body], groups [Group], seen [Sighting], traces Traces, doors [((i32, i32, i32), f32)], chase [Chase], notes [Note], noises u32, noise_t f32, grown u32, sharp f32, budget i32, roads i32
+Horde: bodies [Body], groups [Group], sleepers [Sleeper], dorm ?u64, tick u32, seen [Sighting], traces Traces, doors [((i32, i32, i32), f32)], chase [Chase], crafts Crafts, lamps [Lamp], notes [Note], noises u32, noise_t f32, grown u32, first u32, budget i32, roads i32
 Hurt = Cut | Fracture | Bruise | Burn
-Item = Can | Water | Bandage | Medkit | Bottle | Boards | Knife | Axe | Pistol | Ammo | Key | Battery | Fuel | Pick | Grain | Rusk | Bread | Sausage | RawWater | Burner | Tablets | Tourniquet | Splint | Antibiotic | Painkiller | Charcoal | Jacket | SleepBag | Backpack | Vest | Bat | Crowbar | Machete | Sledge | SportBow | CompoundBow | Crossbow | Arrow | Bolt | Pistol45 | Revolver | Shotgun | Sawnoff | Carbine | Rifle | MachineGun | Ammo45 | Buck | Slug | Ammo545 | Ammo762 | Silencer | Stone | Firecracker | Molotov | Grenade | Tripwire | Snare | Charge | Alarm | Boombox | GasTank | Siren
-Job = StartCar | Lock | Unboard | Search | Smear | Use | Fill | Sip | Vault | Reload | Place | Board | Revive | Stone
+Item = Can | Water | Bandage | Medkit | Bottle | Boards | Knife | Axe | Pistol | Ammo | Key | Battery | Fuel | Pick | Grain | Rusk | Bread | Sausage | RawWater | Burner | Tablets | Tourniquet | Splint | Antibiotic | Painkiller | Charcoal | Jacket | SleepBag | Backpack | Vest | Bat | Crowbar | Machete | Sledge | SportBow | CompoundBow | Crossbow | Arrow | Bolt | Pistol45 | Revolver | Shotgun | Sawnoff | Carbine | Rifle | MachineGun | Ammo45 | Buck | Slug | Ammo545 | Ammo762 | Silencer | Stone | Firecracker | Molotov | Grenade | Tripwire | Snare | Charge | Alarm | Boombox | GasTank | Siren | Tape | Rope | Magneto
+Job = StartCar | Lock | Unboard | Search | Smear | Use | Fill | Sip | Vault | Reload | Place | Board | Revive | Stone | Haul | Wall | Lamps | Ignite | Prop | Rope | Coil | Mat
 Job::Lock: u64
 Job::Use: Item
 Job::Fill: bool
 Job::Sip: bool
 Job::Place: Item
 Job::Revive: u64
-Meta: name str, at u64, setup Setup, lived f64, day u32, players u32, seats [Seat]
+Job::Haul: u64
+Job::Wall: u64
+Lamp: at (i32, i32, i32), hp f32, node u32
+Mark: kind Clue, at (i32, i32, i32), t f32
+Meta: name str, at u64, setup Setup, lived f64, day u32, players u32, seats [Guest]
 Mode = Duty | Look | Chase | Dead
 Mode::Look: at u32, t f32, lost bool
-NavPatch: cells [(i32, i32, i32)], near [(u32, (u32, u32, u32, u32))]
-News = Noise | Door | Box | Car | Corpse
-News::Noise: id u32, what str, quiet bool, at (i32, i32, i32), near bool, err f32
+NavPatch: cells [(i32, i32, i32)], near [(u32, (u32, u32, u32, u32, u32, u32))]
+News = Noise | Door | Box | Clue | Work | Corpse
+News::Noise: id u32, what str, quiet bool, at (i32, i32, i32), near bool, err f32, all bool
 News::Door: (i32, i32, i32)
 News::Box: (i32, i32, i32)
+News::Clue: (Clue, (i32, i32, i32))
+News::Work: (i32, i32, i32)
 News::Corpse: u64
 Note: body u64, left f32, news News
 Origin: blocks u64, city u64, links u64
 Part = Head | Chest | Belly | ArmL | ArmR | LegL | LegR
-Player: p (f32, f32, f32), vy f32, yaw f32, pitch f32, ground bool, crouch bool, prone bool, running bool, moving bool, wet bool, light bool, hp f32, food f32, water f32, stamina f32, tired f32, heat f32, soaked f32, asleep ?Sleep, health Health, bag (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32), things [Thing], weapon ?Item, toss Item, draw f32, kick f32, slime f32, swing f32, hurt f32, fallen ?f32, down bool, fell ?f64, act ?Act, kills u32, log [(f32, str)], journal [(str, ?(i32, i32, i32))], step f32, warned u8
+Pile: item Item, n u32, things [Thing]
+Plan = Storm | Lurk | Drive
+Plan::Storm: gates [Gate], stair ?u32, stage Stage, t f32, loud u64
+Plan::Lurk: watch u32
+Plan::Drive: to u32, t f32
+Player: p (f32, f32, f32), lift f32, vy f32, yaw f32, pitch f32, ground bool, crouch bool, prone bool, running bool, moving bool, wet bool, light bool, hp f32, food f32, water f32, stamina f32, tired f32, heat f32, soaked f32, asleep ?Sleep, health Health, cells [?Pile], hand u8, weapon ?Item, draw f32, kick f32, slime f32, swing f32, blow ?Blow, hurt f32, fallen ?f32, down bool, fell ?f64, act ?Act, kills u32, log [(f32, str)], journal [(str, ?(i32, i32, i32))], keys [(i32, i32, i32)], way ?u8, step f32, warned u8
 Rng: u64
-Seat: name str, id u64
-Setup: seed u64, day f32, density f32, difficulty Difficulty, escape bool
+Role = Free | Post | Team | Stay
+Role::Post: at u32, face u32
+Role::Team: gate u64, at u32
+Role::Stay: at u32, face u32, t f32
+Seat = None | Aboard | Stayed | Dead
+Setup: seed u64, size Size, day f32, density f32, difficulty Difficulty, aim Aim
 Shaft: p (f32, f32, f32), v (f32, f32, f32), item Item, damage f32, stealth f32, by u64
 Side = Left | Right
 Sighting: at (f32, f32, f32), t f32, dir (f32, f32)
+Size = Small | Medium | Large
+Sky = Clear | Rain | Storm | Fog
 Sleep: t f32, faint bool, rest f32
-State: gen_version u32, origin Origin, rules u64, players [Player], horde Horde, flows [?Flow], loot [((i32, i32, i32), [Item])], opened [(i32, i32, i32)], boards [((i32, i32, i32), f32)], windows [((i32, i32, i32), bool)], bottles [Bottle], drops [Drop], shafts [Shaft], fires [Fire], traps [Trap], events [Event], time f32, lived f64, clock f32, day u32, parts [u32], engine f32, end ?End, key_at (u64, i32), rng Rng, blocks [((i32, i32, i32), B)], nav NavPatch, links [u16], notes [(i32, i32, i32)]
-Task = Rest | Go | Search | Guard | Ambush | Surround
+Sleeper: node u32, yaw f32, breed Breed
+Stage = Close | Knock | Sweep
+State: gen_version u32, origin Origin, rules u64, players [Player], horde Horde, flows [?Flow], loot [((i32, i32, i32), [Item])], opened [(i32, i32, i32)], keys [((i32, i32, i32), [(i32, i32, i32)])], signs [((i32, i32, i32), str)], boards [((i32, i32, i32), f32)], windows [((i32, i32, i32), bool)], bottles [Bottle], drops [Drop], shafts [Shaft], fires [Fire], traps [Trap], events [Event], time f32, lived f64, clock f32, day u32, parts [u32], engine f32, end ?End, flight ?Takeoff, key_at (u64, i32), rng Rng, stray Stray, weather Weather, story Story, blocks [((i32, i32, i32), B)], nav NavPatch, links [u16], notes [(i32, i32, i32)]
+Story: fitted [u32], fitters [[u8]], found [?u8], cleared [bool], hauled [f32], lamps f32, motor bool, warm f32, choke f32, flown [bool]
+Stray: rng Rng, left f32, din [Din]
+Takeoff: t f32, who (Seat, Seat, Seat, Seat), skip (f32, f32, f32, f32)
+Task = Rest | Go | Search | Guard | Ambush | Surround | Trap
 Task::Search: left [u32], total u64
+Task::Trap: hide [u32]
 Thing: item Item, wear f32, until f32, load u32, round ?Item, jammed bool, muffler ?f32
-Traces: doors [(i32, i32, i32)], boxes [(i32, i32, i32)], car_work bool
+Traces: doors [(i32, i32, i32)], boxes [(i32, i32, i32)], marks [Mark], work ?(i32, i32, i32)
 Trap: item Item, p (f32, f32, f32), by u64, t f32
 Way: field ([(u32, u16)], u32), at u32
+Weather: air Air, sky Sky, power f32, left f32, bolt ?((f32, f32, f32), f32), next f32, vessels [((i32, i32, i32), f32)], rng Rng
 Wound: part Part, kind Hurt, size f32, dressed bool, tied f32

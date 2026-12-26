@@ -7,6 +7,10 @@ import bevy_pbr::render::{
 };
 @if(!PLAIN) import bevy_pbr::render::mesh_view_bindings::{view, lights};
 @if(!PLAIN) import night_siege::shaders::heaven::rings;
+import night_siege::shaders::trace::{colors, colors_sampler, noise};
+@if(TRACE) import night_siege::shaders::trace::{cells, cone, facts, mirror as reflected};
+@if(GLOW) import night_siege::shaders::trace::{glow_at, indoors, near_at, shaded, sunlit};
+@if(TRACE) import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND};
 @if(PLAIN) import bevy_pbr::render::{
     clustered_forward::{view_fragment_cluster_index, unpack_clusterable_object_index_ranges, get_clusterable_object_id},
     mesh_view_bindings::{view, lights, clustered_lights},
@@ -17,8 +21,6 @@ import bevy_pbr::render::{
     shadows::{fetch_directional_shadow, fetch_spot_shadow},
 };
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var colors: texture_2d_array<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(101) var colors_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var details: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var details_sampler: sampler;
 /// Номера слоёв: вода, стекло, асфальт, посевы.
@@ -30,20 +32,6 @@ import bevy_pbr::render::{
 /// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт.
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var<uniform> air: vec4<f32>;
 
-fn hash(p: vec3<f32>) -> f32 {
-    let q = fract(p * 0.1031);
-    let r = q + dot(q, q.zyx + 31.32);
-    return fract((r.x + r.y) * r.z);
-}
-/// Плавный шум по месту в мире: пятна грязи, которые не повторяются вместе с текстурой.
-fn noise(p: vec3<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let t = f * f * (3.0 - 2.0 * f);
-    let a = mix(mix(hash(i), hash(i + vec3(1.0, 0.0, 0.0)), t.x), mix(hash(i + vec3(0.0, 1.0, 0.0)), hash(i + vec3(1.0, 1.0, 0.0)), t.x), t.y);
-    let b = mix(mix(hash(i + vec3(0.0, 0.0, 1.0)), hash(i + vec3(1.0, 0.0, 1.0)), t.x), mix(hash(i + vec3(0.0, 1.0, 1.0)), hash(i + vec3(1.0, 1.0, 1.0)), t.x), t.y);
-    return mix(a, b, t.z);
-}
 /// Второй грунт в клетке: номер слоя и его доля лежат вместо развёртки. Числа те же, что в relief.rs.
 const MIXED: f32 = 4096.0;
 struct Ground {
@@ -68,6 +56,33 @@ fn ground(uv: vec2<f32>, layer: i32, p: vec3<f32>) -> Ground {
     }
     return Ground(layer, code >> 2u, own, by, k);
 }
+/// Где ниже: туда стекает вода. Шум повёрнут и сдвинут сам собой, иначе края луж идут по его клеткам, как по линейке.
+fn hollow(p: vec3<f32>) -> f32 {
+    let r = vec2(0.80 * p.x - 0.60 * p.z, 0.60 * p.x + 0.80 * p.z);
+    let w = vec2(noise(vec3(r * 0.71, 3.0)), noise(vec3(r * 0.71 + 19.0, 8.0))) - 0.5;
+    let q = r + w * 2.2;
+    let s = vec2(0.28 * q.x - 0.96 * q.y, 0.96 * q.x + 0.28 * q.y);
+    let sum = noise(vec3(q * 0.23 + 11.0, 0.5)) * 0.60 + noise(vec3(s * 0.9, 1.5)) * 0.27 + noise(vec3((r + w * 0.5) * 3.1, 2.5)) * 0.10 + noise(vec3(s * 11.0, 4.5)) * 0.03;
+    // Растянуто так, чтобы под водой было 3,5 % земли в сухой день и 29 % в ливень.
+    return sum * 1.357 - 0.168;
+}
+@if(TRACE)
+/// Как держит воду земля вокруг точки, плавно от клетки к клетке: у травы и бордюра лужа сходит на нет, а не обрывается по шву.
+fn bowl(p: vec3<f32>, own: f32) -> f32 {
+    let y = i32(floor(p.y - 0.1));
+    let q = p.xz - 0.5;
+    let i = floor(q);
+    let f = q - i;
+    var k = vec4(own);
+    for (var n = 0; n < 4; n++) {
+        let c = vec2<i32>(i) + vec2(n & 1, n >> 1u);
+        let look = textureLoad(facts, vec2(i32(textureLoad(cells, vec3(c.x, y, c.y), 0).r), 0), 0);
+        if look.y == 1.0 {
+            k[n] = textureLoad(facts, vec2(i32(look.x) & 255, 2), 0).y;
+        }
+    }
+    return min(own, mix(mix(k.x, k.y, f.x), mix(k.z, k.w, f.x), f.y));
+}
 /// Наклон нормали по осям развёртки: вправо и вниз по грани.
 fn tilt(n: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
     if abs(n.y) > 0.5 {
@@ -81,6 +96,11 @@ fn tilt(n: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
     return normalize(n + cross(vec3(0.0, 1.0, 0.0), n) * d.x - vec3(0.0, d.y, 0.0));
 }
 
+/// Небо со стороны солнца светлее: стены, на которые солнце не попадает, различаются между собой, и дом остаётся объёмным.
+fn toward(n: vec3<f32>, sky: f32, gloom: f32) -> f32 {
+    return 1.0 + 0.24 * dot(n.xz, lights.directional_lights[0].direction_to_light.xz) * sky * (1.0 - 0.8 * gloom);
+}
+
 @if(PLAIN)
 /// Весь прямой свет в точке, без бликов: солнце, лампы и фонарики. sky — сколько неба видно, под крышу солнце не попадает.
 fn direct(p: vec4<f32>, n: vec3<f32>, at: vec2<f32>, sky: f32) -> vec3<f32> {
@@ -89,7 +109,8 @@ fn direct(p: vec4<f32>, n: vec3<f32>, at: vec2<f32>, sky: f32) -> vec3<f32> {
     for (var i = 0u; i < lights.n_directional_lights; i++) {
         let k = dot(n, lights.directional_lights[i].direction_to_light);
         if k > 0.0 {
-            var open = smoothstep(0.55, 0.95, sky);
+            // Без карты теней солнце держится там, где видно всё небо: под кроной и навесом его почти нет.
+            var open = smoothstep(0.74, 1.0, sky);
             if (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u && open > 0.0 {
                 open = fetch_directional_shadow(i, p, n, z, at);
             }
@@ -163,7 +184,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let warm = vec3(1.0, 0.52, 0.2) * lamp * lamp * 0.9 * corner;
     let glow = select(0.0, 3.0, abs(layer - rich.y) < 0.5) + select(0.0, 0.35, abs(layer - rich.z) < 0.5);
     // 0.46 — столько рассеянного света отдаёт шершавая поверхность в стандартном материале.
-    let light = (sun + lights.ambient_color.rgb * open * 0.46) * view.exposure;
+    let light = (sun + lights.ambient_color.rgb * open * toward(n, sky, air.y) * 0.46) * view.exposure;
     var c = vec4(color.rgb * (light + warm + glow), color.a);
     if water || glass {
         // Стекло и вода отражают небо, под острым углом сильнее.
@@ -195,6 +216,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Асфальт, два слоя разметки и тротуар идут подряд.
     let street = f32(layer) > special.z - 0.5 && f32(layer) < more.z + 0.5;
     let green = f32(layer) > more.x - 0.5;
+    // Где держатся лужи: с лучами ещё на плитке, крышах и утоптанной земле.
+    var basin = select(0.0, 1.0, street);
+    // Краска и стекло машин.
+    var paint = 0.0;
+    @if(TRACE) {
+        let kind = textureLoad(facts, vec2(layer, 2), 0);
+        basin = kind.y;
+        paint = kind.z;
+    }
     let p = in.world_position.xyz;
     let n = pbr.world_normal;
     let far = length(fwidth(p));
@@ -210,6 +240,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // Краска вершины здесь несёт свет, а не цвет: оттенок, который она дала затенению углов, убираем.
     pbr.diffuse_occlusion = vec3(pbr.diffuse_occlusion.g);
+    let nook = pbr.diffuse_occlusion.g;
     let sky = in.color.r * 255.0 / 240.0;
     let lamp = in.color.g * 255.0 / 240.0;
     var rough = detail.b;
@@ -219,8 +250,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var blot = 0.5;
     // Лужа: насколько эта точка под водой.
     var pool = 0.0;
+    // Мокро без лужи.
+    var damp = 0.0;
     if rich.x > 0.5 {
         blot = noise(p * 0.17) * 0.5 + noise(p * 0.55 + 7.0) * 0.3 + noise(p * 1.9 + 3.0) * 0.2;
+    }
+    @if(TRACE)
+    if abs(textureLoad(facts, vec2(layer, 2), 0).w - 1.0) < 0.5 && abs(n.y) < 0.5 {
+        // Обои надорваны по стыкам полос, где как: одна стена почти целая, с другой свисают лоскуты.
+        let along = select(p.x, p.z, abs(n.x) > abs(n.z));
+        let seam = abs(fract(along * 2.0 + 0.5) - 0.5) * 0.5;
+        let w = p + vec3(0.0, noise(p * 9.0) * 0.05, 0.0);
+        let k = noise(w * vec3(2.3, 1.5, 2.3)) * 0.50 + noise(w * 5.6 + 4.0) * 0.30 + noise(w * 15.0 + 9.0) * 0.20 + 0.10 * smoothstep(0.09, 0.0, seam);
+        let brink = mix(0.67, 0.86, noise(p * 0.37 + 21.0)) + 0.4 * smoothstep(0.85, 0.99, sky);
+        let torn = smoothstep(brink, brink + 0.008, k);
+        let lip = smoothstep(brink - 0.018, brink - 0.004, k) - torn;
+        let bare = vec3(0.300, 0.272, 0.230) * (0.62 + 0.55 * noise(p * 60.0) + 0.25 * noise(p * 7.0));
+        color = vec4(mix(mix(color.rgb, vec3(0.60, 0.555, 0.455), lip * 0.8), bare, torn), color.a);
+        // Отставший край отбрасывает тень на стену под собой.
+        color = vec4(color.rgb * (1.0 - 0.45 * torn * smoothstep(brink + 0.045, brink + 0.008, k)), color.a);
     }
     var c = color.rgb * (0.62 + 0.76 * blot);
     if rich.x > 0.5 && !water && !glass && !green {
@@ -234,25 +282,31 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // На улице стены грязнее у земли и под дождевыми потёками, внутри дома дождя нет.
         let open = smoothstep(0.75, 0.95, sky);
         if abs(n.y) < 0.5 {
-            let along = p.x * abs(n.z) + p.z * abs(n.x);
+            let along = select(p.x, p.z, abs(n.x) > abs(n.z));
             let run = noise(vec3(along * 2.6, p.y * 0.16, 4.0)) * noise(vec3(along * 7.0, p.y * 0.35, 9.0));
             let foot = 1.0 - smoothstep(0.1, 1.9, p.y - 9.0 + (noise(p * 1.4) - 0.5) * 1.4);
             let dirt = clamp(smoothstep(0.26, 0.62, run) * 0.55 + max(foot, 0.0) * 0.5, 0.0, 0.8) * open;
             c = mix(c, c * vec3(0.42, 0.39, 0.33), dirt);
             rough = mix(rough, 0.95, dirt);
-        } else if street && n.y > 0.5 {
+        } else if basin > 0.0 && n.y > 0.5 {
             // Лужи и мокрый асфальт в низинах.
-            let low = noise(p * 0.23 + 11.0) * 0.62 + noise(p * 0.9) * 0.28 + noise(p * 3.1) * 0.10;
+            let low = hollow(p);
             // В дождь мокрое всё, а луж больше.
             let wet = max(smoothstep(0.62, 0.74, low), air.x) * open;
-            let brim = 0.755 - 0.17 * air.x;
-            pool = smoothstep(brim, brim + 0.012, low) * open;
+            var brim = 0.755 - 0.17 * air.x;
+            @if(TRACE) {
+                // На земле и крышах луж меньше, на скате воды нет.
+                brim += (1.0 - basin) * 0.12 + (basin - bowl(p, basin)) * 0.5 + 0.6 * smoothstep(0.999, 0.985, n.y);
+            }
+            pool = smoothstep(brim, brim + 0.022, low) * open;
+            damp = wet * smoothstep(0.9, 0.98, n.y) * mix(0.35, 1.0, air.x);
             c *= 1.0 - 0.45 * wet;
             // Край лужи темнее: там асфальт напитался водой.
             c *= 1.0 - 0.25 * smoothstep(brim - 0.05, brim, low) * open;
             rough = mix(mix(rough, 0.55, wet), 0.07, pool);
             slope *= 1.0 - pool;
             let away = distance(p, view.world_position.xyz);
+            @if(!TRACE)
             if pool > 0.0 && air.z > 0.0 && away < 22.0 {
                 slope += rings(p.xz, globals.time, air.z, 2) * pool * 0.7 * (1.0 - smoothstep(9.0, 22.0, away));
             }
@@ -264,7 +318,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         c *= 1.0 - 0.6 * air.y;
         pbr.specular_occlusion *= 1.0 - air.y;
     }
-    if air.x > 0.0 && !water && !glass && !(street && rich.x > 0.5) && n.y > 0.5 {
+    if air.x > 0.0 && !water && !glass && !(basin > 0.0 && rich.x > 0.5) && n.y > 0.5 {
         // Мокрые крыши, земля и трава темнее.
         let wet = air.x * smoothstep(0.75, 0.95, sky);
         c *= 1.0 - 0.3 * wet;
@@ -283,14 +337,89 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // В комнате глаз привыкает: там рассеянного света больше, чем дал бы один просвет.
     let used = mix(1.75, 1.0, smoothstep(0.35, 0.95, sky));
     let hue = mix(vec3(0.76, 0.66, 0.55), vec3(1.0, 1.02, 1.06), top);
-    pbr.diffuse_occlusion *= max(open * hue * used, vec3(0.03));
+    pbr.diffuse_occlusion *= max(open * hue * used * toward(n, sky, air.y), vec3(0.03));
     pbr.specular_occlusion *= open;
     // Свеча и слизь: тёплый свет, уже посчитанный в вершинах. a = 0 — яркость не зависит от экспозиции.
     let warm = vec3(1.0, 0.52, 0.2) * lamp * lamp * 0.9 * corner;
     pbr.material.emissive = vec4(pbr.material.base_color.rgb * (warm + detail.a * vec3(3.0)), 0.0);
+    @if(GLOW) {
+        // Узкая улица темнее поля, а от освещённой стены напротив на неё ложится свет.
+        // Пока свет не собран, картинка та же, что с одними отражениями.
+        // На улице ближний свет темнит землю под машиной и лавкой и красит её отсветом стены; листве хватает своей тени.
+        let inside = select(1.0, 1.0 - smoothstep(0.86, 0.99, sky), green);
+        var room = vec4(0.0);
+        if inside > 0.0 && !water {
+            room = near_at(p, n, pbr.N);
+            room.a *= inside;
+        }
+        let out_here = smoothstep(0.55, 0.9, sky) * textureLoad(facts, vec2(7, 1), 0).x * (1.0 - room.a);
+        if out_here > 0.0 {
+            let g = glow_at(p, n);
+            pbr.diffuse_occlusion *= mix(1.0, 0.6 + 0.4 * g.a, out_here);
+            pbr.material.emissive += vec4(pbr.material.base_color.rgb * g.rgb * corner * out_here * 1.3, 0.0);
+        }
+        // В комнате свет приходит из окон, от пятна солнца на полу и от стен, а не поровну отовсюду.
+        let k = room.a;
+        if k > 0.0 {
+            let base = lights.ambient_color.rgb * 0.46 * view.exposure;
+            let light = indoors(room.rgb, base) * nook * nook * (0.45 + 0.55 * corner);
+            pbr.diffuse_occlusion *= 1.0 - k;
+            pbr.specular_occlusion *= 1.0 - k;
+            pbr.material.emissive += vec4(pbr.material.base_color.rgb * light * k, 0.0);
+            // Штора просвечивает: с этой стороны видно и свет неба, и солнце, которое падает на неё с улицы.
+            if textureLoad(facts, vec2(layer, 2), 0).w > 1.5 {
+                let l = lights.directional_lights[0].direction_to_light;
+                let back = near_at(p, -n, -n);
+                var through = back.rgb * back.a * 0.45;
+                let slant = -dot(n, l);
+                if slant > 0.0 {
+                    through += lights.directional_lights[0].color.rgb * view.exposure * slant * sunlit(p + l * 0.12, l, 120.0, 40) * 0.09;
+                }
+                let dyed = pbr.material.base_color.rgb;
+                pbr.material.emissive += vec4(dyed * vec3<f32>(1.07, 1.0, 0.89) * through * k, 0.0);
+            }
+            // Крашеный пол, плитка и лак ловят свет окна.
+            let gloss = 1.0 - clamp(rough, 0.0, 1.0);
+            if gloss > 0.3 {
+                let r_dir = reflect(-pbr.V, pbr.N);
+                let edge = 0.035 + 0.965 * pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 5.0);
+                let far_room = near_at(p, n, r_dir);
+                pbr.material.emissive += vec4(indoors(far_room.rgb, base) * edge * gloss * gloss * far_room.a * nook * k * 1.6, 0.0);
+            }
+        }
+    }
+    @if(GLOW)
+    if abs(f32(layer) - rich.w) < 0.5 && i32(round(in.color.r * 255.0)) % 20 == 3 {
+        // Берёза: белая кора с чёрными чёрточками, у земли тёмная и грубая.
+        let bark = dot(pbr.material.base_color.rgb, vec3(0.30, 0.59, 0.11));
+        let line = smoothstep(0.66, 0.76, noise(vec3(p.x * 3.0, p.y * 13.0, p.z * 3.0))) + smoothstep(0.70, 0.80, noise(vec3(p.x * 2.0, p.y * 2.6, p.z * 2.0)));
+        let white = vec3(0.62, 0.60, 0.55) * (0.75 + 1.2 * bark);
+        pbr.material.base_color = vec4(mix(white, vec3(0.045, 0.04, 0.035), min(line, 1.0) * 0.9), pbr.material.base_color.a);
+    }
+    @if(GLOW)
+    if green {
+        // У каждого дерева и лужайки свой оттенок: рядом стоят тёмное и желтоватое.
+        let own = noise(vec3(p.x * 0.11, 0.0, p.z * 0.11));
+        var hue = mix(vec3(0.84, 0.95, 0.74), vec3(1.12, 1.04, 0.70), own);
+        if abs(f32(layer) - more.x) < 0.5 || abs(f32(layer) - more.y) < 0.5 {
+            // На газоне выгоревшие пятна вперемешку с сочными.
+            let dry = smoothstep(0.52, 0.78, noise(vec3(p.x * 0.55, 3.0, p.z * 0.55)) * 0.7 + noise(vec3(p.x * 2.3, 5.0, p.z * 2.3)) * 0.3);
+            hue = mix(hue, vec3(1.24, 1.0, 0.66), dry * 0.45) * vec3(0.80, 0.76, 0.84);
+        }
+        // Порода дерева записана в остатке от света неба: дуб, липа, берёза, тополь, старое.
+        let kind = i32(round(in.color.r * 255.0)) % 20;
+        if kind == 1 { hue *= vec3(0.80, 0.88, 0.74); }
+        if kind == 3 { hue *= vec3(1.24, 1.12, 0.72); }
+        if kind == 4 { hue *= vec3(0.72, 0.86, 1.05); }
+        if kind == 5 { hue *= vec3(1.42, 1.04, 0.52); }
+        // Живая зелень тусклее, чем кажется: на солнце яркий лист выглядел пластмассовым.
+        let leaf = pbr.material.base_color.rgb * hue;
+        pbr.material.base_color = vec4(mix(vec3(dot(leaf, vec3(0.30, 0.59, 0.11))), leaf, 0.94), pbr.material.base_color.a);
+        pbr.material.emissive = vec4(pbr.material.emissive.rgb * hue, 0.0);
+    }
     if green {
         // Солнце просвечивает сквозь лист.
-        pbr.material.diffuse_transmission = 0.35;
+        pbr.material.diffuse_transmission = 0.42;
         pbr.material.reflectance = vec3(0.18);
     }
 
@@ -301,9 +430,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let high = (0.45 + 0.55 * lights.ambient_color.rgb / max(max(lights.ambient_color.r, lights.ambient_color.g), max(lights.ambient_color.b, 0.0001))) * dot(fog.base_color.rgb, vec3(0.3, 0.5, 0.2)) * 0.62;
         let k = sqrt(saturate(up.y));
         let cloud = 0.85 + 0.3 * noise(vec3(up.xz / (abs(up.y) + 0.25) * 2.0 + p.xz * 0.05, 1.0));
-        // Низко над землёй отражаются дома и заборы, а не небо.
-        let bank = 0.35 + 0.65 * smoothstep(0.02, 0.22, up.y);
-        let shine = edge * pool * smoothstep(0.4, 1.0, sky);
+        // Низко над землёй отражаются дома и деревья, а не небо.
+        let bank = 0.28 + 0.72 * smoothstep(0.1, 0.8, up.y);
+        var shine = edge * pool * smoothstep(0.4, 1.0, sky);
+        @if(TRACE) {
+            // С лучами отражение кладёт wet.wesl, здесь только мокрое дно.
+            shine = 0.0;
+        }
         pbr.material.base_color = vec4(pbr.material.base_color.rgb * (1.0 - shine) * (1.0 - 0.35 * pool), pbr.material.base_color.a);
         pbr.material.emissive += vec4(mix(fog.base_color.rgb, high, k) * cloud * bank * shine, 0.0);
     }
@@ -313,13 +446,49 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let edge = pow(1.0 - max(dot(pbr.N, pbr.V), 0.0), 4.0);
         let up = reflect(-pbr.V, pbr.N);
         let cloud = 0.75 + 0.5 * noise(vec3(up.xz / (abs(up.y) + 0.25) * 2.0 + p.xz * 0.05, 1.0));
-        let shine = clamp(edge * 0.85 + 0.05, 0.0, 1.0) * smoothstep(0.4, 1.0, sky) * cloud;
-        pbr.material.emissive += vec4(fog.base_color.rgb * shine * (1.0 - 0.4 * air.y), 0.0);
+        var shine = clamp(edge * 0.85 + 0.05, 0.0, 1.0) * smoothstep(0.4, 1.0, sky) * cloud;
+        var over = fog.base_color.rgb * (1.0 - 0.4 * air.y);
+        @if(TRACE) {
+            // В окне улица напротив. Стёкла чуть неровные, у каждого свой наклон.
+            shine = clamp(edge * 0.9 + 0.12, 0.0, 1.0) * smoothstep(0.4, 1.0, sky);
+            let pane = floor(p * 0.999 - n * 0.1);
+            let bend = (vec3(noise(pane * 1.7 + p * 0.35), noise(pane * 2.3 + 5.0), noise(pane * 1.9 + p * 0.31 + 9.0)) - 0.5) * 0.02;
+            let out_n = normalize(pbr.world_normal + bend);
+            let away = distance(p, view.world_position.xyz);
+            over = reflected(p + pbr.world_normal * 0.03, reflect(-pbr.V, out_n), cone() * away, 0.004, 56);
+        }
+        pbr.material.emissive += vec4(over * shine, 0.0);
         pbr.material.base_color.a = max(pbr.material.base_color.a, shine);
     }
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
+    @if(GLOW) {
+        // Дальше карты теней тень солнца находит луч по сетке.
+        let edge = lights.directional_lights[0].cascades[max(lights.directional_lights[0].num_cascades, 1u) - 1u].far_bound;
+        let l = lights.directional_lights[0].direction_to_light;
+        var lit = shaded(p);
+        if -dot(vec4(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), in.world_position) > edge && dot(n, l) > 0.0 && sky > 0.4 {
+            lit *= sunlit(p + n * 0.06, l, 300.0, 48);
+        }
+        if lit < 0.999 {
+            let dim = pbr.material.base_color.rgb * lights.ambient_color.rgb * pbr.diffuse_occlusion * 0.46 * view.exposure + pbr.material.emissive.rgb;
+            out.color = vec4(mix(min(dim, out.color.rgb), out.color.rgb, lit), out.color.a);
+        }
+    }
     out.color = main_pass_post_lighting_processing(pbr, out.color);
+    @if(TRACE) {
+        if (pbr.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS) != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND {
+            // Сколько здесь блестит, узнает wet.wesl: числа там же.
+            out.color.a = 1.0;
+            if pool > 0.004 {
+                out.color.a = 0.3 * (1.0 - pool);
+            } else if paint > 0.0 {
+                out.color.a = 0.5 - 0.2 * paint * (1.0 - 0.7 * smoothstep(0.3, 0.7, rough));
+            } else if damp > 0.0 {
+                out.color.a = 1.0 - 0.4 * damp;
+            }
+        }
+    }
     return out;
 }

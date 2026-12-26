@@ -1,7 +1,6 @@
 //! Передача по улью: тело заметило шум, след или труп и через `Tuning::send` секунд об этом знает весь улей.
 //! Убитое раньше тело ничего не передаст, а след или труп останется лежать для других.
 use crate::*;
-use lang::t;
 
 /// Что тело сейчас передаёт.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -12,7 +11,7 @@ pub(crate) enum News {
     Door(Cell),
     Box(Cell),
     Clue(Clue, Cell),
-    Car,
+    Work(Cell),
     /// Номер мёртвого тела.
     Corpse(usize),
 }
@@ -61,11 +60,11 @@ impl Horde {
                 }
                 News::Door(c) => {
                     self.traces.doors.retain(|d| *d != c);
-                    env.events.push(Event::Trace { g, at: c, what: t!("trace.door").into() });
+                    env.events.push(Event::Trace { g, at: c, what: "открытая дверь, улей такие закрывает".into() });
                 }
                 News::Box(c) => {
                     self.traces.boxes.retain(|d| *d != c);
-                    env.events.push(Event::Trace { g, at: c, what: t!("trace.box").into() });
+                    env.events.push(Event::Trace { g, at: c, what: "выпотрошенный ящик".into() });
                 }
                 News::Clue(kind, c) => {
                     let marks = &mut self.traces.marks;
@@ -74,7 +73,7 @@ impl Horde {
                     marks.retain(|m| m.kind != kind || m.at != c && (kind != Clue::Blood || m.t > t || dist(mid(m.at), mid(c)) > TRAIL));
                     env.events.push(Event::Trace { g, at: c, what: kind.name().into() });
                 }
-                News::Car => env.events.push(Event::Trace { g, at: env.city.car, what: t!("trace.car").into() }),
+                News::Work(at) => env.events.push(Event::Trace { g, at, what: if at == env.city.car { "машина, которую кто-то чинит" } else { "самолёт, который кто-то готовит к вылету" }.into() }),
                 News::Corpse(i) => {
                     let b = &mut self.bodies[i];
                     if b.missed {
@@ -97,7 +96,7 @@ impl Horde {
             .bodies
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.mode == Mode::Duty && !matches!(self.groups[b.group].task, Task::Ambush))
+            .filter(|(_, b)| b.mode == Mode::Duty && !b.asleep && !matches!(self.groups[b.group].task, Task::Ambush))
             .map(|(i, b)| (dist(b.p, p), i))
             .filter(|b| b.0 < radius)
             .collect();

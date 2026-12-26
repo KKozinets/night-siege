@@ -1,0 +1,181 @@
+Все записи звуков и инструментов переданы в общественное достояние: Creative Commons Zero 1.0,
+https://creativecommons.org/publicdomain/zero/1.0/. Указывать авторов эта лицензия не требует, но вот они.
+Вырезает и сводит записи tools/sounds/build.py, полный список файлов — tools/sounds/sources.txt.
+
+Наборы с OpenGameArt, взяты из зеркала https://github.com/zuujis-cc0
+  100-cc0-metal-and-wood-sfx
+  100-cc0-sfx
+  15-vocal-male-strainhurtpainjump-sounds
+  2-gun-reloads
+  20-rustles-dry-leaves
+  35-wooden-crackshitsdestructions
+  37-hitspunches
+  4-dry-snow-steps
+  40-wet-towel-clubpoundhitattack-sounds
+  75-cc0-breaking-falling-hit-sfx
+  9-wet-snow-steps
+  button-click-sound-effect-cc0public-domain
+  dog-sounds
+  door-open-door-close-set
+  fleshy-bone-breaksnap-sfx
+  gun-reload-sound-effects
+  gun-reload-sounds
+  gunshots
+  handgun-reload-sound-effect
+  hollywood-style-pistol-silencer-sound-effect
+  liquid-bottle-drink-set
+  metal-impact-sounds
+  scorchers-foley-sounds
+  shotgun-reload-sound-effects
+  swish-bamboo-stick-weapon-swhoshes
+  the-free-firearm-sound-library
+  undead-moans
+  zombie-moans
+  zombie-moans-01-by-emopreben
+  zombie-skeleton-monster-voice-effects
+  zombies-sound-pack
+  zomby-sfx-pack
+
+Отдельные записи с Freesound, взяты из набора FSD50K (https://huggingface.co/datasets/Fhrozen/FSD50k)
+  14262 — xyzr_kx, «alarm_clock.wav»
+  48980 — Lunardrive, «Metal Door Slam_SoundSmith.wav»
+  81265 — ra_gun, «FX-metal cissor w_spring-090720.wav»
+  101733 — helenacm, «chopping_meat.wav»
+  132929 — CkSned, «Explosion and Rubble/Debris»
+  144890 — Adam_N, «Crack_of_branch.wav»
+  144945 — Adam_N, «Crack_of_branch_2.wav»
+  145362 — kleanthism, «KleAudio_CrackingBone3_msST.wav»
+  150981 — soundingoffagain, «caralarm.wav»
+  156578 — SpliceSound, «Picture frame dropped on wood floor, shatters.wav»
+  156602 — davidkyoku, «Door being closed»
+  159645 — rightpurdy, «CHAIR,_WOODEN_SQUEAKS2.wav»
+  164472 — Adam_N, «Crack of branch 3.wav»
+  164494 — Adam_N, «Creak_floorboard 01.wav»
+  173600 — gevaroy, «024.wav»
+  173601 — gevaroy, «021.wav»
+  173608 — gevaroy, «015.wav»
+  173611 — gevaroy, «013.wav»
+  184723 — qubodup, «Plane Loop.flac»
+  186959 — ReadeOnly, «engine_start.wav»
+  187136 — 000600, «BodyFall.wav»
+  193759 — nanity05, «Zombie»
+  196718 — PaulMorek, «SZ_Zombies_04.wav»
+  196720 — PaulMorek, «SZ_Zombies_02.wav»
+  196721 — PaulMorek, «SZ_Zombies_01.wav»
+  196723 — PaulMorek, «SZ_Zombies_05.wav»
+  209772 — Johnnyfarmer, «Metal Boom»
+  219303 — laurenmartin236, «running on metal.wav»
+  220281 — michaeljblake, «Crickets.wav»
+  221650 — abbahoot, «Footstep Drag Indoors .wav»
+  234235 — ProductionNow, «Small Bones Breaking.wav»
+  237409 — squareal, «Thunder 02»
+  240365 — mariiao2, «9_veryheavybreath.wav»
+  240793 — greenvwbeetle, «Thunder 1»
+  245410 — Spankous, «breaking glass.wav»
+  245704 — TicAshfield, «Birdsong 01 (Carmarthen).aif»
+  249158 — MHockett, «SplittingWood.wav»
+  249911 — hintringer, «footsteps in a water puddle»
+  249930 — hintringer, «running through a puddle»
+  250094 — trouxel, «Corbeau 2.wav»
+  250095 — trouxel, «Corbeau 1.wav»
+  253953 — Yoyodaman234, «Thunder 1»
+  254866 — blukotek, «swish twig.wav»
+  257926 — Kane53126, «Bones Crack.wav»
+  259547 — nicktermer, «Knife jab to steel.wav»
+  259559 — nicktermer, «knife stabs.wav»
+  264135 — Reitanna, «creak10.wav»
+  264154 — Reitanna, «creak8.wav»
+  269483 — editor_adp, «Chop Hard and Withdraw»
+  269484 — editor_adp, «Chopping»
+  271925 — sturmankin, «carpet_11a_sneakers_walk.wav»
+  272547 — sturmankin, «lino_11c_sneakers_run.wav»
+  273102 — sturmankin, «paving_01c_barefeet_run.wav»
+  273115 — sturmankin, «paving_11c_sneakers_run.wav»
+  273116 — sturmankin, «paving_17c_boots_run.wav»
+  273384 — sturmankin, «wood_10b_startassneakers_shuffle.wav»
+  273406 — sturmankin, «wood_11c_sneakers_run.wav»
+  278925 — sturmankin, «soil_11c_sneakers_run.wav»
+  317478 — Drkvixn91, «Breathless Panting_2»
+  319231 — worthahep88, «Stick Snap 1.wav»
+  321139 — jsbarrett, «Breaking glass»
+  326782 — JohnBuhr, «Sword_Clash (12).wav»
+  326795 — JohnBuhr, «Sword_Clash (46).wav»
+  326800 — JohnBuhr, «Sword_Clash (50).wav»
+  326848 — JohnBuhr, «Sword_Clash (40).wav»
+  328615 — Sandermotions, «Diesel engine 1.WAV»
+  328729 — ivolipa, «Dog_Bark.wav»
+  334683 — Yoyodaman234, «Metal Shed Door Close 1»
+  337233 — Anthousai, «bullet shells - single - consolidated.wav»
+  340496 — mickyman5000, «Metallic_Barrel_Hits_Various.wav»
+  340533 — mickyman5000, «Metallic_Barrel_Hits_Various_2.wav»
+  341947 — Qwirkie, «Thunder indoor 2.wav»
+  343920 — Reitanna, «running pant.wav»
+  346318 — nielstii, «raven x3»
+  346692 — Adam_N, «Body fall_04.wav»
+  346693 — Adam_N, «Body fall_03.wav»
+  346694 — Adam_N, «Body fall_02.wav»
+  346695 — Adam_N, «Body fall_01.wav»
+  366086 — benjaminharveydesign, «Huge Explosion Part 3 - Long Crash»
+  367622 — FxKid2, «Explosion with Debris.wav»
+  377337 — xSylviaMoonx, «Zombie Breathing Groan»
+  378296 — 13GPanska_Langerova_Lucie, «destruction_chopping wood.wav»
+  380488 — Pinball_Wiz, «Sword Swipes»
+  386222 — ldezem, «Wood - Chopping 4»
+  386223 — ldezem, «Wood - Chopping 1»
+  386224 — ldezem, «Wood - Chopping 1 snappy»
+  386379 — ldezem, «Torch - Ignite flame on»
+  387957 — giddster, «Metal sound 9 (knife unsheathed)»
+  388329 — morganpurkis, «Explosion.wav»
+  388572 — totalcult, «Crinkly Bag.wav»
+  389656 — TylerAM, «Dripping water; close.wav»
+  389742 — BoredtoInsanity, «Birds! Clean.wav»
+  390124 — XPLOman, «Door Creak 01»
+  394070 — sophoclesarvanitis, «thunder2.aif»
+  394178 — saturdaysoundguy, «Longbow Release 1.wav»
+  394180 — saturdaysoundguy, «Arrow Loose and Flyby»
+  394185 — saturdaysoundguy, «Arrow  Loose.wav»
+  394877 — deleted_user_6479820, «Single Clean Light Sword Whoosh»
+  395264 — deleted_user_6479820, «Sword Movement Single 3»
+  395265 — deleted_user_6479820, «Sword Movement Single 2»
+  395266 — deleted_user_6479820, «Sword Movement Single 1»
+  395423 — ihitokage, «Bone break/crack 4»
+  395937 — BlindRainGames, «rain01.wav»
+  396429 — SoundEffEcks, «ClothingEquip.mp3»
+  398430 — NaturesTemper, «Wolf howl»
+  398734 — Anthousai, «owl.wav»
+  398778 — Anthousai, «footsteps - gravel 01.wav»
+  399184 — genel, «wolf1.wav»
+  400414 — speedyrce, «oheň kamna.wav»
+  400866 — eardeer, «metallic thumps.wav»
+  407013 — erothebest, «Wind_Arctic_Storm_Breeze-001.wav»
+  412857 — SoundsForHim, «Banging on a door.MP3»
+  413544 — tec studios, «Dog bark.wav»
+  414064 — dr19, «Distant Thunder isolated.wav»
+  414848 — Link-Boy, «metal bang.mp3»
+  416286 — Fugeni, «Rummaging through Pockets.wav»
+  418009 — derjuli, «Dripping Faucet 2»
+  418016 — derjuli, «Dripping Faucet 3»
+  419928 — 14FPanskaSilovsky_Petr, «Chopping wood.wav»
+  420054 — 14FPanskaPavlik_Filip, «hammering into wood.wav»
+  420105 — 14F_Panska_Dittrichova_Diana, «01_hammering_the_nail.wav»
+  422639 — trullilulli, «SFX Event: Door Bang Two»
+  422640 — trullilulli, «SFX Event: Door Bang One»
+  422743 — KieranKeegan, «Footsteps_Gravel_1.wav»
+  422747 — KieranKeegan, «Footsteps_Gravel_3.wav»
+  422758 — KieranKeegan, «Footsteps_Gravel_4.wav»
+  422851 — IPaddeh, «Fire_Crackle_01.wav»
+  422859 — ciaranm758, «WindBlowing.wav»
+  426229 — derjuli, «zombie breath»
+  427417 — s-light, «Thunder big (wav)»
+  428679 — ClaudeDebussy, «Single cricket up close»
+  429148 — cazadordoblekatana, «23-TakingKnifeOut.wav»
+  429156 — isbeorn, «great_tit.wav»
+  430702 — juanj105, «47. Jarrón rompiendose.wav»
+  431822 — moosegravy, «Distant shotgun 1.wav»
+  431827 — moosegravy, «Very distant shot2.wav»
+  431828 — moosegravy, «Very distant shot.wav»
+  433614 — GustavoGE, «Lluvia_interior.wav»
+  434344 — draftcraft, «Buzzing old fridge»
+
+Музыка: темы меню и финала написаны для игры (tools/music), играют их инструменты из VSCO 2 Community Edition
+(Versilian Studios, https://github.com/sgossner/VSCO-2-CE). Из них же ноты тревоги и погони, файлы kit-*.ogg.

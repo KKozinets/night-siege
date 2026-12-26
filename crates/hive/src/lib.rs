@@ -13,9 +13,10 @@ mod models;
 mod orders;
 pub mod play;
 mod report;
+mod rush;
+pub mod skill;
 mod view;
 
-use lang::t;
 pub use asks::{Desk, tools};
 pub use brief::{SQ, briefing, spot, square};
 pub use builtin::Builtin;
@@ -23,9 +24,9 @@ pub use habits::{Habits, Lair};
 pub use know::{Contact, Field, Heard, Knowledge, Mark, RUN, STEP, Site, center, flat};
 pub use link::{Answer, Files, Limit, Model, Spend, Usage};
 pub use models::{Claude, Local, PORTS};
-pub use orders::{Act, Exit, Order, Reply, schema, ways};
+pub use orders::{Act, Exit, Order, Reply, command, schema, ways};
 pub use report::{Memory, report};
-pub use view::{Pack, View};
+pub use view::{Engine, Pack, View};
 
 use asks::{CALM, HURRY, Town};
 use horde::Event;
@@ -50,12 +51,16 @@ const LOCAL_QUIET: f32 = 8.0;
 #[derive(Serialize, Deserialize)]
 pub struct Mind {
     pub know: Knowledge,
-    builtin: Builtin,
+    pub builtin: Builtin,
     #[serde(skip)]
     line: Option<Line>,
     pub thought: String,
     pub notes: String,
     pub voice: Option<String>,
+    /// Улей научился новому приёму: это нужно сказать всем игрокам, где бы они ни были.
+    pub lesson: Option<String>,
+    /// Ступень умения, о которой уже сказано.
+    skill: u32,
     /// Кто принял последнее решение.
     pub author: String,
     /// Не пусто, если модель не отвечает или её нельзя больше спрашивать.
@@ -104,12 +109,14 @@ impl Mind {
         know.t = (g.time - 60.0).max(0.0).floor();
         Mind {
             know,
-            builtin: Builtin::default(),
+            builtin: Builtin::new(g.setup.seed),
             line: None,
             thought: String::new(),
             notes: String::new(),
             voice: None,
-            author: t!("fail.builtin").into(),
+            lesson: None,
+            skill: View::new(g).skill,
+            author: BUILTIN.into(),
             error: String::new(),
             limit: Limit::default(),
             spend: Spend::default(),
@@ -134,7 +141,7 @@ impl Mind {
 
     /// Улей под управлением модели; встроенный разум остаётся резервом.
     pub fn with_model(g: &Game, model: Box<dyn Model>) -> Self {
-        let brief = briefing(&g.c, g.players.len(), g.setup.escape);
+        let brief = briefing(&g.c, g.players.len(), g.setup.aim);
         Mind { line: Some(Line::new(model, brief)), ..Self::new(g) }
     }
 
@@ -146,20 +153,20 @@ impl Mind {
     /// Улей загруженной партии. model — кто им управляет теперь, None — встроенный разум.
     /// Ответа, которого ждали при сохранении, уже не будет: донесение уйдёт заново.
     pub fn restore(g: &Game, model: Option<Box<dyn Model>>, block: &[u8]) -> Result<Self, String> {
-        let bad = |_| t!("fail.memory_broken").to_string();
+        let bad = |_| "память улья в сохранении испорчена".to_string();
         let (format, rest): (u32, &[u8]) = postcard::take_from_bytes(block).map_err(bad)?;
         if format != FORMAT {
-            return Err(t!("fail.memory_version").into());
+            return Err("память улья сохранена другой версией игры".into());
         }
         let mut m: Mind = postcard::from_bytes(rest).map_err(bad)?;
         m.know.restore(Knowledge::new(&g.c, &g.nav), g.players.len())?;
         if m.jobs.len() > g.horde.groups.len() || !m.builtin.fits(m.know.sites.len(), g.c.bridges.len()) {
-            return Err(t!("fail.memory_party").into());
+            return Err("память улья не подходит к этой партии".into());
         }
         if m.sent > 0 || m.asked {
             (m.sent, m.asked, m.last) = (0, false, None);
         }
-        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.escape)));
+        m.line = model.map(|model| Line::new(model, briefing(&g.c, g.players.len(), g.setup.aim)));
         Ok(m)
     }
 
@@ -194,12 +201,19 @@ impl Mind {
             self.events.extend(events.into_iter().map(|e| (g.time, e)));
         }
         self.listen(g);
-        if self.alone() && due(g.time, self.thinking, if self.urgent.1 { LOCAL_URGENT } else { LOCAL_QUIET }) {
+        // К самолёту стаи ведёт встроенный разум: ждать ответа модели некогда.
+        let engine = g.story.motor;
+        if (self.alone() || engine) && due(g.time, self.thinking, if self.urgent.1 || engine { LOCAL_URGENT } else { LOCAL_QUIET }) {
             self.thinking = Some(g.time);
             self.urgent.1 = false;
             let r = self.builtin.think(&View::new(g), &self.know, &self.jobs);
             self.turns.1 += 1;
-            self.author = t!("fail.builtin").into();
+            let skill = View::new(g).skill;
+            if skill > self.skill {
+                self.skill = skill;
+                self.lesson = skill::lesson(skill).map(|k| k.code(&[]));
+            }
+            self.author = BUILTIN.into();
             self.obey(g, r);
         }
         self.tell(g);
@@ -232,7 +246,7 @@ impl Mind {
                 // Донесение отменено, решать будет встроенный разум, и сразу.
                 self.fails += 1;
                 self.thinking = None;
-                self.refused.push(t!("fail.lost_answer", e));
+                self.refused.push(format!("прошлый ответ пропал: {e}"));
                 let extra = self.refused.len().saturating_sub(8);
                 self.refused.drain(..extra);
                 self.error = e;
@@ -244,6 +258,9 @@ impl Mind {
 
     /// Отправить донесение, если пора.
     fn tell(&mut self, g: &Game) {
+        if g.story.motor {
+            return;
+        }
         let idle = g.horde.groups.iter().filter(|g| g.arrived).count() * 4 > g.horde.groups.len();
         let gap = if self.fails >= FAILS {
             PROBE
@@ -267,7 +284,7 @@ impl Mind {
             return;
         }
         if self.limit.reached(&self.spend) {
-            self.error = t!("fail.limit", spent = self.spend.text());
+            self.error = format!("лимит модели на партию исчерпан: {}", self.spend.text());
             return;
         }
         self.n += 1;
@@ -320,8 +337,9 @@ impl Mind {
     }
 }
 
+const BUILTIN: &str = "встроенный разум";
 /// Раскладка памяти в сохранении. Поднимается, когда меняются поля `Mind` и всего вложенного.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 6;
 
 fn due(now: f32, last: Option<f32>, gap: f32) -> bool {
     last.is_none_or(|t| now - t >= gap)

@@ -4,7 +4,7 @@
 use crate::{Client, DT};
 use sim::bot::{Bot, Drive};
 use sim::scout::{Scout, Style};
-use sim::{Game, Input, Item, Mode, Rules, Setup};
+use sim::{Game, Input, Mode, Rules, Setup};
 use world::*;
 
 enum Head {
@@ -50,9 +50,9 @@ impl Puppet {
     pub fn input(&mut self, c: &Client, dt: f32) -> Input {
         let v = c.view();
         self.left -= dt;
-        if self.left > 0.0 || !v.me.up() || v.summary.is_some() {
+        if self.left > 0.0 || !v.me.up() || v.summary.is_some() || v.flight.is_some() {
             // Между решениями нажатия не повторяются.
-            return Input { press: false, throw: false, board: false, jump: false, item: None, sleep: false, drop: None, scrap: None, reload: false, trigger: false, ..self.last };
+            return Input { press: false, throw: false, board: false, jump: false, item: None, sleep: false, drop: None, scrap: None, reload: false, trigger: false, switch: false, ..self.last };
         }
         self.left += DT;
         let g = &mut *self.game;
@@ -138,7 +138,7 @@ impl Medic {
     pub fn drive(&mut self, g: &Game, k: usize, dt: f32) -> Option<Input> {
         let me = &g.players[k];
         let mate = (0..g.players.len()).filter(|m| *m != k && g.players[*m].fallen.is_some() && g.players[*m].away.is_none()).min_by(|a, b| dist(g.players[*a].p, me.p).total_cmp(&dist(g.players[*b].p, me.p)));
-        let Some(m) = mate.filter(|_| me.up() && me.asleep.is_none() && me.has(Item::Bandage) + me.has(Item::Medkit) > 0) else {
+        let Some(m) = mate.filter(|_| me.up() && me.asleep.is_none()).filter(|m| g.revive_with(k, *m).is_some()) else {
             self.to = None;
             return None;
         };
@@ -181,8 +181,10 @@ impl Medic {
             }
             self.stuck += dt;
             let ahead = g.target(k).map(|t| t.1);
-            let press = ahead == Some(B::Door) && self.stuck > 0.3 && self.stuck % 0.5 < dt;
-            return Some(Input { go: [0.0, 1.0], run: true, jump: self.stuck > 1.0 && self.stuck % 1.0 < dt, press, ..look([t[0], e[1], t[2]]) });
+            let press = ahead.is_some_and(B::latched) && self.stuck > 0.3 && self.stuck % 0.5 < dt;
+            let to = look([t[0], e[1], t[2]]);
+            let jump = sim::hop(me, &g.c.w, to.yaw) || self.stuck > 1.0 && self.stuck % 1.0 < dt;
+            return Some(Input { go: [0.0, 1.0], run: true, jump, press, ..to });
         }
         // Дорога кончилась рядом: последний шаг прямо к нему.
         (dist(p, me.p) < 3.0).then_some(Input { go: [0.0, 1.0], ..near })

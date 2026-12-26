@@ -6,61 +6,93 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
+mod afar;
+mod airfield;
 mod arms;
+mod beams;
+mod belt;
 mod blocks;
 mod bodies;
 mod canvas;
 mod cars;
 mod chunks;
+mod clip;
 #[cfg(feature = "dev")]
 mod debug;
 mod decor;
+mod din;
 mod drag;
+mod dust;
 mod echo;
 mod effects;
 mod figure;
+mod film;
+mod finale;
 mod fittings;
 mod signs;
+mod roar;
 mod guide;
+mod hands;
+mod grain;
 mod home;
+mod horizon;
+mod hull;
 mod hud;
 mod icons;
 mod input;
 mod keeper;
 mod keys;
 mod kit;
+mod list;
+mod litter;
 mod lobby;
 mod logbook;
 mod look;
 mod map;
+mod marks;
 mod measure;
 mod menu;
+mod meter;
 mod mesher;
+mod mist;
+mod motion;
 mod music;
 mod plan;
+mod plane;
 mod player;
 mod props;
 mod quality;
+mod quest;
 mod relief;
+mod rig;
+mod rebound;
 mod screens;
 mod sculpt;
 mod session;
 mod settings;
+mod shade;
 mod shapes;
 mod shore;
 mod shot;
 mod sky;
+mod storm;
 mod sound;
+mod tape;
+mod squeeze;
+mod sward;
 mod textures;
 mod touch;
+mod trace;
 mod trim;
 mod ui;
+mod usage;
 mod voice;
 mod water;
 mod weather;
 
 use bevy::{
     app::AppExit,
+    image::{CompressedImageFormatSupport, CompressedImageFormats},
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
     window::{CursorGrabMode, CursorOptions, PresentMode},
@@ -93,7 +125,7 @@ struct Loading {
     paint: Option<Task<(Image, Image)>>,
 }
 
-fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>) {
+fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut<Menu>, mut lobby: ResMut<Lobby>, mut next: ResMut<NextState<Phase>>, looks: Option<Res<Looks>>, card: Option<Res<CompressedImageFormatSupport>>) {
     let (pool, setup) = (AsyncComputeTaskPool::get(), menu.setup);
     info!("город {}", setup.seed);
     if l.auto {
@@ -107,7 +139,8 @@ fn load(quality: Res<quality::Quality>, mut l: ResMut<Loading>, mut menu: ResMut
     // Текстуры рисуются один раз и ещё раз, если сменилась их подробность.
     let (side, rich) = (quality.texels(), quality.rich());
     if looks.is_none_or(|l| (l.side, l.rich) != (side, rich)) {
-        l.paint = Some(pool.spawn(async move { textures::paint_all(side) }));
+        let pack = card.is_some_and(|c| c.0.contains(CompressedImageFormats::BC));
+        l.paint = Some(pool.spawn(async move { textures::paint_all(side, pack) }));
     }
 }
 
@@ -162,7 +195,7 @@ fn capture(screen: Res<Screen>, curtain: Query<(), With<canvas::Curtain>>, s: Op
         }
     }
     // Одиночная партия на паузе стоит. Пока строится город, время тоже не копится.
-    let still = playing && (hidden || matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings)) && s.as_ref().is_some_and(|s| s.pausable());
+    let still = playing && (hidden || matches!(*screen, Screen::Pause | Screen::Help | Screen::Settings | Screen::Letter)) && s.as_ref().is_some_and(|s| s.pausable());
     if still != time.is_paused() {
         if still { time.pause() } else { time.unpause() }
         if let Some(mut s) = s {
@@ -181,12 +214,13 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    let auto = !args.shots.is_empty();
+    // Финальную сцену показывают без сервера: партия стоит, пока она идёт.
+    let auto = !args.shots.is_empty() || args.reel.is_some();
     if !auto {
         logbook::watch();
     }
     // С номером города в командной строке партия начинается сразу, без него — с настроек и случайного города.
-    let ready = args.seed.is_some() && !auto || args.shots.first().is_some_and(|s| !s.menu());
+    let ready = args.reel.is_some() || args.seed.is_some() && !auto || args.shots.first().is_some_and(|s| !s.menu());
     let seed = args.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() % 1_000_000));
     let window = Window { title: "Night Siege".into(), resolution: args.size.into(), present_mode: if args.shots.iter().any(shot::Shot::timed) { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync }, ..default() };
     let mut app = App::new();
@@ -195,6 +229,18 @@ fn main() -> AppExit {
         log.custom_layer = logbook::layer;
     }
     let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(log);
+    // Осторожное рисование для Mali и после вылета: его включает android/java/night/siege/Game.java, на компьютере — переменная.
+    // Драйвер Mali падает, когда шейдеры собирают два потока сразу, поэтому фоновый поток один. Список мешей готовит
+    // процессор, а не вычислительный шейдер: этот путь у Bevy для старых видеокарт.
+    let plain = std::env::var_os("NIGHT_SIEGE_PLAIN").is_some();
+    let plugins = if !plain {
+        plugins
+    } else {
+        use bevy::app::{TaskPoolOptions, TaskPoolPlugin};
+        let mut o = TaskPoolOptions::default();
+        o.async_compute.max_threads = 1;
+        plugins.set(TaskPoolPlugin { task_pool_options: o })
+    };
     // Драйверы телефонов заявляют больше, чем выдерживают: просим только то, без чего картинки не будет.
     canvas::AS_PHONE.store(args.phone, std::sync::atomic::Ordering::Relaxed);
     let plugins = if !canvas::phone() {
@@ -207,7 +253,16 @@ fn main() -> AppExit {
         let gpu = WgpuSettings { disabled_features: Some(F::all() - plain), memory_hints: MemoryHints::MemoryUsage, ..default() };
         plugins.set(RenderPlugin { render_creation: RenderCreation::Automatic(Box::new(gpu)), ..default() })
     };
-    app.add_plugins(plugins)
+    app.add_plugins(plugins);
+    if plain {
+        use bevy::render::{RenderApp, RenderStartup, batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport}, init_gpu_resource};
+        let none = || GpuPreprocessingSupport { max_supported_mode: GpuPreprocessingMode::None };
+        let r = app.sub_app_mut(RenderApp);
+        // Bevy смотрит на это дважды: когда заводит системы и когда получает видеокарту, и второй раз решает заново.
+        r.insert_resource(none());
+        r.add_systems(RenderStartup, (move |mut s: ResMut<GpuPreprocessingSupport>| *s = none()).after(init_gpu_resource::<GpuPreprocessingSupport>));
+    }
+    app
         .insert_resource({
             let mut menu = Menu::new(seed);
             menu.setup.size = args.town;
@@ -218,16 +273,21 @@ fn main() -> AppExit {
         .init_resource::<Captured>()
         .insert_state(if ready { Phase::Loading } else { Phase::Menu })
         .insert_resource(args.quality)
-        .add_plugins(((quality::plugin, canvas::plugin), look::plugin, chunks::plugin, player::plugin, (sky::plugin, water::plugin), bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
-        .add_plugins(signs::plugin)
-        .insert_resource(settings::Open(args.tab))
+        .add_plugins(((quality::plugin, rig::plugin, canvas::plugin), look::plugin, (chunks::plugin, horizon::plugin), (player::plugin, hands::plugin), (sky::plugin, (mist::plugin, storm::plugin), water::plugin, trace::plugin), bodies::plugin, (props::plugin, effects::plugin, weather::plugin, fittings::plugin), (ui::plugin, settings::plugin), (menu::plugin, lobby::plugin), hud::plugin, (screens::plugin, drag::plugin, map::plugin), (sound::plugin, music::plugin), keys::plugin, shot::plugin(args.shots)))
+        .add_plugins((finale::plugin, signs::plugin, marks::plugin, list::plugin, dust::plugin, din::plugin, meter::plugin, plane::plugin, airfield::plugin, shade::plugin, beams::plugin, rebound::plugin))
+        .insert_resource(settings::Open(args.tab, args.more))
         .add_plugins(touch::plugin(args.touch, args.notch))
         .add_systems(OnEnter(Phase::Loading), load)
         .add_systems(Update, loaded.run_if(in_state(Phase::Loading)));
     #[cfg(feature = "dev")]
     app.add_plugins(debug::plugin);
+    if let Some(from) = args.reel {
+        app.insert_resource(finale::Reel { from });
+    }
     if auto {
-        app.insert_resource(settings::Settings::silent());
+        if args.reel.is_none() {
+            app.insert_resource(settings::Settings::silent());
+        }
     } else {
         app.add_plugins(logbook::plugin);
         app.add_systems(PreUpdate, (capture, input::gather, lobby::play.run_if(in_state(Phase::Play)), lobby::drive.run_if(not(in_state(Phase::Play)))).chain().after(bevy::input::InputSystems));

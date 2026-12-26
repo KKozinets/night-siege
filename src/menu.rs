@@ -159,20 +159,20 @@ pub fn open(mut commands: Commands, f: Res<Fonts>, mut menu: ResMut<Menu>, (back
                 // Там же, где на других страницах «Назад».
                 p.spawn(item(&f, t!("menu.quit"), 28.0, Press::Quit)).insert(framed(Node { position_type: PositionType::Absolute, right: px(24), top: px(16), width: px(190), height: px(84), ..default() }));
             }
-            // Под пальцы пункты выше, и шестой в один столбец не встаёт.
-            let tall = f.pick(auto(), px(4.0 * TAP + 24.0));
+            // Под пальцы пункты выше, и шестой в один столбец не встаёт. Четыре встают впритык, пара точек — на округление.
+            let tall = f.pick(auto(), px(4.0 * TAP + 26.0));
             p.spawn((Doors, Node { height: tall, flex_wrap: f.pick(FlexWrap::NoWrap, FlexWrap::Wrap), align_content: AlignContent::FlexStart, column_gap: px(96), row_gap: px(f.pick(26.0, 8.0)), ..low(&f) }));
         });
         p.spawn((Page::Saves, Inset, full())).with_children(|p| {
             p.spawn(title(&f, t!("menu.saves_title")));
-            p.spawn((Saved, Scroll, Node { width: px(f.pick(1500.0, 1344.0)), height: px(f.pick(700.0, 520.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(24.0, 8.0)), overflow: Overflow::scroll_y(), ..at(f.left(), f.body()) }));
+            p.spawn((Saved, Scroll, Node { width: px(f.pick(1340.0, 1344.0)), height: px(f.pick(700.0, 520.0)), flex_direction: FlexDirection::Column, row_gap: px(f.pick(24.0, 8.0)), overflow: Overflow::scroll_y(), ..at(f.left(), f.body()) }));
             p.spawn(low(&f)).with_children(|p| {
                 p.spawn((Label::Error, text(&f, "", TEXT, ALARM)));
                 escape(p, &f, t!("menu.back"));
             });
         });
         p.spawn((Page::Help, Inset, full())).with_children(|p| crate::screens::help(p, &f, &icons));
-        p.spawn((Page::Settings, Inset, full())).with_children(|p| crate::settings::sheet(p, &f));
+        p.spawn((Page::Settings, Inset, full())).with_children(|p| crate::settings::sheet(p, &f, Press::Page(Page::Help)));
         p.spawn((Page::Net, Inset, full())).with_children(|p| crate::lobby::search(p, &f, &l));
         p.spawn((Page::Lobby, Inset, full())).with_children(|p| crate::lobby::gathering(p, &f, &menu));
         p.spawn((Page::New, Inset, full())).with_children(|p| {
@@ -248,7 +248,7 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     const SIZE: f32 = 32.0;
     let line = |p: &mut ChildSpawnerCommands, name: &str, fill: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
         p.spawn(Node { align_items: AlignItems::FlexStart, ..row(0.0) }).with_children(|p| {
-            p.spawn(Node { width: px(f.pick(260.0, 230.0)), flex_shrink: 0.0, padding: UiRect::top(px(f.pick(4.0, 26.0))), ..default() }).with_child(text(f, name, TEXT, DIM));
+            p.spawn(Node { width: px(f.pick(260.0, 196.0)), flex_shrink: 0.0, padding: UiRect::top(px(f.pick(4.0, 26.0))), ..default() }).with_child(text(f, name, TEXT, DIM));
             fill(p);
         });
     };
@@ -261,13 +261,13 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
     };
     line(p, t!("menu.mode"), &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
-            choice(p, &[(t!("menu.survive"), Press::Escape(false)), (t!("menu.escape"), Press::Escape(true))]);
+            choice(p, &sim::AIMS.map(|a| (a.name().text(), Press::Aim(a))));
             p.spawn(Node { max_width: px(f.pick(620.0, 460.0)), ..default() }).with_child((Label::Goal, text(f, "", TEXT, DIM)));
         });
     });
     line(p, t!("menu.difficulty"), &mut |p| {
         p.spawn(column(8.0)).with_children(|p| {
-            let names = DIFFICULTIES.map(|d| (menu.rules.modes.level(d).name.as_str(), Press::Level(d)));
+            let names = DIFFICULTIES.map(|d| (menu.rules.modes.level(d).name.text(), Press::Level(d)));
             choice(p, &names);
             p.spawn(Node { max_width: f.pick(auto(), px(460)), ..default() }).with_child((Label::About, text(f, "", TEXT, DIM)));
         });
@@ -317,7 +317,7 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
             Label::Density => format!("{:.0}%", s.density * 100.0),
             Label::About => menu.about(),
             Label::Span => span(s.size),
-            Label::Goal => menu.rules.modes.goal(s.escape).into(),
+            Label::Goal => s.aim.goal().text().into(),
             Label::Error => menu.error.clone().unwrap_or_default(),
             Label::Warning => menu.warning.clone().unwrap_or_default(),
         }));
@@ -326,9 +326,9 @@ fn write(mut commands: Commands, menu: Res<Menu>, mut labels: Query<(&Label, &mu
         let on = match *p {
             Press::Level(d) => d == s.difficulty,
             Press::Size(v) => v == s.size,
-            Press::Escape(v) => v == s.escape,
+            Press::Aim(a) => a == s.aim,
             // Разум отмечает экран настроек: он бывает и на паузе.
-            Press::Think(_) | Press::Tab(_) => continue,
+            Press::Tab(_) => continue,
             _ => false,
         };
         if on && !was {

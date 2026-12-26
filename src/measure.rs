@@ -1,6 +1,8 @@
-//! Замер для `--frames`: сколько чего рисуется и сколько это стоит процессору и видеокарте. В обычной игре не работает.
+//! Замер для `--frames`: сколько чего рисуется и сколько это стоит процессору и видеокарте. В обычной игре включается только
+//! подробным счётчиком FPS, см. `meter`.
 use crate::look::BlockMaterial;
 use bevy::{
+    camera::visibility::{CascadesVisibleEntities, VisibleMeshEntities},
     diagnostic::DiagnosticsStore,
     ecs::system::SystemParam,
     platform::collections::HashSet,
@@ -18,10 +20,51 @@ use std::{
 
 /// Микросекунд работы за последний кадр: партия и сцена, потом подготовка рисования.
 static WORK: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// Что стройка города сделала с прошлого замеренного кадра: по нему видно, отчего кадр вышел долгим.
+#[derive(Clone, Copy)]
+pub enum Did {
+    /// Сеток и граней ушло в видеопамять.
+    Meshes,
+    Quads,
+    /// Столбов и плиток встало на место.
+    Placed,
+    /// Заказано сборок.
+    Asked,
+}
+static DID: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+pub fn tell(what: Did, n: usize) {
+    DID[what as usize].fetch_add(n as u64, Relaxed);
+}
+/// Микросекунд, которые в этом кадре заняла партия боя `--fight`: в игре она идёт в своём потоке.
+static PARTY: AtomicU64 = AtomicU64::new(0);
+pub fn party(ms: f32) {
+    PARTY.store((ms * 1000.0) as u64, Relaxed);
+}
+/// Сколько самых долгих кадров показать.
+const WORST: usize = 8;
 #[derive(Resource)]
 struct Began(Instant);
 #[derive(Resource)]
 struct Half(u64);
+
+/// Миллисекунд работы процессора за последний кадр: сцена и рисование. Они идут в разных потоках одновременно.
+pub fn work() -> [f32; 2] {
+    [0, 1].map(|k| WORK[k].load(Relaxed) as f32 / 1000.0)
+}
+/// Проходы видеокарты и их обычное время, мс, от долгих к коротким. Вложенные в другие проходы не входят.
+pub fn passes(all: &DiagnosticsStore) -> Vec<(String, f32)> {
+    let mut out: Vec<_> = all
+        .iter()
+        .filter_map(|d| {
+            let pass = d.path().as_str().strip_prefix("render/")?.strip_suffix("/elapsed_gpu")?;
+            let mut v: Vec<f64> = d.values().copied().collect();
+            v.sort_by(f64::total_cmp);
+            (!pass.contains('/')).then_some((pass.to_string(), *v.get(v.len() / 2)? as f32))
+        })
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out
+}
 
 /// Всё, из чего складывается отчёт.
 #[derive(SystemParam)]
@@ -30,11 +73,19 @@ pub struct Meter<'w, 's> {
     device: Option<Res<'w, RenderDevice>>,
     blocks: Query<'w, 's, (&'static Mesh3d, &'static ViewVisibility, &'static GlobalTransform, Has<MeshMaterial3d<BlockMaterial>>)>,
     meshes: Option<Res<'w, Assets<Mesh>>>,
+    nodes: Query<'w, 's, &'static InheritedVisibility, With<Node>>,
+    moved: Query<'w, 's, (), Changed<Transform>>,
+    /// Кто попал в карты теней: солнца по ступеням и фонариков.
+    sun: Query<'w, 's, &'static CascadesVisibleEntities>,
+    spots: Query<'w, 's, &'static VisibleMeshEntities, With<SpotLight>>,
     kept: Local<'s, Vec<[f32; 2]>>,
+    /// Когда замерен кадр и что в нём построено.
+    long: Local<'s, Vec<(Instant, [u64; 4])>>,
 }
 impl Meter<'_, '_> {
     /// Запомнить кадр: сколько работал процессор.
     pub fn note(&mut self) {
+        self.long.push((Instant::now(), std::array::from_fn(|k| DID[k].swap(0, Relaxed))));
         self.kept.push([0, 1].map(|k| WORK[k].load(Relaxed) as f32 / 1000.0));
     }
     pub fn report(&mut self, eye: &Camera) -> String {
@@ -48,7 +99,17 @@ impl Meter<'_, '_> {
             v.get(v.len() / 2).copied().unwrap_or(0.0)
         };
         let mut s = format!("замер: видно сеток {}, вызовов около {calls}, столбов {columns}; процессор: сцена {:.2} мс, рисование {:.2} мс", seen.len(), half(0, &self.kept), half(1, &self.kept));
+        // Работа кадра видна по длине этого же и следующего: рисование идёт на кадр позже.
+        let mut long: Vec<_> = self.long.windows(2).enumerate().map(|(k, w)| ((w[1].0 - w[0].0).as_secs_f32() * 1000.0, k, w[0].1, w[1].1, self.kept.get(k + 1).copied().unwrap_or_default())).collect();
+        long.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (ms, k, was, did, cpu) in long.iter().take(WORST) {
+            s += &format!("\nзамер: долгий кадр {k}: {ms:.1} мс, сцена {:.1}, рисование {:.1}; сеток, граней, поставлено, заказано {did:?}, кадром раньше {was:?}", cpu[0], cpu[1]);
+        }
+        let sum = self.long.iter().fold([0; 4], |a, v| std::array::from_fn(|k| a[k] + v.1[k]));
+        s += &format!("\nзамер: за всё время сеток, граней, поставлено, заказано {sum:?}\nзамер");
+        self.long.clear();
         self.kept.clear();
+        s += &format!("; узлов интерфейса {}, из них на виду {}, сдвинуто за кадр {}", self.nodes.iter().len(), self.nodes.iter().filter(|v| v.get()).count(), self.moved.iter().count());
         // Треугольники всего, кроме города: сетки города живут только в видеопамяти.
         if let Some(meshes) = &self.meshes {
             let mut heavy: Vec<(usize, usize)> = vec![];
@@ -60,6 +121,11 @@ impl Meter<'_, '_> {
             }
             heavy.extend(by.values());
             heavy.sort_unstable_by(|a, b| b.cmp(a));
+            // Без города: его граней здесь тоже не видно.
+            let faces = |all: &VisibleMeshEntities| all.entities.iter().filter_map(|e| self.blocks.get(*e).ok()).filter_map(|b| meshes.get(b.0.id())?.try_indices().ok().map(|i| i.len() / 3)).sum::<usize>() / 1000;
+            let sun: Vec<usize> = self.sun.iter().flat_map(|c| c.entities.values()).flatten().map(faces).collect();
+            let spots: Vec<usize> = self.spots.iter().map(faces).filter(|n| *n > 0).collect();
+            s += &format!("; в тенях фигур и вещей, тыс. треугольников: солнце по ступеням {sun:?}, фонарики {spots:?}");
             s += &format!("; фигур и вещей {} тыс. треугольников, самые тяжёлые сетки (треугольников, сколько раз): {:?}", heavy.iter().map(|h| h.0).sum::<usize>() / 1000, &heavy[..heavy.len().min(6)]);
         }
         if let Some(size) = eye.physical_target_size() {
@@ -100,7 +166,7 @@ impl Meter<'_, '_> {
         }
         rows.sort_by(|a, b| b.0.total_cmp(&a.0));
         s += &format!("\nзамер: треугольников {:.0} тыс., точек закрашено {:.0} тыс., видеокарта {gpu:.2} мс", tris / 1000.0, points / 1000.0);
-        for r in rows.iter().take(14) {
+        for r in rows.iter().take(40) {
             s += &format!("\nзамер:   {}", r.1);
         }
         s
@@ -108,9 +174,12 @@ impl Meter<'_, '_> {
 }
 
 pub fn plugin(app: &mut App) {
+    if app.is_plugin_added::<RenderDiagnosticsPlugin>() {
+        return;
+    }
     app.add_plugins((RenderDiagnosticsPlugin, MeshAllocatorDiagnosticPlugin));
     app.insert_resource(Began(Instant::now()));
-    app.add_systems(First, |mut b: ResMut<Began>| b.0 = Instant::now()).add_systems(Last, |b: Res<Began>| WORK[0].store(b.0.elapsed().as_micros() as u64, Relaxed));
+    app.add_systems(First, |mut b: ResMut<Began>| b.0 = Instant::now()).add_systems(Last, |b: Res<Began>| WORK[0].store((b.0.elapsed().as_micros() as u64).saturating_sub(PARTY.swap(0, Relaxed)), Relaxed));
     if let Some(r) = app.get_sub_app_mut(RenderApp) {
         use RenderSystems::{Cleanup, ExtractCommands, PostCleanup, PrepareAssets, PrepareMeshes, PrepareViews, Queue, Specialize};
         // Счёт прерывается на PrepareViews: там кадр ждёт, пока освободится экран.

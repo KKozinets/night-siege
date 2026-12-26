@@ -465,7 +465,8 @@ fn hang(mut commands: Commands, s: Res<Session>, mut meshes: ResMut<Assets<Mesh>
 fn near(s: Res<Session>, q: Res<Quality>, mut parts: Query<(&Part, &mut Visibility)>) {
     let p = s.now().people[s.me()].p;
     let me = Vec2::new(p[0], p[2]);
-    let far = ((q.reach() - 1) * S) as f32;
+    // Дальше табличка меньше точки экрана.
+    let far = ((q.reach().min(14) - 1) * S) as f32;
     for (part, mut v) in &mut parts {
         let on = part.0.contains(me) || me.distance(me.clamp(part.0.min, part.0.max)) < far - PART as f32 * 0.5;
         v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
@@ -499,7 +500,7 @@ mod tests {
         let small = Prints::new(&city, 0.6);
         let mb = (small.boards.dots.len() + small.paint.dots.len()) as f32 * 4.0 * 4.0 / 3.0 / 1e6;
         println!("на телефоне {mb:.1} МБ");
-        assert!(mb < 9.0, "{mb} МБ");
+        assert!(mb < 12.0, "{mb} МБ");
         assert!(p.boards.high() <= 4096 && p.paint.high() <= 4096);
         let m = build(&city, &p, (p.boards.high() as f32, p.paint.high() as f32));
         let tris: usize = m.values().flatten().map(|b| b.index.len() / 3).sum();

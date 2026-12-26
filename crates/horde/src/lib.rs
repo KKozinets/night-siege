@@ -4,6 +4,7 @@
 //! С игрой крейт связан узко: игра каждый кадр даёт список людей (`Human`) и окружение (`Env`),
 //! улей отвечает событиями для разума, вспышками для графики и ударами по людям.
 mod body;
+mod craft;
 mod crowd;
 mod echo;
 mod grow;
@@ -11,19 +12,28 @@ mod lairs;
 mod news;
 mod pack;
 mod path;
+mod plan;
 mod peek;
 mod ring;
 mod save;
+#[cfg(test)]
+mod scenes;
 mod sense;
+mod sleep;
 mod tuning;
+mod ways;
 
 pub use body::{Body, Mode, Side};
+pub use craft::{CRAFTS, Craft, Crafts};
 pub use echo::{Act, Acts, Hearing, Marks, Muffle};
-use lang::t;
 pub use pack::{Group, Order, Task};
 pub use path::{around, ledge};
 pub use peek::Whisper;
+pub use plan::{Gate, Lamp, Plan, Stage};
+use plan::{Flee, Role};
 pub use save::Flow;
+pub use sleep::Sleeper;
+pub use ways::{Exit, gate, gates, lurk, outdoor, stair, ways};
 pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
 use path::{hound, leads, reach, shut, stroll, yard};
 
@@ -38,6 +48,8 @@ pub const GROUPS: usize = 56;
 pub const PER: usize = 8;
 /// Каждая такая клетка вокруг стаи — место, где может стоять её тело: 40 мест занимают круг клеток в двенадцать.
 pub(crate) const SPREAD: usize = 9;
+/// Последняя ступень умения: дальше улей не учится.
+pub const TOP: u32 = 6;
 /// Не реже чем раз в столько секунд стая без приказа перебирается на соседнюю улицу.
 pub(crate) const DRIFT: f32 = 110.0;
 /// Сколько секунд тело стоит там, где упал человек.
@@ -55,6 +67,10 @@ pub enum Event {
     Silent { g: usize, at: Cell, told: bool },
     /// Стая нашла убитое тело. age — сколько секунд назад его убили.
     Corpse { g: usize, at: Cell, age: f32 },
+    /// Завели самолёт (on) или он заглох. Это улей узнаёт сразу и весь: мотор слышно всему городу.
+    Motor { at: Cell, on: bool },
+    /// Стая отошла из драки, которую проигрывала. at — где дрались, left — сколько тел в ней осталось. Соберётся и вернётся сама.
+    Fled { g: usize, at: Cell, left: usize },
     /// place — здание из приказа.
     Done { g: usize, what: String, search: bool, place: Option<usize> },
 }
@@ -116,14 +132,17 @@ pub enum Clue {
     Blood,
     /// Стреляные гильзы.
     Shells,
+    /// Дыра в стене или снятая решётка.
+    Breach,
 }
 impl Clue {
     pub fn name(self) -> &'static str {
         match self {
-            Clue::Window => t!("trace.window"),
-            Clue::Boards => t!("trace.boards"),
-            Clue::Blood => t!("trace.blood"),
-            Clue::Shells => t!("trace.shells"),
+            Clue::Window => "выбитое окно",
+            Clue::Boards => "снятые доски",
+            Clue::Blood => "свежая кровь",
+            Clue::Shells => "стреляные гильзы",
+            Clue::Breach => "пролом",
         }
     }
 }
@@ -163,8 +182,8 @@ pub struct Traces {
     pub boxes: Vec<Cell>,
     /// Что ещё осталось после человека.
     pub marks: Vec<Mark>,
-    /// Кто-то ставит детали в машину.
-    pub car_work: bool,
+    /// Где люди готовят побег: машина или самолёт, в который уже что-то поставили.
+    pub work: Option<Cell>,
 }
 
 /// Всё, что улей читает и меняет в игре за один вызов.
@@ -204,6 +223,27 @@ struct Chase {
     sides: [Way; 2],
     /// Секунд до пересчёта обхода.
     turn: f32,
+    /// Дорога в дом другим входом. Пусто, если такого нет или улей ещё не умеет заходить с двух сторон.
+    back: Way,
+    /// Входы дома, где сидит человек: номер дома и клетки каждого входа. Ищутся один раз за погоню.
+    doors: Option<(usize, Vec<Vec<u32>>)>,
+    /// Который из них занимает погоня, идущая в лоб.
+    front: Option<usize>,
+    /// Сколько секунд у двери уже шумят, не торопясь её выломать, до какого времени надо ещё и надо ли сейчас.
+    din: f32,
+    until: f32,
+    stall: bool,
+    /// Когда в этой драке падали тела и когда человека достали в последний раз.
+    fallen: Vec<f32>,
+    bite: f32,
+    /// Где и когда человек последний раз заметно сдвинулся.
+    anchor: V3,
+    moved: f32,
+}
+impl Chase {
+    fn new() -> Self {
+        Chase { field: vec![], at: NONE, t: 0.0, last: None, sides: Default::default(), turn: 0.0, back: Way::default(), doors: None, front: None, din: 0.0, until: 0.0, stall: false, fallen: vec![], bite: -999.0, anchor: [0.0; 3], moved: 0.0 }
+    }
 }
 
 /// Удар человека по телу.
@@ -215,6 +255,12 @@ pub struct Strike {
 pub struct Horde {
     pub bodies: Vec<Body>,
     pub groups: Vec<Group>,
+    /// Спящие в домах, пока рядом нет людей.
+    pub sleepers: Vec<Sleeper>,
+    /// Стая, в которой числятся спящие тела.
+    dorm: Option<usize>,
+    /// Который это шаг партии.
+    tick: u32,
     /// По номеру игрока.
     pub seen: Vec<Sighting>,
     pub traces: Traces,
@@ -222,6 +268,10 @@ pub struct Horde {
     doors: Vec<(Cell, f32)>,
     /// По номеру игрока.
     chase: Vec<Chase>,
+    /// Чему улей научился. Менять через `Horde::learn`.
+    pub crafts: Crafts,
+    /// Свет, который улей может погасить: ставит игра через `light_up`, погашенного здесь нет.
+    pub lamps: Vec<Lamp>,
     /// Что тела сейчас передают улью.
     notes: Vec<Note>,
     /// Сколько шумов уже передано: номер следующего.
@@ -229,11 +279,18 @@ pub struct Horde {
     noise_t: f32,
     /// Сколько стай уже прибыло за партию.
     grown: u32,
-    /// На сколько слух острее, чем в начале партии: 0,2 — на пятую часть.
-    sharp: f32,
+    /// Сколько тел было в начале партии: больше их не становится.
+    first: u32,
     /// 0 днём, 1 ночью: от этого зависит, кто придёт в новой стае. Ставит игра перед каждым шагом.
     #[serde(skip)]
     pub night: f32,
+    /// Ступень умения улья: день партии, от 1 до 6. От неё зависит, насколько умело стая исполняет приказ. Ставит игра перед каждым шагом.
+    #[serde(skip)]
+    pub skill: u32,
+    /// Идёт приступ к самолёту: ведёт его разум (`rush.rs` в hive), и до взлёта считаные минуты. Стаи не отходят, не загоняют
+    /// и никого не оставляют ждать, а мешающий свет ломает каждый, кто рядом. Ставит игра перед каждым шагом.
+    #[serde(skip)]
+    pub rush: bool,
     /// Приказы после прошлого шага: их забирает запись партии. Менять улей снаружи можно только приказами.
     #[serde(skip)]
     pub said: Vec<Order>,
@@ -281,6 +338,9 @@ impl Horde {
             self.pack(env, at, if nest.is_some() { Task::Ambush } else { Task::Rest }, n);
         }
         self.settle(env, start, groups as f32 / (GROUPS as f32 * size.share()));
+        // Спящих кладут после: стаи замещают убитых, а не их.
+        self.first = self.bodies.len() as u32;
+        self.lull(env, start, groups as f32 / GROUPS as f32);
     }
 
     /// Места стаи у клетки at.
@@ -305,15 +365,15 @@ impl Horde {
     /// Новый человек в партии: место в списках «где видели» и «поле погони».
     pub fn join(&mut self) {
         self.seen.push(Sighting::default());
-        self.chase.push(Chase { field: vec![], at: NONE, t: 0.0, last: None, sides: Default::default(), turn: 0.0 });
+        self.chase.push(Chase::new());
     }
 
     pub fn count(&self, g: usize) -> usize {
         self.bodies.iter().filter(|b| b.group == g && b.alive()).count()
     }
-    /// Сколько тел в стае, как думает улей: ненайденные убитые для него ещё живы.
+    /// Сколько тел в стае, как думает улей: ненайденные убитые для него ещё живы, а о спящих он не знает.
     pub fn felt(&self, g: usize) -> usize {
-        self.bodies.iter().filter(|b| b.group == g && (b.alive() || b.missed)).count()
+        self.bodies.iter().filter(|b| b.group == g && !b.asleep && (b.alive() || b.missed)).count()
     }
     /// Сколько тел гонится за людьми.
     pub fn hunted(&self) -> usize {
@@ -347,9 +407,15 @@ impl Horde {
     /// Возвращает удары по людям: (номер, урон) в порядке ударов.
     pub fn step(&mut self, env: &mut Env, humans: &[Human], dt: f32) -> Vec<(usize, f32)> {
         self.said.clear();
+        self.tick = self.tick.wrapping_add(1);
+        // Умение растёт по дням. Приём, которому разум научил раньше срока, остаётся.
+        self.crafts = self.crafts.and(Crafts::level(self.skill.saturating_sub(1) as usize));
+        self.stir(env, humans);
         self.roam(env, dt);
+        self.tactics(env, humans, dt);
         let mut hits = vec![];
         self.bodies_step(env, humans, dt, &mut hits);
+        self.rouse(env);
         self.deliver(env, dt);
         self.close_doors(env, humans, dt);
         hits
@@ -360,6 +426,8 @@ impl Horde {
         for c in &mut self.chase {
             c.field.clear();
             c.sides.iter_mut().for_each(|s| s.field.clear());
+            c.back.field.clear();
+            c.doors = None;
             (c.t, c.turn) = (0.0, 0.0);
         }
     }
@@ -371,19 +439,27 @@ impl Horde {
     }
 
     /// Человек ударил тело. stealth — удар оружием без шума: со спины такой убивает сразу.
-    pub fn strike(&mut self, i: usize, dmg: f32, stealth: bool, env: &mut Env) -> Strike {
+    /// daze — во сколько раз дольше обычного тело приходит в себя.
+    pub fn strike(&mut self, i: usize, dmg: f32, stealth: bool, daze: f32, env: &mut Env) -> Strike {
         let b = &mut self.bodies[i];
         // Со спины, пока тело ничего не заметило.
         let quiet = stealth && b.aware < 0.5;
         b.hp -= if quiet { 100.0 } else { dmg };
         // Удар сбивает замах, но не подряд: иначе одно тело в дверях можно было бы держать оглушённым, сколько хватит сил.
         if b.stun <= -body::STEADY || quiet {
-            b.stun = b.stun.max(0.55 * env.tune.breeds.of(b.breed).daze);
+            b.stun = b.stun.max(0.55 * daze * env.tune.breeds.of(b.breed).daze);
         }
         b.aware = b.aware.max(if quiet { 0.0 } else { 0.8 });
+        b.asleep = false;
         let (at, dead, g) = (b.p, b.hp <= 0.0, b.group);
         env.fx.push((Fx::Hit, at));
+        let foe = b.target;
+        // Засаду выдали выстрелом: прятаться больше незачем. Загонщики, получив отпор, бросаются.
+        self.groups[g].roused = 25.0;
         if dead {
+            if let Some(k) = foe {
+                self.chase[k].fallen.push(env.time);
+            }
             self.leave(i);
             let b = &mut self.bodies[i];
             b.mode = Mode::Dead;
@@ -418,7 +494,7 @@ impl Horde {
             for v in [b.yaw, b.hp, b.aware, b.lame] {
                 d.f(v);
             }
-            d.put(b.group as u64);
+            d.put(b.group as u64 | (b.asleep as u64) << 32);
             d.put(match b.mode {
                 Mode::Duty => 1,
                 Mode::Look { at, .. } => 2 + ((at as u64) << 8),
@@ -427,6 +503,8 @@ impl Horde {
             });
         }
         d.put(self.groups.len() as u64);
+        d.put(self.sleepers.len() as u64);
+        self.digest_plans(d);
     }
 
     /// Тела закрывают за собой двери, которые открыли сами, если в проёме никого нет.
@@ -437,8 +515,8 @@ impl Horde {
             let busy = humans.iter().any(|h| h.alive && dist(mid(c), h.p) < 1.3) || self.bodies.iter().any(|b| b.alive() && dist(b.p, mid(c)) < 1.1);
             if busy {
                 self.doors.push((c, 0.5));
-            } else if env.city.w.get(c) == B::DoorOpen {
-                env.city.w.set_door(c, B::Door);
+            } else if env.city.w.get(c).ajar() {
+                env.city.w.set_door(c, env.city.w.get(c).closed());
                 self.traces.doors.retain(|d| *d != c);
             }
         }

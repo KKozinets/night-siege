@@ -1,6 +1,11 @@
-//! Упавший игрок: минуту его может поднять товарищ с бинтом или аптечкой, потом смерть до конца партии.
-use lang::t;
+//! Упавший игрок: минуту его может поднять товарищ бинтом или аптечкой, потом смерть до конца партии. Сначала тратится то, что есть у самого упавшего.
+use lang::code;
 use crate::*;
+
+/// Игрок в сообщении партии. Имён она не знает: на экране их ставит вместо этой строки тот, кто её показывает.
+pub fn who(k: usize) -> String {
+    code!("say.player", n = k + 1)
+}
 
 impl Game {
     /// Кто упал, кто умер и не кончилась ли партия.
@@ -25,6 +30,7 @@ impl Game {
                 me.hp = 0.0;
                 me.asleep = None;
                 me.act = None;
+                me.blow = None;
                 me.running = false;
                 me.moving = false;
                 // От заражения бинт не спасает.
@@ -36,10 +42,20 @@ impl Game {
                 me.prone = true;
                 me.crouch = true;
                 if self.hope() {
-                    self.say(k, t!("say.fallen"));
+                    // Своё у лежащего есть — товарищу не нужно искать.
+                    let own = self.kit(k);
+                    self.say(k, match own {
+                        Some(Item::Bandage) => code!("say.fallen_bandage"),
+                        Some(_) => code!("say.fallen_medkit"),
+                        None => code!("say.fallen"),
+                    });
+                    let item = own.map(|i| self.rules.item(i).name.code_low());
                     for m in 0..self.players.len() {
                         if m != k && self.players[m].up() {
-                            self.say(m, t!("say.mate_fell", n = k + 1));
+                            self.say(m, match &item {
+                                Some(item) => code!("say.mate_fell_has", who = who(k), item),
+                                None => code!("say.mate_fell", who = who(k)),
+                            });
                         }
                     }
                 }
@@ -83,25 +99,32 @@ impl Game {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|x| x.1)
     }
-    /// Чем поднимать: бинт дешевле, поэтому он первый.
-    fn revive_with(&self, k: usize) -> Option<Item> {
+    /// Чем игрок может поднять или быть поднят: бинт дешевле, поэтому он первый.
+    fn kit(&self, k: usize) -> Option<Item> {
         [Item::Bandage, Item::Medkit].into_iter().find(|i| self.players[k].has(*i) > 0)
     }
+    /// Чем k поднимет m и у кого это взять: сначала у самого упавшего, потом у того, кто поднимает.
+    pub fn revive_with(&self, k: usize, m: usize) -> Option<(usize, Item)> {
+        [m, k].into_iter().find_map(|p| Some((p, self.kit(p)?)))
+    }
     pub(crate) fn revive_job(&self, k: usize, m: usize) -> Option<(Cell, Job, f32)> {
-        self.revive_with(k)?;
+        self.revive_with(k, m)?;
         Some((cell(self.players[m].p), Job::Revive(m), self.rules.health.revive.work))
     }
     pub(crate) fn revive_hint(&self, k: usize) -> Option<String> {
         let m = self.fallen_mate(k)?;
         let left = self.players[m].fallen?.ceil() as i32;
-        Some(match self.revive_with(k) {
-            Some(i) => t!("hint.revive", item = self.rules.item(i).name.to_lowercase(), s = left),
-            None => t!("hint.revive_need", s = left),
+        Some(match self.revive_with(k, m) {
+            Some((p, i)) => {
+                let item = self.rules.item(i).name.code_low();
+                if p == m { code!("hint.revive_his", item, s = left) } else { code!("hint.revive", item, s = left) }
+            }
+            None => code!("hint.revive_need", s = left),
         })
     }
     pub(crate) fn revived(&mut self, k: usize, m: usize) {
-        let Some(i) = self.revive_with(k).filter(|_| self.players[m].fallen.is_some()) else { return };
-        self.players[k].take(i, self.time);
+        let Some((p, i)) = self.revive_with(k, m).filter(|_| self.players[m].fallen.is_some()) else { return };
+        self.players[p].take(i, self.time);
         let r = self.rules.health.revive.clone();
         let me = &mut self.players[m];
         me.fallen = None;
@@ -113,7 +136,7 @@ impl Game {
         }
         let p = me.p;
         self.fx.push((Fx::Loot, p));
-        self.say(m, t!("say.revived"));
-        self.say(k, t!("say.mate_up", n = m + 1));
+        self.say(m, code!("say.revived"));
+        self.say(k, code!("say.mate_up", who = who(m)));
     }
 }

@@ -395,7 +395,7 @@ fn cover(r: &Region, c: Cell) -> Option<B> {
         B::Mark => B::Asphalt,
         B::Chalk => B::Grass,
         // Бетон — покрытие только рядом с дорогой: разделительная полоса и край моста.
-        B::Concrete if SIDES.iter().any(|d| matches!(r.get(add(c, DIRS[*d])), B::Asphalt | B::Mark | B::Walk)) => B::Concrete,
+        B::Concrete if SIDES.iter().any(|d| (1..3).any(|n| matches!(r.get(far(c, DIRS[*d], n)), B::Asphalt | B::Mark | B::Walk))) => B::Concrete,
         b @ (B::Asphalt | B::Walk | B::Paver | B::Granite | B::Grass | B::Dirt | B::Gravel | B::Sand | B::Moss | B::Snow) => b,
         _ => return None,
     };
@@ -418,13 +418,20 @@ fn blends(a: B, b: B) -> bool {
     let worn = |a: B, b: B| a == B::Asphalt && earth(b) && b != B::Grass;
     a != b && (earth(a) && earth(b) || worn(a, b) || worn(b, a))
 }
+/// То же в соседнем столбце. Вровень с плиткой песок наносит на неё ветром, а у берега ступенью ниже кромка плитки ровная.
+fn drifts(r: &Region, own: B, n: Cell) -> Option<B> {
+    let by = seen(r, n)?;
+    let tiled = |b: B| (1..5).contains(&rank(b));
+    let sand = own == B::Sand && tiled(by) || by == B::Sand && tiled(own);
+    (blends(own, by) || sand && cover(r, n).is_some()).then_some(by)
+}
 /// Второй грунт в клетке и его доля в углах (0,0), (1,0), (1,1), (0,1). В середине клетки всегда свой.
 fn mixed(r: &Region, c: Cell) -> Option<(B, [f32; 4])> {
     let own = cover(r, c)?;
     let near: [Option<B>; 9] = std::array::from_fn(|k| seen(r, add(c, [k as i32 % 3 - 1, 0, k as i32 / 3 - 1])));
     // Соседи по стороне важнее угловых.
     let score = |b: B| (0..9).filter(|k| near[*k] == Some(b)).map(|k| 1 + k % 2).sum::<usize>();
-    let by = near.iter().flatten().copied().filter(|b| blends(own, *b)).max_by_key(|b| (score(*b), *b))?;
+    let by = (0..9).filter_map(|k| drifts(r, own, add(c, [k % 3 - 1, 0, k / 3 - 1]))).max_by_key(|b| (score(*b), *b))?;
     let part = [[0, 1, 3, 4], [1, 2, 4, 5], [4, 5, 7, 8], [3, 4, 6, 7]].map(|q| {
         let n = |b: B| q.iter().filter(|k| near[**k] == Some(b)).count() as f32;
         n(by) / (n(by) + n(own))
@@ -512,7 +519,7 @@ fn bites(r: &Region, c: Cell) -> Vec<Bite> {
     let mut out = vec![];
     let Some(own) = cover(r, c) else { return out };
     for s in SIDES.map(|d| DIRS[d]) {
-        let Some(by) = seen(r, add(c, s)).filter(|b| *b != own && !blends(own, *b)) else { continue };
+        let Some(by) = seen(r, add(c, s)).filter(|b| *b != own && drifts(r, own, add(c, s)).is_none()) else { continue };
         let line = rank(own).max(rank(by));
         // Лежит ли клетка по ту же сторону кромки, что и покрытие b.
         let is = |c: Cell, mine: bool| seen(r, c).is_some_and(|x| (rank(x) >= line) == (rank(if mine { own } else { by }) >= line));

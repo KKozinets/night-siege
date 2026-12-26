@@ -1,0 +1,41 @@
+// Способы открыть запертое и войти туда, где двери нет. Один порядок: первый способ, для которого всё есть, предлагают сразу,
+// остальные игрок перебирает сам (действие «Другой способ»).
+// gates — против какой преграды: Lock запертая деревянная дверь, Steel железная, Prop дверь, подпёртая шкафом (снаружи),
+//   Shove тот же шкаф изнутри, Latch окно с ручкой (изнутри или незапертое), Pane закрытое окно снаружи,
+//   Bolt запертая дверь изнутри, Bars окно за решёткой, Partition перегородка между комнатами и квартирами, Planking дощатая стена.
+// by — чем: Hands, Key (ключ от этой двери) или Tool(вещь). Стены ломают только тем, что в руках.
+// label — имя в группе way.how из lang/. secs — сколько держать; noise — на сколько клеток слышно; sound — что слышит улей, knock — удары каждые 1,5 с, а не один звук в конце.
+// breaks — шанс сломать инструмент. open — дверь остаётся распахнутой: такой след улей замечает (horde.ron, trace).
+// Разбитое окно, пролом в стене и снятая решётка тоже остаются следами: с какого расстояния их видно, записано в hearing.ron, marks.
+(
+    ways: [
+        (gates: [Lock, Steel], by: Key, label: "key", secs: 1.0, noise: 3.0, sound: Door),
+        (gates: [Lock], by: Tool(Pick), label: "pick", secs: 4.0, noise: 3.0, sound: Door, breaks: 0.17),
+        (gates: [Lock], by: Tool(Crowbar), label: "crowbar", secs: 3.5, noise: 14.0, knock: true),
+        (gates: [Lock], by: Tool(Sledge), label: "sledge", secs: 1.6, noise: 34.0, knock: true, open: true),
+        (gates: [Lock], by: Tool(Axe), label: "axe", secs: 2.2, noise: 30.0, knock: true, open: true),
+        (gates: [Lock], by: Hands, label: "shoulder", secs: 6.0, noise: 24.0, knock: true, open: true),
+        // Железную дверь без ключа берёт только отмычка, и та долго. Ещё взрывчатка: breach в bombs.ron.
+        (gates: [Steel], by: Tool(Pick), label: "pick", secs: 11.0, noise: 4.0, sound: Door, breaks: 0.35),
+        (gates: [Prop], by: Tool(Crowbar), label: "prop_crowbar", secs: 3.0, noise: 12.0, sound: Drag, knock: true),
+        (gates: [Prop], by: Hands, label: "prop_shoulder", secs: 6.0, noise: 18.0, sound: Drag, knock: true),
+        (gates: [Shove], by: Hands, label: "shove", secs: 2.0, noise: 9.0, sound: Drag),
+        (gates: [Latch], by: Hands, label: "latch", secs: 0.8, noise: 4.0, sound: Door),
+        (gates: [Pane], by: Tool(Tape), label: "tape", secs: 5.0, noise: 5.0, sound: Rustle),
+        (gates: [Bars], by: Tool(Crowbar), label: "bars", secs: 9.0, noise: 22.0, knock: true),
+        (gates: [Bars], by: Tool(Sledge), label: "sledge", secs: 4.5, noise: 34.0, knock: true),
+        (gates: [Partition, Planking], by: Tool(Sledge), label: "wall_sledge", secs: 4.5, noise: 32.0, knock: true),
+        (gates: [Planking], by: Tool(Axe), label: "wall_axe", secs: 7.0, noise: 26.0, knock: true),
+        (gates: [Bolt], by: Hands, label: "bolt", secs: 0.8, noise: 3.0, sound: Door),
+    ],
+    // Доля окон, которые хозяева не заперли: снаружи их открывают рукой.
+    loose: 0.18,
+    // Подпереть дверь шкафом: сколько секунд и с какого расстояния его дотащить.
+    prop: (secs: 3.5, reach: 6),
+    // Верёвка: сколько секунд крепить и сматывать, на сколько клеток хватает.
+    rope: (secs: 3.0, coil: 2.0, len: 18),
+    // Посмотреть под ковриком.
+    mat: 1.0,
+    // Во сколько раз дальше слышно шаги по воде.
+    splash: 1.8,
+)

@@ -1,77 +1,16 @@
 //! Что делает компьютер создателя партии: разум улья, автосохранение, рекорды.
 //! Всё это живёт на сервере, гостям по сети о разуме не приходит ничего, кроме слов, которые говорят тела (U-13).
-use lang::{key, t};
-use hive::{Claude, Limit, Local, Mind, Model};
+use lang::{code, key, t};
+use hive::Mind;
 use net::Hosting;
 use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf, Slot};
 use sim::{End, Game, Mode, Rules, Setup, Summary};
-use std::{
-    sync::{Arc, Mutex, MutexGuard},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Дольше ждать нет смысла: приказ устареет (U-08).
-pub const WAIT: Duration = Duration::from_secs(20);
 /// На таком расстоянии слышно, что говорят тела.
 pub const EARSHOT: f32 = 30.0;
 /// Память улья в сохранении.
 const BLOCK: &str = "hive";
-
-/// Кто думает за улей.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Head {
-    /// Правила в коде.
-    #[default]
-    Own,
-    /// Модель на своём компьютере.
-    Local,
-    Claude,
-}
-/// Выбор создателя партии. Хранится только на его компьютере.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Brain {
-    pub head: Head,
-    pub url: String,
-    pub model: String,
-}
-impl Brain {
-    /// Три строки: кто, адрес, имя модели.
-    pub fn parse(s: &str) -> Self {
-        // Блокнот иногда ставит в начало файла невидимый знак.
-        let mut l = s.trim_start_matches('\u{feff}').lines().map(|l| l.trim().to_string());
-        let head = match l.next().as_deref() {
-            Some("local") => Head::Local,
-            Some("claude") => Head::Claude,
-            _ => Head::Own,
-        };
-        Brain { head, url: l.next().unwrap_or_default(), model: l.next().unwrap_or_default() }
-    }
-    pub fn text(&self) -> String {
-        let head = match self.head {
-            Head::Own => "own",
-            Head::Local => "local",
-            Head::Claude => "claude",
-        };
-        format!("{head}\n{}\n{}\n", self.url, self.model)
-    }
-    /// Что надо знать о выбранном разуме.
-    pub fn about(&self) -> String {
-        match self.head {
-            Head::Own => t!("mind.own").into(),
-            Head::Local if self.url.is_empty() => t!("mind.need_local").into(),
-            Head::Local => t!("mind.local", model = self.model, address = self.url),
-            Head::Claude if std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty()) => t!("mind.key_found").into(),
-            Head::Claude => t!("mind.no_key").into(),
-        }
-    }
-    fn model(&self) -> Result<Option<Box<dyn Model>>, String> {
-        Ok(match self.head {
-            Head::Own => None,
-            Head::Local => Some(Box::new(Local::new([self.url.as_str()], &self.model, WAIT))),
-            Head::Claude => Some(Box::new(Claude::from_env()?)),
-        })
-    }
-}
 
 /// Сохранения, новые сверху; те, что не открыть, — в конце: о них игрок должен знать и может их удалить.
 pub fn saves() -> Vec<Slot> {
@@ -94,8 +33,6 @@ pub fn ago(at: u64) -> String {
 /// Что видно создателю на паузе.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Report {
-    /// Кто думал последним и как быстро, или почему модель молчит.
-    pub mind: String,
     /// Когда сохранено или почему не вышло.
     pub save: String,
     /// Карта улья для отладки, см. `debug`.
@@ -144,25 +81,25 @@ fn write(g: &Game, seats: &[Seat], d: &mut Desk, shelf: &Shelf, report: &Shared)
 
 /// Так в журнале начинаются слова улья. По ним же клиент узнаёт, что пора подать голос.
 const SAY: lang::Key = key!("say.hive", words);
-/// Что сказал улей, если строка журнала об этом.
-pub fn words(line: &str) -> Option<&str> {
-    line.strip_prefix(SAY.head())?.strip_suffix(SAY.tail())
+/// Что сказал улей, если строка журнала об этом. По-русски: другого голос не умеет.
+pub fn words(line: &str) -> Option<String> {
+    SAY.slot(line, "words").map(lang::read_base)
 }
 
-/// Слова улья слышит тот, рядом с кем стоит тело.
+/// Слова улья слышит тот, рядом с кем стоит тело. Засада молчит и слов не передаёт.
 pub fn speak(g: &mut Game, v: &str) {
     for k in 0..g.players.len() {
         let me = g.players[k].p;
         let near = |p: world::V3| (0..3).map(|i| (p[i] - me[i]).powi(2)).sum::<f32>() < EARSHOT * EARSHOT;
-        if g.players[k].up() && g.horde.bodies.iter().any(|b| b.mode != Mode::Dead && near(b.p)) {
-            g.say(k, SAY.fill(&[("words", &v.trim_matches(['«', '»', '"', ' ']))]));
+        if g.players[k].up() && g.horde.bodies.iter().enumerate().any(|(i, b)| b.mode != Mode::Dead && !b.asleep && near(b.p) && !g.horde.silent(i)) {
+            g.say(k, SAY.code(&[("words", &v.trim_matches(['«', '»', '"', ' ']))]));
         }
     }
 }
 
 /// Какую партию держать. Сохраняется и одиночная, и сетевая: раз в `AUTO_EVERY` секунд, на паузе и при выходе.
 /// `load` — ячейка и описание сохранения, с которого продолжаем.
-pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<(String, Meta)>, shelf: Shelf, report: &Shared) -> Hosting {
+pub fn hosting(name: &str, setup: Setup, lan: bool, load: Option<(String, Meta)>, shelf: Shelf, report: &Shared) -> Hosting {
     *lock(report) = Report::default();
     let desk = Arc::new(Mutex::new(Desk { slot: load.as_ref().map(|l| l.0.clone()), ..Desk::default() }));
     let resume = load.map(|(slot, meta)| {
@@ -174,7 +111,7 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
             let mut g = l.game;
             if l.older {
                 for k in 0..g.players.len() {
-                    g.say(k, t!("save.restored"));
+                    g.say(k, code!("save.restored"));
                 }
             }
             Ok(g)
@@ -197,30 +134,17 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
             }
         })
     };
-    let (brain, report) = (brain.clone(), report.clone());
+    #[cfg(feature = "dev")]
+    let report = report.clone();
     let mind: net::MakeMind = Box::new(move |g| {
-        let (model, mut trouble) = match brain.model() {
-            Ok(m) => (m, None),
-            Err(e) => (None, Some(e)),
-        };
         let mut d = lock(&desk);
         d.saved = g.lived;
-        let mut m = match d.memory.take() {
-            // Память не подошла: партия важнее, улей начнёт поиск заново.
-            Some(b) => Mind::restore(g, model, &b).unwrap_or_else(|e| {
-                trouble = Some(e);
-                begin(g, brain.model().unwrap_or(None))
-            }),
-            None => begin(g, model),
-        };
-        if brain.head == Head::Local {
-            // Своя модель бесплатна, обрывать её посреди долгой партии незачем.
-            m.limit = Limit { requests: u32::MAX, tokens: u64::MAX, usd: f64::MAX };
-        }
-        d.mind = Some(m);
+        // Память не подошла: партия важнее, улей начнёт поиск заново.
+        d.mind = Some(d.memory.take().and_then(|b| Mind::restore(g, None, &b).ok()).unwrap_or_else(|| Mind::new(g)));
         drop(d);
-        let (desk, report, head) = (desk.clone(), report.clone(), brain.head);
-        let mut turns = None;
+        let desk = desk.clone();
+        #[cfg(feature = "dev")]
+        let report = report.clone();
         #[cfg(feature = "dev")]
         let mut probe = crate::debug::Probe::default();
         Box::new(move |g| {
@@ -238,42 +162,16 @@ pub fn hosting(name: &str, setup: Setup, brain: &Brain, lan: bool, load: Option<
             if let Some(v) = m.voice.take() {
                 speak(g, &v);
             }
-            let now = (m.turns, m.fails);
-            if turns != Some(now) {
-                turns = Some(now);
-                let text = describe(head, m, trouble.as_deref());
-                lock(&report).mind = text;
+            // Чему улей научился, узнают все и сразу: это правило партии, а не чьи-то слова.
+            if let Some(l) = m.lesson.take() {
+                for k in 0..g.players.len() {
+                    g.say(k, code!("learned.day", day = g.day, what = l));
+                }
             }
         })
     });
     Hosting { name: name.into(), setup, mind: Some(mind), resume, keep: Some(keep), ..Default::default() }
 }
-fn begin(g: &Game, model: Option<Box<dyn Model>>) -> Mind {
-    match model {
-        Some(m) => Mind::with_model(g, m),
-        None => Mind::new(g),
-    }
-}
-
-/// Кто сейчас думает за улей. Самих мыслей здесь нет: создатель тоже играет.
-fn describe(head: Head, m: &Mind, trouble: Option<&str>) -> String {
-    let who = match head {
-        Head::Own => return String::new(),
-        Head::Local => t!("set.mind_local"),
-        Head::Claude => "Claude",
-    };
-    if let Some(e) = trouble {
-        t!("mind.no_link", who, e)
-    } else if m.fails > 0 {
-        t!("mind.no_reply", who, e = m.error)
-    } else if m.turns.0 == 0 {
-        t!("mind.first_turn", who)
-    } else {
-        let s = format!("{:.0}", m.took.max(1.0));
-        if head == Head::Claude { t!("mind.report_claude", s, usd = format!("{:.2}", m.spend().usd).replace('.', t!("lang.point"))) } else { t!("mind.report_local", s) }
-    }
-}
-
 /// Записать итог в таблицу рекордов и сказать, чем он стал.
 pub fn score(s: &Summary, span: impl Fn(f64) -> String) -> Option<String> {
     let path = Records::path();
@@ -296,14 +194,6 @@ pub fn score(s: &Summary, span: impl Fn(f64) -> String) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn brain_survives_the_file() {
-        let b = Brain { head: Head::Local, url: "http://127.0.0.1:1234/v1".into(), model: "qwen3-14b".into() };
-        assert_eq!(Brain::parse(&b.text()), b);
-        assert_eq!(Brain::parse(""), Brain::default());
-        assert_eq!(Brain::parse("мусор"), Brain::default());
-    }
-
     /// Слова улья доходят только до того, рядом с кем есть тело.
     #[test]
     fn words_need_a_mouth() {
@@ -315,9 +205,9 @@ mod tests {
         assert!(g.players[0].log.is_empty());
         g.horde.bodies[0].p = [me[0] + 5.0, me[1], me[2]];
         speak(&mut g, "«мы слышим»");
-        assert_eq!(g.players[0].log.back().map(|l| l.1.as_str()), Some("Они говорят: «мы слышим»"));
+        assert_eq!(g.players[0].log.back().map(|l| lang::read(&l.1)).as_deref(), Some("Они говорят: «мы слышим»"));
         // Клиент узнаёт в этой строке те же слова.
-        assert_eq!(g.players[0].log.back().and_then(|l| words(&l.1)), Some("мы слышим"));
+        assert_eq!(g.players[0].log.back().and_then(|l| words(&l.1)).as_deref(), Some("мы слышим"));
         assert_eq!(words("Не влезло: доска"), None);
     }
 }

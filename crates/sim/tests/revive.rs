@@ -7,7 +7,12 @@ const DT: f32 = 0.05;
 fn two() -> Game {
     let mut g = Game::new(5);
     g.horde.bodies.clear();
+    g.drops.clear();
     g.join().unwrap();
+    // Карманы пусты: вещи каждая проверка даёт сама.
+    for p in &mut g.players {
+        p.strip();
+    }
     // Товарищ рядом там, где комната это позволяет: с какой стороны от старта стена, зависит от города.
     let (p, eye) = (g.players[0].p, g.players[0].eye());
     let free = |q: &V3| {
@@ -46,7 +51,7 @@ fn raised_in_time_with_a_bandage() {
     run(&mut g, 50.0, Input::default());
     let i = at_mate(&g);
     run(&mut g, 0.1, i);
-    assert!(g.hint(0).is_some_and(|h| h.contains("поднять")), "{:?}", g.hint(0));
+    assert!(g.hint(0).map(|h| lang::read(&h)).is_some_and(|h| h.contains("поднять")), "{:?}", g.hint(0).map(|h| lang::read(&h)));
     run(&mut g, 7.0, Input { hold: true, ..i });
     let m = &g.players[1];
     assert!(m.up() && m.hp > 20.0 && m.hp < 40.0 && !m.health.bleeding(), "hp {}", m.hp);
@@ -65,6 +70,49 @@ fn medkit_gives_more_health_and_nothing_raises_empty_handed() {
     g.players[0].put(Item::Medkit, 1, None);
     run(&mut g, 7.0, Input { hold: true, ..i });
     assert!(g.players[1].up() && g.players[1].hp > 45.0);
+}
+
+/// Бинт есть только у лежащего: поднимают им, и подсказка не просит искать другой.
+#[test]
+fn raised_with_his_own_bandage() {
+    let mut g = two();
+    g.players[1].put(Item::Bandage, 1, None);
+    fall(&mut g, 1);
+    let i = at_mate(&g);
+    run(&mut g, 0.1, i);
+    assert!(g.hint(0).map(|h| lang::read(&h)).is_some_and(|h| h.contains("уйдёт бинт упавшего")), "{:?}", g.hint(0).map(|h| lang::read(&h)));
+    assert!(g.players[0].log.iter().any(|l| lang::read(&l.1).contains("бинт есть у упавшего")), "{:?}", g.players[0].log);
+    run(&mut g, 7.0, Input { hold: true, ..i });
+    assert!(g.players[1].up() && g.players[1].hp < 40.0);
+    assert_eq!((g.players[0].has(Item::Bandage), g.players[1].has(Item::Bandage)), (0, 0));
+}
+
+/// Своё у лежащего уходит первым, даже если это аптечка, а у товарища бинт. Второй раз тратится бинт товарища.
+#[test]
+fn his_own_things_go_first() {
+    let mut g = two();
+    g.players[0].put(Item::Bandage, 1, None);
+    g.players[1].put(Item::Medkit, 1, None);
+    fall(&mut g, 1);
+    let i = at_mate(&g);
+    run(&mut g, 7.0, Input { hold: true, ..i });
+    assert!(g.players[1].up() && g.players[1].hp > 45.0);
+    assert_eq!((g.players[0].has(Item::Bandage), g.players[1].has(Item::Medkit)), (1, 0));
+    fall(&mut g, 1);
+    run(&mut g, 7.0, Input { hold: true, ..i });
+    assert!(g.players[1].up());
+    assert_eq!(g.players[0].has(Item::Bandage), 0);
+}
+
+/// Весь набор для самолёта один человек несёт без штрафа.
+#[test]
+fn one_carries_everything_for_the_plane() {
+    let mut g = two();
+    for (need, n) in g.rules.story.needs.clone() {
+        g.players[0].put(sim::item_of(need), n, None);
+    }
+    let me = &g.players[0];
+    assert!(me.kg(&g.rules) <= 28.0 + 1e-3 && me.over(&g.rules) == 0.0, "{} кг", me.kg(&g.rules));
 }
 
 #[test]

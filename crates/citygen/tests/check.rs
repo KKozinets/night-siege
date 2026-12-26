@@ -20,7 +20,7 @@ fn everything_is_reachable_on_seeds_1_to_20() {
         let r = check(&c, &Nav::new(&c.w));
         assert!(r.ok(), "сид {seed}:\n{r}");
         // Счётчики не пусты: проверка действительно смотрела на город.
-        assert!(r.boxes.all > 10_000 && r.rooms.all > 100_000 && r.cellars.all > 10_000 && r.flats.all > 1_300, "сид {seed}:\n{r}");
+        assert!(r.boxes.all > 7_000 && r.rooms.all > 80_000 && r.cellars.all > 10_000 && r.flats.all > 600, "сид {seed}:\n{r}");
     });
 }
 

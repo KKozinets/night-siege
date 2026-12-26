@@ -36,7 +36,7 @@ fn quiet_kill_stays_unknown_until_the_corpse_is_found() {
     let mut g = scene(3);
     alone(&mut g, 1);
     let at = g.horde.bodies[0].p;
-    let s = env(&mut g, |h, e| h.strike(0, 100.0, true, e));
+    let s = env(&mut g, |h, e| h.strike(0, 100.0, true, 1.0, e));
     assert!(s.dead);
     let was = g.horde.felt(0);
     for _ in 0..300 {
@@ -62,7 +62,7 @@ fn killed_messenger_tells_nothing() {
     alone(&mut g, 1);
     let at = g.horde.bodies[0].p;
     g.sound(at, Sound::Window);
-    env(&mut g, |h, e| h.strike(0, 100.0, true, e));
+    env(&mut g, |h, e| h.strike(0, 100.0, true, 1.0, e));
     for _ in 0..150 {
         step(&mut g);
     }
@@ -103,7 +103,7 @@ fn trace_survives_its_finder() {
         step(&mut g);
     }
     assert!(g.events.is_empty());
-    env(&mut g, |h, e| h.strike(0, 100.0, true, e));
+    env(&mut g, |h, e| h.strike(0, 100.0, true, 1.0, e));
     for _ in 0..150 {
         step(&mut g);
     }
@@ -129,6 +129,8 @@ fn pack_checks_a_broken_window_without_a_mind() {
         checking = checking.max(g.horde.bodies.iter().filter(|b| matches!(b.mode, Mode::Look { .. })).count());
         best = g.horde.bodies.iter().map(|b| dist(b.p, at)).fold(best, f32::min);
     }
-    assert!((2..=4).contains(&checking), "проверяют {checking} тел");
+    // Кому слышно громко, бегут; остальные проверяют втроём. Больше, чем бежит на громкий звук, не срывается никто.
+    let most = g.rules.horde.hearing.act.run.most;
+    assert!((2..=most).contains(&checking), "проверяют {checking} тел");
     assert!(best < 6.0, "за 20 с никто не дошёл, ближайший в {best}");
 }

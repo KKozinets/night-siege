@@ -1,30 +1,30 @@
-//! Экран во время партии. В спокойную минуту на нём точка прицела и мир: остальное появляется, когда нужно
-//! для решения, и гаснет само.
-use lang::{key, t};
+//! Экран во время партии. В спокойную минуту на нём точка прицела, нижний ряд и мир: остальное появляется, когда нужно
+//! для решения, и гаснет само. Ряд виден всегда, и в сумке тоже: в него кладут вещи (просьба автора 25.12.2026).
 use crate::{
     Phase,
+    belt::QUICK,
+    drag::Drag,
+    input::Controls,
     icons::{Glyph, Icons, LIDS, RING, frame},
     keys::{Action, SLOTS},
-    quality::Quality,
-    session::{Me, QUICK, Session, View, melee},
+    session::{Me, Session, View, melee},
     settings::Settings,
     shot::Shots,
     ui::*,
 };
 use bevy::{
-    input::mouse::AccumulatedMouseScroll,
+    picking::Pickable,
     prelude::*,
     ui::{
         FocusPolicy,
         gradients::{BackgroundGradient, ColorStop, RadialGradient, RadialGradientShape},
     },
 };
+use lang::{Key, key, t};
 use sim::Item;
 
 /// Секунд виден знак, сообщение, подобранная вещь.
 const KEEP: f32 = 3.5;
-/// Секунд виден ряд быстрых клавиш после смены оружия.
-const ROW: f32 = 2.0;
 /// Последние доли секунды гаснет.
 const FADE: f32 = 0.4;
 const SIGNS: usize = 3;
@@ -83,18 +83,17 @@ pub struct Hud {
     picks: Vec<Pick>,
     bag: Vec<u32>,
     notes: usize,
-    weapon: Option<Item>,
-    row: f32,
     /// Выстрел был только что: виден разброс.
     fired: f32,
-    /// Заметность, к которой привыкли.
-    seen: f32,
-    eye: f32,
     act: Option<f32>,
     /// Клавишу отпустили раньше времени: подсказка скажет держать.
     early: f32,
     /// Не влезло или стало тяжело: подсказка скажет, как избавиться от лишнего.
     full: f32,
+    /// Что используют сейчас и сколько этого в сумке. Прервали — подсказка скажет, что вещь цела.
+    doing: Option<(Item, u32)>,
+    ended: Option<(Item, u32, f32)>,
+    broken: f32,
     /// Время последнего сообщения, которое уже видели.
     said: f32,
 }
@@ -102,11 +101,7 @@ impl Hud {
     /// Начать с этого места: то, что уже есть, новостью не считается.
     pub fn reset(&mut self, me: &Me) {
         let gauges = [me.hp, me.food, me.water, me.stamina].map(|v| Gauge { mark: v, left: 0.0 });
-        *self = Hud { gauges, signs: me.signs.iter().map(|s| (s.mark, s.bad, 0.0)).collect(), bag: me.bag.clone(), notes: me.journal.len(), weapon: me.weapon, seen: me.visible, said: me.log.last().map_or(0.0, |l| l.0), ..default() };
-    }
-    /// Показать ряд быстрых клавиш.
-    pub fn row(&mut self) {
-        self.row = ROW;
+        *self = Hud { gauges, signs: me.signs.iter().map(|s| (s.mark, s.bad, 0.0)).collect(), bag: me.bag.clone(), notes: me.journal.len(), said: me.log.last().map_or(0.0, |l| l.0), ..default() };
     }
     fn step(&mut self, me: &Me, swing: f32, dt: f32) {
         // Силы на бегу тратятся всегда, поэтому их скачок не новость.
@@ -136,23 +131,38 @@ impl Hud {
             self.pick(None, (me.journal.len() - self.notes) as u32);
         }
         (self.bag, self.notes) = (me.bag.clone(), me.journal.len());
-        self.row -= dt;
-        if me.weapon != self.weapon {
-            self.weapon = me.weapon;
-            self.row = ROW;
+        self.broken -= dt;
+        let have = |i: Item| me.bag.get(i as usize).copied().unwrap_or(0);
+        let doing = me.doing.as_ref().map(|d| (d.item, have(d.item)));
+        // Конец дела клиент видит раньше, чем сумку от сервера: сначала ждём её. Горелка и таблетки не тратятся целиком,
+        // по ним не понять.
+        if let Some((i, n)) = self.doing.filter(|d| doing.is_none() && !matches!(d.0, Item::Burner | Item::Tablets)) {
+            self.ended = Some((i, n, 0.6));
         }
+        if let Some((i, n, left)) = self.ended.take().filter(|_| doing.is_none()) {
+            if left > 0.0 {
+                self.ended = Some((i, n, left - dt));
+            } else if have(i) >= n {
+                self.broken = KEEP;
+            }
+        }
+        self.doing = doing;
         self.fired = if swing > 0.0 && me.ammo.is_some() { 0.8 } else { self.fired - dt };
-        self.eye -= dt;
-        if (me.visible - self.seen).abs() > 0.3 {
-            (self.seen, self.eye) = (me.visible, 2.5);
-        }
-        self.seen += (me.visible - self.seen).clamp(-dt * 0.05, dt * 0.05);
         self.early -= dt;
         let act = me.act.as_ref().map(|a| a.1);
         if self.act.is_some_and(|a| a < 0.9) && act.is_none() {
             self.early = KEEP;
         }
         self.act = act;
+    }
+    /// Подсказки у прицела вместе с тем, что только что сорвалось.
+    fn advice(&self, me: &Me, touch: bool) -> Vec<Tip> {
+        let mut v = advice(me, self.early > 0.0, self.full > 0.0, touch);
+        if self.broken > 0.0 && me.act.is_none() && !me.down {
+            v.insert(0, Tip { key: None, text: t!("hud.stopped").into(), note: t!("hud.stopped_note").into() });
+            v.truncate(TIPS);
+        }
+        v
     }
     fn pick(&mut self, item: Option<Item>, n: u32) {
         match self.picks.iter_mut().find(|p| p.item == item) {
@@ -184,20 +194,20 @@ struct Tip {
 
 /// Разобрать подсказку партии. «Квартира 12 заперта. Держите E: взломать ломом, будет шумно» — это клавиша E,
 /// действие «Взломать ломом» и пояснение про дверь и шум.
-fn tips(s: &str) -> Vec<Tip> {
-    s.split(".  ")
+fn tips(hint: &str) -> Vec<Tip> {
+    lang::read(hint).split(".  ")
         .map(|s| {
-            for (mark, key) in [(t!("mark.hold"), Action::Use), (t!("mark.use"), Action::Use), (t!("mark.board"), Action::Board), (t!("mark.strike"), Action::Strike)] {
+            for (mark, key) in [(t!("mark.hold"), Action::Use), (t!("mark.use"), Action::Use), (t!("mark.board"), Action::Board), (t!("mark.other"), Action::Way), (t!("mark.strike"), Action::Strike)] {
                 let Some((head, rest)) = s.split_once(mark) else { continue };
                 // «взять патроны, 12» — это количество, а не пояснение.
                 let (what, more) = match rest.rsplit_once(", ") {
                     Some((a, n)) if n.parse::<u32>().is_ok() => (format!("{a} ×{n}"), ""),
-                    _ => match rest.split_once(": ") {
+                    _ => match rest.split_once(": ").or(rest.split_once('：')) {
                         Some((a, b)) => (a.to_string(), b),
-                        None => rest.split_once([',', '.']).map_or((rest.to_string(), ""), |(a, b)| (a.to_string(), b)),
+                        None => rest.split_once([',', '.', '，', '。']).map_or((rest.to_string(), ""), |(a, b)| (a.to_string(), b)),
                     },
                 };
-                let note: Vec<&str> = [head, more].into_iter().map(|v| v.trim_matches([' ', '.'])).filter(|v| !v.is_empty()).collect();
+                let note: Vec<&str> = [head, more].into_iter().map(|v| v.trim_matches([' ', '.', '。'])).filter(|v| !v.is_empty()).collect();
                 return Tip { key: Some(key), text: crate::session::capital(&what), note: crate::session::capital(&note.join(", ")) };
             }
             Tip { text: s.to_string(), ..default() }
@@ -205,9 +215,24 @@ fn tips(s: &str) -> Vec<Tip> {
         .collect()
 }
 
+/// Нужны ли для этого доски: той же клавишей подпирают дверь шкафом и спускают верёвку.
+fn nails(hint: &str) -> bool {
+    !lang::has(hint, &[key!("hint.prop"), key!("hint.rope")])
+}
+/// Есть ли у клавиши доски дело прямо сейчас.
+pub fn boarding(me: &Me) -> bool {
+    me.hint.as_deref().is_some_and(|h| (me.boards || !nails(h)) && tips(h).iter().any(|t| t.key == Some(Action::Board)))
+}
+
 /// Что подсказать сейчас. Заклинившее и пустое оружие важнее двери.
 fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
-    if me.act.is_some() || me.down {
+    if me.down {
+        return vec![];
+    }
+    if let Some(d) = &me.doing {
+        return vec![Tip { key: None, text: d.text.clone(), note: if d.still { t!("hud.stand_still") } else { "" }.into() }];
+    }
+    if me.act.is_some() {
         return vec![];
     }
     let reload = |text: &str| vec![Tip { key: Some(Action::Reload), text: text.into(), note: String::new() }];
@@ -215,7 +240,8 @@ fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
         return reload(t!("hud.clear_jam"));
     }
     let mut v = me.hint.as_deref().map(tips).unwrap_or_default();
-    v.retain(|t| t.key != Some(Action::Board) || me.boards);
+    let nail = me.hint.as_deref().is_some_and(nails);
+    v.retain(|t| t.key != Some(Action::Board) || me.boards || !nail);
     if let Some(t) = v.first_mut().filter(|t| t.key == Some(Action::Use) && early) {
         t.note = if touch { t!("hud.keep_button") } else { t!("hud.keep_key") }.into();
     }
@@ -230,15 +256,33 @@ fn advice(me: &Me, early: bool, full: bool, touch: bool) -> Vec<Tip> {
 }
 
 /// Сообщения партии, которые знаком не показать: не больше двух, одинаковые слиты.
-fn lines(v: &View) -> Vec<(&str, f32)> {
-    let shown = [key!("say.found", name), key!("say.took", name), key!("say.ready", name), key!("say.thirsty"), key!("say.hungry"), key!("say.no_water"), key!("say.no_food")];
-    let mut out: Vec<(&str, f32)> = vec![];
-    for (at, t) in v.me.log.iter().rev() {
+fn lines(v: &View) -> Vec<(String, f32)> {
+    // Про своё падение говорит крупная строка со счётом секунд.
+    const SHOWN: [Key; 12] = [
+        key!("say.found", name),
+        key!("say.found_n", name, n),
+        key!("say.took", name),
+        key!("say.took_n", name, n),
+        key!("say.ready", name),
+        key!("say.thirsty"),
+        key!("say.hungry"),
+        key!("say.no_water"),
+        key!("say.no_food"),
+        key!("say.fallen"),
+        key!("say.fallen_bandage"),
+        key!("say.fallen_medkit"),
+    ];
+    let mut out: Vec<(String, f32)> = vec![];
+    // Слова зомби только слышно, на экране их нет. Но говорят они по-русски: остальным нужна подпись.
+    for (at, t) in v.me.log.iter().rev().filter(|l| lang::current() != 0 || crate::keeper::words(&l.1).is_none()) {
         let alpha = fade(at + KEEP + 0.5 - v.time);
         // Про клавишу записок говорит первая записка, дальше хватает знака.
-        let known = shown.iter().any(|s| t.starts_with(s.head())) || t == t!("say.note") && v.me.journal.len() > 1;
-        if alpha > 0.0 && !known && out.iter().all(|o| o.0 != t) && out.len() < LINES {
-            out.push((t, alpha));
+        let known = SHOWN.iter().any(|k| k.wrote(t)) || key!("say.note").wrote(t) && v.me.journal.len() > 1;
+        if alpha > 0.0 && !known && out.len() < LINES {
+            let t = lang::read(t);
+            if out.iter().all(|o| o.0 != t) {
+                out.push((t, alpha));
+            }
         }
     }
     out.reverse();
@@ -250,13 +294,21 @@ fn fallen(s: &Session) -> String {
     let v = s.now();
     let own = &v.people[s.me()];
     if s.phase() == net::Phase::Returning {
-        t!("hud.lost_link").into()
+        t!("hud.lost_link", s = s.patience().ceil())
     } else if v.summary.is_some() {
         String::new()
     } else if v.me.down {
         t!("hud.you_died").into()
     } else if let Some(t) = own.fallen {
-        t!("hud.you_fell", n = format_args!("{:.0}", t.ceil()))
+        let has = |i: Item| v.me.bag.get(i as usize).is_some_and(|n| *n > 0);
+        let s = t.ceil();
+        if has(Item::Bandage) {
+            t!("hud.fell_bandage", s)
+        } else if has(Item::Medkit) {
+            t!("hud.fell_medkit", s)
+        } else {
+            t!("hud.fell", s)
+        }
     } else {
         // Кому времени осталось меньше, к тому и бежать.
         let mates = v.people.iter().enumerate().filter_map(|(k, p)| Some((p.fallen?, k, p.p)));
@@ -286,6 +338,8 @@ enum Label {
     Key(usize),
     Tip(usize),
     Note(usize),
+    /// Что значит знак: слова рядом с ним, пока человек осматривается.
+    Sign(usize),
     Load,
     Spare,
     Pick(usize),
@@ -308,6 +362,12 @@ enum Pic {
     Ring,
     Eye,
     Frost,
+}
+/// Насколько использована вещь: её ячейка в сумке и в ряду заливается снизу.
+#[derive(Component, Clone, Copy)]
+struct Rise(usize);
+pub fn rise(c: usize) -> impl Bundle {
+    (Rise(c), Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: percent(0), ..default() }, BackgroundColor(RUST.with_alpha(0.5)))
 }
 /// Ячейка ряда: подложка и полоса под выбранным.
 #[derive(Component)]
@@ -341,20 +401,16 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             p.spawn((Node { width: px(6), height: px(6), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(BONE), Outline::new(px(1.5), px(0), Color::srgba(0.0, 0.0, 0.0, 0.45))));
             for way in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
                 let size = Vec2::splat(2.0) + way.abs() * 9.0;
-                p.spawn((Tick(way), Node { position_type: PositionType::Absolute, width: px(size.x), height: px(size.y), ..default() }, UiTransform::default(), BackgroundColor(BONE), Visibility::Hidden));
+                p.spawn((Tick(way), Node { position_type: PositionType::Absolute, width: px(size.x), height: px(size.y), ..default() }, UiTransform::default(), BackgroundColor(BONE), Outline::new(px(1), px(0), Color::srgba(0.0, 0.0, 0.0, 0.45)), Visibility::Hidden));
             }
         });
         root.spawn(middle()).with_child((Part::Ring, Pic::Ring, picture(84.0), image(&icons.ring)));
-        let eye = |p: &mut ChildSpawnerCommands| _ = p.spawn((Part::Eye, Pic::Eye, picture(50.0), image(&icons.eye)));
-        if !f.touch {
-            root.spawn(Node { padding: UiRect::top(px(110)), ..middle() }).with_children(|p| eye(p));
-        }
         // Справа от прицела на телефоне кнопки, поэтому подсказка под ним.
-        let tips = Node { position_type: PositionType::Absolute, top: percent(50), ..column(12.0) };
-        let tips = if f.touch { Node { width: percent(100), align_items: AlignItems::Center, margin: UiRect::top(px(48)), ..tips } } else { Node { left: percent(50), margin: UiRect { left: px(40), top: px(-17), ..default() }, ..tips } };
+        let tips = Node { position_type: PositionType::Absolute, top: percent(50), ..column(f.pick(4.0, 6.0)) };
+        let tips = if f.touch { Node { width: percent(100), align_items: AlignItems::Center, margin: UiRect::top(px(42)), ..tips } } else { Node { left: percent(50), align_items: AlignItems::FlexStart, margin: UiRect { left: px(36), top: px(-23), ..default() }, ..tips } };
         root.spawn(tips).with_children(|p| {
             for k in 0..TIPS {
-                p.spawn((Part::Tip(k), Node { align_items: AlignItems::FlexStart, ..row(12.0) })).with_children(|p| {
+                p.spawn((Part::Tip(k), Node { align_items: AlignItems::FlexStart, padding: UiRect::axes(px(12), px(6)), ..row(12.0) }, BackgroundColor(INK.with_alpha(PLATE)))).with_children(|p| {
                     if f.touch {
                         // Тот же знак, что на самой кнопке.
                         let (node, all) = glyph(38.0);
@@ -374,6 +430,21 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
         // Прицел стоит посередине экрана, а знаки у краёв не заходят под вырез камеры.
         root.spawn((Inset, full(), FocusPolicy::Pass)).with_children(|root| {
             // Слева внизу на телефоне рычаг: шкалы над ним, у верхнего края.
+            // На компьютере посередине внизу ряд быстрых клавиш, поэтому знаки не продолжают шкалы, а стоят над ними.
+            let signs = |p: &mut ChildSpawnerCommands| {
+                for k in 0..SIGNS {
+                    let (node, all) = glyph(46.0);
+                    p.spawn((Part::Sign(k), row(14.0))).with_children(|p| {
+                        p.spawn((Pic::SignBase(k), node, ImageNode::default())).with_child((Pic::SignFill(k), Node { position_type: PositionType::Absolute, ..picture(all) }, ImageNode::default()));
+                        if !f.touch {
+                            p.spawn((Label::Sign(k), text(&f, "", TEXT, BONE), Node { padding: UiRect::axes(px(10), px(3)), ..default() }, BackgroundColor(INK.with_alpha(PLATE)), shade()));
+                        }
+                    });
+                }
+            };
+            if !f.touch {
+                root.spawn(Node { position_type: PositionType::Absolute, left: px(64), bottom: px(142), ..column(12.0) }).with_children(signs);
+            }
             let gauges = if f.touch { Node { left: px(36), top: px(20), ..row(18.0) } } else { Node { left: px(64), bottom: px(50), ..row(22.0) } };
             root.spawn(Node { position_type: PositionType::Absolute, align_items: AlignItems::FlexEnd, ..gauges }).with_children(|p| {
                 for (k, (g, size)) in GAUGES.into_iter().enumerate() {
@@ -382,14 +453,12 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
                         p.spawn((Part::Level(k), window(all, 0.0))).with_child((Pic::Fill(k), Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), ..picture(all) }, image(&icons.fill(g))));
                     });
                 }
-                p.spawn((Part::Split, Node { width: px(1), height: px(44), margin: UiRect::horizontal(px(4)), ..default() }, BackgroundColor(BONE.with_alpha(0.25))));
-                for k in 0..SIGNS {
-                    let (node, all) = glyph(46.0);
-                    p.spawn((Part::Sign(k), Pic::SignBase(k), node, ImageNode::default())).with_child((Pic::SignFill(k), Node { position_type: PositionType::Absolute, ..picture(all) }, ImageNode::default()));
-                }
                 if f.touch {
-                    eye(p);
+                    p.spawn((Part::Split, Node { width: px(1), height: px(44), margin: UiRect::horizontal(px(4)), ..default() }, BackgroundColor(BONE.with_alpha(0.25))));
+                    signs(p);
                 }
+                // Глаз виден, пока человек пригнулся или лежит: чем шире открыт, тем он заметнее.
+                p.spawn((Part::Eye, Pic::Eye, picture(44.0), image(&icons.eye)));
             });
             root.spawn((Part::Ammo, Node { position_type: PositionType::Absolute, right: px(f.pick(64.0, 44.0)), bottom: px(f.pick(48.0, 20.0)), align_items: AlignItems::Baseline, ..row(14.0) })).with_children(|p| {
                 if f.touch {
@@ -397,13 +466,13 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
                     p.spawn((Pic::Reload(false), Node { align_self: AlignSelf::Center, ..node }, image(&icons.base(Glyph::Reload)))).with_child((Pic::Reload(true), Node { position_type: PositionType::Absolute, ..picture(all) }, image(&icons.fill(Glyph::Reload))));
                 }
                 p.spawn((Label::Load, stencil(&f, "", f.pick(84.0, 64.0), 500, BONE), shade()));
-                p.spawn((Label::Spare, stencil(&f, "", 34.0, 300, Color::srgb(0.847, 0.812, 0.729)), shade()));
+                p.spawn((Label::Spare, stencil(&f, "", 34.0, 400, Color::srgb(0.847, 0.812, 0.729)), shade()));
             });
-            // Под прицелом на телефоне подсказка в две строки, поэтому сообщения слева, под шкалами.
-            let lines = if f.touch { Node { left: px(36), top: px(112), align_items: AlignItems::FlexStart, ..column(10.0) } } else { Node { width: percent(100), bottom: px(176), align_items: AlignItems::Center, ..column(10.0) } };
+            // Под прицелом на телефоне подсказка в две строки, поэтому сообщения слева, под шкалами и строкой цели.
+            let lines = if f.touch { Node { left: px(36), top: px(212), align_items: AlignItems::FlexStart, ..column(10.0) } } else { Node { width: percent(100), bottom: px(176), align_items: AlignItems::Center, ..column(10.0) } };
             root.spawn(Node { position_type: PositionType::Absolute, ..lines }).with_children(|p| {
                 for k in 0..LINES {
-                    p.spawn((Label::Line(k), text(&f, "", 27.0, BONE), TextLayout::justify(f.pick(Justify::Center, Justify::Left)), Node { max_width: px(f.pick(900.0, 380.0)), padding: UiRect::axes(px(14), px(4)), ..default() }, BackgroundColor::default(), shade()));
+                    p.spawn((Label::Line(k), text(&f, "", 27.0, BONE), TextLayout::justify(f.pick(Justify::Center, Justify::Left)), Node { max_width: px(f.pick(1100.0, 380.0)), padding: UiRect::axes(px(14), px(4)), ..default() }, BackgroundColor::default(), shade()));
                 }
                 p.spawn(Node { margin: UiRect::top(px(8)), ..row(34.0) }).with_children(|p| {
                     for k in 0..PICKS {
@@ -414,17 +483,21 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
                     }
                 });
             });
-            root.spawn((Part::Row, Node { position_type: PositionType::Absolute, width: percent(100), bottom: px(f.pick(44.0, 20.0)), justify_content: JustifyContent::Center, ..row(6.0) })).with_children(|p| {
-                let side = f.pick(104.0, TAP);
-                for k in 0..QUICK {
-                    p.spawn((Cell(k), Node { border: UiRect::bottom(px(5)), ..picture(side) }, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE))).with_children(|p| {
-                        p.spawn((Pic::Cell(k), Node { position_type: PositionType::Absolute, left: px(10), top: px(10), ..picture(side - 20.0) }, ImageNode::default()));
-                        p.spawn((at(8.0, 2.0), children![(Label::Digit(k), stencil(&f, (k + 1).to_string(), 19.0, 400, DIM), shade())]));
-                        p.spawn((Node { position_type: PositionType::Absolute, right: px(8), bottom: px(-2), ..default() }, children![(Label::Count(k), stencil(&f, "", 21.0, 400, BONE), shade())]));
-                    });
-                }
-            });
-            root.spawn((Part::Fallen, Node { position_type: PositionType::Absolute, width: percent(100), top: percent(26), justify_content: JustifyContent::Center, ..default() }, children![(Label::Fallen, head(&f, "", 34.0, 500, BONE), TextLayout::justify(Justify::Center), Node { max_width: px(f.pick(1300.0, 780.0)), ..default() }, shade())]));
+            // На телефоне слева цель и сообщения, поэтому беда правее них, на месте подсказок новичку.
+            root.spawn((Part::Fallen, Node { position_type: PositionType::Absolute, width: percent(100), top: f.pick(percent(26), px(112)), padding: UiRect::left(px(f.pick(0.0, 440.0))), justify_content: JustifyContent::Center, ..default() }, children![(Label::Fallen, head(&f, "", 34.0, 500, BONE), TextLayout::justify(Justify::Center), Node { max_width: px(f.pick(1300.0, 780.0)), padding: UiRect::axes(px(18), px(6)), ..default() }, BackgroundColor(INK.with_alpha(PLATE)), shade())]));
+        });
+    });
+    // Ряд отдельно: он стоит и поверх открытой сумки.
+    commands.spawn((Inset, full(), FocusPolicy::Pass, Pickable::IGNORE, GlobalZIndex(4))).with_children(|root| {
+        root.spawn((Part::Row, Pickable::IGNORE, Node { position_type: PositionType::Absolute, width: percent(100), bottom: px(20), justify_content: JustifyContent::Center, ..row(6.0) })).with_children(|p| {
+            for k in 0..QUICK {
+                p.spawn((Cell(k), Pickable::IGNORE, Node { border: UiRect::bottom(px(5)), ..picture(TAP) }, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE))).with_children(|p| {
+                    p.spawn((Pic::Cell(k), Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(10), top: px(8), ..picture(TAP - 20.0) }, ImageNode::default()));
+                    p.spawn(rise(k));
+                    p.spawn((at(7.0, 1.0), Pickable::IGNORE, children![(Label::Digit(k), Pickable::IGNORE, stencil(&f, (k + 1).to_string(), 19.0, 400, DIM), shade())]));
+                    p.spawn((Node { position_type: PositionType::Absolute, right: px(7), bottom: px(-2), ..default() }, Pickable::IGNORE, children![(Label::Count(k), Pickable::IGNORE, stencil(&f, "", 21.0, 400, BONE), shade())]));
+                });
+            }
         });
     });
 }
@@ -434,31 +507,31 @@ fn looking(acts: &ButtonInput<Action>) -> bool {
     acts.pressed(Action::Look)
 }
 
-fn follow(s: Res<Session>, screen: Res<Screen>, mut hud: ResMut<Hud>, acts: Res<ButtonInput<Action>>, wheel: Res<AccumulatedMouseScroll>, time: Res<Time>, auto: Option<Res<Shots>>) {
+fn follow(s: Res<Session>, mut hud: ResMut<Hud>, time: Res<Time>, auto: Option<Res<Shots>>) {
     let dt = if auto.is_some() { 0.0 } else { time.delta_secs() };
     let v = s.now();
     hud.step(&v.me, v.people[s.me()].swing, dt);
-    if *screen == Screen::Game && (acts.any_just_pressed(SLOTS) || wheel.delta.y != 0.0) {
-        hud.row();
-    }
 }
 
-fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, acts: Res<ButtonInput<Action>>, f: Res<Fonts>, mut parts: Query<(&Part, &mut Node), Without<Over>>, mut over: Single<&mut Node, With<Over>>) {
+fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, drag: Res<Drag>, acts: Res<ButtonInput<Action>>, f: Res<Fonts>, mut parts: Query<(&Part, &mut Node), Without<Over>>, mut over: Single<&mut Node, With<Over>>) {
     let v = s.now();
     let me = &v.me;
     let look = looking(&acts);
     let game = v.summary.is_none() && !me.asleep && *screen == Screen::Game;
     show(&mut over, game);
+    // Под пальцы сумка занимает весь экран: ряд появляется, пока вещь в руке, левее мест «На землю» и «В мусор».
+    let bag = *screen == Screen::Bag && v.summary.is_none() && !me.asleep;
+    let row = (game && v.flight.is_none() || bag && (!f.touch || drag.held().is_some())) && !me.down && v.people[s.me()].fallen.is_none();
     let levels = [me.hp, me.food, me.water, me.stamina];
     let gauge = |k: usize| look || hud.gauges[k].alpha(levels[k], v.time) > 0.0;
     let sign = |k: usize| hud.signs.get(k).is_some_and(|s| look || s.1 || s.2 > 0.0);
-    let tips = advice(me, hud.early > 0.0, hud.full > 0.0, f.touch).len();
+    let tips = hud.advice(me, f.touch).len();
     for (p, mut n) in &mut parts {
         let on = match *p {
             Part::All => game,
             Part::Dot => !me.down && v.people[s.me()].fallen.is_none(),
             Part::Ring => me.act.is_some() || me.draw > 0.0,
-            Part::Eye => !me.down && (look || hud.eye > 0.0 || v.people[s.me()].crouch || v.people[s.me()].prone),
+            Part::Eye => !me.down && (look || v.people[s.me()].crouch || v.people[s.me()].prone),
             Part::Tip(k) => k < tips,
             Part::Gauge(k) => gauge(k),
             Part::Level(k) => {
@@ -472,8 +545,13 @@ fn parts(s: Res<Session>, screen: Res<Screen>, hud: Res<Hud>, acts: Res<ButtonIn
             Part::Sign(k) => sign(k),
             Part::Ammo => me.ammo.is_some() && !me.down,
             Part::Pick(k) => k < hud.picks.len(),
-            // Под пальцы ряд — это кнопки.
-            Part::Row => f.touch || look || hud.row > 0.0,
+            Part::Row => {
+                let side = px(if bag && f.touch { 360.0 } else { 0.0 });
+                if n.padding.right != side {
+                    n.padding.right = side;
+                }
+                row
+            }
             Part::Fallen => true,
         };
         show(&mut n, on);
@@ -494,7 +572,7 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, (icons, f): (Res<Icons>, Res<Fonts>)
     let clear = |k: usize| if look { 1.0 } else { hud.gauges[k].alpha(levels[k], v.time) };
     let lid = eyelid(me.visible);
     *open += (lid - *open) * (1.0 - (-9.0 * time.delta_secs()).exp());
-    let tips = if f.touch { advice(me, hud.early > 0.0, hud.full > 0.0, true) } else { vec![] };
+    let tips = if f.touch { hud.advice(me, true) } else { vec![] };
     for (p, mut n) in &mut pics {
         let (color, image, rect) = match *p {
             Pic::Base(k) => (Color::WHITE.with_alpha(clear(k)), None, None),
@@ -509,7 +587,8 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, (icons, f): (Res<Icons>, Res<Fonts>)
                 (Color::WHITE.with_alpha(fade(p.left)), Some(p.item.map_or(icons.fill(Glyph::Note), |i| icons.item(i))), None)
             }
             Pic::Cell(k) => match me.quick[k] {
-                Some(q) => (Color::WHITE.with_alpha(if me.weapon == Some(q.show) { 1.0 } else { 0.8 }), Some(icons.item(q.show)), None),
+                Some(q) if q.rotten => (Color::srgb(0.62, 0.5, 0.42), Some(icons.item(q.item)), None),
+                Some(q) => (Color::WHITE.with_alpha(if !q.ready { 0.35 } else if me.hand as usize == k { 1.0 } else { 0.85 }), Some(icons.item(q.item)), None),
                 None => (Color::NONE, None, None),
             },
             Pic::Key(k, solid) => match tips.get(k).and_then(|t| t.key).and_then(|a| crate::touch::mark(crate::touch::name(a))) {
@@ -542,11 +621,12 @@ fn pictures(s: Res<Session>, hud: Res<Hud>, (icons, f): (Res<Icons>, Res<Fonts>)
     }
 }
 
-fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
+fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, acts: Res<ButtonInput<Action>>, mut keys: Query<(&Label, &Children, &mut Node), Without<Text>>, mut all: Query<(Option<&Label>, &mut Text, &mut TextColor, &mut TextShadow, &mut Node, Option<&mut BackgroundColor>)>) {
     let v = s.now();
     let me = &v.me;
-    let tips = advice(me, hud.early > 0.0, hud.full > 0.0, f.touch);
+    let tips = hud.advice(me, f.touch);
     let lines = lines(v);
+    let look = looking(&acts);
     for (l, kids, mut n) in &mut keys {
         let Label::Key(k) = *l else { continue };
         let key = tips.get(k).and_then(|t| t.key).map_or("", |a| if f.touch { crate::touch::name(a) } else { set.keys.name(a) });
@@ -563,6 +643,7 @@ fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, mut
             Label::Key(_) => continue,
             Label::Tip(k) => (tips.get(k).map(|t| t.text.clone()).unwrap_or_default(), BONE),
             Label::Note(k) => (tips.get(k).map(|t| t.note.clone()).unwrap_or_default(), c.0),
+            Label::Sign(k) => (hud.signs.get(k).filter(|_| look).and_then(|h| me.signs.iter().find(|s| s.mark == h.0)).map(|s| s.text.clone()).unwrap_or_default(), BONE),
             Label::Load => match me.ammo {
                 Some((Some(n), _)) => (n.to_string(), if n == 0 || me.jammed { RUST } else { BONE }),
                 // У лука заряда нет: крупно то, что в колчане.
@@ -570,11 +651,14 @@ fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, mut
                 None => (String::new(), BONE),
             },
             Label::Spare => (me.ammo.filter(|a| a.0.is_some()).map(|a| a.1.to_string()).unwrap_or_default(), c.0),
-            Label::Pick(k) => hud.picks.get(k).map_or((String::new(), BONE), |p| (format!("×{}", p.n), BONE.with_alpha(fade(p.left)))),
-            Label::Line(k) => lines.get(k).map_or((String::new(), BONE), |l| (if f.touch { crate::touch::say(l.0) } else { set.keys.say(l.0) }, BONE.with_alpha(round(l.1)))),
+            Label::Pick(k) => hud.picks.get(k).map_or((String::new(), BONE), |p| {
+                let worn = p.item.is_some_and(|i| s.worn(i) && me.bag.get(i as usize) == Some(&p.n));
+                (if worn { t!("thing.on").into() } else { format!("×{}", p.n) }, BONE.with_alpha(fade(p.left)))
+            }),
+            Label::Line(k) => lines.get(k).map_or((String::new(), BONE), |l| (if f.touch { crate::touch::say(&l.0) } else { set.keys.say(&l.0) }, BONE.with_alpha(round(l.1)))),
             // Цифр на телефоне нет, ячейку просто нажимают.
             Label::Digit(_) if f.touch => (String::new(), DIM),
-            Label::Digit(k) => (set.keys.name(SLOTS[k]).into(), if chosen(me, k) { RUST } else { DIM }),
+            Label::Digit(k) => (set.keys.name(SLOTS[k]).into(), if me.hand as usize == k { RUST } else { DIM }),
             Label::Count(k) => (me.quick[k].filter(|q| q.n > 1).map(|q| q.n.to_string()).unwrap_or_default(), BONE),
             Label::Fallen => (fallen(&s), BONE),
         };
@@ -590,36 +674,95 @@ fn labels(s: Res<Session>, hud: Res<Hud>, f: Res<Fonts>, set: Res<Settings>, mut
         }
         // Под сообщением тёмная полоса: иначе на освещённом асфальте его не прочесть.
         if let (Label::Line(_), Some(mut p)) = (l, plate) {
-            p.set_if_neq(BackgroundColor(INK.with_alpha(color.alpha() * 0.6)));
+            p.set_if_neq(BackgroundColor(INK.with_alpha(color.alpha() * PLATE)));
         }
     }
 }
-fn chosen(me: &Me, k: usize) -> bool {
-    me.weapon.is_some() && me.quick[k].is_some_and(|q| me.weapon == Some(q.show))
-}
-fn cells(s: Res<Session>, f: Res<Fonts>, mut cells: Query<(&Cell, &mut BackgroundColor, &mut BorderColor)>) {
+fn cells(s: Res<Session>, f: Res<Fonts>, drag: Res<Drag>, screen: Res<Screen>, mut cells: Query<(&Cell, &mut BackgroundColor, &mut BorderColor)>) {
     for (c, mut back, mut line) in &mut cells {
-        let on = chosen(&s.now().me, c.0);
-        // Пустая ячейка под пальцы не кнопка: на экране остаётся мир.
-        if f.touch && s.now().me.quick[c.0].is_none() {
-            back.set_if_neq(BackgroundColor(Color::NONE));
+        let on = s.now().me.hand as usize == c.0;
+        // Вещь в руке: видно, куда её можно положить.
+        if drag.held().is_some() {
+            let over = drag.over == Some(c.0);
+            back.set_if_neq(BackgroundColor(if over { RUST.darker(0.15) } else { Color::srgb(0.2, 0.18, 0.15) }));
+            line.set_if_neq(BorderColor::all(if over { RUST } else { BONE }));
             continue;
         }
-        back.set_if_neq(BackgroundColor(Color::srgba(0.078, 0.067, 0.051, if on { 0.93 } else { 0.78 })));
+        // Пустая ячейка под пальцы не кнопка: на экране остаётся мир.
+        if f.touch && !on && s.now().me.quick[c.0].is_none() {
+            back.set_if_neq(BackgroundColor(Color::NONE));
+            line.set_if_neq(BorderColor::all(Color::NONE));
+            continue;
+        }
+        // В сумке фон тёмный: ячейки светлее него, как сама сетка, и пустые видно тоже.
+        if *screen == Screen::Bag && !on {
+            back.set_if_neq(BackgroundColor(BONE.with_alpha(0.035)));
+            line.set_if_neq(BorderColor::all(DIM.with_alpha(0.3)));
+            continue;
+        }
+        back.set_if_neq(BackgroundColor(Color::srgba(0.078, 0.067, 0.051, if on { 0.95 } else if s.now().me.quick[c.0].is_some() { 0.86 } else { 0.7 })));
         line.set_if_neq(BorderColor::all(if on { RUST } else { Color::NONE }));
     }
 }
 
-/// Прицел показывает настоящий разброс: пуля ляжет между чёрточками.
-fn aim(s: Res<Session>, hud: Res<Hud>, window: Single<&Window>, scale: Res<UiScale>, quality: Res<Quality>, mut ticks: Query<(&Tick, &mut UiTransform, &mut Visibility)>) {
+fn rises(s: Res<Session>, mut all: Query<(&Rise, &mut Node)>) {
     let me = &s.now().me;
-    let gun = me.weapon.is_some_and(|w| !melee(w));
-    let gap = 14.0 + me.spread.tan() / (quality.fov() / 2.0).tan() * window.height() / 2.0 / scale.0;
-    for (t, mut at, mut seen) in &mut ticks {
-        let to = (t.0 * gap).round();
-        at.set_if_neq(UiTransform::from_translation(Val2::px(to.x, to.y)));
-        seen.set_if_neq(if gun && (hud.fired > 0.0 || me.draw > 0.0) { Visibility::Inherited } else { Visibility::Hidden });
+    for (r, mut n) in &mut all {
+        let part = me.doing.as_ref().filter(|_| me.spent == Some(r.0)).map_or(0.0, |d| d.part);
+        let to = percent((part * 200.0).round() / 2.0);
+        if n.height != to {
+            n.height = to;
+        }
     }
+}
+
+/// Прицел показывает настоящий разброс: пуля ляжет между чёрточками.
+/// Стрелковое: чёрточки разведены на разброс. Холодное и кулаки: чёрточки сходятся к точке, пока зомби подходит ближе,
+/// а когда удар его достанет, смыкаются вокруг неё и толстеют. Мерит та же функция, что наносит удар.
+fn aim(s: Res<Session>, c: Res<Controls>, hud: Res<Hud>, window: Single<&Window>, scale: Res<UiScale>, rig: Res<crate::player::Rig>, mut close: Local<f32>, time: Res<Time>, mut ticks: Query<(&Tick, &mut UiTransform, &mut Visibility)>) {
+    let me = &s.now().me;
+    let own = &s.now().people[s.me()];
+    let gun = me.weapon.is_some_and(|w| !melee(w));
+    let lack = if gun || own.fallen.is_some() || me.act.is_some() { None } else { short(&s, c.yaw, c.pitch) };
+    // Меняется плавно, но не медленнее удара.
+    let to = lack.map_or(0.0, |d| 1.0 - (d / NEAR).min(1.0));
+    *close += (to - *close) * (1.0 - (-18.0 * time.delta_secs()).exp());
+    if time.delta_secs() == 0.0 {
+        *close = to;
+    }
+    let hits = lack == Some(0.0);
+    let gap = if gun { 14.0 + me.spread.tan() / rig.half() * window.height() / 2.0 / scale.0 } else if hits { 10.0 } else { 16.0 + 26.0 * (1.0 - *close) };
+    // Оружие у глаз: целятся по мушке. У лука её нет, ему чёрточки нужны.
+    let sights = me.sight > 0.35 && me.ammo.is_some_and(|a| a.0.is_some());
+    let on = if sights { false } else if gun { hud.fired > 0.0 || me.draw > 0.0 || me.sight > 0.0 } else { *close > 0.03 };
+    for (t, mut at, mut seen) in &mut ticks {
+        // Холодному хватает двух чёрточек по бокам: вверху и внизу они закрывали бы цель.
+        let on = on && (gun || t.0.x != 0.0);
+        let to = (t.0 * gap).round();
+        let size = if gun || !hits { Vec2::ONE } else { Vec2::new(1.15, 2.5) };
+        at.set_if_neq(UiTransform { translation: Val2::px(to.x, to.y), scale: size, ..UiTransform::IDENTITY });
+        seen.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+/// За сколько блоков до удара появляются чёрточки.
+const NEAR: f32 = 1.6;
+/// Сколько блоков не хватает, чтобы достать ближайшее тело перед глазами: 0 — удар достанет. None — рядом никого.
+fn short(s: &Session, yaw: f32, pitch: f32) -> Option<f32> {
+    if matches!(s.touch(yaw, pitch)?, sim::Touch::Body(..)) {
+        return Some(0.0);
+    }
+    let v = s.now();
+    let me = &v.people[s.me()];
+    let reach = s.arm(me.weapon).reach;
+    let ahead = Vec2::new(-yaw.sin(), -yaw.cos());
+    // Сбоку и за спиной не считается, за стеной тоже.
+    let far = |b: &crate::session::Walker| {
+        let to = Vec2::new(b.p[0] - me.p[0], b.p[2] - me.p[2]);
+        let d = to.length();
+        let eye = [me.p[0], me.p[1] + 1.4, me.p[2]];
+        ((b.p[1] - me.p[1]).abs() < 1.6 && to.dot(ahead) > 0.0 && ahead.perp_dot(to).abs() < 0.85 && d < reach + NEAR && s.world().sees(eye, [b.p[0], b.p[1] + 1.3, b.p[2]])).then_some((d - reach).max(0.02))
+    };
+    v.bodies.iter().filter(|b| !b.dead).filter_map(far).min_by(f32::total_cmp)
 }
 
 /// Насколько открыт глаз: от щёлки до полного.
@@ -634,7 +777,7 @@ fn body(s: Res<Session>, mut edge: Single<&mut BackgroundGradient, With<Edge>>, 
     let pulse = 0.55 + 0.45 * beat(v.time);
     let low = (1.0 - me.hp / 35.0).clamp(0.0, 1.0) * 0.5 * pulse;
     let k = round((me.hurt * 0.7).max(low).max(if me.bleeding { 0.4 * pulse } else { 0.0 }));
-    let g: BackgroundGradient = RadialGradient::new(UiPosition::CENTER, RadialGradientShape::FarthestCorner, vec![ColorStop::new(Color::srgba(0.4, 0.0, 0.0, 0.0), percent(50)), ColorStop::new(Color::srgba(0.45, 0.01, 0.0, k), percent(100))]).into();
+    let g: BackgroundGradient = RadialGradient::new(UiPosition::CENTER, RadialGradientShape::FarthestCorner, vec![ColorStop::new(Color::srgba(0.22, 0.0, 0.0, 0.0), percent(64)), ColorStop::new(Color::srgba(0.24, 0.0, 0.0, k * 0.25), percent(84)), ColorStop::new(Color::srgba(0.26, 0.004, 0.0, k), percent(100))]).into();
     if **edge != g {
         **edge = g;
     }
@@ -672,7 +815,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(PostStartup, hide)
         .add_systems(OnEnter(Phase::Play), enter)
         .add_systems(OnExit(Phase::Play), hide)
-        .add_systems(Update, (follow, (parts, pictures, labels, cells, aim, body)).chain().run_if(in_state(Phase::Play)));
+        .add_systems(Update, (follow, (parts, pictures, labels, cells, rises, aim, body)).chain().run_if(in_state(Phase::Play)));
 }
 
 #[cfg(test)]
@@ -698,7 +841,7 @@ mod tests {
             h.step(&m, 0.0, 0.1);
         }
         assert!((0..4).all(|k| h.gauges[k].alpha(80.0, 0.0) == 0.0));
-        assert!(h.picks.is_empty() && h.row <= 0.0 && h.eye <= 0.0 && h.signs.is_empty());
+        assert!(h.picks.is_empty() && h.signs.is_empty());
     }
 
     /// Удар показывает здоровье на несколько секунд, а ниже порога знак остаётся.
@@ -778,12 +921,33 @@ mod tests {
         assert!(h.full < 0.0);
     }
 
+    /// Пьют — видно что. Прервали — говорим, что вещь цела; допили — молчим.
+    #[test]
+    fn using_is_told() {
+        let r = sim::Rules::standard();
+        let sip = |done: f32| crate::belt::doing(sim::Job::Use(Item::Water), done, 3.0, &r);
+        for (left, told) in [(2, true), (1, false)] {
+            let mut m = me();
+            m.bag[Item::Water as usize] = 2;
+            let mut h = hud(&m);
+            (m.doing, m.act) = (sip(1.0), Some(("Вода".into(), 0.3)));
+            h.step(&m, 0.0, 0.1);
+            assert_eq!(advice(&m, false, false, false)[0].text, "Пьёте воду");
+            (m.doing, m.act) = (None, None);
+            h.step(&m, 0.0, 0.1);
+            m.bag[Item::Water as usize] = left;
+            assert!(h.broken <= 0.0);
+            (0..8).for_each(|_| h.step(&m, 0.0, 0.1));
+            assert_eq!(h.broken > 0.0, told);
+        }
+    }
+
     #[test]
     fn messages_merge() {
         let mut v = View { time: 10.0, me: me(), ..default() };
         let says = [(1.0, "Давно"), (8.0, "Нет досок"), (9.0, "Нашли: хлеб"), (9.5, "Нет досок"), (9.6, "Пусто")];
         v.me.log = says.map(|(t, s)| (t, s.to_string())).into();
-        assert_eq!(lines(&v).iter().map(|l| l.0).collect::<Vec<_>>(), ["Нет досок", "Пусто"]);
+        assert_eq!(lines(&v).iter().map(|l| l.0.clone()).collect::<Vec<_>>(), ["Нет досок", "Пусто"]);
     }
 
     /// Присел, стемнело — глаз уже.

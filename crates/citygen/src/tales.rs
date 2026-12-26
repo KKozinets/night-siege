@@ -142,7 +142,7 @@ pub(crate) fn deal(seed: u64, told: &Told) -> Vec<Option<String>> {
         // Тасуем и тех, кто пишет: иначе без записок останутся дома в конце списка.
         for (k, n) in mix(who.len()).into_iter().zip(mix(texts.len())) {
             let with: Vec<(&str, &dyn std::fmt::Display)> = told[who[k]].2.iter().map(|(name, v)| (*name, v as _)).collect();
-            let text = texts.key(n).fill(&with);
+            let text = texts.key(n).code(&with);
             out[who[k]] = Some(text);
         }
     }
@@ -232,9 +232,7 @@ mod tests {
     fn one_city_has_many_kinds() {
         for seed in [3, 11] {
             let c = crate::City::new(seed);
-            // Записку узнают по самому длинному куску текста без вставок.
-            let piece = |text: &'static str| text.split(['{', '}']).step_by(2).max_by_key(|s| s.len()).unwrap_or(text);
-            let kinds: Vec<Tale> = ALL.into_iter().filter(|t| t.texts().keys().map(|k| k.base()).any(|text| c.notes.values().any(|n| n.0.contains(piece(text))))).collect();
+            let kinds: Vec<Tale> = ALL.into_iter().filter(|t| t.texts().keys().any(|k| c.notes.values().any(|n| k.wrote(&n.0)))).collect();
             assert!(kinds.len() >= 40, "сид {seed}: видов {}, нет {:?}", kinds.len(), ALL.iter().filter(|t| !kinds.contains(t)).collect::<Vec<_>>());
         }
     }

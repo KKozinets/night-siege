@@ -1,6 +1,6 @@
 //! Раны по частям тела, заражение, отравление, болезнь и чем их лечат. Числа в data/health.ron.
+use lang::{Key, code, key, t};
 use crate::*;
-use lang::t;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[repr(u8)]
@@ -14,8 +14,8 @@ pub enum Part {
     LegR,
 }
 impl Part {
-    pub fn name(self) -> &'static str {
-        [t!("body.head"), t!("body.chest"), t!("body.belly"), t!("body.arm_l"), t!("body.arm_r"), t!("body.leg_l"), t!("body.leg_r")][self as usize]
+    pub fn name(self) -> Key {
+        [key!("body.head"), key!("body.chest"), key!("body.belly"), key!("body.arm_l"), key!("body.arm_r"), key!("body.leg_l"), key!("body.leg_r")][self as usize]
     }
     pub fn limb(self) -> bool {
         self as u8 >= Part::ArmL as u8
@@ -40,8 +40,8 @@ pub enum Hurt {
     Burn,
 }
 impl Hurt {
-    pub fn name(self) -> &'static str {
-        [t!("hurt.cut"), t!("hurt.fracture"), t!("hurt.bruise"), t!("hurt.burn")][self as usize]
+    pub fn name(self) -> Key {
+        [key!("hurt.cut"), key!("hurt.fracture"), key!("hurt.bruise"), key!("hurt.burn")][self as usize]
     }
 }
 
@@ -68,9 +68,9 @@ impl Wound {
             Hurt::Cut => t!("injury.bleeds"),
             Hurt::Fracture if self.dressed => t!("injury.splint"),
             Hurt::Burn if self.dressed => t!("injury.burn_dressed"),
-            _ => return t!("injury.plain", kind = self.kind.name(), part = self.part.name()),
+            _ => return t!("injury.plain", kind = self.kind.name().text(), part = self.part.name().text()),
         };
-        t!("injury.state", kind = self.kind.name(), part = self.part.name(), state)
+        t!("injury.state", kind = self.kind.name().text(), part = self.part.name().text(), state)
     }
 }
 
@@ -90,8 +90,8 @@ pub enum Cause {
     Blast,
 }
 impl Cause {
-    pub fn name(self) -> &'static str {
-        [t!("cause.horde"), t!("cause.blood"), t!("cause.fall"), t!("cause.thirst"), t!("cause.hunger"), t!("cause.germ"), t!("cause.poison"), t!("cause.illness"), t!("cause.cold"), t!("cause.fire"), t!("cause.blast")][self as usize]
+    pub fn name(self) -> Key {
+        [key!("cause.horde"), key!("cause.blood"), key!("cause.fall"), key!("cause.thirst"), key!("cause.hunger"), key!("cause.germ"), key!("cause.poison"), key!("cause.illness"), key!("cause.cold"), key!("cause.fire"), key!("cause.blast")][self as usize]
     }
 }
 
@@ -201,19 +201,19 @@ impl Game {
                 let h = &mut self.players[k].health;
                 if h.germ <= 0.0 {
                     h.germ = b.dose;
-                    self.say(k, t!("say.infected"));
+                    self.say(k, code!("say.infected"));
                 } else {
                     h.germ += b.dose;
                 }
             }
         } else if part.limb() && self.rng.chance(b.fracture) {
             self.wound(k, part, Hurt::Fracture, 1.0);
-            self.say(k, t!("say.fracture", part = part.name()));
+            self.say(k, code!("say.fracture", part = part.name().code(&[])));
         } else {
             self.wound(k, part, Hurt::Bruise, size);
         }
         if !was && self.players[k].health.bleeding() {
-            self.say(k, t!("say.bleeding", part = part.name()));
+            self.say(k, code!("say.bleeding", part = part.name().code(&[])));
         }
     }
 
@@ -226,7 +226,7 @@ impl Game {
         let leg = if self.rng.chance(0.5) { Part::LegL } else { Part::LegR };
         if d > from && self.rng.chance((d - from) * per) {
             self.wound(k, leg, Hurt::Fracture, 1.0);
-            self.say(k, t!("say.fracture", part = leg.name()));
+            self.say(k, code!("say.fracture", part = leg.name().code(&[])));
         } else {
             self.wound(k, leg, Hurt::Bruise, (d / 40.0).min(1.0));
         }
@@ -322,7 +322,7 @@ impl Game {
         h.numb = h.numb.max(s.numb);
         let now = h.germ;
         if was > 0.0 && s.germ > 0.0 {
-            self.say(k, if now > 0.0 { t!("say.germ_less") } else { t!("say.germ_gone") });
+            self.say(k, if now > 0.0 { code!("say.germ_less") } else { code!("say.germ_gone") });
         }
     }
 }

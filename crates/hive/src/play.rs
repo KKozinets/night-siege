@@ -44,9 +44,9 @@ impl Outcome {
 }
 
 impl Play {
-    pub fn new(seed: u64, escape: bool) -> Self {
+    pub fn new(seed: u64, aim: Aim) -> Self {
         let rules = Rules::standard();
-        let g = Game::start(Setup { escape, ..Setup::new(seed, &rules) }, rules).expect("обычные настройки подходят");
+        let g = Game::start(Setup { aim, ..Setup::new(seed, &rules) }, rules).expect("обычные настройки подходят");
         Self::of(g)
     }
     pub fn of(g: Game) -> Self {

@@ -21,6 +21,13 @@ impl Horde {
         })
     }
 
+    /// Сколько байт занимают поля шагов: маршруты стай и погоня.
+    pub fn routes(&self) -> usize {
+        let field = |f: &Vec<u16>| f.capacity() * 2;
+        let packs: usize = self.groups.iter().map(|g| field(&g.flow) + g.wave.capacity() * 4).sum();
+        packs + self.chase.iter().map(|c| field(&c.field) + field(&c.back.field) + c.sides.iter().map(|s| field(&s.field)).sum::<usize>()).sum::<usize>()
+    }
+
     /// Дорога тела i по порядку: шаги, которые оно уже выбрало, и, если `whole`, всё, что осталось до цели.
     pub fn way(&self, nav: &Nav, i: usize, whole: bool) -> Vec<Cell> {
         let b = &self.bodies[i];

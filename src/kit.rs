@@ -71,6 +71,8 @@ pub struct Kit {
     pub at: V3,
     /// Петля: детали поворачиваются вокруг вертикали x, z. Дальше синус и косинус угла, плюс уводит правый край вперёд.
     pub hinge: Option<[f32; 4]>,
+    /// «Подробные» модели: подушки пухлые, с кантом.
+    pub fine: bool,
 }
 
 impl Kit {
@@ -188,6 +190,62 @@ impl Kit {
         }
     }
     /// Трубка из n граней. Концы открыты.
+    /// Подушка: на «Подробных» моделях пухлая, с кантом по кругу, на остальных — брусок со скруглёнными рёбрами.
+    pub fn cushion(&mut self, lo: V3, hi: V3, c: f32, ink: Ink, skip: u8) {
+        if !self.fine {
+            return self.soft(lo, hi, c, ink, skip);
+        }
+        const N: usize = 6;
+        const P: f32 = 5.0;
+        let mid: V3 = std::array::from_fn(|i| (lo[i] + hi[i]) / 2.0);
+        let half: V3 = std::array::from_fn(|i| (hi[i] - lo[i]) / 2.0);
+        // Тонкая сторона подушки выпукла сильнее всего.
+        let thin = (0..3).min_by(|a, b| half[*a].total_cmp(&half[*b])).unwrap_or(1);
+        let point = |q: V3| -> (V3, V3) {
+            let len = q.iter().map(|v| v.abs().powf(P)).sum::<f32>().powf(1.0 / P);
+            let q = q.map(|v| v / len);
+            let puff = 1.0 + 0.16 * (0..3).filter(|i| *i != thin).map(|i| 1.0 - q[i] * q[i]).product::<f32>();
+            let at = std::array::from_fn(|i| mid[i] + half[i] * q[i] * if i == thin { puff } else { 1.0 });
+            // Уклон бока из-за выпуклости: середина подушки выше краёв.
+            let n = std::array::from_fn(|i| {
+                let edge = q[i].signum() * q[i].abs().powf(P - 1.0) / half[i];
+                if i == thin { edge } else { edge + 0.32 * q[i] * half[thin] / half[i] / half[i] }
+            });
+            (at, unit(n))
+        };
+        for axis in 0..3 {
+            for s in 0..2 {
+                if skip >> (axis * 2 + s) & 1 == 1 {
+                    continue;
+                }
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                // Точки гуще к краям: там поверхность гнётся.
+                let step = |i: usize| (i as f32 / N as f32 * std::f32::consts::PI - std::f32::consts::FRAC_PI_2).sin();
+                let g = |i: usize, j: usize| {
+                    let mut q = [0.0; 3];
+                    (q[axis], q[u], q[v]) = (1.0 - 2.0 * s as f32, step(i), step(j));
+                    point(q)
+                };
+                for i in 0..N {
+                    for j in 0..N {
+                        let q = [g(i, j), g(i + 1, j), g(i + 1, j + 1), g(i, j + 1)];
+                        self.put(q.map(|v| v.0), q.map(|v| v.1), ink);
+                    }
+                }
+            }
+        }
+        let (u, v) = ((thin + 1) % 3, (thin + 2) % 3);
+        let ring: Vec<V3> = (0..=20)
+            .map(|k| {
+                let (sin, cos) = (k as f32 / 20.0 * std::f32::consts::TAU).sin_cos();
+                let mut q = [0.0; 3];
+                let len = (cos.abs().powf(P) + sin.abs().powf(P)).powf(1.0 / P);
+                (q[thin], q[u], q[v]) = (0.72, cos / len, sin / len);
+                point(q).0
+            })
+            .collect();
+        ring.windows(2).for_each(|w| self.rod(w[0], w[1], 0.006, 4, ink));
+    }
     pub fn rod(&mut self, a: V3, b: V3, r: f32, n: usize, ink: Ink) {
         self.cone(a, b, r, r, n, ink);
     }
@@ -215,6 +273,25 @@ impl Kit {
         };
         for k in (0..n).step_by(2) {
             self.put([c, at(k), at(k + 1), at(k + 2)], [y; 4], ink);
+        }
+    }
+    /// Круг лицом к z = 1 с картинкой `Art` на нём: углы картинки за круг не торчат.
+    pub fn dial(&mut self, c: V3, r: f32, n: usize, art: usize) {
+        let at = |k: usize| {
+            let (s, q) = ((k % n) as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+            [c[0] + q * r, c[1] + s * r, c[2]]
+        };
+        let cell = |p: V3| {
+            let v = [0.5 + 0.5 * (p[0] - c[0]) / r, 0.5 - 0.5 * (p[1] - c[1]) / r];
+            [((art % 4) as f32 + 0.02 + 0.96 * v[0]) / 4.0, ((art / 4) as f32 + 0.02 + 0.96 * v[1]) / 4.0]
+        };
+        for k in (0..n).step_by(2) {
+            let p = [c, at(k), at(k + 1), at(k + 2)];
+            self.put(p, [[0.0, 0.0, 1.0]; 4], Ink::Whole(L::Art));
+            if let Some(q) = self.quads.last_mut() {
+                // `put` мог развернуть обход: угол узнаём по его месту на целой картинке.
+                q.uv = q.uv.map(|v| cell(p[match (v[0] > 0.5, v[1] > 0.5) { (false, true) => 0, (true, true) => 1, (true, false) => 2, _ => 3 }]));
+            }
         }
     }
     /// Тело вращения вокруг вертикали: радиус и высота по точкам снизу вверх.

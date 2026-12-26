@@ -4,14 +4,16 @@
 use lang::t;
 use crate::{
     about::{Deed, about, deed},
+    belt::{Doing, Grip, QUICK, Quick, doing, grip, row},
     home::Mark,
     icons::Glyph,
+    input::Order,
     mesher::{Marks, home_of},
 };
 use bevy::prelude::Resource;
 use citygen::City;
 use net::Client;
-use sim::{ALL_ITEMS, Air, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Thing, Wound};
+use sim::{ALL_ITEMS, Air, Breed, Game, Hurt, Input, Item, Player, Rules, Setup, Summary, Takeoff, Thing, Wound};
 use world::{Cell, FLOOR, Fx, G, V3, World};
 
 pub use sim::End;
@@ -61,6 +63,10 @@ pub struct Walker {
     pub breed: Breed,
     /// Нога перебита выстрелом.
     pub lame: bool,
+    /// Спит стоя, голова на груди.
+    pub asleep: bool,
+    /// Притаилось в засаде: ни стона, ни хрипа.
+    pub hush: bool,
 }
 
 /// Чего не хватает организму: знак на экране игры, слова в сумке. `bad` — здоровье уже уходит или скоро начнёт.
@@ -69,16 +75,6 @@ pub struct Sign {
     pub mark: Glyph,
     pub text: String,
     pub bad: bool,
-}
-
-/// Быстрых клавиш: холодное, лук или арбалет, огнестрел, еда, питьё, лечение, бросок.
-pub const QUICK: usize = 7;
-/// Что на быстрой клавише. Повторное нажатие берёт следующее того же рода, поэтому `press` и `show` бывают разными.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Quick {
-    pub press: Item,
-    pub show: Item,
-    pub n: u32,
 }
 
 /// Брошенное или выпущенное.
@@ -117,17 +113,31 @@ pub struct Me {
     pub bag: Vec<u32>,
     /// Есть ли чем заколотить проём.
     pub boards: bool,
+    /// Чем заняты руки: номер дела нужен их движениям, подпись — `act`.
+    pub job: Option<sim::Job>,
+    /// Сколько секунд длится это дело целиком.
+    pub need: f32,
+    /// Насколько оружие поднято к глазам, от 0 до 1.
+    pub sight: f32,
+    /// Замах, который ещё не долетел: сколько секунд до касания.
+    pub blow: Option<f32>,
+    pub muffled: bool,
     /// Разброс оружия сейчас, радианы: на столько расходится прицел.
     pub spread: f32,
     /// Насколько натянут лук, от 0 до 1.
     pub draw: f32,
     /// Удар или выстрел повторяется, пока кнопку держат: холодное оружие, лук, автомат.
     pub repeat: bool,
-    /// Это надо выбрать перед броском: того, что бросали раньше, больше нет.
-    pub toss: Option<Item>,
+    /// Нижний ряд, выбранная ячейка и что сделает кнопка удара с тем, что в ней.
     pub quick: [Option<Quick>; QUICK],
+    pub hand: u8,
+    pub grip: Grip,
     /// Начатое действие: подпись и доля сделанного.
     pub act: Option<(String, f32)>,
+    /// Какую вещь сейчас используют.
+    pub doing: Option<Doing>,
+    /// Из какой ячейки она уйдёт.
+    pub spent: Option<usize>,
     pub hint: Option<String>,
     /// Последние сообщения: время и текст.
     pub log: Vec<(f32, String)>,
@@ -145,6 +155,8 @@ pub struct View {
     pub clock: f32,
     /// Какой идёт день, с первого.
     pub day: u32,
+    /// Прожитое время, секунд.
+    pub lived: f64,
     /// Тучи, дождь и туман.
     pub air: Air,
     pub people: Vec<Person>,
@@ -159,8 +171,12 @@ pub struct View {
     /// Горящие места.
     pub fires: Vec<V3>,
     pub me: Me,
+    /// Побег на самолёте: этап, вещи, полоса. None в других режимах.
+    pub story: Option<sim::StoryView>,
     /// Итог, когда партия кончилась.
     pub summary: Option<Summary>,
+    /// Самолёт взлетел: идёт финальная сцена, см. `finale`.
+    pub flight: Option<Takeoff>,
 }
 impl View {
     pub fn name(&self, k: usize) -> String {
@@ -175,8 +191,9 @@ impl View {
 /// Ячейка сумки.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
+    /// Номер ячейки: первые `QUICK` — нижний ряд.
+    pub cell: usize,
     pub item: Item,
-    pub group: usize,
     pub name: String,
     pub n: u32,
     /// Вес всех штук.
@@ -188,6 +205,8 @@ pub struct Row {
     pub left: Option<f32>,
     pub rotten: bool,
     pub held: bool,
+    /// Надето на человека.
+    pub worn: bool,
     pub deed: Option<Deed>,
 }
 
@@ -215,7 +234,7 @@ pub struct Stage {
     pub kit: bool,
     /// Здоровье, еда, вода, силы.
     pub body_at: Option<[f32; 4]>,
-    /// Подобрать две банки и антибиотик.
+    /// Подобрать две банки, антибиотик и куртку.
     pub loot: bool,
     /// Разложить перед игроком все вещи.
     pub drops: bool,
@@ -223,16 +242,28 @@ pub struct Stage {
     pub traps: bool,
     /// Что держать в руках.
     pub hold: Option<Item>,
+    /// Пустые руки.
+    pub empty: bool,
     /// Заколотить все окна вокруг.
     pub planks: bool,
+    /// Распахнуть их.
+    pub ajar: bool,
     /// Уснуть.
     pub sleep: bool,
     /// Закончить партию.
     pub end: bool,
     /// Ещё трое: рядом, поодаль и далеко без сил.
     pub mates: bool,
+    /// Полоса: сколько вещей с начала списка убрано, дробная часть — насколько сдвинута следующая.
+    pub strip: Option<f32>,
+    /// Самолёт: 0 под чехлом, 1 всё поставлено, 2 холодный мотор, 3 прогрет, горят прожекторы.
+    pub plane: Option<u8>,
     /// Улей говорит эти слова.
     pub say: Option<String>,
+    /// Насколько далеко зашёл побег, см. `quest::sample`.
+    pub story: Option<u8>,
+    /// Финальная сцена с этой секунды.
+    pub film: Option<f32>,
 }
 
 /// Откуда берётся партия.
@@ -252,6 +283,8 @@ pub struct Session {
     stock: Option<u32>,
     /// Ящики, которые стали выглядеть иначе.
     restocked: Vec<Cell>,
+    /// Сводка сюжета, подставленная для снимка.
+    staged: Option<sim::StoryView>,
 }
 
 impl Session {
@@ -261,7 +294,7 @@ impl Session {
         c.take_fx();
         let mut now = net_view(&c);
         [now.people[now.k].yaw, now.people[now.k].pitch] = c.look();
-        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        let mut s = Session { from: Source::Net(Box::new(c)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None };
         s.restock();
         s
     }
@@ -270,9 +303,15 @@ impl Session {
     pub fn here(setup: Setup) -> Result<Self, String> {
         let game = Game::start(setup, Rules::standard())?;
         let now = view(&game);
-        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![] };
+        let mut s = Session { from: Source::Here(Box::new(game)), now, marks: Marks::default(), stock: None, restocked: vec![], staged: None };
         s.restock();
         Ok(s)
+    }
+    /// Рядом с человеком нечего открыть и взять, в какой бы комнате он ни начал.
+    #[cfg(test)]
+    pub fn bare(mut self) -> Self {
+        self.now.me.hint = None;
+        self
     }
     /// Пересчитать, как выглядят ящики, если что-то обыскали.
     fn restock(&mut self) {
@@ -325,8 +364,8 @@ impl Session {
         match &mut self.from {
             Source::Net(c) => {
                 c.poll(dt, &i);
-                // Пока связи нет, картинка стоит.
-                if c.phase() == net::Phase::Playing {
+                // Пока связи нет, картинка стоит. После возвращения ждём и сумку: пустая, а потом полная выглядела бы как находка.
+                if c.settled() {
                     self.now = net_view(c);
                 }
             }
@@ -335,13 +374,31 @@ impl Session {
                 // События для разума улья забирает hive; без него список не должен расти.
                 g.events.clear();
                 self.now = view(g);
+                self.now.story = self.staged.clone().or(self.now.story.take());
             }
         }
         self.restock();
     }
+    /// Что лежит в ячейке и сколько.
+    pub fn at(&self, c: usize) -> Option<(Item, u32)> {
+        self.parts().0.pile(c).map(|p| (p.item, p.n))
+    }
+    /// Первая ячейка с такой вещью.
+    pub fn find(&self, i: Item) -> Option<usize> {
+        self.parts().0.source(i, self.now.time)
+    }
+    /// Переложить всё из этой ячейки в ряд или из ряда в сумку.
+    pub fn across(&self, c: usize) -> Option<Order> {
+        let p = self.parts().0;
+        Some(Order::Move(c, p.across(c)?, p.pile(c)?.n))
+    }
     /// Что со связью. У партии для снимков её нет.
     pub fn phase(&self) -> net::Phase {
         if let Source::Net(c) = &self.from { c.phase() } else { net::Phase::Playing }
+    }
+    /// Сколько секунд ещё ждать пропавшую связь.
+    pub fn patience(&self) -> f32 {
+        if let Source::Net(c) = &self.from { c.patience() } else { 0.0 }
     }
     /// Остановить партию. Получится, только пока в ней один человек.
     pub fn pause(&mut self, on: bool) {
@@ -373,6 +430,15 @@ impl Session {
         }
     }
 
+    /// Такое надевают сами, как только взяли.
+    pub fn worn(&self, i: Item) -> bool {
+        let s = self.parts().1.item(i);
+        s.room > 0.0 || s.warm > 0.0
+    }
+    /// Сколько секунд мотор самолёта греется целиком.
+    pub fn warming(&self) -> f32 {
+        self.parts().1.story.motor.warm
+    }
     /// Номер своего игрока в `View::people`.
     pub fn me(&self) -> usize {
         self.now.k
@@ -387,6 +453,41 @@ impl Session {
     pub fn rise(&self, p: [f32; 3]) -> f32 {
         let w = self.world();
         world::ground::lift(&|c| w.get(c), p)
+    }
+    /// Для снимков: чем заняты руки и какая доля дела сделана. Сама партия стоит.
+    pub fn busy(&mut self, b: Option<(sim::Job, f32)>) {
+        if let Some((job, part)) = b {
+            let need = if let sim::Job::Use(i) = job { self.parts().1.item(i).secs } else { 1.0 };
+            let what = doing(job, part * need, need, self.parts().1);
+            self.now.me.spent = what.as_ref().and_then(|d| self.parts().0.source(d.item, self.now.time));
+            (self.now.me.job, self.now.me.act, self.now.me.doing) = (Some(job), Some((String::new(), part)), what);
+        }
+    }
+    /// Во что упрётся удар прямо сейчас, если смотреть туда: тело (его номер в улье), блок или воздух. Правило то же, что у партии.
+    /// Стреляющее в руках не бьёт, поэтому для него None.
+    pub fn touch(&self, yaw: f32, pitch: f32) -> Option<sim::Touch> {
+        let (p, r, c) = self.parts();
+        let w = match p.weapon {
+            Some(i) => r.weapon(i).filter(|w| w.melee())?,
+            None => &r.fists,
+        };
+        let (eye, at) = (p.eye(), self.now.people[self.me()].p);
+        let eye = std::array::from_fn(|i| eye[i] + at[i] - p.p[i]);
+        let look = [-yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos()];
+        let bodies = self.now.bodies.iter().filter(|b| !b.dead).map(|b| (b.id as usize, b.p));
+        Some(sim::touch(w, &c.w, eye, look, bodies))
+    }
+    /// Для раскадровки: зомби в городе нет, движениям никто не мешает.
+    pub fn calm(&mut self) {
+        if let Source::Here(g) = &mut self.from {
+            g.horde.bodies.clear();
+            g.horde.sleepers.clear();
+        }
+    }
+    /// Правила того, что в руках. У пустых рук — кулаки.
+    pub fn arm(&self, i: Option<Item>) -> &sim::rules::Weapon {
+        let r = self.parts().1;
+        i.and_then(|i| r.weapon(i)).unwrap_or(&r.fists)
     }
     /// Забрать изменённые блоки.
     pub fn take_dirty(&mut self) -> Vec<Cell> {
@@ -404,7 +505,7 @@ impl Session {
     }
     /// Имя предмета, как его видит игрок.
     pub fn item_name(&self, i: Item) -> &str {
-        &self.parts().1.item(i).name
+        self.parts().1.item(i).name.text()
     }
     /// Раны своего человека: для рисунка тела.
     pub fn wounds(&self) -> &[Wound] {
@@ -449,6 +550,53 @@ impl Session {
         self.now.people.len() == 1
     }
 
+    /// Бой для замера: вокруг всегда `n` живых тел, человек без промаха палит по ближнему, убитые остаются лежать.
+    /// Здоровье и патроны не кончаются. Возвращает взгляд и сколько миллисекунд заняла сама партия: в настоящей игре она
+    /// идёт в своём потоке и кадр не держит.
+    pub fn brawl(&mut self, n: usize, dt: f32, light: bool) -> (f32, f32, f32) {
+        let Source::Here(g) = &mut self.from else { return (0.0, 0.0, 0.0) };
+        let me = g.players[0].p;
+        let flat = |p: V3| (p[0] - me[0]).hypot(p[2] - me[2]);
+        let near = |b: &sim::Body| b.alive() && !b.asleep && flat(b.p) < 24.0 && (b.p[1] - me[1]).abs() < 3.0;
+        let lack = n.saturating_sub(g.horde.bodies.iter().filter(|b| near(b)).count());
+        // Тело с другого этажа пошло бы к своей прежней дороге по воздуху.
+        let mut spare: Vec<usize> = (0..g.horde.bodies.len()).filter(|i| { let b = &g.horde.bodies[*i]; b.alive() && flat(b.p) >= 24.0 && (b.p[1] - me[1]).abs() < 2.0 }).collect();
+        let look = g.players[0].yaw;
+        for k in 0..lack {
+            let Some(i) = spare.pop() else { break };
+            // Места по кругу, чаще перед глазами. Число берём от номера тела: повтор замера расставит так же.
+            let at = (0..40u32).find_map(|t| {
+                let r = |j: u32| ((i as u32 * 7919 + t * 104_729 + j * 31 + k as u32).wrapping_mul(2_654_435_761) >> 8 & 0xFFFF) as f32 / 65535.0;
+                let (a, d) = (look + (r(1) - 0.5) * 2.4, 4.0 + 13.0 * r(2));
+                let p = [me[0] - a.sin() * d, me[1], me[2] - a.cos() * d];
+                let c = world::cell([p[0], p[1] + 0.1, p[2]]);
+                let free = |y: i32| !g.c.w.get([c[0], c[1] + y, c[2]]).solid();
+                (free(0) && free(1) && !free(-1)).then_some(p)
+            });
+            if let Some(p) = at {
+                let b = &mut g.horde.bodies[i];
+                (b.p, b.mode, b.target, b.aware, b.sees) = (p, sim::Mode::Chase, Some(0), 1.0, true);
+            }
+        }
+        let p = &mut g.players[0];
+        (p.hp, p.stamina, p.food, p.water) = (100.0, 100.0, 90.0, 90.0);
+        p.health.wounds.clear();
+        if let Some(a) = p.weapon.and_then(|i| g.rules.weapon(i)).and_then(|w| w.ammo.first().copied())
+            && p.has(a) < 60
+        {
+            p.put(a, 120, None);
+        }
+        let eye = p.eye();
+        let to = g.horde.bodies.iter().filter(|b| near(b)).min_by(|a, b| flat(a.p).total_cmp(&flat(b.p))).map(|b| b.p);
+        let (yaw, pitch) = to.map_or((p.yaw, 0.0), |q| {
+            let d = [q[0] - eye[0], q[1] + 1.2 - eye[1], q[2] - eye[2]];
+            ((-d[0]).atan2(-d[2]), d[1].atan2(d[0].hypot(d[2])))
+        });
+        let began = std::time::Instant::now();
+        self.step(dt, Input { yaw, pitch, attack: true, light, ..Default::default() });
+        (yaw, pitch, began.elapsed().as_secs_f32() * 1000.0)
+    }
+
     /// Расставить партию для проверочного снимка.
     pub fn stage(&mut self, s: &Stage) {
         let Source::Here(g) = &mut self.from else { return };
@@ -461,28 +609,43 @@ impl Session {
             let (wet, fog) = (matches!(sky, sim::Sky::Rain | sim::Sky::Storm) as u8 as f32, (sky == sim::Sky::Fog) as u8 as f32);
             w.air = Air { cloud: wet, rain: wet, fog };
         }
+        if let Some(n) = s.strip {
+            for i in 0..g.story.cleared.len() {
+                let part = (n - i as f32).clamp(0.0, 1.0);
+                (g.story.cleared[i], g.story.hauled[i]) = (part >= 1.0, part);
+            }
+        }
+        if let Some(n) = s.plane {
+            let all: Vec<u32> = g.rules.story.needs.iter().map(|need| if n > 0 { need.1 } else { 0 }).collect();
+            (g.story.fitted, g.story.motor, g.story.warm, g.story.lamps) = (all, n > 1, if n > 2 { 1.0 } else { 0.05 }, if n > 2 { 900.0 } else { 0.0 });
+        }
         let p = &mut g.players[0];
         if let Some([x, y, z, yaw, pitch]) = s.at {
             (p.p, p.yaw, p.pitch) = ([x, y, z], yaw, pitch);
         }
         if s.kit {
             // Снимков за запуск бывает несколько: вещи не копятся.
-            p.bag = [0; sim::ITEMS];
-            p.things.clear();
+            p.strip();
             let time = g.time;
             let mut give = |i: Item, n: u32, wear: f32, until: f32| {
                 let thing = g.rules.tracked(i).then(|| Thing { wear, until, load: if i == Item::Pistol { 5 } else { 0 }, round: (i == Item::Pistol).then_some(Item::Ammo), ..Thing::new(i) });
                 (0..n).for_each(|_| p.put(i, 1, thing));
             };
             use Item::*;
-            for (i, n) in [(Backpack, 1), (Knife, 1), (Pistol, 1), (Ammo, 12), (Can, 2), (Water, 3), (RawWater, 1), (Bandage, 2), (Splint, 1), (Antibiotic, 1), (Boards, 1), (Pick, 3), (Grain, 1), (Stone, 2), (Arrow, 7), (Snare, 1)] {
+            for (i, n) in [(Backpack, 1), (Vest, 1), (Jacket, 1), (Knife, 1), (Pistol, 1), (Ammo, 12), (Can, 2), (Water, 3), (RawWater, 1), (Bandage, 2), (Splint, 1), (Antibiotic, 1), (Boards, 1), (Pick, 3), (Grain, 1), (Stone, 2), (Arrow, 7), (Snare, 1)] {
                 give(i, n, 1.0, f32::MAX);
             }
             give(Bread, 1, 1.0, time + 600.0);
             give(Sausage, 1, 1.0, time - 1.0);
             give(Burner, 1, 0.625, f32::MAX);
             give(SportBow, 1, 0.55, f32::MAX);
-            p.weapon = Some(Pistol);
+            // Ряд, каким его собирает человек.
+            for (c, i) in [(2, SportBow), (3, Stone), (5, Bread), (6, Water), (7, Bandage), (8, Snare)] {
+                if let Some(from) = p.source(i, time) {
+                    p.shift(&g.rules, from, c, u32::MAX);
+                }
+            }
+            p.wield(Pistol, None);
             (p.hp, p.food, p.water, p.stamina, p.tired, p.heat) = (64.0, 38.0, 71.0, 85.0, 63.0, 35.7);
             p.health.wounds = vec![sim::Wound { part: sim::Part::ArmL, kind: Hurt::Cut, size: 0.6, dressed: false, tied: 0.0 }, sim::Wound { part: sim::Part::LegR, kind: Hurt::Bruise, size: 0.4, dressed: false, tied: 0.0 }];
             p.health.germ = 23.0;
@@ -495,6 +658,7 @@ impl Session {
         if s.loot {
             p.put(Item::Can, 2, None);
             p.put(Item::Antibiotic, 1, None);
+            p.put(Item::Jacket, 1, None);
         }
         let p = &g.players[0];
         let (fx, fz) = (-p.yaw.sin(), -p.yaw.cos());
@@ -524,6 +688,12 @@ impl Session {
             let p = put(2.2, -0.6);
             g.shafts.push(sim::Shaft { p: [p[0], p[1] + 1.6, p[2]], v: [fx * 1.5 - fz * 1.5, 0.2, fz * 1.5 + fx * 1.5], item: Arrow, damage: 0.0, stealth: 0.0, by: 0 });
         }
+        if s.empty {
+            let p = &mut g.players[0];
+            let c = (0..QUICK).find(|c| p.pile(*c).is_none()).unwrap_or(0);
+            p.select(c);
+            p.swing = 0.0;
+        }
         if let Some(i) = s.hold {
             let p = &mut g.players[0];
             if p.has(i) == 0 {
@@ -532,16 +702,23 @@ impl Session {
                 p.put(i, 1, g.rules.tracked(i).then(|| Thing { load: w.map_or(0, |w| w.mag), round: ammo, ..Thing::new(i) }));
                 ammo.into_iter().for_each(|a| p.put(a, 24, None));
             }
-            p.weapon = Some(i);
+            if i.arm() {
+                p.wield(i, None);
+            } else if let Some(c) = p.source(i, g.time) {
+                let to = if c < QUICK { c } else { p.across(c).unwrap_or(0) };
+                p.shift(&g.rules, c, to, u32::MAX);
+                p.select(to);
+            }
+            p.swing = 0.0;
         }
-        if s.planks {
+        if let Some(to) = [(s.planks, world::B::Planks), (s.ajar, world::B::Sash)].into_iter().find(|v| v.0).map(|v| v.1) {
             let c = world::cell(at);
             for x in -8..=8 {
                 for y in 0..=3 {
                     for z in -8..=8 {
                         let q = [c[0] + x, c[1] + y, c[2] + z];
                         if g.c.w.get(q) == world::B::Glass {
-                            g.c.w.set(q, world::B::Planks);
+                            g.c.w.set(q, to);
                         }
                     }
                 }
@@ -565,10 +742,20 @@ impl Session {
         if let Some(v) = &s.say {
             crate::keeper::speak(g, v);
         }
+        if let Some(t) = s.film {
+            // Рядом стоит самолёт или нет, снимку всё равно: летят все, кроме последнего из четверых.
+            g.depart(&[true, true, true, false]);
+            g.flight.iter_mut().for_each(|f| f.t = t);
+        }
         if s.end {
             g.harm(0, 1000.0, sim::Cause::Thirst);
         }
         self.now = view(g);
+        if let Some(far) = s.story {
+            // Сводка для снимка держится, пока её не заменит новая расстановка.
+            self.staged = Some(crate::quest::sample(self.city(), far));
+        }
+        self.now.story = self.staged.clone().or(self.now.story.take());
     }
 }
 
@@ -634,102 +821,54 @@ pub fn ammo(p: &Player, r: &Rules) -> Option<(Option<u32>, u32)> {
 /// Разброс, как его считает партия при выстреле.
 pub fn spread(p: &Player, r: &Rules) -> f32 {
     match p.weapon.and_then(|w| r.weapon(w)) {
-        Some(w) if !w.melee() => (w.spread + p.kick) / p.health.grip() * if p.moving { 1.8 } else { 1.0 } * if p.crouch { 0.7 } else { 1.0 },
+        Some(w) if !w.melee() => p.spread(w),
         _ => 0.0,
     }
 }
 
-/// Что полетит при броске.
-pub fn toss(p: &Player, r: &Rules) -> Option<Item> {
-    [p.toss, Item::Bottle].into_iter().chain(ALL_ITEMS).find(|i| p.has(*i) > 0 && r.bombs.throws.contains_key(i))
-}
-
-/// Что возьмёт быстрая клавиша. Еда — та, что испортится раньше, лекарство — то, что сейчас поможет.
-pub fn quick(p: &Player, r: &Rules, time: f32, helps: impl Fn(Item) -> bool) -> [Option<Quick>; QUICK] {
-    use Item::*;
-    // Следующее того же рода по кругу, начиная с того, что выбрано сейчас.
-    let cycle = |now: Option<Item>, of: &dyn Fn(Item) -> bool| {
-        let mine: Vec<Item> = ALL_ITEMS.into_iter().filter(|i| p.has(*i) > 0 && of(*i)).collect();
-        let at = now.and_then(|n| mine.iter().position(|i| *i == n));
-        let press = *mine.get(at.map_or(0, |k| (k + 1) % mine.len()))?;
-        let show = at.map_or(press, |k| mine[k]);
-        Some(Quick { press, show, n: p.has(show) })
-    };
-    let kind = |f: fn(&sim::rules::Weapon) -> bool| move |i: Item| r.weapon(i).is_some_and(f);
-    let one = |i: Item| Quick { press: i, show: i, n: p.has(i) };
-    let own = |i: &Item| p.has(*i) > 0;
-    let fresh = |i: &Item| own(i) && p.pick_thing(*i, time).is_none_or(|k| !p.things[k].rotten(time));
-    let cure = [Tourniquet, Bandage, Splint, Antibiotic, Charcoal, Medkit, Painkiller];
-    [
-        cycle(p.weapon, &kind(|w| w.melee())),
-        cycle(p.weapon, &kind(|w| !w.melee() && !w.gun())),
-        cycle(p.weapon, &kind(|w| w.gun())),
-        [Bread, Sausage, Can, Rusk].into_iter().find(fresh).map(one),
-        Some(Water).filter(own).map(one),
-        cure.into_iter().find(|i| own(i) && helps(*i)).map(one),
-        cycle(toss(p, r), &|i| r.bombs.throws.contains_key(&i)),
-    ]
-}
-
-/// Сумка по ячейкам.
+/// Занятые ячейки ряда и сумки по порядку.
 pub fn rows(p: &Player, r: &Rules, time: f32, helps: impl Fn(Item) -> bool) -> Vec<Row> {
-    let mut v: Vec<Row> = ALL_ITEMS
-        .into_iter()
-        .filter(|i| p.has(*i) > 0)
-        .map(|i| {
+    p.piles()
+        .map(|(cell, pile)| {
+            let (i, n) = (pile.item, pile.n);
             let s = r.item(i);
-            let weapon = r.weapon(i).is_some();
-            let throw = r.bombs.throws.contains_key(&i) && i != Item::Bottle;
-            let group = if weapon {
-                0
-            } else if r.rounds[i as usize].is_some() || throw || matches!(i, Item::Arrow | Item::Bolt | Item::Silencer) {
-                1
-            } else if s.eaten() || matches!(i, Item::Burner | Item::Tablets | Item::Bottle) {
-                2
-            } else if s.medicine() {
-                3
-            } else if r.bombs.traps.contains_key(&i) {
-                4
-            } else {
-                5
-            };
-            let t = p.pick_thing(i, time).map(|k| p.things[k]);
+            // В стопке показана та штука, которую возьмут первой.
+            let t = p.first(cell, time);
             let rotten = t.is_some_and(|t| t.rotten(time));
             let ages = t.filter(|t| t.until < f32::MAX);
-            let left = ages.map(|t| if rotten { 1.0 } else { ((t.until - time) / (s.fresh * r.hour).max(1.0)).clamp(0.04, 1.0) }).or(t.filter(|_| weapon || s.uses > 0).map(|t| t.wear)).map(|v| (v * 50.0).ceil() / 50.0);
-            let held = p.weapon == Some(i);
+            let left = ages.map(|t| if rotten { 1.0 } else { ((t.until - time) / (s.fresh * r.hour).max(1.0)).clamp(0.04, 1.0) }).or(t.filter(|_| i.arm() || s.uses > 0).map(|t| t.wear)).map(|v| (v * 50.0).ceil() / 50.0);
+            let held = p.hand as usize == cell;
+            // Надевают первую такую вещь, остальные запасные.
+            let worn = (s.room > 0.0 || s.warm > 0.0) && !p.cells[..cell].iter().flatten().any(|q| q.item == i);
             let mut note = vec![];
             if held {
                 note.push(t!("thing.in_hands").to_string());
             }
-            if s.room > 0.0 || s.warm > 0.0 {
-                note.push(t!("thing.worn").into());
-            }
-            if p.toss == i && throw {
-                note.push(t!("thing.to_throw").into());
+            if worn && s.warm > 0.0 {
+                note.push(t!("thing.worn_warm", n = s.warm.round()));
+            } else if worn {
+                note.push(t!("thing.worn_room", n = s.room.round()));
             }
             if let Some(t) = ages {
                 note.push(if rotten { t!("thing.rotten").into() } else { t!("thing.good_for", n = format_args!("{:.0}", ((t.until - time) / r.hour).ceil())) });
             }
             if let Some(t) = t {
-                if t.load > 0 {
-                    note.push(t!("thing.loaded", n = t.load));
+                if let Some(w) = r.weapon(i).filter(|w| w.mag > 0) {
+                    note.push(t!("thing.loaded", n = t.load, all = w.mag));
                 }
                 if t.muffler.is_some() {
                     note.push(t!("thing.muffled").into());
                 }
-                if weapon && t.wear < 0.95 {
+                if i.arm() && t.wear < 0.95 {
                     note.push(t!("thing.wear", n = format_args!("{:.0}", (1.0 - t.wear) * 100.0)));
                 } else if s.uses > 0 && i != Item::Silencer {
                     note.push(t!("thing.uses", n = format_args!("{:.0}", (t.wear * s.uses as f32).round())));
                 }
             }
-            let n = p.has(i);
-            Row { item: i, group, name: s.name.clone(), n, kg: s.kg * n as f32, about: about(i, r), note: note.join(". "), left, rotten, held, deed: deed(p, r, i, time, helps(i)) }
+            let deed = deed(p, r, i, time, helps(i)).filter(|_| !(i.arm() && held));
+            Row { cell, item: i, name: s.name.text().into(), n, kg: s.kg * n as f32, about: about(i, r), note: note.join(". "), left, rotten, held, worn, deed }
         })
-        .collect();
-    v.sort_by_key(|r| (!r.held, r.group));
-    v
+        .collect()
 }
 
 pub fn capital(s: &str) -> String {
@@ -774,14 +913,22 @@ fn me(p: &Player, r: &Rules, time: f32, visible: f32, hint: Option<String>) -> M
         bleeding: p.health.bleeding(),
         ammo: ammo(p, r),
         jammed: p.armed().is_some_and(|t| t.jammed),
-        bag: p.bag.to_vec(),
+        bag: ALL_ITEMS.map(|i| p.has(i)).to_vec(),
         boards: p.has(Item::Boards) > 0,
+        job: p.act.map(|a| a.job),
+        need: p.act.map_or(0.0, |a| a.need),
+        sight: p.sight,
+        blow: p.blow.map(|b| b.left),
+        muffled: p.armed().is_some_and(|t| t.muffler.is_some()),
         spread: spread(p, r),
         draw: p.draw,
         repeat: p.weapon.and_then(|w| r.weapon(w)).is_none_or(|w| w.melee() || w.draw > 0.0 || w.gun() && w.cooldown < 0.15),
-        toss: toss(p, r).filter(|t| *t != p.toss),
-        quick: quick(p, r, time, |i| p.helps(i, r)),
-        act: p.act.map(|a| (a.job.label(r).to_string(), (a.done / a.need).clamp(0.0, 1.0))),
+        quick: row(p, r, time),
+        hand: p.hand,
+        grip: grip(p.held().map(|h| h.item), r),
+        spent: p.act.and_then(|a| if let sim::Job::Use(i) | sim::Job::Place(i) = a.job { p.source(i, time) } else { None }),
+        doing: p.act.and_then(|a| doing(a.job, a.done, a.need, r)),
+        act: p.act.map(|a| (a.job.label(r).text().to_string(), (a.done / a.need).clamp(0.0, 1.0))),
         hint: hint.filter(|_| p.up() && p.asleep.is_none()),
         log: p.log.iter().cloned().collect(),
         journal: p.journal.clone(),
@@ -796,6 +943,7 @@ fn view(g: &Game) -> View {
         time: g.time,
         clock: g.clock,
         day: g.day,
+        lived: g.lived,
         air: g.weather.air,
         people: g.players.iter().map(person).collect(),
         names: vec![],
@@ -804,47 +952,54 @@ fn view(g: &Game) -> View {
             .bodies
             .iter()
             .enumerate()
-            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, searching: matches!(b.mode, sim::Mode::Look { .. }), dead: !b.alive(), breed: b.breed, lame: b.limps() })
+            .map(|(i, b)| Walker { id: i as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: b.hit.max(0.0), stun: b.stun.max(0.0), hunting: b.mode == sim::Mode::Chase, searching: matches!(b.mode, sim::Mode::Look { .. }), dead: !b.alive(), breed: b.breed, lame: b.limps(), asleep: b.asleep, hush: g.horde.silent(i) })
             .collect(),
         flying: g.bottles.iter().map(|b| Flyer { item: b.item, p: b.p, v: b.v }).chain(g.shafts.iter().map(|s| Flyer { item: s.item, p: s.p, v: s.v })).collect(),
         traps: g.traps.iter().map(|t| (t.item, t.p)).collect(),
         fires: g.fires.iter().map(|f| f.p).collect(),
         drops: g.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: me(p, &g.rules, g.time, g.visible(0), g.hint(0)),
+        story: g.story_view(),
         summary: g.summary(),
+        flight: g.flight,
     }
 }
 
 /// То же самое из того, что прислал сервер. Места уже сглажены между тиками.
 fn net_view(c: &Client) -> View {
     let v = c.view();
-    let mut people = vec![(v.k, person(&v.me), String::new())];
+    // Своё имя нужно в титрах: без него там стоял бы «Игрок 1». Один играет без имени, он «Вы».
+    let own = c.members().get(c.my_index()).filter(|_| !v.others.is_empty()).map(|m| m.name.clone()).unwrap_or_default();
+    let mut people = vec![(v.k, person(&v.me), own)];
     people.extend(v.others.iter().map(|m| (m.k, person(&m.player), m.name.clone())));
     people.sort_by_key(|p| p.0);
     let mut own = me(&v.me, c.rules(), v.time, v.visible, v.hint.clone());
     // Партия зовёт людей номерами, а на экране у них имена.
     for (k, _, name) in people.iter().filter(|p| p.0 != v.k) {
-        own.log.iter_mut().for_each(|l| l.1 = l.1.replace(&(t!("ui.player", n = k + 1) + " "), &format!("{name} ")));
+        own.log.iter_mut().for_each(|l| l.1 = l.1.replace(&sim::who(*k), name));
     }
     View {
         k: v.k,
         time: v.time,
         clock: v.clock,
         day: v.day,
+        lived: v.lived,
         air: v.air,
         names: people.iter().map(|p| p.2.clone()).collect(),
         people: people.into_iter().map(|p| p.1).collect(),
         bodies: v
             .bodies
             .iter()
-            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, searching: b.look, dead: !b.alive, breed: b.breed, lame: b.lame })
+            .map(|b| Walker { id: b.id as u32, p: b.p, yaw: b.yaw, hit: b.stun > 0.0, walk: b.walk, speed: b.speed, windup: if b.hit > 0.0 { (0.5 - b.hit).max(0.01) } else { 0.0 }, stun: b.stun, hunting: b.chase, searching: b.look, dead: !b.alive, breed: b.breed, lame: b.lame, asleep: b.asleep, hush: b.hush })
             .collect(),
         flying: v.bottles.iter().chain(&v.shafts).map(|f| Flyer { item: f.item, p: f.p, v: f.v }).collect(),
         traps: v.traps.iter().map(|t| (t.item, t.p)).collect(),
         fires: v.fires.iter().map(|f| f.p).collect(),
         drops: v.drops.iter().map(|d| (d.item, d.p)).collect(),
         me: own,
+        story: v.story.clone(),
         summary: v.summary.clone(),
+        flight: v.flight,
     }
 }
 
@@ -876,7 +1031,6 @@ mod tests {
         s.restock();
         assert!(s.take_restocked().is_empty());
     }
-    use sim::ITEMS;
 
     fn man() -> (Player, Rules) {
         let r = Rules::standard();
@@ -895,36 +1049,6 @@ mod tests {
         assert_eq!(v[1], Sign { mark: Glyph::Cold, text: "Мёрзнете, 35,5°".into(), bad: false });
     }
 
-    /// Клавиша еды не берёт испорченное, клавиша лечения — бесполезное.
-    #[test]
-    fn quick_skips_useless() {
-        let (mut p, r) = man();
-        p.put(Item::Bread, 1, Some(Thing { until: 5.0, ..Thing::new(Item::Bread) }));
-        p.put(Item::Can, 2, None);
-        p.put(Item::Bandage, 1, None);
-        let keys = |t: f32, h: bool| quick(&p, &r, t, |_| h).map(|q| q.map(|q| (q.press, q.n)));
-        assert_eq!(keys(1.0, false)[3..], [Some((Item::Bread, 1)), None, None, None]);
-        assert_eq!(keys(9.0, true)[3..], [Some((Item::Can, 2)), None, Some((Item::Bandage, 1)), None]);
-    }
-
-    /// Повторное нажатие перебирает оружие одного рода и возвращается к первому.
-    #[test]
-    fn quick_cycles_weapons() {
-        let (mut p, r) = man();
-        for i in [Item::Knife, Item::Axe, Item::Bat, Item::Rifle, Item::Crossbow] {
-            p.put(i, 1, Some(Thing::new(i)));
-        }
-        let mut seen = vec![];
-        for _ in 0..4 {
-            let q = quick(&p, &r, 0.0, |_| false)[0].unwrap();
-            p.weapon = Some(q.press);
-            seen.push(q.press);
-        }
-        assert_eq!(seen, [Item::Knife, Item::Axe, Item::Bat, Item::Knife]);
-        let q = quick(&p, &r, 0.0, |_| false);
-        assert_eq!((q[1].unwrap().press, q[2].unwrap().press), (Item::Crossbow, Item::Rifle));
-    }
-
     /// Число у оружия: заряжено и в запасе. У лука заряда нет, у ножа нет ничего.
     #[test]
     fn ammo_counts_rounds() {
@@ -935,37 +1059,25 @@ mod tests {
             p.put(i, n, r.weapon(i).map(|_| Thing::new(i)));
         }
         let mut with = |i: Item| {
-            p.weapon = Some(i);
+            p.wield(i, None);
             ammo(&p, &r)
         };
         assert_eq!((with(Item::Pistol), with(Item::SportBow), with(Item::Knife)), (Some((Some(5), 12)), Some((None, 7)), None));
     }
 
-    /// Бросать нечего — выбирать нечего; кончились бутылки — выбирается камень.
+    /// Строка на каждую занятую ячейку. Два ножа лежат отдельно. Испорченное видно, полоска есть только у того, что расходуется.
     #[test]
-    fn toss_falls_back() {
+    fn rows_cover_cells() {
         let (mut p, r) = man();
-        assert_eq!(toss(&p, &r), None);
-        p.put(Item::Stone, 1, None);
-        assert_eq!(toss(&p, &r), Some(Item::Stone));
-        p.put(Item::Bottle, 1, None);
-        assert_eq!(toss(&p, &r), Some(Item::Bottle));
-    }
-
-    /// Каждая вещь в сумке одной ячейкой, по группам. Испорченное видно, полоска есть только у того, что расходуется.
-    #[test]
-    fn rows_cover_bag() {
-        let (mut p, r) = man();
-        ALL_ITEMS.into_iter().for_each(|i| p.put(i, 2, None));
-        p.put(Item::Bread, 1, Some(Thing { until: 5.0, ..Thing::new(Item::Bread) }));
         p.put(Item::Axe, 1, Some(Thing { wear: 0.4, ..Thing::new(Item::Axe) }));
-        p.weapon = Some(Item::Axe);
+        p.put(Item::Axe, 1, None);
+        p.put(Item::Can, 2, None);
+        p.put(Item::Bread, 1, Some(Thing { until: 5.0, ..Thing::new(Item::Bread) }));
+        (0..2).for_each(|_| p.put(Item::Backpack, 1, None));
         let v = rows(&p, &r, 9.0, |_| false);
-        assert_eq!(v.len(), ITEMS);
-        assert!(v[0].item == Item::Axe && v[0].left == Some(0.4) && v[0].deed.is_none());
-        assert!(v[1..].windows(2).all(|w| w[0].group <= w[1].group));
-        let of = |i: Item| v.iter().find(|r| r.item == i).unwrap();
-        assert!(of(Item::Bread).rotten && of(Item::Bread).deed.as_ref().is_some_and(|d| d.text == "Съесть испорченное"));
-        assert_eq!(of(Item::Can).left, None);
+        assert_eq!(v.iter().map(|r| (r.cell, r.item, r.n)).collect::<Vec<_>>(), [(0, Item::Axe, 1), (1, Item::Axe, 1), (9, Item::Can, 2), (10, Item::Bread, 1), (11, Item::Backpack, 1), (12, Item::Backpack, 1)]);
+        assert!(v[0].held && v[0].left == Some(0.4) && v[0].deed.is_none() && !v[1].held && v[1].deed.is_some());
+        assert!(v[3].rotten && v[3].deed.as_ref().is_some_and(|d| d.text == "Съесть испорченное"));
+        assert_eq!((v[2].left, v[4].worn, v[5].worn), (None, true, false));
     }
 }

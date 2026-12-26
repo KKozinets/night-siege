@@ -1,5 +1,4 @@
 //! Связь с моделью: общий интерфейс `Model` и поток, в котором она думает, пока игра идёт дальше.
-use lang::t;
 use crate::asks::Desk;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -69,7 +68,7 @@ impl Spend {
         self.usd += u.usd;
     }
     pub fn text(&self) -> String {
-        t!("fail.spend", n = self.requests, input = self.input, cached = self.cached, output = self.output, usd = format_args!("{:.3}", self.usd))
+        format!("запросов {}, токенов {} (из кэша {}) и {} в ответах, примерно ${:.3}", self.requests, self.input, self.cached, self.output, self.usd)
     }
     /// Доллары за час такой игры. За первую минуту судить рано.
     pub fn hour(&self, secs: f32) -> Option<f64> {
@@ -148,7 +147,7 @@ impl Line {
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.wait = None;
-                    return Some(Err(t!("fail.broken_link").into()).into());
+                    return Some(Err("связь с моделью оборвалась".into()).into());
                 }
                 Err(TryRecvError::Empty) => break,
             }
@@ -156,7 +155,7 @@ impl Line {
         // Секунда сверху: обычно модель сама вернёт более понятную причину.
         if since.elapsed() > self.timeout + Duration::from_secs(1) {
             self.wait = None;
-            return Some(Err(t!("fail.silent", s = self.timeout.as_secs())).into());
+            return Some(Err(format!("модель не ответила за {} с", self.timeout.as_secs())).into());
         }
         None
     }
@@ -176,7 +175,7 @@ impl Files {
 }
 impl Model for Files {
     fn name(&self) -> &'static str {
-        t!("fail.files")
+        "Claude Code через файлы"
     }
     fn timeout(&self) -> Duration {
         self.timeout
@@ -211,6 +210,6 @@ impl Files {
                 }
             std::thread::sleep(Duration::from_millis(150));
         }
-        Err(t!("fail.agent_silent", s = self.timeout.as_secs()))
+        Err(format!("агент не ответил за {} с", self.timeout.as_secs()))
     }
 }

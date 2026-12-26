@@ -1,116 +1,155 @@
 //! Что нужно сохранению от улья сверх обычного `Serialize`: большие поля шагов в коротком виде.
-use crate::{pack::toll, *};
+use crate::{pack::toll, path::leads, *};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-/// Клеток в куске, который сравнивается сразу целиком.
+/// Клеток в куске, который пропускается сразу.
 const PART: usize = 4096;
 
-/// Поле шагов стаи до цели приказа. Хранить его целиком нельзя: это миллионы чисел на стаю.
-/// Поэтому записано, откуда и докуда дошёл обход; само поле считается заново.
+/// Поле шагов стаи до цели приказа в коротком виде. Почти у каждой клетки шаги выводятся из соседних: ближайшая к цели плюс
+/// цена входа. Записаны только опоры, у которых это не так: сама цель и места, где в городе с тех пор открыли дверь или
+/// разбили окно. Поэтому размер зависит от того, сколько всего открыли, а не от того, как далеко эта перемена сдвинула шаги.
 #[derive(Serialize, Deserialize)]
 pub struct Flow {
-    goal: u32,
     /// Сколько клеток было в графе, когда обход начался.
     len: u32,
     /// Сколько клеток обход уже обработал.
     done: u32,
-    /// Где пересчёт отличается: с тех пор в городе разбивали окна и отпирали двери. Одно открытое окно у цели сдвигает
-    /// шаги полгорода на одно и то же число, поэтому записаны полосы: сколько клеток пропустить, сколько подряд сдвинуть и на сколько.
-    fix: Vec<(u32, u32, i32)>,
-    /// Очередь обхода, если пересчёт даёт другую.
-    wave: Option<VecDeque<u32>>,
+    /// Опоры по порядку клеток: сколько пропустить после прошлой и сколько здесь шагов.
+    pins: Vec<(u32, u16)>,
+    /// Очередь обхода: от этих клеток шаги ещё не разошлись.
+    wave: VecDeque<u32>,
 }
 
-/// Шагов за вход в каждую клетку. Обходов десятки, а город один: спрашивать блоки у каждого обхода втрое дольше.
-fn tolls(w: &World, nav: &Nav) -> Vec<u16> {
-    (0..nav.cells.len() as u32).map(|n| toll(w, nav, n)).collect()
+/// Граф города, каким он нужен полям шагов: один на все стаи.
+struct Ground<'a> {
+    nav: &'a Nav,
+    /// Шагов за вход в каждую клетку.
+    tolls: Vec<u16>,
+}
+impl<'a> Ground<'a> {
+    fn new(w: &World, nav: &'a Nav) -> Self {
+        Ground { nav, tolls: (0..nav.cells.len() as u32).map(|n| toll(w, nav, n)).collect() }
+    }
+}
+
+/// Множество клеток по биту на каждую.
+struct Bits(Vec<u64>);
+impl Bits {
+    fn new(len: usize, cells: impl IntoIterator<Item = u32>) -> Self {
+        let mut b = Bits(vec![0; len.div_ceil(64)]);
+        cells.into_iter().for_each(|n| b.0[n as usize / 64] |= 1 << (n % 64));
+        b
+    }
+    fn has(&self, n: u32) -> bool {
+        self.0[n as usize / 64] >> (n % 64) & 1 == 1
+    }
 }
 
 impl Flow {
-    /// flow — рабочая память: на стаю уходит 2,5 МБ, и заводить её каждый раз заново дольше самого обхода.
-    fn new(g: &Group, tolls: &[u16], nav: &Nav, flow: &mut Vec<u16>) -> Option<Self> {
-        // Начало обхода — клетка с нулём шагов. У первой точки приказа его искать нельзя: стая без дела меняет точки,
-        // а поле остаётся старым, и тогда отличалось бы всё поле.
-        let goal = g.flow.iter().position(|&v| v == 0)? as u32;
-        let mut f = Flow { goal, len: g.flow.len() as u32, done: g.done, fix: vec![], wave: None };
-        let wave = f.count(tolls, nav, flow);
-        let mut skip = 0;
-        // Почти везде поля совпадают: сравниваются сразу куски.
-        for (a, b) in flow.chunks(PART).zip(g.flow.chunks(PART)) {
-            if a == b {
-                skip += a.len() as u32;
-                continue;
+    fn new(g: &Group, ground: &Ground) -> Option<Self> {
+        if g.flow.is_empty() {
+            return None;
+        }
+        let (flow, nav) = (&g.flow[..], ground.nav);
+        let waits = Bits::new(flow.len(), g.wave.iter().copied());
+        let mut pins: Vec<(u32, u16)> = vec![];
+        // Обход одной стаи занимает малую часть города, остальное пропускается целыми кусками.
+        for (part, row) in flow.chunks(PART).enumerate().filter(|(_, row)| row.iter().any(|&v| v != FAR)) {
+            for (i, &v) in row.iter().enumerate().filter(|(_, v)| **v != FAR) {
+                let n = part * PART + i;
+                let (enter, done) = (ground.tolls[n], !waits.has(n as u32));
+                // Сколько вышло бы по соседям. Дальше, чем записано, не важно насколько: это всё равно опора.
+                let mut best = FAR;
+                for m in nav.near[n] {
+                    let Some(&at) = flow.get(m as usize) else { continue };
+                    if at == FAR {
+                        // Отсюда туда шаги разошлись бы, а записано, что нет: проход открылся позже.
+                        if done && v.saturating_add(ground.tolls[m as usize]) != FAR && leads(nav, m, n as u32) {
+                            pins.push((m, FAR));
+                        }
+                        continue;
+                    }
+                    let k = at.saturating_add(enter);
+                    if k < best && k <= v && !waits.has(m) && leads(nav, m, n as u32) {
+                        best = k;
+                    }
+                }
+                if best != v {
+                    pins.push((n as u32, v));
+                }
             }
-            for (a, b) in a.iter().zip(b) {
-                let d = *b as i32 - *a as i32;
-                match f.fix.last_mut() {
-                    _ if d == 0 => skip += 1,
-                    Some(r) if skip == 0 && r.2 == d => r.1 += 1,
-                    _ => {
-                        f.fix.push((skip, 1, d));
-                        skip = 0;
+        }
+        pins.sort_unstable();
+        pins.dedup();
+        let mut next = 0;
+        for p in &mut pins {
+            (p.0, next) = (p.0 - next, p.0 + 1);
+        }
+        Some(Flow { len: flow.len() as u32, done: g.done, pins, wave: g.wave.clone() })
+    }
+
+    /// Поле по опорам: от меньших шагов к большим, опоры не меняются.
+    fn restore(self, ground: &Ground) -> Result<(Vec<u16>, VecDeque<u32>, u32), String> {
+        let (len, nav) = (self.len as usize, ground.nav);
+        if len > nav.cells.len() || self.wave.iter().any(|&n| n >= self.len) {
+            return Err("маршрут стаи не подходит к этому городу".into());
+        }
+        let waits = Bits::new(len, self.wave.iter().copied());
+        let mut flow = vec![FAR; len];
+        // Клетки по числу шагов.
+        let mut rows: Vec<Vec<u32>> = vec![];
+        let put = |rows: &mut Vec<Vec<u32>>, n: u32, v: u16| {
+            if rows.len() <= v as usize {
+                rows.resize_with(v as usize + 1, Vec::new);
+            }
+            rows[v as usize].push(n);
+        };
+        let (mut fixed, mut at) = (vec![], 0u32);
+        for (skip, v) in self.pins {
+            let n = at.checked_add(skip).filter(|&n| n < self.len).ok_or("маршрут стаи испорчен")?;
+            at = n + 1;
+            fixed.push(n);
+            flow[n as usize] = v;
+            if v != FAR {
+                put(&mut rows, n, v);
+            }
+        }
+        let fixed = Bits::new(len, fixed);
+        let mut v = 0;
+        while v < rows.len() {
+            for c in std::mem::take(&mut rows[v]) {
+                if flow[c as usize] as usize != v || waits.has(c) {
+                    continue;
+                }
+                for n in nav.near[c as usize] {
+                    if n as usize >= len || fixed.has(n) {
+                        continue;
+                    }
+                    let k = (v as u16).saturating_add(ground.tolls[n as usize]);
+                    if k < flow[n as usize] && leads(nav, n, c) {
+                        flow[n as usize] = k;
+                        put(&mut rows, n, k);
                     }
                 }
             }
+            v += 1;
         }
-        if wave != g.wave {
-            f.wave = Some(g.wave.clone());
-        }
-        Some(f)
-    }
-
-    /// Тот же обход, что в `Horde::waves`.
-    fn count(&self, tolls: &[u16], nav: &Nav, flow: &mut Vec<u16>) -> VecDeque<u32> {
-        flow.clear();
-        flow.resize(self.len as usize, FAR);
-        flow[self.goal as usize] = 0;
-        let mut wave = VecDeque::from([self.goal]);
-        for _ in 0..self.done {
-            let Some(c) = wave.pop_front() else { break };
-            for n in nav.near[c as usize] {
-                if n == NONE {
-                    continue;
-                }
-                let k = flow[c as usize].saturating_add(tolls[n as usize]);
-                if flow.get(n as usize).is_some_and(|&v| v > k) {
-                    flow[n as usize] = k;
-                    wave.push_back(n);
-                }
-            }
-        }
-        wave
-    }
-
-    fn restore(self, tolls: &[u16], nav: &Nav) -> Result<(Vec<u16>, VecDeque<u32>, u32), String> {
-        if self.len as usize > nav.cells.len() || self.goal >= self.len {
-            return Err("маршрут стаи не подходит к этому городу".into());
-        }
-        let mut flow = vec![];
-        let wave = self.count(tolls, nav, &mut flow);
-        let mut at = 0usize;
-        for (skip, len, d) in self.fix {
-            let from = at.saturating_add(skip as usize);
-            at = from.saturating_add(len as usize);
-            for v in flow.get_mut(from..at).ok_or("маршрут стаи испорчен")? {
-                *v = (*v as i32).checked_add(d).and_then(|v| u16::try_from(v).ok()).ok_or("маршрут стаи испорчен")?;
-            }
-        }
-        Ok((flow, self.wave.unwrap_or(wave), self.done))
+        Ok((flow, self.wave, self.done))
     }
 }
 
-/// Работа по стаям на всех ядрах: свободный поток берёт следующую. Порядок ответов — порядок стай. f получает рабочую память потока.
-fn spread<T: Send, R: Send>(jobs: Vec<T>, f: impl Fn(T, &mut Vec<u16>) -> R + Sync) -> Vec<R> {
+/// Работа по стаям на всех ядрах: свободный поток берёт следующую. Порядок ответов — порядок стай.
+fn spread<T: Send, R: Send>(jobs: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
     let n = std::thread::available_parallelism().map_or(4, |n| n.get());
     let queue = Mutex::new(jobs.into_iter().enumerate());
     let work = || {
-        let (mut out, mut room) = (vec![], vec![]);
+        let mut out = vec![];
         loop {
             // Замок отпускается до работы.
             let next = queue.lock().expect("поток не падал, пока держал очередь").next();
             let Some((k, job)) = next else { return out };
-            out.push((k, f(job, &mut room)));
+            out.push((k, f(job)));
         }
     };
     let mut all: Vec<(usize, R)> = std::thread::scope(|s| {
@@ -124,8 +163,8 @@ fn spread<T: Send, R: Send>(jobs: Vec<T>, f: impl Fn(T, &mut Vec<u16>) -> R + Sy
 impl Horde {
     /// Поля шагов всех стай для сохранения, по номеру стаи.
     pub fn flows(&self, w: &World, nav: &Nav) -> Vec<Option<Flow>> {
-        let tolls = tolls(w, nav);
-        spread(self.groups.iter().collect(), |g, room| Flow::new(g, &tolls, nav, room))
+        let ground = Ground::new(w, nav);
+        spread(self.groups.iter().collect(), |g| Flow::new(g, &ground))
     }
 
     /// Вернуть поля шагов загруженному улью.
@@ -133,8 +172,8 @@ impl Horde {
         if flows.len() != self.groups.len() {
             return Err("маршрутов не столько, сколько стай".into());
         }
-        let tolls = tolls(w, nav);
-        let done = spread(flows, |f, _| f.map(|f| f.restore(&tolls, nav)).transpose());
+        let ground = Ground::new(w, nav);
+        let done = spread(flows, |f| f.map(|f| f.restore(&ground)).transpose());
         for (g, r) in self.groups.iter_mut().zip(done) {
             (g.flow, g.wave, g.done) = r?.unwrap_or_default();
         }
@@ -146,13 +185,19 @@ impl Horde {
         let cell = |n: u32| (n as usize) < nav.cells.len();
         let body = |b: &Body| {
             let look = if let Mode::Look { at, .. } = b.mode { cell(at) } else { true };
-            look && cell(b.node) && b.path.iter().all(|&n| cell(n)) && b.want.is_none_or(cell) && b.group < self.groups.len() && b.target.is_none_or(|t| t < humans)
+            look && cell(b.node) && b.path.iter().all(|&n| cell(n)) && b.want.is_none_or(cell) && b.group < self.groups.len() && b.target.is_none_or(|t| t < humans) && match b.part {
+                Role::Free => true,
+                Role::Post { at, face } | Role::Stay { at, face, .. } => cell(at) && cell(face),
+                Role::Team { gate, at } => cell(at) && matches!(&self.groups[b.group].plan, Some(Plan::Storm { gates, .. }) if gate < gates.len()),
+            }
         };
         let group = |g: &Group| {
             let left = if let Task::Search { left, .. } = &g.task { left.iter().all(|&n| cell(n)) } else { true };
-            left && g.spots.iter().all(|&n| cell(n)) && g.place.is_none_or(|p| p < city.places.len())
+            left && g.spots.iter().all(|&n| cell(n)) && g.place.is_none_or(|p| p < city.places.len()) && g.plan.as_ref().is_none_or(|p| p.fits() && p.cells().into_iter().all(cell)) && g.flee.is_none_or(|f| cell(f.to) && cell(f.back))
         };
-        let fits = self.seen.len() == humans && self.chase.len() == humans && self.bodies.iter().all(body) && self.groups.iter().all(group);
+        let sleeps = |s: &Sleeper| cell(s.node);
+        let chase = |c: &Chase| c.doors.as_ref().is_none_or(|d| d.0 < city.places.len() && d.1.iter().flatten().all(|&n| cell(n)) && c.front.is_none_or(|f| f < d.1.len()));
+        let fits = self.sleepers.iter().all(sleeps) && self.dorm.is_none_or(|g| g < self.groups.len()) && self.lamps.iter().all(|l| cell(l.node)) && self.chase.iter().all(chase) && self.seen.len() == humans && self.chase.len() == humans && self.bodies.iter().all(body) && self.groups.iter().all(group);
         if fits { Ok(()) } else { Err("улей в файле не подходит к этому городу".into()) }
     }
 }

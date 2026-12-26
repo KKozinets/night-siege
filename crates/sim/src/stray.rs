@@ -76,7 +76,7 @@ impl Game {
             }
             d.times -= 1;
             let Din { kind, at, times, .. } = *d;
-            let StrayKind { label, radius, fx, gap, breaks, .. } = self.rules.stray.kinds[kind].clone();
+            let StrayKind { name, radius, fx, gap, breaks, .. } = self.rules.stray.kinds[kind].clone();
             d.left = gap;
             if times == 0 {
                 self.stray.din.remove(n);
@@ -87,7 +87,7 @@ impl Game {
             } else {
                 self.fx.push((fx, at));
             }
-            self.loud(at, radius, &label, false);
+            self.loud(at, radius, name, false);
         }
     }
 }
@@ -103,8 +103,9 @@ fn nook(c: &City, nav: &Nav, links: &[u16], r: &mut Rng, at: Nook) -> Option<V3>
         }),
         Nook::Yard => (0..TRIES).find_map(|_| {
             let [x, z] = any(r);
-            let at = [x, G + 1, z];
-            (nav.at(at).is_some_and(|n| links[n as usize] != FAR) && !(2..12).any(|y| c.w.get([x, G + 1 + y, z]).solid())).then(|| mid(at))
+            // Земля в городе разной высоты: верхний блок столбца, если это не дом.
+            let at = [x, c.w.column(x, z).iter().rposition(|b| b.solid())? as i32 + 1, z];
+            (c.place_at(at).is_none() && nav.at(at).is_some_and(|n| links[n as usize] != FAR)).then(|| mid(at))
         }),
         Nook::Tree => (0..TRIES * 4).find_map(|_| {
             let [x, z] = any(r);

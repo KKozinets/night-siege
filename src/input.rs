@@ -1,8 +1,8 @@
 //! Мышь и клавиатура: собирает действия и каждый кадр отдаёт готовый `sim::Input`. Какая клавиша что делает, знает `keys`.
 //! Разовое нажатие отдаётся ровно один раз, дальше до шага партии его хранит `net::Client`.
-use lang::{Word::{self, Same, Of}, key};
-use crate::{keys::{Action, SLOTS}, session::{Me, QUICK, Session}, settings::Settings, ui::Fonts};
+use crate::{belt::{Grip, QUICK, next}, keys::{Action, SLOTS}, player::Rig, quality::Quality, session::{Me, Session}, settings::Settings, ui::Fonts};
 use bevy::{input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll}, prelude::*};
+use lang::{Word::{self, Same, Of}, key};
 use sim::{Input, Item};
 use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -10,11 +10,14 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 /// Поворот на точку движения мыши при обычной скорости.
 const TURN: f32 = 0.0022;
 
-/// За один шаг партия принимает одну вещь. Два шага между ними хватает, чтобы вторая не затёрла первую.
+/// За один шаг партия принимает одну просьбу о вещи. Двух шагов между ними хватает, чтобы вторая не затёрла первую.
 const GAP: f32 = 0.07;
 
-/// Обычные быстрые клавиши по порядку `Me::quick`: их нажимает ряд на экране телефона.
-pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];
+/// Столько секунд колесо помнит, что уже выбрало: партия отвечает не сразу, а щелчки идут подряд.
+const WISH: f32 = 0.4;
+
+/// Обычные клавиши ячеек по порядку: их нажимает ряд на экране телефона.
+pub const DIGITS: [KeyCode; QUICK] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
 
 /// Клавиша на странице «Управление»: своя у действия или одна для всех.
 pub enum Hold {
@@ -24,27 +27,28 @@ pub enum Hold {
 use Hold::{Fixed, Own};
 
 /// Управление для экрана помощи.
-pub const HELP: [(&[Hold], lang::Key); 22] = [
+pub const HELP: [(&[Hold], lang::Key); 23] = [
     (&[Own(Action::Ahead), Own(Action::Left), Own(Action::Back), Own(Action::Right)], key!("help.walk")),
     (&[Own(Action::Run)], key!("help.run")),
     (&[Own(Action::Crouch)], key!("help.crouch")),
     (&[Own(Action::Crawl)], key!("help.crawl")),
     (&[Own(Action::Jump)], key!("help.jump")),
     (&[Own(Action::Use)], key!("help.use")),
-    (&[Own(Action::Board)], key!("help.board")),
+    (&[Own(Action::Board), Own(Action::Way)], key!("help.board")),
     (&[Own(Action::Light)], key!("help.light")),
     (&[Own(Action::Sleep)], key!("act.sleep")),
     (&[Own(Action::Look)], key!("help.look")),
     (&[Own(Action::Strike)], key!("help.strike")),
-    (&[Own(Action::Throw), Own(Action::Toss)], key!("help.throw")),
+    (&[Own(Action::Aim)], key!("help.aim")),
+    (&[Own(Action::Throw)], key!("help.throw")),
     (&[Own(Action::Reload)], key!("help.reload")),
     (&[Own(Action::Blast)], key!("help.blast")),
-    (&[Own(Action::Melee), Own(Action::Bow), Own(Action::Gun)], key!("help.weapons")),
-    (&[Fixed(Of(key!("ui.wheel")))], key!("help.swap")),
-    (&[Own(Action::Eat), Own(Action::Drink), Own(Action::Heal)], key!("help.care")),
+    (&[Own(Action::Slot1), Own(Action::Slot2), Own(Action::Slot3), Own(Action::Slot4), Own(Action::Slot5)], key!("help.slots")),
+    (&[Fixed(Of(key!("ui.wheel")))], key!("help.wheel")),
+    (&[Own(Action::Slot6), Own(Action::Slot7), Own(Action::Slot8), Own(Action::Slot9)], key!("help.slots_more")),
     (&[Own(Action::Bag)], key!("help.bag")),
     (&[Own(Action::Drop)], key!("help.drop")),
-    (&[Own(Action::Journal)], key!("act.journal")),
+    (&[Own(Action::Journal), Own(Action::List)], key!("help.notes")),
     (&[Own(Action::Map)], key!("help.map")),
     (&[Fixed(Same("Esc"))], key!("help.pause")),
 ];
@@ -62,21 +66,36 @@ pub struct Controls {
     hold: bool,
     /// Кнопку удара держат, и оружие это понимает.
     strike: bool,
+    /// Целится, пока держат.
+    aim: bool,
     // Разовые нажатия ждут шага.
     hop: bool,
     press: bool,
     attack: bool,
     throw: bool,
     board: bool,
+    switch: bool,
     sleep: bool,
     reload: bool,
     trigger: bool,
     // Их ставит в очередь и экран сумки, поэтому `release` их не трогает.
-    items: VecDeque<Item>,
-    drops: VecDeque<(Item, u32)>,
-    scraps: VecDeque<(Item, u32)>,
-    /// Сколько ещё ждать следующей вещи из очереди.
+    orders: VecDeque<Order>,
+    /// Сколько ещё ждать следующей просьбы из очереди.
     gap: f32,
+    /// Взяться за эту ячейку.
+    slot: Option<u8>,
+    /// Какую ячейку выбрали последней и сколько ещё об этом помнить.
+    wish: Option<(u8, f32)>,
+}
+
+/// Что сделать с вещью из ячейки.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Order {
+    Use(usize, Item),
+    Lay(usize, Item, u32),
+    Scrap(usize, Item, u32),
+    /// Переложить столько штук в другую ячейку.
+    Move(usize, usize, u32),
 }
 
 impl Controls {
@@ -94,59 +113,75 @@ impl Controls {
         self.hop |= acts.just_pressed(Action::Jump);
         self.press |= acts.just_pressed(Action::Use);
         self.board |= acts.just_pressed(Action::Board);
+        self.switch |= acts.just_pressed(Action::Way);
         self.sleep |= acts.just_pressed(Action::Sleep);
         self.reload |= acts.just_pressed(Action::Reload);
         self.trigger |= acts.just_pressed(Action::Blast);
-        if acts.just_pressed(Action::Drop) {
-            self.drops.extend(me.weapon.map(|w| (w, 1)));
+        let (hand, held) = (me.hand as usize, me.quick[me.hand as usize].map(|q| q.item));
+        if let Some(i) = held.filter(|_| acts.just_pressed(Action::Drop)) {
+            self.order(Order::Lay(hand, i, 1));
         }
-        self.attack |= acts.just_pressed(Action::Strike);
-        self.strike = me.repeat && acts.pressed(Action::Strike);
-        if acts.just_pressed(Action::Throw) {
-            self.throw = true;
-            self.items.extend(me.toss);
+        self.aim = acts.pressed(Action::Aim);
+        // Пока партия не ответила, в руках ещё прежняя ячейка: щелчок относится к той, что уже выбрали.
+        let same = self.wish.is_none_or(|w| w.0 == me.hand);
+        match me.grip {
+            Grip::Hit => {
+                self.attack |= acts.just_pressed(Action::Strike);
+                self.throw |= acts.just_pressed(Action::Throw);
+            }
+            _ if !same => {}
+            Grip::Throw => self.throw |= acts.any_just_pressed([Action::Strike, Action::Aim, Action::Throw]),
+            Grip::Use => {
+                if let Some(i) = held.filter(|_| me.act.is_none() && acts.any_just_pressed([Action::Strike, Action::Aim])) {
+                    self.order(Order::Use(hand, i));
+                }
+            }
         }
+        self.strike = me.repeat && me.grip == Grip::Hit && acts.pressed(Action::Strike);
         if acts.just_pressed(Action::Light) {
             self.light = !self.light;
         }
-        let pressed = SLOTS.iter().zip(&me.quick).filter(|(a, _)| acts.just_pressed(**a));
-        self.items.extend(pressed.filter_map(|(_, q)| q.map(|q| q.press)));
+        if let Some(k) = SLOTS.iter().position(|a| acts.just_pressed(*a)) {
+            self.pick(k as u8);
+        }
     }
-    /// Колесо: оружие другого рода по кругу — холодное, лук, огнестрел. Если род один, следующее из него.
+    /// Взяться за ячейку ряда.
+    pub fn pick(&mut self, c: u8) {
+        (self.slot, self.wish) = (Some(c), Some((c, WISH)));
+    }
+    /// Колесо: соседняя ячейка ряда. Быстрые щелчки отсчитываются от выбранной, а не от той, что ещё в руках.
     pub fn roll(&mut self, up: bool, me: &Me) {
-        let kinds: Vec<_> = me.quick[..3].iter().flatten().collect();
-        let n = kinds.len();
-        let at = me.weapon.and_then(|w| kinds.iter().position(|q| q.show == w));
-        let next = match at {
-            None => 0,
-            Some(k) => (k + if up { n - 1 } else { 1 }) % n,
-        };
-        self.items.extend(kinds.get(next).map(|q| q.press));
+        self.pick(next(self.wish.map_or(me.hand, |w| w.0), up));
     }
     /// Рычаг на экране: вбок и вперёд, длиной до 1.
     pub fn lean(&mut self, go: [f32; 2]) {
         self.go = go;
     }
-    /// Использовать вещь из сумки.
-    pub fn apply(&mut self, i: Item) {
-        self.items.push_back(i);
+    /// Просьбы о вещах исполняются по очереди.
+    pub fn order(&mut self, o: Order) {
+        self.orders.push_back(o);
     }
-    /// Положить на землю.
-    pub fn put_down(&mut self, i: Item, n: u32) {
-        self.drops.push_back((i, n));
-    }
-    /// Уничтожить насовсем.
-    pub fn scrap(&mut self, i: Item, n: u32) {
-        self.scraps.push_back((i, n));
+    pub fn orders(&mut self, o: impl IntoIterator<Item = Order>) {
+        self.orders.extend(o);
     }
 
     /// Ввод за кадр длиной `dt` секунд. Разовые нажатия после этого погашены.
     pub fn take(&mut self, dt: f32) -> Input {
         use std::mem::take;
         self.gap -= dt;
-        let next = self.gap <= 0.0;
-        if next && (!self.items.is_empty() || !self.drops.is_empty() || !self.scraps.is_empty()) {
+        self.wish = self.wish.map(|w| (w.0, w.1 - dt)).filter(|w| w.1 > 0.0);
+        let order = if self.gap <= 0.0 { self.orders.pop_front() } else { None };
+        let mut i = Input::default();
+        if let Some(o) = order {
             self.gap = GAP;
+            let (Order::Use(c, _) | Order::Lay(c, ..) | Order::Scrap(c, ..) | Order::Move(c, ..)) = o;
+            i.from = Some(c as u8);
+            match o {
+                Order::Use(_, it) => i.item = Some(it),
+                Order::Lay(_, it, n) => i.drop = Some((it, n)),
+                Order::Scrap(_, it, n) => i.scrap = Some((it, n)),
+                Order::Move(c, to, n) => (i.shift, i.from) = (Some((c as u8, to as u8, n)), None),
+            }
         }
         Input {
             go: self.go,
@@ -161,20 +196,21 @@ impl Controls {
             attack: take(&mut self.attack) | self.strike,
             throw: take(&mut self.throw),
             board: take(&mut self.board),
+            switch: take(&mut self.switch),
+            aim: self.aim,
             sleep: take(&mut self.sleep),
             reload: take(&mut self.reload),
             trigger: take(&mut self.trigger),
             light: self.light,
-            item: if next { self.items.pop_front() } else { None },
-            drop: if next { self.drops.pop_front() } else { None },
-            scrap: if next { self.scraps.pop_front() } else { None },
+            slot: take(&mut self.slot),
+            ..i
         }
     }
 
     /// Отпустить клавиши: открыт экран или окно потеряло фокус. Взгляд, фонарик и поза остаются.
     pub fn release(&mut self) {
-        let (items, drops, scraps) = (std::mem::take(&mut self.items), std::mem::take(&mut self.drops), std::mem::take(&mut self.scraps));
-        *self = Controls { yaw: self.yaw, pitch: self.pitch, light: self.light, crouch: self.crouch, crawl: self.crawl, items, drops, scraps, gap: self.gap, ..default() };
+        let orders = std::mem::take(&mut self.orders);
+        *self = Controls { yaw: self.yaw, pitch: self.pitch, light: self.light, crouch: self.crouch, crawl: self.crawl, orders, gap: self.gap, slot: self.slot, wish: self.wish, ..default() };
     }
 }
 
@@ -182,12 +218,29 @@ impl Controls {
 #[derive(Resource, Default)]
 pub struct Captured(pub bool);
 
-pub fn gather(mut c: ResMut<Controls>, on: Res<Captured>, (set, f): (Res<Settings>, Res<Fonts>), s: Option<Res<Session>>, acts: Res<ButtonInput<Action>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>) {
+/// За сколько секунд человек набирает шаг и за сколько останавливается. Мгновенный старт ощущается как рывок камеры.
+const START: f32 = 0.12;
+const STOP: f32 = 0.08;
+
+/// Ход клавишами: от прежнего к нужному не сразу. Рычаг под пальцем плавный сам.
+fn ease(was: [f32; 2], to: [f32; 2], dt: f32) -> [f32; 2] {
+    let to = Vec2::from(to).clamp_length_max(1.0);
+    let secs = if to == Vec2::ZERO { STOP } else { START };
+    Vec2::from(was).clamp_length_max(1.0).move_towards(to, dt / secs).into()
+}
+
+pub fn gather(mut c: ResMut<Controls>, time: Res<Time<Real>>, on: Res<Captured>, (set, f, q, rig): (Res<Settings>, Res<Fonts>, Res<Quality>, Res<Rig>), s: Option<Res<Session>>, acts: Res<ButtonInput<Action>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>) {
     // Щелчок, который захватил курсор, ударом не считается.
     match s {
         Some(s) if on.0 && !on.is_changed() => {
             let me = &s.now().me;
-            c.feed(&acts, motion.delta * set.look(f.touch), me);
+            let was = c.go;
+            // Через прицел мир ближе: мышь ведёт его по экрану с той же скоростью.
+            let near = if rig.fov > 0.0 { rig.half() / (q.fov() / 2.0).tan() } else { 1.0 };
+            c.feed(&acts, motion.delta * set.look(f.touch) * near, me);
+            if !f.touch {
+                c.go = ease(was, c.go, time.delta_secs());
+            }
             if wheel.delta.y != 0.0 {
                 c.roll(wheel.delta.y > 0.0, me);
             }
@@ -199,11 +252,13 @@ pub fn gather(mut c: ResMut<Controls>, on: Res<Captured>, (set, f): (Res<Setting
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::belt::Quick;
 
-    /// На клавише 4 консервы, на 5 вода.
+    /// Консервы и вода на своих клавишах.
     fn person() -> Me {
-        let q = |i: Item| Some(crate::session::Quick { press: i, show: i, n: 1 });
-        Me { quick: [None, None, None, q(Item::Can), q(Item::Water), None, None], ..default() }
+        let mut me = Me::default();
+        (me.quick[5], me.quick[6]) = (Some(Quick::one(Item::Can)), Some(Quick::one(Item::Water)));
+        me
     }
 
     struct Desk {
@@ -220,6 +275,19 @@ mod tests {
             self.c.feed(&self.acts, Vec2::ZERO, &self.me);
             self.acts.clear();
         }
+    }
+
+    /// Шаг набирается за десятую долю секунды и так же гаснет, а наискосок идут не быстрее, чем прямо.
+    #[test]
+    fn walk_starts_and_stops_softly() {
+        let mut go = [0.0; 2];
+        let mut speed = vec![];
+        for k in 0..24 {
+            go = ease(go, if k < 12 { [1.0, 1.0] } else { [0.0; 2] }, 1.0 / 60.0);
+            speed.push(Vec2::from(go).length());
+        }
+        assert!(speed[0] > 0.1 && speed[0] < 0.2 && (speed[8] - 1.0).abs() < 1e-5, "{speed:?}");
+        assert!(speed[12] > 0.5 && speed[17] == 0.0, "{speed:?}");
     }
 
     /// Нажал и отпустил за один кадр, шаг был позже: нажатие не пропало и сработало один раз.
@@ -248,11 +316,12 @@ mod tests {
         d.frame();
         assert_eq!(d.c.take(1.0).drop, None);
         d.acts.release(Action::Drop);
-        d.me.weapon = Some(Item::Axe);
+        d.me.quick[0] = Some(Quick::one(Item::Axe));
         d.acts.press(Action::Drop);
         d.frame();
         d.frame();
-        assert_eq!(d.c.take(1.0).drop, Some((Item::Axe, 1)));
+        let i = d.c.take(1.0);
+        assert_eq!((i.drop, i.from), (Some((Item::Axe, 1)), Some(0)));
         assert_eq!(d.c.take(1.0).drop, None);
     }
 
@@ -270,27 +339,44 @@ mod tests {
         assert!(!b.press && b.hold && !b.board && !b.throw && b.crawl);
     }
 
-    /// Две вещи между шагами уходят в два шага по порядку. Пустая клавиша ничего не делает.
+    /// Цифра выбирает ячейку, и пустую тоже. Последняя нажатая важнее.
     #[test]
-    fn items_queue() {
+    fn digits_pick_cells() {
         let mut d = Desk::new();
-        for k in [Action::Eat, Action::Heal, Action::Drink] {
+        for k in [Action::Slot6, Action::Slot3] {
             d.acts.press(k);
             d.frame();
         }
-        assert_eq!(d.c.take(1.0).item, Some(Item::Can));
-        assert_eq!(d.c.take(1.0).item, Some(Item::Water));
-        assert_eq!(d.c.take(1.0).item, None);
+        assert_eq!(d.c.take(1.0).slot, Some(2));
+        assert_eq!(d.c.take(1.0).slot, None);
     }
 
-    /// Очередь не идёт быстрее шагов партии, иначе вторая вещь затёрла бы первую.
+    /// Что в руках, то кнопка удара и делает: ест, бросает, бьёт.
+    #[test]
+    fn strike_uses_what_is_held() {
+        let press = |hand: u8, grip: Grip, key: Action| {
+            let mut d = Desk::new();
+            (d.me.hand, d.me.grip) = (hand, grip);
+            d.acts.press(key);
+            d.frame();
+            let i = d.c.take(1.0);
+            (i.attack, i.throw, i.item, i.from)
+        };
+        for key in [Action::Strike, Action::Aim] {
+            assert_eq!(press(5, Grip::Use, key), (false, false, Some(Item::Can), Some(5)));
+            assert_eq!(press(5, Grip::Throw, key), (false, true, None, None));
+        }
+        assert_eq!(press(0, Grip::Hit, Action::Strike), (true, false, None, None));
+    }
+
+    /// Очередь не идёт быстрее шагов партии, иначе вторая просьба затёрла бы первую.
     #[test]
     fn queue_waits_for_steps() {
         let mut c = Controls::default();
-        c.apply(Item::Can);
-        c.apply(Item::Water);
-        let got: Vec<_> = (0..30).filter_map(|k| c.take(1.0 / 144.0).item.map(|i| (k, i))).collect();
-        assert_eq!((got.len(), got[0], got[1].1), (2, (0, Item::Can), Item::Water));
+        c.order(Order::Use(5, Item::Can));
+        c.order(Order::Move(9, 2, 7));
+        let got: Vec<_> = (0..30).map(|k| (k, c.take(1.0 / 144.0))).filter(|(_, i)| i.item.is_some() || i.shift.is_some()).collect();
+        assert_eq!((got.len(), got[0].0, got[0].1.item, got[1].1.shift, got[1].1.from), (2, 0, Some(Item::Can), Some((9, 2, 7)), None));
         assert!(got[1].0 as f32 / 144.0 > 2.0 / 30.0);
     }
 
@@ -310,41 +396,25 @@ mod tests {
         }
     }
 
-    /// Бутылки кончились: бросок сам выбирает камень.
+    /// Три щелчка колеса подряд, пока партия ещё не ответила, — это третья ячейка.
     #[test]
-    fn throw_selects_what_is_left() {
-        let mut d = Desk::new();
-        d.me.toss = Some(Item::Stone);
-        d.acts.press(Action::Throw);
-        d.frame();
-        let i = d.c.take(1.0);
-        assert_eq!((i.throw, i.item), (true, Some(Item::Stone)));
-    }
-
-    /// Колесо идёт по родам оружия в обе стороны и не трогает еду.
-    #[test]
-    fn wheel_changes_weapon() {
-        let q = |i: Item| Some(crate::session::Quick { press: i, show: i, n: 1 });
-        let mut me = Me { quick: [q(Item::Knife), None, q(Item::Rifle), q(Item::Can), None, None, None], ..default() };
+    fn wheel_counts_every_click() {
         let mut c = Controls::default();
-        c.roll(true, &Me::default());
-        assert_eq!(c.take(1.0).item, None);
-        for (held, up, want) in [(None, false, Item::Knife), (Some(Item::Knife), false, Item::Rifle), (Some(Item::Rifle), false, Item::Knife), (Some(Item::Knife), true, Item::Rifle)] {
-            me.weapon = held;
-            c.roll(up, &me);
-            assert_eq!(c.take(1.0).item, Some(want));
-        }
+        let me = Me { hand: 7, ..person() };
+        (0..3).for_each(|_| c.roll(false, &me));
+        assert_eq!(c.take(0.1).slot, Some(1));
+        c.roll(true, &me);
+        assert_eq!(c.take(0.1).slot, Some(0));
     }
 
     /// Нажатое в сумке доходит до партии, хотя клавиши в это время отпущены.
     #[test]
     fn bag_orders_survive_release() {
         let mut c = Controls::default();
-        c.apply(Item::Bandage);
-        c.put_down(Item::Boards, 2);
+        c.order(Order::Lay(12, Item::Boards, 2));
         c.release();
         let i = c.take(1.0);
-        assert_eq!((i.item, i.drop), (Some(Item::Bandage), Some((Item::Boards, 2))));
+        assert_eq!((i.from, i.drop), (Some(12), Some((Item::Boards, 2))));
         assert_eq!(c.take(1.0).drop, None);
     }
 

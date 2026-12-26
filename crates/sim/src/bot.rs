@@ -66,7 +66,7 @@ impl Bot {
         while let Some(c) = q.pop_front() {
             let k = mine[c as usize] + 1;
             for n in g.nav.near[c as usize] {
-                if k <= 70 && n != NONE && mine[n as usize] == FAR && (theirs[n as usize] as i32) * 3 > k as i32 * 2 + 3 && !matches!(g.c.w.get(g.nav.cells[n as usize]), B::Locked | B::Boards) {
+                if k <= 70 && n != NONE && mine[n as usize] == FAR && (theirs[n as usize] as i32) * 3 > k as i32 * 2 + 3 && !{ let b = g.c.w.get(g.nav.cells[n as usize]); b.locked() || matches!(b, B::Boards | B::Prop) } {
                     mine[n as usize] = k;
                     back[n as usize] = c;
                     q.push_back(n);
@@ -107,7 +107,7 @@ impl Bot {
             && let Some(c) = want(Item::Knife) {
                 return Some((c, false));
             }
-        if !g.setup.escape {
+        if g.setup.aim != Aim::Car {
             // Обыскивает ближайшее и не бросает начатое, если по дороге что-то оказалось ближе.
             // Слишком долго идёт к одному ящику: значит, застрял.
             if let Some(c) = self.chest.filter(|_| g.time - self.since > 120.0) {
@@ -242,13 +242,14 @@ impl Bot {
                     self.path.pop();
                 }
                 i.go = [0.0, 1.0];
+                i.jump |= climb.is_none() && player::hop(me, &g.c.w, i.yaw);
                 i.run = danger < 20.0 || (me.stamina > 70.0 && self.path.len() > 80 && g.time as i32 % 3 == 0);
-                if g.target(k).is_some_and(|t| matches!(t.1, B::Locked | B::Boards)) {
+                if g.target(k).is_some_and(|t| t.1.locked() || matches!(t.1, B::Boards | B::Prop)) {
                     i.hold = true;
                     i.go = [0.0; 2];
                     self.stuck = 0.0;
                 }
-                if g.target(k).is_some_and(|t| t.1 == B::Door) && self.press <= 0.0 {
+                if g.target(k).is_some_and(|t| t.1.latched()) && self.press <= 0.0 {
                     i.press = true;
                     self.press = 0.4;
                 }
@@ -256,7 +257,7 @@ impl Bot {
             self.stuck = if dist(self.last, me.p) < 0.02 { self.stuck + dt } else { 0.0 };
             self.last = me.p;
         }
-        if danger < 2.0 && me.swing <= 0.0
+        if danger < g.arm(k) + 0.2 && me.swing <= 0.0
             && let Some(b) = g.horde.bodies.iter().filter(|b| b.alive()).min_by(|a, b| dist(a.p, me.p).total_cmp(&dist(b.p, me.p))) {
                 let p = b.p;
                 aim(&mut i, [p[0], p[1] + 1.1, p[2]]);
@@ -293,6 +294,7 @@ impl Bot {
             self.away.pop();
         }
         i.go = [0.0, 1.0];
+        i.jump |= player::hop(me, &g.c.w, i.yaw);
         // Бережёт силы: бегом, пока тела рядом, дальше шагом.
         i.run = danger < 9.0 || danger < 20.0 && me.stamina > 50.0;
         self.stuck = if dist(self.last, me.p) < 0.02 { self.stuck + dt } else { 0.0 };
@@ -302,11 +304,11 @@ impl Bot {
             self.away.clear();
             self.stuck = 0.0;
         }
-        if g.target(k).is_some_and(|t| t.1 == B::Door) && self.press <= 0.0 {
+        if g.target(k).is_some_and(|t| t.1.latched()) && self.press <= 0.0 {
             (i.press, self.press) = (true, 0.4);
         }
         // Загородивших дорогу бьют на ходу.
-        if danger < 2.0 && me.swing <= 0.0
+        if danger < g.arm(k) + 0.2 && me.swing <= 0.0
             && let Some(b) = g.horde.bodies.iter().filter(|b| b.alive()).min_by(|a, b| dist(a.p, me.p).total_cmp(&dist(b.p, me.p))) {
                 let v = [b.p[0] - e[0], b.p[1] + 1.1 - e[1], b.p[2] - e[2]];
                 let ahead = v[0] * (t[0] - e[0]) + v[2] * (t[2] - e[2]) > 0.0;

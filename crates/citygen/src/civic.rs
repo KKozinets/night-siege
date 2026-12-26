@@ -6,7 +6,7 @@ use crate::army::toward;
 use crate::city::*;
 use crate::roads::*;
 use crate::rooms::*;
-use lang::{base, t};
+use lang::{Key, base, key};
 use world::*;
 
 /// Здание с вывеской. Порядок совпадает со строками картинки `assets/signs.png`: новые только в конец.
@@ -289,58 +289,58 @@ impl City {
     pub(crate) fn civic_notes(&mut self, i: usize) -> bool {
         let Some(c) = Civic::ALL.into_iter().find(|c| c.kind() == self.places[i].kind) else { return false };
         for text in notes(c) {
-            self.note(i, None, text.into(), None);
+            self.note(i, None, text.code(&[]), None);
         }
         true
     }
 }
 
 /// Записки пишут разные люди: кто, где и что случилось. Всё, что в них названо, в здании есть.
-fn notes(c: Civic) -> [&'static str; 2] {
+fn notes(c: Civic) -> [Key; 2] {
     match c {
         Civic::Station => [
-            t!("note.station_1"),
-            t!("note.station_2"),
+            key!("note.station_1"),
+            key!("note.station_2"),
         ],
         Civic::Mall => [
-            t!("note.mall_1"),
-            t!("note.mall_2"),
+            key!("note.mall_1"),
+            key!("note.mall_2"),
         ],
         Civic::Bank => [
-            t!("note.bank_1"),
-            t!("note.bank_2"),
+            key!("note.bank_1"),
+            key!("note.bank_2"),
         ],
         Civic::Service => [
-            t!("note.service_1"),
-            t!("note.service_2"),
+            key!("note.service_1"),
+            key!("note.service_2"),
         ],
         Civic::Post => [
-            t!("note.post_1"),
-            t!("note.post_2"),
+            key!("note.post_1"),
+            key!("note.post_2"),
         ],
         Civic::Bath => [
-            t!("note.bath_1"),
-            t!("note.bath_2"),
+            key!("note.bath_1"),
+            key!("note.bath_2"),
         ],
         Civic::Museum => [
-            t!("note.museum_1"),
-            t!("note.museum_2"),
+            key!("note.museum_1"),
+            key!("note.museum_2"),
         ],
         Civic::Circus => [
-            t!("note.circus_1"),
-            t!("note.circus_2"),
+            key!("note.circus_1"),
+            key!("note.circus_2"),
         ],
         Civic::Grain => [
-            t!("note.grain_1"),
-            t!("note.grain_2"),
+            key!("note.grain_1"),
+            key!("note.grain_2"),
         ],
         Civic::Office => [
-            t!("note.office_1"),
-            t!("note.office_2"),
+            key!("note.office_1"),
+            key!("note.office_2"),
         ],
         Civic::Jail => [
-            t!("note.jail_1"),
-            t!("note.jail_2"),
+            key!("note.jail_1"),
+            key!("note.jail_2"),
         ],
     }
 }

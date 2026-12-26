@@ -1,11 +1,13 @@
-//! Музыка партии: одна бесконечная пьеса, которую код сочиняет на ходу. Часы у неё одни, а слоёв три: тишина,
-//! тревога, погоня. Опасность только прибавляет и убавляет слои, поэтому переход никогда не рвёт такт.
+//! Музыка. В меню и в финальной сцене звучат готовые темы, а в партии одна бесконечная пьеса, которую код сочиняет на
+//! ходу из записей живых инструментов. Часы у неё одни, а слоёв три: тишина, тревога, погоня. Опасность только прибавляет
+//! и убавляет слои, поэтому переход никогда не рвёт такт.
 use crate::{
     Phase,
-    echo::{Hall, RATE, Room, pack},
+    echo::{Hall, RATE, Room},
     player::Eye,
     session::{Session, View},
     settings::{Group, Settings},
+    tape::{self, Song},
 };
 use bevy::{
     audio::{AddAudioSource, AudioSinkPlayback, ChannelCount, Decodable, SampleRate, Source, Volume},
@@ -13,7 +15,6 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use std::{
-    f32::consts::TAU,
     num::NonZero,
     sync::{
         Arc,
@@ -29,6 +30,8 @@ const TICK: u32 = RATE * 60 / 126 / 4;
 const BAR: u32 = 16;
 /// Громкость музыки против остальных звуков.
 const LEVEL: f32 = 0.34;
+/// Готовые темы записаны тише пьесы: во столько раз их прибавляют.
+const READY: f32 = 1.7;
 
 /// Накал: 0 — тишина, 1 — тревога, 2 — погоня.
 const CALM: f32 = 0.0;
@@ -37,9 +40,9 @@ const CHASE: f32 = 2.0;
 
 // ---------- Инструменты ----------
 
-/// Записи инструментов, каждая на одной ноте. Другие ноты получаются из неё скоростью.
+/// Записи инструментов: у каждого несколько нот, остальные получаются из ближайшей скоростью.
 struct Kit {
-    all: [Arc<[i16]>; TOOLS],
+    all: [Vec<(i32, Arc<[i16]>)>; TOOLS],
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tool {
@@ -60,113 +63,34 @@ enum Tool {
 const TOOLS: usize = 7;
 impl Tool {
     const ALL: [Tool; TOOLS] = [Tool::Bow, Tool::Keys, Tool::Jab, Tool::Drum, Tool::Rim, Tool::Horn, Tool::Shiver];
-    /// Нота записи в полутонах от ля большой октавы (55 Гц × 2^(n/12)) и длина в секундах.
-    fn base(self) -> (f32, f32) {
+    /// Записи и их ноты в полутонах от ля большой октавы: 55 Гц × 2^(n/12). Порядок задаёт `tools/music/kit.py`.
+    fn record(self) -> (&'static str, &'static [i32]) {
         match self {
-            Tool::Bow => (12.0, 7.0),
-            Tool::Keys => (36.0, 3.6),
-            Tool::Jab => (12.0, 0.42),
-            Tool::Drum => (0.0, 1.1),
-            Tool::Rim => (0.0, 0.16),
-            Tool::Horn => (0.0, 2.6),
-            Tool::Shiver => (43.0, 3.8),
+            Tool::Bow => ("kit-bow", &[0, 3, 7, 11, 15, 19, 23, 27, 31]),
+            Tool::Keys => ("kit-keys", &[24, 28, 32, 36, 40, 44]),
+            Tool::Jab => ("kit-jab", &[8, 8, 12, 12, 16, 16, 20, 20, 25, 25, 30, 30]),
+            Tool::Drum => ("kit-drum", &[0, 0, 0]),
+            Tool::Rim => ("kit-rim", &[0, 0]),
+            Tool::Horn => ("kit-horn", &[-4, 0, 3, 7]),
+            Tool::Shiver => ("kit-shiver", &[43]),
         }
-    }
-    fn record(self) -> Vec<f32> {
-        let (note, secs) = self.base();
-        let (f, n) = (55.0 * 2f32.powf(note / 12.0), (secs * RATE as f32) as usize);
-        let mut r = Rng::new(self as u64 + 301);
-        let mut white = Rng::new(self as u64 + 17);
-        let (mut low, mut mid) = (0.0f32, 0.0f32);
-        // Строй: фаза каждой гармоники и её медленное дыхание у каждого музыканта свои.
-        let odd: Vec<[f32; 3]> = (0..64).map(|_| [r.f(), r.f() * TAU, 0.13 + r.f() * 0.5]).collect();
-        let mut s: Vec<f32> = (0..n)
-            .map(|i| {
-                let (t, p) = (i as f32 / RATE as f32, i as f32 / n as f32);
-                let noise = white.f() * 2.0 - 1.0;
-                low += (noise - low) * 0.05;
-                mid += (noise - mid) * 0.25;
-                match self {
-                    Tool::Bow => {
-                        // Трое играют вместе, чуть расходясь.
-                        let gate = (p / 0.26).min(1.0).powi(2) * ((1.0 - p) / 0.4).min(1.0).powi(2);
-                        let mut v = 0.0;
-                        for (j, cents) in [-4.0f32, 0.0, 5.0].into_iter().enumerate() {
-                            let sway = 0.0009 * (TAU * (4.3 + 0.4 * j as f32) * t).sin() / 4.5;
-                            let at = f * 2f32.powf(cents / 1200.0) * (t + sway);
-                            for h in 1..=8 {
-                                let o = odd[j * 8 + h];
-                                let breath = 0.7 + 0.3 * (TAU * o[2] * t + o[1]).sin();
-                                v += (TAU * (at * h as f32 + o[0]).fract()).sin() * breath / (h as f32).powf(1.15);
-                            }
-                        }
-                        (v + mid * 0.18) * gate
-                    }
-                    Tool::Keys => {
-                        // Две струны на ноту, верхние гармоники жёстче и гаснут раньше.
-                        let mut v = 0.0;
-                        for h in 1..=7 {
-                            let hf = h as f32;
-                            let up = f * hf * (1.0 + 0.0007 * hf * hf).sqrt();
-                            v += ((TAU * up * t).sin() + (TAU * up * 1.0016 * t + 1.0).sin()) * (-t * (0.9 + 0.75 * hf)).exp() / hf.powf(1.5);
-                        }
-                        (v + low * 3.0 * (-t * 70.0).exp()) * (t * 260.0).min(1.0) * ((1.0 - p) * 6.0).min(1.0)
-                    }
-                    Tool::Jab => {
-                        let mut v = 0.0;
-                        for h in 1..=12 {
-                            let hf = h as f32;
-                            v += (TAU * (f * hf * t + odd[h][0])).sin() * (-t * (6.0 + 1.6 * hf)).exp() / hf.powf(0.95);
-                        }
-                        (v + mid * 1.6 * (-t * 45.0).exp()) * (t * 180.0).min(1.0) * ((1.0 - p) * 8.0).min(1.0)
-                    }
-                    Tool::Drum => {
-                        // Кожа: тон падает; второй тон выше слышен и в телефоне.
-                        let at = 47.0 * t + 34.0 / 24.0 * (1.0 - (-t * 24.0).exp());
-                        let skin = (TAU * at).sin() * (-t * 5.0).exp() + 0.7 * (TAU * at * 2.31).sin() * (-t * 8.0).exp();
-                        (skin + low * 5.0 * (-t * 30.0).exp()) * (t * 500.0).min(1.0) * ((1.0 - p) * 6.0).min(1.0)
-                    }
-                    Tool::Rim => {
-                        let ring = [1240.0, 1873.0, 2977.0].iter().enumerate().map(|(j, f)| (TAU * f * t).sin() * (-t * (38.0 + 14.0 * j as f32)).exp()).sum::<f32>();
-                        (ring * 0.5 + (noise - mid) * 0.7 * (-t * 60.0).exp()) * (t * 900.0).min(1.0) * ((1.0 - p) * 5.0).min(1.0)
-                    }
-                    Tool::Horn => {
-                        // Раструб раскрывается: верха приходят позже и уходят раньше.
-                        let open = (p / 0.16).min(1.0) * (1.0 - p).powf(1.6);
-                        let mut v = 0.0;
-                        for (j, cents) in [-7.0f32, 6.0].into_iter().enumerate() {
-                            let at = f * 2f32.powf(cents / 1200.0) * t;
-                            for h in 1..=18 {
-                                let hf = h as f32;
-                                v += (TAU * (at * hf + odd[j * 18 + h][0]).fract()).sin() * open.powf(0.25 + hf * 0.11) / hf.powf(0.7);
-                            }
-                        }
-                        v * (t * 30.0).min(1.0)
-                    }
-                    Tool::Shiver => {
-                        let swell = (p * TAU * 0.5).sin().powi(2);
-                        let mut v = 0.0;
-                        // Полтона врозь.
-                        for (j, step) in [0.0f32, 1.0, 7.0].into_iter().enumerate() {
-                            let bow = 0.6 + 0.4 * (TAU * (10.5 + 0.9 * j as f32) * t + odd[j][1]).sin();
-                            let at = f * 2f32.powf(step / 12.0) * t;
-                            for h in 1..=4 {
-                                v += (TAU * (at * h as f32 + odd[j * 4 + h][0]).fract()).sin() * bow / (h as f32).powf(1.6);
-                            }
-                        }
-                        (v + (noise - mid) * 0.12) * swell
-                    }
-                }
-            })
-            .collect();
-        let peak = s.iter().fold(1e-6f32, |a, v| a.max(v.abs()));
-        s.iter_mut().for_each(|v| *v /= peak);
-        s
     }
 }
 impl Kit {
     fn new() -> Self {
-        Kit { all: Tool::ALL.map(|t| pack(&t.record())) }
+        Kit {
+            all: Tool::ALL.map(|t| {
+                let (name, notes) = t.record();
+                notes.iter().copied().zip(tape::takes(name)).collect()
+            }),
+        }
+    }
+    /// Запись, ближайшая к ноте. Одинаково близкие чередует `dice`.
+    fn near(&self, tool: Tool, note: i32, dice: usize) -> usize {
+        let all = &self.all[tool as usize];
+        let best = all.iter().map(|t| (t.0 - note).abs()).min().unwrap_or(0);
+        let same = || all.iter().enumerate().filter(move |t| (t.1.0 - note).abs() == best).map(|t| t.0);
+        same().nth(dice % same().count().max(1)).unwrap_or(0)
     }
 }
 
@@ -200,6 +124,8 @@ fn share(l: Layer, heat: f32) -> f32 {
 /// Звучащая нота.
 struct Note {
     tool: Tool,
+    /// Которая из записей инструмента.
+    take: usize,
     layer: Layer,
     at: f64,
     pace: f64,
@@ -214,8 +140,13 @@ struct Note {
 #[derive(Default)]
 struct Wish {
     heat: AtomicU32,
-    /// В меню и на паузе пьеса идёт без долгих пауз.
+    /// В меню звучит его тема.
+    menu: AtomicU32,
+    /// На паузе пьеса идёт без долгих пауз.
     steady: AtomicU32,
+    /// Секунда финальной сцены плюс один, 0 — сцены нет. И есть ли в ней план с оставшимися.
+    film: AtomicU32,
+    left: AtomicU32,
 }
 
 /// Пьеса как источник звука.
@@ -228,7 +159,7 @@ struct Score {
 impl Decodable for Score {
     type Decoder = Player;
     fn decoder(&self) -> Player {
-        Player { kit: self.kit.clone(), wish: self.wish.clone(), r: Rng::new(self.seed), heat: 0.0, tick: 0, left: 0, chord: 0, since: 0, chased: false, rest: 0, phrase: 3, notes: Vec::with_capacity(48), hall: Hall::new(Room::HALL), right: None }
+        Player { kit: self.kit.clone(), wish: self.wish.clone(), r: Rng::new(self.seed), heat: 0.0, tick: 0, left: 0, chord: 0, since: 0, chased: false, rest: 0, phrase: 3, film: None, theme: None, front: 0.0, rest_theme: 0, notes: Vec::with_capacity(48), hall: Hall::new(Room::HALL), right: None }
     }
 }
 
@@ -248,9 +179,49 @@ struct Player {
     /// Аккордов тишины впереди и аккордов до неё.
     rest: u32,
     phrase: u32,
+    film: Option<Film>,
+    /// Тема меню, насколько она вытеснила пьесу и сколько отсчётов молчать до её повтора.
+    theme: Option<Song>,
+    front: f32,
+    rest_theme: u32,
     notes: Vec<Note>,
     hall: Hall,
     right: Option<f32>,
+}
+
+/// Музыка финальной сцены: куски вступают каждый на свой такт, хвост прошлого звучит под началом следующего.
+struct Film {
+    /// Секунда сцены.
+    t: f64,
+    left: bool,
+    on: Vec<(usize, Song)>,
+    /// Громкость: вступаем без щелчка.
+    gain: f32,
+}
+impl Film {
+    /// С какого такта какой кусок.
+    fn plan(left: bool) -> &'static [(u32, usize)] {
+        // План с оставшимися вставлен после отрыва.
+        const { assert!(sim::STAY == 4 && sim::BARS == 35) };
+        if left { &[(0, 0), (13, 1), (17, 2)] } else { &[(0, 0), (13, 2)] }
+    }
+    fn frame(&mut self) -> [f32; 2] {
+        for &(bar, k) in Self::plan(self.left) {
+            let since = self.t - bar as f64 * sim::BAR as f64;
+            // Кусок вступает на своей доле, а если сцену застали посередине — с нужного места.
+            if since >= 0.0 && self.on.iter().all(|s| s.0 != k) {
+                self.on.push((k, Song::new(tape::FINALE[k], since as f32)));
+            }
+        }
+        self.t += 1.0 / RATE as f64;
+        self.gain = (self.gain + 25.0 / RATE as f32).min(1.0);
+        let mut out = [0.0; 2];
+        for [l, r] in self.on.iter_mut().filter_map(|s| s.1.next()) {
+            out[0] += l;
+            out[1] += r;
+        }
+        out.map(|v| v * self.gain * READY)
+    }
 }
 
 impl Player {
@@ -260,9 +231,10 @@ impl Player {
         if share(layer, self.heat) < 0.02 {
             return;
         }
-        let pace = 2f64.powf((note as f64 - tool.base().0 as f64) / 12.0);
+        let take = self.kit.near(tool, note, self.r.range(0, 1 << 16) as usize);
+        let pace = 2f64.powf((note - self.kit.all[tool as usize][take].0) as f64 / 12.0);
         let gain = gain * (0.9 + 0.2 * self.r.f());
-        self.notes.push(Note { tool, layer, at: 0.0, pace, gain: [gain * (1.0 - pan * 0.6), gain * (1.0 + pan * 0.6)], hold: (secs * RATE as f32) as u32, fade: 1.0 });
+        self.notes.push(Note { tool, take, layer, at: 0.0, pace, gain: [gain * (1.0 - pan * 0.6), gain * (1.0 + pan * 0.6)], hold: (secs * RATE as f32) as u32, fade: 1.0 });
     }
 
     /// Очередная шестнадцатая: кому вступать.
@@ -275,6 +247,12 @@ impl Player {
             let long = if chase { 2 } else { 4 };
             if self.since >= long || self.since == 0 {
                 self.turn(alarm);
+            }
+            // Запись смычка короче четырёх тактов: посередине аккорда его меняют, как это делают живые струнные.
+            if self.since == 2 && self.rest == 0 {
+                let c = CHORDS[self.chord];
+                self.hit(Layer::Calm, Tool::Bow, c[0] + 12, 0.12, 0.25, 6.0);
+                self.hit(Layer::Calm, Tool::Bow, c[1] + 12, 0.08, -0.6, 6.0);
             }
             self.since += 1;
         }
@@ -339,11 +317,11 @@ impl Player {
         self.phrase -= 1;
         let c = CHORDS[self.chord];
         // Самый низ слышен только в наушниках, поэтому тот же бас звучит и октавой выше.
-        self.hit(Layer::Calm, Tool::Bow, c[0], 0.17, 0.0, 6.0);
-        self.hit(Layer::Calm, Tool::Bow, c[0] + 12, 0.22, 0.25, 6.0);
-        self.hit(Layer::Calm, Tool::Bow, c[1] + 12, 0.17, -0.6, 5.4);
+        self.hit(Layer::Calm, Tool::Bow, c[0], 0.11, 0.0, 6.0);
+        self.hit(Layer::Calm, Tool::Bow, c[0] + 12, 0.145, 0.25, 6.0);
+        self.hit(Layer::Calm, Tool::Bow, c[1] + 12, 0.11, -0.6, 5.4);
         let top = c[2 + self.r.range(0, 2) as usize];
-        self.hit(Layer::Calm, Tool::Bow, top + 12, 0.13, 0.6, 4.6);
+        self.hit(Layer::Calm, Tool::Bow, top + 12, 0.085, 0.6, 4.6);
         self.hit(Layer::Chase, Tool::Horn, c[0], 0.42, 0.0, 0.0);
     }
 
@@ -353,11 +331,60 @@ impl Player {
             let c = CHORDS[self.chord];
             let note = c[1 + self.r.range(0, 3) as usize] + 24 + if self.r.chance(0.2) { 1 } else { 0 };
             let pan = self.r.f() - 0.5;
-            self.hit(Layer::Calm, Tool::Keys, note, 0.2, pan, 0.0);
+            self.hit(Layer::Calm, Tool::Keys, note, 0.17, pan, 0.0);
+        }
+    }
+
+    /// Финальная сцена. Часы у музыки свои, со сценой сверяемся, только если разошлись на полсекунды: после загрузки или обрыва.
+    fn scene(&mut self) -> Option<[f32; 2]> {
+        let film = f32::from_bits(self.wish.film.load(Relaxed));
+        if film <= 0.0 {
+            if self.film.take().is_some() {
+                // Сцена кончилась: тихая музыка начинается с начала фразы.
+                (self.tick, self.left, self.since, self.rest, self.phrase, self.chord, self.chased) = (0, 0, 0, 2, 3, 0, false);
+            }
+            return None;
+        }
+        let (t, left) = (film as f64 - 1.0, self.wish.left.load(Relaxed) != 0);
+        if self.film.as_ref().is_none_or(|f| f.left != left || (f.t - t).abs() > 0.5) {
+            self.film = Some(Film { t, left, on: vec![], gain: 0.0 });
+            self.notes.clear();
+        }
+        self.film.as_mut().map(Film::frame)
+    }
+
+    /// Тема меню: вступает за секунду, перед партией уходит за две, повторяется после паузы.
+    fn title(&mut self) -> [f32; 2] {
+        let on = self.wish.menu.load(Relaxed) != 0;
+        self.front = (self.front + if on { 1.0 } else { -0.5 } / RATE as f32).clamp(0.0, 1.0);
+        if self.front <= 0.0 {
+            (self.theme, self.rest_theme) = (None, 0);
+            return [0.0; 2];
+        }
+        if self.rest_theme > 0 {
+            self.rest_theme -= 1;
+            return [0.0; 2];
+        }
+        match self.theme.get_or_insert_with(|| Song::new(tape::MENU, 0.0)).next() {
+            Some(s) => s.map(|v| v * self.front * READY),
+            None => {
+                (self.theme, self.rest_theme) = (None, RATE * 5);
+                [0.0; 2]
+            }
         }
     }
 
     fn frame(&mut self) -> [f32; 2] {
+        let title = self.title();
+        if let Some(s) = self.scene() {
+            return [s[0] + title[0], s[1] + title[1]];
+        }
+        // Под темой меню пьеса молчит и ждёт начала партии.
+        if self.front >= 1.0 {
+            (self.left, self.tick, self.since) = (0, 0, 0);
+            self.notes.clear();
+            return title;
+        }
         if self.left == 0 {
             self.left = TICK;
             self.beat();
@@ -371,7 +398,7 @@ impl Player {
         let gain = [Layer::Calm, Layer::Alarm, Layer::Chase].map(|l| share(l, self.heat));
         let mut out = [0.0; 2];
         for n in &mut self.notes {
-            let s = &self.kit.all[n.tool as usize];
+            let s = &self.kit.all[n.tool as usize][n.take].1;
             let i = n.at as usize;
             let (a, b) = (s[i] as f32, s.get(i + 1).map_or(0.0, |v| *v as f32));
             let v = (a + (b - a) * n.at.fract() as f32) / i16::MAX as f32 * n.fade * gain[n.layer as usize];
@@ -388,10 +415,10 @@ impl Player {
                 n.fade -= 0.5 / RATE as f32;
             }
         }
-        self.notes.retain(|n| n.fade > 0.0 && (n.at as usize) < self.kit.all[n.tool as usize].len());
+        self.notes.retain(|n| n.fade > 0.0 && (n.at as usize) < self.kit.all[n.tool as usize][n.take].1.len());
         let wet = self.hall.step(out[0] + out[1]);
         // Мягкий предел: на пике погони ничего не хрипит.
-        std::array::from_fn(|i| ((out[i] + wet[i] * 0.5) * 0.8).tanh())
+        std::array::from_fn(|i| ((out[i] + wet[i] * 0.5) * 0.8).tanh() * (1.0 - self.front) + title[i])
     }
 }
 impl Iterator for Player {
@@ -478,7 +505,7 @@ fn start(mut commands: Commands, mut concert: ResMut<Concert>, mut scores: ResMu
     commands.spawn((Orchestra, AudioPlayer(scores.add(score)), PlaybackSettings { volume: Volume::SILENT, ..PlaybackSettings::ONCE }));
 }
 
-fn conduct(concert: Res<Concert>, phase: Res<State<Phase>>, s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, real: Res<Time<Real>>, game: Res<Time<Virtual>>, all: Query<&mut AudioSink, With<Orchestra>>, mut memory: Local<Memory>) {
+fn conduct(concert: Res<Concert>, film: Res<crate::finale::Film>, phase: Res<State<Phase>>, s: Option<Res<Session>>, eye: Single<&Transform, With<Eye>>, set: Res<Settings>, real: Res<Time<Real>>, game: Res<Time<Virtual>>, all: Query<&mut AudioSink, With<Orchestra>>, mut memory: Local<Memory>) {
     let live = s.filter(|_| *phase.get() == Phase::Play && !game.is_paused());
     let heat = match &live {
         Some(s) if s.now().summary.is_none() => memory.feel(danger(s.now(), eye.translation), real.delta_secs()),
@@ -491,6 +518,10 @@ fn conduct(concert: Res<Concert>, phase: Res<State<Phase>>, s: Option<Res<Sessio
         }
     };
     concert.wish.heat.store(heat.to_bits(), Relaxed);
+    let scene = live.as_ref().filter(|s| s.now().summary.is_none()).and_then(|s| s.now().flight);
+    concert.wish.film.store(scene.map_or(0.0, |_| film.t + 1.0).to_bits(), Relaxed);
+    concert.wish.left.store(scene.is_some_and(|f| f.left()) as u32, Relaxed);
+    concert.wish.menu.store((*phase.get() != Phase::Play) as u32, Relaxed);
     concert.wish.steady.store(live.is_none() as u32, Relaxed);
     let volume = LEVEL * set.volume(Group::Music);
     for mut sink in all {
@@ -546,12 +577,13 @@ mod tests {
         assert!(jump(0, 84) <= jump(32, 44) * 1.5, "{} {}", jump(0, 84), jump(32, 44));
     }
 
-    /// В долгой тишине музыка делает паузы, а в меню играет без них.
+    /// В долгой тишине музыка делает паузы, а на паузе игры играет без них.
     #[test]
     fn quiet_has_rests() {
-        let idle = |steady| power(&perform(&[(CALM, 240.0)], steady))[40..].iter().filter(|p| **p < 0.002).count();
-        assert!(idle(false) > 60, "{}", idle(false));
-        assert_eq!(idle(true), 0);
+        // Самая долгая тишина, в секундах. Вдох между аккордами паузой не считается.
+        let idle = |steady| power(&perform(&[(CALM, 240.0)], steady))[40..].split(|p| *p >= 0.002).map(|q| q.len()).max().unwrap_or(0) as f32 / 4.0;
+        let (free, steady) = (idle(false), idle(true));
+        assert!(free > 5.0 && steady < 1.5, "{free} {steady}");
     }
 
     #[test]
@@ -564,13 +596,51 @@ mod tests {
         assert_eq!(m.feel(CALM, 30.0), CALM);
     }
 
+    /// Финал: куски вступают без провала на стыке, с середины сцена продолжается с нужного места, а после неё возвращается пьеса.
+    #[test]
+    fn the_finale_joins_its_parts() {
+        let kit = Arc::new(Kit::new());
+        let play = |left: bool, from: f32, secs: f32| {
+            let wish = Arc::new(Wish::default());
+            wish.left.store(left as u32, Relaxed);
+            wish.film.store((from + 1.0).to_bits(), Relaxed);
+            let mut p = Score { kit: kit.clone(), wish: wish.clone(), seed: 4 }.decoder();
+            // Сцена идёт в ногу с музыкой: сверка раз в десятую секунды.
+            let mut out = vec![];
+            for k in 0..(secs * 10.0) as usize {
+                wish.film.store((from + 1.0 + k as f32 * 0.1).to_bits(), Relaxed);
+                out.extend(p.by_ref().take(RATE as usize / 10 * 2));
+            }
+            out
+        };
+        let join = 13.0 * sim::BAR;
+        for left in [false, true] {
+            let s = play(left, join - 3.0, 6.0);
+            assert!(power(&s)[1..].iter().all(|p| *p > 0.004), "{left}: {:?}", power(&s));
+        }
+        // С сороковой секунды звучит то же, что звучало бы, начнись сцена сначала. Промотка точна до страницы файла.
+        let (a, b) = (power(&play(false, 40.0, 8.0)), power(&play(false, 30.0, 18.0)[RATE as usize * 20..]));
+        let near = a[2..].iter().zip(&b[2..]).map(|(a, b)| (a - b).abs()).sum::<f32>() / b[2..].iter().sum::<f32>();
+        assert!(near < 0.5, "{near}");
+    }
+
+    /// В меню звучит тема, с началом партии она уходит и уступает пьесе.
+    #[test]
+    fn the_menu_has_its_own_theme() {
+        let wish = Arc::new(Wish::default());
+        wish.menu.store(1, Relaxed);
+        let mut p = Score { kit: Arc::new(Kit::new()), wish: wish.clone(), seed: 4 }.decoder();
+        let s: Vec<f32> = p.by_ref().take(RATE as usize * 2 * 12).collect();
+        assert!(p.theme.is_some() && power(&s)[8..].iter().sum::<f32>() > 0.1);
+        wish.menu.store(0, Relaxed);
+        p.by_ref().take(RATE as usize * 2 * 4).for_each(drop);
+        assert!(p.theme.is_none() && !p.notes.is_empty());
+    }
+
     /// Послушать: SOUNDS=папка cargo test --release -p night-siege music_to_files.
     #[test]
     fn music_to_files() {
         let Ok(dir) = std::env::var("SOUNDS") else { return };
-        for t in Tool::ALL {
-            std::fs::write(format!("{dir}/tool-{t:?}.wav"), wav(&t.record(), 1)).expect("папка для звуков");
-        }
         let s = perform(&[(CALM, 22.0), (ALARM, 18.0), (CHASE, 22.0), (0.7, 14.0), (CALM, 14.0)], true);
         std::fs::write(format!("{dir}/music.wav"), wav(&s, 2)).expect("папка для звуков");
     }

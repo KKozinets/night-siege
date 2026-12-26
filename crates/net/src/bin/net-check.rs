@@ -182,7 +182,7 @@ fn play(mut c: Client, a: &Args) -> Result<(), String> {
                 // Свою копию города бот строит, когда сид уже известен.
                 if bot.is_none()
                     && c.seed().is_some() {
-                        println!("настройки: {:?}, цель: {}", c.setup(), c.goal());
+                        println!("настройки: {:?}, цель: {}", c.setup(), c.goal().text());
                         bot = Some(Puppet::new(*c.setup(), c.members().len())?);
                     }
                 if let Some(b) = &mut bot {
@@ -209,7 +209,7 @@ fn play(mut c: Client, a: &Args) -> Result<(), String> {
                 }
             }
             if t > a.secs || v.summary.is_some() {
-                println!("ИТОГ день {}, прожито {}, {:?}, журнал: {:?}", v.day, sim::span(v.lived), v.summary, v.me.log.iter().map(|l| l.1.as_str()).collect::<Vec<_>>());
+                println!("ИТОГ день {}, прожито {}, {:?}, журнал: {:?}", v.day, sim::span(v.lived), v.summary, v.me.log.iter().map(|l| lang::read(&l.1)).collect::<Vec<_>>());
                 return Ok(());
             }
         }

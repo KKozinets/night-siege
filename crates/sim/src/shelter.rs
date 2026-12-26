@@ -1,11 +1,12 @@
 //! Укрытие: доски на дверях и окнах. Тела их выламывают (crates/horde/src/body.rs) и лезут внутрь.
 //! Прочность лежит в `Game::boards` по нижней клетке проёма, числа — в data/needs.ron.
+use lang::code;
 use crate::*;
 
 impl Game {
     /// Нижняя клетка окна, если это окно: целое, выбитое или заколоченное.
-    fn window_base(&self, c: Cell) -> Option<Cell> {
-        let pane = |c: Cell| matches!(self.c.w.get(c), B::Glass | B::Planks);
+    pub(crate) fn window_base(&self, c: Cell) -> Option<Cell> {
+        let pane = |c: Cell| matches!(self.c.w.get(c), B::Glass | B::Planks | B::Sash);
         if pane(c) {
             let mut b = c;
             while pane([b[0], b[1] - 1, b[2]]) {
@@ -32,30 +33,38 @@ impl Game {
         None
     }
     /// Клетки окна снизу вверх.
-    fn panes(&self, base: Cell) -> Vec<Cell> {
-        (0..3).map(|y| [base[0], base[1] + y, base[2]]).take_while(|c| matches!(self.c.w.get(*c), B::Glass | B::Planks | B::Air)).enumerate().filter(|(y, c)| *y < 2 || self.c.w.get(*c) != B::Air).map(|x| x.1).collect()
+    pub(crate) fn panes(&self, base: Cell) -> Vec<Cell> {
+        (0..3).map(|y| [base[0], base[1] + y, base[2]]).take_while(|c| matches!(self.c.w.get(*c), B::Glass | B::Planks | B::Sash | B::Air)).enumerate().filter(|(y, c)| *y < 2 || self.c.w.get(*c) != B::Air).map(|x| x.1).collect()
     }
 
     /// Начать заколачивать дверь или окно перед игроком.
     pub(crate) fn board_up(&mut self, k: usize) {
+        if self.wall_up(k) || self.begin_prop(k) {
+            return;
+        }
         let door = match self.target(k) {
             Some((c, B::Door | B::Boards)) => Some(self.door_base(c)),
             _ => None,
         };
-        let Some(at) = door.or_else(|| self.window_at(k)) else { return };
+        let Some(at) = door.or_else(|| self.window_at(k)) else {
+            if self.target(k).is_none() && self.players[k].has(Item::Rope) > 0 && self.drop_line(k).is_some() {
+                self.begin_rope(k);
+            }
+            return;
+        };
         let b = self.rules.needs.boards.clone();
         if self.players[k].has(Item::Boards) == 0 {
-            self.say(k, "Нет досок");
+            self.say(k, code!("say.no_boards"));
         } else if self.boards.get(&at).is_some_and(|hp| *hp > b.hp * (b.layers - 1) as f32) {
-            self.say(k, "Крепче уже не заколотить");
+            self.say(k, code!("say.boards_full"));
         } else if self.blocked(at) {
-            self.say(k, "В проёме кто-то есть");
+            self.say(k, code!("say.gap_taken"));
         } else {
             self.players[k].act = Some(Act { at, job: Job::Board, done: 0.0, need: b.secs });
         }
     }
     /// В проёме стоит человек или живое тело.
-    fn blocked(&self, at: Cell) -> bool {
+    pub(crate) fn blocked(&self, at: Cell) -> bool {
         let q = mid(at);
         self.players.iter().filter(|p| !p.down && p.away.is_none()).map(|p| p.p).chain(self.horde.bodies.iter().filter(|b| b.alive()).map(|b| b.p)).any(|p| dist(p, q) < 0.75)
     }
@@ -64,13 +73,13 @@ impl Game {
         let b = self.rules.needs.boards.clone();
         let now = self.c.w.get(at);
         // Пока стучали, дверь могли открыть или выломать.
-        if self.blocked(at) || !matches!(now, B::Door | B::Boards | B::Glass | B::Planks | B::Air) || self.players[k].take(Item::Boards, self.time).is_none() {
+        if self.blocked(at) || !matches!(now, B::Door | B::Boards | B::Glass | B::Planks | B::Sash | B::Air) || self.players[k].take(Item::Boards, self.time).is_none() {
             return;
         }
         match now {
             B::Door => self.c.w.set_door(at, B::Boards),
-            B::Glass | B::Air => {
-                self.windows.insert(at, now == B::Glass);
+            B::Glass | B::Sash | B::Air => {
+                self.windows.insert(at, now != B::Air);
                 for c in self.panes(at) {
                     self.c.w.set(c, B::Planks);
                 }
@@ -91,7 +100,7 @@ impl Game {
         if hp - left > full * 0.5 {
             self.give_back(k, Item::Boards);
         } else {
-            self.say(k, "Доска раскололась");
+            self.say(k, code!("say.board_split"));
         }
         if left > 0.0 {
             self.boards.insert(at, left);
@@ -100,7 +109,8 @@ impl Game {
         self.boards.remove(&at);
         self.horde.traces.leave(Clue::Boards, at, self.time);
         if self.c.w.get(at) == B::Boards {
-            self.c.w.set_door(at, B::Door);
+            // В воротах и проломе у самолёта двери нет.
+            self.c.w.set_door(at, if self.c.field.gap(at).is_some() { B::Air } else { B::Door });
         } else {
             let whole = self.windows.get(&at).copied().unwrap_or(false);
             for c in self.panes(at) {
@@ -110,12 +120,13 @@ impl Game {
     }
     pub(crate) fn opening_hint(&self, k: usize) -> Option<String> {
         let at = self.window_at(k)?;
-        let boards = if self.players[k].has(Item::Boards) > 0 { "  B: заколотить" } else { "" };
+        let boards = self.players[k].has(Item::Boards) > 0;
         Some(match self.c.w.get(at) {
-            B::Planks => format!("Держите E: снять доску.{}", if boards.is_empty() { "" } else { "  B: прибить ещё одну" }),
-            B::Glass => format!("Удар: разбить окно, будет шумно.{boards}"),
-            _ if boards.is_empty() => return None,
-            _ => "B: заколотить окно".into(),
+            B::Planks => if boards { code!("hint.unboard_more") } else { code!("hint.unboard") },
+            B::Glass => if boards { code!("hint.pane_board") } else { code!("hint.pane") },
+            B::Sash => if boards { code!("hint.sash_board") } else { code!("hint.sash") },
+            _ if !boards => return None,
+            _ => code!("hint.board_window"),
         })
     }
 
@@ -133,12 +144,7 @@ impl Game {
                 }
             }
         }
-        for b in at {
-            for _ in self.nav.open(&self.c.w, *b) {
-                self.links.push(1);
-            }
-        }
-        self.horde.new_paths();
+        self.passage(at);
         for (c, b) in was {
             self.c.w.put(c[0], c[1], c[2], b);
         }

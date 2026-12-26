@@ -251,7 +251,8 @@ impl City {
                     let n = w.get([x + a, y, z + c]);
                     !n.loot() && !matches!(n, B::Door | B::Locked | B::Boards | B::Ladder)
                 });
-                (w.get([x, b, z]) == B::Glass && step && b - y >= 2 && w.stand([x, y, z]) && clear).then_some((y, b))
+                // На ступенях стремянка перегородила бы марш.
+                (w.get([x, b, z]) == B::Glass && step && b - y >= 2 && w.stand([x, y, z]) && w.get([x, y - 1, z]) != B::Stair && clear).then_some((y, b))
             };
             let spot = (r.z0..=r.z1).flat_map(|z| (r.x0..=r.x1).map(move |x| (x, z))).find_map(|(x, z)| under(x, z).map(|h| (x, z, h)));
             if let Some((x, z, (y, b))) = spot {

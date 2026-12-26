@@ -10,7 +10,7 @@ fn at_grate() -> (Game, Cell, Input) {
     let (c, d) = {
         let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
         let near = |c: Cell| g.horde.bodies.iter().any(|b| world::dist(b.p, mid(c)) < 45.0);
-        g.c.w.blocks().filter(|(c, b)| *b == B::Grate && c[1] == G + 2 && !near(*c)).find_map(|(c, _)| {
+        g.c.w.blocks().filter(|(c, b)| *b == B::Grate && c[1] == G + 2 && !near(*c) && !g.unlatched(*c)).find_map(|(c, _)| {
             dirs.into_iter().find(|(x, z)| {
                 let free = |s: i32, y: i32| g.c.w.get([c[0] + x * s, y, c[2] + z * s]) == B::Air;
                 let stand = [c[0] + x, G + 1, c[2] + z];
@@ -33,19 +33,19 @@ fn hold(g: &mut Game, i: Input, secs: f32) {
 #[test]
 fn a_grate_needs_a_tool() {
     let (mut g, c, i) = at_grate();
-    g.players[0].bag[Item::Crowbar as usize] = 0;
-    assert_eq!(g.hint(0).as_deref(), Some("Окно за решёткой. Нужна монтировка или кувалда"));
+    g.players[0].strip();
+    assert_eq!(g.hint(0).map(|h| lang::read(&h)).as_deref(), Some("Окно за решёткой. Нужна монтировка или кувалда"));
     hold(&mut g, i, 12.0);
     assert_eq!(g.c.w.get(c), B::Grate, "руками решётку не снять");
 
     g.players[0].put(Item::Crowbar, 1, None);
-    assert_eq!(g.hint(0).as_deref(), Some("Окно за решёткой. Держите E: выломать монтировкой, будет шумно"));
+    assert_eq!(g.hint(0).map(|h| lang::read(&h)).as_deref(), Some("Окно за решёткой. Держите E: выломать монтировкой, будет шумно"));
     let all = g.grate_at(0).unwrap();
     assert!(all.len() >= 2 && all.contains(&c));
-    let secs = g.rules.needs.bars[0].secs;
+    let secs = g.rules.ways.list.iter().find(|w| w.gates.contains(&Gate::Bars)).unwrap().secs;
     hold(&mut g, i, secs - 1.0);
     assert_eq!(g.c.w.get(c), B::Grate, "раньше времени не поддаётся");
     hold(&mut g, i, 1.5);
     assert!(all.iter().all(|c| g.c.w.get(*c) == B::Glass), "за решёткой обычное окно");
-    assert!(g.hint(0).is_some_and(|h| h.contains("разбить окно")));
+    assert!(g.hint(0).map(|h| lang::read(&h)).is_some_and(|h| h.contains("разбить окно")));
 }

@@ -11,13 +11,24 @@ use bevy::{
 
 pub type BlockMaterial = ExtendedMaterial<StandardMaterial, BlockLook>;
 
-/// Простой шейдер для слабых видеокарт: одна выборка текстуры, свет без бликов.
+/// Какой шейдер собирать: простой для слабых видеокарт (одна выборка текстуры, свет без бликов), полный или полный с лучами.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(transparent)]
-pub struct Plain(bool);
+pub enum Plain {
+    Simple,
+    Rich,
+    Trace,
+    /// Ещё и отражённый свет.
+    Glow,
+}
 fn plain(on: Plain, d: &mut RenderPipelineDescriptor) {
-    if let (Plain(true), Some(f)) = (on, &mut d.fragment) {
-        f.shader_defs.push("PLAIN".into());
+    let names: &[&str] = match on {
+        Plain::Simple => &["PLAIN"],
+        Plain::Rich => &[],
+        Plain::Trace => &["TRACE"],
+        Plain::Glow => &["TRACE", "GLOW"],
+    };
+    if let Some(f) = &mut d.fragment {
+        f.shader_defs.extend(names.iter().map(|n| (*n).into()));
     }
 }
 
@@ -35,21 +46,40 @@ pub struct BlockLook {
     special: Vec4,
     #[uniform(105)]
     more: Vec4,
-    /// x: 1 — с пятнами, потёками и зерном поверх текстур. y, z: слои пламени и слизи.
+    /// x: 1 — с пятнами, потёками и зерном поверх текстур. y, z, w: слои пламени, слизи и коры.
     #[uniform(106)]
     rich: Vec4,
     /// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт.
     #[uniform(107)]
     air: Vec4,
+    /// Сетка города для лучей и таблица видов, см. `trace`.
+    #[texture(120, dimension = "3d", sample_type = "u_int")]
+    cells: Handle<Image>,
+    #[texture(121, sample_type = "float", filterable = false)]
+    facts: Handle<Image>,
+    #[texture(122, dimension = "3d")]
+    glow: Handle<Image>,
+    /// Карта облаков: от них на землю ложится тень.
+    #[texture(108, dimension = "2d_array")]
+    clouds: Option<Handle<Image>>,
+    traced: usize,
 }
 impl BlockLook {
     pub fn weather(&mut self, wet: f32, gloom: f32, rain: f32) {
         self.air = Vec4::new(wet, gloom, rain, 0.0);
     }
+    pub fn trace(&mut self, level: usize, [cells, facts, glow]: [Handle<Image>; 3], clouds: &Handle<Image>) {
+        (self.traced, self.cells, self.facts, self.glow, self.clouds) = (level, cells, facts, glow, (level > 1).then(|| clouds.clone()));
+    }
 }
 impl From<&BlockLook> for Plain {
     fn from(l: &BlockLook) -> Self {
-        Plain(l.rich.x < 0.5)
+        match l.traced {
+            _ if l.rich.x < 0.5 => Plain::Simple,
+            0 => Plain::Rich,
+            1 => Plain::Trace,
+            _ => Plain::Glow,
+        }
     }
 }
 impl MaterialExtension for BlockLook {
@@ -81,29 +111,45 @@ pub struct Looks {
     pub cut: Handle<BlockMaterial>,
     pub clear: Handle<BlockMaterial>,
     pub water: Handle<WaterMaterial>,
+    pub colors: Handle<Image>,
+    /// Точки на месте сетки для лучей, когда лучей нет.
+    pub blank: [Handle<Image>; 3],
 }
 
 impl Looks {
     pub fn new(colors: Image, details: Image, quality: &Quality, images: &mut Assets<Image>, all: &mut Assets<BlockMaterial>, waters: &mut Assets<WaterMaterial>) -> Self {
         let (side, rich) = (colors.width() as usize, quality.rich());
-        let details = images.add(details);
-        let water = waters.add(WaterMaterial::new(details.clone(), Kind::of(quality)));
-        let look = BlockLook { colors: images.add(colors), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, 0.0), air: Vec4::ZERO };
+        let (colors, details, blank) = (images.add(colors), images.add(details), crate::trace::blank(images));
+        let water = waters.add(WaterMaterial::new(colors.clone(), details.clone(), blank.clone(), Kind::of(quality)));
+        let look = BlockLook { colors: colors.clone(), details, special: [L::Water, L::Glass, L::Asphalt, L::Crop].map(|l| l as u8 as f32).into(), more: [L::Tuft, L::Grass, L::Walk, L::Panel].map(|l| l as u8 as f32).into(), rich: Vec4::new(if rich { 1.0 } else { 0.0 }, L::Flame as u8 as f32, L::Slime as u8 as f32, L::Bark as u8 as f32), air: Vec4::ZERO, cells: blank[0].clone(), facts: blank[1].clone(), glow: blank[2].clone(), clouds: None, traced: 0 };
         let mut make = |alpha_mode: AlphaMode| all.add(ExtendedMaterial { base: StandardMaterial { alpha_mode, ..default() }, extension: look.clone() });
-        Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend), water }
+        Looks { side, rich, solid: make(AlphaMode::Opaque), cut: make(AlphaMode::Mask(0.5)), clear: make(AlphaMode::Blend), water, colors, blank }
     }
 }
 
 /// Материал фигур, оружия и вещей: один на всех, различия лежат в вершинах и в метке экземпляра.
 pub type ModelMaterial = ExtendedMaterial<StandardMaterial, ModelLook>;
-#[derive(Asset, AsBindGroup, TypePath, Clone, Default)]
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
 #[bind_group_data(Plain)]
 pub struct ModelLook {
+    /// Небо этого кадра и отражённый свет, см. `trace`. Без лучей там точки.
+    #[texture(121, sample_type = "float", filterable = false)]
+    facts: Handle<Image>,
+    #[texture(122, dimension = "3d")]
+    glow: Handle<Image>,
+    #[texture(108, dimension = "2d_array")]
+    clouds: Option<Handle<Image>>,
+    lit: bool,
     pub plain: bool,
+}
+impl ModelLook {
+    pub fn trace(&mut self, level: usize, [_, facts, glow]: [Handle<Image>; 3], clouds: &Handle<Image>) {
+        (self.lit, self.facts, self.glow, self.clouds) = (level > 1, facts, glow, (level > 1).then(|| clouds.clone()));
+    }
 }
 impl From<&ModelLook> for Plain {
     fn from(l: &ModelLook) -> Self {
-        Plain(l.plain)
+        if l.plain { Plain::Simple } else if l.lit { Plain::Glow } else { Plain::Rich }
     }
 }
 impl MaterialExtension for ModelLook {
@@ -119,13 +165,19 @@ impl MaterialExtension for ModelLook {
 pub struct ModelSkin(pub Handle<ModelMaterial>);
 impl FromWorld for ModelSkin {
     fn from_world(w: &mut World) -> Self {
-        ModelSkin(w.resource_mut::<Assets<ModelMaterial>>().add(ModelMaterial::default()))
+        let [_, facts, glow] = crate::trace::blank(&mut w.resource_mut::<Assets<Image>>());
+        let look = ModelLook { facts, glow, clouds: None, lit: false, plain: false };
+        ModelSkin(w.resource_mut::<Assets<ModelMaterial>>().add(ModelMaterial { base: default(), extension: look }))
     }
 }
 /// Метка экземпляра: сколько неба видно (0..1), вспышка раны (0..1), номер для своего оттенка (0 — без оттенка).
 pub fn tag(sky: f32, flash: f32, seed: u8) -> MeshTag {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u32;
     MeshTag::new(byte(sky) | byte(flash) << 8 | u32::from(seed) << 16)
+}
+/// Та же метка у вещи, которую ищут: её край светлее, и на полу она не теряется.
+pub fn sought(t: MeshTag) -> MeshTag {
+    MeshTag::new(t.value | 1 << 24)
 }
 
 /// Простые текстуры в настройках делают простыми и фигуры.

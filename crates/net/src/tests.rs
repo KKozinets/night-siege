@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use world::*;
 
+mod story;
+
 const WAIT: f32 = 60.0;
 
 type Job = Box<dyn FnOnce(&mut Game) + Send>;
@@ -120,7 +122,7 @@ fn two_players(seed: u64, faults: Option<Faults>) {
     // Большая правка мира и бутылки в сумку.
     let k = who[0];
     let put = inside.ask(move |g| {
-        g.players[k].bag[Item::Bottle as usize] = 40;
+        g.players[k].put(Item::Bottle, 40, None);
         g.say(k, "проверка связи");
         g.players[k].journal.push(("записка".into(), Some([1, 2, 3])));
         let mut n = 0;
@@ -135,11 +137,11 @@ fn two_players(seed: u64, faults: Option<Faults>) {
     assert_eq!(put, 1200);
     wait(&mut cs, "сумка, журнал и блоки дошли", |cs| {
         let v = cs[0].view();
-        v.me.has(Item::Bottle) == 40 && !v.me.journal.is_empty() && cs.iter().all(|c| c.city().unwrap().w.get([339, 60, 329]) == B::Brick)
+        v.me.has(Item::Bottle) == 40 && v.me.journal.len() == 2 && cs.iter().all(|c| c.city().unwrap().w.get([339, 60, 329]) == B::Brick)
     });
     assert!(cs[0].view().me.log.iter().any(|l| l.1 == "проверка связи"));
     assert!(cs[1].view().me.log.iter().all(|l| l.1 != "проверка связи"), "чужие сообщения не приходят");
-    assert!(cs[1].view().me.journal.is_empty(), "чужие записки не приходят");
+    assert_eq!(cs[1].view().me.journal.len(), 1, "письмо лётчика и ничего чужого");
     assert!(cs[0].take_dirty().len() >= 1200);
 
     // Десять бросков в разных кадрах — ровно десять бутылок.
@@ -174,6 +176,37 @@ fn two_players(seed: u64, faults: Option<Faults>) {
     assert!(t.fixes * 4 < t.checks, "предсказание сходится: {t:?}");
 }
 
+/// Присоединившегося перила держат так же, как создателя: ни у него на экране, ни на сервере он сам на них не поднимается.
+#[test]
+fn a_railing_holds_a_guest() {
+    let inside = Inside::default();
+    let s = Server::start(inside.hosting("балкон", 5)).unwrap();
+    let mut cs = vec![join(&s, "Аня"), join(&s, "Боря")];
+    begin(&mut cs);
+    let k = cs[1].view().k;
+    inside.ask(move |g| {
+        for x in 300..320 {
+            for z in 300..304 {
+                g.c.w.set([x, 60, z], B::Concrete);
+            }
+            g.c.w.set([x, 61, 300], B::Iron);
+        }
+        g.players[k].p = [310.5, 61.0, 302.5];
+    });
+    wait(&mut cs, "гость на балконе", |cs| cs[1].city().unwrap().w.get([319, 61, 300]) == B::Iron && dist(cs[1].view().me.p, [310.5, 61.0, 302.5]) < 0.05);
+    let mut top = 0f32;
+    let go = |n: usize| Input { go: [0.0, if n == 1 { 1.0 } else { 0.0 }], ..Default::default() };
+    spin(&mut cs, 1.5, go, |cs| {
+        top = top.max(cs[1].view().me.p[1]);
+        false
+    });
+    let real = inside.ask(move |g| g.players[k].p);
+    assert!(top < 61.01 && real[1] == 61.0 && (real[2] - 301.3).abs() < 0.15, "поднялся до {top}, на сервере {real:?}");
+    assert!(dist(real, cs[1].view().me.p) < 0.05);
+    // Прыжком через перила перебираются.
+    let ok = spin(&mut cs, 2.0, |n| Input { jump: n == 1, ..go(n) }, |cs| cs[1].view().me.p[2] < 300.7);
+    assert!(ok, "прыжком не перебрался: {:?}", cs[1].view().me.p);
+}
 #[test]
 fn two_players_on_udp() {
     two_players(5, None);
@@ -395,6 +428,41 @@ impl Wire for Cut {
     }
 }
 
+/// Список побега один на всех: взял один, видят оба, письмо есть у каждого. Кто вернулся после обрыва, видит то же самое.
+#[test]
+fn list_is_shared() {
+    let inside = Inside::default();
+    let s = Server::start(inside.hosting("список", 1)).unwrap();
+    let mut cs = vec![join(&s, "Аня"), join(&s, "Боря")];
+    begin(&mut cs);
+    let (a, b) = (cs[0].view().k, cs[1].view().k);
+    let letter = cs[0].city().unwrap().field.letter.clone();
+    wait(&mut cs, "письмо у обоих", |cs| cs.iter().all(|c| c.view().me.journal.first().is_some_and(|n| n.0 == letter)));
+
+    // Двое берут разные вещи одновременно.
+    let relics = cs[0].city().unwrap().field.relics.clone();
+    let at = [citygen::Need::Magneto, citygen::Need::Battery].map(|n| relics.iter().position(|r| r.need == n).unwrap());
+    let spots = at.map(|i| relics[i].at);
+    inside.ask(move |g| {
+        g.horde.bodies.clear();
+        for (k, c) in [(a, spots[0]), (b, spots[1])] {
+            g.players[k].p = [c[0] as f32 + 0.5, c[1] as f32, c[2] as f32 + 0.5];
+        }
+    });
+    let down = |_: usize| Input { pitch: -1.5, press: true, ..Default::default() };
+    let both = |c: &Client| c.view().story.as_ref().is_some_and(|v| v.found[at[0]] == Some(a as u8) && v.found[at[1]] == Some(b as u8) && v.held.len() == 2);
+    assert!(spin(&mut cs, WAIT, down, |cs| cs.iter().all(both)), "{:?}", cs[0].view().story);
+    assert_eq!(cs[0].view().story, cs[1].view().story);
+
+    // Боря пропал: его аккумулятор лежит на земле, и на карте есть его место. Вернулся — список тот же.
+    let ticket: Ticket = cs[1].ticket().unwrap().to_string().parse().unwrap();
+    cs.pop();
+    wait(&mut cs, "вещь осталась в городе", |cs| cs[0].view().story.as_ref().is_some_and(|v| v.held.len() == 1 && v.marks.iter().any(|m| m.0 == citygen::Need::Battery && dist(mid(m.1), mid(spots[1])) < 3.0)));
+    cs.push(Client::over(udp(), ticket.addr, "Боря", Rules::standard(), Some(ticket.token)));
+    wait(&mut cs, "вернулся к тому же списку", |cs| cs[1].phase() == Phase::Playing && cs[1].view().story.is_some() && cs[1].view().story == cs[0].view().story);
+    assert!(cs[1].view().me.journal.first().is_some_and(|n| n.0 == letter));
+}
+
 /// Игра упала и запущена снова (пропуск), потом пропала сеть (сам): то же место, те же вещи, тот же мир.
 #[test]
 fn drop_and_return() {
@@ -404,7 +472,8 @@ fn drop_and_return() {
     begin(&mut cs);
     let k = cs[1].view().k;
     inside.ask(move |g| {
-        g.players[k].bag[Item::Can as usize] = 7;
+        g.players[k].strip();
+        g.players[k].put(Item::Can, 7, None);
         g.players[k].journal.push(("до обрыва".into(), None));
     });
     wait(&mut cs, "вещи дошли", |cs| cs[1].view().me.has(Item::Can) == 7);
@@ -421,7 +490,7 @@ fn drop_and_return() {
     cs.push(Client::over(Box::new(Cut(udp(), cut.clone())), ticket.addr, "Боря", Rules::standard(), Some(ticket.token)));
     let back = |cs: &mut [Client]| {
         let v = cs[1].view();
-        cs[1].phase() == Phase::Playing && v.k == k && v.me.has(Item::Can) == 7 && v.me.journal.len() == 1 && v.time > 0.0
+        cs[1].phase() == Phase::Playing && v.k == k && v.me.has(Item::Can) == 7 && v.me.journal.len() == 2 && v.time > 0.0
     };
     let t0 = Instant::now();
     wait(&mut cs, "вернулся по пропуску", back);
@@ -431,8 +500,15 @@ fn drop_and_return() {
     cut.store(true, Ordering::Relaxed);
     wait(&mut cs, "обрыв замечен", |cs| cs[1].phase() == Phase::Returning && !cs[0].view().others[0].here);
     inside.ask(|g| (700..900).for_each(|x| g.c.w.set([x, 65, 70], B::Brick)));
+    let left = cs[1].patience();
+    assert!(left > 100.0 && left <= 120.0 && cs[0].patience() == 0.0 && !cs[1].settled(), "ждём ещё {left}");
     cut.store(false, Ordering::Relaxed);
-    wait(&mut cs, "вернулся сам", back);
+    wait(&mut cs, "вернулся сам", |cs| {
+        // Показывать нечего, пока не пришла сумка: иначе игра объявит старые вещи находками.
+        let v = cs[1].view();
+        assert!(!cs[1].settled() || v.me.has(Item::Can) == 7 && v.me.journal.len() == 2, "сумка ещё не пришла");
+        cs[1].settled() && back(cs)
+    });
     wait(&mut cs, "видит новые изменения", |cs| changed(&cs[1], 899) && same_worlds(cs) && cs[0].view().others[0].here);
     // После возвращения управление работает.
     let from = cs[1].view().me.p;
@@ -447,6 +523,12 @@ fn drop_and_return() {
     // Создатель закрыл сервер.
     drop(s);
     wait(&mut cs, "сервер закрыт", |cs| all_in(cs, Phase::Lost(Why::Closed)));
+}
+
+/// Крупными шагами ходят только те, кого никто не видит.
+#[test]
+fn far_steps_are_out_of_sight() {
+    assert!(Rules::standard().horde.away >= SIGHT + 10.0);
 }
 
 /// 2240 движущихся тел вокруг игрока: трафик в пределах M-04, ближние тела обновляются чаще дальних.
@@ -712,14 +794,14 @@ fn creator_chooses_the_party() {
     cs.push(join(&s, "Боря"));
     wait(&mut cs, "двое в лобби", |cs| cs.iter().all(|c| c.members().len() == 2));
     assert_eq!(cs[1].setup().seed, 11, "вошедший сразу видит настройки");
-    let want = sim::Setup { seed: 12, size: sim::Size::Small, day: 10.0, density: 0.5, difficulty: sim::Difficulty::Hard, escape: true };
+    let want = sim::Setup { seed: 12, size: sim::Size::Small, day: 10.0, density: 0.5, difficulty: sim::Difficulty::Hard, aim: sim::Aim::Car };
     assert!(cs[1].choose(want).is_err() && !cs[1].can_choose());
     assert!(cs[0].choose(sim::Setup { density: f32::NAN, ..want }).unwrap_err().contains("Плотность"));
     cs.iter_mut().for_each(|c| c.ready(true));
     wait(&mut cs, "все готовы", |cs| cs[0].can_start());
     cs[0].choose(want).unwrap();
     wait(&mut cs, "настройки дошли, готов только создатель", |cs| cs.iter().all(|c| *c.setup() == want && c.members()[0].ready && !c.members()[1].ready));
-    assert!(cs[1].goal().contains("машин"));
+    assert!(cs[1].goal().base().contains("машин"));
     // Мимо проверки в клиенте: сервер сам отказывает и чужому, и невозможному.
     cs[1].ask(&Ask::Setup(sim::Setup { day: 60.0, ..want }));
     cs[0].ask(&Ask::Setup(sim::Setup { day: 1e9, ..want }));
@@ -751,6 +833,10 @@ fn everything_on_screen_arrives() {
     let k = cs[0].view().k;
     inside.ask(move |g| {
         g.horde.bodies.clear();
+        // Стартовый набор второго мешал бы увидеть, что к нему не попало чужое.
+        for p in &mut g.players {
+            p.strip();
+        }
         for i in ALL_ITEMS {
             let t = g.rules.tracked(i).then(|| Thing { wear: 0.5, load: 3, ..Thing::new(i) });
             g.players[k].put(i, 1, t);
@@ -758,29 +844,28 @@ fn everything_on_screen_arrives() {
         let me = &mut g.players[k];
         // Много вещей со своим состоянием: длинный список идёт частями.
         (0..450).for_each(|n| me.put(Item::Bread, 1, Some(Thing { until: n as f32 + 900.0, ..Thing::new(Item::Bread) })));
-        me.weapon = Some(Item::SportBow);
-        me.toss = Item::Grenade;
+        me.wield(Item::SportBow, None);
+        me.swing = 0.0;
         me.health.wounds.push(Wound { part: Part::ArmL, kind: Hurt::Cut, size: 0.6, dressed: true, tied: 0.0 });
         me.health.germ = 23.0;
         me.tired = 63.0;
         g.traps.push(Trap { item: Item::Alarm, p: me.p, by: k, t: 0.0 });
         g.fires.push(Fire { p: [500.0, 20.0, 500.0], t: 60.0, by: k });
     });
-    let same = |v: &View, w: &Player| v.me.bag == w.bag && v.me.things == w.things && v.me.weapon == w.weapon && v.me.toss == w.toss;
+    let same = |v: &View, w: &Player| v.me.cells == w.cells && v.me.hand == w.hand && v.me.weapon == w.weapon;
     let real = move |inside: &Inside| inside.ask(move |g| g.players[k].clone());
     let was = real(&inside);
-    wait(&mut cs, "вещи и раны дошли", |cs| same(cs[0].view(), &was) && cs[0].view().me.health.wounds.len() == 1);
+    wait(&mut cs, "вещи и раны дошли", |cs| same(cs[0].view(), &was) && cs[1].view().me.things().next().is_none() && cs[0].view().me.health.wounds.len() == 1);
     let v = cs[0].view();
     assert!(v.me.health.germ > 22.0 && v.me.tired > 62.0);
     assert!((v.me.kg(cs[0].rules()) - was.kg(cs[0].rules())).abs() < 1e-3);
-    assert!(cs[1].view().me.things.is_empty() && cs[1].view().others[0].player.things.is_empty(), "чужая сумка не приходит");
+    assert!(cs[1].view().me.things().next().is_none() && cs[1].view().others[0].player.things().next().is_none(), "чужая сумка не приходит");
     wait(&mut cs, "ловушку и огонь видят оба", |cs| cs.iter().all(|c| c.view().traps.len() == 1 && c.view().fires.len() == 1 && c.view().traps[0].item == Item::Alarm));
 
     // Сумка в пределах, иначе лишнее выпадет само.
     inside.ask(move |g| {
         let me = &mut g.players[k];
-        me.bag = [0; ITEMS];
-        me.things.clear();
+        me.strip();
         [Item::SportBow, Item::Bread, Item::Bread, Item::Bread, Item::Bread].into_iter().for_each(|i| me.put(i, 1, Some(Thing::new(i))));
     });
     // Выбросить хлеб: одно нажатие — ровно столько штук, видят оба.
@@ -886,21 +971,27 @@ fn sleep_runs_time_and_stays_in_step() {
     assert!((0.7..1.4).contains(&one), "спит один, время обычное: {one}");
     let (at, before) = (cs[0].view().me.p, cs[0].traffic());
     spin(&mut cs, 0.4, lie(1), |_| false);
-    let mut seen: Map<u16, V3> = Map::default();
-    let mut jump = 0f32;
+    let mut seen: Map<u16, (V3, Instant)> = Map::default();
+    // Сдвиг тела и то, насколько он больше пути, который тело успевает пройти за это время.
+    let (mut jump, mut extra) = (0f32, 0f32);
     let all = pace(&mut cs, 2.0, &mut |c| {
+        let now = Instant::now();
         for b in &c.view().bodies {
-            jump = jump.max(seen.insert(b.id, b.p).map_or(0.0, |p| dist(p, b.p)));
+            if let Some((p, t)) = seen.insert(b.id, (b.p, now)) {
+                let d = dist(p, b.p);
+                jump = jump.max(d);
+                extra = extra.max(d - 1.4 * (now - t).as_secs_f32() / DT);
+            }
         }
     });
     let st = s.stats();
-    println!("во сне время идёт в {all:.1} раза быстрее, худший сдвиг тела за кадр {jump:.2}, тик {:?}, худший {:?}", st.tick_avg, st.tick_max);
+    println!("во сне время идёт в {all:.1} раза быстрее, худший сдвиг тела за кадр {jump:.2}, сверх пути {extra:.2}, тик {:?}, худший {:?}", st.tick_avg, st.tick_max);
     let fast = cs[0].rules().needs.sleep.fast as f32;
     assert!(all > fast * 0.6 && all < fast * 1.3, "спят все: {all}");
     assert!(cs[0].view().sun < 0.05 && cs[0].view().hint.is_none());
     // Идущее по приказу тело проходит за тик ускоренного времени до 1,4 блока. Там, где обновления становятся реже, на экране
-    // может выйти три таких тика сразу, но не больше.
-    assert!(jump > 0.0 && jump < 4.3, "тело сдвинулось на {jump}");
+    // может выйти три таких тика сразу, но не больше. Долгий кадр на занятой машине показывает и больший путь, это не скачок.
+    assert!(jump > 0.0 && extra < 4.3, "тело сдвинулось на {jump}, из них лишних {extra}");
     let after = cs[0].traffic();
     assert_eq!(after.fixes, before.fixes, "спящий лежит на месте: {after:?}");
     assert!(dist(at, cs[0].view().me.p) < 0.01);
@@ -955,9 +1046,10 @@ fn shots_land_where_the_player_sees() {
         g.rules.weapons[Item::Pistol as usize].as_mut().unwrap().spread = 0.0;
         let me = &mut g.players[0];
         me.p = mid(c);
-        me.bag = [0; sim::ITEMS];
+        me.strip();
         me.put(Item::Pistol, 1, Some(sim::Thing { load: 1000, round: Some(Item::Ammo), ..sim::Thing::new(Item::Pistol) }));
-        me.weapon = Some(Item::Pistol);
+        me.wield(Item::Pistol, None);
+        me.swing = 0.0;
     });
     let next = inside.clone();
     inside.later(move |g| march(g, next, 0));
@@ -1032,7 +1124,8 @@ fn party_goes_on_from_a_save() {
     let at = inside.ask(|g| {
         g.horde.bodies.clear();
         for (k, p) in g.players.iter_mut().enumerate() {
-            p.bag[Item::Can as usize] = k as u32 + 1;
+            p.strip();
+            p.put(Item::Can, k as u32 + 1, None);
             p.journal.push((format!("записка {k}"), None));
             p.food = 80.0;
         }
@@ -1066,7 +1159,8 @@ fn party_goes_on_from_a_save() {
     assert_eq!(cs.iter().map(|c| c.view().k).collect::<Vec<_>>(), [0, 3, 1]);
     for c in &cs {
         let v = c.view();
-        assert_eq!(v.me.journal, [(format!("записка {}", v.k), None)]);
+        assert_eq!(v.me.journal.len(), 2, "письмо и своя записка");
+        assert_eq!(v.me.journal[1], (format!("записка {}", v.k), None));
         assert!(dist(v.me.p, at[v.k]) < 0.5, "{:?} вместо {:?}", v.me.p, at[v.k]);
         assert_eq!(c.city().unwrap().w.get([300, 60, 300]), B::Brick);
         assert!(v.others.iter().all(|o| o.here == (o.k != 2)), "Ани в городе нет");
@@ -1125,7 +1219,8 @@ fn guests_find_the_reopened_party() {
     begin(&mut cs);
     let far = inside.ask(|g| {
         g.horde.bodies.clear();
-        g.players[1].bag[Item::Can as usize] = 5;
+        g.players[1].strip();
+        g.players[1].put(Item::Can, 5, None);
         // Создатель ушёл далеко от начала.
         let far = (0..g.nav.cells.len() as u32).map(|n| (n, mid(g.nav.cells[n as usize]))).find(|(n, p)| g.main(*n) && dist(*p, g.players[0].p) > 200.0).unwrap().1;
         g.players[0].p = far;
@@ -1143,7 +1238,9 @@ fn guests_find_the_reopened_party() {
     wait(&mut cs, "гость сам вернулся в лобби", |cs| cs[1].phase() == Phase::Lobby && cs[0].members().iter().all(|m| m.here));
     cs.push(guest(port, "Вера", 3));
     begin(&mut cs);
-    wait(&mut cs, "своё при своих", |cs| cans(cs) == [0, 5, 0]);
+    // У создателя и у новенькой только то, с чем выходят все.
+    let kit = Rules::standard().loot.carry.iter().filter(|c| c.0 == Item::Can).map(|c| c.1).sum::<u32>();
+    wait(&mut cs, "своё при своих", |cs| cans(cs) == [kit, 5, kit]);
     assert!(dist(cs[2].view().me.p, far) < 12.0, "новый человек рядом с создателем: {:?}", cs[2].view().me.p);
 }
 
@@ -1183,6 +1280,39 @@ fn broken_solo_save_does_not_start_a_new_party() {
     assert!(!kept.load(Ordering::Relaxed), "сохранять нечего");
 }
 
+/// Бинт только у упавшего, у товарища пусто: оба видят верные слова, подъём проходит, бинт пропадает из сумки того, кто лежал.
+#[test]
+fn mate_is_raised_with_his_own_bandage() {
+    let inside = Inside::default();
+    let s = Server::start(inside.hosting("подъём", 5)).unwrap();
+    let mut cs = vec![join(&s, "Аня"), join(&s, "Боря")];
+    begin(&mut cs);
+    let (k, m) = (cs[0].my_index(), cs[1].my_index());
+    // Боря падает там, где Аня стоит, на шаг в сторону, куда хватает места.
+    let look = inside.ask(move |g| {
+        g.horde.bodies.clear();
+        for p in &mut g.players {
+            p.strip();
+        }
+        let (p, eye) = (g.players[k].p, g.players[k].eye());
+        let free = |q: &V3| g.c.w.stand(world::cell(*q)) && g.c.w.sees(eye, [q[0], q[1] + 0.3, q[2]]);
+        let q = [[1.2, 0.0], [-1.2, 0.0], [0.0, 1.2], [0.0, -1.2]].map(|d| [p[0] + d[0], p[1], p[2] + d[1]]).into_iter().find(free).expect("рядом есть место");
+        g.players[m].p = q;
+        g.players[m].put(Item::Bandage, 1, None);
+        g.harm(m, 1000.0, sim::Cause::Horde);
+        let v = [q[0] - eye[0], q[1] + 0.3 - eye[1], q[2] - eye[2]];
+        Input { yaw: world::math::atan2(-v[0], -v[2]), pitch: world::math::atan2(v[1], world::math::hypot(v[0], v[2])), ..Default::default() }
+    });
+    wait(&mut cs, "Боря упал с бинтом", |cs| cs[1].view().me.fallen.is_some() && cs[1].view().me.has(Item::Bandage) == 1);
+    let only = |n: usize, i: Input| if n == 0 { i } else { Input::default() };
+    let told = spin(&mut cs, 5.0, |n| only(n, look), |cs| cs[0].view().hint.as_deref().is_some_and(|h| h.contains("уйдёт бинт упавшего")));
+    assert!(told, "подсказка у Ани: {:?}", cs[0].view().hint);
+    let up = spin(&mut cs, 15.0, |n| only(n, Input { hold: true, ..look }), |cs| cs[1].view().me.up() && cs[1].view().me.has(Item::Bandage) == 0 && cs[0].view().others[0].player.fallen.is_none());
+    assert!(up, "Боря не поднялся: {:?}", cs[1].view().me.fallen);
+    assert_eq!(cs[0].view().me.has(Item::Bandage), 0);
+    assert!(inside.ask(move |g| g.players[m].up() && g.players[m].has(Item::Bandage) == 0));
+}
+
 /// Создатель погиб, у последнего живого пропала связь: партия его дожидается.
 #[test]
 fn party_survives_a_dropped_connection() {
@@ -1213,6 +1343,8 @@ fn party_survives_a_dropped_connection() {
 fn boxes_are_a_secret_of_the_server() {
     use sim::Item;
     let inside = Inside::default();
+    // До сервера: пока этот поток строит партию, Аня молчит, и сервер через 8 с счёл бы её пропавшей и встал.
+    let guess = Game::new(8).loot;
     let s = Server::start(Hosting { secret: None, ..inside.hosting("тайник", 8) }).unwrap();
     let mut cs = vec![join(&s, "Аня")];
     wait(&mut cs, "создатель в лобби", |cs| cs[0].phase() == Phase::Lobby);
@@ -1222,12 +1354,18 @@ fn boxes_are_a_secret_of_the_server() {
     f.hello(GEN);
     cs[0].ready(true);
     let (mut asked, mut started) = (false, false);
+    // Город строит отдельный поток: пока строит этот, Аня молчала бы, и на занятой машине сервер считал бы её пропавшей.
+    let (built, ready) = std::sync::mpsc::channel();
     wait(&mut cs, "партия началась", |cs| {
         for m in f.poll(Body::None) {
             if let Msg::Load { seed, size } = m {
-                f.link.as_mut().unwrap().push(&Ask::Built { seed, hash: crate::server::city_print(&citygen::City::shared(seed, size)) });
+                let built = built.clone();
+                std::thread::spawn(move || built.send((seed, crate::server::city_print(&citygen::City::shared(seed, size)))));
             }
             heard += &format!("{m:?}");
+        }
+        if let Ok((seed, hash)) = ready.try_recv() {
+            f.link.as_mut().unwrap().push(&Ask::Built { seed, hash });
         }
         if let Some(l) = f.link.as_mut().filter(|_| !asked) {
             l.push(&Ask::Ready(true));
@@ -1240,7 +1378,6 @@ fn boxes_are_a_secret_of_the_server() {
         cs[0].phase() == Phase::Playing && f.last.is_some()
     });
 
-    let guess = Game::new(8).loot;
     let real = inside.ask(|g| g.loot.clone());
     let same = real.iter().filter(|(c, v)| guess[*c] == **v).count();
     assert_eq!(real.len(), guess.len(), "ящики стоят на тех же местах");
@@ -1272,7 +1409,7 @@ fn boxes_are_a_secret_of_the_server() {
         }
         panic!("ни к одному ящику не подойти");
     });
-    let name = cs[0].rules().item(Item::Boombox).name.to_lowercase();
+    let name = cs[0].rules().item(Item::Boombox).name.code_low();
     let told = |s: &str| s.contains("Boombox") || s.to_lowercase().contains(&name);
     spin(&mut cs, 1.0, |_| look, |cs| {
         heard += &format!("{:?}", f.poll(Body::None));
@@ -1347,4 +1484,47 @@ fn searched_boxes_look_the_same_to_all() {
     wait(&mut cs, "гость вернулся", |cs| cs[0].members()[1].here);
     begin(&mut cs);
     wait(&mut cs, "после загрузки всё так же", |cs| cs.iter().all(|c| seen(c) == after));
+}
+
+/// Сюжет по сети: письмо есть у каждого, список у всех один, разные люди в один миг ставят разные вещи,
+/// а вернувшийся после обрыва видит всё, что сделали без него.
+#[test]
+fn story_is_one_for_all() {
+    let inside = Inside::default();
+    let s = Server::start(inside.hosting("сюжет", 5)).unwrap();
+    let mut cs = vec![join(&s, "Аня"), join(&s, "Боря"), join(&s, "Вера")];
+    begin(&mut cs);
+    let first = |c: &Client| c.view().story.clone().map(|v| v.stage);
+    wait(&mut cs, "у всех письмо и список", |cs| cs.iter().all(|c| first(c) == Some(sim::Stage::Gather) && c.view().me.journal.first().is_some_and(|n| lang::read(&n.0).contains("Лунин"))));
+    // Все трое у мотора, у каждого своё.
+    let k: Vec<usize> = cs.iter().map(|c| c.view().k).collect();
+    let k2 = k.clone();
+    let look = inside.ask(move |g| {
+        g.horde.bodies.clear();
+        let s = g.c.field.stand;
+        let hull = g.c.field.hull.iter().copied().filter(|c| c[1] == world::G + 1).min_by_key(|c| (c[0] - s[0]).abs() + (c[2] - s[2]).abs()).unwrap();
+        for (n, item, much) in [(0, Item::Magneto, 1), (1, Item::Battery, 1), (2, Item::Fuel, 3)] {
+            let p = &mut g.players[k2[n]];
+            p.p = [s[0] as f32 + 0.5, s[1] as f32, s[2] as f32 + 0.5];
+            p.put(item, much, None);
+        }
+        world::math::atan2((s[0] - hull[0]) as f32, (s[2] - hull[2]) as f32)
+    });
+    let put = |cs: &mut [Client], what: &str, press: &dyn Fn(usize) -> bool, done: &dyn Fn(&[Client]) -> bool| {
+        let ok = spin(cs, WAIT, |k| Input { yaw: look, pitch: -0.6, press: press(k), hold: press(k), ..Default::default() }, |cs| done(cs));
+        assert!(ok, "не дождались: {what}; {:?}", cs[0].view().story);
+    };
+    put(&mut cs, "все повернулись", &|_| false, &|cs| cs.iter().all(|c| c.view().time > 1.5));
+    put(&mut cs, "всё поставлено", &|_| true, &|cs| cs.iter().all(|c| first(c) == Some(sim::Stage::Clear)));
+    for c in &cs {
+        let v = c.view();
+        assert!(v.story.as_ref().unwrap().needs.iter().all(|n| n.1 == n.2) && [Item::Magneto, Item::Battery, Item::Fuel].iter().all(|&i| v.me.has(i) == 0));
+    }
+    // Вера пропала, без неё убрали пол-полосы. Вернулась и видит это.
+    let ticket: Ticket = cs[2].ticket().unwrap().to_string().parse().unwrap();
+    cs.pop();
+    inside.ask(|g| (0..6).for_each(|i| g.story.cleared[i] = true));
+    wait(&mut cs, "уборка видна", |cs| cs.iter().all(|c| c.view().story.as_ref().is_some_and(|v| v.cleared[5])));
+    cs.push(Client::over(udp(), ticket.addr, "Вера", Rules::standard(), Some(ticket.token)));
+    wait(&mut cs, "вернувшаяся видит то же", |cs| cs[2].phase() == Phase::Playing && cs[2].view().story == cs[0].view().story);
 }

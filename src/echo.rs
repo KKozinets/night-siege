@@ -8,7 +8,7 @@ use std::{num::NonZero, sync::Arc, time::Duration};
 use world::{B, Rng, World};
 
 /// Отсчётов в секунду у всех звуков игры.
-pub const RATE: u32 = 32_000;
+pub const RATE: u32 = 44_100;
 /// Секунд, за которые звук проходит один блок.
 const TRAVEL: f32 = 1.0 / 343.0;
 /// Дальше этого стен не ищем: такой отзвук уже не комната.
@@ -32,7 +32,7 @@ pub struct Room {
 /// Какую долю звука забирает поверхность.
 fn soaks(b: B) -> f32 {
     match b {
-        B::Concrete | B::Panel | B::PanelB | B::PanelT | B::Tile | B::Granite | B::Metal | B::Profile | B::Brick | B::BrickY | B::BrickW | B::Glass | B::Grate | B::CarBody | B::Locker | B::Stair | B::Walk | B::Asphalt | B::Paver => 0.05,
+        B::Concrete | B::Panel | B::PanelB | B::PanelT | B::Tile | B::Granite | B::Metal | B::Profile | B::Brick | B::BrickY | B::BrickW | B::Glass | B::Grate | B::Bricked | B::Welded | B::Steel | B::SteelLocked | B::Mail | B::CarBody | B::Locker | B::Stair | B::Walk | B::Asphalt | B::Paver => 0.05,
         B::Stucco | B::StuccoG | B::StuccoR | B::StuccoB | B::StuccoY | B::Clinker | B::Siding | B::Lino | B::Bath | B::Stove | B::Sink | B::Fridge => 0.09,
         B::Wood | B::WoodD | B::Floor | B::Parquet | B::Door | B::Locked | B::Boards | B::Planks | B::Log | B::Table => 0.16,
         B::Wallpaper => 0.22,

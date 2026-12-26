@@ -1,28 +1,29 @@
 //! Дела, которые идут сами после нажатия (еда, лечение, перелезание), вода, сумка, сон.
 //! Двери, ящики и оружие — в hands.rs.
+use lang::code;
 use crate::arms::recoil;
 use crate::player::fade;
 use crate::*;
 
 impl Game {
     pub(crate) fn deeds(&mut self, k: usize, dt: f32, i: &Input) {
+        if !self.players[k].sort(&self.rules, i) {
+            self.say(k, code!("say.no_fit"));
+        }
         if let Some((it, n)) = i.drop {
-            let n = n.min(self.players[k].has(it));
-            if n > 0 {
-                self.drop_item(k, it, n);
-                self.tighten(k);
-            }
+            self.drop_item(k, it, n, i.from);
+            self.tighten(k);
         }
         if let Some((it, n)) = i.scrap {
             for _ in 0..n.min(self.players[k].has(it)) {
-                self.players[k].take(it, self.time);
+                self.players[k].take_any(it, i.from, self.time);
             }
             // Без рюкзака остальное могло перестать влезать.
             self.tighten(k);
         }
         if i.sleep {
             match self.cannot_sleep(k) {
-                Some(why) => self.say(k, why),
+                Some(why) => self.say(k, why.code(&[])),
                 None => {
                     self.lie_down(k, false);
                     return;
@@ -30,7 +31,7 @@ impl Game {
             }
         }
         if let Some(it) = i.item {
-            self.begin(k, it);
+            self.begin(k, it, i.from);
         }
         let from = self.players[k].p;
         let Some(run) = carry_on(&mut self.players[k], &self.c.w, &self.rules, dt, i) else {
@@ -44,9 +45,12 @@ impl Game {
             return;
         }
         let a = run.act;
-        if a.job == Job::Board && a.done as i32 != run.was as i32 {
+        if matches!(a.job, Job::Board | Job::Wall(_)) && a.done as i32 != run.was as i32 {
             self.fx.push((Fx::Boards, mid(a.at)));
             self.sound(mid(a.at), Sound::Hammer);
+        } else if a.job == Job::Prop && a.done as i32 != run.was as i32 {
+            self.fx.push((Fx::Door, mid(a.at)));
+            self.sound(mid(a.at), Sound::Drag);
         } else if (a.done / 2.0) as i32 != (run.was / 2.0) as i32 {
             self.sound(from, Sound::Rustle);
         }
@@ -58,26 +62,27 @@ impl Game {
             Job::Reload => self.loaded(k),
             Job::Place(it) => self.place(k, it),
             Job::Board => self.boarded(k, a.at),
+            Job::Wall(_) => self.story_done(k, a.job),
+            Job::Prop => self.propped(k, a.at),
+            Job::Rope => self.roped(k, a.at),
             Job::Vault => self.sound(from, Sound::Vault),
             _ => {}
         }
     }
 
-    /// Начать использовать вещь. Оружие берут в руки сразу.
-    fn begin(&mut self, k: usize, it: Item) {
+    /// Начать использовать вещь. Оружие берут в руки сразу, даже бросив перезарядку прежнего.
+    fn begin(&mut self, k: usize, it: Item, from: Option<u8>) {
+        let me = &mut self.players[k];
+        let busy = |job: Job| job.auto() && !(it.arm() && job == Job::Reload);
+        if me.has(it) == 0 || me.act.is_some_and(|a| busy(a.job)) {
+            return;
+        }
+        if it.arm() || self.rules.bombs.throws.contains_key(&it) {
+            me.wield(it, from.map(usize::from));
+            self.tighten(k);
+            return;
+        }
         let me = &self.players[k];
-        if me.has(it) == 0 || me.act.is_some_and(|a| a.job.auto()) {
-            return;
-        }
-        if self.rules.weapon(it).is_some() {
-            let me = &mut self.players[k];
-            if me.weapon != Some(it) {
-                me.weapon = Some(it);
-                me.draw = 0.0;
-                me.swing = me.swing.max(0.35);
-            }
-            return;
-        }
         if it == Item::Silencer {
             self.muffle(k);
             return;
@@ -86,13 +91,17 @@ impl Game {
             self.choose_round(k, it);
             return;
         }
-        if self.rules.bombs.throws.contains_key(&it) {
-            self.players[k].toss = it;
-            return;
-        }
         if let Some(t) = self.rules.bombs.traps.get(&it) {
             let (at, need) = (cell(me.p), t.secs);
             self.players[k].act = Some(Act { at, job: Job::Place(it), done: 0.0, need });
+            return;
+        }
+        if it == Item::Rope {
+            self.begin_rope(k);
+            return;
+        }
+        if it == Item::Tape {
+            self.say(k, code!("say.tape_where"));
             return;
         }
         let s = self.rules.item(it);
@@ -100,11 +109,11 @@ impl Game {
             return;
         }
         let why = if s.cook && (me.has(Item::Burner) == 0 || me.has(Item::Water) + me.has(Item::RawWater) == 0) {
-            Some("Чтобы сварить, нужны горелка и вода")
+            Some(code!("say.cook_needs"))
         } else if matches!(it, Item::Burner | Item::Tablets) && me.has(Item::RawWater) == 0 {
-            Some("Нет сырой воды")
+            Some(code!("say.no_raw_water"))
         } else if !s.eaten() && !matches!(it, Item::Burner | Item::Tablets) && !self.helps(k, it) {
-            Some("Сейчас это не поможет")
+            Some(code!("say.no_help"))
         } else {
             None
         };
@@ -132,7 +141,7 @@ impl Game {
             self.players[k].put(Item::Water, 1, None);
             self.spend(k, it);
             self.fx.push((Fx::Drink, p));
-            self.say(k, "Воду можно пить");
+            self.say(k, code!("say.water_ready"));
             return;
         }
         if s.cook {
@@ -167,19 +176,23 @@ impl Game {
         if self.rng.chance(t.chance) {
             let h = &mut self.players[k].health;
             h.poison = (h.poison + t.dose).min(100.0);
-            self.say(k, "Крутит живот. Поможет активированный уголь");
+            self.say(k, code!("say.belly"));
         }
     }
 
     /// Потратить одну часть горелки или пачки таблеток.
-    fn spend(&mut self, k: usize, it: Item) {
+    pub(crate) fn spend(&mut self, k: usize, it: Item) {
         let uses = self.rules.item(it).uses.max(1) as f32;
         let me = &mut self.players[k];
-        let Some(n) = me.pick_thing(it, self.time) else { return };
-        me.things[n].wear -= 1.0 / uses;
-        if me.things[n].wear < 0.5 / uses {
+        let Some(t) = me.next_mut(it, self.time) else { return };
+        t.wear -= 1.0 / uses;
+        if t.wear < 0.5 / uses {
             me.take(it, self.time);
-            self.say(k, if it == Item::Burner { "Газ в горелке кончился" } else { "Таблетки для воды кончились" });
+            self.say(k, match it {
+                Item::Burner => code!("say.gas_out"),
+                Item::Tape => code!("say.tape_out"),
+                _ => code!("say.tablets_out"),
+            });
         }
     }
 
@@ -196,23 +209,27 @@ impl Game {
             if me.litres(&self.rules) <= me.room(&self.rules) + 1e-3 {
                 return;
             }
-            let big = ALL_ITEMS.into_iter().filter(|i| me.has(*i) > 0 && self.rules.item(*i).l > 0.0 && me.weapon != Some(*i)).max_by(|a, b| self.rules.item(*a).l.total_cmp(&self.rules.item(*b).l));
+            // Последнее надетое и оружие в руках остаются.
+            let keep = |i: Item| u32::from(me.weapon == Some(i) || self.rules.item(i).room + self.rules.item(i).warm > 0.0);
+            let big = ALL_ITEMS.into_iter().filter(|i| me.has(*i) > keep(*i) && self.rules.item(*i).l > 0.0).max_by(|a, b| self.rules.item(*a).l.total_cmp(&self.rules.item(*b).l));
             let Some(i) = big else { return };
-            self.drop_item(k, i, 1);
+            self.drop_item(k, i, 1, None);
         }
     }
 
     pub(crate) fn names(&self, v: &[Item]) -> String {
-        v.iter().map(|i| self.rules.item(*i).name.to_lowercase()).collect::<Vec<_>>().join(", ")
+        v.iter().map(|i| self.rules.item(*i).name.code_low()).collect::<Vec<_>>().join(", ")
     }
 
     /// Забрать из ящика всё, что влезает. Остальное лежит там дальше.
     pub(crate) fn rummage(&mut self, k: usize, c: Cell, note: bool) {
         let got = self.loot.get_mut(&c).map(std::mem::take).unwrap_or_default();
         if got.is_empty() && !note {
-            self.say(k, "Пусто");
+            self.say(k, code!("say.empty"));
         }
         let mut left = vec![];
+        // Пачки одних и тех же патронов называются одной строкой.
+        let mut packs: Vec<(Item, u32)> = vec![];
         for it in got {
             if self.players[k].fits(it, &self.rules) == 0 {
                 left.push(it);
@@ -220,19 +237,29 @@ impl Game {
             }
             // Патроны и стрелы лежат россыпью: от одной штуки до pack.
             let n = self.rng.range(1, self.rules.item(it).pack as i32 + 1) as u32;
-            let extra = self.gain(k, it, n);
+            let (extra, last) = self.gained(k, it, n);
             if extra > 0 {
                 self.drops.push(Drop { p: self.players[k].p, item: it, n: extra, thing: None });
             }
-            if self.rules.weapon(it).is_some_and(|w| w.equip) && self.players[k].weapon.is_none() {
-                self.players[k].weapon = Some(it);
+            if self.rules.item(it).pack > 1 {
+                match packs.iter_mut().find(|p| p.0 == it) {
+                    Some(p) => p.1 += n,
+                    None => packs.push((it, n)),
+                }
+                continue;
             }
-            let old = self.players[k].things.last().filter(|t| t.item == it).copied();
-            let name = self.label(it, old.as_ref());
-            self.say(k, if n > 1 { format!("Нашли: {name}, {n}") } else { format!("Нашли: {name}") });
+            let name = self.label(it, last.as_ref());
+            self.say(k, code!("say.found", name));
+        }
+        for (it, n) in packs {
+            let name = self.label(it, None);
+            self.say(k, if n > 1 { code!("say.found_n", name, n) } else { code!("say.found", name) });
         }
         if !left.is_empty() {
-            self.say(k, format!("Не влезло: {}", self.names(&left)));
+            let mut once = left.clone();
+            once.sort_unstable_by_key(|i| *i as usize);
+            once.dedup();
+            self.say(k, code!("say.no_room", items = self.names(&once)));
             self.loot.insert(c, left);
         }
     }
@@ -240,7 +267,7 @@ impl Game {
     /// Вода перед игроком: клетка и признак «из крана».
     fn water_at(&self, k: usize) -> Option<(Cell, bool)> {
         let me = &self.players[k];
-        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| !matches!(b, B::Air | B::Crop | B::Flowers))?;
+        let (c, _, _) = self.c.w.ray(me.eye(), me.dir(), 3.0, |b| b == B::Water || b.grab())?;
         match self.c.w.get(c) {
             B::Water => Some((c, false)),
             B::Bath | B::Sink if self.time < self.rules.needs.tap => Some((c, true)),
@@ -258,15 +285,12 @@ impl Game {
     }
     pub(crate) fn water_hint(&self, k: usize) -> Option<String> {
         let (_, job, _) = self.water_job(k)?;
-        Some(
-            match job {
-                Job::Fill(true) => "Держите E: набрать воды. Скоро её отключат",
-                Job::Fill(_) => "Держите E: набрать речной воды. Сырую пить опасно",
-                Job::Sip(true) => "Держите E: пить из крана. Впрок нужна пустая бутылка",
-                _ => "Держите E: пить из реки, можно отравиться",
-            }
-            .into(),
-        )
+        Some(match job {
+            Job::Fill(true) => code!("hint.fill"),
+            Job::Fill(_) => code!("hint.fill_river"),
+            Job::Sip(true) => code!("hint.sip"),
+            _ => code!("hint.sip_river"),
+        })
     }
     pub(crate) fn fill_bottle(&mut self, k: usize, tap: bool) {
         self.players[k].take(Item::Bottle, self.time);
@@ -297,7 +321,7 @@ pub(crate) fn ledge(me: &Player, w: &World, r: &Rules, i: &Input) -> Option<Cell
     let f = cell([me.p[0] - s * 0.75, y as f32, me.p[2] - c * 0.75]);
     let solid = |c: Cell| w.get(c).solid();
     let here = cell(me.p);
-    let open = |b: B| b.solid() && !matches!(b, B::Door | B::Locked | B::Boards | B::Planks | B::Glass);
+    let open = |b: B| b.solid() && !b.door() && !matches!(b, B::Planks | B::Glass | B::Prop);
     let two = open(w.get([f[0], y + 1, f[2]])) && solid([f[0], y, f[2]]);
     let clear = !solid([f[0], y + 2, f[2]]) && !solid([f[0], y + 3, f[2]]) && !solid([here[0], y + 2, here[2]]) && !solid([here[0], y + 3, here[2]]);
     (two && clear).then_some([f[0], y + 2, f[2]])
@@ -321,6 +345,8 @@ fn carry_on(me: &mut Player, w: &World, r: &Rules, dt: f32, i: &Input) -> Option
         me.stamina -= r.needs.stamina.vault;
     }
     let a = me.act.filter(|a| a.job.auto())?;
+    // Руки заняты другим: начатый замах пропал.
+    me.blow = None;
     // Прервать можно ударом, новым действием или шагом; удар по игроку прерывает сам.
     let go = i.go[0].abs() + i.go[1].abs() > 0.1;
     let hit = me.hurt > 0.9;
@@ -358,6 +384,9 @@ pub fn foresee(me: &mut Player, w: &World, r: &Rules, dt: f32, i: &Input, out: &
         me.hurt = 1.0;
     }
     fade(me, r, dt);
+    if !asleep {
+        me.sort(r, &i);
+    }
     if asleep || carry_on(me, w, r, dt, &i).is_some_and(|run| !(run.stopped && i.attack)) {
         return;
     }

@@ -1,5 +1,5 @@
 //! Голод, жажда, усталость, холод и сон. Числа в data/needs.ron.
-use lang::t;
+use lang::{Key, code, key};
 use crate::*;
 
 /// Человек спит.
@@ -91,7 +91,7 @@ impl Game {
         }
         self.warn(k, water, food, tired, heat);
         if tired >= 100.0 && self.players[k].asleep.is_none() {
-            self.say(k, t!("say.fell_asleep"));
+            self.say(k, code!("say.fell_asleep"));
             self.lie_down(k, true);
         }
     }
@@ -101,10 +101,10 @@ impl Game {
         let n = &self.rules.needs;
         let bits = [water < 20.0, water <= 0.0, food < 20.0, food <= 0.0, tired > n.sleep.sleepy, tired > 85.0, heat < n.cold.shiver, heat < n.cold.freeze];
         let was = self.players[k].warned;
-        let texts = [t!("say.thirsty"), t!("say.no_water"), t!("say.hungry"), t!("say.no_food"), t!("say.sleepy"), t!("say.falling_asleep"), t!("say.cold"), t!("say.freezing")];
+        let texts = [key!("say.thirsty"), key!("say.no_water"), key!("say.hungry"), key!("say.no_food"), key!("say.sleepy"), key!("say.falling_asleep"), key!("say.cold"), key!("say.freezing")];
         for (b, on) in bits.into_iter().enumerate() {
             if on && was & (1 << b) == 0 {
-                self.say(k, texts[b]);
+                self.say(k, texts[b].code(&[]));
             }
         }
         self.players[k].warned = bits.iter().enumerate().fold(0, |a, (b, on)| a | (u8::from(*on)) << b);
@@ -118,14 +118,14 @@ impl Game {
         if bed { s.bed } else if me.has(Item::SleepBag) > 0 { s.bag } else { s.floor }
     }
     /// Почему сейчас не уснуть. None — можно ложиться.
-    pub fn cannot_sleep(&self, k: usize) -> Option<&'static str> {
+    pub fn cannot_sleep(&self, k: usize) -> Option<Key> {
         let (n, me) = (&self.rules.needs, &self.players[k]);
         if me.tired < n.sleep.tire * self.rules.hour * 4.0 {
-            Some(t!("bed.not_sleepy"))
+            Some(key!("bed.not_sleepy"))
         } else if me.wet || !me.ground {
-            Some(t!("bed.no_place"))
+            Some(key!("bed.no_place"))
         } else if self.horde.hunting(k) > 0 {
-            Some(t!("bed.chased"))
+            Some(key!("bed.chased"))
         } else {
             None
         }
@@ -134,12 +134,13 @@ impl Game {
         let rest = self.bedding(k);
         let me = &mut self.players[k];
         me.asleep = Some(Sleep { t: 0.0, faint, rest });
+        me.blow = None;
         me.act = None;
         me.running = false;
         me.moving = false;
         me.light = false;
     }
-    pub fn wake(&mut self, k: usize, why: &str) {
+    pub fn wake(&mut self, k: usize, why: String) {
         if self.players[k].asleep.take().is_some() && !why.is_empty() {
             self.say(k, why);
         }
@@ -153,18 +154,18 @@ impl Game {
         let stir = i.press || i.attack || i.jump || i.go[0].abs() + i.go[1].abs() > 0.1;
         if s.faint {
             if me.tired < 85.0 {
-                self.wake(k, t!("say.came_round"));
+                self.wake(k, code!("say.came_round"));
             }
         } else if slept {
-            self.wake(k, t!("say.slept_well"));
+            self.wake(k, code!("say.slept_well"));
         } else if stir && s.t > 0.5 {
-            self.wake(k, "");
+            self.wake(k, String::new());
         } else if me.water <= 0.0 && s.t > self.rules.hour && self.time as i32 % 25 == 0 {
-            self.wake(k, t!("say.woke_thirsty"));
+            self.wake(k, code!("say.woke_thirsty"));
         }
     }
     /// Звук может разбудить: чем ближе к источнику, тем вернее.
-    pub(crate) fn stir(&mut self, at: V3, radius: f32, what: &str) {
+    pub(crate) fn stir(&mut self, at: V3, radius: f32, what: Key) {
         for k in 0..self.players.len() {
             let me = &self.players[k];
             if me.asleep.is_none() || !me.up() {
@@ -173,7 +174,7 @@ impl Game {
             let d = dist(me.p, at);
             let p = (1.0 - d / (radius * self.rules.needs.sleep.hear)).clamp(0.0, 0.95);
             if p > 0.0 && self.rng.chance(p) {
-                self.wake(k, &t!("say.woke_noise", what));
+                self.wake(k, code!("say.woke_noise", what = what.code(&[])));
             }
         }
     }

@@ -31,12 +31,20 @@ fn everything(d: &Desk, houses: usize, bridges: usize) -> Vec<String> {
 /// U-02: люди в разных концах города, один заколотил дверь и выбил окно в своём доме. Тела ничего не видели — ответы на любые вопросы одинаковы.
 #[test]
 fn answers_do_not_give_the_human_away() {
+    let c = game(4, [12.5, 60.0, 12.5]).c;
+    let home = |x: i32| c.places.iter().position(|p| p.floors > 1 && (p.r.x0 - x).abs() < 60 && (300..600).contains(&p.r.z0)).expect("дом");
+    let homes = [home(260), home(740)];
+    let mid = |home: usize| { let r = c.places[home].r; [(r.x0 + r.x1) as f32 / 2.0, 60.0, (r.z0 + r.z1) as f32 / 2.0] };
     let play = |home: usize, trace: bool| {
         let mut g = game(4, [0.0; 3]);
+        // Человека над крышей видно и с улицы, поэтому у обоих домов в обеих партиях никого нет.
+        g.horde.bodies.retain(|b| homes.iter().all(|h| math::hypot(b.p[0] - mid(*h)[0], b.p[2] - mid(*h)[2]) > 90.0));
         // Человек над крышей своего дома: оттуда его не видно и не слышно.
         let r = g.c.places[home].r;
-        let at = [(r.x0 + r.x1) as f32 / 2.0, 60.0, (r.z0 + r.z1) as f32 / 2.0];
+        let at = mid(home);
         g.players[0].p = at;
+        // Вдали от человека тела ходят крупными шагами и оказываются на долю клетки в стороне. Здесь сравнивается разум, поэтому шаг у всех один.
+        g.rules.horde.away = f32::INFINITY;
         let mut m = Mind::new(&g);
         for n in 0..900 {
             g.players[0].p = at;
@@ -61,9 +69,7 @@ fn answers_do_not_give_the_human_away() {
         assert_eq!(was != exits(&g), trace, "заколоченная дверь не изменила дом, проверять нечего");
         everything(&m.desk(&g), g.c.places.len(), g.c.bridges.len())
     };
-    let c = game(4, [12.5, 60.0, 12.5]).c;
-    let home = |x: i32| c.places.iter().position(|p| p.floors > 1 && (p.r.x0 - x).abs() < 60 && (300..600).contains(&p.r.z0)).expect("дом");
-    let (a, b) = (play(home(260), true), play(home(740), false));
+    let (a, b) = (play(homes[0], true), play(homes[1], false));
     for (a, b) in a.iter().zip(&b) {
         assert_eq!(a, b, "ответ зависит от настоящего места человека");
     }

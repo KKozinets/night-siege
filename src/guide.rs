@@ -1,7 +1,7 @@
 //! Подсказки первых минут: что нажать и чем это кончится. Каждая появляется там, где пригодится, и один раз.
 //! Кто сделал сам, тому не подсказывают. Что уже показано, хранится в `guide.txt`,
 //! выключатель стоит на экране настроек. Клавиши называются те, что выбрал игрок.
-use lang::{key, t};
+use lang::{has, key, t};
 use crate::{
     Phase,
     icons::{Glyph, Icons},
@@ -13,6 +13,7 @@ use crate::{
     ui::*,
 };
 use bevy::{prelude::*, ui::FocusPolicy};
+use sim::Item;
 use std::path::PathBuf;
 use world::{B, Cell, V3, World, dist};
 
@@ -55,11 +56,11 @@ const NEAR: f32 = 16.0;
 const CHASED: f32 = 22.0;
 const REACH: f32 = 3.5;
 
-/// Слова партии, по которым видно, что перед человеком. Их сверяет с игрой тест `game_still_says_so`.
-const SHUT: lang::Key = key!("mark.open");
-const OPEN: lang::Key = key!("mark.close");
-const RUMMAGE: lang::Key = key!("mark.search");
-const NAIL: lang::Key = key!("mark.board");
+/// Подсказки партии, по которым видно, что перед человеком. Их сверяет с игрой тест `game_still_says_so`.
+const SHUT: [lang::Key; 2] = [key!("hint.door"), key!("hint.open")];
+const OPEN: [lang::Key; 4] = [key!("hint.close"), key!("hint.lock"), key!("hint.sash"), key!("hint.sash_board")];
+const RUMMAGE: [lang::Key; 1] = [key!("hint.search", what)];
+const NAIL: [lang::Key; 5] = [key!("hint.door"), key!("hint.pane_board"), key!("hint.sash_board"), key!("hint.board_window"), key!("way.board")];
 
 impl Lesson {
     /// Имя строки в файле и в ключе `--guide`.
@@ -97,8 +98,7 @@ impl Lesson {
             Bag => &[Action::Bag],
             Board => &[Action::Board],
             Lamp => &[Action::Light],
-            Drink => &[Action::Drink],
-            Heal => &[Action::Heal],
+            Drink | Heal => &[Action::Strike],
         }
     }
     /// То же под пальцами: кнопка или сторона экрана, как на странице управления.
@@ -123,6 +123,7 @@ impl Lesson {
             Walk => t!("lesson.walk"),
             Run if touch => t!("lesson.run_touch"),
             Run => t!("lesson.run"),
+            Heal if touch => t!("lesson.heal_touch"),
             Heal => t!("lesson.heal"),
             Stab => t!("lesson.stab"),
             Crouch => t!("lesson.crouch"),
@@ -132,6 +133,7 @@ impl Lesson {
             Bag => t!("lesson.bag"),
             Board => t!("lesson.board"),
             Lamp => t!("lesson.lamp"),
+            Drink if touch => t!("lesson.drink_touch"),
             Drink => t!("lesson.drink"),
         }
     }
@@ -243,20 +245,20 @@ impl Guide {
     fn fits(&self, l: Lesson, me: &Me, own: &Person, clock: f32, a: &Around) -> bool {
         let hint = me.hint.as_deref().unwrap_or_default();
         let low = own.crouch || own.prone;
-        let quick = |k: usize| me.quick[k].is_some();
+        let quick = |all: &[Item]| me.quick.iter().flatten().any(|q| all.contains(&q.item));
         match l {
             Run => a.chased && !own.running && me.stamina > 20.0,
-            Heal => me.bleeding && quick(5) && me.act.is_none(),
+            Heal => me.bleeding && quick(&[Item::Bandage, Item::Medkit, Item::Tourniquet]) && me.act.is_none(),
             Stab => a.back && !a.chased && me.weapon.is_some_and(melee),
             Crouch => a.calm && !a.chased && !low,
             Walk => self.still.is_some_and(|t| t > LOST),
-            Door => hint.starts_with(SHUT.text()) && !low,
-            Search => hint.contains(RUMMAGE.text()) && me.act.is_none(),
+            Door => has(hint, &SHUT) && !low,
+            Search => has(hint, &RUMMAGE) && me.act.is_none(),
             Close => a.door.is_some_and(|d| (1.2..7.0).contains(&d)),
             Bag => self.bag > self.had && me.act.is_none(),
-            Board => me.boards && hint.contains(NAIL.text()) && me.act.is_none(),
+            Board => me.boards && has(hint, &NAIL) && me.act.is_none(),
             Lamp => !own.light && !(5.5..21.0).contains(&clock),
-            Drink => me.water < LOW && quick(4) && me.act.is_none(),
+            Drink => me.water < LOW && quick(&[Item::Water]) && me.act.is_none(),
         }
     }
     /// Сделал ли человек это сам.
@@ -268,9 +270,9 @@ impl Guide {
             Stab => a.back && own.swing > 0.0 && me.weapon.is_some_and(melee),
             Crouch => a.calm && (own.crouch || own.prone),
             Walk => own.moving,
-            Door => self.shut && hint.starts_with(OPEN.text()) && own.crouch,
-            Search => hint.contains(RUMMAGE.text()) && me.act.as_ref().is_some_and(|a| a.1 > 0.85),
-            Close => self.door.is_some() && hint.starts_with(SHUT.text()) && a.door.is_none(),
+            Door => self.shut && has(hint, &OPEN) && own.crouch,
+            Search => has(hint, &RUMMAGE) && me.act.as_ref().is_some_and(|a| a.1 > 0.85),
+            Close => self.door.is_some() && has(hint, &SHUT) && a.door.is_none(),
             Bag => screen == Screen::Bag,
             Board => self.nail && planks(me) < self.boards,
             Lamp => own.light,
@@ -292,8 +294,8 @@ impl Guide {
         }
         // Что было, для сравнения в следующем кадре.
         let hint = me.hint.as_deref().unwrap_or_default();
-        self.door = if self.shut && hint.starts_with(OPEN.text()) { aim } else { self.door.filter(|_| a.door.is_some()) };
-        (self.shut, self.nail) = (hint.starts_with(SHUT.text()), hint.contains(NAIL.text()));
+        self.door = if self.shut && has(hint, &OPEN) { aim } else { self.door.filter(|_| a.door.is_some()) };
+        (self.shut, self.nail) = (has(hint, &SHUT), has(hint, &NAIL));
         (self.bag, self.boards, self.water, self.bled) = (me.bag.iter().sum(), planks(me), me.water, me.bleeding);
         self.still = self.still.filter(|_| !own.moving).map(|t| t + dt);
 
@@ -352,12 +354,12 @@ fn eye(p: &Person) -> V3 {
 /// Дверь под прицелом. Луч тот же, что у партии.
 fn door(w: &World, p: &Person) -> Option<Cell> {
     let ((s, c), (up, flat)) = (p.yaw.sin_cos(), p.pitch.sin_cos());
-    w.ray(eye(p), [-s * flat, up, -c * flat], 3.0, |b| !matches!(b, B::Air | B::Water | B::Crop | B::Flowers)).map(|h| h.0).filter(|c| w.get(*c) == B::DoorOpen)
+    w.ray(eye(p), [-s * flat, up, -c * flat], 3.0, B::grab).map(|h| h.0).filter(|c| w.get(*c).ajar())
 }
 /// Кто из зомби рядом и на виду.
 fn around(w: &World, v: &View, own: &Person, left: Option<Cell>) -> Around {
     let from = eye(own);
-    let mut a = Around { door: left.filter(|c| w.get(*c) == B::DoorOpen).map(|c| dist(own.p, [c[0] as f32 + 0.5, own.p[1], c[2] as f32 + 0.5])), ..default() };
+    let mut a = Around { door: left.filter(|c| w.get(*c).ajar()).map(|c| dist(own.p, [c[0] as f32 + 0.5, own.p[1], c[2] as f32 + 0.5])), ..default() };
     for b in v.bodies.iter().filter(|b| !b.dead) {
         let d = dist(own.p, b.p);
         if d > if b.hunting { CHASED } else { NEAR } || !w.sees(from, [b.p[0], b.p[1] + 1.5, b.p[2]]) {
@@ -394,19 +396,21 @@ struct Mark(bool);
 #[derive(Component)]
 struct Words;
 
-/// Верх подсказки. На телефоне над ней ряд кнопок, а ниже и правее кнопки действий.
-const HIGH: f32 = 72.0;
+/// Верх подсказки. На компьютере над ней строка цели в две строки. На телефоне над ней ряд кнопок, а ниже и правее кнопки действий.
+const HIGH: f32 = 132.0;
 const LOWER: f32 = 112.0;
 /// Самая длинная строка.
 const WIDE: f32 = 960.0;
-const NARROW: f32 = 470.0;
+const NARROW: f32 = 460.0;
+/// На телефоне слева строка цели, поэтому подсказка стоит чуть правее середины.
+const ASIDE: f32 = 50.0;
 
 fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
     commands.spawn((Inset, full(), FocusPolicy::Pass, Pickable::IGNORE, GlobalZIndex(2))).with_children(|p| {
-        let node = Node { position_type: PositionType::Absolute, top: px(f.pick(HIGH, LOWER)), width: percent(100), justify_content: JustifyContent::Center, display: Display::None, ..default() };
+        let node = Node { position_type: PositionType::Absolute, top: px(f.pick(HIGH, LOWER)), width: percent(100), padding: UiRect::left(px(f.pick(0.0, ASIDE))), justify_content: JustifyContent::Center, display: Display::None, ..default() };
         p.spawn((Place, node, Pickable::IGNORE, FocusPolicy::Pass)).with_children(|p| {
             // Та же тёмная полоса, что под сообщениями партии.
-            p.spawn((Node { padding: UiRect::axes(px(14), px(8)), ..row(14.0) }, BackgroundColor(INK.with_alpha(0.6)), Pickable::IGNORE)).with_children(|p| {
+            p.spawn((Node { padding: UiRect::axes(px(14), px(8)), ..row(14.0) }, BackgroundColor(INK.with_alpha(PLATE)), Pickable::IGNORE)).with_children(|p| {
                 if f.touch {
                     let (node, all) = glyph(44.0);
                     p.spawn((Mark(false), Pickable::IGNORE, node, ImageNode::new(icons.base(Glyph::Hand)))).with_child((Mark(true), Pickable::IGNORE, Node { position_type: PositionType::Absolute, ..picture(all) }, ImageNode { color: BONE, ..ImageNode::new(icons.fill(Glyph::Hand)) }));
@@ -480,7 +484,8 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Quick;
+    use lang::code;
+    use crate::belt::Quick;
     use sim::Item;
 
     const DAY: f32 = 12.0;
@@ -520,7 +525,7 @@ mod tests {
     fn each_is_shown_once() {
         let mut d = Desk::new();
         assert_eq!(d.live(REST + 1.0), None);
-        d.hint("E: открыть.  B: заколотить");
+        d.hint(&code!("hint.door"));
         assert_eq!(d.live(1.0), Some(Door));
         assert_eq!(d.live(MOST + 1.0), None);
         assert_eq!(d.live(60.0), None);
@@ -533,11 +538,11 @@ mod tests {
     fn a_glance_is_not_enough() {
         let mut d = Desk::new();
         d.live(REST + 1.0);
-        d.hint("E: открыть");
+        d.hint(&code!("hint.open"));
         assert_eq!(d.live(0.2), None);
         d.hint("");
         assert_eq!(d.live(1.0), None);
-        d.hint("E: открыть");
+        d.hint(&code!("hint.open"));
         d.live(1.0);
         d.hint("");
         assert_eq!(d.live(2.0), Some(Door));
@@ -549,7 +554,7 @@ mod tests {
     fn doing_it_is_knowing_it() {
         let mut d = Desk::new();
         d.live(REST + 1.0);
-        d.hint("Держите E: обыскать шкаф");
+        d.hint(&code!("hint.search", what = "шкаф"));
         d.me.act = Some(("Обыскиваю".into(), 0.9));
         d.live(0.2);
         d.me.act = None;
@@ -570,14 +575,14 @@ mod tests {
             let mut d = Desk::new();
             d.g.known[Door as usize] = true;
             d.live(REST + 1.0);
-            d.hint("E: открыть");
+            d.hint(&code!("hint.open"));
             d.live(0.2);
             (d.aim, d.a.door) = (Some([1, 1, 1]), Some(1.0));
-            d.hint("E: закрыть");
+            d.hint(&code!("hint.close"));
             d.live(0.2);
             assert_eq!(d.g.door, Some([1, 1, 1]));
             if shut {
-                d.hint("E: открыть");
+                d.hint(&code!("hint.open"));
                 d.a.door = None;
                 d.live(0.2);
             } else {
@@ -610,7 +615,7 @@ mod tests {
         let mut d = Desk::new();
         d.me.bleeding = true;
         assert_eq!(d.live(20.0), None);
-        d.me.quick[5] = Some(Quick { press: Item::Bandage, show: Item::Bandage, n: 1 });
+        d.me.quick[7] = Some(Quick::one(Item::Bandage));
         assert_eq!(d.live(1.0), Some(Heal));
         d.me.bleeding = false;
         assert_eq!(d.live(2.0), None);
@@ -621,7 +626,7 @@ mod tests {
     fn pause_and_switch() {
         let mut d = Desk::new();
         d.live(REST + 1.0);
-        d.hint("E: открыть");
+        d.hint(&code!("hint.open"));
         d.live(1.0);
         d.screen = Screen::Pause;
         assert_eq!(d.live(60.0), Some(Door));
@@ -661,7 +666,7 @@ mod tests {
     fn game_still_says_so() {
         let mut g = sim::Game::new(1);
         // Встать вплотную с каждой стороны от блока и смотреть на него.
-        let mut at = |want: &[B], says: &str| {
+        let mut at = |want: &[B], says: &[lang::Key]| {
             let s = g.c.start;
             let near = |r: i32| (-r..=r).flat_map(move |x| (-r..=r).map(move |z| [s[0] + x, s[1], s[2] + z]));
             for c in near(40).filter(|c| want.contains(&g.c.w.get(*c))).collect::<Vec<_>>() {
@@ -672,7 +677,7 @@ mod tests {
                     }
                     // Вперёд — это минус синус и минус косинус поворота.
                     (g.players[0].p, g.players[0].yaw, g.players[0].pitch) = (world::mid(p), (dx as f32).atan2(dz as f32), -0.5);
-                    if let Some(h) = g.hint(0).filter(|h| h.contains(says) && g.target(0).is_some_and(|t| want.contains(&t.1))) {
+                    if let Some(h) = g.hint(0).filter(|h| has(h, says) && g.target(0).is_some_and(|t| want.contains(&t.1))) {
                         return Some((h, c));
                     }
                 }
@@ -681,18 +686,18 @@ mod tests {
         };
         let boxes = [B::Fridge, B::Cabinet, B::Wardrobe, B::Shelf];
         // Первый ящик мог быть вынесен: ищем нетронутый.
-        assert!(at(&boxes, RUMMAGE.text()).is_some());
-        let (h, c) = at(&[B::Door], "").unwrap();
-        assert!(h.starts_with(SHUT.text()) && h.contains(NAIL.text()), "{h}");
+        assert!(at(&boxes, &RUMMAGE).is_some());
+        let (h, c) = at(&[B::Door], &SHUT).unwrap();
+        assert!(has(&h, &NAIL), "{h}");
         g.c.w.set_door(c, B::DoorOpen);
-        assert!(g.hint(0).unwrap().starts_with(OPEN.text()));
+        assert!(has(&g.hint(0).unwrap(), &OPEN));
         // Открытую дверь находим сами, тем же лучом.
         let p = &g.players[0];
         let own = Person { p: p.p, yaw: p.yaw, pitch: p.pitch, ..Desk::new().own };
         let left = door(&g.c.w, &own);
         assert!(left.is_some_and(|d| d[0] == c[0] && d[2] == c[2]), "{left:?}");
         // Зомби в шаге перед человеком: спиной, лицом и в погоне.
-        let mut b = crate::session::Walker { id: 0, p: [p.p[0] - p.yaw.sin() * 0.8, p.p[1], p.p[2] - p.yaw.cos() * 0.8], yaw: p.yaw, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, dead: false, breed: sim::Breed::Plain, lame: false, searching: false };
+        let mut b = crate::session::Walker { id: 0, p: [p.p[0] - p.yaw.sin() * 0.8, p.p[1], p.p[2] - p.yaw.cos() * 0.8], yaw: p.yaw, hit: false, walk: 0.0, speed: 0.0, windup: 0.0, stun: 0.0, hunting: false, dead: false, breed: sim::Breed::Plain, lame: false, asleep: false, hush: false, searching: false };
         let mut look = |yaw: f32, hunting: bool| {
             (b.yaw, b.hunting) = (yaw, hunting);
             let a = around(&g.c.w, &View { bodies: vec![b], ..default() }, &own, left);

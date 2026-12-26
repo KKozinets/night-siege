@@ -59,7 +59,7 @@ impl Patch {
         let rank = cells.iter().zip(&deep).map(|(&n, &d)| {
             let c = nav.cells[n as usize];
             // В проёме стоят, только если больше негде: через него идут остальные.
-            let door = if w.get(c) == B::DoorOpen || w.get(c) == B::Door { 1.0 } else { 0.0 };
+            let door = if w.get(c).ajar() || w.get(c).latched() { 1.0 } else { 0.0 };
             // Откуда человека достают, оттуда и бьют: ближе подходить незачем, и за идущим не забегают вперёд.
             dist(mid(c), at).max(d as f32 * 0.7).max(REACH) + door
         }).collect();
@@ -98,6 +98,11 @@ impl Patch {
 }
 
 impl Horde {
+    /// Тело ещё идёт к другому входу: места у этого ему не нужно.
+    fn astray(&self, k: usize, i: usize) -> bool {
+        let (c, b) = (&self.chase[k], &self.bodies[i]);
+        !c.back.field.is_empty() && b.flank == Some(Side::Left) && c.back.field.get(b.node as usize).is_some_and(|&d| d != FAR && d >= NEAR)
+    }
     /// Какие клетки заняты погоней: сначала те, где стоят, потом те, куда уже шагают. В узком месте идут друг за другом, а не друг в друге.
     pub(crate) fn hold(&mut self) {
         self.held.clear();
@@ -123,13 +128,26 @@ impl Horde {
                 continue;
             }
             let far = |n: u32| chase.field.get(n as usize).copied().unwrap_or(FAR);
-            let pack: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].mode == Mode::Chase && self.bodies[i].target == Some(k)).collect();
+            let pack: Vec<usize> = (0..self.bodies.len()).filter(|&i| self.bodies[i].mode == Mode::Chase && self.bodies[i].target == Some(k) && !self.herds(env, k, i)).collect();
             // Запертые двери, в которые уже упёрлись.
             let mut doors: Vec<u32> = pack.iter().filter_map(|&i| self.bodies[i].path.last().copied()).filter(|&n| far(n) != FAR && shut(w.get(nav.cells[n as usize]))).collect();
             doors.sort_unstable();
             doors.dedup();
             let core = chase.at;
-            let near: Vec<usize> = pack.iter().copied().filter(|&i| far(self.bodies[i].node) < NEAR).collect();
+            // Очередь у занятой лестницы тоже стоит на своих местах, иначе внизу все лезли бы в одно тело.
+            let mut order: Vec<usize> = pack.iter().copied().filter(|&i| far(self.bodies[i].node) < DEEP as u16).collect();
+            order.sort_by_key(|&i| (far(self.bodies[i].node), i));
+            let stands: Set<u32> = order.iter().filter(|&&i| self.bodies[i].speed == 0.0).map(|&i| self.bodies[i].node).collect();
+            let mut line: Set<u32> = Set::default();
+            for &i in &order {
+                let n = self.bodies[i].node;
+                let Some(m) = nav.near[n as usize].into_iter().filter(|&m| m != NONE && far(m) < far(n)).min_by_key(|&m| (far(m), m)) else { continue };
+                let (a, b) = (nav.cells[n as usize], nav.cells[m as usize]);
+                if (a[0], a[2]) == (b[0], b[2]) && stands.contains(&m) || line.contains(&m) {
+                    line.insert(n);
+                }
+            }
+            let near: Vec<usize> = pack.iter().copied().filter(|&i| (far(self.bodies[i].node) < NEAR || line.contains(&self.bodies[i].node)) && !self.astray(k, i)).collect();
             let mut jobs = vec![];
             if !near.is_empty() {
                 jobs.push((Patch::new(w, nav, core, chase.last.unwrap_or(h.p), &[], None), None, near));
@@ -138,6 +156,9 @@ impl Horde {
                 let patch = Patch::new(w, nav, d, mid(nav.cells[d as usize]), &chase.field, Some(far(d)));
                 // Идёт ли тело к этой двери.
                 let through = |i: usize| {
+                    if self.astray(k, i) {
+                        return self.bodies[i].path.last() == Some(&d);
+                    }
                     let mut n = self.bodies[i].node;
                     for _ in 0..=DEEP {
                         let Some(m) = nav.near[n as usize].into_iter().filter(|&m| m != NONE).min_by_key(|&m| (far(m), m)).filter(|&m| far(m) < far(n)) else { return false };
@@ -157,11 +178,13 @@ impl Horde {
                 who.retain(|&i| self.bodies[i].spot.is_none() && patch.id.contains_key(&self.bodies[i].node));
                 let rank = |k: Option<u16>| k.map_or(f32::INFINITY, |k| patch.rank[k as usize]);
                 who.sort_by(|&a, &b| {
+                    // Дверь выламывают те, кто делает это быстрее.
+                    let weak = |i: usize| door.is_some() && self.crafts.has(Craft::Roles) && self.bodies[i].breed != Breed::Heavy;
                     let key = |i: usize| (rank(claim(&self.bodies[i])), rank(patch.id.get(&self.bodies[i].node).copied()));
                     let (a, b) = ((key(a), a), (key(b), b));
-                    a.0.0.total_cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)).then(a.1.cmp(&b.1))
+                    weak(a.1).cmp(&weak(b.1)).then(a.0.0.total_cmp(&b.0.0)).then(a.0.1.total_cmp(&b.0.1)).then(a.1.cmp(&b.1))
                 });
-                let on = |c: Cell| humans.iter().any(|h| h.alive && (h.p[1] - c[1] as f32).abs() < 1.5 && math::hypot(h.p[0] - c[0] as f32 - 0.5, h.p[2] - c[2] as f32 - 0.5) < 0.6);
+                let on = |c: Cell| humans.iter().any(|h| h.alive && (h.p[1] - c[1] as f32).abs() < 1.0 && math::hypot(h.p[0] - c[0] as f32 - 0.5, h.p[2] - c[2] as f32 - 0.5) < 0.6);
                 let mut free: Vec<bool> = patch.cells.iter().map(|&n| !taken.contains(&n) && Some(n) != door && !on(nav.cells[n as usize])).collect();
                 let mut jam = 0;
                 for &i in &who {

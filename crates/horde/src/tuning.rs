@@ -1,7 +1,7 @@
 //! Числа поведения улья. Сами значения лежат в данных игры (`crates/sim/data/horde.ron`), чтобы подбирать их без пересборки.
 use serde::{Deserialize, Serialize};
 use citygen::City;
-use world::{Rng, V3, math};
+use world::{B, Rng, V3, math};
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Tuning {
@@ -15,11 +15,46 @@ pub struct Tuning {
     pub pace: Pace,
     pub reflex: Reflex,
     pub growth: Growth,
+    /// Какой долей стай командует встроенный разум, по дням партии.
+    pub minds: Vec<f32>,
     pub lairs: Vec<Lair>,
+    /// Дальше этого от всех людей тела считаются крупными шагами. Должно быть больше, чем видит игрок (`net::SIGHT`).
+    pub away: f32,
+    pub sleep: Sleep,
     pub breeds: Breeds,
+    pub doors: Doors,
     /// Слух и следы лежат в своём файле, hearing.ron.
     #[serde(skip)]
     pub hearing: crate::Hearing,
+}
+
+/// Сколько держит преграда, если её не укрепляли. Тело снимает 2,2 в секунду.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Doors {
+    /// Стекло; запертая дверь; железная дверь на замке; шкаф, которым подпёрли дверь.
+    pub glass: f32,
+    pub wood: f32,
+    pub steel: f32,
+    pub prop: f32,
+}
+impl Doors {
+    pub fn of(&self, b: B) -> f32 {
+        match b {
+            B::Glass => self.glass,
+            B::SteelLocked => self.steel,
+            B::Prop => self.prop,
+            _ => self.wood,
+        }
+    }
+}
+
+/// Спящие в домах сверх стай и жильцов.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Sleep {
+    /// Сколько их на город при обычной плотности. Больше 8000 не ставят.
+    pub bodies: usize,
+    /// Во сколько раз ближе обычного спящий слышит шаги и шум.
+    pub ears: f32,
 }
 
 /// Место, где с начала партии много тел.
@@ -192,27 +227,13 @@ pub struct Eyes {
     pub sure: f32,
 }
 
-/// Рост улья (P-01): чем дольше живут люди, тем больше тел и тем лучше улей слышит и действует.
+/// Пополнение улья (P-01): тел столько же, сколько в начале партии, убитых заменяют новые стаи.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Growth {
     /// Прожитых секунд на одну новую стаю при обычной плотности.
     pub every: f32,
     /// Ближе этого к людям стаи не появляются.
     pub near: f32,
-    /// Предел живых тел.
-    pub most: usize,
-    /// За сколько прожитых секунд улей набирает полную силу.
-    pub full: f32,
-    /// На какую долю к этому времени острее слух.
-    pub hearing: f32,
-    /// Какой долей стай командует встроенный разум в начале партии.
-    pub mind: f32,
-}
-impl Growth {
-    /// Сила улья: 0 в начале партии, 1 через full секунд.
-    pub fn power(&self, lived: f64) -> f32 {
-        (lived as f32 / self.full.max(1.0)).min(1.0)
-    }
 }
 
 /// Рефлекс стаи: на переданный шум или труп идут ближайшие свободные тела, разум об этом не просят.

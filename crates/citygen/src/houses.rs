@@ -502,15 +502,29 @@ impl City {
         let trim = wall;
         let (x, z) = p.at(a, v);
         let wall = if self.rich == 0 && glazed { self.apart(x + y * 7, z, |c| c.r.pick(&[wall, B::Siding, B::WoodD, B::Metal, B::PanelB, B::Wood])) } else { wall };
+        // Дверь не в крайнем столбце: по краям балкон закрывают перила. Где иначе нельзя, балкон на столбец шире.
+        let inside: Vec<i32> = doors.iter().copied().filter(|u| (a + 1..b).contains(u)).collect();
+        let doors = if inside.is_empty() { doors } else { inside };
+        let door = self.r.pick(&doors);
+        let free = |c: &City, u: i32| (0..2).all(|k| (if stacked { 0 } else { -1 }..3).all(|h| c.look(p, u, y + h, v + k * s) == B::Air)) && (0..2).all(|h| c.look(p, u, y + h, wv).solid());
+        let a = if door == a && free(self, a - 1) { a - 1 } else { a };
+        let b = if door == b && free(self, b + 1) { b + 1 } else { b };
         // Листва не должна забить балкон.
         self.build(p.rect((a, v), (b, v + s)));
         for u in a..=b {
             self.put(p, u, y - 1, v, B::Concrete);
             self.put(p, u, y - 1, v + s, trim);
-            self.put(p, u, y, v + s, if glazed { wall } else if self.rich == 2 { B::Iron } else { B::Fence });
+            let rail = if glazed { wall } else if self.rich == 2 { B::Iron } else { B::Fence };
+            self.put(p, u, y, v + s, rail);
+            let end = (u == a || u == b) && u != door;
+            if end {
+                self.put(p, u, y, v, rail);
+            }
             if glazed {
-                self.put(p, u, y + 1, v + s, B::Glass);
-                self.put(p, u, y + 2, v + s, B::Glass);
+                for v in [Some(v + s), end.then_some(v)].into_iter().flatten() {
+                    self.put(p, u, y + 1, v, B::Glass);
+                    self.put(p, u, y + 2, v, B::Glass);
+                }
                 // Крыша над стеклом, если выше нет другого балкона.
                 if self.look(p, u, y + 3, v + s) == B::Air {
                     self.put(p, u, y + 3, v + s, wall);
@@ -518,8 +532,7 @@ impl City {
                 }
             }
         }
-        let u = self.r.pick(&doors);
-        self.door(p, u, y, wv);
+        self.door(p, door, y, wv);
     }
 
     /// Пожарная лестница на задней стене до крыши.
@@ -625,8 +638,8 @@ impl City {
             _ => self.r.pick(&[B::BrickW, B::WoodD, B::Brick]),
         };
         let panes = self.r.pick(&[Panes::Small, Panes::Pair, Panes::Mixed, Panes::Wide]);
-        // Веранда: передние два ряда застеклены.
-        let porch = if d >= 9 && self.r.chance(0.4) { 2 } else { 0 };
+        // Веранда: передние три ряда застеклены.
+        let porch = if d >= 11 && self.r.chance(0.5) { 3 } else { 0 };
         let framed = self.r.chance(0.5);
         for u in 0..w {
             for v in 0..d {
@@ -757,12 +770,12 @@ impl City {
             for (v0, v1, wv, near) in [(1, c - 2, c - 1, c - 2), (c + 3, d - 2, c + 2, c + 3)] {
                 let mut u = 1;
                 while u < w - 1 {
-                    let mut n = if !flat { self.r.range(6, 12) } else if dorm { self.r.range(5, 7) } else { self.r.range(7, 14) };
+                    let mut n = if !flat { self.r.range(6, 12) } else if dorm { self.r.range(7, 10) } else { self.r.range(11, 17) };
                     if u == 1 {
                         // Дверь первой комнаты — за лестницей.
                         n = n.max(7);
                     }
-                    if w - 1 - (u + n) < 6 {
+                    if w - 1 - (u + n) < if flat { 8 } else { 6 } {
                         n = w - 1 - u;
                     }
                     let mut end = u + n - 2 + (u + n == w - 1) as i32;
@@ -905,5 +918,6 @@ impl City {
         if w > 4 {
             self.loot(p, w - 2, G + 1, d - 2, B::Shelf, kind);
         }
+        self.fill_shed(p, Rect::new(1, 1, w - 2, d - 2), kind, (w / 2, 1));
     }
 }

@@ -191,8 +191,7 @@ fn differ(c: &Client, t: &Truth) -> Vec<String> {
     say(v.traps != t.traps, "ловушки");
     say(v.fires != t.fires, "огонь");
     say(v.day != t.day, "день");
-    say(v.me.bag != me.bag || v.me.weapon != me.weapon, "сумка");
-    say(v.me.things != me.things, "состояние вещей");
+    say(v.me.cells != me.cells || v.me.hand != me.hand, "ячейки");
     say(v.me.journal.len() != me.journal.len(), "записки");
     say((v.me.hp - me.hp).abs() > 15.0, "здоровье");
     say((v.me.food - me.food).abs() > 5.0 || (v.me.water - me.water).abs() > 5.0, "еда и вода");
