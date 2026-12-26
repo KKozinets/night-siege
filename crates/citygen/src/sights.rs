@@ -1,6 +1,7 @@
 //! Места, по которым узнают город: церковь, кинотеатр, рынок, стройка, котельная, водонапорная башня, кладбище,
 //! и то, чем заняты дворы: площадки, стоянки, гаражи, бельевые верёвки, киоски и остановки.
 use crate::city::*;
+use crate::houses::{Era, Look};
 use crate::roads::*;
 use crate::rooms::*;
 use world::*;
@@ -34,7 +35,7 @@ impl Sight {
             Sight::Cinema => (r.range(20, 27), 22),
             Sight::Bazaar => (r.range(22, 31), 18),
             Sight::Site => (r.range(24, 33), 21),
-            Sight::Boiler => (r.range(16, 21), 14),
+            Sight::Boiler => crate::shops::heat_size(),
             Sight::WaterTower => (9, 9),
             Sight::Graves => (r.range(20, 31), r.range(18, 25)),
             Sight::Stadium => (r.range(38, 47), 32),
@@ -45,7 +46,7 @@ impl Sight {
             Sight::Theatre => (r.range(10, 13) * 2 + 1, 30),
             Sight::TvTower => (11, 11),
             Sight::BusStation => (r.range(26, 33), 24),
-            Sight::Hotel => (r.range(28, 37), 15),
+            Sight::Hotel => crate::stay::hotel_size(),
             Sight::Library => (r.range(11, 14) * 2 + 1, 17),
         }
     }
@@ -79,7 +80,8 @@ impl City {
             Sight::Site => self.unfinished(p, lot, face, (w, d)),
             Sight::Boiler => {
                 let hall = p.rect((0, 0), (w - 6, d - 1));
-                self.hall(hall, face, 7, B::Brick, Kind::Factory);
+                let look = Look { wall: B::Brick, base: B::Brick, trim: B::BrickW, ..Look::new(&mut self.r, Era::Khrush) };
+                self.heat(p, look);
                 self.sign(hall, face, Kind::Factory, 1, "котельная");
                 // Труба с поясами.
                 let h = self.r.range(24, 34);

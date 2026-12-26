@@ -466,8 +466,8 @@ impl City {
         }
     }
 
-    /// Дверь квартиры: у неё есть жилец, номер и, бывает, замок.
-    pub(crate) fn home(&mut self, p: Pen, u: i32, y: i32, v: i32) {
+    /// Кто здесь жил: от хозяина зависит, что осталось в ящиках.
+    pub(crate) fn tenant(&mut self) {
         use Theme::*;
         // Охотников везде поровну: оружие от достатка не зависит.
         self.theme = self.r.pick(&match self.rich {
@@ -475,6 +475,12 @@ impl City {
             2 => [Rich, Rich, Rich, Rich, Rich, Hunter, Doctor, Doctor, Hoarder, Plain, Robbed, Robbed],
             _ => [Plain, Plain, Plain, Plain, Doctor, Hunter, Hoarder, Master, Drunk, Drunk, Robbed, Robbed],
         });
+    }
+
+    /// Дверь квартиры: у неё есть жилец, номер и, бывает, замок.
+    pub(crate) fn home(&mut self, p: Pen, u: i32, y: i32, v: i32) {
+        use Theme::*;
+        self.tenant();
         // Ценное чаще под замком, разграбленное всегда открыто.
         let lock = match self.theme {
             Robbed => 0.0,
@@ -491,7 +497,7 @@ impl City {
     /// Балкон в два блока: ходовая часть и перила. С него можно перескочить на соседний.
     fn balcony(&mut self, p: Pen, y: i32, a: i32, b: i32, d: i32, wall: B, glazed: bool) {
         let (inner, wv, s) = if d == 0 { (1, 0, -1) } else { (d - 2, d - 1, 1) };
-        let doors: Vec<i32> = (a..=b).filter(|&u| (0..2).all(|h| self.look(p, u, y + h, inner) == B::Air) && self.indoor(p, y, (u, inner))).collect();
+        let doors: Vec<i32> = (a..=b).filter(|&u| (0..2).all(|h| self.look(p, u, y + h, inner) == B::Air) && self.indoor(p, y, (u, inner)) && !self.wet_room(p, u, y, inner)).collect();
         let v = wv + s;
         // Крыша застеклённого балкона этажом ниже становится полом: иначе с неё некуда уйти.
         let stacked = (a..=b).all(|u| self.look(p, u, y - 2, v + s) == B::Glass && (0..2).all(|k| self.look(p, u, y - 1, v + k * s).solid()));
@@ -673,7 +679,7 @@ impl City {
         let area = Rect::new(1, at.1, w - 2, d - 2);
         let pier = |along: bool, k: i32| !panes.at(k, if along { w } else { d });
         // Изба: печь посередине. Стоит на стыке, поэтому сначала она, потом комнаты вокруг.
-        self.dwell(p, y, area, Entry { at, dir: (0, 1), pier: &pier, shared: false, more: &[] }, Kind::Village);
+        self.dwell(p, y, area, Entry { at, dir: (0, 1), pier: &pier, shared: false, inner: false, more: &[] }, Kind::Village);
         let top = self.r.pick(&[Top::Gable, Top::Gable, Top::Hip]);
         self.roof(p, (w, d), y + 4, top, tiles, wall);
         if self.r.chance(0.6) {
@@ -730,16 +736,13 @@ impl City {
 
     // ---------- Общественные здания ----------
 
-    /// Школа, больница, полиция, общежитие: коридор вдоль здания и комнаты по бокам.
-    pub(crate) fn corridor(&mut self, r: Rect, face: u8, floors: i32, look: &Look, kind: Kind) {
+    /// Дом-муравейник: длинный коридор и двери маленьких квартир по обе стороны.
+    pub(crate) fn corridor(&mut self, r: Rect, face: u8, floors: i32, look: &Look) {
         self.build(r);
         let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
         let p = Pen::new(r, face);
         // Коридор не всегда посередине: с одной стороны комнаты глубже.
         let c = d / 2 - 1 + if d >= 15 { self.r.range(-1, 2) } else { 0 };
-        let flat = kind == Kind::Flat;
-        // Общежитие: по комнате на семью, муравейник: маленькие квартиры.
-        let dorm = flat && self.r.chance(0.4);
         let halls = self.r.pick(&[B::Tile, B::Lino, B::Tile]);
         for f in 0..=floors {
             let y = G + 1 + f * FLOOR;
@@ -770,12 +773,12 @@ impl City {
             for (v0, v1, wv, near) in [(1, c - 2, c - 1, c - 2), (c + 3, d - 2, c + 2, c + 3)] {
                 let mut u = 1;
                 while u < w - 1 {
-                    let mut n = if !flat { self.r.range(6, 12) } else if dorm { self.r.range(7, 10) } else { self.r.range(11, 17) };
+                    let mut n = self.r.range(11, 17);
                     if u == 1 {
                         // Дверь первой комнаты — за лестницей.
                         n = n.max(7);
                     }
-                    if w - 1 - (u + n) < if flat { 8 } else { 6 } {
+                    if w - 1 - (u + n) < 8 {
                         n = w - 1 - u;
                     }
                     let mut end = u + n - 2 + (u + n == w - 1) as i32;
@@ -784,11 +787,7 @@ impl City {
                         end += if !look.panes.at(end + 2, w) && end + 2 < w - 6 { 1 } else if !look.panes.at(end, w) && end - u > 5 { -1 } else { 0 };
                     }
                     let du = self.r.range(u.max(5), (end + 1).min(w - 4));
-                    if flat {
-                        self.home(p, du, y, wv);
-                    } else {
-                        self.entry(p, du, y, wv, if kind == Kind::Police { 0.3 } else { 0.1 });
-                    }
+                    self.home(p, du, y, wv);
                     let mut keep = vec![(du, near)];
                     // Главный вход в здание проходит через одну из передних комнат: в ней вестибюль.
                     let lobby = f == 0 && v0 == 1 && u <= w / 2 && w / 2 <= end;
@@ -807,17 +806,15 @@ impl City {
                     if lobby {
                         let rm = Room::new(area, keep);
                         for b in [B::Bench, B::Bench, B::Cabinet, B::Chair] {
-                            self.wallside(p, y, &rm, b, kind);
+                            self.wallside(p, y, &rm, b, Kind::Flat);
                         }
-                    } else if flat {
+                    } else {
                         let pier = |along: bool, k: i32| !along || !look.panes.at(k, w);
                         let dir = if v0 == 1 { (0, -1) } else { (0, 1) };
-                        self.dwell(p, y, area, Entry { at: (du, near), dir, pier: &pier, shared: false, more: &[] }, kind);
+                        self.dwell(p, y, area, Entry { at: (du, near), dir, pier: &pier, shared: false, inner: false, more: &[] }, Kind::Flat);
                         if f > 0 {
                             self.porch(p, y, area, d, f, look);
                         }
-                    } else {
-                        self.office(p, y, Room::new(area, keep), kind);
                     }
                     self.theme = Theme::Plain;
                     u = end + 2;
@@ -826,7 +823,7 @@ impl City {
         }
         self.door(p, w - 1, G + 1, c);
         self.sides.extend([(0, -1), (w - 1, 1)].map(|(u, out)| Side { p, u, out, d, floors, look: *look }));
-        if !flat || floors < 4 {
+        if floors < 4 {
             self.escape(p, w - 3, d, floors);
         } else {
             // Шахта лифта в конце коридора: ствол с лестницей от первого этажа до крыши.
@@ -856,21 +853,21 @@ impl City {
         }
     }
 
-    /// Большой зал: магазин, рынок или склад.
-    pub(crate) fn hall(&mut self, r: Rect, face: u8, h: i32, wall: B, kind: Kind) {
+    /// Склад: высокий зал с воротами. Внутри у каждого своё: стеллажи, штабеля, станки или холодильники.
+    pub(crate) fn warehouse(&mut self, r: Rect, face: u8, wall: B) {
         self.build(r);
+        let (h, kind) = (6, Kind::Factory);
         let p = Pen::new(r, face);
         let (w, d) = if face < 2 { (r.w(), r.d()) } else { (r.d(), r.w()) };
         let trim = self.r.pick(&[B::StuccoB, B::StuccoR, B::BrickW, B::PanelB, wall]);
-        // Склад и рынок бывают под скатной крышей.
-        let pitched = d >= 12 && kind != Kind::Gas && self.r.chance(0.35);
+        let pitched = d >= 12 && self.r.chance(0.35);
         for u in 0..w {
             for v in 0..d {
                 let edge = u == 0 || u == w - 1 || v == 0 || v == d - 1;
-                self.put(p, u, G, v, if kind == Kind::Factory { B::Concrete } else { B::Tile });
+                self.put(p, u, G, v, B::Concrete);
                 for y in 1..h {
-                    let glass = if kind == Kind::Factory { edge && y == h - 2 && (u + v) % 4 != 0 } else { v == 0 && u % 5 != 0 && y < 4 };
-                    self.put(p, u, G + y, v, if glass { B::Glass } else if edge { if y >= h - 1 && kind != Kind::Factory { trim } else { wall } } else { B::Air });
+                    let glass = edge && y == h - 2 && (u + v) % 4 != 0;
+                    self.put(p, u, G + y, v, if glass { B::Glass } else if edge { wall } else { B::Air });
                 }
                 self.put(p, u, G + h, v, if edge { trim } else { B::Roof });
             }
@@ -878,7 +875,7 @@ impl City {
         if pitched {
             self.roof(p, (w, d), G + h + 1, Top::Gable, B::Metal, wall);
             self.eave_ladder(p, (4, w - 2), d, G + h + 1);
-        } else if kind == Kind::Factory && w >= 13 && self.r.chance(0.6) {
+        } else if w >= 13 && self.r.chance(0.6) {
             // Пилообразная крыша цеха: пологий скат и отвесное окно на север.
             for u in 0..w / 6 * 6 {
                 let rise = u % 6 / 2 + 1;
@@ -895,7 +892,87 @@ impl City {
         self.door(p, m, y, 0);
         self.door(p, m + 1, y, 0);
         self.door(p, 2, y, d - 1);
-        self.shelves(p, y, Room::new(Rect::new(1, 1, w - 2, d - 2), vec![(m, 1), (m + 1, 1), (2, d - 2)]), kind);
+        let keep = vec![(m, 1), (m + 1, 1), (2, d - 2)];
+        match self.r.range(0, 4) {
+            // Во весь зал стеллажи.
+            0 => self.shelves(p, y, Room::new(Rect::new(1, 1, w - 2, d - 2), keep), kind),
+            // Штабеля на поддонах и будка кладовщика в углу.
+            1 => {
+                let rm = self.storekeeper(p, (w, d), keep);
+                for u in (2..w - 5).step_by(5) {
+                    for v in (3..d - 6).step_by(4) {
+                        let b = self.r.pick(&[B::Sacks, B::Sacks, B::Barrel, B::Tyres]);
+                        for (a, c) in [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)] {
+                            let b = if self.r.chance(0.16) { B::Crate } else { b };
+                            self.place(p, y, &rm, (u + a, v + c), b, kind);
+                        }
+                    }
+                }
+                for _ in 0..4 {
+                    self.wallside(p, y, &rm, B::Crate, kind);
+                }
+            }
+            // Цех: станки вдоль прохода, ящики у стен.
+            2 => {
+                let rm = self.storekeeper(p, (w, d), keep);
+                self.equip(p, y, &rm, crate::blueprint::Use::Workshop, kind);
+                for v in [4, d - 5] {
+                    for u in (3..w - 3).step_by(3) {
+                        self.place(p, y, &rm, (u, v), B::Lathe, kind);
+                    }
+                }
+                for k in 0..11 {
+                    if k < 7 || self.r.chance(0.6) {
+                        self.wallside(p, y, &rm, B::Crate, kind);
+                    }
+                }
+                self.fit_out(p, y, &rm, kind);
+            }
+            // Холодильный склад: спереди разгрузка, за перегородкой камеры.
+            _ => {
+                let v = d / 2 - 1;
+                for u in 1..w - 1 {
+                    (0..h - 1).for_each(|k| self.put(p, u, y + k, v, B::Tile));
+                }
+                self.door(p, m, y, v);
+                self.door(p, m + 1, y, v);
+                let front = Room::new(Rect::new(1, 1, w - 2, v - 1), vec![keep[0], keep[1], (m, v - 1), (m + 1, v - 1)]);
+                for (b, n) in [(B::Crate, 5), (B::Sacks, 4), (B::Barrel, 2)] {
+                    for _ in 0..n {
+                        self.wallside(p, y, &front, b, kind);
+                    }
+                }
+                let cold = Room::new(Rect::new(1, v + 1, w - 2, d - 2), vec![keep[2], (m, v + 1), (m + 1, v + 1)]);
+                for u in (2..w - 2).step_by(3) {
+                    for k in v + 3..d - 3 {
+                        let b = if self.r.chance(0.27) { B::Crate } else { B::Freezer };
+                        self.place(p, y, &cold, (u, k), b, kind);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Будка кладовщика в дальнем углу склада. Возвращает остальной зал.
+    fn storekeeper(&mut self, p: Pen, (w, d): (i32, i32), mut keep: Vec<(i32, i32)>) -> Room {
+        let y = G + 1;
+        let (u, v) = (w - 6, d - 5);
+        for k in v..d - 1 {
+            (0..3).for_each(|h| self.put(p, u, y + h, k, if h == 1 && k > v + 1 { B::Glass } else { B::Wallpaper }));
+        }
+        for k in u..w - 1 {
+            (0..3).for_each(|h| self.put(p, k, y + h, v, B::Wallpaper));
+            (v..d - 1).for_each(|b| self.put(p, k, y + 3, b, B::Wallpaper));
+        }
+        self.door(p, u + 2, y, v);
+        let rm = Room::new(Rect::new(u + 1, v + 1, w - 2, d - 2), vec![(u + 2, v + 1)]);
+        for b in [B::Desk, B::Locker, B::Shelf, B::Chair] {
+            self.wallside(p, y, &rm, b, Kind::Factory);
+        }
+        keep.push((u + 2, v - 1));
+        let r = Rect::new(1, 1, w - 2, d - 2);
+        let own = (r.z0..=r.z1).flat_map(|b| (r.x0..=r.x1).map(move |a| a < u || b < v)).collect();
+        Room { own: Some(own), ..Room::new(r, keep) }
     }
 
     /// Сарай, гараж или контейнер с одной дверью.

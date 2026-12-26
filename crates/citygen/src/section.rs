@@ -382,11 +382,11 @@ impl City {
                 self.home(p, door.0, y, door.1);
                 let at = (door.0 + dir.0, door.1 + dir.1);
                 let shared = area.w() * area.d() >= 60 && sloped && place == Kind::Flat && self.r.chance(0.3);
-                self.dwell(p, y, area, Entry { at, dir, pier: &pier, shared, more: &more }, place);
+                self.dwell(p, y, area, Entry { at, dir, pier: &pier, shared, inner: false, more: &more }, place);
                 // Выход на террасу из передней квартиры.
                 if f == step && area.z0 == i2 {
                     // Снаружи двери должна быть сама терраса, а не её угол.
-                    let open = |c: &City, u: i32, v: i32| [v, b.z0 - 1].iter().all(|v| (0..2).all(|h| c.look(p, u, y + h, *v) == B::Air)) && c.look(p, u, y - 1, b.z0 - 1) == B::Roof;
+                    let open = |c: &City, u: i32, v: i32| !c.wet_room(p, u, y, v) && [v, b.z0 - 1].iter().all(|v| (0..2).all(|h| c.look(p, u, y + h, *v) == B::Air)) && c.look(p, u, y - 1, b.z0 - 1) == B::Roof;
                     let mut can: Vec<i32> = (area.x0..=area.x1).filter(|&u| open(self, u, i2)).collect();
                     if can.is_empty() {
                         // Вся стена заставлена: мебель перед дверью убирают.

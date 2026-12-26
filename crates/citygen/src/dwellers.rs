@@ -77,12 +77,12 @@ impl City {
 
     /// Сколько клеток комнаты ещё свободно.
     pub(crate) fn spare_cells(&self, p: Pen, y: i32, rm: &Room) -> i32 {
-        (rm.r.x0..=rm.r.x1).flat_map(|u| (rm.r.z0..=rm.r.z1).map(move |v| (u, v))).filter(|&(u, v)| self.look(p, u, y, v) == B::Air && self.indoor(p, y, (u, v))).count() as i32
+        (rm.r.x0..=rm.r.x1).flat_map(|u| (rm.r.z0..=rm.r.z1).map(move |v| (u, v))).filter(|&(u, v)| rm.has((u, v)) && self.look(p, u, y, v) == B::Air && self.indoor(p, y, (u, v))).count() as i32
     }
 
     /// Ставит вещь к стене, если комната остаётся просторной. by — рядом с чем ей место.
-    fn arrange(&mut self, p: Pen, y: i32, rm: &Room, b: B, by: Option<B>) -> bool {
-        let (area, free) = (rm.r.w() * rm.r.d(), self.spare_cells(p, y, rm));
+    pub(crate) fn arrange(&mut self, p: Pen, y: i32, rm: &Room, b: B, by: Option<B>) -> bool {
+        let (area, free) = (rm.area(), self.spare_cells(p, y, rm));
         let two = matches!(b, B::Piano | B::Bike | B::Gurney);
         // Свободной остаётся больше половины комнаты.
         if free - 1 - i32::from(two) < area * 11 / 20 {

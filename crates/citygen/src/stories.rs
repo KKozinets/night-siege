@@ -1,5 +1,6 @@
 //! У каждого здания своя история: находка, опасность или новый проход, и записка о нём.
 use crate::city::*;
+use crate::rooms::Role;
 use crate::tales::{Facts, Tale, Told, Trace};
 use world::*;
 use std::collections::HashSet;
@@ -39,7 +40,19 @@ impl City {
         for i in 0..self.places.len() {
             let (k, floors) = (self.places[i].kind, self.places[i].floors);
             let big = self.places[i].r.w().max(self.places[i].r.d()) > 30;
+            let r = self.places[i].r;
             let list: Vec<S> = match k {
+                // Гостиница и общежитие: комнаты есть, а квартир нет.
+                Kind::Flat if !self.flats.keys().any(|c| r.has(c[0], c[2])) => {
+                    let mut all = vec![S::Shelter, S::Shelter, S::Garden, S::Cult, S::Nest, S::Fire, S::Roof, S::Roof];
+                    (0..3)
+                        .map(|_| {
+                            let s = self.r.pick(&all);
+                            all.retain(|x| *x != s);
+                            s
+                        })
+                        .collect()
+                }
                 Kind::Flat => {
                     let mut all = vec![S::Cellar, S::Survivor, S::Survivor, S::Garden, S::Cult, S::Nest];
                     if floors >= 3 {
@@ -102,6 +115,33 @@ impl City {
             }
         }
         if up.is_empty() { v } else { up }
+    }
+    /// Одна комната первого этажа: в большом здании историю не размазывают по всему этажу.
+    fn one_room(&mut self, i: usize) -> Vec<Cell> {
+        let cells = self.floor_cells(i, 0);
+        let mut best = vec![];
+        for _ in 0..12 {
+            if cells.is_empty() {
+                break;
+            }
+            let (mut v, mut k) = (vec![self.r.pick(&cells)], 0);
+            while k < v.len() && v.len() < 200 {
+                for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let n = [v[k][0] + x, v[k][1], v[k][2] + z];
+                    if cells.binary_search(&n).is_ok() && !v.contains(&n) {
+                        v.push(n);
+                    }
+                }
+                k += 1;
+            }
+            if (12..90).contains(&v.len()) {
+                return v;
+            }
+            if best.is_empty() || v.len() < best.len() && v.len() > 8 {
+                best = v;
+            }
+        }
+        best
     }
     /// Клетку можно занять, не перегородив проход.
     pub(crate) fn spare(&self, c: Cell) -> bool {
@@ -294,7 +334,7 @@ impl City {
             S::Garden => {
                 let cells = match self.flat_of(i, 0) {
                     Some((_, v, _)) => v,
-                    None => self.floor_cells(i, 0),
+                    None => self.one_room(i),
                 };
                 for &c in &cells {
                     if (c[0] + c[2]) % 2 == 0 && self.spare(c) {
@@ -308,7 +348,7 @@ impl City {
             S::Cult => {
                 let cells = match self.flat_of(i, 0) {
                     Some((_, v, _)) => v,
-                    None => self.floor_cells(i, 0),
+                    None => self.one_room(i),
                 };
                 self.scatter(&cells, &[(B::Candle, Theme::Plain); 5], kind);
                 let c = self.scatter(&cells, &[(B::Crate, Theme::Doctor)], kind);
@@ -363,7 +403,10 @@ impl City {
             }
             S::Armory => {
                 let f = self.r.range(0, floors);
-                let cells = self.floor_cells(i, f);
+                let mut cells = self.floor_cells(i, f);
+                // Оружие держат в комнатах со шкафами, а не посреди коридора.
+                let near: Vec<Cell> = self.boxes.iter().map(|b| b.0).filter(|c| r.has(c[0], c[2])).collect();
+                cells.retain(|c| near.iter().any(|b| b[1] == c[1] && (b[0] - c[0]).abs() + (b[2] - c[2]).abs() < 3));
                 let c = self.scatter(&cells, &[(B::Locker, Theme::Hunter), (B::Locker, Theme::Hunter), (B::Locker, Theme::Stash)], kind);
                 self.leaf(i, c.first().copied(), c.first().copied(), Tale::Armory, Facts { floor: f + 1, ..Facts::default() }, told);
             }
@@ -525,7 +568,7 @@ impl City {
                         let sides = [[x + a, y, z + b], [x - a, y, z - b]];
                         let ends = [[x + b, y, z + a], [x - b, y, z - a]];
                         let solid = ends.iter().all(|&c| self.w.get(c) == B::Wallpaper);
-                        if solid && sides.iter().all(|&c| self.w.stand(c) && self.w.get(c) == B::Air && !self.by_door(c[0], y, c[2], 1)) {
+                        if solid && sides.iter().all(|&c| self.w.stand(c) && self.w.get(c) == B::Air && !self.by_door(c[0], y, c[2], 1) && self.role_at(c) != Some(Role::Bath)) {
                             can.push([x, y, z]);
                         }
                     }

@@ -167,6 +167,8 @@ pub struct City {
     pub events: Vec<(crate::Event, Cell)>,
     /// Лётное поле войсковой части: самолёт, полоса и всё, что нужно для побега.
     pub field: crate::Field,
+    /// Комнаты жилья по назначению: по ним расставляют вещи и проверяют планировки.
+    pub rooms: Vec<crate::Chart>,
     pub(crate) river: Vec<i32>,
     /// Расстояние до воды, не больше 60; 0 в воде.
     shore: Vec<u8>,
@@ -278,7 +280,7 @@ impl City {
     pub fn sized(seed: u64, size: Size) -> Self {
         let r = Rng::new(seed);
         let w = World::empty();
-        let mut c = City { w, size, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], hiding: vec![], sealed: vec![], guarded: Set::default(), gates: vec![], fittings: vec![], cars: vec![], events: vec![], field: crate::Field::default(), river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], shops: vec![], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
+        let mut c = City { w, size, boxes: vec![], flats: Map::default(), places: vec![], blocks: vec![], grade: vec![], rich: 1, bridges: vec![], spans: vec![], start: [0; 3], car: [0; 3], notes: Map::default(), nests: vec![], hiding: vec![], sealed: vec![], guarded: Set::default(), gates: vec![], fittings: vec![], cars: vec![], events: vec![], field: crate::Field::default(), rooms: vec![], river: vec![], shore: vec![], built: vec![false; (NX * NZ) as usize], plan: Plan::new(), busy: vec![false; (NX * NZ) as usize], shops: vec![], sides: vec![], core: (0, 0), parks: 0, theme: Theme::Plain, last: Villa::Dacha, r };
         let river = River { base: C as f32 + (c.r.range(NX * 2 / 5, NX * 3 / 5) - C) as f32 * size.scale(), p: [c.r.f() * 6.3, c.r.f() * 6.3] };
         let bones = Bones::new(&mut c.r, &river, size);
         c.plan.enclose(&bones.ring);
@@ -334,8 +336,8 @@ impl City {
     /// По ней сохранение узнаёт, что генератор изменился или что партия поменяла в городе то, о чём сохранение не знает.
     pub fn digest(&self, d: &mut Digest) {
         // Без «..»: новое поле города заставит решить, постоянное ли оно. Если в партии оно меняется, его надо сохранять в crates/save.
-        // built, busy, shops, sides, rich и parks нужны только стройке, дальше их никто не читает.
-        let City { w: _, size, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, hiding, sealed, guarded, gates, fittings, cars, events, field, river, shore, built: _, plan, busy: _, shops: _, sides: _, parks: _, core, theme, last: _, r } = self;
+        // built, busy, shops, sides, rich и parks нужны только стройке, дальше их никто не читает. rooms следует из блоков.
+        let City { w: _, size, boxes, flats, places, blocks, grade, rich: _, bridges, spans, start, car, notes: _, nests, hiding, sealed, guarded, gates, fittings, cars, events, field, rooms: _, river, shore, built: _, plan, busy: _, shops: _, sides: _, parks: _, core, theme, last: _, r } = self;
         let mut flats: Vec<_> = flats.iter().collect();
         flats.sort();
         (boxes, flats, places, blocks, grade, bridges, spans, start, car).hash(d);

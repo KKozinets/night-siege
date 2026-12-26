@@ -268,9 +268,9 @@ impl City {
                         let v = self.r.pick(&free);
                         let arch = f == 0 && self.r.chance(0.4);
                         (0..2).for_each(|h| self.put(p, wall, y + h, v, if arch { B::Air } else { B::Door }));
-                        Entry { at: (wall + dir, v), dir: (dir, 0), pier: &pier, shared: false, more: &more }
+                        Entry { at: (wall + dir, v), dir: (dir, 0), pier: &pier, shared: false, inner: true, more: &more }
                     }
-                    None => Entry { at: (door, main.z0 + 1), dir: (0, 1), pier: &pier, shared: false, more: &more },
+                    None => Entry { at: (door, main.z0 + 1), dir: (0, 1), pier: &pier, shared: false, inner: false, more: &more },
                 };
                 if floors == 1 && !stairs {
                     self.dwell(p, y, *area, e, Kind::Village);

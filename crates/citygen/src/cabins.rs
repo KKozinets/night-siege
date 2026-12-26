@@ -168,7 +168,7 @@ impl City {
         // Перегородка поперёк дома: впереди комната до крыши, за ней спальни с чердаком.
         let split = self.r.range(6, 8);
         let pier = |along: bool, k: i32| if along { k == 1 || k == w - 2 } else { !look.panes.at(k, d) };
-        self.dwell(p, y, Rect::new(1, 1, w - 2, d - 2), Entry { at: (mid, 1), dir: (0, 1), pier: &pier, shared: false, more: &[] }, Kind::Village);
+        self.dwell(p, y, Rect::new(1, 1, w - 2, d - 2), Entry { at: (mid, 1), dir: (0, 1), pier: &pier, shared: false, inner: false, more: &[] }, Kind::Village);
         self.cap(p, &[Part::new(all, Top::Across, false)], y + 4, (look.tiles, look.wall), false, &|_, _| false);
         for u in 1..w - 1 {
             for v in 1..split {
@@ -232,7 +232,7 @@ impl City {
             } else {
                 self.door(p, 4, y, v);
             }
-            self.level(p, y, Rect::new(5, r.z0 + 1, r.x1 - 1, d - 2), Entry { at: (5, v), dir: (1, 0), pier: &pier, shared: false, more: &[] }, f > 0);
+            self.level(p, y, Rect::new(5, r.z0 + 1, r.x1 - 1, d - 2), Entry { at: (5, v), dir: (1, 0), pier: &pier, shared: false, inner: true, more: &[] }, f > 0);
         }
         self.flight(p, G + 1, (1, d - 7), (0, 1));
         // Дверь на террасу.
@@ -277,7 +277,7 @@ impl City {
             }
         }
         let pier = |along: bool, k: i32| !along || (k - mid) % 3 == 0;
-        self.dwell(p, y, Rect::new(3, 1, w - 4, d - 2), Entry { at: (mid, 1), dir: (0, 1), pier: &pier, shared: false, more: &[] }, Kind::Village);
+        self.dwell(p, y, Rect::new(3, 1, w - 4, d - 2), Entry { at: (mid, 1), dir: (0, 1), pier: &pier, shared: false, inner: false, more: &[] }, Kind::Village);
         self.entry(p, mid, y, 0, 0.3);
         self.doorstep(p, mid, 0);
         (1, mid)
@@ -310,7 +310,7 @@ impl City {
             if self.r.chance(0.2) {
                 self.theme = Theme::Drunk;
             }
-            self.dwell(p, y, area, Entry { at: (door, 1), dir: (0, 1), pier: &pier, shared: false, more: &[] }, Kind::Village);
+            self.dwell(p, y, area, Entry { at: (door, 1), dir: (0, 1), pier: &pier, shared: false, inner: false, more: &[] }, Kind::Village);
             self.theme = Theme::Plain;
             self.entry(p, door, y, 0, 0.3);
             self.doorstep(p, door, 0);
@@ -342,7 +342,7 @@ impl City {
             self.theme = Theme::Drunk;
         }
         let pier = |along: bool, k: i32| !look.panes.at(k, if along { w } else { d });
-        self.dwell(p, y, Rect::new(1, 1, w - 2, d - 2), Entry { at: (door, 1), dir: (0, 1), pier: &pier, shared: false, more: &[] }, Kind::Village);
+        self.dwell(p, y, Rect::new(1, 1, w - 2, d - 2), Entry { at: (door, 1), dir: (0, 1), pier: &pier, shared: false, inner: false, more: &[] }, Kind::Village);
         self.entry(p, door, y, 0, 0.3);
         for u in door - 1..=door + 1 {
             self.put(p, u, G + 1, -1, B::Concrete);

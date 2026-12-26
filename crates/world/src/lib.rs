@@ -218,6 +218,10 @@ impl B {
     pub fn thing(self) -> bool {
         (B::Armchair as u8..=B::Crossbar as u8).contains(&(self as u8))
     }
+    /// Любая мебель и утварь: на неё можно залезть, но это не пол.
+    pub fn furniture(self) -> bool {
+        self.thing() || self.loot() || matches!(self, B::Bed | B::Sofa | B::Table | B::Chair | B::Bench | B::Tv | B::Stove | B::Sink | B::Toilet | B::Bath)
+    }
     /// Вещь в две клетки высотой.
     pub fn high(self) -> bool {
         matches!(self, B::Kiln | B::Clock | B::Vending | B::Divider | B::Booth | B::Boiler)

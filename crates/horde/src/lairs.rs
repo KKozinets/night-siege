@@ -8,10 +8,10 @@ impl Horde {
         if homes.is_empty() {
             return;
         }
-        // Клетки каждого места за один проход по городу; под крышей и на дворе отдельно.
+        // Клетки каждого места за один проход по городу; под крышей и на дворе отдельно. На столах и шкафах не стоят.
         let mut cells: Vec<Vec<(i32, bool, u32)>> = vec![vec![]; homes.len()];
         for (n, c) in env.nav.cells.iter().enumerate() {
-            if env.links[n] == FAR || env.city.w.get(*c) != B::Air || dist(mid(*c), start) < NEAR {
+            if env.links[n] == FAR || env.city.w.get(*c) != B::Air || env.city.w.get([c[0], c[1] - 1, c[2]]).furniture() || dist(mid(*c), start) < NEAR {
                 continue;
             }
             for (h, (i, _)) in homes.iter().enumerate() {
