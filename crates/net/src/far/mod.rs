@@ -16,7 +16,7 @@ mod code;
 mod dial;
 mod edge;
 #[cfg(test)]
-mod fake;
+pub(crate) mod fake;
 mod gate;
 mod peer;
 mod socks;
@@ -24,7 +24,7 @@ mod socks;
 mod tests;
 mod web;
 
-pub use code::Code;
+pub use code::{Code, DOMAIN};
 pub use dial::{Dialed, Eye, Fail, Far};
 pub use gate::{Door, Gate};
 pub(crate) use gate::GateWire;

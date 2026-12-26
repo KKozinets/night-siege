@@ -395,6 +395,10 @@ impl Session {
     pub fn phase(&self) -> net::Phase {
         if let Source::Net(c) = &self.from { c.phase() } else { net::Phase::Playing }
     }
+    /// Вход через интернет: код видит только создатель.
+    pub fn door(&self) -> net::far::Door {
+        if let Source::Net(c) = &self.from { c.door() } else { net::far::Door::Shut }
+    }
     /// Сколько секунд ещё ждать пропавшую связь.
     pub fn patience(&self) -> f32 {
         if let Source::Net(c) = &self.from { c.patience() } else { 0.0 }

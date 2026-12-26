@@ -6,7 +6,7 @@
 //! `--planks` (заколотить окна вокруг), `--ajar` (распахнуть их), `--hold Rifle` (что в руках), `--empty` (ничего, кулаки), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--letter`, `--list` (письмо и список побега), `--story 1` (сколько уже сделано: 0 начало, 1 поиски, 2 аэродром, 3 мотор греется, 4 последняя минута), `--pick Fuel` (строка списка), `--find Fuel` (показать на карте), `--look` (держать клавишу осмотра), `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--lift Pistol` (эту вещь держат над нижним рядом), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи),
-//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--fight 40` (бой: вокруг столько живых тел, человек палит без остановки; `--steps` шагов до первого кадра, потом все кадры `--wait` и `--frames`; оружие даёт `--hold`), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0:0.11` (который из ударов этим оружием и секунда от его начала; у стреляющего — от выстрела), `--busy reload:0.4` (перезаряжает или перелезает, `vault`, на этой доле; с именем предмета, `Water:0.4`, использует его), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят, 6 и 7 вплотную, по четыре), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми).
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--fight 40` (бой: вокруг столько живых тел, человек палит без остановки; `--steps` шагов до первого кадра, потом все кадры `--wait` и `--frames`; оружие даёт `--hold`), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0:0.11` (который из ударов этим оружием и секунда от его начала; у стреляющего — от выстрела), `--busy reload:0.4` (перезаряжает или перелезает, `vault`, на этой доле; с именем предмета, `Water:0.4`, использует его), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят, 6 и 7 вплотную, по четыре), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми; `lobby` открывает настоящее лобби, `--door opening|open|lost|«текст ошибки»` — вход через интернет в нём).
 //! `--clip 30:2.5 --do 0.2:reload` — раскадровка движений рук по сценарию, см. `clip`.
 //! `--strip 5.5` (на полосе убрано пять вещей, шестая сдвинута наполовину), `--plane 0..3` (самолёт под чехлом, собран, холодный мотор, прогрет и горят прожекторы), `--wait 60` (кадров на движение перед снимком).
 //! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`, `more` — графика с раскрытым «Дополнительно»), `--quality 0..3` — набор настроек графики,
@@ -39,6 +39,7 @@ use bevy::{
     render::view::screenshot::{Screenshot, save_to_disk},
     time::TimeUpdateStrategy,
 };
+use net::far::Door;
 use sim::{Input, Item};
 use std::path::PathBuf;
 
@@ -82,6 +83,8 @@ pub struct Shot {
     look: bool,
     /// Снять страницу главного меню, а не партию.
     page: Option<Page>,
+    /// Вход через интернет, каким его показать в лобби.
+    door: Option<Door>,
     /// Раскадровка по сценарию.
     clip: Option<Clip>,
 }
@@ -298,6 +301,15 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     v => return Err(format!("--menu: home, new, saves, help, settings, net или lobby, а не {v}")),
                 });
             }
+            "--door" => {
+                let code = "bold-river-table-nine-k7m4qx".parse()?;
+                s.door = Some(match value()?.as_str() {
+                    "opening" => Door::Opening,
+                    "open" => Door::Open(code),
+                    "lost" => Door::Lost(code),
+                    v => Door::Broken(v.into()),
+                });
+            }
             "--sleep" => s.stage.sleep = true,
             "--end" => s.stage.end = true,
             "--crawl" => s.crawl = true,
@@ -310,7 +322,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
 }
 
 /// Страницы главного меню. За ними, если есть ещё снимки, начинается партия.
-fn pages(mut commands: Commands, mut q: ResMut<Shots>, mut menu: ResMut<Menu>, mut next: ResMut<NextState<Phase>>, busy: Query<(), With<Screenshot>>, mut quit: MessageWriter<Quit>) {
+fn pages(mut commands: Commands, mut q: ResMut<Shots>, mut l: ResMut<crate::lobby::Lobby>, mut menu: ResMut<Menu>, mut next: ResMut<NextState<Phase>>, busy: Query<(), With<Screenshot>>, mut quit: MessageWriter<Quit>) {
     let Some(shot) = q.list.first().cloned() else {
         quit.write(Quit::Success);
         return;
@@ -321,6 +333,10 @@ fn pages(mut commands: Commands, mut q: ResMut<Shots>, mut menu: ResMut<Menu>, m
     };
     menu.page = page;
     let n = q.wait.unwrap_or(0);
+    if page == Page::Lobby && l.client.is_none() {
+        menu.error = l.host(menu.setup).err();
+    }
+    l.posed = shot.door;
     if n == 60 && !crate::canvas::drawn() {
         return;
     }
@@ -331,6 +347,7 @@ fn pages(mut commands: Commands, mut q: ResMut<Shots>, mut menu: ResMut<Menu>, m
     } else if n > 62 && busy.is_empty() {
         q.list.remove(0);
         q.wait = None;
+        l.leave();
     }
 }
 

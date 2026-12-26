@@ -23,6 +23,7 @@ use bevy::{
     ui::{InteractionDisabled, VisualBox},
     ui_widgets::Activate,
 };
+use net::far::Door;
 use sim::{Aim, Hurt, Item, Part, Summary, Wound, span};
 
 /// Какому экрану принадлежит лист.
@@ -63,6 +64,11 @@ enum Busy {
 /// Слова сервера на паузе: сохранено ли, отвечает ли модель.
 #[derive(Component)]
 struct Said;
+/// Код для входа через интернет на паузе и сама его строка.
+#[derive(Component)]
+struct Invite;
+#[derive(Component)]
+struct Pass;
 /// Выход на паузе: в меню или из игры. Хранит партию создатель, поэтому у гостя пункт про сохранение не говорит.
 #[derive(Component)]
 struct Exit(&'static str);
@@ -142,8 +148,16 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
                 }
             }
             // На телефоне под пунктами места нет, слова стоят справа от них.
-            let node = f.pick(Node::default(), Node { width: px(600), ..at(720.0, 24.0) });
-            p.spawn((Said, text(&f, "", TEXT, DIM), node));
+            let node = f.pick(column(26.0), Node { width: px(600), flex_direction: FlexDirection::Column, row_gap: px(16), ..at(720.0, 24.0) });
+            p.spawn(node).with_children(|p| {
+                p.spawn((Said, text(&f, "", TEXT, DIM)));
+                // Код создателя: им возвращаются те, у кого игра закрылась.
+                p.spawn((Invite, Node { display: Display::None, ..column(f.pick(8.0, 2.0)) })).with_children(|p| {
+                    p.spawn(text(&f, "Код для друга через интернет:", TEXT, DIM));
+                    p.spawn((Pass, head(&f, "", 30.0, 400, BONE)));
+                    p.spawn(item(&f, "Скопировать ссылку", 32.0, Press::Copy));
+                });
+            });
         });
     });
     commands.spawn(veil(Sheet::Help, 4)).with_children(|p| help(p, &f, &icons));
@@ -486,6 +500,12 @@ fn said(l: Res<crate::lobby::Lobby>, s: Res<Session>, mut t: Single<&mut Text, W
     let guest = if s.pausable() || s.can_gather() { "" } else { "Партию сохраняет создатель. Если выйдете, ваши вещи и место в ней останутся" };
     let all: Vec<&str> = [guest, r.save.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
     t.set_if_neq(Text(all.join("\n")));
+}
+
+fn invite(s: Res<Session>, mut block: Single<&mut Node, With<Invite>>, mut t: Single<&mut Text, With<Pass>>) {
+    let code = if let Door::Open(c) | Door::Lost(c) = s.door() { c.to_string() } else { String::new() };
+    show(&mut block, !code.is_empty());
+    t.set_if_neq(Text(code));
 }
 
 fn exit(s: Res<Session>, all: Query<(&Exit, &Children)>, mut texts: Query<&mut Text>) {
@@ -883,7 +903,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Reading>()
         .add_systems(Startup, setup)
         .add_systems(OnExit(Phase::Play), hide)
-        .add_systems(Update, (keys, visible, point, fill, mark, busy, sleep_clock, said, exit).chain().run_if(in_state(Phase::Play)))
+        .add_systems(Update, (keys, visible, point, fill, mark, busy, sleep_clock, said, invite, exit).chain().run_if(in_state(Phase::Play)))
         .add_observer(click)
         .add_observer(turn);
 }

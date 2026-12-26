@@ -1,10 +1,13 @@
 package night.siege;
 
 import android.app.NativeActivity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.FileObserver;
 import android.os.Process;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -27,6 +30,8 @@ import java.nio.file.Files;
 public class Game extends NativeActivity {
     /** Пока на замок есть ссылка, он держится: брошенный снимает сборщик мусора, и лобби пропадают. */
     private WifiManager.MulticastLock lock;
+    /** Игра не видит буфер обмена и просит о нём файлами. */
+    private FileObserver post;
     /** Номер следующего набранного куска текста. */
     private int typed;
 
@@ -61,9 +66,38 @@ public class Game extends NativeActivity {
             tell("insets.txt", c == null ? "0 0 0 0" : c.getSafeInsetLeft() + " " + c.getSafeInsetTop() + " " + c.getSafeInsetRight() + " " + c.getSafeInsetBottom());
             return v.onApplyWindowInsets(i);
         });
+        post = new FileObserver(getFilesDir(), FileObserver.MOVED_TO) {
+            @Override
+            public void onEvent(int event, String name) {
+                if ("copy.ask".equals(name) || "paste.ask".equals(name)) {
+                    runOnUiThread(() -> clip(name));
+                }
+            }
+        };
+        post.startWatching();
         Keys keys = new Keys(this);
         addContentView(keys, new ViewGroup.LayoutParams(1, 1));
         keys.requestFocus();
+    }
+
+    /** Положить в буфер обмена то, что написала игра, или рассказать ей, что там лежит. */
+    private void clip(String name) {
+        ClipboardManager board = getSystemService(ClipboardManager.class);
+        File ask = new File(getFilesDir(), name);
+        try {
+            if (name.startsWith("copy")) {
+                board.setPrimaryClip(ClipData.newPlainText("Night Siege", new String(Files.readAllBytes(ask.toPath()), StandardCharsets.UTF_8)));
+            } else {
+                ClipData all = board.getPrimaryClip();
+                CharSequence text = all == null || all.getItemCount() == 0 ? null : all.getItemAt(0).coerceToText(this);
+                if (text != null) {
+                    tell("clip.txt", text.length() > 400 ? text.toString().substring(0, 400) : text.toString());
+                }
+            }
+        } catch (IOException e) {
+            Log.w("night-siege", name, e);
+        }
+        ask.delete();
     }
 
     /** Файл появляется целиком: игра читает его из своего потока. */

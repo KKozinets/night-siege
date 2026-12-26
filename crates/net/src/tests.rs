@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use world::*;
 
+mod road;
 mod story;
 
 const WAIT: f32 = 60.0;
