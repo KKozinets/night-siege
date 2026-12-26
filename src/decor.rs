@@ -858,7 +858,7 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
                         put(Some((c, k)), What::Apron(tile));
                     }
                     // Навесные шкафчики висят не сплошь.
-                    if lived && (low(c) == B::Stove || hash(c, 57) % 5 > 0) {
+                    if lived && (low(c) == B::Stove || !hash(c, 57).is_multiple_of(5)) {
                         put(Some((c, k)), What::Upper(low(c)));
                     }
                 }

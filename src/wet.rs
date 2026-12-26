@@ -515,10 +515,8 @@ pub fn chandelier(k: &mut Kit, d: &Dress, x: f32, z: f32, big: bool, wet: bool) 
         Look::Rural => {
             // Тележное колесо или плетёный купол.
             if d.home & 1 == 0 && big {
-                for (r, t) in [(0.38, 0.022)] {
-                    let ring: Vec<V3> = (0..=20).map(|i| { let (s, c) = (i as f32 / 20.0 * TAU).sin_cos(); [x + c * r, 2.46, z + s * r] }).collect();
-                    pipe(k, &ring, t, 6, d.wood);
-                }
+                let ring: Vec<V3> = (0..=20).map(|i| { let (s, c) = (i as f32 / 20.0 * TAU).sin_cos(); [x + c * 0.38, 2.46, z + s * 0.38] }).collect();
+                pipe(k, &ring, 0.022, 6, d.wood);
                 for i in 0..4 {
                     let (s, c) = (i as f32 / 8.0 * TAU).sin_cos();
                     k.rod([x - c * 0.38, 2.46, z - s * 0.38], [x + c * 0.38, 2.46, z + s * 0.38], 0.014, 6, d.wood);

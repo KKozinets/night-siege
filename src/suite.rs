@@ -635,7 +635,7 @@ pub fn bed(k: &mut Kit, d: &Dress, twin: [bool; 2], h: u32) -> bool {
         (Look::Sleek, f) => {
             // Подиум шире матраса, парит; изголовье во всю стену рейкой или мягкими плитами.
             k.slab([x0 + if l { 0.09 } else { 0.0 }, 0.0, 0.14], [x1 - if r { 0.09 } else { 0.0 }, 0.12, 1.82], Ink::Flat(BLACK), side | TOP | DOWN);
-            k.soft([if l { 0.0 } else { 0.0 }, 0.12, 0.05], [1.0, 0.26, 1.99], 0.014, d.wood, side);
+            k.soft([0.0, 0.12, 0.05], [1.0, 0.26, 1.99], 0.014, d.wood, side);
             if f == 0 {
                 k.slab([0.0, 0.26, 0.0], [1.0, 1.06, 0.02], Ink::Flat(BLACK), side | BACK);
                 for i in 0..12 {
@@ -823,7 +823,7 @@ pub fn table(k: &mut Kit, d: &Dress, link: [bool; 4], coffee: bool, own: u32) ->
             }
         }
         _ => {
-            if !lone && !coffee || d.home % 3 == 0 && !coffee {
+            if !lone && !coffee || d.home.is_multiple_of(3) && !coffee {
                 return None;
             }
             // Полированный раскладной: крылья на петлях, прямые ножки с латунным концом.
@@ -840,7 +840,7 @@ pub fn table(k: &mut Kit, d: &Dress, link: [bool; 4], coffee: bool, own: u32) ->
             if coffee || own & 1 == 0 {
                 // Салфетка посередине.
                 let n = 24;
-                let at = |i: usize, r: f32| { let (s, c) = (i as f32 / n as f32 * TAU).sin_cos(); let r = r * if i % 2 == 0 { 1.0 } else { 0.90 }; [0.5 + c * r, y + 0.002, 0.5 + s * r] };
+                let at = |i: usize, r: f32| { let (s, c) = (i as f32 / n as f32 * TAU).sin_cos(); let r = r * if i.is_multiple_of(2) { 1.0 } else { 0.90 }; [0.5 + c * r, y + 0.002, 0.5 + s * r] };
                 for i in (0..n).step_by(2) {
                     k.put([[0.5, y + 0.002, 0.5], at(i, 0.24), at(i + 1, 0.24), at(i + 2, 0.24)], [[0.0, 1.0, 0.0]; 4], Ink::Dyed(L::Weave, SNOW));
                 }
