@@ -1,0 +1,109 @@
+# Игра по коду через настоящий Cloudflare: создатель и гости на разных машинах GitHub.
+# Запускают руками, когда менялся crates/net/src/far или пришла жалоба, что по коду не войти.
+name: Игра через интернет
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: far-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  host:
+    name: Создатель, ${{ matrix.party }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { party: four, os: windows-latest, args: "--players 4 --secs 120" }
+          # Десять минут, на третьей у создателя на 25 секунд пропадает дорога к Cloudflare.
+          - { party: long, os: ubuntu-latest, args: "--players 3 --secs 620", cut: "150" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: far
+          cache-on-failure: true
+      - run: cargo build --release --locked -p net --bin net-check
+      - name: Лобби и код
+        run: |
+          target/release/net-check host --name Создатель --wait 1200 --seed 2 ${{ matrix.args }} --far code.txt > host.txt 2>&1 &
+          for _ in $(seq 60); do [ -s code.txt ] && break; sleep 1; done
+          cat host.txt
+          [ -s code.txt ]
+      # Гости на других машинах берут код отсюда, как друг из переписки.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: code-${{ matrix.party }}
+          path: code.txt
+      - name: Партия
+        run: |
+          alive() { ps -e 2>/dev/null | grep -q net-check || tasklist 2>/dev/null | grep -qi net-check; }
+          for _ in $(seq 1500); do grep -q Began host.txt && break; alive || break; sleep 1; done
+          if [ -n "${{ matrix.cut }}" ]; then
+            sleep ${{ matrix.cut }}
+            sudo iptables -I OUTPUT -p tcp --dport 7844 -j DROP
+            echo "дороги к Cloudflare нет: $(tail -1 host.txt | cut -c1-20)"
+            sleep 25
+            sudo iptables -D OUTPUT -p tcp --dport 7844 -j DROP
+          fi
+          for _ in $(seq 1500); do grep -q '^ИТОГ' host.txt && break; alive || break; sleep 1; done
+          sleep 2
+          cat host.txt
+          grep -q '^ИТОГ' host.txt
+
+  guest:
+    name: Гость, ${{ matrix.party }}, ${{ matrix.way }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { party: four, secs: 100, way: "прямой путь разрешён", args: "" }
+          - { party: four, secs: 100, way: "только туннель", args: "--direct 0" }
+          - { party: four, secs: 100, way: "только туннель, плохая сеть", args: "--direct 0", netem: "delay 80ms 20ms loss 2%" }
+          - { party: long, secs: 600, way: "прямой путь разрешён", args: "" }
+          - { party: long, secs: 600, way: "только туннель", args: "--direct 0" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: far
+          cache-on-failure: true
+      - run: cargo build --release --locked -p net --bin net-check
+      - name: Взять код у создателя
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 240); do gh run download ${{ github.run_id }} -n code-${{ matrix.party }} 2>/dev/null && break; sleep 5; done
+          cat code.txt
+      - name: Партия
+        run: |
+          card=$(ip route show default | awk '{print $5; exit}')
+          if [ -n "${{ matrix.netem }}" ]; then
+            sudo tc qdisc add dev "$card" root netem ${{ matrix.netem }}
+            # Плохая сеть только на партию: журнал и кэш уходят по обычной.
+            trap 'sudo tc qdisc del dev "$card" root' EXIT
+          fi
+          target/release/net-check join --name "Гость ${{ strategy.job-index }}" --code "$(cat code.txt)" --secs ${{ matrix.secs }} ${{ matrix.args }}

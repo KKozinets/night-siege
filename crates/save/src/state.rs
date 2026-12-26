@@ -1,6 +1,6 @@
 //! Состояние партии в байтах и обратно.
 use crate::{Error, layout};
-use horde::{Event, Flow, Horde};
+use horde::{Event, Flow, Horde, Trails};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sim::{Bottle, Drop, End, Fire, Game, Item, MAX_PLAYERS, Origin, Player, Rules, Setup, Shaft, Story, Stray, Takeoff, Trap, Weather};
 use std::collections::BTreeMap;
@@ -129,7 +129,12 @@ fn keys<K: Ord + Copy>(m: impl Iterator<Item = K>) -> Vec<K> {
 }
 
 impl<'a> State<'a> {
+    /// Партия как есть, со всем, что в файле.
     pub(crate) fn new(g: &'a Game) -> Result<Self, Error> {
+        Ok(State { flows: g.horde.flows(&g.c.w, &g.nav), ..Self::bare(g)? })
+    }
+    /// Без полей шагов: их дольше всего считать, и это можно сделать потом.
+    fn bare(g: &'a Game) -> Result<Self, Error> {
         if !g.intact() {
             return Err(Error::Unknown("постоянная часть города"));
         }
@@ -176,7 +181,7 @@ impl<'a> State<'a> {
             rules: rules.print,
             players: Ref::Live(players),
             horde: Ref::Live(horde),
-            flows: horde.flows(&c.w, nav),
+            flows: vec![],
             loot: sorted(loot.iter().map(|(k, v)| (*k, Ref::Live(v)))),
             opened: keys(opened.iter().copied()),
             keys: sorted(found.iter().map(|(k, v)| (*k, Ref::Live(v)))),
@@ -306,16 +311,46 @@ fn print() -> u64 {
     sum(layout().as_bytes())
 }
 
-/// Партия в байтах. blocks — что добавили разум улья и клиент.
+/// Партия, снятая для записи. Снимают её между шагами за несколько миллисекунд, а в байты файла её превращает другой поток:
+/// партия в это время идёт дальше.
+pub struct Draft {
+    /// Описание, блоки и состояние, где полей шагов ещё нет.
+    body: Vec<u8>,
+    /// Где в `body` их место.
+    at: usize,
+    trails: Trails,
+}
+fn bytes(v: &impl Serialize) -> Result<Vec<u8>, Error> {
+    postcard::to_stdvec(v).map_err(|e| Error::Broken(e.to_string()))
+}
+impl Draft {
+    /// blocks — что добавили разум улья и клиент.
+    pub fn new(g: &Game, meta: &Meta, blocks: &Blocks) -> Result<Self, Error> {
+        let s = State::bare(g)?;
+        // Перед полями шагов лежат эти поля `State`, по порядку.
+        let at = bytes(&(meta, blocks, s.gen_version, &s.origin, s.rules, &s.players, &s.horde))?.len();
+        Ok(Draft { body: bytes(&(meta, blocks, &s))?, at, trails: g.horde.trails(&g.c.w, &g.nav) })
+    }
+    /// Файл сохранения.
+    pub fn file(self) -> Result<Vec<u8>, Error> {
+        let flows = bytes(&self.trails.flows())?;
+        // Пустой список — один байт.
+        debug_assert_eq!(self.body[self.at], 0);
+        Ok(seal([&self.body[..self.at], &flows, &self.body[self.at + 1..]].concat()))
+    }
+}
+/// Партия в байтах файла сразу.
 pub fn pack(g: &Game, meta: &Meta, blocks: &Blocks) -> Result<Vec<u8>, Error> {
-    let body = postcard::to_stdvec(&(meta, blocks, State::new(g)?)).map_err(|e| Error::Broken(e.to_string()))?;
+    Draft::new(g, meta, blocks)?.file()
+}
+fn seal(body: Vec<u8>) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEAD + body.len());
     out.extend(MAGIC);
     out.extend(VERSION.to_le_bytes());
     out.extend(print().to_le_bytes());
     out.extend(sum(&body).to_le_bytes());
     out.extend(body);
-    Ok(out)
+    out
 }
 
 /// Проверенное содержимое файла.

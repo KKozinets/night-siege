@@ -38,7 +38,7 @@ impl Horde {
         if whole {
             let field = match (b.mode, b.target) {
                 (Mode::Chase, Some(k)) => self.chase.get(k).map(|c| &c.field),
-                (Mode::Duty, _) if b.want.is_some() => self.groups.get(b.group).map(|g| &g.flow),
+                (Mode::Duty, _) if b.want.is_some() => self.groups.get(b.group).map(|g| &*g.flow),
                 _ => None,
             };
             if let Some(field) = field {

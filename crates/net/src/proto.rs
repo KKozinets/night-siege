@@ -3,6 +3,7 @@
 //! Пакет: «NS», версия протокола (2 байта), дальше `Packet` в записи postcard. Всё, что пришло
 //! из сети, недоверенное: длина пакета и сообщений ограничена, числа проверяются здесь, а углы и
 //! вектор движения передаются целыми, поэтому NaN и бесконечность в ввод попасть не могут.
+use crate::far::Fail;
 pub use citygen::GEN;
 use serde::{Deserialize, Serialize};
 use sim::{Act, Air, BREEDS, Blow, Breed, Drop, Fire, Health, Input, Item, Job, MAX_PLAYERS, Pile, Player, Rules, Setup, Size, Sleep, StoryView, Summary, Takeoff, Trap};
@@ -93,10 +94,13 @@ pub enum Why {
     Left,
     Crashed,
     Start,
+    /// По коду через интернет не войти. Сервер такого не шлёт: до него дело не дошло.
+    Code(Fail),
 }
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
+            Why::Code(why) => return why.fmt(f),
             Why::Version => "Разные версии игры. Обновите игру у всех до одной версии",
             Why::Generator => "Разные версии генератора города. Обновите игру у всех до одной версии",
             Why::Rules => "У вас другие данные игры (файлы data/*.ron). Поставьте такую же версию, как у создателя",

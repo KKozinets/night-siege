@@ -9,12 +9,14 @@ use crate::{
     ui::*,
 };
 use bevy::{
+    clipboard::Clipboard,
     input_focus::{FocusCause, InputFocus, tab_navigation::TabIndex},
     prelude::*,
     text::{EditableText, EditableTextFilter, FontWeight, TextCursorStyle, TextEdit},
     ui::{InteractionDisabled, UiGlobalTransform},
     ui_widgets::TextInput,
 };
+use net::far::{Code, Door};
 use net::{Client, Finder, Found, Hosting, MAX_PLAYERS, Member, News, Ticket};
 use save::{Meta, Shelf};
 use sim::{Input, Rules, Setup};
@@ -54,6 +56,10 @@ pub struct Lobby {
     shelf: Shelf,
     /// Что сервер на этом компьютере говорит создателю.
     pub report: Shared,
+    /// Ссылка скопирована: сколько секунд об этом ещё говорить.
+    copied: f32,
+    /// Вход через интернет для проверочных снимков.
+    pub posed: Option<Door>,
 }
 
 fn file(name: &str) -> PathBuf {
@@ -81,7 +87,7 @@ impl Lobby {
     pub fn new() -> Self {
         let name = std::fs::read_to_string(file("name.txt")).ok().or_else(|| std::env::var("USERNAME").ok()).unwrap_or_default();
         let ticket = std::fs::read_to_string(file("ticket.txt")).ok().and_then(|t| t.parse().ok());
-        Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, shelf: Shelf::default(), report: default() }
+        Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.trim().chars().take(24).collect(), id: identity(), told: None, news: String::new(), ticket, shelf: Shelf::default(), report: default(), copied: 0.0, posed: None }
     }
     fn begin(&mut self, c: std::io::Result<Client>, solo: bool) -> Result<(), String> {
         // Прошлая связь закрывается раньше, чем начнётся новая.
@@ -113,6 +119,34 @@ impl Lobby {
     pub fn join(&mut self, addr: SocketAddr) -> Result<(), String> {
         self.guest();
         self.begin(Client::join(addr, &self.name, Rules::standard()), false)
+    }
+    /// Войти по коду, который прислал создатель.
+    fn call(&mut self, code: &Code) -> Result<(), String> {
+        self.guest();
+        self.begin(Client::call(code, &self.name, Rules::standard()), false)
+    }
+    /// Попросить код для друга из другой сети.
+    pub fn invite(&self) {
+        if let Some(c) = &self.client {
+            c.invite();
+        }
+    }
+    pub fn door(&self) -> Door {
+        self.posed.clone().unwrap_or_else(|| self.client.as_ref().map_or(Door::Shut, Client::door))
+    }
+    /// Записать партию, которую держим, не выходя из неё.
+    pub fn save(&self) {
+        keeper::lock(&self.report).ask = true;
+    }
+    /// Скопировать ссылку для друга.
+    pub fn copy(&mut self, door: &Door, clip: &mut Clipboard) {
+        if let Door::Open(c) | Door::Lost(c) = door {
+            let link = c.link();
+            // На телефоне буфер обмена есть только у `Game.java`.
+            if crate::touch::copy(&link) || clip.set_text(link).is_ok() {
+                self.copied = 3.0;
+            }
+        }
     }
     /// Чужую партию хранит её создатель: слова своего сервера о прошлой партии к ней не относятся.
     fn guest(&self) {
@@ -192,7 +226,11 @@ pub fn drive(mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, time: Res<Time<Real>>
     match now {
         net::Phase::Lost(why) => {
             // Почему не началась одиночная партия, сказано в новостях: лобби у неё нет.
-            menu.error = Some(if why == net::Why::Start { std::mem::take(&mut l.news) } else { why.to_string() });
+            menu.error = Some(match why {
+                net::Why::Start => std::mem::take(&mut l.news),
+                net::Why::Silent if c.far().is_some() => "Создатель не отвечает. Проверьте интернет у себя и у него и войдите ещё раз".into(),
+                _ => why.to_string(),
+            });
             menu.page = if !l.solo { Page::Net } else if l.loaded { Page::Saves } else { Page::New };
             l.client = None;
             if *phase.get() == Phase::Loading {
@@ -322,8 +360,8 @@ pub struct Notice;
 fn field(p: &mut ChildSpawnerCommands, f: &Fonts, what: Field, value: &str, width: f32) {
     let (most, allow): (usize, fn(char) -> bool) = match what {
         Field::Name => (24, |c| !c.is_control()),
-        // Поле берёт что угодно, а лишнее убирает `address`: иначе вставка с пробелом на конце пропала бы целиком.
-        Field::Address => (200, |_| true),
+        // Поле берёт что угодно, а лишнее убирает `neat`: иначе вставка с пробелом на конце пропала бы целиком.
+        Field::Address => (400, |_| true),
     };
     p.spawn((
         what,
@@ -348,7 +386,7 @@ fn line(p: &mut ChildSpawnerCommands, f: &Fonts, name: &str, fill: impl FnOnce(&
         fill(p);
     });
 }
-const HELP: &str = "Если лобби само не появилось. Создатель видит свой адрес у себя в лобби, например 192.168.1.5";
+const HELP: &str = "Код присылает создатель, по нему входят через интернет. Если вы в одной сети, а в списке пусто, введите адрес из его лобби";
 
 /// Страница поиска.
 pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
@@ -361,13 +399,13 @@ pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
         line(p, f, "Лобби рядом", |p| {
             p.spawn((Body::List, Node { min_height: px(220), ..column(18.0) }));
         });
-        line(p, f, "Адрес создателя", |p| {
+        line(p, f, "Код друга", |p| {
             p.spawn(column(12.0)).with_children(|p| {
                 p.spawn(row(32.0)).with_children(|p| {
-                    field(p, f, Field::Address, "", 280.0);
-                    p.spawn(item(f, "Найти", 32.0, Press::Ask));
+                    field(p, f, Field::Address, "", 660.0);
+                    p.spawn(item(f, "Войти", 32.0, Press::Ask));
                 });
-                p.spawn(text(f, HELP, TEXT, DIM));
+                p.spawn((text(f, HELP, TEXT, DIM), Node { max_width: px(900), ..default() }));
             });
         });
     });
@@ -390,12 +428,12 @@ fn search_by_hand(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), width: px(604), ..at(f.left(), f.body() - 8.0) }).with_children(|p| {
         p.spawn(text(f, "Ваше имя", TEXT, DIM));
         field(p, f, Field::Name, &l.name, 568.0);
-        p.spawn((text(f, "Адрес создателя", TEXT, DIM), Node { margin: UiRect::top(px(6)), ..default() }));
-        p.spawn(row(32.0)).with_children(|p| {
-            field(p, f, Field::Address, "", 420.0);
-            p.spawn(item(f, "Найти", 36.0, Press::Ask));
+        p.spawn((text(f, "Код друга", TEXT, DIM), Node { margin: UiRect::top(px(6)), ..default() }));
+        field(p, f, Field::Address, "", 568.0);
+        p.spawn(row(48.0)).with_children(|p| {
+            p.spawn(item(f, "Вставить", 36.0, Press::Paste));
+            p.spawn(item(f, "Войти", 36.0, Press::Ask));
         });
-        digits(p, f, true);
         // Ответ сервера важнее пояснения, поэтому стоит выше.
         p.spawn((Notice, text(f, "", TEXT, ALARM), Node { margin: UiRect::top(px(6)), ..default() }));
         p.spawn(text(f, HELP, TEXT, DIM));
@@ -434,6 +472,9 @@ struct Shown {
     start: bool,
     /// Последняя сохранённая партия по сети.
     kept: Option<Meta>,
+    /// Вход через интернет и только что скопированная ссылка.
+    door: Door,
+    copied: bool,
     page: Page,
     /// Экран меню собран заново.
     root: Option<Entity>,
@@ -481,6 +522,7 @@ fn write(
         Some(e) => (e.clone(), ALARM),
         None if menu.page == Page::Lobby => (l.news.clone(), BONE),
         None => (match (c.map(Client::phase), &l.asked) {
+            (Some(net::Phase::Joining), _) if c.is_some_and(|c| c.far().is_some()) => "Связываемся с создателем через интернет".into(),
             (Some(net::Phase::Joining), _) => "Заходим в лобби".into(),
             (_, Some((a, _))) => format!("Спрашиваем {a}"),
             _ => l.answer.clone(),
@@ -494,6 +536,7 @@ fn write(
         show(&mut n, choose);
     }
     let kept = menu.latest(true).map(|s| s.1);
+    l.copied = (l.copied - time.delta_secs()).max(0.0);
     for (b, mut n) in &mut terms {
         match b {
             Body::Terms => show(&mut n, !choose),
@@ -510,6 +553,8 @@ fn write(
         terms: c.map(|c| *c.setup()),
         start: c.is_some_and(Client::can_start),
         kept,
+        door: l.door(),
+        copied: l.copied > 0.0,
         page: menu.page,
         root: bodies.iter().find(|b| *b.1 == Body::List).map(|b| b.0),
     };
@@ -593,18 +638,48 @@ fn mates(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
         });
     }
     if host {
+        outside(p, f, s);
+        // На телефоне место одно на двоих: код нужнее.
+        if f.touch && s.door != Door::Shut {
+            return;
+        }
         let all = net::addresses();
-        p.spawn(Node { margin: UiRect::top(px(f.pick(30.0, 14.0))), ..column(f.pick(8.0, 2.0)) }).with_children(|p| {
+        p.spawn(Node { margin: UiRect::top(px(f.pick(22.0, 6.0))), ..column(f.pick(8.0, 2.0)) }).with_children(|p| {
             p.spawn(text(f, "Друзья в вашей сети увидят лобби сами. Если нет, пусть введут адрес:", TEXT, DIM));
             if all.is_empty() {
                 p.spawn(text(f, f.pick("Этот компьютер не подключён к сети", "Телефон не подключён к сети"), TEXT, ALARM));
             }
             // Лишние адреса дают виртуальные карты; домашний стоит первым.
-            for a in all.iter().take(f.pick(3, 2)) {
+            for a in all.iter().take(f.pick(2, 1)) {
                 p.spawn(stencil(f, a.to_string(), 32.0, 400, BONE));
             }
         });
     }
+}
+
+/// Код для друга из другой сети.
+fn outside(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown) {
+    p.spawn(Node { margin: UiRect::top(px(f.pick(26.0, 8.0))), ..column(f.pick(8.0, 2.0)) }).with_children(|p| match &s.door {
+        Door::Shut => {
+            p.spawn(item(f, "Позвать через интернет", 32.0, Press::Invite));
+        }
+        Door::Opening => {
+            p.spawn(text(f, "Просим код у Cloudflare", TEXT, BONE));
+        }
+        Door::Open(c) | Door::Lost(c) => {
+            p.spawn(text(f, "Код для друга через интернет:", TEXT, DIM));
+            p.spawn(head(f, c.to_string(), 30.0, 400, BONE));
+            if matches!(s.door, Door::Lost(_)) {
+                p.spawn(text(f, "Связь с Cloudflare пропала, восстанавливаем", TEXT, ALARM));
+            } else {
+                p.spawn(item(f, if s.copied { "Ссылка скопирована" } else { "Скопировать ссылку" }, 32.0, Press::Copy));
+            }
+        }
+        Door::Broken(why) => {
+            p.spawn(text(f, why.clone(), TEXT, ALARM));
+            p.spawn(item(f, "Попросить код ещё раз", 32.0, Press::Invite));
+        }
+    });
 }
 
 /// Настройки, на которые соглашается гость.
@@ -650,6 +725,41 @@ fn doors(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Shown, host: bool) {
 fn address(s: &str) -> String {
     let dots = s.chars().map(|c| if matches!(c, ',' | 'ю' | 'Ю') { '.' } else { c });
     dots.skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').take(15).collect()
+}
+
+/// Что ввели в поле «Код друга».
+#[derive(Debug, PartialEq)]
+enum Entry {
+    Address(String),
+    Code(Code),
+}
+fn entry(s: &str) -> Result<Entry, String> {
+    if s.trim().is_empty() {
+        return Err("Введите код, который прислал создатель".into());
+    }
+    let near = address(s);
+    // Номер с точками бывает и в сообщении вокруг ссылки, поэтому слова решают раньше.
+    if s.contains(net::far::DOMAIN) || near.parse::<std::net::Ipv4Addr>().is_err() {
+        return latin(s).parse().map(Entry::Code);
+    }
+    Ok(Entry::Address(near))
+}
+/// Код, набранный на русской раскладке теми же клавишами.
+fn latin(s: &str) -> String {
+    const RU: &str = "йцукенгшщзфывапролдячсмить";
+    const EN: &str = "qwertyuiopasdfghjklzxcvbnm";
+    if s.chars().any(|c| c.is_ascii_alphabetic()) {
+        return s.into();
+    }
+    s.to_lowercase().chars().map(|c| RU.chars().position(|r| r == c).and_then(|k| EN.chars().nth(k)).unwrap_or(c)).collect()
+}
+/// Каким показать введённое: от вставленного сообщения остаётся код, от адреса — числа. То, что ещё набирают, не трогаем.
+fn neat(s: &str) -> String {
+    if s.contains(net::far::DOMAIN) {
+        return s.parse::<Code>().map_or_else(|_| s.into(), |c| c.to_string());
+    }
+    let near = |c: char| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '.' | ',' | ':' | 'ю' | 'Ю');
+    if s.chars().all(near) { address(s) } else { s.trim_start().into() }
 }
 
 /// Клавиатура идёт в поле, пока открыт поиск: сразу в адрес, Tab переводит в соседнее поле.
@@ -713,7 +823,7 @@ fn typing(mut l: ResMut<Lobby>, focus: Res<InputFocus>, mut all: Query<(Entity, 
     for (e, what, mut t, mut border) in &mut all {
         border.set_if_neq(BorderColor::all(if focus.get() == Some(e) { RUST } else { DIM }));
         if *what == Field::Address {
-            let (v, clean) = (t.value().to_string(), address(&t.value().to_string()));
+            let (v, clean) = (t.value().to_string(), neat(&t.value().to_string()));
             if v != clean {
                 t.queue_edit(TextEdit::SelectAll);
                 t.queue_edit(if clean.is_empty() { TextEdit::Backspace } else { TextEdit::Insert(clean.as_str().into()) });
@@ -733,25 +843,47 @@ pub fn save_name(l: &Lobby) {
     keep("name.txt", l.name.trim());
 }
 
-/// Enter в поле адреса и пункт «Найти».
+/// Enter в поле кода и пункт «Войти».
 #[derive(Event)]
 pub struct Seek;
 fn seek(_: On<Seek>, fonts: Res<Fonts>, mut l: ResMut<Lobby>, mut menu: ResMut<Menu>, mut focus: ResMut<InputFocus>, all: Query<(Entity, &Field, &EditableText)>) {
     if let Some((e, _, t)) = all.iter().find(|f| *f.1 == Field::Address) {
-        menu.error = l.ask(&address(&t.value().to_string())).err();
-        // Щелчок по «Найти» забирает клавиатуру, а ошибку в адресе исправляют сразу. На телефоне фокус закрыл бы ответ клавиатурой.
+        let r = entry(&t.value().to_string());
+        // Пока один вход идёт, второй его не обрывает.
+        menu.error = match r {
+            _ if l.client.is_some() => None,
+            Ok(Entry::Address(a)) => l.ask(&a).err(),
+            Ok(Entry::Code(c)) => {
+                save_name(&l);
+                l.call(&c).err()
+            }
+            Err(e) => Some(e),
+        };
+        // Щелчок по «Войти» забирает клавиатуру, а ошибку в адресе исправляют сразу. На телефоне фокус закрыл бы ответ клавиатурой.
         if !fonts.touch {
             focus.set(e, FocusCause::Navigated);
         }
     }
 }
-/// Цифра с экранной клавиатуры в конец адреса, None стирает последнюю.
+/// Заменить поле кода тем, что скопировали в другой программе. На телефоне буфер приходит письмом от `Game.java`.
 #[derive(Event)]
-pub struct Digit(pub Option<char>);
-fn digit(e: On<Digit>, mut all: Query<(&Field, &mut EditableText)>) {
+pub struct Paste;
+fn paste(_: On<Paste>, mut all: Query<(&Field, &mut EditableText)>, mut clip: Option<ResMut<Clipboard>>) {
+    if crate::touch::ask_clip() {
+        return;
+    }
+    let Some(Ok(s)) = clip.as_mut().and_then(|c| c.fetch_text().poll_result()) else { return };
+    fill(&s, &mut all);
+}
+fn fill(s: &str, all: &mut Query<(&Field, &mut EditableText)>) {
     for (_, mut t) in all.iter_mut().filter(|f| *f.0 == Field::Address) {
-        t.queue_edit(TextEdit::TextEnd(false));
-        t.queue_edit(e.0.map_or(TextEdit::Backspace, |c| TextEdit::Insert(c.to_string().as_str().into())));
+        t.queue_edit(TextEdit::SelectAll);
+        t.queue_edit(TextEdit::Insert(neat(s).as_str().into()));
+    }
+}
+fn clip(mut all: Query<(&Field, &mut EditableText)>) {
+    if let Some(s) = crate::touch::take_clip() {
+        fill(&s, &mut all);
     }
 }
 fn enter(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, focus: Res<InputFocus>, all: Query<&Field>) {
@@ -763,9 +895,9 @@ fn enter(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, focus: Res<Inp
 pub fn plugin(app: &mut App) {
     app.insert_resource(Lobby::new())
         .add_systems(OnEnter(Phase::Menu), back.before(crate::menu::open))
-        .add_systems(Update, (aim, (call, letters).chain().run_if(|f: Res<Fonts>| f.touch), typing, enter, write).chain().run_if(in_state(Phase::Menu)))
+        .add_systems(Update, (aim, (call, letters, clip).chain().run_if(|f: Res<Fonts>| f.touch), typing, enter, write).chain().run_if(in_state(Phase::Menu)))
         .add_observer(seek)
-        .add_observer(digit);
+        .add_observer(paste);
 }
 
 #[cfg(test)]
@@ -774,6 +906,25 @@ mod tests {
     use crate::keys::Action;
     use bevy::state::app::StatesPlugin;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn code_field_takes_codes_and_addresses() {
+        let code: Code = "bold-river-table-nine-k7m4qx".parse().unwrap();
+        for s in ["bold river table nine k7m4qx", "Заходи https://bold-river-table-nine.trycloudflare.com/k7m4qx", "ищдв-кшмук-ефиду-тшту-л7ь4йч"] {
+            assert_eq!(entry(s), Ok(Entry::Code(code.clone())), "{s:?}");
+        }
+        for s in ["192.168.1.5", " 192,168,1,5 ", "адрес: 192.168.1.5"] {
+            assert_eq!(entry(s), Ok(Entry::Address("192.168.1.5".into())), "{s:?}");
+        }
+        for s in ["", "привет", "192.168"] {
+            assert!(entry(s).is_err(), "{s:?}");
+        }
+        // Набираемое не меняется под пальцами, вставленное сводится к коду.
+        for (s, want) in [("bold-ri", "bold-ri"), ("192ю16", "192.16"), ("192.168.1.5:47800", "192.168.1.5"), ("жду: https://bold-river-table-nine.trycloudflare.com/k7m4qx", "bold-river-table-nine-k7m4qx")] {
+            assert_eq!(neat(s), want);
+            assert_eq!(neat(want), want);
+        }
+    }
 
     #[test]
     fn address_is_cleaned() {
@@ -916,7 +1067,7 @@ mod tests {
 
     /// Меню одного компьютера без окна: связь, лобби и загрузка, как в игре.
     fn computer(name: &str, id: u64, shelf: &Shelf) -> App {
-        let l = Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.into(), id, told: None, news: String::new(), ticket: None, shelf: shelf.clone(), report: default() };
+        let l = Lobby { client: None, solo: false, loaded: false, finder: None, asked: None, answer: String::new(), name: name.into(), id, told: None, news: String::new(), ticket: None, shelf: shelf.clone(), report: default(), copied: 0.0, posed: None };
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin)).insert_state(Phase::Menu).insert_resource(l).insert_resource(Menu::new(5)).add_systems(Update, drive);
         app
@@ -963,8 +1114,33 @@ mod tests {
         lobby(&mut all[0]).start();
         until(&mut all, "партия идёт", |a| a.iter().all(|a| playing(a) && client(a).view().time > 3.0));
         assert_eq!(all[1].world().resource::<Menu>().setup, setup, "гость видит номер города, который строится");
-        let was = client(&all[1]).view().me.p;
+        // Сохранили посреди игры: партия идёт дальше у обоих, а из этой записи её можно открыть.
         assert!(shelf.list().unwrap().is_empty());
+        let word = |a: &App| keeper::lock(&a.world().resource::<Lobby>().report).save.clone();
+        assert_eq!(word(&all[0]), keeper::Saved::Never);
+        let (then, spots) = (client(&all[0]).view().time, [0, 1].map(|k| client(&all[k]).view().me.p));
+        lobby(&mut all[0]).save();
+        until(&mut all, "партия записана", |a| matches!(word(&a[0]), keeper::Saved::At(_)));
+        assert_eq!(word(&all[0]).words(), "Сохранено только что");
+        let kept = dir.join("kept.nsave");
+        std::fs::copy(dir.join("save-1.nsave"), &kept).unwrap();
+        until(&mut all, "играют дальше", |a| a.iter().all(|a| playing(a) && client(a).view().time > then + 3.0));
+        assert_eq!(shelf.list().unwrap().len(), 2, "второй раз та же ячейка, рядом только наша копия");
+        let l = shelf.read("kept", Rules::standard()).unwrap();
+        assert!(l.game.time >= then && l.game.time < then + 2.0, "{} и {then}", l.game.time);
+        assert_eq!(l.meta.seats.iter().map(|s| (s.name.as_str(), s.id)).collect::<Vec<_>>(), [("Аня", 1), ("Боря", 2)]);
+        assert!((0..2).all(|k| (0..3).all(|i| (l.game.players[k].p[i] - spots[k][i]).abs() < 0.5)));
+        std::fs::remove_file(&kept).unwrap();
+        // Диск не пишет: создатель видит причину, партия не страдает.
+        let (home, aside) = (dir.join("save-1.nsave"), dir.join("aside"));
+        std::fs::rename(&home, &aside).unwrap();
+        std::fs::create_dir(&home).unwrap();
+        lobby(&mut all[0]).save();
+        until(&mut all, "сказано, почему не вышло", |a| matches!(word(&a[0]), keeper::Saved::Failed(_)));
+        assert!(word(&all[0]).words().starts_with("Не сохранилось. ") && all.iter().all(playing));
+        std::fs::remove_dir(&home).unwrap();
+        std::fs::rename(&aside, &home).unwrap();
+        let was = client(&all[1]).view().me.p;
         let t = Instant::now();
         lobby(&mut all[0]).leave();
         println!("выход с сохранением занял {:?}", t.elapsed());
@@ -979,6 +1155,8 @@ mod tests {
         meet(&mut all);
         until(&mut all, "все готовы", |a| client(&a[0]).can_start());
         let (file, away) = (dir.join(&slot).with_extension("nsave"), dir.join("away"));
+        // Прошлой записи тоже нет: иначе открылась бы она.
+        std::fs::remove_file(file.with_extension("nsave-old")).unwrap();
         std::fs::rename(&file, &away).unwrap();
         lobby(&mut all[0]).start();
         until(&mut all, "старт сорвался", |a| a[0].world().resource::<Lobby>().news.starts_with("Не удалось открыть"));

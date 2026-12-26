@@ -288,7 +288,7 @@ pub fn fields(p: &mut ChildSpawnerCommands, f: &Fonts, menu: &Menu) {
                     p.spawn(item(f, "Другой", SIZE, Press::Seed));
                 });
             });
-            digits(p, f, false);
+            digits(p, f);
             p.spawn(text(f, "С одним номером город тот же", TEXT, DIM));
         });
         return;

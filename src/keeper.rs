@@ -2,9 +2,10 @@
 //! Всё это живёт на сервере, гостям по сети о разуме не приходит ничего, кроме слов, которые говорят тела (U-13).
 use hive::Mind;
 use net::Hosting;
-use save::{AUTO_EVERY, Blocks, Meta, Records, Seat, Shelf, Slot};
+use save::{AUTO_EVERY, Blocks, Draft, Meta, Records, Seat, Shelf, Slot};
 use sim::{End, Game, Mode, Rules, Setup, Summary};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 
 /// На таком расстоянии слышно, что говорят тела.
 pub const EARSHOT: f32 = 30.0;
@@ -20,8 +21,7 @@ pub fn saves() -> Vec<Slot> {
 }
 /// Когда сохранено, словами. at — секунды с начала 1970 года.
 pub fn ago(at: u64) -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    match now.saturating_sub(at) / 60 {
+    match save::now().saturating_sub(at) / 60 {
         0..=1 => "сохранено только что".into(),
         n @ 2..=59 => format!("сохранено {n} мин назад"),
         n @ 60..=2879 => format!("сохранено {} ч назад", n / 60),
@@ -29,11 +29,36 @@ pub fn ago(at: u64) -> String {
     }
 }
 
+/// Последняя запись партии.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub enum Saved {
+    #[default]
+    Never,
+    /// Файл пишется.
+    Now,
+    /// Когда записано, секунды с начала 1970 года.
+    At(u64),
+    Failed(String),
+}
+impl Saved {
+    /// Строка для паузы.
+    pub fn words(&self) -> String {
+        match self {
+            Saved::Never => String::new(),
+            Saved::Now => "Сохраняю".into(),
+            Saved::At(t) => crate::session::capital(&ago(*t)),
+            Saved::Failed(e) => format!("Не сохранилось. {e}"),
+        }
+    }
+}
+
 /// Что видно создателю на паузе.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Report {
     /// Когда сохранено или почему не вышло.
-    pub save: String,
+    pub save: Saved,
+    /// Создатель нажал «Сохранить»: сервер запишет партию на ближайшем шаге.
+    pub ask: bool,
     /// Карта улья для отладки, см. `debug`.
     #[cfg(feature = "dev")]
     pub glass: crate::debug::Glass,
@@ -54,6 +79,17 @@ struct Desk {
     saved: f64,
     /// Ячейка этой партии. Свободная берётся при первой записи.
     slot: Option<String>,
+    /// Файл дописывает отдельный поток: партия с друзьями его не ждёт.
+    pen: Option<JoinHandle<()>>,
+}
+impl Desk {
+    /// Прошлая запись кончилась. wait — дождаться её.
+    fn free(&mut self, wait: bool) -> bool {
+        if let Some(p) = self.pen.take_if(|p| wait || p.is_finished()) {
+            _ = p.join();
+        }
+        self.pen.is_none()
+    }
 }
 
 /// Строка о городе и времени: ею подписано сохранение в списке. В сетевой партии ещё и с кем играли.
@@ -64,18 +100,28 @@ pub fn label(m: &Meta) -> String {
     if mates.is_empty() { city } else { format!("{city}, с вами {}", mates.join(", ")) }
 }
 
-fn write(g: &Game, seats: &[Seat], d: &mut Desk, shelf: &Shelf, report: &Shared) {
+/// Снять партию и отдать запись другому потоку. wait — дождаться файла: партию сейчас закроют.
+fn write(g: &Game, seats: &[Seat], d: &mut Desk, shelf: &Shelf, report: &Shared, wait: bool) {
     let mut blocks = Blocks::new();
     if let Some(m) = &d.mind {
         blocks.insert(BLOCK.into(), m.store());
     }
-    let slot = d.slot.get_or_insert_with(|| shelf.free());
-    let r = shelf.write(slot, g, "", seats, &blocks);
+    let slot = d.slot.get_or_insert_with(|| shelf.free()).clone();
     d.saved = g.lived;
-    lock(report).save = match r {
-        Ok(()) => "Партия сохранена".into(),
-        Err(e) => e.to_string(),
+    let draft = Draft::new(g, &Meta { seats: seats.to_vec(), ..Meta::new(g, "", save::now()) }, &blocks);
+    let (shelf, told) = (shelf.clone(), report.clone());
+    let work = move || {
+        let r = draft.and_then(Draft::file).and_then(|b| shelf.store(&slot, &b));
+        lock(&told).save = r.map_or_else(|e| Saved::Failed(e.to_string()), |()| Saved::At(save::now()));
     };
+    if wait {
+        return work();
+    }
+    lock(report).save = Saved::Now;
+    match std::thread::Builder::new().name("сохранение".into()).spawn(work) {
+        Ok(p) => d.pen = Some(p),
+        Err(e) => lock(report).save = Saved::Failed(e.to_string()),
+    }
 }
 
 /// Так в журнале начинаются слова улья. По ним же клиент узнаёт, что пора подать голос.
@@ -96,7 +142,7 @@ pub fn speak(g: &mut Game, v: &str) {
     }
 }
 
-/// Какую партию держать. Сохраняется и одиночная, и сетевая: раз в `AUTO_EVERY` секунд, на паузе и при выходе.
+/// Какую партию держать. Сохраняется и одиночная, и сетевая: раз в `AUTO_EVERY` секунд, на паузе, при выходе и когда попросили (`Report::ask`).
 /// `load` — ячейка и описание сохранения, с которого продолжаем.
 pub fn hosting(name: &str, setup: Setup, lan: bool, load: Option<(String, Meta)>, shelf: Shelf, report: &Shared) -> Hosting {
     *lock(report) = Report::default();
@@ -126,10 +172,15 @@ pub fn hosting(name: &str, setup: Setup, lan: bool, load: Option<(String, Meta)>
             if g.summary().is_some() {
                 // Конченую партию продолжать нечем.
                 if let Some(slot) = d.slot.take() {
+                    d.free(true);
                     _ = shelf.remove(&slot);
                 }
-            } else if stop || g.lived - d.saved > AUTO_EVERY {
-                write(g, seats, &mut d, &shelf, &report);
+                return;
+            }
+            let asked = lock(&report).ask;
+            if (stop || asked || g.lived - d.saved > AUTO_EVERY) && d.free(stop) {
+                lock(&report).ask = false;
+                write(g, seats, &mut d, &shelf, &report, stop);
             }
         })
     };

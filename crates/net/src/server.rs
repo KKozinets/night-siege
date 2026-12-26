@@ -1,5 +1,6 @@
 //! Сервер партии: лобби, постройка мира, 30 тиков в секунду, рассылка состояния.
 //! Живёт в своём потоке и всё решает сам; игроки присылают только ввод и просьбы.
+use crate::far::{Gate, GateWire};
 use crate::link::{HEAD, Link, TIMEOUT};
 use crate::proto::*;
 use crate::wire::{Pipe, Udp, Wire};
@@ -54,7 +55,7 @@ pub struct Resume {
     /// Прочитать партию. Ошибка — готовый текст для экрана. Зовётся ещё раз, если старт сорвался.
     pub open: Arc<dyn Fn(Rules) -> Result<Game, String> + Send + Sync>,
 }
-/// Хранит партию: вызывается после каждого шага, а с true — когда она встала (одиночная на паузе или сервер
+/// Хранит партию: вызывается каждый тик, даже если партия стоит, а с true — когда она встала (одиночная на паузе или сервер
 /// закрывается посреди игры) и сохранить надо сейчас. Места — чтобы после загрузки каждый получил своего человека.
 pub type Keep = Box<dyn FnMut(&Game, &[Seat], bool) + Send>;
 
@@ -113,6 +114,7 @@ pub struct Server {
     stats: Arc<Mutex<Stats>>,
     thread: Option<JoinHandle<()>>,
     port: u16,
+    gate: Gate,
 }
 impl Server {
     /// Сервер для локальной сети. Создатель партии — первый вошедший.
@@ -127,8 +129,10 @@ impl Server {
         if let Some(p) = here {
             wires.push(Box::new(p));
         }
-        let mut port = 0;
+        let (mut port, gate) = (0, Gate::default());
         if lan {
+            // Вход через интернет закрыт, пока создатель не попросит код. Последним стоит UDP: на него опирается `call`.
+            wires.push(Box::new(GateWire(gate.clone())));
             let udp = Udp::bind(hosting.port.map_or_else(|| find::PORTS.collect(), |p| vec![p]))?;
             port = udp.port()?;
             wires.push(Box::new(udp));
@@ -155,11 +159,15 @@ impl Server {
         host.vacate();
         let flag = stop.clone();
         let thread = std::thread::Builder::new().name("партия".into()).spawn(move || host.run(&flag))?;
-        Ok(Server { stop, stats, thread: Some(thread), port })
+        Ok(Server { stop, stats, thread: Some(thread), port, gate })
     }
     /// Порт UDP; 0 — сервер только для этой программы.
     pub fn port(&self) -> u16 {
         self.port
+    }
+    /// Вход через интернет: `open` просит код.
+    pub fn gate(&self) -> &Gate {
+        &self.gate
     }
     pub fn stats(&self) -> Stats {
         *self.stats.lock().unwrap_or_else(|e| e.into_inner())
@@ -840,9 +848,10 @@ impl Host {
                 Some(m) => m(&mut p.game),
                 None => p.game.events.clear(),
             }
-            if let Some(f) = &mut self.hosting.keep {
-                f(&p.game, &p.seats, false);
-            }
+        }
+        // Партия стоит, а сохранить её всё равно могут попросить.
+        if let Some(f) = &mut self.hosting.keep {
+            f(&p.game, &p.seats, false);
         }
         self.stats.step_avg = (self.stats.step_avg * self.stats.ticks + t0.elapsed()) / (self.stats.ticks + 1);
         p.news(&mut self.slots);

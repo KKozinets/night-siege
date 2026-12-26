@@ -149,7 +149,7 @@ fn block(c: Cell) -> V3 {
     [c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5]
 }
 /// Точки на борту самолёта с разных сторон.
-fn hull(g: &Game, n: usize) -> Vec<V3> {
+pub fn hull(g: &Game, n: usize) -> Vec<V3> {
     let open: Vec<Cell> = g.c.field.hull.iter().filter(|c| c[1] == G + 1 && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(x, z)| g.nav.at([c[0] + x, c[1], c[2] + z]).is_some())).copied().collect();
     (0..n).map(|k| block(open[(k * open.len() / n + open.len() / 9) % open.len()])).collect()
 }
@@ -280,7 +280,7 @@ fn story_same_thing_same_tick() {
     wait(&mut p.cs, "мотор слышат оба", |cs| cs.iter().all(|c| c.view().story.as_ref().is_some_and(|s| s.motor && s.stage == Stage::Siege)));
 }
 /// Полоса убрана так же, как руками.
-fn clear_strip(g: &mut Game) {
+pub fn clear_strip(g: &mut Game) {
     for i in 0..g.c.field.junk.len() {
         let r = g.c.field.junk[i].r;
         g.story.cleared[i] = true;

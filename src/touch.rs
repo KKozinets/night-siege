@@ -685,6 +685,26 @@ fn draw(
 fn mail() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(PathBuf::from).filter(|_| cfg!(target_os = "android"))
 }
+/// Положить текст в буфер обмена телефона. Ложь — это не телефон.
+pub fn copy(s: &str) -> bool {
+    post("copy", s)
+}
+/// Попросить, что в буфере обмена. Ответ заберёт `take_clip`.
+pub fn ask_clip() -> bool {
+    post("paste", "")
+}
+pub fn take_clip() -> Option<String> {
+    let p = mail()?.join("clip.txt");
+    let s = std::fs::read_to_string(&p).ok()?;
+    _ = std::fs::remove_file(p);
+    Some(s)
+}
+/// Письмо для `Game.java`. Появляется целиком: он узнаёт о нём по переименованию.
+fn post(what: &str, s: &str) -> bool {
+    let Some(m) = mail() else { return false };
+    let draft = m.join(format!("{what}.ask.tmp"));
+    std::fs::write(&draft, s).and_then(|()| std::fs::rename(&draft, m.join(format!("{what}.ask")))).is_ok()
+}
 /// Числа выреза из файла: слева, сверху, справа, снизу, точки экрана.
 fn edges(s: &str) -> Option<[f32; 4]> {
     s.split_whitespace().map(|v| v.parse().ok()).collect::<Option<Vec<f32>>>()?.try_into().ok()

@@ -1,7 +1,7 @@
 //! Что нужно сохранению от улья сверх обычного `Serialize`: большие поля шагов в коротком виде.
 use crate::{pack::toll, path::leads, *};
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Клеток в куске, который пропускается сразу.
 const PART: usize = 4096;
@@ -46,13 +46,34 @@ impl Bits {
     }
 }
 
+/// Поле шагов одной стаи: чем оно записано у неё самой.
+struct Way<'a> {
+    flow: &'a [u16],
+    wave: &'a VecDeque<u32>,
+    done: u32,
+}
+/// Снимок города и полей шагов. Большие таблицы у него с партией общие, поэтому снять его быстро, а короткий вид по нему
+/// считает другой поток, пока партия идёт дальше.
+pub struct Trails {
+    w: World,
+    nav: Nav,
+    all: Vec<(Arc<Vec<u16>>, VecDeque<u32>, u32)>,
+}
+impl Trails {
+    /// Поля шагов всех стай для сохранения, по номеру стаи.
+    pub fn flows(&self) -> Vec<Option<Flow>> {
+        let ground = Ground::new(&self.w, &self.nav);
+        spread(self.all.iter().map(|(flow, wave, done)| Way { flow, wave, done: *done }).collect(), |g| Flow::new(&g, &ground))
+    }
+}
+
 impl Flow {
-    fn new(g: &Group, ground: &Ground) -> Option<Self> {
-        if g.flow.is_empty() {
+    fn new(&Way { flow, wave, done }: &Way, ground: &Ground) -> Option<Self> {
+        if flow.is_empty() {
             return None;
         }
-        let (flow, nav) = (&g.flow[..], ground.nav);
-        let waits = Bits::new(flow.len(), g.wave.iter().copied());
+        let nav = ground.nav;
+        let waits = Bits::new(flow.len(), wave.iter().copied());
         let mut pins: Vec<(u32, u16)> = vec![];
         // Обход одной стаи занимает малую часть города, остальное пропускается целыми кусками.
         for (part, row) in flow.chunks(PART).enumerate().filter(|(_, row)| row.iter().any(|&v| v != FAR)) {
@@ -86,7 +107,7 @@ impl Flow {
         for p in &mut pins {
             (p.0, next) = (p.0 - next, p.0 + 1);
         }
-        Some(Flow { len: flow.len() as u32, done: g.done, pins, wave: g.wave.clone() })
+        Some(Flow { len: flow.len() as u32, done, pins, wave: wave.clone() })
     }
 
     /// Поле по опорам: от меньших шагов к большим, опоры не меняются.
@@ -161,10 +182,14 @@ fn spread<T: Send, R: Send>(jobs: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
 }
 
 impl Horde {
-    /// Поля шагов всех стай для сохранения, по номеру стаи.
+    /// Снять поля шагов всех стай, чтобы записать их потом.
+    pub fn trails(&self, w: &World, nav: &Nav) -> Trails {
+        Trails { w: w.clone(), nav: nav.clone(), all: self.groups.iter().map(|g| (g.flow.clone(), g.wave.clone(), g.done)).collect() }
+    }
+    /// Поля шагов всех стай сразу, без снимка.
     pub fn flows(&self, w: &World, nav: &Nav) -> Vec<Option<Flow>> {
         let ground = Ground::new(w, nav);
-        spread(self.groups.iter().collect(), |g| Flow::new(g, &ground))
+        spread(self.groups.iter().map(|g| Way { flow: &g.flow, wave: &g.wave, done: g.done }).collect(), |g| Flow::new(&g, &ground))
     }
 
     /// Вернуть поля шагов загруженному улью.
@@ -175,7 +200,8 @@ impl Horde {
         let ground = Ground::new(w, nav);
         let done = spread(flows, |f| f.map(|f| f.restore(&ground)).transpose());
         for (g, r) in self.groups.iter_mut().zip(done) {
-            (g.flow, g.wave, g.done) = r?.unwrap_or_default();
+            let (flow, wave, done) = r?.unwrap_or_default();
+            (g.flow, g.wave, g.done) = (Arc::new(flow), wave, done);
         }
         Ok(())
     }

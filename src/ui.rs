@@ -13,6 +13,7 @@ use crate::{
     settings::{Group, Knob, Settings, Tab},
 };
 use bevy::{
+    clipboard::Clipboard,
     input::mouse::{MouseScrollUnit, MouseWheel},
     picking::hover::Hovered,
     post_process::dof::{DepthOfField, DepthOfFieldMode},
@@ -126,6 +127,8 @@ pub enum Press {
     More,
     /// Подобрать графику под железо.
     Fit,
+    /// Записать партию с друзьями, не выходя из неё.
+    Save,
     /// Выйти в главное меню. Партию создателя при этом сохраняет сервер.
     Leave,
     /// К настройкам новой партии после итога.
@@ -137,6 +140,10 @@ pub enum Press {
     Host,
     Join(SocketAddr),
     Rejoin,
+    /// Попросить код для входа через интернет, скопировать ссылку, вставить её у гостя.
+    Invite,
+    Copy,
+    Paste,
     Ask,
     Ready,
     Go,
@@ -164,8 +171,8 @@ pub enum Press {
     Size(Size),
     Aim(sim::Aim),
     Seed,
-    /// Экранные цифры: в номер города или, если true, в адрес. None стирает.
-    Digit(Option<char>, bool),
+    /// Экранные цифры для номера города. None стирает.
+    Digit(Option<char>),
     Start,
     /// Последнее сохранение: true — партии по сети, false — на одного.
     Load(bool),
@@ -313,13 +320,13 @@ pub fn escape(p: &mut ChildSpawnerCommands, f: &Fonts, what: &str) {
         });
     }
 }
-/// Цифры для телефона, по шесть в ряд. `address` — набирают адрес, а не номер города.
-pub fn digits(p: &mut ChildSpawnerCommands, f: &Fonts, address: bool) {
+/// Цифры номера города для телефона, по шесть в ряд.
+pub fn digits(p: &mut ChildSpawnerCommands, f: &Fonts) {
     const GAP: f32 = 8.0;
     p.spawn(Node { max_width: px(6.0 * (TAP + GAP) + 28.0), flex_wrap: FlexWrap::Wrap, row_gap: px(GAP), ..row(GAP) }).with_children(|p| {
-        for c in "1234567890.".chars().filter(|c| address || *c != '.').map(Some).chain([None]) {
+        for c in "1234567890".chars().map(Some).chain([None]) {
             let label = c.map_or("Стереть".into(), |c| c.to_string());
-            p.spawn(item(f, label, 32.0, Press::Digit(c, address))).insert(framed(Node { min_width: px(TAP), height: px(TAP), padding: UiRect::horizontal(px(12)), ..default() }));
+            p.spawn(item(f, label, 32.0, Press::Digit(c))).insert(framed(Node { min_width: px(TAP), height: px(TAP), padding: UiRect::horizontal(px(12)), ..default() }));
         }
     });
 }
@@ -342,7 +349,7 @@ fn tint(all: Query<(&Hovered, &Press, &Children, Has<Chosen>, Has<InteractionDis
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut screen: ResMut<Screen>, mut menu: ResMut<Menu>, mut c: ResMut<Controls>, mut l: ResMut<Lobby>, (mut set, mut quality, mut rebind): (ResMut<Settings>, ResMut<Quality>, ResMut<Rebind>), s: Option<ResMut<Session>>, mut next: ResMut<NextState<Phase>>, mut quit: MessageWriter<Quit>) {
+fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut screen: ResMut<Screen>, mut menu: ResMut<Menu>, mut c: ResMut<Controls>, mut l: ResMut<Lobby>, (mut set, mut quality, mut rebind, mut clip): (ResMut<Settings>, ResMut<Quality>, ResMut<Rebind>, Option<ResMut<Clipboard>>), s: Option<ResMut<Session>>, mut next: ResMut<NextState<Phase>>, mut quit: MessageWriter<Quit>) {
     // Новую клавишу выбирают и мышью: этот щелчок не для пунктов.
     let Some(p) = all.get(e.entity).ok().filter(|_| !rebind.busy()) else { return };
     match *p {
@@ -357,6 +364,7 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
             set.rebind(Keys::default());
         }
         Press::Graphic(o, by) => quality.shift(o, by),
+        Press::Save => l.save(),
         Press::Leave | Press::Again => {
             menu.shuffle();
             menu.page = if *p == Press::Again { Page::New } else { Page::Home };
@@ -375,6 +383,14 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
             menu.error = l.join(to).err();
         }
         Press::Rejoin => menu.error = l.rejoin().err(),
+        Press::Invite => l.invite(),
+        Press::Copy => {
+            let door = s.map_or_else(|| l.door(), |s| s.door());
+            if let Some(clip) = &mut clip {
+                l.copy(&door, clip);
+            }
+        }
+        Press::Paste => commands.trigger(crate::lobby::Paste),
         Press::Ask => commands.trigger(Seek),
         Press::Ready => l.ready(),
         Press::Go => l.start(),
@@ -396,8 +412,7 @@ fn pressed(e: On<Activate>, mut commands: Commands, all: Query<&Press>, mut scre
         Press::Size(s) => menu.setup.size = s,
         Press::Aim(a) => menu.setup.aim = a,
         Press::Seed => menu.shuffle(),
-        Press::Digit(c, true) => commands.trigger(crate::lobby::Digit(c)),
-        Press::Digit(c, false) => menu.type_in(c.and_then(|c| c.to_digit(10)).map(u64::from)),
+        Press::Digit(c) => menu.type_in(c.and_then(|c| c.to_digit(10)).map(u64::from)),
         Press::Start => next.set(Phase::Loading),
         Press::Load(lan) => {
             if let Some(s) = menu.latest(lan) {

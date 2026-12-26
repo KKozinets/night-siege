@@ -30,8 +30,10 @@
 //! а поиск лобби, выдачу мест и возвращение в партию всё равно писать самим.
 //! Здесь надёжный поток едет в тех же пакетах, что ввод и снимки (`link`, около 150 строк):
 //! 30 пакетов в секунду идут всегда, поэтому потерянное просто попадает в следующий пакет.
-//! Шифрования нет: игра рассчитана на домашнюю сеть. Для интернета его надо добавить (или взять quinn).
+//! В домашней сети шифрования нет. Игра через интернет (`far`) — ещё один провод под тем же протоколом, и он
+//! шифрует всё: туннель Cloudflare идёт поверх TLS, прямой путь закрыт своим ключом.
 mod client;
+pub mod far;
 mod find;
 mod link;
 mod proto;
@@ -41,7 +43,7 @@ mod server;
 mod tests;
 mod wire;
 
-pub use client::{BodyView, Client, Flying, Mate, News, Phase, Ticket, Traffic, View};
+pub use client::{BodyView, Client, Flying, Mate, News, Phase, Place, Ticket, Traffic, View};
 pub use find::{Finder, Found, addresses};
 pub use proto::{GEN, Member, PROTO, Why, random};
 pub use puppet::{Medic, Puppet};

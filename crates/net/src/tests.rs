@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use world::*;
 
+mod road;
 mod story;
 
 const WAIT: f32 = 60.0;
@@ -458,7 +459,7 @@ fn list_is_shared() {
     let ticket: Ticket = cs[1].ticket().unwrap().to_string().parse().unwrap();
     cs.pop();
     wait(&mut cs, "вещь осталась в городе", |cs| cs[0].view().story.as_ref().is_some_and(|v| v.held.len() == 1 && v.marks.iter().any(|m| m.0 == citygen::Need::Battery && dist(mid(m.1), mid(spots[1])) < 3.0)));
-    cs.push(Client::over(udp(), ticket.addr, "Боря", Rules::standard(), Some(ticket.token)));
+    cs.push(Client::over(udp(), ticket.near().unwrap(), "Боря", Rules::standard(), Some(ticket.token)));
     wait(&mut cs, "вернулся к тому же списку", |cs| cs[1].phase() == Phase::Playing && cs[1].view().story.is_some() && cs[1].view().story == cs[0].view().story);
     assert!(cs[1].view().me.journal.first().is_some_and(|n| n.0 == letter));
 }
@@ -487,7 +488,7 @@ fn drop_and_return() {
     spin(&mut cs, 1.0, still, |_| false);
     assert!(cs[0].view().time > t + 0.5, "партия идёт без ушедшего");
     let cut = Arc::new(AtomicBool::new(false));
-    cs.push(Client::over(Box::new(Cut(udp(), cut.clone())), ticket.addr, "Боря", Rules::standard(), Some(ticket.token)));
+    cs.push(Client::over(Box::new(Cut(udp(), cut.clone())), ticket.near().unwrap(), "Боря", Rules::standard(), Some(ticket.token)));
     let back = |cs: &mut [Client]| {
         let v = cs[1].view();
         cs[1].phase() == Phase::Playing && v.k == k && v.me.has(Item::Can) == 7 && v.me.journal.len() == 2 && v.time > 0.0
@@ -1525,6 +1526,6 @@ fn story_is_one_for_all() {
     cs.pop();
     inside.ask(|g| (0..6).for_each(|i| g.story.cleared[i] = true));
     wait(&mut cs, "уборка видна", |cs| cs.iter().all(|c| c.view().story.as_ref().is_some_and(|v| v.cleared[5])));
-    cs.push(Client::over(udp(), ticket.addr, "Вера", Rules::standard(), Some(ticket.token)));
+    cs.push(Client::over(udp(), ticket.near().unwrap(), "Вера", Rules::standard(), Some(ticket.token)));
     wait(&mut cs, "вернувшаяся видит то же", |cs| cs[2].phase() == Phase::Playing && cs[2].view().story == cs[0].view().story);
 }

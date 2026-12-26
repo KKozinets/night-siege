@@ -31,7 +31,7 @@ pub use path::{around, ledge};
 pub use peek::Whisper;
 pub use plan::{Gate, Lamp, Plan, Stage};
 use plan::{Flee, Role};
-pub use save::Flow;
+pub use save::{Flow, Trails};
 pub use sleep::Sleeper;
 pub use ways::{Exit, gate, gates, lurk, outdoor, stair, ways};
 pub use tuning::{BREEDS, Breed, Breeds, Eyes, Growth, Lair, Make, Pace, Reflex, Tuning};
