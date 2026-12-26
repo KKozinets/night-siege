@@ -1,5 +1,6 @@
 //! Мебель вблизи: у каждого предмета несколько видов, выбор по комнате и по координатам.
-//! Издали её заменяют простые бруски из `blocks::shape`.
+//! Издали та же мебель лепится реже (`kit::Grade::Far`): очертания и краски те же, поэтому на подходе ничего не подменяется.
+//! Простые бруски из `blocks::shape` остались только плиткам дальнего города.
 use crate::blocks::{L, TURNS, add, braced, facing, full};
 use crate::decor::{Style, Use, hash, paint::*};
 use crate::kit::*;
@@ -82,7 +83,7 @@ pub fn redone(b: B) -> bool {
 }
 
 /// Мебель в клетке. Кровать и ванна рисуются целиком из клетки изголовья, шкаф и холодильник — из нижней.
-pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, mark: Mark, fine: bool) -> Vec<Quad> {
+pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, mark: Mark, grade: Grade) -> Vec<Quad> {
     let kind = room.map_or(Use::Public, |r| r.kind);
     // Одно число на комнату, чтобы гарнитур был один, и своё у каждой вещи.
     let set = room.map_or(0, |r| r.key) >> 7;
@@ -93,7 +94,7 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
     if below && matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Prop | B::Mail) {
         return vec![];
     }
-    let mut k = Kit { fine, ..Kit::new(0) };
+    let mut k = Kit::graded(0, grade);
     match b {
         B::Bed => match lying(c, b, get) {
             Lie::Head(turn) => {
@@ -2014,7 +2015,10 @@ fn stair(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B) {
     };
     // Прошлая клетка марша кончается на 0,2 ниже этой: без хвоста вниз между клетками видно насквозь.
     let (y, z) = if first { (0.0, 0.2) } else { (-0.2, 0.0) };
-    k.flat([[0.0, y, z], [1.0, y, z], [1.0, 0.8, 1.0], [0.0, 0.8, 1.0]], [0.0, -1.0, 1.0], ink);
+    // Низ косой доски рисует она сама.
+    let edge = |s: usize| if twin[s] { 0.0 } else { board };
+    let (a, b) = (edge(1), 1.0 - edge(0));
+    k.flat([[a, y, z], [b, y, z], [b, 0.8, 1.0], [a, 0.8, 1.0]], [0.0, -1.0, 1.0], ink);
     // Торец верхней ступени.
     if last && !full(get(add(c, ahead))) {
         k.sheet([0.0, 0.8], [1.0, 1.0], 1.0, riser);
@@ -2116,7 +2120,7 @@ mod tests {
                             B::Air
                         }
                     };
-                    for v in [false, true].map(|fine| furnish(b, at, &get, room.as_ref(), Mark::Shut, fine)) {
+                    for v in [Grade::STREET, Grade::ROOM, Grade::Plain, Grade::Rich].map(|g| furnish(b, at, &get, room.as_ref(), Mark::Shut, g)) {
                         assert!(!v.is_empty(), "{b:?} пропал");
                         for p in v.iter().flat_map(|q| q.at) {
                             let long = matches!(b, B::Bed | B::Bath);
@@ -2128,6 +2132,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Издали стоит та же вещь, что вблизи: те же края и те же краски на тех же местах. Иначе на подходе видна подмена.
+    #[test]
+    fn far_furniture_is_the_same() {
+        let (mut plain, mut few) = (0, 0);
+        for b in ALL.into_iter().chain(pieces::ALL) {
+            for room in rooms() {
+                for i in 0..4 {
+                    let at = [i * 7, 9, i * 5];
+                    let get = |c: Cell| if c == [at[0], at[1], at[2] - 1] { B::Brick } else if c == at || matches!(b, B::Bed | B::Bath) && c == add(at, [0, 0, 1]) || pieces::wide(b) && c == add(at, [1, 0, 0]) || b.high() && c == add(at, [0, 1, 0]) { b } else { B::Air };
+                    for mark in [Mark::Shut, Mark::Empty] {
+                        let [street, far, near] = [Grade::STREET, Grade::ROOM, Grade::Plain].map(|g| furnish(b, at, &get, room.as_ref(), mark, g));
+                        assert!(street.len() <= far.len() && far.len() <= near.len(), "{b:?}");
+                        (plain, few) = (plain + near.len(), few + street.len());
+                        // С каждой из шести сторон: где край и сколько какой краски видно.
+                        let edge = |v: &[Quad], a: usize, s: f32| v.iter().flat_map(|q| q.at).map(|p| p[a] * s).fold(f32::MIN, f32::max);
+                        for (a, s) in (0..3).flat_map(|a| [(a, 1.0), (a, -1.0)]) {
+                            let d = [&far, &street].map(|v| (edge(&near, a, s) - edge(v, a, s)).abs());
+                            // С 12 и с 36 м это один и тот же угол зрения: пропадает только мелочь тоньше точки экрана.
+                            assert!(d[0] < 0.08 && d[1] < 0.25, "{b:?} {mark:?} {:?}: край {a} сдвинулся на {d:?}", room.as_ref().map(|r| r.owner));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(few * 2 < plain, "издали граней {few} из {plain}");
     }
 
     /// Обысканный ящик не похож на закрытый, дверцы не лезут к соседям сбоку и далеко в проход,
@@ -2151,9 +2182,9 @@ mod tests {
                                 B::Air
                             }
                         };
-                        let shut = furnish(b, at, &get, room.as_ref(), Mark::Shut, false);
+                        let shut = furnish(b, at, &get, room.as_ref(), Mark::Shut, Grade::Plain);
                         for mark in [Mark::Empty, Mark::Kept, Mark::Bare] {
-                            let v = furnish(b, at, &get, room.as_ref(), mark, false);
+                            let v = furnish(b, at, &get, room.as_ref(), mark, Grade::Plain);
                             assert!(v != shut, "{b:?} {mark:?} {:?} выглядит закрытым", room.as_ref().map(|r| (r.kind, r.owner)));
                             for p in v.iter().flat_map(|q| q.at) {
                                 let q = [p[0] - 0.5, p[2] - 0.5];
@@ -2172,11 +2203,11 @@ mod tests {
     fn bed_has_one_head() {
         for wall in [-1, 2] {
             let get = |c: Cell| if c == [0, 0, 0] || c == [1, 0, 0] { B::Bed } else if c == [wall, 0, 0] { B::Brick } else { B::Air };
-            let drawn = [0, 1].map(|x| !furnish(B::Bed, [x, 0, 0], &get, None, Mark::Shut, false).is_empty());
+            let drawn = [0, 1].map(|x| !furnish(B::Bed, [x, 0, 0], &get, None, Mark::Shut, Grade::Plain).is_empty());
             // Изголовье у стены.
             assert_eq!(drawn, [wall < 0, wall > 0]);
         }
         let half = |c: Cell| if c == [1, 0, 0] { B::Bed } else { B::Air };
-        assert!(!furnish(B::Bed, [1, 0, 0], &half, None, Mark::Shut, false).is_empty());
+        assert!(!furnish(B::Bed, [1, 0, 0], &half, None, Mark::Shut, Grade::Plain).is_empty());
     }
 }

@@ -10,7 +10,7 @@
 //! `Shell` заранее отмечает клетки, которые куб занимает не целиком: их рисует этот модуль, а соседи показывают свои грани.
 use crate::blocks::*;
 use crate::mesher::{Buf, ChunkMesh, Detail, Light, PAD, Region, S, W, at, lid, trunk};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use world::ground::{self, Corner};
 use world::*;
 
@@ -85,7 +85,22 @@ pub struct Shell {
     land: HashMap<Cell, [Corner; 4]>,
     /// Пустые клетки, куда заходит край моста.
     over: Vec<Cell>,
+    /// Склоны дали крупными кусками и клетки, которые они закрыли.
+    sheets: Vec<Bank>,
+    under: HashSet<Cell>,
 }
+/// Кусок склона вместо n×n клеток: углы (0,0), (1,0), (1,1), (0,1).
+struct Bank {
+    /// Клетки, в чьих углах лежат углы куска, и сами углы: высота в мире и наклон.
+    at: [Cell; 4],
+    h: [Corner; 4],
+    n: i32,
+    layer: L,
+    /// Стороны по порядку углов, где соседние клетки отходят от прямой: там нужна юбка, иначе в щель видно небо.
+    loose: [bool; 4],
+}
+/// Сторона куска и на сколько земля внутри может от него отойти, м. С сотни метров это меньше двух точек экрана.
+const BANKS: [(i32, f32); 2] = [(4, 0.35), (2, 0.2)];
 
 pub(crate) fn up(c: Cell, n: i32) -> Cell {
     [c[0], c[1] + n, c[2]]
@@ -641,7 +656,7 @@ fn dash(r: &Region, c: Cell) -> Option<Vec<Cell>> {
 impl Shell {
     /// Без особых клеток: одни кубы.
     pub fn empty(r: &Region) -> Self {
-        Shell { x: r.x, z: r.z, kind: vec![Kind::Plain; (W * W * NY) as usize], list: vec![], roof: HashMap::new(), domes: vec![], land: HashMap::new(), over: vec![] }
+        Shell { x: r.x, z: r.z, kind: vec![Kind::Plain; (W * W * NY) as usize], list: vec![], roof: HashMap::new(), domes: vec![], land: HashMap::new(), over: vec![], sheets: vec![], under: HashSet::new() }
     }
     /// bevel — снимать ли фаски с углов домов: это видно только вблизи.
     pub fn new(r: &Region, bevel: bool) -> Self {
@@ -674,7 +689,7 @@ impl Shell {
                         }
                         if fencing(r.get(up(c, 1))) && !full(r.get(up(c, -1))) && !brink(r, c).is_empty() {
                             Kind::Brink
-                        } else if bent || mixed(r, c).is_some() || !bites(r, c).is_empty() {
+                        } else if bent || !r.coarse && mixed(r, c).is_some() || !bites(r, c).is_empty() {
                             Kind::Edge
                         } else if b == B::Chalk || b == B::Mark && dash(r, c).is_some() {
                             Kind::Paint
@@ -727,7 +742,63 @@ impl Shell {
                 k.set(c, Kind::Rail);
             }
         }
+        if r.coarse {
+            k.smooth(r);
+        }
         k
+    }
+    /// Собрать склоны в крупные куски.
+    fn smooth(&mut self, r: &Region) {
+        let mut land: HashMap<(i32, i32), Vec<(Cell, [Corner; 4])>> = HashMap::new();
+        for (c, h) in &self.land {
+            if self.of(*c) == Kind::Edge && bites(r, *c).is_empty() {
+                land.entry((c[0], c[2])).or_default().push((*c, h.map(|q| Corner { h: q.h + (c[1] + 1) as f32, ..q })));
+            }
+        }
+        // Порядок в таблице случайный, а сетка должна выходить одна и та же.
+        land.values_mut().for_each(|v| v.sort_unstable_by_key(|c| c.0));
+        for (n, most) in BANKS {
+            for (x, z) in (0..(S / n) * (S / n)).map(|i| (r.x + i % (S / n) * n, r.z + i / (S / n) * n)) {
+                for first in land.get(&(x, z)).cloned().unwrap_or_default() {
+                    if let Some((b, cells)) = self.bank(r, &land, first, n, most) {
+                        self.under.extend(cells);
+                        self.sheets.push(b);
+                    }
+                }
+            }
+        }
+    }
+    fn bank(&self, r: &Region, land: &HashMap<(i32, i32), Vec<(Cell, [Corner; 4])>>, first: (Cell, [Corner; 4]), n: i32, most: f32) -> Option<(Bank, Vec<Cell>)> {
+        let at = |i: i32, j: i32| (j * n + i) as usize;
+        let layer = carpet(r, first.0, r.get(first.0));
+        let mut all: Vec<(Cell, [Corner; 4])> = Vec::with_capacity((n * n) as usize);
+        for (i, j) in (0..n * n).map(|k| (k % n, k / n)) {
+            // Склон идёт дальше там, где у соседа общий с ним угол на той же высоте.
+            let c = match (i, j) {
+                (0, 0) => first,
+                (_, 0) => *land.get(&(first.0[0] + i, first.0[2]))?.iter().find(|c| (c.1[0].h - all[at(i - 1, 0)].1[1].h).abs() < 1e-3)?,
+                _ => *land.get(&(first.0[0] + i, first.0[2] + j))?.iter().find(|c| (c.1[0].h - all[at(i, j - 1)].1[3].h).abs() < 1e-3)?,
+            };
+            if self.under.contains(&c.0) || carpet(r, c.0, r.get(c.0)) != layer {
+                return None;
+            }
+            all.push(c);
+        }
+        let ends = [all[at(0, 0)], all[at(n - 1, 0)], all[at(n - 1, n - 1)], all[at(0, n - 1)]];
+        let h: [Corner; 4] = std::array::from_fn(|k| ends[k].1[k]);
+        // Насколько угол (k) клетки (i, j) отходит от куска.
+        let miss = |i: i32, j: i32, k: usize| {
+            let q = [(i + i32::from(k == 1 || k == 2)) as f32 / n as f32, (j + i32::from(k >= 2)) as f32 / n as f32];
+            (surface(&h, q).0 - all[at(i, j)].1[k].h).abs()
+        };
+        if (0..n * n).any(|v| (0..4).any(|k| miss(v % n, v / n, k) > most)) {
+            return None;
+        }
+        let side = |k: usize| (0..n).any(|v| {
+            let (i, j) = [(v, 0), (n - 1, v), (v, n - 1), (0, v)][k];
+            miss(i, j, k) > 0.01 || miss(i, j, (k + 1) % 4) > 0.01
+        });
+        Some((Bank { at: ends.map(|e| e.0), h, n, layer, loose: std::array::from_fn(side) }, all.into_iter().map(|c| c.0).collect()))
     }
     fn index(&self, c: Cell) -> usize {
         at(c[0] - self.x + PAD, c[1], c[2] - self.z + PAD)
@@ -1406,6 +1477,24 @@ fn railing(x: &Ctx, c: Cell, out: &mut Out) {
 
 const SQUARE: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
 
+/// Кусок склона вдали.
+fn bank(x: &Ctx, b: &Bank, out: &mut Out) {
+    let from = b.at[0];
+    let tint: [[u8; 4]; 4] = std::array::from_fn(|k| { let [s, l, a] = slope_light(x, b.at[k])[k]; [s, l, a, b.layer as u8] });
+    let p: [V3; 4] = std::array::from_fn(|k| [(from[0] + i32::from(k == 1 || k == 2) * b.n) as f32, b.h[k].h, (from[2] + i32::from(k >= 2) * b.n) as f32]);
+    let uv = p.map(|p| [p[0] / b.layer.span(), p[2] / b.layer.span()]);
+    let n = b.h.map(|h| unit([-h.lean[0], 1.0, -h.lean[1]]));
+    let o = out.o.map(|v| v as f32);
+    let p = p.map(|p| sub(p, o));
+    let ring = if (b.h[0].h - b.h[2].h).abs() <= (b.h[1].h - b.h[3].h).abs() { [0, 3, 2, 1] } else { [3, 2, 1, 0] };
+    out.m.solid.patch(ring.map(|k| p[k]), ring.map(|k| n[k]), ring.map(|k| uv[k]), ring.map(|k| tint[k]));
+    for (k, e) in (0..4).map(|k| (k, (k + 1) % 4)).filter(|s| b.loose[s.0]) {
+        // Против часовой стрелки сторона идёт от большего номера к меньшему.
+        let low = |q: usize| [p[q][0], p[q][1] - BANKS[0].1 * 1.5, p[q][2]];
+        out.m.solid.patch([low(e), low(k), p[k], p[e]], [n[e], n[k], n[k], n[e]], [uv[e], uv[k], uv[k], uv[e]], [tint[e], tint[k], tint[k], tint[e]]);
+    }
+}
+
 /// Доля второго грунта в точке клетки: в середине его нет.
 fn share(w: &[f32; 4], q: [f32; 2]) -> f32 {
     let edge = (q[0] - 0.5).abs().max((q[1] - 0.5).abs()) * 2.0;
@@ -1472,7 +1561,7 @@ fn ground(x: &Ctx, c: Cell, out: &mut Out) {
         [v(0), v(1), v(2), l as u8]
     };
     let layer = |b: B| carpet(x.r, c, b);
-    let two = mixed(x.r, c);
+    let two = if x.r.coarse { None } else { mixed(x.r, c) };
     let mut lay = |t: [[f32; 2]; 4], b: B| {
         let l = layer(b);
         let v = t.map(spot);
@@ -1488,7 +1577,9 @@ fn ground(x: &Ctx, c: Cell, out: &mut Out) {
         out.m.solid.patch(v.map(|v| sub(v.0, o)), v.map(|v| v.1), uv, t.map(|q| tint(q, l)));
     };
     let cuts = bites(x.r, c);
-    if cuts.is_empty() {
+    if x.k.under.contains(&c) {
+        // Верх уже закрыт крупным куском.
+    } else if cuts.is_empty() {
         let [a, d, e, b] = SQUARE;
         if two.is_some() {
             let mid = [0.5, 0.5];
@@ -1731,6 +1822,9 @@ pub fn build(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, ric
     let y0 = level as i32 * S;
     let x = Ctx { r, l, k, fine: detail.fine() };
     let mut out = Out { m, strips: vec![], o: [r.x, y0, r.z], solid: !rich && !x.fine };
+    if level == 0 {
+        k.sheets.iter().for_each(|b| bank(&x, b, &mut out));
+    }
     let here = |c: Cell| (r.x..r.x + S).contains(&c[0]) && (r.z..r.z + S).contains(&c[2]) && (y0..y0 + S).contains(&c[1]);
     for &c in k.list.iter().filter(|c| here(**c)) {
         match k.of(c) {
@@ -1818,7 +1912,8 @@ mod tests {
     }
     fn triangles(r: &Region, detail: Detail) -> Vec<[V3; 3]> {
         let mut out = vec![];
-        for (level, m) in mesher::build(r, detail, crate::decor::Trim::None, true).iter().enumerate() {
+        // До нахлёста: грани, зашедшие друг на друга на доли миллиметра, лучу кажутся изнанкой.
+        for (level, m) in mesher::exact(r, detail, crate::decor::Trim::None, true).iter().enumerate() {
             let v = |i: u32| {
                 let p = m.solid.pos[i as usize];
                 [p[0], p[1] + (level as i32 * S) as f32, p[2]]
@@ -1896,6 +1991,31 @@ mod tests {
             }
         }
         assert!(seen > 300, "мало клеток на швах: {seen}");
+    }
+
+    /// Склоны дали: куски закрывают каждую клетку один раз, не уходят от земли дальше обещанного и их намного меньше, чем клеток.
+    #[test]
+    fn far_slopes_follow_the_ground() {
+        let w = citygen::City::new(5).w;
+        let (mut cells, mut sheets) = (0, 0);
+        for (x, z) in (0..NX / S).flat_map(|x| [(x * S, 0), (x * S, NZ - S)]) {
+            let mut r = Region::cut(&w, x, z);
+            r.coarse = true;
+            let k = Shell::new(&r, false);
+            assert_eq!(k.sheets.iter().map(|b| b.n * b.n).sum::<i32>() as usize, k.under.len());
+            (cells, sheets) = (cells + k.under.len(), sheets + k.sheets.len());
+            for b in &k.sheets {
+                let most = BANKS.iter().find(|s| s.0 == b.n).unwrap().1;
+                for c in k.under.iter().filter(|c| (0..b.n).contains(&(c[0] - b.at[0][0])) && (0..b.n).contains(&(c[2] - b.at[0][2]))) {
+                    let h = k.land[c];
+                    let q = [(c[0] - b.at[0][0]) as f32 / b.n as f32, (c[2] - b.at[0][2]) as f32 / b.n as f32];
+                    let (own, far) = ((c[1] + 1) as f32 + h[0].h, surface(&b.h, q).0);
+                    // Под мостом и насыпью бывает второй склон: он не из этого куска.
+                    assert!((own - far).abs() <= most + 1e-3 || (own - far).abs() > 2.0, "{c:?}: {own} и {far}");
+                }
+            }
+        }
+        assert!(cells > 5000 && sheets * 6 < cells, "клеток {cells}, кусков {sheets}");
     }
 
     /// Косая кромка: срезы делят клетку без остатка, и линия идёт прямо через границы клеток.

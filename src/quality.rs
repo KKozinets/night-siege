@@ -5,14 +5,14 @@
 //! Изменение видно со следующего кадра, в файл оно попадает само.
 use crate::{beams::Beams, player::Eye, rig::Fitted, shot::Shots};
 use bevy::{
-    anti_alias::{smaa::Smaa, taa::TemporalAntiAliasing},
+    anti_alias::{contrast_adaptive_sharpening::ContrastAdaptiveSharpening, fxaa::Fxaa, smaa::Smaa, taa::TemporalAntiAliasing},
     camera::Hdr,
     core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass},
     light::{ShadowFilteringMethod, cluster::{ClusterConfig, ClusterZConfig}},
     pbr::{ScreenSpaceTransmission, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel as Ssao},
     post_process::bloom::Bloom,
     prelude::*,
-    render::view::ColorGrading,
+    render::{camera::{MipBias, TemporalJitter}, view::ColorGrading},
     window::{MonitorSelection, PresentMode, WindowMode},
 };
 use std::path::PathBuf;
@@ -97,7 +97,7 @@ impl Opt {
             Opt::Grass => &["Нет", "Рядом", "Далеко", "Очень далеко"],
             Opt::Textures => &["Простые", "Обычные", "Подробные", "Ультра"],
             Opt::Models => &["Обычные", "Подробные"],
-            Opt::Edges => &["Нет", "Быстрое", "Плавное"],
+            Opt::Edges => &["Нет", "Быстрое", "Плавное", "Простое"],
             Opt::Fov => &["60°", "65°", "70°", "75°", "80°", "85°"],
             Opt::Bright => &["Темнее", "Чуть темнее", "Обычная", "Чуть светлее", "Светлее"],
             Opt::Window => &["Обычное", "Весь экран"],
@@ -123,13 +123,15 @@ impl Opt {
 
 /// Наборы: чёткость, дальность, тени, углы, лучи, трассировка, небо, трава, текстуры, модели, сглаживание.
 const PRESETS: [[usize; SET - 1]; OWN] = [
-    // Без теней: на простом наборе они стоят почти столько же, сколько весь остальной кадр.
-    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    [4, 2, 2, 1, 0, 0, 0, 1, 1, 0, 1],
-    [4, 3, 2, 2, 1, 0, 0, 2, 2, 0, 1],
+    // Целиком всё то, без чего город выглядит недостроенным: даль, тени рядом, карнизы, мебель. Дешёвый здесь шейдер.
+    [0, 4, 1, 0, 0, 0, 0, 0, 0, 0, 3],
+    [4, 5, 2, 1, 0, 0, 0, 1, 1, 0, 1],
+    [4, 6, 2, 2, 1, 0, 0, 2, 2, 0, 2],
     // Для мощной видеокарты: всё, что умеет игра.
-    [4, 6, 3, 2, 1, 2, 1, 3, 3, 1, 1],
+    [4, 6, 3, 2, 1, 2, 1, 3, 3, 1, 2],
 ];
+/// Сколько резкости вернуть после сглаживания по нескольким кадрам.
+const CRISP: f32 = 0.5;
 
 /// Выбранные варианты, по номеру строки.
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
@@ -161,7 +163,7 @@ impl Quality {
     /// Самое лёгкое, что есть: после вылета.
     pub fn careful() -> Self {
         let mut q = Quality::preset(0);
-        for (o, k) in [(Opt::Scale, 1), (Opt::Shadows, 0), (Opt::Rate, 0)] {
+        for (o, k) in [(Opt::Scale, 1), (Opt::View, 0), (Opt::Shadows, 0), (Opt::Edges, 0), (Opt::Rate, 0)] {
             q.set(o, k);
         }
         q
@@ -204,7 +206,25 @@ impl Quality {
     /// Квадрат расстояния в чанках, до которого строить со всей мебелью и плавным светом. Дальше сетки проще.
     /// При самой малой дальности это чанк игрока и восемь вокруг.
     pub fn fine(&self) -> i32 {
-        [2, 4, 9, 9, 16, 16, 16][self.get(Opt::View)]
+        [2, 4, 9, 9, 16, 16, 16][self.get(Opt::View)].min(if self.models() { 16 } else { 9 })
+    }
+    /// Ближе этого, м, город стоит подробными столбами, а дальше плитками, если дальность до них доходит. Тени кончаются
+    /// раньше, поэтому смены не видно.
+    pub fn near(&self) -> f32 {
+        match self.reach() {
+            _ if self.models() => 208.0,
+            32.. => 160.0,
+            _ => 128.0,
+        }
+    }
+    /// Дома с отделкой, бордюрами и мебелью. Без них только осторожная графика после вылета и свои настройки с простыми
+    /// текстурами и малой дальностью. Это несколько процентов граней: остальное — земля и даль.
+    pub fn whole(&self) -> bool {
+        self.rich() || self.reach() >= crate::chunks::VAST_FROM
+    }
+    /// Плитки дали попроще, см. `Region::coarse`.
+    pub fn coarse(&self) -> bool {
+        !self.models()
     }
     /// Доля стороны экрана, None — подбирается сама.
     pub fn part(&self) -> Option<f32> {
@@ -214,9 +234,14 @@ impl Quality {
     pub fn rate(&self) -> Option<f32> {
         [Some(30.0), Some(60.0), Some(120.0), None][self.get(Opt::Rate)]
     }
-    /// Карта теней солнца, точек, и до какого расстояния тени есть. None — теней нет.
-    pub fn shadows(&self) -> Option<(usize, f32)> {
-        [None, Some((1024, 50.0)), Some((2048, 120.0)), Some((4096, 200.0))][self.get(Opt::Shadows)]
+    /// Карта теней солнца, точек, до какого расстояния тени есть и сколько у карты ступеней. None — теней нет.
+    /// У простого шейдера ступень одна: каждая рисует всё вокруг ещё раз.
+    pub fn shadows(&self) -> Option<(usize, f32, usize)> {
+        [None, Some(if self.rich() { (1024, 50.0, 2) } else { (1024, 45.0, 1) }), Some((2048, 120.0, 4)), Some((4096, 200.0, 4))][self.get(Opt::Shadows)]
+    }
+    /// Тени от фонарика. Он светит от глаз, поэтому тень почти вся за тем, что её отбросило: простому набору она не нужна.
+    pub fn torch(&self) -> bool {
+        self.get(Opt::Shadows) > if self.rich() { 0 } else { 1 }
     }
     /// Глубина кадра уже посчитана для затенения углов: вода отражает и преломляет то, что на экране.
     pub fn mirror(&self) -> bool {
@@ -254,10 +279,6 @@ impl Quality {
     pub fn rich(&self) -> bool {
         self.get(Opt::Textures) > 0
     }
-    /// Мелкая отделка домов и бордюры. Скаты и балконы ровные всегда.
-    pub fn trim(&self) -> bool {
-        self.rich()
-    }
     /// Угол обзора по высоте, радианы.
     pub fn fov(&self) -> f32 {
         (60.0 + 5.0 * self.get(Opt::Fov) as f32).to_radians()
@@ -272,8 +293,8 @@ impl Quality {
         self.exposure() + if self.grand() { 0.2 } else { 0.12 }
     }
 
-    fn text(&self) -> String {
-        Opt::ALL.iter().map(|o| format!("{} {}\n", o.key(), self.get(*o))).collect()
+    pub fn text(&self) -> String {
+        Opt::ALL.iter().map(|o| format!("{} {}\n", o.key(), self.get(*o))).chain([format!("{SETS}\n")]).collect()
     }
     /// Чужие и испорченные строки пропускаем: останется значение по умолчанию.
     fn parse(s: &str) -> Self {
@@ -283,14 +304,25 @@ impl Quality {
                 q.set(*o, v);
             }
         }
-        // Файл прошлой версии: в наборе с тех пор прибавилось строк, но выбрал игрок именно набор.
-        if !s.lines().any(|l| l.starts_with("trace "))
+        // Файл прошлой версии: наборы с тех пор другие, но выбрал игрок именно набор. Свои строки остаются своими.
+        if !current(s)
             && let Some(k) = s.lines().find_map(|l| l.strip_prefix("preset ")?.trim().parse().ok()).filter(|k| *k < OWN)
         {
-            q.set(Opt::Preset, k);
+            // Так выглядела осторожная графика после вылета.
+            let hurt = k == 0 && (q.get(Opt::Scale), q.get(Opt::Rate)) == (1, 0);
+            let from = if hurt { Quality::careful() } else { Quality::preset(k) };
+            q.0[2..SET].copy_from_slice(&from.0[2..SET]);
+            q.0[0] = from.0[0];
         }
         q
     }
+}
+
+/// Строка файла: по ней видно, что наборы в нём уже эти. Поменялись `PRESETS` — прибавить единицу.
+const SETS: &str = "sets 3";
+/// Файл записан с нынешними наборами.
+pub fn current(s: &str) -> bool {
+    s.lines().any(|l| l.trim() == SETS)
 }
 
 pub fn path() -> PathBuf {
@@ -350,7 +382,7 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     let mut e = commands.entity(e);
     // Ламп в кадре единицы, поэтому клеток для них в десять раз меньше обычного: каждую процессор обходит и отправляет видеокарте.
     e.insert(ClusterConfig::FixedZ { total: 384, z_slices: 6, z_config: ClusterZConfig::default(), dynamic_resizing: true });
-    e.insert(Msaa::Off).remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion, Beams, DepthPrepass, NormalPrepass, MotionVectorPrepass)>().remove::<ScreenSpaceTransmission>();
+    e.insert(Msaa::Off).remove::<(Smaa, Fxaa, TemporalAntiAliasing, TemporalJitter, MipBias, ContrastAdaptiveSharpening, ScreenSpaceAmbientOcclusion, Beams, DepthPrepass, NormalPrepass, MotionVectorPrepass)>().remove::<ScreenSpaceTransmission>();
     // Широкий диапазон яркости и свечение — это вдвое больший кадр и десяток проходов. Простому набору яркость сжимает шейдер.
     if q.rich() {
         e.insert((Hdr, Bloom { intensity: if q.grand() { HALO } else { 0.09 }, ..Bloom::NATURAL }, ShadowFilteringMethod::Gaussian));
@@ -361,7 +393,9 @@ fn camera(mut commands: Commands, q: Res<Quality>, eye: Single<(Entity, Ref<Eye>
     }
     match q.get(Opt::Edges) {
         1 => drop(e.insert(Smaa::default())),
-        2 => drop(e.insert(TemporalAntiAliasing::default())),
+        2 => drop(e.insert((TemporalAntiAliasing::default(), ContrastAdaptiveSharpening { sharpening_strength: CRISP, ..default() }))),
+        // На телефоне точек и так больше, чем видит глаз.
+        3 if !crate::canvas::phone() => drop(e.insert(Fxaa::default())),
         _ => {}
     }
     if q.get(Opt::Corners) > 0 {
@@ -407,7 +441,8 @@ mod tests {
     #[test]
     fn careful_is_lighter_than_low() {
         let q = Quality::careful();
-        assert!(q.lightest() && q.get(Opt::Preset) == 0 && !Quality::preset(0).lightest());
+        assert!(q.lightest() && !Quality::preset(0).lightest());
+        assert!(!q.whole() && q.shadows().is_none() && q.reach() < Quality::preset(0).reach());
     }
 
     /// Телефон начинает с лёгкого набора и 30 кадров, а после вылета получает набор ещё легче.
@@ -428,7 +463,7 @@ mod tests {
     #[test]
     fn preset_follows_rows() {
         let mut q = Quality::default();
-        assert_eq!((q.get(Opt::Preset), q.reach()), (2, 9));
+        assert_eq!((q.get(Opt::Preset), q.reach()), (2, 32));
         q.shift(Opt::View, -1);
         assert_eq!(q.get(Opt::Preset), OWN);
         q.shift(Opt::View, 1);
@@ -448,6 +483,38 @@ mod tests {
         q.set(Opt::Shadows, 3);
         q.set(Opt::Bright, 4);
         assert_eq!(Quality::parse(&q.text()), q);
+        // Наборы, у которых мелочь на ходу искрила, сглаживают по нескольким кадрам. Кто выбрал другое сглаживание, остаётся при нём.
+        for k in 2..OWN {
+            let mut own = Quality::preset(k);
+            assert_eq!(own.get(Opt::Edges), 2);
+            own.set(Opt::Edges, 1);
+            assert_eq!((own.get(Opt::Preset), Quality::parse(&own.text())), (OWN, own));
+        }
         assert_eq!(Quality::parse("shadows 99\nмусор\nview два"), { let mut q = Quality::default(); q.set(Opt::Shadows, 3); q });
+    }
+
+    /// Кто выбрал набор, получает его новым, а кто собрал свои настройки, остаётся при своих.
+    #[test]
+    fn old_file_follows_its_preset() {
+        let file = |rows: [usize; 18]| Opt::ALL.iter().zip(rows).map(|(o, v)| format!("{} {v}\n", o.key())).collect::<String>();
+        let low = Quality::parse(&file([0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 1, 1, 0, 2, 1]));
+        assert!(low.same_set(&{ let mut q = Quality::preset(0); q.set(Opt::Scale, 3); q }));
+        assert_eq!((low.get(Opt::Fov), low.get(Opt::Bright), low.get(Opt::Rate)), (5, 1, 2));
+        let own = Quality::parse(&file([4, 4, 1, 1, 0, 0, 0, 0, 2, 0, 0, 1, 2, 2, 0, 1, 3, 0]));
+        assert_eq!((own.get(Opt::Preset), own.reach(), own.get(Opt::Shadows), own.get(Opt::Grass)), (OWN, 5, 1, 2));
+        // Телефон, на котором игра вылетала, остаётся с самой лёгкой графикой.
+        assert!(Quality::parse(&file([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 1, 0, 0])).lightest());
+        assert_eq!(Quality::parse(&low.text()), low);
+    }
+
+    /// Каждый следующий набор видит не ближе и умеет не меньше предыдущего.
+    #[test]
+    fn presets_are_steps() {
+        let all: [Quality; OWN] = std::array::from_fn(Quality::preset);
+        for w in all.windows(2) {
+            let grows = |f: fn(&Quality) -> f32| f(&w[0]) <= f(&w[1]);
+            assert!(grows(|q| q.reach() as f32) && grows(Quality::near) && grows(|q| q.shadows().map_or(0.0, |s| s.1)) && grows(|q| q.texels() as f32) && grows(|q| q.fine() as f32), "{w:?}");
+        }
+        assert!(all.iter().all(|q| q.whole() && q.shadows().is_some()));
     }
 }

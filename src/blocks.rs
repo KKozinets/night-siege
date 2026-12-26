@@ -567,14 +567,12 @@ pub fn ladder(c: Cell, get: &impl Fn(Cell) -> B) -> usize {
 }
 /// Дверь и окно стоят вдоль стены. true — стена идёт вдоль X.
 pub fn wall_along_x(c: Cell, get: &impl Fn(Cell) -> B, same: impl Fn(B) -> bool) -> bool {
-    // Обе половины двери стоят одинаково, даже когда сверху по бокам окна, а не стена.
-    let half = [1, -1].map(|y| add(c, [0, y, 0])).into_iter().find(|h| is_door(get(c)) && is_door(get(*h)));
+    if is_door(get(c)) {
+        return world::leaf_along_x(c, get);
+    }
     let n = |d: Cell| {
-        let score = |c: Cell| {
-            let b = get(add(c, d));
-            i32::from(full(b)) * 2 + i32::from(same(b) || pane(b))
-        };
-        score(c) + half.map_or(0, score)
+        let b = get(add(c, d));
+        i32::from(full(b)) * 2 + i32::from(same(b) || pane(b))
     };
     n([1, 0, 0]) + n([-1, 0, 0]) >= n([0, 0, 1]) + n([0, 0, -1])
 }
@@ -796,7 +794,8 @@ pub fn shape(b: B, c: Cell, get: &impl Fn(Cell) -> B) -> Shape {
             };
             let link = |d: Cell| {
                 let n = get(add(c, d));
-                n.rail() || n == B::Profile || full(n)
+                // К двери в той же решётке прутья доходят вплотную.
+                n.rail() || n == B::Profile || full(n) || is_door(n) && world::leaf_along_x(add(c, d), get) == (d[0] != 0)
             };
             let y = [0.0, 1.0];
             let n = TURNS.map(link);

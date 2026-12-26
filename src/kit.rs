@@ -45,6 +45,11 @@ pub fn tinted(uv: &mut [[f32; 2]; 4], paint: usize) {
     uv.iter_mut().for_each(|v| v[1] += dyed(paint) - low);
 }
 
+/// Место на рисунке во всю грань, чуть отступив от края: за краем начинается другая сторона рисунка, и по шву на ходу бежала пунктирная полоска.
+pub fn whole(v: f32) -> f32 {
+    0.004 + 0.992 * v
+}
+
 /// Чем отделано: слой и краска для белёсого слоя (номер + 1, 0 — как есть).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Coat {
@@ -112,6 +117,24 @@ pub enum Out {
     To(V3),
 }
 
+/// Насколько подробно лепить. Очертания, краски и рисунок у всех ступеней одни: издали реже грани у круглого, рёбра острые
+/// и нет того, что тоньше точки экрана.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Grade {
+    /// Издали: какую ширину, м, оттуда уже не различить.
+    Far(f32),
+    Plain,
+    /// «Подробные» модели вблизи.
+    Rich,
+}
+impl Grade {
+    /// Через комнату и через улицу. Точка экрана в 1440 строк на 12 м — полтора сантиметра, на 36 м — четыре.
+    pub const ROOM: Grade = Grade::Far(0.018);
+    pub const STREET: Grade = Grade::Far(0.036);
+}
+/// Тонкое пропадает, только если оно ещё и короткое, во столько раз длиннее своей неразличимой ширины: ручки и петли исчезают, антенна и трос остаются.
+const SHORT: f32 = 4.0;
+
 /// Набор деталей одной клетки.
 #[derive(Default)]
 pub struct Kit {
@@ -123,11 +146,22 @@ pub struct Kit {
     pub hinge: Option<[f32; 4]>,
     /// «Подробные» модели: подушки пухлые, с кантом.
     pub fine: bool,
+    /// Издали: ширина, которой уже не видно, м. Круглое реже, рёбра острые, мелочь пропущена. Вблизи ноль.
+    pub far: f32,
 }
 
 impl Kit {
     pub fn new(turn: usize) -> Self {
         Kit { turn, ..Default::default() }
+    }
+    pub fn graded(turn: usize, g: Grade) -> Self {
+        Kit { turn, fine: g == Grade::Rich, far: if let Grade::Far(d) = g { d } else { 0.0 }, ..Default::default() }
+    }
+    /// Сколько граней дать круглому радиуса r.
+    fn round(&self, n: usize, r: f32) -> usize {
+        // Середина грани отходит от окружности не дальше, чем видно.
+        let turn = (1.0 - self.far / r.max(0.001)).clamp(-1.0, 1.0).acos();
+        if self.far > 0.0 { n.min((std::f32::consts::PI / turn).ceil().max(3.0) as usize) } else { n }
     }
     fn place(&self, p: V3) -> V3 {
         let mut p: V3 = std::array::from_fn(|i| p[i] + self.at[i]);
@@ -152,7 +186,7 @@ impl Kit {
         const BOX: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
         let (layer, uv) = match ink {
             Ink::Tex(l) | Ink::Side(l) | Ink::Dyed(l, _) | Ink::DyedSide(l, _) => (l, p.map(|q| flat(std::array::from_fn(|i| q[i] + self.at[i]), matches!(ink, Ink::Side(_) | Ink::DyedSide(..))).map(|v| v / l.span()))),
-            Ink::Whole(l) | Ink::DyedWhole(l, _) => (l, BOX),
+            Ink::Whole(l) | Ink::DyedWhole(l, _) => (l, BOX.map(|v| v.map(whole))),
             Ink::Flat(k) => (L::Swatch, [[(k % 8) as f32 / 8.0 + 0.0625, (k / 8) as f32 / 8.0 + 0.0625]; 4]),
             // Чуть отступаем от края клетки: издали соседние картинки не просвечивают.
             Ink::Art(k) => (L::Art, BOX.map(|v| [((k % 4) as f32 + 0.02 + 0.96 * v[0]) / 4.0, ((k / 4) as f32 + 0.02 + 0.96 * v[1]) / 4.0])),
@@ -186,7 +220,10 @@ impl Kit {
     /// Брусок с рёбрами, скруглёнными на c.
     pub fn soft(&mut self, lo: V3, hi: V3, c: f32, ink: Ink, skip: u8) {
         // Скругление тоньше сантиметра глазу не видно, а граней прибавляет вчетверо.
-        let c = if c > 0.01 { c } else { 0.0 };
+        let c = if c > (self.far * 3.0).max(0.01) { c } else { 0.0 };
+        if (0..3).filter(|&i| hi[i] - lo[i] < self.far).count() > 1 && (0..3).all(|i| hi[i] - lo[i] < self.far * SHORT) {
+            return;
+        }
         let on = |axis: usize, s: usize| skip >> (axis * 2 + s) & 1 == 0;
         let normal = |axis: usize, s: usize| -> V3 { std::array::from_fn(|i| if i == axis { 1.0 - 2.0 * s as f32 } else { 0.0 }) };
         // Точка на стороне s оси axis. deep — отступить от ребра.
@@ -240,7 +277,6 @@ impl Kit {
             }
         }
     }
-    /// Трубка из n граней. Концы открыты.
     /// Подушка: на «Подробных» моделях пухлая, с кантом по кругу, на остальных — брусок со скруглёнными рёбрами.
     pub fn cushion(&mut self, lo: V3, hi: V3, c: f32, ink: Ink, skip: u8) {
         if !self.fine {
@@ -297,11 +333,16 @@ impl Kit {
             .collect();
         ring.windows(2).for_each(|w| self.rod(w[0], w[1], 0.006, 4, ink));
     }
+    /// Трубка из n граней. Концы открыты.
     pub fn rod(&mut self, a: V3, b: V3, r: f32, n: usize, ink: Ink) {
         self.cone(a, b, r, r, n, ink);
     }
     /// Трубка с разными радиусами на концах.
     pub fn cone(&mut self, a: V3, b: V3, ra: f32, rb: f32, n: usize, ink: Ink) {
+        if ra.max(rb) * 2.0 < self.far && dot(sub(b, a), sub(b, a)) < (self.far * SHORT).powi(2) {
+            return;
+        }
+        let n = self.round(n, ra.max(rb));
         let d = unit(sub(b, a));
         let e = unit(cross(d, if d[1].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }));
         let f = cross(d, e);
@@ -317,6 +358,11 @@ impl Kit {
     }
     /// Круг лицом вверх (`up`) или вниз.
     pub fn disc(&mut self, c: V3, r: f32, n: usize, up: bool, ink: Ink) {
+        if r * 2.0 < self.far {
+            return;
+        }
+        // Круг кладётся по две грани сразу: их число чётное.
+        let n = self.round(n, r).next_multiple_of(2);
         let y = [0.0, if up { 1.0 } else { -1.0 }, 0.0];
         let at = |k: usize| {
             let (s, q) = ((k % n) as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
@@ -347,6 +393,18 @@ impl Kit {
     }
     /// Тело вращения вокруг вертикали: радиус и высота по точкам снизу вверх.
     pub fn lathe(&mut self, x: f32, z: f32, line: &[(f32, f32)], n: usize, ink: Ink) {
+        let wide = line.iter().map(|p| p.0).fold(0.0, f32::max);
+        if wide * 2.0 < self.far && line.iter().all(|p| (p.1 - line[0].1).abs() < self.far * SHORT) {
+            return;
+        }
+        let n = self.round(n, wide);
+        let short;
+        let line = if self.far > 0.0 {
+            short = plainer(line, (wide * 0.12).clamp(0.006, self.far * 1.1));
+            &short
+        } else {
+            line
+        };
         let rows: Vec<Vec<V3>> = line.iter().map(|&(r, y)| (0..=n).map(|k| {
             let (s, c) = (k as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
             [x + c * r, y, z + s * r]
@@ -356,6 +414,15 @@ impl Kit {
     }
     /// Поверхность по рядам точек с общими нормалями: ткань, подушка.
     pub fn skin(&mut self, rows: &[Vec<V3>], out: Out, ink: Ink) {
+        // Издали хватает каждого второго ряда, если форма от этого не меняется: рёбра батареи и складки остаются.
+        let thin: Vec<Vec<V3>>;
+        let rows = if self.far > 0.0 {
+            let once = |r: &[Vec<V3>]| sparse(&flip(&sparse(&flip(r), self.far * 1.1)), self.far * 1.1);
+            thin = once(&once(rows));
+            &thin
+        } else {
+            rows
+        };
         let (n, m) = (rows.len(), rows[0].len());
         let mut normal = vec![vec![[0.0f32; 3]; m]; n];
         let mut sum = 0.0;
@@ -384,6 +451,38 @@ impl Kit {
                 self.put(q.map(|(a, b)| rows[a][b]), q.map(|(a, b)| unit(normal[a][b].map(|v| v * s))), ink);
             }
         }
+    }
+}
+
+/// Точки по столбцам вместо рядов.
+fn flip(rows: &[Vec<V3>]) -> Vec<Vec<V3>> {
+    (0..rows[0].len()).map(|j| rows.iter().map(|r| r[j]).collect()).collect()
+}
+/// Поверхность через ряд, если каждый пропущенный лежит почти посередине между соседними.
+fn sparse(rows: &[Vec<V3>], far: f32) -> Vec<Vec<V3>> {
+    let n = rows.len();
+    let near = |i: usize| rows[i].iter().zip(&rows[i - 1]).zip(&rows[i + 1]).all(|((p, a), b)| {
+        let d: V3 = std::array::from_fn(|k| p[k] - (a[k] + b[k]) / 2.0);
+        dot(d, d) < far * far
+    });
+    let keep = |i: &usize| i.is_multiple_of(2) || i + 1 == n || !near(*i);
+    (0..n).filter(keep).map(|i| rows[i].clone()).collect()
+}
+/// Линия без точек, которые отстоят от неё меньше чем на d. Концы на месте.
+fn plainer(line: &[(f32, f32)], d: f32) -> Vec<(f32, f32)> {
+    let (Some(&a), Some(&b)) = (line.first(), line.last()) else { return vec![] };
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = dx.hypot(dy);
+    let off = |p: &(f32, f32)| if len < 1e-5 { (p.0 - a.0).hypot(p.1 - a.1) } else { ((p.0 - a.0) * dy - (p.1 - a.1) * dx).abs() / len };
+    let far = (1..line.len().max(1) - 1).max_by(|i, j| off(&line[*i]).total_cmp(&off(&line[*j])));
+    match far.filter(|i| off(&line[*i]) > d) {
+        Some(i) => {
+            let mut v = plainer(&line[..=i], d);
+            v.pop();
+            v.extend(plainer(&line[i..], d));
+            v
+        }
+        None => vec![a, b],
     }
 }
 

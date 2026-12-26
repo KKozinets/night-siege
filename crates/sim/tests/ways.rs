@@ -50,7 +50,8 @@ fn flat(g: &Game, b: B) -> (Cell, Cell, Cell) {
             let empty = |c: Cell| g.c.w.stand(c) && g.c.w.get(c) == B::Air;
             // Снаружи площадка подъезда: пол из плитки, внутри жилой пол.
             let tile = |c: Cell| g.c.w.get([c[0], c[1] - 1, c[2]]) == B::Tile;
-            if empty(hall) && empty(home) && tile(hall) && !tile(home) {
+            // Пролом к соседям или дверь на балкон мешают понять, с какой стороны квартира.
+            if empty(hall) && empty(home) && tile(hall) && !tile(home) && g.c.sides(d, |c| g.roofed(c)) == Some((home, hall)) {
                 return (d, hall, home);
             }
         }
@@ -169,6 +170,23 @@ fn keys_lie_in_boxes() {
         seen.insert(b);
     }
     assert_eq!(seen.len(), 2, "проверены почта и тело: {seen:?}");
+}
+
+/// К оружейной в участке ключа нет, поэтому подсказка про него молчит.
+#[test]
+fn police_armoury_asks_for_a_pick() {
+    let mut g = game(5);
+    let r = g.c.police().expect("участок есть").r;
+    let door = (r.x0..=r.x1).flat_map(|x| (r.z0..=r.z1).map(move |z| [x, G + 1, z])).find(|c| g.c.w.get(*c) == B::SteelLocked).expect("оружейная заперта");
+    let hints: Vec<String> = world::TURNS.iter().filter_map(|t| {
+        let at = [door[0] + t[0], door[1], door[2] + t[2]];
+        g.c.w.stand(at).then(|| {
+            stand(&mut g, at);
+            aim(&mut g, mid_of(door, 1.0));
+            g.hint(0).unwrap_or_default()
+        })
+    }).collect();
+    assert!(hints.iter().any(|h| h.contains("Нужна отмычка, иначе только взрывчатка")), "{hints:?}");
 }
 
 #[test]
@@ -354,11 +372,12 @@ fn closing_a_door_never_traps() {
                 if g.c.w.get(door) != B::DoorOpen {
                     shut += 1;
                     let p = g.players[0].p;
-                    let off = ((p[0] - door[0] as f32 - 0.5) * d[0] + (p[2] - door[2] as f32 - 0.5) * d[1]).abs();
+                    let to = (p[0] - door[0] as f32 - 0.5) * d[0] + (p[2] - door[2] as f32 - 0.5) * d[1];
+                    let off = to.abs();
                     assert!(off > 0.8, "закрылась на человеке: стоял {s}, теперь {off}");
                     assert!(s == 0.0 || (off - s.abs()) < 0.7, "вытолкнуло не на ближнюю сторону: {s} -> {off}");
-                    // И он может уйти.
-                    let go = Input { yaw: math::atan2(-d[0] * s.signum(), -d[1] * s.signum()), go: [0.0, 1.0], ..Default::default() };
+                    // И он может уйти от двери в ту сторону, где оказался: из середины проёма это любая.
+                    let go = Input { yaw: math::atan2(-d[0] * to.signum(), -d[1] * to.signum()), go: [0.0, 1.0], ..Default::default() };
                     (0..4).for_each(|_| g.step(DT, &[go]));
                     assert!(dist(g.players[0].p, p) > 0.2, "застрял у двери: {s}");
                 }

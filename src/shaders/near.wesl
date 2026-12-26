@@ -3,10 +3,10 @@
 // картинку, её trace.rs кладёт рядом с дальним светом. Прошлый круг виден лучам, поэтому свет отражается много раз.
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import night_siege::shaders::trace::{BOX, CUBE, FAR, FLAME, LEAFY, NEAR_X, NEAR_Y, POND, TOP, Hit, air_now, cells, face, facts, layer_of, march, near_slot, openness, glow, sunlit};
+import night_siege::shaders::trace::{AGES, BOX, CUBE, FAR, FLAME, LEAFY, NEAR_X, NEAR_Y, POND, TOP, Hit, air_now, cells, face, facts, layer_of, march, near_slot, openness, glow, sunlit};
 
 struct Turn {
-    /// Срез, который по счёту круг, доля нового света, сколько сторона картинки сдвинута.
+    /// Срез, который по счёту круг, сколько прошлых кругов помнить, сколько сторона картинки сдвинута.
     now: vec4<f32>,
     /// Клетка глаз сейчас и когда этот срез рисовали в прошлый раз; w: 1 — тот раз был.
     here: vec4<f32>,
@@ -103,11 +103,15 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
     }
     sum /= f32(RAYS);
+    // Круги складываются поровну: лучи каждый раз идут в другие стороны, и среднее по многим кругам стоит на месте.
+    // Когда новый круг весил одинаково много, метровые пятна света на полу и стенах пульсировали.
+    var laps = 0.0;
     if turn.was.w > 0.5 && covers(c, vec3<i32>(turn.was.xyz)) {
         let old = textureLoad(glow, vec3(at + vec2(i32(turn.now.w), 0), i32(turn.now.x)), 0);
         if old.a > 0.0 {
-            sum = mix(old.rgb, sum, turn.now.z);
+            laps = min(round(old.a * AGES), turn.now.z);
+            sum = mix(old.rgb, sum, 1.0 / (laps + 1.0));
         }
     }
-    return vec4(sum, 1.0);
+    return vec4(sum, min(laps + 1.0, AGES) / AGES);
 }

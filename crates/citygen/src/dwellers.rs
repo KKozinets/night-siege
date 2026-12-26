@@ -268,7 +268,9 @@ impl City {
     pub(crate) fn fill_shed(&mut self, p: Pen, r: Rect, kind: Kind, door: (i32, i32)) {
         let y = G + 1;
         self.aside(p.at(0, 0).0 ^ p.at(0, 0).1 << 7, |c| {
-            let rm = Room::new(r, vec![door]);
+            // Ворота гаража бывают в три створки, за каждой свободно.
+            let wide = i32::from(kind == Kind::Garage);
+            let rm = Room::new(r, (-wide..=wide).map(|a| (door.0 + a, door.1)).collect());
             let list: &[(B, f32)] = match kind {
                 Kind::Garage => &[(B::Tyres, 0.6), (B::Barrel, 0.35), (B::Cylinders, 0.2), (B::Bike, 0.2)],
                 Kind::Factory => &[(B::Sacks, 0.5), (B::Barrel, 0.5), (B::Cylinders, 0.2)],

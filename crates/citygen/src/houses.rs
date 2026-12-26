@@ -837,7 +837,11 @@ impl City {
                 let y = G + 1 + f * FLOOR;
                 self.put(p, w - 3, y + 2, c + 1, B::Metal);
                 self.put(p, w - 2, y + 2, c, B::Metal);
-                self.door(p, w - 3, y, c + 1);
+                // Внизу мимо шахты идут к чёрному ходу, поэтому она открыта с двух сторон. Выше стена во всю ширину коридора.
+                if f > 0 {
+                    self.door(p, w - 3, y, c + 1);
+                    (0..3).for_each(|h| self.put(p, w - 3, y + h, c, B::Metal));
+                }
                 for h in 0..2 {
                     self.put(p, w - 2, y + h, c, if f == 0 { B::Air } else { B::Metal });
                 }

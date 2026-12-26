@@ -54,8 +54,9 @@ const AUTO: usize = 0;
 const NEAR_FULL: usize = 3;
 const FULL: usize = 4;
 
-/// Сколько миллисекунд кадр каждого набора занимает у RTX 4070 Ti SUPER на 3840×1600 в тяжёлых местах, см. docs/left/fast.md.
-const COST: [f32; 4] = [2.3, 4.1, 5.8, 11.0];
+/// Сколько миллисекунд кадр каждого набора занимает у RTX 4070 Ti SUPER на 3840×1600 в тяжёлых местах. «Ультра» замерена,
+/// у остальных к замеру прошлых наборов прибавлена оценка новой дали и теней, см. docs/left/low.md.
+const COST: [f32; 4] = [2.8, 4.4, 6.3, 11.0];
 /// Точек на том экране, миллионов, и доля кадра, которая от их числа не зависит.
 const PIXELS: f32 = 6.144;
 const FIXED: f32 = 0.32;
@@ -90,7 +91,7 @@ const RADEON: [(u32, [f32; 5]); 4] = [
     (9, [30.0, 48.0, 93.0, 93.0, 93.0]),
 ];
 /// Radeon RX 400 и 500.
-const POLARIS: [f32; 5] = [4.0, 8.0, 16.0, 19.0, 21.0];
+const POLARIS: [f32; 5] = [4.0, 8.0, 18.0, 21.0, 23.0];
 /// Карты ноутбуков с тем же названием медленнее: им дают меньше ватт.
 const LAPTOP: f32 = 0.7;
 
@@ -325,7 +326,8 @@ impl Fitted {
         match auto.as_deref() {
             Some(&[level @ 0..4, first @ 0..4, scale @ 0..5, trial]) => Fitted {
                 on: true,
-                card: line("card").unwrap_or_default().into(),
+                // Наборы стали другими: подбираем заново, как после смены карты.
+                card: line("card").filter(|_| crate::quality::current(s)).unwrap_or_default().into(),
                 level,
                 first: Some(Pick { level: first, scale }),
                 trial: (trial == 1).then(Trial::default),
@@ -576,8 +578,11 @@ mod tests {
     fn file_tells_who_chose() {
         let (mut f, mut q) = (Fitted::default(), Quality::default());
         f.take(&mine(), &mut q);
-        let back = Fitted::parse(&f.text(), q);
+        let back = Fitted::parse(&(q.text() + &f.text()), q);
         assert_eq!(back, f);
+        // Наборы с прошлой версии поменялись: карта та же, а подобрать надо заново.
+        let old = Fitted::parse(&f.text(), q);
+        assert!(old.on && old.card.is_empty());
         assert_eq!(Fitted::parse("preset 3\nscale 4\n", q), Fitted::default());
         assert_eq!(Fitted::parse("auto 9 1 1 1\ncard X", q), Fitted::default());
         assert_eq!(Fitted::parse("auto 1 2", q), Fitted::default());

@@ -155,16 +155,17 @@ impl Chunks {
     }
 }
 
-/// С какого расстояния до столба видно мелочи в его комнатах, а простому набору и мебель в их глубине, м. Порог один, чтобы столб перестраивался один раз.
+/// С какого расстояния до столба мебель и отделка лепятся с круглыми рёбрами и мелочью, м. Дальше стоят они же, но реже гранями.
+/// Простой набор обходится редкими везде, поэтому на подходе у него ничего не меняется.
 const NEAR: f32 = 12.0;
+/// А отсюда хватает и грубых: в точку экрана здесь помещается сантиметра четыре.
+const ACROSS: f32 = 36.0;
 /// Отошли на столько дальше — лишнее убираем, м.
 const SLACK: f32 = 6.0;
 /// Квадрат расстояния в чанках, до которого деревья остаются ветками, дальше кроны облаками.
 const TREES: i32 = 4;
-/// С такой дальности, в чанках, город за `CLOSE` рисуется плитками. Меньше — одними столбами, как раньше.
-pub const VAST_FROM: i32 = 16;
-/// Ближе этого вместо плитки стоят столбы. Тени кончаются раньше, поэтому смены не видно. Отошли на чанк дальше — снова плитка, м.
-const CLOSE: f32 = 208.0;
+/// С такой дальности, в чанках, город за `Quality::near` рисуется плитками. Меньше — одними столбами.
+pub const VAST_FROM: i32 = 11;
 /// Расстояние по земле до столба чанков.
 fn gap(p: [f32; 3], k: Key) -> f32 {
     span(p, k, S)
@@ -183,13 +184,13 @@ fn columns(t: Key) -> impl Iterator<Item = Key> {
 }
 /// Годится ли собранная отделка: now — какая нужна здесь, back — какая ещё терпима, y — высота игрока.
 fn fits(got: Trim, now: Trim, back: Trim, y: f32) -> bool {
+    let rank = |t: Trim| match t { Trim::None => 0, Trim::Plain => 1, Trim::Big(_) => 2, Trim::Full(_) => 3 };
     match (got, now) {
         // Этаж меняем, когда с него сошли совсем, а не на каждой ступеньке у перекрытия.
-        (Trim::Full(t), Trim::Full(_)) => (-1.5..5.5).contains(&(y - (t * world::FLOOR + 1) as f32)),
+        (Trim::Full(t), Trim::Full(_)) | (Trim::Big(Some(t)), Trim::Big(Some(_))) => (-1.5..5.5).contains(&(y - (t * world::FLOOR + 1) as f32)),
         (Trim::Full(_), _) => matches!(back, Trim::Full(_)),
         (_, Trim::Full(_)) => false,
-        (Trim::Big, Trim::None) => back != Trim::None,
-        _ => got == now,
+        _ => got == now || rank(got) > rank(now) && rank(back) >= rank(got),
     }
 }
 
@@ -353,7 +354,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     }
     // Далёкое убираем с запасом в чанк, чтобы на границе не строить туда-сюда.
     let vast_on = !film.on && reach >= VAST_FROM;
-    tiles(&mut commands, c, me, vast_on.then_some(reach));
+    tiles(&mut commands, c, me, vast_on.then_some(reach), quality.near());
     let gone: Vec<Key> = c.done.keys().filter(|k| if vast_on { c.tiles.get(&tile_of(**k)).is_none_or(|t| t.shown && !t.close) } else { far(k) > (reach + 1).pow(2) }).copied().collect();
     for k in gone {
         for e in c.done.remove(&k).into_iter().flat_map(|c| c.parts).flatten().flatten() {
@@ -365,10 +366,9 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     // Квадрат расстояния до столба решает, насколько он подробный.
     let lush = quality.grass();
     let fine = quality.fine();
-    let detail = |k: &Key, d: i32, room: f32| match d <= fine {
+    let detail = |d: i32| match d <= fine {
         _ if lush.is_some_and(|g| d <= g * g) => Detail::Lush,
-        true if quality.rich() || gap(me, *k) < room => Detail::Fine,
-        true => Detail::Mid,
+        true => Detail::Fine,
         false if d <= TREES || vast_on => Detail::Trees,
         false => Detail::Far,
     };
@@ -376,19 +376,21 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     // slack — насколько дальше нужного трава ещё терпима.
     let sod = |k: &Key, slack: f32| if meadow { SODS.map(|s| u8::from(gap(me, *k) < s.2 + slack)) } else { [0; 3] };
     let sod = |k: &Key, slack: f32| sod(k, slack)[0] + sod(k, slack)[2];
-    // Мелочи в комнатах видны только вблизи и на своём этаже с соседними.
+    // Мелочи и круглые рёбра в комнатах видны только вблизи и на своём этаже с соседними.
     let level = tier(me[1] as i32);
-    let trim = |k: &Key, d: i32, room: f32| match (gap(me, *k) < room, quality.rich()) {
-        (true, true) => Trim::Full(level),
-        (false, true) if d <= fine => Trim::Big,
-        (true, false) => Trim::Big,
+    // Простой набор лепит всё на шаг грубее.
+    let trim = |k: &Key, d: i32, slack: f32| match (gap(me, *k) - slack, quality.whole()) {
+        (g, true) if g < NEAR => Trim::Full(level),
+        (g, true) if d <= fine && g < ACROSS => Trim::Big(None),
+        (g, false) if g < NEAR => Trim::Big(Some(level)),
+        _ if d <= fine => Trim::Plain,
         _ => Trim::None,
     };
     // Подошли ближе — нужны подробности, отошли с запасом — лишние убираем.
     for (k, col) in &c.done {
         let d = far(k);
         let back = ((d as f32).sqrt() - 1.0).max(0.0).powi(2) as i32;
-        if col.detail < detail(k, d, NEAR) || col.detail > detail(k, back, NEAR + SLACK) || col.sod < sod(k, 0.0) || col.sod > sod(k, 24.0) || !fits(col.trim, trim(k, d, NEAR), trim(k, back, NEAR + SLACK), me[1]) {
+        if col.detail < detail(d) || col.detail > detail(back) || col.sod < sod(k, 0.0) || col.sod > sod(k, 24.0) || !fits(col.trim, trim(k, d, 0.0), trim(k, back, SLACK), me[1]) {
             c.stale.insert(*k);
         }
     }
@@ -440,7 +442,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         // Запас, чтобы пучки появились ещё под землёй.
         let sod = sod(&key, 8.0);
         r.sod = sod;
-        let (detail, trim, rich) = (detail(&key, d, NEAR), trim(&key, d, NEAR), quality.trim());
+        let (detail, trim, rich) = (detail(d), trim(&key, d, 0.0), quality.whole());
         tell(Did::Asked, 1);
         c.jobs.push(Job { key, detail, trim, sod, task: pool.spawn(async move { compute(r.fill(&w), detail, trim, rich) }), ready: None });
     }
@@ -454,8 +456,8 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         if let Some(t) = c.tiles.get_mut(&key) {
             t.old = false;
         }
-        let list: Vec<_> = columns(key).map(&mut plot).collect();
-        let rich = quality.trim();
+        let list: Vec<_> = columns(key).map(|k| { let (w, mut r) = plot(k); r.coarse = quality.coarse(); (w, r) }).collect();
+        let rich = quality.whole();
         let task = pool.spawn(async move {
             let m = vast(list.into_iter().map(|(w, r)| r.fill(&w)), rich);
             let n = m.iter().map(Buf::quads).sum();
@@ -505,7 +507,7 @@ impl Tile {
 
 /// Какие места заняты столбами, а какие плитками. Смена происходит за один кадр, когда новое уже собрано целиком: ни дыр, ни двойных стен.
 /// reach — дальность в чанках, None — плиток нет вовсе.
-fn tiles(commands: &mut Commands, c: &mut Chunks, me: [f32; 3], reach: Option<i32>) {
+fn tiles(commands: &mut Commands, c: &mut Chunks, me: [f32; 3], reach: Option<i32>, near: f32) {
     let side = S * VAST;
     // На самой большой дальности виден весь город, из любого угла.
     let edge = reach.map_or(-1.0, |r| if r * S >= NX { f32::MAX } else { (r * S) as f32 });
@@ -526,7 +528,7 @@ fn tiles(commands: &mut Commands, c: &mut Chunks, me: [f32; 3], reach: Option<i3
             }
             return false;
         }
-        t.close = away < if t.close { CLOSE + S as f32 } else { CLOSE };
+        t.close = away < if t.close { near + S as f32 } else { near };
         let full = columns(*k).all(|k| done.contains_key(&k));
         let on = t.built && if t.close { !full } else { !(t.old && full) };
         if on != t.shown {
@@ -579,8 +581,12 @@ mod tests {
     fn trim_keeps_on_stairs() {
         let full = |t| Trim::Full(t);
         assert!(fits(full(2), full(2), full(2), 9.0) && fits(full(2), full(3), full(3), 13.4) && !fits(full(2), full(3), full(3), 15.0));
-        assert!(fits(full(2), Trim::Big, full(2), 9.0) && !fits(full(2), Trim::Big, Trim::Big, 9.0));
-        assert!(!fits(Trim::None, Trim::Big, Trim::Big, 9.0) && !fits(Trim::Big, full(2), full(2), 9.0) && fits(Trim::Big, Trim::Big, Trim::Big, 9.0));
+        let big = Trim::Big(None);
+        assert!(fits(full(2), big, full(2), 9.0) && !fits(full(2), big, big, 9.0));
+        assert!(!fits(Trim::None, big, big, 9.0) && !fits(big, full(2), full(2), 9.0) && fits(big, big, big, 9.0));
+        assert!(fits(big, Trim::Plain, big, 9.0) && !fits(big, Trim::Plain, Trim::Plain, 9.0) && !fits(Trim::Plain, big, big, 9.0));
+        let own = |t| Trim::Big(Some(t));
+        assert!(fits(own(2), own(2), own(2), 9.0) && fits(own(2), own(3), own(3), 13.4) && !fits(own(2), own(3), own(3), 15.0) && fits(own(2), Trim::Plain, own(2), 9.0));
         assert!(gap([40.0, 9.0, 10.0], (0, 0)) == 8.0 && gap([10.0, 9.0, 10.0], (0, 0)) == 0.0);
     }
 }
