@@ -3,6 +3,7 @@
 //! Предмет чертится спиной к стене z = 0, лицом к z = 1. Вещи в две клетки длиной (`B::Piano`, `B::Bike`…) рисует левая
 //! клетка, высокие — нижняя. Издали то же самое показывают один-два бруска из `far`.
 use super::*;
+use crate::taste::Look;
 use crate::blocks::Piece;
 
 /// Вещь занимает две клетки вдоль стены.
@@ -23,7 +24,7 @@ fn laid(c: Cell, b: B, get: &impl Fn(Cell) -> B) -> Option<(usize, bool)> {
     Some((turn, same(TURNS[(turn + 1) % 4])))
 }
 
-pub fn draw(k: &mut Kit, b: B, c: Cell, get: &impl Fn(Cell) -> B, set: u32, own: u32) {
+pub fn draw(k: &mut Kit, b: B, c: Cell, get: &impl Fn(Cell) -> B, d: &Dress, own: u32) {
     if b.high() && get(add(c, [0, -1, 0])) == b {
         return;
     }
@@ -39,21 +40,37 @@ pub fn draw(k: &mut Kit, b: B, c: Cell, get: &impl Fn(Cell) -> B, set: u32, own:
     if b == B::Crossbar {
         k.turn = usize::from(!matches!(get(add(c, [1, 0, 0])), B::Crossbar) && !matches!(get(add(c, [-1, 0, 0])), B::Crossbar));
     }
-    let wood = Ink::Tex([L::VeneerD, L::Veneer, L::WoodD][set as usize % 3]);
-    let side = Ink::Side([L::VeneerD, L::Veneer, L::WoodD][set as usize % 3]);
-    let cloth = Ink::Tex([L::Sofa, L::SofaB, L::SofaC][set as usize % 3]);
+    let (wood, side, cloth) = (d.wood, d.wood.across(), d.cloth);
     match b {
-        B::Armchair => armchair(k, wood, cloth, own),
-        B::Desk => desk(k, wood, side, own),
-        B::Nightstand => nightstand(k, wood, side, own),
+        B::Armchair => {
+            if !suite::armchair(k, d, own) {
+                armchair(k, wood, cloth, own);
+            }
+        }
+        B::Desk => {
+            if !cases::desk(k, d, own) {
+                desk(k, wood, side, own);
+            }
+            papers(k, d, own);
+        }
+        B::Nightstand => {
+            if cases::nightstand(k, d).is_none() {
+                nightstand(k, wood, side);
+            }
+            bedside(k, d, own);
+        }
         B::Washer => washer(k, own),
         B::Piano => piano(k, own),
         B::Plant => plant(k, own),
-        B::Torchere => torchere(k, own),
+        B::Torchere => {
+            if !cases::torchere(k, d, own) {
+                torchere(k, own);
+            }
+        }
         B::Hanger => hanger(k, wood, own),
         B::Crib => crib(k, own),
         B::Toys => toys(k, own),
-        B::Vanity => vanity(k, wood, side, own),
+        B::Vanity => vanity(k, d, own),
         B::Hearth => hearth(k, own),
         B::Kiln => kiln(k, own),
         B::Bike => bike(k, own),
@@ -190,6 +207,10 @@ fn desk(k: &mut Kit, wood: Ink, side: Ink, h: u32) {
     }
     k.slab([b, 0.0, 0.08], [b + 0.04, 0.72, 0.74], wood, TOP | DOWN);
     k.slab([a.min(b) + 0.04, 0.34, 0.10], [(a + 0.38).max(b), 0.70, 0.115], wood, TOP | LEFT | RIGHT);
+}
+/// Что лежит на письменном столе.
+fn papers(k: &mut Kit, d: &Dress, h: u32) {
+    let wood = d.wood;
     match (h >> 2) % 4 {
         0 => {
             // Компьютер: экран, клавиатура, системный блок под столом.
@@ -205,7 +226,9 @@ fn desk(k: &mut Kit, wood: Ink, side: Ink, h: u32) {
         }
         1 => {
             // Лампа на гнутой ножке, книги, тетрадь.
-            lamp(k, [0.16, 0.76, 0.22], [GREEN, RED, NAVY, BRASS][(h >> 5) as usize & 3]);
+            if !matches!(d.look, Some(Look::Classic | Look::Nordic | Look::Sleek | Look::Loft)) || !cases::glow(k, d, [0.16, 0.76, 0.22], h) {
+                lamp(k, [0.16, 0.76, 0.22], [GREEN, RED, NAVY, BRASS][(h >> 5) as usize & 3]);
+            }
             stuff(k, 1, [0.78, 0.76, 0.26], h >> 7);
             stuff(k, 2, [0.48, 0.76, 0.52], h >> 7);
         }
@@ -237,15 +260,21 @@ fn lamp(k: &mut Kit, [x, y, z]: V3, paint: usize) {
     k.disc([x + 0.06, y + 0.31, z + 0.11], 0.07, 8, false, Ink::Flat(MILK));
 }
 
-fn nightstand(k: &mut Kit, wood: Ink, side: Ink, h: u32) {
+fn nightstand(k: &mut Kit, wood: Ink, side: Ink) {
     k.soft([0.24, 0.10, 0.03], [0.76, 0.52, 0.46], 0.011, wood, 0);
     legs(k, [0.28, 0.72], [0.07, 0.42], 0.11, 0.017, wood);
     for y in [0.13, 0.33] {
         k.slab([0.27, y, 0.46], [0.73, y + 0.17, 0.472], side, BACK);
         k.lathe(0.5, 0.482, &[(0.0, y + 0.075), (0.012, y + 0.085), (0.0, y + 0.097)], 6, Ink::Flat(BRASS));
     }
+}
+/// Что стоит на прикроватной тумбе.
+fn bedside(k: &mut Kit, d: &Dress, h: u32) {
     match h % 5 {
         0 | 1 => {
+            if cases::glow(k, d, [0.42, 0.52, 0.22], h >> 4) {
+                return;
+            }
             // Ночник с тканевым абажуром.
             k.lathe(0.42, 0.22, &[(0.06, 0.52), (0.05, 0.535), (0.03, 0.58), (0.035, 0.66), (0.01, 0.69)], 10, Ink::Flat([TEAL, WHITE, BRICK, BRASS][(h >> 4) as usize & 3]));
             k.lathe(0.42, 0.22, &[(0.125, 0.68), (0.085, 0.86)], 12, Ink::Flat([CREAM, MUSTARD, PINK][(h >> 6) as usize % 3]));
@@ -503,13 +532,14 @@ fn toys(k: &mut Kit, h: u32) {
     }
 }
 
-fn vanity(k: &mut Kit, wood: Ink, side: Ink, h: u32) {
+fn vanity(k: &mut Kit, d: &Dress, h: u32) {
+    let (wood, side) = (d.wood, d.wood.across());
     k.soft([0.04, 0.62, 0.03], [0.96, 0.66, 0.48], 0.011, side, 0);
     for x in [0.05, 0.67] {
         k.slab([x, 0.12, 0.05], [x + 0.28, 0.62, 0.45], wood, TOP);
         for y in [0.15, 0.38] {
-            k.slab([x + 0.015, y, 0.45], [x + 0.265, y + 0.21, 0.462], side, BACK);
-            k.slab([x + 0.11, y + 0.09, 0.462], [x + 0.17, y + 0.105, 0.48], Ink::Flat(BRASS), BACK);
+            cases::leaf(k, d, wood, [x + 0.012, y], [x + 0.268, y + 0.21], 0.45, BACK);
+            cases::grip(k, d, [x + 0.14, y + 0.105], 0.474, false, BACK);
         }
         legs(k, [x + 0.03, x + 0.25], [0.09, 0.41], 0.13, 0.014, wood);
     }
@@ -1437,5 +1467,30 @@ mod tests {
             }
             assert!(most < 500, "{b:?}: граней {most}");
         }
+    }
+
+    /// Стильная мебель остаётся в своих клетках и не дороже простой в несколько раз.
+    #[test]
+    fn styled_things_fit() {
+        let mut dear = vec![];
+        for (b, look) in [B::Armchair, B::Desk, B::Nightstand, B::Torchere, B::Vanity, B::Bed, B::Sofa, B::Table, B::Chair, B::Tv, B::Fridge, B::Cabinet, B::Wardrobe, B::Shelf, B::Stove, B::Sink, B::Toilet, B::Bath].into_iter().flat_map(|b| crate::taste::LOOKS.map(|l| (b, l))) {
+            let mut most = [0; 2];
+            for key in 0..24u32 {
+                let room = crate::decor::lodging([Use::Living, Use::Kitchen, Use::Bath][key as usize % 3], look, key * 0x2E5 + key * 16);
+                let at = [key as i32 * 7, 9, 3];
+                let get = |c: Cell| if c == at || matches!(b, B::Bed | B::Bath) && c == add(at, [0, 0, 1]) || matches!(b, B::Fridge | B::Wardrobe | B::Shelf) && c == add(at, [0, 1, 0]) { b } else if c == add(at, [0, 0, -1]) { B::Brick } else { B::Air };
+                for fine in [false, true] {
+                    let v = furnish(b, at, &get, Some(&room), Mark::Shut, fine);
+                    most[usize::from(fine)] = most[usize::from(fine)].max(v.len());
+                    for p in v.iter().flat_map(|q| q.at) {
+                        let deep = if matches!(b, B::Bed | B::Bath) { 2.07 } else { 1.07 };
+                        assert!(p[0] > -0.07 && p[0] < 1.07 && p[2] > -0.07 && p[2] < deep && p[1] > -0.01 && p[1] < 3.01, "{b:?} {look:?} {key}: {p:?}");
+                    }
+                }
+            }
+            dear.push((most[0], most[1], b, look));
+        }
+        dear.sort_by_key(|d| std::cmp::Reverse(d.0));
+        assert!(dear[0].0 < 1200, "{:?}", dear[0]);
     }
 }

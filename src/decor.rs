@@ -3,8 +3,9 @@
 //! Мир об этом ничего не знает: всё считается из блоков вокруг и координат, поэтому при перестройке чанка ничего не прыгает.
 //! Комната — связное пустое место на высоте двух блоков над полом: выше мебели и дверей, там она всегда замкнута стенами.
 use crate::blocks::{DIRS, L, TURNS, add, facade, face, full, is_door, leafy, pane, wreck};
-use crate::home;
+use crate::home::{self, suite::Dress};
 use crate::kit::*;
+use crate::taste::{Look, Owner};
 use crate::mesher::{PAD, Region, S};
 use world::*;
 
@@ -47,6 +48,30 @@ pub mod paint {
     pub const SCREEN: usize = 34;
     pub const GLASS: usize = 35;
     pub const PILLOW: usize = 39;
+    // Краски для белёсых слоёв: дерево, ткани, стены.
+    pub const OAK: usize = 40;
+    pub const AMBERWOOD: usize = 41;
+    pub const WALNUT: usize = 42;
+    pub const WENGE: usize = 43;
+    pub const ASH: usize = 44;
+    pub const CHERRY: usize = 45;
+    pub const SAGE: usize = 46;
+    pub const ROSE: usize = 47;
+    pub const SAND: usize = 48;
+    pub const COAL: usize = 49;
+    pub const RUST: usize = 50;
+    pub const EMERALD: usize = 51;
+    pub const PLUM: usize = 52;
+    pub const OCHRE: usize = 53;
+    pub const ICE: usize = 54;
+    pub const LILAC: usize = 55;
+    pub const SLATE: usize = 56;
+    pub const IVORY: usize = 57;
+    pub const PETROL: usize = 58;
+    pub const COGNAC: usize = 59;
+    pub const LINEN: usize = 60;
+    pub const PEACH: usize = 61;
+    pub const SNOW: usize = 63;
 }
 use paint::*;
 
@@ -106,12 +131,23 @@ pub struct Style {
     /// Случайное число комнаты: по нему мебель подбирается в один ряд.
     pub key: u32,
     pub kind: Use,
-    wall: [L; 3],
+    /// Чья квартира. None — казённое помещение.
+    pub owner: Option<Owner>,
+    wall: [Coat; 3],
+    /// Одна стена отделана иначе: какая и чем.
+    accent: Option<(usize, Coat)>,
+    /// Пол и потолок, если они не те, что у самих блоков.
+    floor: Option<Coat>,
+    top: Option<Coat>,
+    /// Посередине лежит ковёр: блоки под ним — тот же пол, что вокруг.
+    rug: bool,
+    /// Рейка над панелью.
+    rail: Option<Coat>,
     /// Краска наличников, подоконников и дверей.
     trim: usize,
     skirt: Option<usize>,
     cornice: bool,
-    drape: Option<L>,
+    drape: Option<Coat>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -127,6 +163,8 @@ enum What {
     /// Невыцветшее место от картины и гвоздь.
     Trace,
     Rug,
+    /// Ковёр на полу: ширина и глубина в клетках.
+    Mat(i32, i32),
     Board(i32),
     Mail,
     Meter,
@@ -134,7 +172,9 @@ enum What {
     Switch(bool),
     Socket,
     /// Плитка над кухонным рядом.
-    Apron(L),
+    Apron(Coat),
+    /// Навесной кухонный шкафчик или вытяжка: что стоит под ним.
+    Upper(B),
 }
 /// Вещь на стене или потолке: клетка пола у стены и куда смотрит стена.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -274,8 +314,22 @@ impl Rooms {
     pub fn style(&self, r: &Region, c: Cell) -> Option<&Style> {
         self.of(r, c).map(|m| &m.style)
     }
+    /// Краска внутренней двери. None — дверь прежняя, дощатая.
+    pub fn door(&self, r: &Region, c: Cell) -> Option<usize> {
+        let foot = [c[0], base(c[1]), c[2]];
+        TURNS.iter().filter_map(|d| self.style(r, add(foot, *d))?.owner).min_by_key(|o| o.key)?.set().door
+    }
+    /// Пол комнаты под свою квартиру. None — такой, какой у блока.
+    fn ground(&self, r: &Region, b: B, foot: Cell) -> Option<Coat> {
+        if !b.floor() {
+            return None;
+        }
+        // Под дверью пол той комнаты, что нашлась первой.
+        let s = self.style(r, foot).or_else(|| TURNS.iter().find_map(|d| self.style(r, add(foot, *d))))?;
+        if b == B::Carpet && !s.rug { None } else { s.floor }
+    }
     /// Чем оклеена грань стены изнутри. None — это не стена комнаты.
-    pub fn coat(&self, r: &Region, b: B, dir: usize, c: Cell) -> Option<L> {
+    pub fn coat(&self, r: &Region, b: B, dir: usize, c: Cell) -> Option<Coat> {
         let f = add(c, DIRS[dir]);
         let y = base(f[1]);
         let h = f[1] - y;
@@ -288,15 +342,19 @@ impl Rooms {
         // Пол и потолок эркера — продолжение комнаты.
         if matches!(dir, 2 | 3) && facade(b) && self.style(r, foot).is_some() {
             if dir == 3 {
-                return (h == 2).then_some(L::Ceiling);
+                return (h == 2).then_some(L::Ceiling.into());
             }
             let near = TURNS.iter().flat_map(|d| (1..4).map(move |n| [c[0] + d[0] * n, c[1], c[2] + d[2] * n])).find(|c| r.get(*c).floor() && self.style(r, up(*c, 1)).is_some());
             if let Some(n) = near.filter(|_| h == 0) {
-                return Some(face(r.get(n), 2, n, &|c| r.get(c)));
+                return self.ground(r, r.get(n), up(n, 1)).or_else(|| Some(face(r.get(n), 2, n, &|c| r.get(c)).into()));
             }
         }
         if dir == 2 {
-            return (h == 0 && facade(b) && pass()).then_some(L::Concrete);
+            return if h == 0 && facade(b) && pass() { Some(L::Concrete.into()) } else if h == 0 { self.ground(r, b, foot) } else { None };
+        }
+        // Нижняя сторона перекрытия.
+        if dir == 3 && b.floor() {
+            return if h == 2 { self.style(r, foot)?.top } else { None };
         }
         // Стена в проёме перекрытия над лестницей.
         if h == 3 {
@@ -304,22 +362,25 @@ impl Rooms {
         }
         let door = is_door(r.get(f));
         if !door && dir != 3 && facade(b) && self.style(r, foot).is_none() && h < 2 && pass() {
-            return Some(L::Ceiling);
+            return Some(L::Ceiling.into());
         }
         // Проём: откосы белёные, пока на них нет доборов.
         if door && (full(r.get(up(foot, 2))) || pane(r.get(up(foot, 2)))) && !matches!(b, B::Wood | B::WoodD) {
-            return TURNS.iter().any(|d| self.style(r, add(foot, *d)).is_some()).then_some(L::Ceiling);
+            return TURNS.iter().any(|d| self.style(r, add(foot, *d)).is_some()).then_some(L::Ceiling.into());
         }
         if dir == 3 {
             // Перемычка над аркой и окном раздачи.
-            return (b == B::Wallpaper).then_some(L::Ceiling);
+            return (b == B::Wallpaper).then_some(L::Ceiling.into());
         }
         let tower = |b: B| matches!(b, B::Wood | B::WoodD) && full(r.get([c[0], y + 2, c[2]])) && full(r.get([c[0], y, c[2]]));
-        if !(facade(b) || matches!(b, B::Wallpaper | B::Concrete) || tower(b)) {
+        // Гранитный цоколь изнутри жилья под той же отделкой, что вся стена.
+        let plinth = b == B::Granite && self.style(r, foot).is_some_and(|s| s.owner.is_some());
+        if !(facade(b) || matches!(b, B::Wallpaper | B::Concrete) || tower(b) || plinth) {
             return None;
         }
         let style = self.style(r, foot).or_else(|| if b == B::Wallpaper { TURNS.iter().find_map(|d| self.style(r, add(foot, *d))) } else { None })?;
-        Some(style.wall[h as usize])
+        // Акцентная стена смотрит в сторону dir: у стен порядок сторон не тот, что у поворотов.
+        Some(style.accent.filter(|a| DIRS[dir] == TURNS[a.0] && h < 3).map_or(style.wall[h as usize], |a| a.1))
     }
 
     /// Вся отделка чанка: свет для каждой детали берётся из клетки, у которой она стоит.
@@ -329,9 +390,9 @@ impl Rooms {
         for m in self.list.iter().flatten() {
             for i in m.items.iter().filter(|i| mine(i.c)) {
                 let near = trim.near(i.c[1]);
-                let big = matches!(i.what, What::Window { .. } | What::Rug | What::Board(_));
+                let big = matches!(i.what, What::Window { .. } | What::Rug | What::Mat(..) | What::Board(_));
                 if near || big {
-                    let mut k = Kit::new(i.k);
+                    let mut k = Kit { fine: r.models, ..Kit::new(i.k) };
                     draw(&mut k, i, &m.style, near);
                     out(i.c, k.quads);
                 }
@@ -368,21 +429,23 @@ impl Rooms {
 
     /// Плинтус и карниз вдоль стен клетки. Тянутся до четырёх клеток, внутри своего чанка.
     fn edges(&self, r: &Region, c: Cell, s: &Style, out: &mut impl FnMut(Cell, Vec<Quad>)) {
-        if s.skirt.is_none() && !s.cornice {
+        if s.skirt.is_none() && !s.cornice && s.rail.is_none() {
             return;
         }
         for k in 0..4 {
-            for high in [false, true] {
-                let h = if high { 2 } else { 0 };
+            // Плинтус, рейка над панелями и карниз.
+            for h in 0..3 {
+                let high = h == 2;
                 let has = |n: i32| {
                     let p = along(c, k, n);
                     let inner = (r.x..r.x + S).contains(&p[0]) && (r.z..r.z + S).contains(&p[2]);
                     let wall = up(behind(p, k), h);
-                    inner && self.style(r, p).is_some_and(|q| q.key == s.key) && full(r.get(wall)) && (!high || full(r.get(up(p, 3))))
+                    inner && self.style(r, p).is_some_and(|q| q.key == s.key) && full(r.get(wall)) && (!high || full(r.get(up(p, 3)))) && (h != 1 || full(r.get(behind(p, k))))
                 };
-                let ink = match (high, s.skirt) {
-                    (true, _) if s.cornice => WHITE,
-                    (false, Some(p)) => p,
+                let ink = match (h, s.skirt) {
+                    (2, _) if s.cornice => Ink::Flat(WHITE),
+                    (0, Some(p)) => Ink::Flat(p),
+                    (1, _) if let Some(c) = s.rail => c.ink().across(),
                     _ => continue,
                 };
                 // Куски начинаются от мировой сетки, а не от края чанка: так на стыке всё сходится.
@@ -395,11 +458,15 @@ impl Rooms {
                 if high {
                     let line = [(0.0, 2.84), (0.035, 2.86), (0.05, 2.91), (0.10, 2.95), (0.13, 3.0)];
                     let rows: Vec<Vec<V3>> = line.iter().map(|&(z, y)| vec![[0.0, y, z], [n, y, z]]).collect();
-                    kit.skin(&rows, Out::To([0.0, -1.0, 1.0]), Ink::Flat(ink));
+                    kit.skin(&rows, Out::To([0.0, -1.0, 1.0]), ink);
+                } else if h == 1 {
+                    let line = [(0.0, 0.965), (0.016, 0.975), (0.020, 0.995), (0.034, 1.005), (0.034, 1.022), (0.0, 1.030)];
+                    let rows: Vec<Vec<V3>> = line.iter().map(|&(z, y)| vec![[0.0, y, z], [n, y, z]]).collect();
+                    kit.skin(&rows, Out::To([0.0, 0.2, 1.0]), ink);
                 } else {
                     let line = [(0.022, 0.0), (0.022, 0.075), (0.008, 0.10)];
                     for (a, b) in line.iter().zip(&line[1..]) {
-                        kit.flat([[0.0, a.1, a.0], [n, a.1, a.0], [n, b.1, b.0], [0.0, b.1, b.0]], [0.0, 0.3, 1.0], Ink::Flat(ink));
+                        kit.flat([[0.0, a.1, a.0], [n, a.1, a.0], [n, b.1, b.0], [0.0, b.1, b.0]], [0.0, 0.3, 1.0], ink);
                     }
                 }
                 out(c, kit.quads);
@@ -581,22 +648,86 @@ fn walls_of(kind: Use, n: u32, h: u32, log: bool, rich: u8) -> [L; 3] {
     [one, one, high]
 }
 
-fn style(kind: Use, key: u32, n: u32, log: bool, old: bool, rich: u8) -> Style {
+/// Комната в квартире: отделка общая с остальными её комнатами.
+#[cfg(test)]
+pub fn lodging(kind: Use, look: Look, key: u32) -> Style {
+    owned(kind, key << 7, false, Owner { look, key })
+}
+fn owned(kind: Use, key: u32, log: bool, o: Owner) -> Style {
     let h = key >> 5;
-    let wall = walls_of(kind, n, h, log, rich);
-    let public = matches!(kind, Use::Public | Use::Ward | Use::Class | Use::Barrack | Use::Stairs);
-    let trim = if public { [WHITE, BROWN, SKY][h as usize % 3] } else if log { [HONEY, WHITE, BROWN][h as usize % 3] } else { [WHITE, CREAM, BROWN, WHITE, HONEY][h as usize % 5] };
-    let tiled = matches!(wall[0], L::TileW | L::TileB);
+    let set = o.set();
+    let look = o.look;
+    let bath = |w: Coat| [w, w, L::Ceiling.into()];
+    let main = match kind {
+        Use::Bath => set.bath,
+        Use::Kitchen => set.walls[2],
+        Use::Hall => set.walls[3],
+        Use::Sleep => set.walls[1],
+        Use::Kids => match look {
+            Look::Shabby | Look::Granny | Look::Rural => [L::PaperH, L::PaperF, L::PaperH][h as usize % 3].into(),
+            _ => Coat::of([L::Leafy, L::Stripe, L::Disco, L::Rolled][h as usize & 3], [SAGE, ROSE, ICE, LILAC, OCHRE, PEACH][(h >> 2) as usize % 6]),
+        },
+        _ => set.walls[0],
+    };
+    // В срубе и барачном доме стены и так деревянные, но новый ремонт их закрывает.
+    let main = if log && h % 16 < 9 && matches!(look, Look::Shabby | Look::Granny | Look::Rural) && kind != Use::Bath { [L::Lining, L::LogIn, L::Lining][h as usize / 16 % 3].into() } else { main };
+    let tiled = kind == Use::Bath || matches!(main.layer, L::DadoG | L::DadoB | L::DadoT | L::TileW | L::TileB | L::Metro);
+    let low = set.panel.filter(|_| matches!(kind, Use::Living | Use::Sleep | Use::Hall));
+    let wall = if tiled && main.layer != L::Lining { bath(main) } else { [low.unwrap_or(main), main, main] };
+    let trim = set.trim;
     Style {
         key,
         kind,
+        owner: Some(o),
+        wall,
+        accent: set.accent.filter(|_| matches!(kind, Use::Living | Use::Sleep)).map(|a| ((h >> 5) as usize & 3, a)),
+        floor: match (kind, look) {
+            // В запущенной квартире пол какой был.
+            (_, Look::Shabby) => None,
+            (Use::Bath | Use::Kitchen, _) => Some(set.wet),
+            _ => Some(set.floor),
+        },
+        // После свежего ремонта потолок крашеный, у остальных побелка в разводах.
+        top: match (kind, look) {
+            (_, Look::Nordic | Look::Classic | Look::Sleek) if set.ceiling.layer == L::Ceiling => Some(Coat::of(L::Rolled, SNOW)),
+            (Use::Bath, _) => None,
+            _ => Some(set.ceiling).filter(|t| t.layer != L::Ceiling),
+        },
+        rug: false,
+        rail: low,
+        trim,
+        skirt: (kind != Use::Bath).then_some(trim),
+        cornice: matches!(look, Look::Classic | Look::Euro) && kind != Use::Bath,
+        drape: matches!(kind, Use::Living | Use::Sleep | Use::Kids | Use::Kitchen).then_some(set.drape).filter(|_| if look == Look::Shabby { h >> 6 & 3 == 0 } else { h >> 6 & 7 != 0 }),
+    }
+}
+
+fn style(kind: Use, key: u32, n: u32, log: bool, old: bool, rich: u8, owner: Option<Owner>) -> Style {
+    let home = !matches!(kind, Use::Public | Use::Ward | Use::Class | Use::Barrack | Use::Stairs | Use::Bare);
+    if let Some(o) = owner.filter(|_| home) {
+        return owned(kind, key, log, o);
+    }
+    let h = key >> 5;
+    let wall = walls_of(kind, n, h, log, rich).map(Coat::from);
+    let public = matches!(kind, Use::Public | Use::Ward | Use::Class | Use::Barrack | Use::Stairs);
+    let trim = if public { [WHITE, BROWN, SKY][h as usize % 3] } else if log { [HONEY, WHITE, BROWN][h as usize % 3] } else { [WHITE, CREAM, BROWN, WHITE, HONEY][h as usize % 5] };
+    let tiled = matches!(wall[0].layer, L::TileW | L::TileB);
+    Style {
+        key,
+        kind,
+        owner: None,
+        accent: None,
+        floor: None,
+        top: None,
+        rug: false,
+        rail: None,
         wall,
         trim,
         skirt: (!tiled && kind != Use::Bare).then_some(if public { [BROWN, GREY, DARK][h as usize % 3] } else if trim == WHITE || trim == CREAM { [BROWN, trim, HONEY][(h >> 3) as usize % 3] } else { trim }),
         cornice: !public && (old || rich > 1) && rich > 0 && !log && !matches!(kind, Use::Bath | Use::Bare),
         drape: match kind {
-            Use::Living | Use::Sleep | Use::Kids | Use::Kitchen if h >> 6 & 7 != 0 => Some([L::DrapeA, L::DrapeB, L::SofaC, L::DrapeB, L::DrapeA, L::SofaB][(h >> 9) as usize % 6]),
-            Use::Ward if h >> 6 & 3 != 0 => Some(L::DrapeB),
+            Use::Living | Use::Sleep | Use::Kids | Use::Kitchen if h >> 6 & 7 != 0 => Some([L::DrapeA, L::DrapeB, L::SofaC, L::DrapeB, L::DrapeA, L::SofaB][(h >> 9) as usize % 6].into()),
+            Use::Ward if h >> 6 & 3 != 0 => Some(L::DrapeB.into()),
             _ => None,
         },
     }
@@ -648,8 +779,18 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
     let tier = (lo[1] - 1) / FLOOR;
     // У комнат через стенку углы отличаются на несколько клеток, поэтому и номера разные. Подъезд одного цвета снизу доверху.
     let n = if kind == Use::Stairs { hash([lo[0], 0, lo[2]], 7) } else { (lo[0] + lo[2] * 3 + tier * 5 + (hash([lo[0] >> 5, 0, lo[2] >> 5], 3) & 63) as i32) as u32 };
-    let style = style(kind, key, n, near[0] > 1, near[1] > 1 || key & 7 == 0, r.wealth(lo));
+    let owner = cells.iter().find_map(|c| r.owner(*c));
+    let mut style = style(kind, key, n, near[0] > 1, near[1] > 1 || key & 7 == 0, r.wealth(lo), owner);
     let mut items = vec![];
+    // Ковровые блоки посреди комнаты — это ковёр, а не пол: он лежит поверх того же пола.
+    let soft = |c: Cell| r.get(up(c, -1)) == B::Carpet;
+    if let (Some(a), Some(b)) = (cells.iter().filter(|c| soft(**c)).min(), cells.iter().filter(|c| soft(**c)).max())
+        && style.floor.is_some()
+        && !cells.iter().all(|c| soft(*c)) {
+            style.rug = true;
+            let a = [a[0], a[1], cells.iter().filter(|c| soft(**c)).map(|c| c[2]).min().unwrap_or(a[2])];
+            items.push(Item { c: a, k: 0, what: What::Mat(b[0] - a[0] + 1, b[2] - a[2] + 1) });
+        }
     windows(r, cells, &mut items, true);
 
     // Лампа посередине: где над головой есть потолок и ничего не висит.
@@ -696,7 +837,7 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
     match kind {
         Use::Living | Use::Sleep | Use::Kids | Use::Hall | Use::Kitchen => {
             // Ковёр висит над кроватью или диваном: на две клетки сразу.
-            if matches!(kind, Use::Living | Use::Sleep) && odds(1, 2, 5) {
+            if matches!(kind, Use::Living | Use::Sleep) && odds(1, 2, 5) && style.owner.is_none_or(|o| o.look <= Look::Rural) {
                 let soft = |c: Cell, k: usize| {
                     let n = along(c, k, 1);
                     let b = low(c);
@@ -709,9 +850,17 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
             }
             if kind == Use::Kitchen || kind == Use::Living {
                 let range = |b: B| matches!(b, B::Stove | B::Sink | B::Cabinet);
-                let tile = [L::TileW, L::TileB][h as usize & 1];
-                if !matches!(style.wall[0], L::TileW | L::TileB) && of(B::Stove) > 0 && odds(2, 4, 5) {
-                    while put(take(&|c, _| range(low(c))), What::Apron(tile)) {}
+                let tile = style.owner.filter(|o| o.look > Look::Rural).map_or([L::TileW, L::TileB][h as usize & 1].into(), |o| o.set().bath);
+                let apron = !matches!(style.wall[0].layer, L::TileW | L::TileB | L::Metro) && odds(2, 4, 5);
+                let lived = style.owner.is_some();
+                while of(B::Stove) > 0 && (apron || lived) && let Some((c, k)) = take(&|c, _| range(low(c))) {
+                    if apron {
+                        put(Some((c, k)), What::Apron(tile));
+                    }
+                    // Навесные шкафчики висят не сплошь.
+                    if lived && (low(c) == B::Stove || !hash(c, 57).is_multiple_of(5)) {
+                        put(Some((c, k)), What::Upper(low(c)));
+                    }
                 }
             }
             if odds(3, 1, 3) {
@@ -817,7 +966,7 @@ fn free_run(cells: &[Cell], r: &Region, run: &dyn Fn(Cell, usize) -> i32) -> Opt
 /// Зал или длинный коридор: отдельные места решают сами за себя, целиком его из чанка не видно.
 fn large(r: &Region, cells: &[Cell], y: i32) -> Room {
     let key = hash([0, y, 0], 2);
-    let style = Style { cornice: false, ..style(Use::Public, key, (y / FLOOR) as u32, false, false, 1) };
+    let style = Style { cornice: false, ..style(Use::Public, key, (y / FLOOR) as u32, false, false, 1, None) };
     let mut items = vec![];
     windows(r, cells, &mut items, false);
     for c in cells {
@@ -840,7 +989,8 @@ fn hang(k: &mut Kit, i: &Item, gain: f32) {
     let d = TURNS[(i.k + 1) % 4];
     let right = (i.c[0] * d[0] + i.c[2] * d[2] - i32::from(matches!(i.k, 1 | 2))) as f32;
     for q in &mut k.quads {
-        q.uv = q.uv.map(|v| [v[0] + right / q.layer.span(), v[1] - i.c[1] as f32 / q.layer.span()]);
+        // Целые повторы рисунку не видны, а в них лежит краска: сдвигаем только на долю.
+        q.uv = q.uv.map(|v| [v[0] + right / q.layer.span(), v[1] - (i.c[1] as f32 / q.layer.span()).fract()]);
         q.gain = gain;
     }
 }
@@ -866,7 +1016,14 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
             k.rod([0.9, 0.64, 0.05], [1.0, 0.64, 0.05], 0.016, 5, ink);
             k.rod([0.985, 0.0, 0.05], [0.985, 0.95, 0.05], 0.016, 5, ink);
         }
-        What::Lamp(kind, x, z) => lamp(k, kind, x, z, q),
+        What::Lamp(kind, x, z) => {
+            let d = Dress::new(s.owner, s.key >> 7);
+            let wet = matches!(s.kind, Use::Bath | Use::Hall);
+            if s.kind == Use::Stairs || !home::wet::chandelier(k, &d, x, z, matches!(s.kind, Use::Living), wet) {
+                lamp(k, kind, x, z, q);
+            }
+        }
+        What::Upper(b) => home::cases::upper(k, &Dress::new(s.owner, s.key >> 7), b, q),
         What::Tube(turn) => {
             // Плафон с двумя трубками.
             let (a, b) = if turn { ([0.38, 2.92, -0.1], [0.62, 3.0, 1.1]) } else { ([-0.1, 2.92, 0.38], [1.1, 3.0, 0.62]) };
@@ -886,7 +1043,11 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
             let z = if art == 9 { 0.03 } else if f > 0.0 { 0.014 } else { 0.006 };
             k.put([at(-w, -h, z), at(w, -h, z), at(w, h, z), at(-w, h, z)], [[0.0, 0.0, 1.0]; 4], Ink::Art(art));
             if f > 0.0 {
-                let ink = Ink::Flat([BROWN, DARK, HONEY, BRASS, BLACK, BIRCH][(q >> 8) as usize % 6]);
+                // Рамы в доме в тон отделке, у бедных какие нашлись.
+                let ink = match s.owner {
+                    Some(o) if o.look > Look::Rural => [Ink::Flat(o.set().metal), o.set().wood.ink()][(q >> 8) as usize & 1],
+                    _ => Ink::Flat([BROWN, DARK, HONEY, BRASS, BLACK, BIRCH][(q >> 8) as usize % 6]),
+                };
                 let (o, i) = ([w + f, h + f], [w - 0.004, h - 0.004]);
                 let c = |s: usize, r: [f32; 2], z: f32| at([-1.0, 1.0, 1.0, -1.0][s] * r[0], [-1.0, -1.0, 1.0, 1.0][s] * r[1], z);
                 for s in 0..4 {
@@ -913,7 +1074,7 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
         What::Trace => {
             // Обои под картиной не выцвели. Лист той же стены чуть светлее.
             let (w, h) = (0.2 + (q >> 3 & 7) as f32 * 0.03, 0.18 + (q >> 6 & 7) as f32 * 0.03);
-            k.sheet([0.5 - w, 1.6 - h], [0.5 + w, 1.6 + h], 0.003, Ink::Tex(s.wall[1]));
+            k.sheet([0.5 - w, 1.6 - h], [0.5 + w, 1.6 + h], 0.003, s.wall[1].ink());
             hang(k, i, 1.18);
             k.rod([0.5, 1.63 + h, 0.0], [0.5, 1.64 + h, 0.03], 0.004, 4, Ink::Flat(BLACK));
         }
@@ -933,6 +1094,21 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
                 // Обход мог развернуться: место угла узнаём по высоте и порядку.
                 let flip = q.uv[0] == [0.0, 0.0];
                 q.uv = if flip { [at(3), at(2), at(1), at(0)] } else { [at(0), at(1), at(2), at(3)] };
+            }
+        }
+        What::Mat(w, d) => {
+            // Ковёр на полу, край чуть заходит за свои клетки.
+            let Some(o) = s.owner else { return };
+            let (e, y) = (0.18, 0.014);
+            let (w, d) = (w as f32 + e, d as f32 + e);
+            let rug = o.set().rug;
+            let ink = if rug.dye == 0 { Ink::Whole(rug.layer) } else { Ink::DyedWhole(rug.layer, rug.dye as usize - 1) };
+            // Рисунок ковра лежит вдоль длинной стороны.
+            let p = [[-e, y, d], [w, y, d], [w, y, -e], [-e, y, -e]];
+            let turn = usize::from(d > w);
+            k.put(std::array::from_fn(|i| p[(i + turn) % 4]), [[0.0, 1.0, 0.0]; 4], ink);
+            for (a, b, n) in [([-e, d], [w, d], [0.0, 0.0, 1.0]), ([-e, -e], [w, -e], [0.0, 0.0, -1.0]), ([-e, -e], [-e, d], [-1.0, 0.0, 0.0]), ([w, -e], [w, d], [1.0, 0.0, 0.0])] {
+                k.flat([[a[0], 0.0, a[1]], [b[0], 0.0, b[1]], [b[0], y, b[1]], [a[0], y, a[1]]], n, Ink::Flat(BROWN));
             }
         }
         What::Board(n) => {
@@ -990,7 +1166,7 @@ fn draw(k: &mut Kit, i: &Item, s: &Style, near: bool) {
         }
         What::Apron(l) => {
             // Фартук из плитки над столешницей. Рисунок берём из ряда ниже бордюра.
-            k.slab([0.0, 0.86, 0.0], [1.0, 1.42, 0.008], Ink::Tex(l), BACK | DOWN | LEFT | RIGHT);
+            k.slab([0.0, 0.86, 0.0], [1.0, 1.42, 0.008], l.ink(), BACK | DOWN | LEFT | RIGHT);
             hang(k, i, 1.0);
         }
     }
@@ -1052,7 +1228,7 @@ fn window(k: &mut Kit, s: &Style, (n, lo, hi): (i32, f32, f32), [down, wide, end
             k.soft([b, top - 0.024, 0.146], [b + 0.05, top + 0.024, 0.194], 0.012, rod, 0);
         }
     }
-    let ink = Ink::Tex(cloth);
+    let ink = cloth.ink();
     for (side, x0) in [a, b].into_iter().enumerate() {
         let e = if side == 0 { 1.0 } else { -1.0 };
         let foot = if short || !down[side] { lo + 0.03 } else { 0.03 + (h >> 4 & 1) as f32 * 0.05 };

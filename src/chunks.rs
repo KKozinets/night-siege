@@ -10,6 +10,7 @@ use crate::{
     mesher::{Buf, Detail, LEVELS, PAD, Region, S, VAST, build, home_of, vast},
     finale::Film,
     session::Session,
+    taste::Tastes,
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -121,6 +122,7 @@ struct Paving {
 #[derive(Resource, Default)]
 pub struct Chunks {
     done: HashMap<Key, Column>,
+    tastes: Option<Arc<Tastes>>,
     tiles: HashMap<Key, Tile>,
     paving: Vec<Paving>,
     /// Рядом с игроком всё стоит: новое отправляем понемногу.
@@ -402,9 +404,12 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
     }
     // Снимок мира один на все столбы этого кадра: город в нём общий, свои только изменённые куски.
     let mut world: Option<Arc<World>> = None;
+    // Чей где ремонт, считаем один раз по городу, каким его построили: пробитая стена обоев не меняет.
+    let tastes = c.tastes.get_or_insert_with(|| Arc::new(Tastes::of(session.seed(), session.city().size))).clone();
+    let tastes = &*tastes;
     let mut plot = |k: Key| {
         let w = world.get_or_insert_with(|| Arc::new(session.world().clone())).clone();
-        let mut r = Region::plot(k.0 * S, k.1 * S).graded(session.city()).with(&session.city().cars).marked(session.marks());
+        let mut r = Region::plot(k.0 * S, k.1 * S).graded(session.city()).owned(tastes).with(&session.city().cars).marked(session.marks());
         r.models = quality.models();
         (w, r)
     };

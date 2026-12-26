@@ -535,6 +535,13 @@ impl Session {
     pub fn city(&self) -> &City {
         self.parts().2
     }
+    /// Из какого числа построен город.
+    pub fn seed(&self) -> u64 {
+        match &self.from {
+            Source::Net(c) => c.seed().unwrap_or_default(),
+            Source::Here(g) => g.setup.seed,
+        }
+    }
     /// Сколько идти до места и куда.
     pub fn way(&self, c: Cell) -> String {
         let me = self.now.people[self.me()].p;

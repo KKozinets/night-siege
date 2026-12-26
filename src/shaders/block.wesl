@@ -29,7 +29,7 @@ import night_siege::shaders::trace::{colors, colors_sampler, noise};
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> more: vec4<f32>;
 /// x: 0 — без пятен, потёков и зерна, для слабых видеокарт. y, z: светящиеся слои, пламя и слизь.
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> rich: vec4<f32>;
-/// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт.
+/// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт, w: слой красок.
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var<uniform> air: vec4<f32>;
 
 /// Второй грунт в клетке: номер слоя и его доля лежат вместо развёртки. Числа те же, что в relief.rs.
@@ -55,6 +55,17 @@ fn ground(uv: vec2<f32>, layer: i32, p: vec3<f32>) -> Ground {
         return Ground(code >> 2u, layer, by, own, 1.0 - k);
     }
     return Ground(layer, code >> 2u, own, by, k);
+}
+/// Краска белёсого слоя: её номер спрятан в целых повторах рисунка по v, 32 повтора на краску. Число то же, что `DYE` в kit.rs.
+fn dye(v: f32, layer: f32) -> vec3<f32> {
+    if layer < air.w + 0.5 || layer > more.x - 0.5 {
+        return vec3(1.0);
+    }
+    let k = floor((v + 16.0) / 32.0) - 1.0;
+    if k < 0.0 {
+        return vec3(1.0);
+    }
+    return textureSampleLevel(colors, colors_sampler, (vec2(k % 8.0, floor(k / 8.0)) + 0.5) / 8.0, i32(air.w), 2.0).rgb;
 }
 /// Где ниже: туда стекает вода. Шум повёрнут и сдвинут сам собой, иначе края луж идут по его клеткам, как по линейке.
 fn hollow(p: vec3<f32>) -> f32 {
@@ -167,6 +178,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let g = ground(in.uv, i32(layer), in.world_position.xyz);
         paint = mix(textureSampleGrad(colors, colors_sampler, g.uv, g.layer, dx, dy), textureSampleGrad(colors, colors_sampler, g.uv2, g.other, dx, dy), g.k);
     }
+    paint = vec4(paint.rgb * dye(in.uv.y, layer), paint.a);
     var color = alpha_discard(material.flags, material.alpha_cutoff, paint);
     let glass = abs(layer - special.y) < 0.5 && paint.a < 0.7;
     if glass && color.a == 1.0 {
@@ -238,6 +250,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         color = mix(textureSampleGrad(colors, colors_sampler, two.uv, two.layer, dx, dy), textureSampleGrad(colors, colors_sampler, two.uv2, two.other, dx, dy), two.k);
         detail = mix(textureSampleGrad(details, details_sampler, two.uv, two.layer, dx, dy), textureSampleGrad(details, details_sampler, two.uv2, two.other, dx, dy), two.k);
     }
+    color = vec4(color.rgb * dye(in.uv.y, f32(layer)), color.a);
     // Краска вершины здесь несёт свет, а не цвет: оттенок, который она дала затенению углов, убираем.
     pbr.diffuse_occlusion = vec3(pbr.diffuse_occlusion.g);
     let nook = pbr.diffuse_occlusion.g;

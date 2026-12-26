@@ -1,6 +1,6 @@
 //! Сборка сеток города: свет по клеткам, жадное слияние граней, формы мебели.
 //! Чистые функции без Bevy: работают в фоновых потоках и проверяются тестами.
-use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home::{self, Mark}, kit::Quad, relief::{self, Shell}, shore};
+use crate::{blocks::*, cars::{self, Lod}, decor::{Rooms, Trim}, home::{self, Mark}, kit::{Coat, Quad, tinted}, relief::{self, Shell}, shore, taste::{self, Den, Owner, Tastes}};
 use citygen::{Auto, City, Rect, State};
 use std::collections::HashMap;
 use crate::textures::swirl;
@@ -42,6 +42,8 @@ pub struct Region {
     trunks: Vec<Mark>,
     /// Дома рядом и достаток их квартала: 0 бедно, 1 обычно, 2 богато.
     homes: Vec<(Rect, u8)>,
+    /// Комнаты жилья и их хозяева.
+    dens: Vec<Den>,
     marks: Vec<(Cell, Mark)>,
     /// Трава «Очень далеко»: 0 — не здесь, 1 — только редкие пучки, которые видно издалека, 2 — вся.
     pub sod: u8,
@@ -61,7 +63,7 @@ impl Region {
     }
     /// Место столба пока без блоков: их снимает с копии мира `fill` уже в фоне.
     pub fn plot(x: i32, z: i32) -> Self {
-        Region { x, z, b: vec![], cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0, models: false }
+        Region { x, z, b: vec![], cars: vec![], trunks: vec![], homes: vec![], dens: vec![], marks: vec![], sod: 0, models: false }
     }
     pub fn fill(mut self, w: &World) -> Self {
         let mut b = Vec::with_capacity((W * W * NY) as usize);
@@ -84,6 +86,15 @@ impl Region {
         let mid = |r: &Rect| c.wealth((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
         self.homes = c.places.iter().filter(|p| p.r.x0 <= near.x1 && p.r.x1 >= near.x0 && p.r.z0 <= near.z1 && p.r.z1 >= near.z0).map(|p| (p.r, mid(&p.r))).collect();
         self
+    }
+    /// С хозяевами квартир: у каждой свой ремонт.
+    pub fn owned(mut self, t: &Tastes) -> Self {
+        self.dens = t.near(&Rect::new(self.x - PAD, self.z - PAD, self.x + S + PAD, self.z + S + PAD));
+        self
+    }
+    /// Чья комната. Клетка — на полу этажа.
+    pub(crate) fn owner(&self, c: Cell) -> Option<Owner> {
+        taste::owner(&self.dens, c)
     }
     pub(crate) fn wealth(&self, c: Cell) -> u8 {
         self.homes.iter().find(|h| h.0.has(c[0], c[2])).map_or(1, |h| h.1)
@@ -337,6 +348,8 @@ pub struct Face {
 pub struct Key {
     /// Номер слоя + 1, 0 — грани нет.
     pub layer: u8,
+    /// Номер краски + 1 у белёсого слоя, 0 — слой как есть.
+    pub dye: u8,
     pub sky: [u8; 4],
     pub lamp: [u8; 4],
     pub ao: [u8; 4],
@@ -545,9 +558,9 @@ pub fn faces(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, deta
                     if !fine && own.0 < DEEP && own.1 == 0 && f[1] < NY {
                         continue;
                     }
-                    let layer = if window { L::Glass } else if k.painted(c) && b == B::Mark { L::Asphalt } else { rooms.coat(r, b, dir, c).unwrap_or_else(|| face(b, dir, c, &|c| clean(r, c))) };
+                    let coat: Coat = if window { L::Glass.into() } else if k.painted(c) && b == B::Mark { L::Asphalt.into() } else { rooms.coat(r, b, dir, c).unwrap_or_else(|| face(b, dir, c, &|c| clean(r, c)).into()) };
                     let (sky, lamp, ao) = if fine { corners(r, l, f, ua, va) } else { even(own) };
-                    mask[(v * size[ua] + u) as usize] = Key { layer: layer as u8 + 1, sky, lamp, ao };
+                    mask[(v * size[ua] + u) as usize] = Key { layer: coat.layer as u8 + 1, dye: coat.dye, sky, lamp, ao };
                     any = true;
                 }
             }
@@ -712,7 +725,11 @@ fn emit(m: &mut ChunkMesh, f: Face) {
     };
     let order = ring(f.dir);
     let p = order.map(corner);
-    buf.quad(p, DIRS[f.dir].map(|v| v as f32), p.map(|p| spread_uv(p, f.dir, span)), order.map(|k| [f.key.sky[k], f.key.lamp[k], f.key.ao[k] * 85, layer]));
+    let mut uv = p.map(|p| spread_uv(p, f.dir, span));
+    if f.key.dye > 0 {
+        tinted(&mut uv, f.key.dye as usize - 1);
+    }
+    buf.quad(p, DIRS[f.dir].map(|v| v as f32), uv, order.map(|k| [f.key.sky[k], f.key.lamp[k], f.key.ao[k] * 85, layer]));
 }
 
 /// Свет в узле сетки: среднее по восьми клеткам вокруг него.
@@ -744,7 +761,7 @@ fn mix(q: &[[f32; 3]; 8], p: V3, layer: L) -> [u8; 4] {
 
 /// Формы одного чанка: мебель, двери, стёкла, лестницы. `lite` — простой набор: вдали без тонких брусков.
 /// `shut` — окна, уже нарисованные гранями.
-fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: Trim, lite: bool, shut: &[bool], m: &mut ChunkMesh) {
+fn shapes(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, detail: Detail, trim: Trim, lite: bool, shut: &[bool], m: &mut ChunkMesh) {
     let fine = detail.fine();
     let y0 = level as i32 * S;
     let get = |c: Cell| r.get(c);
@@ -780,6 +797,19 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: 
                 if lite && !fine && !matches!(b, B::Post | B::Lamp | B::Cross) {
                     s.pieces.retain(|p| (0..3).filter(|&i| p.hi[i] - p.lo[i] < THIN).count() < 2);
                 }
+                // Внутренняя дверь крашена под свою квартиру.
+                let paint = if matches!(b, B::Door | B::DoorOpen) { rooms.door(r, c) } else { None };
+                if paint.is_some() {
+                    for p in &mut s.pieces {
+                        p.faces = p.faces.map(|l| match l {
+                            L::DoorLow => L::PanelLow,
+                            L::DoorTop => L::PanelTop,
+                            _ => L::Gloss,
+                        });
+                    }
+                }
+                // Мебель под хозяев: чья она, видно по свободной клетке рядом.
+                let owner = if home::redone(b) { let foot = [x, if r.get([x, y - 1, z]) == b { y - 1 } else { y }, z]; TURNS.iter().find_map(|d| r.owner(add(foot, *d))) } else { None };
                 let light = cube_light(r, l, c);
                 let o = [(x - r.x) as f32, (y - y0) as f32 + k.stand(r, c), (z - r.z) as f32];
                 for p in &s.pieces {
@@ -790,7 +820,8 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: 
                         if (edge == 0.0 || edge == 1.0) && full(r.get([c[0] + d[0], c[1] + d[1], c[2] + d[2]])) || s.pieces.iter().any(|q| q.hides(p, dir)) {
                             continue;
                         }
-                        let layer = p.faces[dir];
+                        let clad = owner.and_then(|w| home::suite::clad(w, b, p.faces[dir]));
+                        let (layer, paint) = clad.map_or((p.faces[dir], paint), |v| (v.layer, v.dye.checked_sub(1).map(usize::from)));
                         let corner = |k: usize| {
                             let mut q = [0.0; 3];
                             q[na] = edge;
@@ -799,7 +830,10 @@ fn shapes(r: &Region, l: &Light, k: &Shell, level: usize, detail: Detail, trim: 
                             q
                         };
                         let q = ring(dir).map(corner);
-                        let uv = if layer.whole() { frame(q, dir, p) } else { q.map(|q| spread_uv(std::array::from_fn(|i| q[i] + o[i]), dir, layer.span())) };
+                        let mut uv = if layer.whole() { frame(q, dir, p) } else { q.map(|q| spread_uv(std::array::from_fn(|i| q[i] + o[i]), dir, layer.span())) };
+                        if let Some(d) = paint {
+                            tinted(&mut uv, d);
+                        }
                         m.solid.quad(q.map(|q| std::array::from_fn(|i| q[i] + o[i])), d.map(|v| v as f32), uv, q.map(|q| mix(&light, q, layer)));
                     }
                 }
@@ -1517,7 +1551,7 @@ pub fn build(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [ChunkMesh; 
         let mut m = ChunkMesh::default();
         faces(r, &l, &k, &rooms, level, detail, &shut, |f| emit(&mut m, f));
         slime(r, &l, level, detail, &mut m);
-        shapes(r, &l, &k, level, detail, trim, lite, &shut, &mut m);
+        shapes(r, &l, &k, &rooms, level, detail, trim, lite, &shut, &mut m);
         autos(r, &l, level, if !fine { Lod::Far } else if r.models && matches!(trim, Trim::Full(_)) { Lod::Rich } else if rich { Lod::Full } else { Lod::Plain }, &mut m);
         relief::build(r, &l, &k, level, detail, rich, &mut m);
         shore::build(r, &l, level, detail, lite, &mut m);
@@ -1559,7 +1593,7 @@ pub(crate) mod tests {
                 b.extend((0..NY).map(|y| f([x, y, z])));
             }
         }
-        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0, models: false }
+        Region { x: 0, z: 0, b, cars: vec![], trunks: vec![], homes: vec![], dens: vec![], marks: vec![], sod: 0, models: false }
     }
     fn list(r: &Region, level: usize) -> Vec<Face> {
         let l = Light::new(r);
@@ -1590,7 +1624,7 @@ pub(crate) mod tests {
                         }
                         let p = [x, y - y0, z];
                         let (na, ua, va) = axes(dir);
-                        out.insert((dir, p[na], p[ua], p[va], rooms.coat(r, b, dir, [x, y, z]).unwrap_or_else(|| face(b, dir, [x, y, z], &|c| r.get(c))) as u8 + 1));
+                        out.insert((dir, p[na], p[ua], p[va], rooms.coat(r, b, dir, [x, y, z]).unwrap_or_else(|| face(b, dir, [x, y, z], &|c| r.get(c)).into()).layer as u8 + 1));
                     }
                 }
             }
@@ -1663,7 +1697,7 @@ pub(crate) mod tests {
             let edge = c[0].rem_euclid(9) == 0 || c[2].rem_euclid(9) == 0;
             if c[1] <= 8 || c[1] % 4 == 0 && c[1] < 40 { B::Floor } else if c[1] < 40 && edge && c[1] % 4 != 2 { B::Brick } else { B::Air }
         };
-        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], homes: vec![], marks: vec![], sod: 0, models: false }, region(house)] {
+        for r in [Region { x: 0, z: 0, b: noise, cars: vec![], trunks: vec![], homes: vec![], dens: vec![], marks: vec![], sod: 0, models: false }, region(house)] {
             for level in 0..LEVELS {
                 let v = list(&r, level);
                 let c = cells(&v);
@@ -1871,10 +1905,11 @@ pub(crate) mod tests {
     #[ignore]
     fn vast_times() {
         let c = citygen::City::new(5);
+        let tastes = Tastes::new(&c);
         for detail in [Detail::Far, Detail::Vast] {
             let (t, mut parts, mut by, mut most) = (std::time::Instant::now(), [0usize; 4], [0usize; 256], 0);
             for key in 0..(world::NX / S) * (world::NZ / S) {
-                let r = Region::plot(key % (world::NX / S) * S, key / (world::NX / S) * S).graded(&c).with(&c.cars).fill(&c.w);
+                let r = Region::plot(key % (world::NX / S) * S, key / (world::NX / S) * S).graded(&c).owned(&tastes).with(&c.cars).fill(&c.w);
                 let mut sum = 0;
                 for m in build(&r, detail, Trim::None, true) {
                     for (k, b) in [&m.solid, &m.cut, &m.clear, &m.water].into_iter().enumerate() {
@@ -1916,7 +1951,7 @@ pub(crate) mod tests {
                     let mut m: [ChunkMesh; LEVELS] = Default::default();
                     (0..LEVELS).for_each(|v| faces(&r, &l, &k, &rooms, v, Detail::Fine, &[], |f| emit(&mut m[v], f)));
                     lap();
-                    (0..LEVELS).for_each(|v| shapes(&r, &l, &k, v, Detail::Fine, Trim::Full(2), false, &[], &mut m[v]));
+                    (0..LEVELS).for_each(|v| shapes(&r, &l, &k, &rooms, v, Detail::Fine, Trim::Full(2), false, &[], &mut m[v]));
                     lap();
                     (0..LEVELS).for_each(|v| relief::build(&r, &l, &k, v, Detail::Fine, true, &mut m[v]));
                     lap();

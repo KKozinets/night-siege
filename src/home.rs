@@ -3,12 +3,20 @@
 use crate::blocks::{L, TURNS, add, braced, facing, full};
 use crate::decor::{Style, Use, hash, paint::*};
 use crate::kit::*;
+use crate::taste::Look;
 use std::f32::consts::TAU;
 use world::*;
 
 /// Кресла, пианино, печи и прочее, чего нельзя обыскать.
 #[path = "pieces.rs"]
 pub mod pieces;
+#[path = "suite.rs"]
+pub mod suite;
+#[path = "cases.rs"]
+pub mod cases;
+#[path = "wet.rs"]
+pub mod wet;
+use suite::Dress;
 
 /// Что видно по ящику, шкафу или полке.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -79,6 +87,7 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
     // Одно число на комнату, чтобы гарнитур был один, и своё у каждой вещи.
     let set = room.map_or(0, |r| r.key) >> 7;
     let own = hash(c, 41);
+    let dress = Dress::new(room.and_then(|r| r.owner), set);
     let below = get(add(c, [0, -1, 0])) == b;
     let above = get(add(c, [0, 1, 0])) == b;
     if below && matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Prop | B::Mail) {
@@ -89,7 +98,16 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
         B::Bed => match lying(c, b, get) {
             Lie::Head(turn) => {
                 k.turn = turn;
-                bed(&mut k, kind, own);
+                let beside = |s: usize| {
+                    let n = add(c, TURNS[(turn + s) % 4]);
+                    matches!(lying(n, b, get), Lie::Head(t) if t == turn && get(n) == b)
+                };
+                // Рядом вторая половина двуспальной. У неё то же число, чтобы бельё сошлось.
+                let twin = [beside(3), beside(1)];
+                let h = if twin[0] { hash(add(c, TURNS[(turn + 3) % 4]), 41) } else { own };
+                if !suite::bed(&mut k, &dress, twin, h) {
+                    bed(&mut k, kind, own);
+                }
             }
             Lie::Foot => {}
             Lie::Alone => {
@@ -102,19 +120,23 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
         B::Bath => match lying(c, b, get) {
             Lie::Head(turn) => {
                 k.turn = turn;
-                bath(&mut k, 1.96, own);
+                if !wet::bath(&mut k, &dress, own) {
+                    bath(&mut k, 1.96, own);
+                }
             }
             Lie::Foot => {}
             Lie::Alone => bath(&mut k, 0.98, own),
         },
-        B::Sofa => sofa(&mut k, c, get, set),
-        B::Table => table(&mut k, c, get, kind, set, own),
+        B::Sofa => sofa(&mut k, c, get, &dress),
+        B::Table => table(&mut k, c, get, kind, &dress, own),
         B::Chair => {
             // Лицом к столу, если он рядом, иначе спиной к стене.
             k.turn = (0..4).find(|&k| matches!(get(add(c, TURNS[k])), B::Table | B::Desk | B::Piano)).unwrap_or_else(|| facing(c, get));
             // Стулья отодвинуты кто как.
             k.at = [((own >> 4 & 7) as f32 - 3.5) * 0.02, 0.0, ((own >> 7 & 7) as f32 - 3.5) * 0.02];
-            chair(&mut k, kind, set);
+            if !suite::chair(&mut k, &dress, kind == Use::Kitchen) {
+                chair(&mut k, kind, &dress);
+            }
         }
         B::Stair => stair(&mut k, c, get),
         B::Prop => {
@@ -126,7 +148,7 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
             mat(&mut k, own);
         }
         B::Rope => rope(&mut k, c, get),
-        b if b.thing() => pieces::draw(&mut k, b, c, get, set, own),
+        b if b.thing() => pieces::draw(&mut k, b, c, get, &dress, own),
         _ => {
             k.turn = facing(c, get);
             let hi = if above { 2.0 } else { 1.0 };
@@ -134,22 +156,34 @@ pub fn furnish(b: B, c: Cell, get: &impl Fn(Cell) -> B, room: Option<&Style>, ma
             let clear = get(front) == B::Air;
             let o = Doors { mark, room: clear, floor: clear && full(get(add(front, [0, -1, 0]))), h: hash(c, 44) };
             match b {
-                B::Tv => tv(&mut k, own),
-                B::Fridge => fridge(&mut k, hi, own, o),
+                B::Tv => tv(&mut k, &dress, own),
+                B::Fridge => fridge(&mut k, &dress, hi, own, o),
                 B::Cabinet => {
                     let right = add(c, TURNS[(k.turn + 1) % 4]);
                     let left = add(c, TURNS[(k.turn + 3) % 4]);
                     let row = |c: Cell| matches!(get(c), B::Cabinet | B::Sink | B::Stove);
-                    cabinet(&mut k, kind, set, own, row(left) || row(right), o);
+                    cabinet(&mut k, kind, &dress, own, row(left) || row(right), o);
                 }
-                B::Wardrobe => wardrobe(&mut k, hi, own, o),
+                B::Wardrobe => {
+                    if !cases::wardrobe(&mut k, &dress, hi, own, o) {
+                        wardrobe(&mut k, hi, own, o);
+                    }
+                }
                 B::MedBox => medbox(&mut k, own, o),
-                B::Shelf => shelf(&mut k, hi, kind, set, own, o),
+                B::Shelf => shelf(&mut k, hi, kind, &dress, own, o),
                 B::Crate => crate_box(&mut k, own, o),
                 B::Locker => locker(&mut k, own, o),
-                B::Stove => stove(&mut k, set, own),
-                B::Sink => sink(&mut k, kind == Use::Kitchen || kind == Use::Living, set),
-                B::Toilet => toilet(&mut k, own),
+                B::Stove => {
+                    if !wet::stove(&mut k, &dress, own) {
+                        stove(&mut k, set, own);
+                    }
+                }
+                B::Sink => sink(&mut k, kind == Use::Kitchen || kind == Use::Living, &dress),
+                B::Toilet => {
+                    if !wet::toilet(&mut k, &dress) {
+                        toilet(&mut k, own);
+                    }
+                }
                 B::Mail => mail(&mut k, own, o),
                 B::Remains => remains(&mut k, own, o),
                 _ => {}
@@ -388,7 +422,8 @@ fn bed(k: &mut Kit, kind: Use, h: u32) {
     pillow(k, [0.5 + ((h >> 13 & 7) as f32 - 3.5) * 0.012, top - 0.02, 0.33], [0.34, 0.14, 0.21], 0.06);
 }
 
-fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, set: u32) {
+fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, d: &Dress) {
+    let set = d.set;
     let same = |d: Cell| get(add(c, d)) == B::Sofa;
     let along_x = same([1, 0, 0]) || same([-1, 0, 0]) || !(same([0, 0, 1]) || same([0, 0, -1]));
     let sides = if along_x { [0, 2] } else { [1, 3] };
@@ -396,8 +431,11 @@ fn sofa(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, set: u32) {
     k.turn = sides.into_iter().find(|&k| full(get(add(c, TURNS[(k + 2) % 4])))).unwrap_or(sides[0]);
     let right = TURNS[(k.turn + 1) % 4];
     let (r, l) = (!same(right), !same(right.map(|v| -v)));
-    let cloth = Ink::Tex([L::Sofa, L::SofaB, L::SofaC][set as usize % 3]);
-    let wood = Ink::Tex([L::VeneerD, L::Veneer][(set >> 2) as usize & 1]);
+    if suite::sofa(k, d, l, r, hash(c, 43)) {
+        return;
+    }
+    let cloth = d.cloth;
+    let wood = if d.look.is_some() { d.wood } else { Ink::Tex([L::VeneerD, L::Veneer][(set >> 2) as usize & 1]) };
     let form = (set >> 3) % 3;
     let (x0, x1) = (if l { 0.14 } else { 0.0 }, if r { 0.86 } else { 1.0 });
     let own = hash(c, 43);
@@ -481,13 +519,21 @@ fn disc_z(k: &mut Kit, c: V3, r: f32, ink: Ink) {
     }
 }
 
-fn table(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, kind: Use, set: u32, own: u32) {
-    let link: Vec<bool> = TURNS.iter().map(|d| get(add(c, *d)) == B::Table).collect();
+fn table(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, kind: Use, dress: &Dress, own: u32) {
+    let set = dress.set;
+    let link: [bool; 4] = std::array::from_fn(|i| get(add(c, TURNS[i])) == B::Table);
     let lone = !link.contains(&true);
+    // Стол у дивана, за которым никто не сидит, — журнальный.
+    let near = |b: B, far: i32| TURNS.iter().any(|d| (1..=far).any(|n| get([c[0] + d[0] * n, c[1], c[2] + d[2] * n]) == b));
+    let coffee = dress.look.is_some() && kind == Use::Living && lone && near(B::Sofa, 2) && !near(B::Chair, 1);
+    if let Some(y) = suite::table(k, dress, link, coffee, own) {
+        serve(k, c, kind, y);
+        return;
+    }
     let form = if matches!(kind, Use::Class | Use::Public | Use::Ward | Use::Barrack) { 3 } else { [0, 1, 2, 1, 0][set as usize % 5] };
     // Край стола заходит вплотную к соседнему: составные столы сходятся.
     let (z1, x1, z0, x0) = (if link[0] { 1.0 } else { 0.96 }, if link[1] { 1.0 } else { 0.97 }, if link[2] { 0.0 } else { 0.04 }, if link[3] { 0.0 } else { 0.03 });
-    let wood = Ink::Tex([L::WoodD, L::Veneer, L::VeneerD][(set >> 3) as usize % 3]);
+    let wood = if dress.look.is_some() { dress.wood } else { Ink::Tex([L::WoodD, L::Veneer, L::VeneerD][(set >> 3) as usize % 3]) };
     let top = 0.76;
     if form == 2 && lone {
         // Круглый на точёной ноге.
@@ -550,6 +596,10 @@ fn table(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, kind: Use, set: u32, ow
         }
     }
     let y = if form == 1 && lone { top + 0.006 } else { top };
+    serve(k, c, kind, y);
+}
+/// Что осталось на столе.
+fn serve(k: &mut Kit, c: Cell, kind: Use, y: f32) {
     let list: &[u8] = match kind {
         Use::Class | Use::Ward | Use::Public => &[0, 1, 1, 2, 0, 0],
         Use::Kitchen => &[3, 4, 5, 6, 3, 5, 7, 0],
@@ -559,7 +609,6 @@ fn table(k: &mut Kit, c: Cell, get: &impl Fn(Cell) -> B, kind: Use, set: u32, ow
         let h = hash(c, 50 + i as u32);
         stuff(k, list[h as usize % list.len()], [x + (h >> 8 & 7) as f32 * 0.012 - 0.04, y, z + (h >> 11 & 7) as f32 * 0.012 - 0.04], h >> 14);
     }
-    let _ = own;
 }
 
 /// Мелочь на столе или комоде: 0 — пусто.
@@ -663,18 +712,19 @@ fn bottle(k: &mut Kit, [x, y, z]: V3, ink: Ink, h: f32) {
     k.lathe(x, z, &[(0.0378, y + h * 0.2), (0.0378, y + h * 0.48)], 8, Ink::Flat(PAPER));
 }
 
-fn chair(k: &mut Kit, kind: Use, set: u32) {
+fn chair(k: &mut Kit, kind: Use, d: &Dress) {
+    let set = d.set;
     let form = match kind {
         Use::Class | Use::Public | Use::Ward | Use::Barrack | Use::Stairs => 2,
         Use::Kitchen => [3, 0, 3, 1][set as usize & 3],
         _ => [0, 1, 0][set as usize % 3],
     };
-    let wood = Ink::Tex([L::WoodD, L::Veneer, L::VeneerD][(set >> 3) as usize % 3]);
+    let (wood, cloth) = if d.look.is_some() { (d.wood, d.cloth) } else { (Ink::Tex([L::WoodD, L::Veneer, L::VeneerD][(set >> 3) as usize % 3]), Ink::Tex([L::Sofa, L::SofaB, L::SofaC][(set >> 5) as usize % 3])) };
     match form {
         0 => {
             // Столовый: мягкое сиденье, спинка с планками.
             k.soft([0.27, 0.40, 0.26], [0.73, 0.45, 0.75], 0.012, wood, 0);
-            k.soft([0.285, 0.44, 0.29], [0.715, 0.49, 0.74], 0.022, Ink::Tex([L::Sofa, L::SofaB, L::SofaC][(set >> 5) as usize % 3]), DOWN);
+            k.soft([0.285, 0.44, 0.29], [0.715, 0.49, 0.74], 0.022, cloth, DOWN);
             for x in [0.29, 0.71] {
                 k.cone([x, 0.0, 0.70], [x, 0.41, 0.72], 0.015, 0.023, 6, wood);
                 k.rod([x, 0.0, 0.24], [x, 0.45, 0.28], 0.02, 6, wood);
@@ -736,7 +786,10 @@ fn chair(k: &mut Kit, kind: Use, set: u32) {
     }
 }
 
-fn tv(k: &mut Kit, h: u32) {
+fn tv(k: &mut Kit, d: &Dress, h: u32) {
+    if let Some(old) = cases::stand(k, d, h) {
+        return if old { tube(k, h) } else { screen(k, h, d.look == Some(Look::Sleek)) };
+    }
     let wood = Ink::Side([L::VeneerD, L::Veneer, L::WoodD][h as usize % 3]);
     let form = (h >> 3) % 3;
     if form == 2 {
@@ -752,11 +805,7 @@ fn tv(k: &mut Kit, h: u32) {
         for x in [0.44, 0.54] {
             k.slab([x, 0.24, 0.70], [x + 0.02, 0.32, 0.72], Ink::Flat(BRASS), BACK);
         }
-        k.soft([0.32, 0.44, 0.28], [0.68, 0.455, 0.5], 0.005, Ink::Flat(BLACK), DOWN);
-        k.slab([0.46, 0.45, 0.35], [0.54, 0.54, 0.38], Ink::Flat(BLACK), TOP | DOWN);
-        k.soft([0.03, 0.51, 0.36], [0.97, 1.03, 0.41], 0.01, Ink::Flat(BLACK), 0);
-        k.sheet([0.05, 0.535], [0.95, 1.01], 0.4115, Ink::Whole(L::Screen));
-        return;
+        return screen(k, h, false);
     }
     // Тумба с дверцами или этажерка, на ней кинескоп.
     if form == 0 {
@@ -781,6 +830,31 @@ fn tv(k: &mut Kit, h: u32) {
         stuff(k, 1, [0.34, 0.13, 0.5], h >> 6);
         k.soft([0.52, 0.13, 0.24], [0.86, 0.21, 0.62], 0.01, Ink::Flat(BLACK), DOWN);
     }
+    tube(k, h);
+}
+/// Плоский экран на подставке или на стене над тумбой.
+fn screen(k: &mut Kit, h: u32, hung: bool) {
+    let black = Ink::Flat(BLACK);
+    if hung {
+        k.slab([-0.02, 0.66, 0.0], [1.02, 1.27, 0.035], black, BACK);
+        k.sheet([-0.012, 0.675], [1.012, 1.262], 0.0355, Ink::Whole(L::Screen));
+        // Колонка под экраном.
+        k.soft([0.14, 0.43, 0.10], [0.86, 0.485, 0.17], 0.02, black, DOWN);
+        k.sheet([0.17, 0.44], [0.83, 0.475], 0.1705, Ink::Flat(DARK));
+        return;
+    }
+    k.soft([0.32, 0.43, 0.28], [0.68, 0.445, 0.5], 0.005, black, DOWN);
+    k.slab([0.46, 0.44, 0.35], [0.54, 0.54, 0.38], black, TOP | DOWN);
+    k.soft([0.03, 0.51, 0.36], [0.97, 1.03, 0.41], 0.01, black, 0);
+    k.sheet([0.05, 0.535], [0.95, 1.01], 0.4115, Ink::Whole(L::Screen));
+    if h >> 6 & 1 == 0 {
+        // Приставка и пульт.
+        k.soft([0.06, 0.43, 0.44], [0.28, 0.475, 0.60], 0.0, black, DOWN);
+        k.slab([0.76, 0.43, 0.50], [0.80, 0.445, 0.63], black, DOWN);
+    }
+}
+/// Телевизор с кинескопом на высоте 0,43.
+fn tube(k: &mut Kit, h: u32) {
     let shell = if h >> 5 & 1 == 0 { Ink::Tex(L::Plastic) } else { Ink::Side(L::VeneerD) };
     k.soft([0.12, 0.43, 0.38], [0.88, 0.99, 0.74], 0.03, shell, BACK);
     // Горловина кинескопа сужается назад.
@@ -872,10 +946,11 @@ fn bath(k: &mut Kit, end: f32, h: u32) {
     k.cone([0.5, 1.72, 0.04], [0.5, 1.66, 0.2], 0.012, 0.045, 8, steel);
 }
 
-fn fridge(k: &mut Kit, hi: f32, h: u32, o: Doors) {
-    let form = h % 3;
+fn fridge(k: &mut Kit, d: &Dress, hi: f32, h: u32, o: Doors) {
+    let form = d.look.map_or(h % 3, wet::cooler);
     let top = if hi > 1.5 { [1.62, 1.78, 1.84][form as usize] } else { 0.95 };
     let ink = [Ink::Tex(L::Enamel), Ink::Tex(L::Enamel), Ink::Flat([STEEL, CREAM, WINE][(h >> 3) as usize % 3])][form as usize];
+    let ink = wet::chill(d).unwrap_or(ink);
     let c = if form == 0 { 0.07 } else { 0.018 };
     let steel = Ink::Flat(CHROME);
     k.soft([0.08, 0.05, 0.05], [0.92, top, 0.74], c, ink, BACK | o.front());
@@ -944,11 +1019,12 @@ fn fridge(k: &mut Kit, hi: f32, h: u32, o: Doors) {
     mess(k, o);
 }
 
-fn cabinet(k: &mut Kit, kind: Use, set: u32, own: u32, row: bool, o: Doors) {
+fn cabinet(k: &mut Kit, kind: Use, d: &Dress, own: u32, row: bool, o: Doors) {
+    let set = d.set;
     if row || matches!(kind, Use::Kitchen) {
         // Кухонная тумба: цоколь, дверцы, столешница внахлёст.
-        counter(k, set, own.is_multiple_of(3), o);
-        k.soft([0.0, 0.86, 0.02], [1.0, 0.90, 0.94], 0.008, worktop(set), 0);
+        counter(k, d, own.is_multiple_of(3), o);
+        k.soft([0.0, 0.86, 0.02], [1.0, 0.90, if d.look.is_some() { 0.87 } else { 0.94 }], 0.008, worktop(d), 0);
         for (i, x) in [0.28, 0.72].into_iter().enumerate() {
             let h = hash([own as i32, i as i32, 0], 3);
             stuff(k, [0, 9, 10, 3, 5, 0, 7, 6, 4, 0][h as usize % 10], [x, 0.9, 0.42 + (h >> 8 & 7) as f32 * 0.02], h >> 12);
@@ -1006,6 +1082,10 @@ fn cabinet(k: &mut Kit, kind: Use, set: u32, own: u32, row: bool, o: Doors) {
         }
         k.hinge = None;
         stuff(k, [1, 2, 0, 5, 12][own as usize % 5], [0.4, 0.9, 0.45], own >> 5);
+    } else if cases::chest(k, d, own, o) {
+        if o.mark == Mark::Bare && o.floor {
+            return;
+        }
     } else {
         // Комод: три ящика с ручками, наверху вещи хозяев.
         let form = (set >> 2) % 3;
@@ -1056,11 +1136,19 @@ fn cabinet(k: &mut Kit, kind: Use, set: u32, own: u32, row: bool, o: Doors) {
     }
     mess(k, o);
 }
-fn worktop(set: u32) -> Ink {
+fn worktop(d: &Dress) -> Ink {
+    if d.look.is_some() {
+        return d.top.across();
+    }
+    let set = d.set;
     [Ink::Tex(L::Ceiling), Ink::Side(L::Veneer), Ink::Tex(L::Granite)][(set >> 5) as usize % 3]
 }
 /// Низ кухонного ряда: у всей кухни одинаковый.
-fn counter(k: &mut Kit, set: u32, drawers: bool, o: Doors) {
+fn counter(k: &mut Kit, d: &Dress, drawers: bool, o: Doors) {
+    if d.look.is_some() {
+        return cases::counter(k, d, drawers, o);
+    }
+    let set = d.set;
     let form = (set >> 2) % 4;
     let ink = [Ink::Tex(L::Veneer), Ink::Flat(WHITE), Ink::Flat(MINT), Ink::Tex(L::VeneerD)][form as usize];
     let grip = Ink::Flat(if form == 3 { BRASS } else { CHROME });
@@ -1106,6 +1194,40 @@ fn counter(k: &mut Kit, set: u32, drawers: bool, o: Doors) {
     }
 }
 
+/// Нутро открытого платяного шкафа: штанга, плечики, что осталось.
+#[allow(clippy::too_many_arguments)]
+fn closet(k: &mut Kit, tall: bool, lo: f32, hi: f32, zf: f32, wood: Ink, h: u32, o: Doors) {
+    nook(k, [0.07, lo, 0.07], [0.93, hi, zf], wood);
+    if tall {
+        // Штанга с пустыми плечиками.
+        let (y, z) = (hi - 0.12, 0.42);
+        k.rod([0.07, y, z], [0.93, y, z], 0.012, 6, Ink::Flat(CHROME));
+        for i in 0..3 {
+            let x = 0.24 + i as f32 * 0.2 + (o.h >> (i * 3) & 7) as f32 * 0.02;
+            if o.mark == Mark::Kept && i == 1 {
+                // Куртка, которая не влезла в сумку.
+                k.soft([x - 0.05, y - 0.78, z - 0.24], [x + 0.05, y - 0.08, z + 0.24], 0.03, Ink::Tex(L::Cloth), 0);
+            }
+            let wire = Ink::Flat(HONEY);
+            k.rod([x, y + 0.01, z], [x, y - 0.07, z], 0.004, 4, Ink::Flat(CHROME));
+            k.rod([x, y - 0.07, z], [x, y - 0.13, z - 0.2], 0.009, 4, wire);
+            k.rod([x, y - 0.07, z], [x, y - 0.13, z + 0.2], 0.009, 4, wire);
+        }
+    } else {
+        plank(k, [0.07, 0.93], 0.5, [0.07, 0.7], wood);
+    }
+    if o.mark == Mark::Kept {
+        goods(k, [0.12, 0.88], lo, 0.55, h);
+    }
+}
+/// Чемодан на шкафу.
+fn baggage(k: &mut Kit, top: f32, h: u32) {
+    let ink = Ink::Flat([BROWN, GREEN, WINE][(h >> 7) as usize % 3]);
+    k.soft([0.16, top, 0.18], [0.80, top + 0.17, 0.62], 0.025, ink, DOWN);
+    k.slab([0.155, top + 0.08, 0.175], [0.805, top + 0.09, 0.625], Ink::Flat(BRASS), TOP | DOWN);
+    k.slab([0.42, top + 0.06, 0.62], [0.54, top + 0.11, 0.645], Ink::Flat(DARK), BACK);
+}
+
 fn wardrobe(k: &mut Kit, hi: f32, h: u32, o: Doors) {
     let form = h % 3;
     let tall = hi > 1.5;
@@ -1117,28 +1239,7 @@ fn wardrobe(k: &mut Kit, hi: f32, h: u32, o: Doors) {
     if o.open() {
         let (lo, hi) = (0.13, cut - 0.05);
         frame(k, [0.03, 0.07, 0.93, 0.97], &[0.08, lo, hi, top], 0.80, wood);
-        nook(k, [0.07, lo, 0.07], [0.93, hi, 0.80], wood);
-        if tall {
-            // Штанга с пустыми плечиками.
-            let (y, z) = (hi - 0.12, 0.42);
-            k.rod([0.07, y, z], [0.93, y, z], 0.012, 6, Ink::Flat(CHROME));
-            for i in 0..3 {
-                let x = 0.24 + i as f32 * 0.2 + (o.h >> (i * 3) & 7) as f32 * 0.02;
-                if o.mark == Mark::Kept && i == 1 {
-                    // Куртка, которая не влезла в сумку.
-                    k.soft([x - 0.05, y - 0.78, z - 0.24], [x + 0.05, y - 0.08, z + 0.24], 0.03, Ink::Tex(L::Cloth), 0);
-                }
-                let wire = Ink::Flat(HONEY);
-                k.rod([x, y + 0.01, z], [x, y - 0.07, z], 0.004, 4, Ink::Flat(CHROME));
-                k.rod([x, y - 0.07, z], [x, y - 0.13, z - 0.2], 0.009, 4, wire);
-                k.rod([x, y - 0.07, z], [x, y - 0.13, z + 0.2], 0.009, 4, wire);
-            }
-        } else {
-            plank(k, [0.07, 0.93], 0.5, [0.07, 0.7], wood);
-        }
-        if o.mark == Mark::Kept {
-            goods(k, [0.12, 0.88], lo, 0.55, h);
-        }
+        closet(k, tall, lo, hi, 0.80, wood, h, o);
     } else {
         // Щель между дверцами видна тёмной полосой.
         k.sheet([0.49, 0.14], [0.51, top - 0.05], 0.803, Ink::Flat(BLACK));
@@ -1188,11 +1289,7 @@ fn wardrobe(k: &mut Kit, hi: f32, h: u32, o: Doors) {
         k.hinge = None;
     }
     if tall && form == 1 && h >> 6 & 1 == 0 {
-        // Чемодан наверху.
-        let ink = Ink::Flat([BROWN, GREEN, WINE][(h >> 7) as usize % 3]);
-        k.soft([0.16, top, 0.18], [0.80, top + 0.17, 0.62], 0.025, ink, DOWN);
-        k.slab([0.155, top + 0.08, 0.175], [0.805, top + 0.09, 0.625], Ink::Flat(BRASS), TOP | DOWN);
-        k.slab([0.42, top + 0.06, 0.62], [0.54, top + 0.11, 0.645], Ink::Flat(DARK), BACK);
+        baggage(k, top, h);
     }
     mess(k, o);
 }
@@ -1222,13 +1319,15 @@ fn medbox(k: &mut Kit, h: u32, o: Doors) {
     k.hinge = None;
 }
 
-fn shelf(k: &mut Kit, hi: f32, kind: Use, set: u32, own: u32, o: Doors) {
+fn shelf(k: &mut Kit, hi: f32, kind: Use, d: &Dress, own: u32, o: Doors) {
+    let set = d.set;
     let shop = matches!(kind, Use::Public | Use::Ward | Use::Bare);
     let top = if hi > 1.5 { 1.94 } else { 0.96 };
     let step = if shop { 0.48 } else { 0.38 };
     let depth = if shop { 0.74 } else { 0.50 };
     let n = (top / step) as usize;
     let (wood, steel) = (Ink::Tex([L::VeneerD, L::Veneer, L::WoodD][set as usize % 3]), Ink::Flat([STEEL, SAFE, WHITE][set as usize % 3]));
+    let own_make = if shop { None } else { cases::rack(k, d, top, depth) };
     if shop {
         // Магазинный стеллаж: стойки уголком, полки с ценниками.
         for x in [0.02, 0.95] {
@@ -1236,7 +1335,7 @@ fn shelf(k: &mut Kit, hi: f32, kind: Use, set: u32, own: u32, o: Doors) {
             k.slab([x, 0.0, depth - 0.04], [x + 0.03, top, depth], steel, DOWN);
         }
         k.slab([0.05, 0.1, 0.085], [0.95, top, 0.095], steel, 0);
-    } else {
+    } else if own_make.is_none() {
         for x in [0.02, 0.945] {
             k.soft([x, 0.0, 0.05], [x + 0.035, top, depth], 0.006, wood, DOWN);
         }
@@ -1246,8 +1345,10 @@ fn shelf(k: &mut Kit, hi: f32, kind: Use, set: u32, own: u32, o: Doors) {
     }
     for i in 0..n {
         let y = 0.07 + i as f32 * step;
-        let ink = if shop { steel } else { wood };
-        k.slab([0.05, y, 0.08], [0.95, y + 0.022, depth - 0.01], ink, if shop { BACK } else { LEFT | RIGHT | BACK });
+        let ink = if shop { steel } else { own_make.unwrap_or(wood) };
+        // Без боковин и задника у полки видны и торцы.
+        let bare = matches!(d.look, Some(Look::Loft | Look::Nordic)) && !shop;
+        k.slab([0.05, y, 0.08], [0.95, y + 0.022, depth - 0.01], ink, if shop { BACK } else if bare { 0 } else { LEFT | RIGHT | BACK });
         if shop {
             k.slab([0.05, y - 0.022, depth - 0.02], [0.95, y + 0.022, depth - 0.005], ink, TOP);
             for j in 0..3 {
@@ -1740,21 +1841,26 @@ fn stove(k: &mut Kit, set: u32, own: u32) {
 }
 const IRON_DARK: usize = RUBBER;
 
-fn sink(k: &mut Kit, kitchen: bool, set: u32) {
+fn sink(k: &mut Kit, kitchen: bool, d: &Dress) {
+    let set = d.set;
+    if !kitchen && wet::basin(k, d) {
+        return;
+    }
     let steel = Ink::Flat(CHROME);
     let (y, z0, z1);
     if kitchen {
-        counter(k, set, false, Doors { mark: Mark::Shut, room: false, floor: false, h: 0 });
+        counter(k, d, false, Doors { mark: Mark::Shut, room: false, floor: false, h: 0 });
+        let rim = if d.look.is_some() { 0.87 } else { 0.94 };
         (y, z0, z1) = (0.89, 0.20, 0.80);
         // Мойка врезана в столешницу: столешница с дырой.
-        let top = worktop(set);
-        for (lo, hi) in [([0.0, 0.02], [1.0, 0.18]), ([0.0, 0.78], [1.0, 0.94]), ([0.0, 0.18], [0.16, 0.78]), ([0.84, 0.18], [1.0, 0.78])] {
+        let top = worktop(d);
+        for (lo, hi) in [([0.0, 0.02], [1.0, 0.18]), ([0.0, 0.78], [1.0, rim]), ([0.0, 0.18], [0.16, 0.78]), ([0.84, 0.18], [1.0, 0.78])] {
             k.put([[lo[0], 0.90, hi[1]], [hi[0], 0.90, hi[1]], [hi[0], 0.90, lo[1]], [lo[0], 0.90, lo[1]]], [[0.0, 1.0, 0.0]; 4], top);
         }
-        k.slab([0.0, 0.86, 0.90], [1.0, 0.90, 0.94], top, TOP | BACK | LEFT | RIGHT);
+        k.slab([0.0, 0.86, 0.80], [1.0, 0.90, rim], top, TOP | BACK | LEFT | RIGHT);
         // Торцы столешницы: рядом бывает плита, она уже клетки.
         for (x, e) in [(0.0, -1.0), (1.0, 1.0)] {
-            k.flat([[x, 0.86, 0.02], [x, 0.86, 0.94], [x, 0.90, 0.94], [x, 0.90, 0.02]], [e, 0.0, 0.0], top);
+            k.flat([[x, 0.86, 0.02], [x, 0.86, rim], [x, 0.90, rim], [x, 0.90, 0.02]], [e, 0.0, 0.0], top);
         }
         let basin = |d: f32, y: f32| hoop([0.13, 0.15], [0.87, 0.81], 0.10, d, y);
         let tin = if set >> 7 & 1 == 0 { Ink::Tex(L::Enamel) } else { Ink::Flat(TIN) };
@@ -1986,13 +2092,19 @@ mod tests {
 
     const ALL: [B; 22] = [B::Bed, B::Sofa, B::Table, B::Chair, B::Tv, B::Bath, B::Fridge, B::Cabinet, B::Wardrobe, B::MedBox, B::Shelf, B::Crate, B::Locker, B::Stove, B::Sink, B::Toilet, B::Stair, B::Prop, B::Mat, B::Mail, B::Remains, B::Rope];
 
+    /// Комнаты для проверки: казённая и жилые всех стилей.
+    fn rooms() -> Vec<Option<Style>> {
+        let lived = crate::taste::LOOKS.into_iter().flat_map(|l| (0..10u32).map(move |n| Some(crate::decor::lodging([Use::Living, Use::Kitchen, Use::Bath, Use::Sleep][n as usize % 4], l, n * 0x2E5 + n * 16))));
+        [None].into_iter().chain(lived).collect()
+    }
+
     /// Каждый предмет рисуется при любом повороте и месте и не вылезает за свои клетки в проход.
     #[test]
     fn furniture_stays_in_place() {
-        for b in ALL {
+        for (b, room) in ALL.into_iter().flat_map(|b| rooms().into_iter().map(move |r| (b, r))) {
             assert!(redone(b));
             for (n, d) in TURNS.iter().enumerate() {
-                for i in 0..40 {
+                for i in 0..if room.is_some() { 4 } else { 40 } {
                     let at = [i * 7, 9, n as i32 * 5];
                     // Стена за спиной, вторая половина рядом, верхняя над нижней.
                     let get = |c: Cell| {
@@ -2004,13 +2116,13 @@ mod tests {
                             B::Air
                         }
                     };
-                    for v in [false, true].map(|fine| furnish(b, at, &get, None, Mark::Shut, fine)) {
+                    for v in [false, true].map(|fine| furnish(b, at, &get, room.as_ref(), Mark::Shut, fine)) {
                         assert!(!v.is_empty(), "{b:?} пропал");
                         for p in v.iter().flat_map(|q| q.at) {
                             let long = matches!(b, B::Bed | B::Bath);
                             let hi = |a: usize| if long { d[a].max(0) as f32 } else { 0.0 } + 1.07;
                             let lo = |a: usize| if long { d[a].min(0) as f32 } else { 0.0 } - 0.07;
-                            assert!(p[0] > lo(0) && p[0] < hi(0) && p[2] > lo(2) && p[2] < hi(2) && p[1] > -0.01 && p[1] < 2.3, "{b:?} {p:?}");
+                            assert!(p[0] > lo(0) && p[0] < hi(0) && p[2] > lo(2) && p[2] < hi(2) && p[1] > -0.01 && p[1] < 2.3, "{b:?} {:?} {p:?}", room.as_ref().map(|r| (r.kind, r.owner)));
                         }
                     }
                 }
@@ -2022,10 +2134,10 @@ mod tests {
     /// а если перед шкафом что-то стоит, то приоткрыты чуть-чуть.
     #[test]
     fn searched_boxes_look_open() {
-        for b in ALL.into_iter().filter(|b| b.loot()) {
+        for (b, room) in ALL.into_iter().filter(|b| b.loot()).flat_map(|b| rooms().into_iter().map(move |r| (b, r))) {
             for n in 0..4 {
                 let d = TURNS[n];
-                for i in 0..60 {
+                for i in 0..if room.is_some() { 4 } else { 60 } {
                     let at = [i * 7, 9, n as i32 * 5];
                     for busy in [false, true] {
                         let get = |c: Cell| {
@@ -2039,14 +2151,14 @@ mod tests {
                                 B::Air
                             }
                         };
-                        let shut = furnish(b, at, &get, None, Mark::Shut, false);
+                        let shut = furnish(b, at, &get, room.as_ref(), Mark::Shut, false);
                         for mark in [Mark::Empty, Mark::Kept, Mark::Bare] {
-                            let v = furnish(b, at, &get, None, mark, false);
-                            assert!(v != shut, "{b:?} {mark:?} выглядит закрытым");
+                            let v = furnish(b, at, &get, room.as_ref(), mark, false);
+                            assert!(v != shut, "{b:?} {mark:?} {:?} выглядит закрытым", room.as_ref().map(|r| (r.kind, r.owner)));
                             for p in v.iter().flat_map(|q| q.at) {
                                 let q = [p[0] - 0.5, p[2] - 0.5];
                                 let (ahead, side) = (q[0] * d[0] as f32 + q[1] * d[2] as f32, q[0] * d[2] as f32 - q[1] * d[0] as f32);
-                                assert!(side.abs() < 0.6 && ahead > -0.6 && ahead < if busy { 0.8 } else { 1.3 } && p[1] > -0.01 && p[1] < 2.3, "{b:?} {mark:?} {p:?}");
+                                assert!(side.abs() < 0.6 && ahead > -0.6 && ahead < if busy { 0.8 } else { 1.3 } && p[1] > -0.01 && p[1] < 2.3, "{b:?} {mark:?} {:?} {p:?}", room.as_ref().map(|r| (r.kind, r.owner)));
                             }
                         }
                     }
