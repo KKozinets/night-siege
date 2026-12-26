@@ -131,7 +131,7 @@ fn torch(s: Res<Session>, film: Res<crate::finale::Film>, quality: Res<crate::qu
     // Погашенный фонарик прячем: иначе карта его теней рисуется каждый кадр впустую.
     light.1.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     // Выключенные тени — это и тень от фонарика.
-    light.0.shadow_maps_enabled = quality.shadows().is_some();
+    light.0.shadow_maps_enabled = quality.torch();
     light.0.intensity = if on { 1_900_000.0 } else { 0.0 };
 }
 
