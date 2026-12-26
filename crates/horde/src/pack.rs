@@ -1,6 +1,7 @@
 //! Стаи и их задания: приказ, движение издалека, донесение о выполнении.
 use crate::*;
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 /// Через столько секунд после выполнения приказ забывается, если нового нет.
 const STALE: f32 = 300.0;
@@ -60,7 +61,7 @@ pub struct Group {
     /// Шаги до цели приказа из любой точки города: по ним стая идёт издалека.
     /// Город целиком в каждой стае, поэтому сохраняется отдельно и коротко: `Horde::flows`.
     #[serde(skip)]
-    pub(crate) flow: Vec<u16>,
+    pub(crate) flow: Arc<Vec<u16>>,
     #[serde(skip)]
     pub(crate) wave: VecDeque<u32>,
     /// Сколько клеток обход уже обработал.
@@ -69,7 +70,7 @@ pub struct Group {
 }
 impl Group {
     pub fn new(task: Task, what: String, spots: Vec<u32>, place: Option<usize>, arrived: bool) -> Self {
-        Group { task, what, spots, place, arrived, lair: false, plan: None, searched: false, left: false, flee: None, roused: 0.0, omen: 8.0, wait: false, drift: DRIFT, flow: vec![], wave: VecDeque::new(), done: 0 }
+        Group { task, what, spots, place, arrived, lair: false, plan: None, searched: false, left: false, flee: None, roused: 0.0, omen: 8.0, wait: false, drift: DRIFT, flow: Arc::default(), wave: VecDeque::new(), done: 0 }
     }
 }
 
@@ -232,8 +233,9 @@ impl Horde {
         } else if self.roads > 0 {
             self.roads -= 1;
             let s = &mut self.groups[g];
-            s.flow = vec![FAR; len];
-            s.flow[goal as usize] = 0;
+            let mut flow = vec![FAR; len];
+            flow[goal as usize] = 0;
+            s.flow = Arc::new(flow);
             (s.wave, s.done, s.wait) = (VecDeque::from([goal]), 0, true);
             self.ahead.insert(goal, g);
         }
@@ -309,11 +311,16 @@ impl Horde {
         let mut left = 30_000;
         for g in self.groups.iter_mut().filter(|g| g.wait) {
             g.wait = left == 0;
+            if g.wait || g.wave.is_empty() {
+                continue;
+            }
+            // Копия поля нужна, только если его как раз записывают в сохранение.
+            let flow = Arc::make_mut(&mut g.flow);
             while left > 0 {
                 let Some(c) = g.wave.pop_front() else { break };
                 left -= 1;
                 g.done += 1;
-                flood(w, nav, c, &mut g.flow, &mut g.wave);
+                flood(w, nav, c, flow, &mut g.wave);
             }
         }
     }

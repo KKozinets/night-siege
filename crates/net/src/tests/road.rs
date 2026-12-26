@@ -96,6 +96,74 @@ fn four_players_through_the_tunnel() {
     wait(&mut cs, "партия закрыта", |cs| all_in(cs, Phase::Lost(Why::Closed)));
 }
 
+/// Создатель сохранил партию, не выходя из неё: гости по коду этого не замечают и играют дальше. Потом партию открывают с
+/// этой записи, код уже другой, и каждый получает своего человека таким, каким он был в ту минуту.
+#[test]
+fn saved_on_the_go_through_the_tunnel() {
+    let f = Fake::new(ABROAD);
+    let (inside, file, ask) = (Inside::default(), File::default(), Arc::new(AtomicBool::new(false)));
+    let (into, now) = (file.clone(), ask.clone());
+    // Как `keeper` у игры: снимок между шагами, файл в другом потоке.
+    let keep: Keep = Box::new(move |g, seats, _| {
+        if now.swap(false, Ordering::Relaxed) {
+            let meta = save::Meta { seats: seats.to_vec(), ..save::Meta::new(g, "", 0) };
+            let (draft, into) = (save::Draft::new(g, &meta, &save::Blocks::new()).unwrap(), into.clone());
+            std::thread::spawn(move || *into.lock().unwrap() = Some(draft.file().unwrap()));
+        }
+    });
+    let enter = |cs: &mut Vec<Client>, order: [usize; 2]| {
+        cs[0].invite_by(f.route.clone());
+        let c = code(&mut cs[0]);
+        for k in order {
+            cs.push(caller(&c, &f.route, k, None));
+            wait(cs, "гость вошёл", |cs| cs.last().unwrap().phase() == Phase::Lobby);
+        }
+        begin(cs);
+        c
+    };
+    let mut cs = vec![Client::host(NAMES[0], Hosting { keep: Some(keep), ..inside.hosting("на ходу", 5) }).unwrap().known_as(1)];
+    let first = enter(&mut cs, [1, 2]);
+    let give = |n: u32| {
+        inside.ask(move |g| {
+            g.horde.bodies.clear();
+            for (k, p) in g.players.iter_mut().enumerate() {
+                p.strip();
+                p.put(Item::Can, n + k as u32, None);
+            }
+        })
+    };
+    give(3);
+    wait(&mut cs, "вещи дошли", |cs| cans(cs) == [3, 4, 5]);
+    let at: Vec<V3> = cs.iter().map(|c| c.view().me.p).collect();
+
+    ask.store(true, Ordering::Relaxed);
+    let (mut last, mut heard, mut worst) = (cs[1].view().time, Instant::now(), 0f32);
+    spin(&mut cs, 3.0, |_| Input { go: [0.0, 1.0], ..Default::default() }, |cs| {
+        assert!(all_in(cs, Phase::Playing), "партия не прерывалась");
+        if cs[1].view().time > last {
+            (last, heard) = (cs[1].view().time, Instant::now());
+        }
+        worst = worst.max(heard.elapsed().as_secs_f32());
+        false
+    });
+    println!("время у гостя стояло самое большее {:.0} мс", worst * 1e3);
+    assert!(worst < 0.4, "партия вставала на {worst} с");
+    assert!(file.lock().unwrap().is_some(), "файл записан, пока играют");
+    give(20);
+    wait(&mut cs, "играли дальше", |cs| cans(cs) == [20, 21, 22]);
+    drop(cs);
+
+    let mut cs = vec![Client::host(NAMES[0], resume(&inside, &file, 0)).unwrap().known_as(1)];
+    wait(&mut cs, "создатель вошёл", |cs| cs[0].phase() == Phase::Lobby);
+    let second = enter(&mut cs, [2, 1]);
+    assert_ne!(first, second);
+    wait(&mut cs, "у каждого своё", |cs| cans(cs) == [3, 5, 4]);
+    for (c, k) in cs.iter().zip([0, 2, 1]) {
+        assert_eq!(c.view().k, k);
+        assert!(dist(c.view().me.p, at[k]) < 0.5, "{k}: {:?} вместо {:?}", c.view().me.p, at[k]);
+    }
+}
+
 /// Пакеты нашли прямой путь. Туннель умер совсем, создатель получил новый код: игра не прерывалась, а пропуск у гостя уже новый.
 #[test]
 fn direct_way_outlives_the_tunnel() {

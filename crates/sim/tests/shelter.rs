@@ -74,16 +74,17 @@ fn house(near: Near) -> House {
     let shut = |g: &mut Game, c: Cell| {
         g.c.w.set(c, B::Brick);
         if let Some(n) = g.nav.at(c) {
-            for m in g.nav.near[n as usize] {
+            let near = std::sync::Arc::make_mut(&mut g.nav.near);
+            for m in near[n as usize] {
                 if m != NONE {
-                    for l in &mut g.nav.near[m as usize] {
+                    for l in &mut near[m as usize] {
                         if *l == n {
                             *l = NONE;
                         }
                     }
                 }
             }
-            g.nav.near[n as usize] = [NONE; world::WAYS];
+            near[n as usize] = [NONE; world::WAYS];
         }
     };
     for x in r.x0..=r.x1 {

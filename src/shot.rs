@@ -329,6 +329,9 @@ fn pages(mut commands: Commands, mut q: ResMut<Shots>, mut l: ResMut<crate::lobb
     };
     let Some(page) = shot.page else {
         l.posed = shot.door;
+        if l.posed.is_some() {
+            crate::keeper::lock(&l.report).save = crate::keeper::Saved::At(save::now());
+        }
         next.set(Phase::Loading);
         return;
     };

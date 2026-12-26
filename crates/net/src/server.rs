@@ -55,7 +55,7 @@ pub struct Resume {
     /// Прочитать партию. Ошибка — готовый текст для экрана. Зовётся ещё раз, если старт сорвался.
     pub open: Arc<dyn Fn(Rules) -> Result<Game, String> + Send + Sync>,
 }
-/// Хранит партию: вызывается после каждого шага, а с true — когда она встала (одиночная на паузе или сервер
+/// Хранит партию: вызывается каждый тик, даже если партия стоит, а с true — когда она встала (одиночная на паузе или сервер
 /// закрывается посреди игры) и сохранить надо сейчас. Места — чтобы после загрузки каждый получил своего человека.
 pub type Keep = Box<dyn FnMut(&Game, &[Seat], bool) + Send>;
 
@@ -848,9 +848,10 @@ impl Host {
                 Some(m) => m(&mut p.game),
                 None => p.game.events.clear(),
             }
-            if let Some(f) = &mut self.hosting.keep {
-                f(&p.game, &p.seats, false);
-            }
+        }
+        // Партия стоит, а сохранить её всё равно могут попросить.
+        if let Some(f) = &mut self.hosting.keep {
+            f(&p.game, &p.seats, false);
         }
         self.stats.step_avg = (self.stats.step_avg * self.stats.ticks + t0.elapsed()) / (self.stats.ticks + 1);
         p.news(&mut self.slots);
