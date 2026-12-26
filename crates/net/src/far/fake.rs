@@ -214,8 +214,14 @@ async fn visit(mut tcp: TcpStream, s: &State) -> Option<()> {
     let path = h.split(' ').nth(1)?.to_string();
     let tunnel = lock(&s.tunnels).get(field(&h, "host")).cloned();
     let mut fail = async |code: &str| _ = tcp.write_all(format!("HTTP/1.1 {code}\r\nContent-Length: 0\r\n\r\n").as_bytes()).await;
-    let Some(t) = tunnel else { return Some(fail("530 No Tunnel").await) };
-    let Ok(mut t) = t.ready().await else { return Some(fail("530 No Tunnel").await) };
+    let Some(t) = tunnel else {
+        fail("530 No Tunnel").await;
+        return Some(());
+    };
+    let Ok(mut t) = t.ready().await else {
+        fail("530 No Tunnel").await;
+        return Some(());
+    };
     let key = field(&h, "sec-websocket-key").to_string();
     let mut r = http::Request::builder().uri(format!("http://edge{path}"));
     if !key.is_empty() {

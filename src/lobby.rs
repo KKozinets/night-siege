@@ -382,7 +382,7 @@ fn line(p: &mut ChildSpawnerCommands, f: &Fonts, name: &str, fill: impl FnOnce(&
         fill(p);
     });
 }
-const HELP: &str = "Код или ссылку создатель получает в лобби и присылает вам: по ним входят через интернет. Сюда же пишут адрес из его лобби, если вы в одной сети, а список пуст";
+const HELP: &str = "Код присылает создатель, по нему входят через интернет. Если вы в одной сети, а в списке пусто, введите адрес из его лобби";
 
 /// Страница поиска.
 pub fn search(p: &mut ChildSpawnerCommands, f: &Fonts, l: &Lobby) {

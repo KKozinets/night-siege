@@ -502,8 +502,8 @@ fn said(l: Res<crate::lobby::Lobby>, s: Res<Session>, mut t: Single<&mut Text, W
     t.set_if_neq(Text(all.join("\n")));
 }
 
-fn invite(s: Res<Session>, mut block: Single<&mut Node, With<Invite>>, mut t: Single<&mut Text, With<Pass>>) {
-    let code = if let Door::Open(c) | Door::Lost(c) = s.door() { c.to_string() } else { String::new() };
+fn invite(l: Res<crate::lobby::Lobby>, s: Res<Session>, mut block: Single<&mut Node, With<Invite>>, mut t: Single<&mut Text, With<Pass>>) {
+    let code = if let Door::Open(c) | Door::Lost(c) = l.posed.clone().unwrap_or_else(|| s.door()) { c.to_string() } else { String::new() };
     show(&mut block, !code.is_empty());
     t.set_if_neq(Text(code));
 }
