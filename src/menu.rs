@@ -73,9 +73,7 @@ impl Menu {
     }
     /// Чем уровень отличается от обычного.
     fn about(&self) -> String {
-        let l = self.rules.modes.level(self.setup.difficulty);
-        let v: Vec<String> = [("урон", l.bite), ("голод и жажда", l.needs), ("находки", l.loot), ("заметность", l.notice), ("слух улья", l.hearing)].iter().filter(|x| x.1 != 1.0).map(|x| format!("{} {:+.0}%", x.0, (x.1 - 1.0) * 100.0)).collect();
-        if v.is_empty() { "Урон, голод и находки обычные".into() } else { crate::session::capital(&v.join(", ")) }
+        self.rules.modes.level(self.setup.difficulty).about.clone()
     }
 }
 
@@ -430,8 +428,8 @@ mod tests {
     #[test]
     fn levels_explain_themselves() {
         let mut m = Menu::new(1);
-        assert_eq!(m.about(), "Урон, голод и находки обычные");
+        let usual = m.about();
         m.setup.difficulty = Difficulty::Hard;
-        assert!(m.about().starts_with("Урон +50%"), "{}", m.about());
+        assert_ne!(m.about(), usual);
     }
 }

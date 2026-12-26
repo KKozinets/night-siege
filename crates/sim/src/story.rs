@@ -41,13 +41,17 @@ pub struct Motor {
     pub every: f32,
     /// Сколько тел улей держит у самолёта на каждого живого человека. Убитых сменяют следующие.
     pub crowd: usize,
-    /// И ещё столько за каждый прожитый день, до шестого.
+    /// И ещё столько за каждую следующую ступень умения улья, до шестой.
     pub more: usize,
+    /// Какую долю от этого прибавляет каждый следующий человек. Меньше единицы: патроны и бинты у всех из одного города,
+    /// а мотор один, и чем больше тел вокруг, тем чаще он глохнет.
+    pub mates: f32,
 }
 impl Motor {
-    /// Сколько тел на человека идёт к самолёту в такой день.
-    pub fn mob(&self, day: u32) -> usize {
-        self.crowd + self.more * (day.clamp(1, 6) as usize - 1)
+    /// Сколько тел разом идёт к самолёту, когда улей на такой ступени, а людей столько.
+    pub fn mob(&self, skill: u32, people: usize) -> usize {
+        let one = (self.crowd + self.more * (skill.clamp(1, 6) as usize - 1)) as f32;
+        (one * (1.0 + self.mates * (people.max(1) - 1) as f32)).round() as usize
     }
 }
 #[derive(Deserialize, Clone, Debug)]

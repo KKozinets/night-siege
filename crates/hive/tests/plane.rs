@@ -36,6 +36,6 @@ fn steady_crowd_comes_to_the_motor() {
     // Меньше — осады нет, намного больше — её не отбить: стая приходит целиком, поэтому запас вдвое.
     let m = Rules::standard().story.motor;
     for (d, n) in [1, 3, 6].into_iter().zip(&days) {
-        assert!((m.mob(d) / 2..=m.mob(d) * 2).contains(&n[3]), "день {d}: {days:?}");
+        assert!((m.mob(d, 1) / 2..=m.mob(d, 1) * 2).contains(&n[3]), "день {d}: {days:?}");
     }
 }

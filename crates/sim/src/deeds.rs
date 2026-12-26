@@ -356,6 +356,8 @@ fn carry_on(me: &mut Player, w: &World, r: &Rules, dt: f32, i: &Input) -> Option
     let shoot = i.attack && !(a.job == Job::Reload && me.armed().is_some_and(|t| t.load == 0 || t.jammed));
     let stop = match a.job {
         Job::Vault => hit,
+        // Удар не выбивает магазин из рук: иначе с одним зомби вплотную не перезарядиться никогда.
+        Job::Reload => shoot || i.press,
         j => hit || shoot || i.press || (go && a.done > 0.3 && !j.mobile(r)),
     };
     if stop {

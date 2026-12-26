@@ -339,12 +339,17 @@ impl Horde {
                 s.t = time;
             }
             // Кто рядом, бросается помогать: это рефлекс стаи, а не стратегия.
+            let mut pack = self.bodies.iter().filter(|b| b.alive() && mine(b)).count();
             for i in 0..self.bodies.len() {
+                if pack >= env.tune.eyes.most {
+                    break;
+                }
                 let b = &self.bodies[i];
-                if b.alive() && !b.asleep && b.mode != Mode::Chase && dist(b.p, me) < 16.0 && (self.crafts.is_empty() || self.groups[b.group].flee.is_none() && !matches!(b.mode, Mode::Look { at, .. } if self.at_lamp(at))) {
+                if b.alive() && !b.asleep && b.mode != Mode::Chase && dist(b.p, me) < env.tune.eyes.help && (self.crafts.is_empty() || self.groups[b.group].flee.is_none() && !matches!(b.mode, Mode::Look { at, .. } if self.at_lamp(at))) {
                     self.leave(i);
                     let b = &mut self.bodies[i];
                     b.hunt(i, k, 0.0);
+                    pack += 1;
                     b.aware = 1.0;
                     b.saw = Some(me);
                 }

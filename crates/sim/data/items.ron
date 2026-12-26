@@ -9,7 +9,7 @@
     items: {
         Can: (name: "Консервы", kg: 0.45, l: 1.2, food: 6.0, secs: 4.0),
         Water: (name: "Вода", kg: 1.5, l: 1.6, water: 30.0, secs: 3.0, empty: Some(Bottle)),
-        Bandage: (name: "Бинт", kg: 0.05, l: 0.2, secs: 6.0, dress: 1, treats: [Cut, Burn]),
+        Bandage: (name: "Бинт", kg: 0.05, l: 0.2, secs: 4.0, dress: 1, treats: [Cut, Burn]),
         Medkit: (name: "Аптечка", kg: 0.8, l: 2.5, hp: 25.0, secs: 10.0, dress: 3, treats: [Cut, Burn], numb: 150.0),
         Bottle: (name: "Пустая бутылка", kg: 0.05, l: 1.6),
         Boards: (name: "Доски", kg: 2.5, l: 3.0),
@@ -58,7 +58,7 @@
         Ammo45: (name: "Патроны .45", pack: 5, kg: 0.02, l: 0.035),
         Buck: (name: "Дробь 12 калибра", pack: 4, kg: 0.045, l: 0.05),
         Slug: (name: "Пули 12 калибра", pack: 2, kg: 0.05, l: 0.05),
-        Ammo545: (name: "Патроны 5,45", pack: 12, kg: 0.011, l: 0.03),
+        Ammo545: (name: "Патроны 5,45", pack: 16, kg: 0.011, l: 0.03),
         Ammo762: (name: "Патроны 7,62", pack: 5, kg: 0.018, l: 0.035),
         // Надевают на оружие в руках; uses — сколько выстрелов выдержит новый.
         Silencer: (name: "Глушитель", kg: 0.4, l: 0.4, uses: 60),

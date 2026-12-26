@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use world::*;
 
 /// Стай в начале партии при обычной плотности.
-pub const GROUPS: usize = 56;
+pub const GROUPS: usize = 40;
 /// Тел в стае.
 pub const PER: usize = 8;
 /// Каждая такая клетка вокруг стаи — место, где может стоять её тело: 40 мест занимают круг клеток в двенадцать.
