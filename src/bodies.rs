@@ -353,7 +353,18 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     // Лепка всех нарядов занимает доли секунды, если разложить её по ядрам.
     // Телефону хватает одного наряда на особый вид: каждый — это лишние мегабайты.
     let phone = crate::canvas::phone();
-    let clay = [0, 1].map(|k| std::thread::spawn(move || palms::model(k, palms::Look { skin: grasp::SKIN, glove: true, bare: false }, if phone { 0.0078 } else { 0.0046 })));
+    let clay = [0, 1].map(|k| {
+        std::thread::spawn(move || {
+            let (mut solid, skin) = palms::model(k, palms::Look { skin: grasp::SKIN, glove: true, bare: false }, if phone { 0.0078 } else { 0.0046 });
+            // Кисть кончается у запястья: дальше рукав, и при сгибе из него ничего не должно торчать.
+            for v in &mut solid.at {
+                let over = (v.y - WRIST.y - 0.004).max(0.0);
+                let k = 1.0 / (1.0 + over * 60.0);
+                *v = Vec3::new(v.x * k, v.y - over * 0.92, v.z * k);
+            }
+            (solid, skin)
+        })
+    });
     let twin = |k: usize| crate::canvas::phone() && (HURT..PEOPLE).contains(&k) && (k - HURT) % 2 == 1;
     let done: Vec<_> = std::thread::scope(|s| {
         let jobs: Vec<_> = (0..SETS).filter(|&k| !twin(k)).map(|k| s.spawn(move || figure::body(k).map(|parts| parts.map(|p| p.mesh())))).collect();
@@ -633,8 +644,8 @@ fn joints(f: &Motion, p: &Pose, tall: Vec3) -> Joints {
         // У свежего руки ходят в такт, как у живого.
         let quick = p.alive || p.breed == Breed::Fresh;
         let lame = if quick { 0.0 } else { lame };
-        let hang = Quat::from_euler(EulerRot::ZXY, s * (0.10 + 0.08 * lame + 0.10 * run + 0.30 * own.wide), swing * (0.32 + 0.45 * run) * (1.0 - 0.6 * lame) + hunch * 0.5 + if p.alive { 0.06 } else { 0.12 }, 0.0);
-        let elbow = 0.22 + 0.5 * lame * hunch * 2.0 + run * if quick { 1.15 } else { 0.3 } + 0.12 * swing.max(0.0);
+        let hang = Quat::from_euler(EulerRot::ZXY, s * (0.10 + 0.08 * lame + 0.10 * run + 0.30 * own.wide), swing * (0.32 + if quick { 0.62 } else { 0.45 } * run) * (1.0 - 0.6 * lame) + hunch * 0.5 + if p.alive { 0.06 } else { 0.12 } - if quick { 0.24 * run } else { 0.0 }, 0.0);
+        let elbow = 0.22 + 0.5 * lame * hunch * 2.0 + run * if quick { 1.30 + 0.25 * swing } else { 0.3 } + 0.12 * swing.max(0.0);
         let first = if (side > 0.0) == (k == 1) { 1.0 } else { 0.0 };
         let paw = (p.time * (2.3 + r(12)) + k as f32 * 2.1 + r(13) * TAU).sin();
         let high = 1.28 - 0.38 * lame + 0.13 * paw + lean * 0.8;
