@@ -678,6 +678,8 @@ struct Beyond;
 pub struct Horizon {
     task: Option<Task<Ready>>,
     on: bool,
+    /// Дальше стольких метров от стены ничего не строится.
+    edge: f32,
 }
 impl Horizon {
     /// Всё, что должно быть видно за стеной, уже собрано.
@@ -690,13 +692,23 @@ impl Horizon {
 fn build(mut commands: Commands, mut h: ResMut<Horizon>, s: Res<Session>, (q, film): (Res<Quality>, Res<Film>), looks: Res<Looks>, mut meshes: ResMut<Assets<Mesh>>, all: Query<Entity, With<Beyond>>) {
     let far = q.reach() >= chunks::VAST_FROM;
     let want = far || film.on;
-    if want != h.on {
-        *h = Horizon { on: want, task: None };
+    // На полкилометра видна только полоса у самой стены, остальное всё равно в тумане. Финал смотрит дальше любой настройки.
+    let edge = if q.sight() < 1000.0 && !film.on { q.sight() } else { f32::MAX };
+    if (want, edge) != (h.on, h.edge) {
+        *h = Horizon { on: want, edge, task: None };
+        all.iter().for_each(|e| commands.entity(e).despawn());
         if want {
             let rim = Rim::new(s.city());
-            h.task = Some(AsyncComputeTaskPool::get().spawn(async move { paint(&rim, !far).0.into_iter().filter_map(|(k, b)| Some((k, chunks::mesh(b)?))).collect() }));
-        } else {
-            all.iter().for_each(|e| commands.entity(e).despawn());
+            let plain = !far || !q.rich();
+            h.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+                let near = |k: &(i32, i32, u8), mut b: Buf| {
+                    if edge < f32::MAX {
+                        b.keep(|p| outside(k.0 as f32 * PART + p[0], k.1 as f32 * PART + p[2]) < edge);
+                    }
+                    b
+                };
+                paint(&rim, plain).0.into_iter().filter_map(|(k, b)| Some((k, chunks::mesh(near(&k, b))?))).collect()
+            }));
         }
     }
     let Some(ready) = h.task.as_mut().and_then(check_ready) else { return };
@@ -713,13 +725,13 @@ fn build(mut commands: Commands, mut h: ResMut<Horizon>, s: Res<Session>, (q, fi
         }
     }
 }
-/// Камера видит до самых холмов.
-fn look(h: Res<Horizon>, mut eye: Single<&mut Projection, With<Eye>>) {
-    if h.on
-        && matches!(&**eye, Projection::Perspective(p) if p.far != FAR)
+/// Камера видит до самых холмов, а на малой дальности — докуда не всё закрыл туман: что за ним, того не рисуем.
+fn look(q: Res<Quality>, film: Res<Film>, mut eye: Single<&mut Projection, With<Eye>>) {
+    let far = if film.on || q.sight() > 1000.0 { FAR } else { q.sight() + 16.0 };
+    if matches!(&**eye, Projection::Perspective(p) if p.far != far)
         && let Projection::Perspective(p) = &mut **eye
     {
-        p.far = FAR;
+        p.far = far;
     }
 }
 
