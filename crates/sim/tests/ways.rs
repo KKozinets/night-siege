@@ -186,7 +186,7 @@ fn police_armoury_asks_for_a_pick() {
             g.hint(0).unwrap_or_default()
         })
     }).collect();
-    assert!(hints.iter().any(|h| h.contains("Нужна отмычка, иначе только взрывчатка")), "{hints:?}");
+    assert!(hints.iter().any(|h| h.contains("Нужна отмычка или взрывчатка")), "{hints:?}");
 }
 
 #[test]

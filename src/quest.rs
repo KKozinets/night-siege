@@ -492,10 +492,10 @@ mod tests {
         let q = Quest::new(&CITY, &v, 300.0);
         assert_eq!(q.goal(1, home()), "Отнести в самолёт: магнето, бензин");
         assert_eq!(q.target(1, home()), q.plane);
-        assert_eq!(q.goal(0, home()), "Расчистить полосу, осталось убрать: 16");
+        assert_eq!(q.goal(0, home()), "Расчистить полосу, осталось: 16");
         // Кто пришёл на аэродром с пустыми руками, тот убирает полосу, а с канистрой идёт к самолёту.
         let plane = world::mid(q.plane);
-        assert_eq!(at(0).goal(0, plane), "Расчистить полосу, осталось убрать: 16");
+        assert_eq!(at(0).goal(0, plane), "Расчистить полосу, осталось: 16");
         assert_eq!(at(1).goal(0, plane), "Отнести в самолёт: бензин");
         let mut v = sample(&CITY, 3);
         v.choke = 60;
