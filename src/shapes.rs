@@ -329,7 +329,8 @@ impl Solid {
                 }
             }
             Form::Cut(rows, r) => {
-                let (edge, half) = (outline(rows, b.round), b.size.x * 0.5);
+                let edge: Vec<Edge> = outline(rows, b.round).into_iter().map(|e| Edge { at: e.at * b.size.zy(), ..e }).collect();
+                let half = b.size.x * 0.5;
                 let r = r.min(half * 0.9);
                 let side = |s: &mut Self, x: f32| {
                     // Стенка, фаска и щека; у стёртого металла кромка светлее.

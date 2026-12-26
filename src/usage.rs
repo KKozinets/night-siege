@@ -62,30 +62,32 @@ pub fn models() -> Vec<(Thing, Vec<Block>)> {
         let mut all = props::blocks(i);
         match way(i) {
             Way::Drink => {
-                v.push((Thing::Lid(i), vec![all.remove(5)]));
+                v.push((Thing::Lid(i), all.extract_if(.., |b| b.part == props::LID).collect()));
                 // Тёмное горлышко под пробкой.
                 all.push(b([0.0, 0.2355, 0.0], [0.024, 0.002, 0.024], Ink::new([0.02, 0.03, 0.035], Stuff::Paint)).tube(1));
             }
             Way::Spoon => {
-                let ring = all.split_off(4 + 48);
-                let mut lid = vec![b([0.0, 0.1225, 0.0], [0.09, 0.0025, 0.09], STEEL).tube(1)];
-                lid.extend(ring.into_iter().map(|b| b.lift(0.005)));
-                v.push((Thing::Lid(i), lid));
+                v.push((Thing::Lid(i), all.extract_if(.., |b| b.part == props::LID).map(|b| b.lift(0.0015)).collect()));
                 // Под крышкой тушёнка.
-                all.push(b([0.0, 0.1187, 0.0], [0.089, 0.0025, 0.089], Ink::new([0.085, 0.032, 0.016], Stuff::Wet)).tube(1));
+                all.push(b([0.0, 0.1154, 0.0], [0.089, 0.0014, 0.089], Ink::new([0.085, 0.032, 0.016], Stuff::Wet)).tube(1));
             }
             // Хлеб и колбаса без отрезанных кусков рядом, сухарь один.
             Way::Bite if i == Item::Rusk => {
                 let (crust, crumb) = (Ink::new([0.36, 0.18, 0.06], Stuff::Paint).rough(0.95), Ink::new([0.52, 0.32, 0.13], Stuff::Paint).rough(0.95));
                 all = vec![b([0.0, 0.0, 0.0], [0.11, 0.024, 0.062], crust).bevel(0.009), b([0.0, 0.002, 0.0], [0.098, 0.0245, 0.05], crumb).bevel(0.006)];
             }
-            Way::Bite if i == Item::Bread => all.truncate(6),
-            Way::Bite => all.truncate(all.len() - 4),
+            Way::Bite => all.retain(|b| b.part != props::ASIDE),
             _ => {}
         }
         v.push((Thing::Body(i), all));
     }
-    v.extend(THROWN.map(|i| (Thing::Body(i), props::blocks(i))));
+    v.extend(THROWN.map(|i| (Thing::Body(i), props::blocks(i).into_iter().filter(|b| b.part != props::ASIDE).collect())));
+    // Остальное только носят: то, что лежит рядом с вещью, в руку не берут.
+    for i in sim::ALL_ITEMS {
+        if !ALL.contains(&i) && !THROWN.contains(&i) && !i.arm() && carry(i).is_some() {
+            v.push((Thing::Body(i), props::blocks(i).into_iter().filter(|b| b.part != props::ASIDE).collect()));
+        }
+    }
     v.push((Thing::Spoon, vec![b([0.0, 0.0, -0.045], [0.007, 0.0035, 0.10], STEEL).bevel(0.0012), b([0.0, 0.0, -0.115], [0.005, 0.004, 0.05], STEEL).bevel(0.0012), b([0.0, -0.003, -0.155], [0.028, 0.010, 0.042], STEEL).ball()]));
     v.push((Thing::Pill, vec![b([0.0; 3], [0.013, 0.009, 0.013], Ink::new([0.66, 0.65, 0.6], Stuff::Paint)).ball(), b([0.014, 0.001, 0.007], [0.013, 0.009, 0.013], Ink::new([0.66, 0.65, 0.6], Stuff::Paint)).ball()]));
     for (tight, ink) in [(false, GAUZE), (true, ORANGE)] {
@@ -178,6 +180,70 @@ pub fn carry(i: Item) -> Option<(Fist, Transform, bool)> {
             let c = Vec3::new(0.18, -0.20, -0.44);
             let q = Quat::from_mat3(&Mat3::from_cols(up, up.any_orthonormal_vector(), up.cross(up.any_orthonormal_vector())));
             (clasp(1, c, 0.030, knuckles, up), Transform { translation: c, rotation: q, scale: Vec3::splat(0.6) })
+        }
+        // Коробка на ладони, большой палец сверху.
+        Ammo | Ammo45 | Ammo545 | Ammo762 | Buck | Slug | Charge | Tripwire | Magneto => {
+            let size = if i == Magneto { 0.72 } else { 0.9 };
+            let c = Vec3::new(0.15, if i == Magneto { -0.23 } else { -0.18 }, -0.43);
+            let wide = match i {
+                Magneto => 0.075,
+                Charge => 0.060,
+                Tripwire => 0.050,
+                Buck | Slug => 0.052,
+                _ => 0.042,
+            };
+            (Fist::new(c + Vec3::new(wide, -0.012, 0.004), Vec3::new(-0.82, 0.02, -0.50), Vec3::new(-0.15, 0.95, 0.20), 0.70), Transform { scale: Vec3::splat(size), ..Transform::from_translation(c - Vec3::Y * 0.030).with_rotation(Quat::from_euler(EulerRot::YXZ, -0.25, 0.55, 0.0)) })
+        }
+        Tape => stand([0.18, -0.19, -0.42], 0.024, 0.052, 0.82),
+        Alarm => stand([0.18, -0.20, -0.42], 0.083, 0.050, 0.80),
+        Siren => stand([0.18, -0.21, -0.43], 0.045, 0.048, 0.85),
+        // Длинное держат стоймя.
+        Arrow | Bolt | Silencer | Boards => {
+            let (r, slide, size) = match i {
+                Arrow => (0.024, 0.10, 0.9),
+                Bolt => (0.026, 0.05, 1.0),
+                Silencer => (0.022, 0.035, 1.0),
+                _ => (0.046, 0.20, 0.72),
+            };
+            let c = Vec3::new(0.19, -0.21, -0.44);
+            let lean = Vec3::new(-0.24, 0.94, -0.10).normalize();
+            let side = lean.cross(Vec3::Z).normalize();
+            let q = Quat::from_mat3(&Mat3::from_cols(lean, side.cross(lean), side));
+            // Стрелы в кулаке собраны в пучок.
+            let scale = Vec3::new(size, size, if matches!(i, Arrow | Bolt) { size * 0.5 } else { size });
+            (clasp(1, c, r, knuckles, lean), Transform { translation: c + lean * slide - q * Vec3::Y * r * 0.6, rotation: q, scale })
+        }
+        // Мелочь держат щепотью за ушко.
+        Key | Pick => {
+            let c = Vec3::new(0.13, -0.15, -0.40);
+            let q = Quat::from_mat3(&Mat3::from_cols(Vec3::new(-0.45, 0.89, 0.0), Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.89, 0.45, 0.0)));
+            (crate::grasp::nip(1, c, Vec3::new(-0.72, 0.42, -0.55), Vec3::new(-0.55, 0.62, 0.56)), Transform::from_translation(c - q * Vec3::new(-0.030, 0.008, 0.0)).with_rotation(q))
+        }
+        // Висит на ручке, лицом к глазам.
+        Fuel | Battery | Boombox | GasTank | Backpack | SleepBag => {
+            let (grip, r, size) = match i {
+                Fuel => (Vec3::new(0.050, 0.426, 0.0), 0.018, 0.80),
+                Battery => (Vec3::new(0.0, 0.232, 0.0), 0.012, 0.80),
+                Boombox => (Vec3::new(0.0, 0.293, 0.0), 0.014, 0.75),
+                GasTank => (Vec3::new(0.0, 0.512, 0.088), 0.012, 0.75),
+                Backpack => (Vec3::new(0.0, 0.508, -0.03), 0.010, 0.80),
+                _ => (Vec3::new(0.0, 0.238, 0.0), 0.010, 0.80),
+            };
+            let c = Vec3::new(0.13, -0.165, -0.54);
+            let q = Quat::from_rotation_y(0.25);
+            (clasp(1, c, r, Vec3::new(0.0, -0.25, -0.97), Vec3::NEG_X), Transform { translation: c - q * grip * size, rotation: q, scale: Vec3::splat(size) })
+        }
+        // Одежду держат за ворот, бухту и капкан — за край.
+        Jacket | Vest | Rope | Snare => {
+            let (grip, r, size) = match i {
+                Jacket => (Vec3::new(0.0, 0.055, -0.235), 0.024, 0.75),
+                Vest => (Vec3::new(0.0, 0.030, -0.290), 0.018, 0.80),
+                Rope => (Vec3::new(0.170, 0.064, 0.0), 0.034, 0.80),
+                _ => (Vec3::new(0.205, 0.012, 0.0), 0.016, 0.80),
+            };
+            let c = Vec3::new(0.12, -0.14, -0.53);
+            let q = Quat::from_rotation_y(0.18) * if matches!(i, Jacket | Vest) { Quat::from_mat3(&Mat3::from_cols(Vec3::X, Vec3::Z, Vec3::NEG_Y)) } else { Quat::from_mat3(&Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::X)) };
+            (clasp(1, c, r, Vec3::new(0.0, -0.25, -0.97), Vec3::NEG_X), Transform { translation: c - q * grip * size, rotation: q, scale: Vec3::splat(size) })
         }
         _ => return None,
     };
