@@ -4,6 +4,9 @@
 //! подвинут к красной линии (`Front`), соседние смыкаются боками, а в уступах перед фасадами остаются палисадники.
 //! Дом ставится только целиком внутри квартала, и подход от двери до улицы больше никто не займёт.
 use crate::city::*;
+use crate::clinic::*;
+use crate::guard::*;
+use crate::learn::*;
 use crate::houses::*;
 use crate::roads::*;
 use crate::section::Build;
@@ -113,22 +116,29 @@ struct Site {
     floors: i32,
     wall: B,
     what: &'static str,
+    learn: Option<Learn>,
 }
 impl Site {
     fn new(r: &mut Rng, kind: Kind, main: bool) -> Self {
         let (w, d, floors, wall, what) = match kind {
-            Kind::Hospital if main => (r.range(34, 43), 15, r.range(4, 7), r.pick(&[B::Stucco, B::StuccoG]), "больница"),
-            Kind::Hospital => (r.range(24, 31), 14, r.range(2, 5), B::Stucco, "поликлиника"),
-            Kind::School if main => (r.range(32, 41), 15, r.range(3, 5), B::BrickY, "школа"),
-            Kind::School => r.pick(&[(34, 15, 3, B::BrickY, "школа"), (24, 15, 2, B::Stucco, "детский сад"), (30, 14, 4, B::Brick, "техникум"), (36, 15, 5, B::StuccoG, "институт")]),
+            Kind::Hospital if main => (wards().0, wards().1, 3, r.pick(&[B::Stucco, B::StuccoG, B::BrickW]), "больница"),
+            Kind::Hospital => (outpatient().0, outpatient().1, 2, r.pick(&[B::Stucco, B::BrickW, B::StuccoY]), "поликлиника"),
+            Kind::School => {
+                // В каждом городе есть большая школа, а садов и школ вокруг зала больше, чем институтов.
+                let (l, wall, what) = if main { (Learn::School, r.pick(&[B::BrickY, B::BrickW, B::StuccoY]), "школа") } else {
+                    r.pick(&[(Learn::School, B::BrickY, "школа"), (Learn::Yard, B::Brick, "школа"), (Learn::Yard, B::StuccoY, "школа"), (Learn::Nursery, B::Stucco, "детский сад"), (Learn::Nursery, B::StuccoB, "детский сад"), (Learn::Trade, B::Brick, "техникум"), (Learn::Uni, B::StuccoG, "институт")])
+                };
+                let (w, d) = l.size();
+                return Site { kind, w, d, floors: l.floors().len() as i32, wall, what, learn: Some(l) };
+            }
             Kind::Market if main => (r.range(28, 35), 18, 1, B::Concrete, "супермаркет"),
             Kind::Market => r.pick(&[(30, 18, 1, B::Concrete, "супермаркет"), (22, 14, 1, B::Brick, "продукты"), (26, 20, 1, B::Metal, "крытый рынок"), (20, 13, 1, B::Stucco, "хозтовары")]),
-            Kind::Police if main => (24, 14, 3, B::StuccoG, "полиция"),
-            Kind::Police => (22, 14, 2, B::StuccoG, "опорный пункт полиции"),
+            Kind::Police if main => (precinct().0, precinct().1, 2, B::StuccoG, "полиция"),
+            Kind::Police => (outpost().0, outpost().1, 1, B::StuccoG, "опорный пункт полиции"),
             Kind::Gas => (14, 21, 1, B::Stucco, "заправка"),
             _ => (r.range(3, 7) * 6, 23, 1, r.pick(&[B::Brick, B::Metal, B::Concrete]), "гаражи"),
         };
-        Site { kind, w, d, floors, wall, what }
+        Site { kind, w, d, floors, wall, what, learn: None }
     }
 }
 
@@ -928,7 +938,7 @@ impl City {
 
     /// Ставит особое здание в квартал. false, если не влезло.
     fn special(&mut self, b: &Block, site: &Site) -> bool {
-        let &Site { kind: k, w, d, floors: f, wall, what } = site;
+        let &Site { kind: k, w, d, floors: f, wall, what, learn } = site;
         let Some((lot, face)) = self.best(b, w, d, 1, 10) else { return false };
         let p = Pen::new(lot, face);
         match k {
@@ -972,7 +982,16 @@ impl City {
             _ => {
                 let era = self.r.pick(&[Era::Stalin, Era::Khrush, Era::Tower]);
                 let look = Look { wall, base: wall, balcony: Balcony::None, ..Look::new(&mut self.r, era) };
-                self.corridor(lot, face, f, &look, k);
+                self.build(lot);
+                let q = if self.r.chance(0.5) { p.mirror(w) } else { p };
+                match what {
+                    _ if learn.is_some() => _ = learn.map(|l| self.learn(q, l, look)),
+                    "больница" => _ = self.hospital(q, look),
+                    "поликлиника" => _ = self.polyclinic(q, look),
+                    "полиция" => _ = self.station_house(q, look),
+                    "опорный пункт полиции" => _ = self.outpost(q, look),
+                    _ => self.corridor(lot, face, f, &look, k),
+                }
             }
         }
         self.sign(lot, face, k, f, what);
@@ -1019,7 +1038,9 @@ impl City {
             }
             self.take(Self::wide(hall, face, 2), face, 0, 4);
             let look = Look { wall: B::BrickY, base: B::Concrete, trim: B::BrickW, panes: Panes::Pair, skin: Skin::Corners, top: Top::Flat, tiles: B::RoofR, balcony: Balcony::None, back: false, oriel: false, soft: false };
-            self.corridor(hall, face, 4, &look, Kind::School);
+            self.build(hall);
+            let q = if self.r.chance(0.5) { Pen::new(hall, face).mirror(w) } else { Pen::new(hall, face) };
+            self.town_hall(q, look);
             self.name(hall, Kind::School, 4, "ратуша", "Соборная площадь");
             let p = Pen::new(hall, face);
             for y in 0..14 {

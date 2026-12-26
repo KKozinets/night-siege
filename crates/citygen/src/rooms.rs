@@ -38,13 +38,15 @@ pub(crate) struct Room {
     pub role: Role,
     /// Выгороженный угол: ванная внутри большой комнаты.
     pub not: Option<Rect>,
+    /// Какие клетки прямоугольника принадлежат комнате, если она не прямоугольная.
+    pub own: Option<Vec<bool>>,
 }
 impl Room {
     pub fn new(r: Rect, keep: Vec<(i32, i32)>) -> Self {
-        Room { r, keep, role: Role::Studio, not: None }
+        Room { r, keep, role: Role::Studio, not: None, own: None }
     }
     pub(crate) fn has(&self, s: (i32, i32)) -> bool {
-        self.r.has(s.0, s.1) && self.not.is_none_or(|n| !n.has(s.0, s.1))
+        self.r.has(s.0, s.1) && self.not.is_none_or(|n| !n.has(s.0, s.1)) && self.own.as_ref().is_none_or(|m| m[((s.1 - self.r.z0) * self.r.w() + s.0 - self.r.x0) as usize])
     }
 }
 
@@ -469,7 +471,7 @@ impl City {
         if c1 - c0 > 2 && c0 == 0 && t0 < 2 {
             c1 = c1.min(2.max(t0));
         }
-        let mut hall = Room { r: ax.rect(0, c0, 0, c1), keep: vec![ax.at(0, t0)], role: Role::Hall, not: None };
+        let mut hall = Room { r: ax.rect(0, c0, 0, c1), keep: vec![ax.at(0, t0)], role: Role::Hall, not: None, own: None };
         let mut out = vec![];
         // Комната в конце во всю ширину.
         let mut stop = len - 1;
@@ -598,7 +600,7 @@ impl City {
         let along = ax.b.0 != 0;
         let pier = |t: i32| (e.pier)(along, if along { ax.at(0, t).0 } else { ax.at(0, t).1 });
         let deep = 2;
-        let mut hall = Room { r: ax.rect(0, 0, deep - 1, wide - 1), keep: vec![ax.at(0, t0)], role: Role::Hall, not: None };
+        let mut hall = Room { r: ax.rect(0, 0, deep - 1, wide - 1), keep: vec![ax.at(0, t0)], role: Role::Hall, not: None, own: None };
         (0..wide).for_each(|t| self.partition(p, y, ax.at(deep, t)));
         let mut out = vec![];
         for (i, &(a, b)) in segments(&mut self.r, wide, least(len - deep - 1), 7, pier).iter().enumerate() {
@@ -980,6 +982,9 @@ impl City {
     /// Клетки вдоль стен комнаты.
     pub(crate) fn rim(rm: &Room) -> Vec<(i32, i32)> {
         let r = rm.r;
+        if rm.own.is_some() {
+            return (r.x0..=r.x1).flat_map(|u| (r.z0..=r.z1).map(move |v| (u, v))).filter(|s| rm.has(*s) && SIDES.iter().any(|d| !rm.has(step(*s, *d)))).collect();
+        }
         (r.x0..=r.x1).flat_map(|u| (r.z0..=r.z1).map(move |v| (u, v))).filter(|s| s.0 == r.x0 || s.0 == r.x1 || s.1 == r.z0 || s.1 == r.z1).collect()
     }
     /// За клеткой окно: высокая мебель его закроет.
@@ -1009,13 +1014,13 @@ impl City {
         false
     }
     /// Диван или ванна: две клетки вдоль стены.
-    fn long(&mut self, p: Pen, y: i32, rm: &Room, b: B) -> bool {
+    pub(crate) fn long(&mut self, p: Pen, y: i32, rm: &Room, b: B) -> bool {
         let r = rm.r;
         let mut can: Vec<[(i32, i32); 2]> = vec![];
         for s in Self::rim(rm) {
             for d in [(1, 0), (0, 1)] {
                 let n = step(s, d);
-                let wall = if d.0 == 1 { s.1 == r.z0 || s.1 == r.z1 } else { s.0 == r.x0 || s.0 == r.x1 };
+                let wall = [1, -1].iter().any(|k| [s, n].iter().all(|c| !rm.has((c.0 + d.1 * k, c.1 + d.0 * k))));
                 if wall && r.has(n.0, n.1) {
                     can.push([s, n]);
                 }

@@ -12,10 +12,12 @@
 //! `entries` добавляет домам вторые входы по счёту из `exits`, `halls` ставит мебель в пустые холлы и коридоры, `signs` раздаёт адреса и развешивает таблички, вывески и надписи, `locks` запирает двери и готовит места для ключей, `check` проверяет, что до всего можно добраться.
 mod army;
 mod autos;
+mod blueprint;
 mod cabins;
 mod chambers;
 mod check;
 mod city;
+mod clinic;
 mod civic;
 mod clues;
 mod courts;
@@ -26,9 +28,11 @@ mod exits;
 mod field;
 mod flow;
 mod forms;
+mod guard;
 mod halls;
 mod houses;
 mod landmarks;
+mod learn;
 mod letters;
 mod locks;
 mod lots;
