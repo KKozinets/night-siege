@@ -14,6 +14,20 @@ serde.workspace = true
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 # Адреса сетевых карт для объявления лобби: в std их не узнать.
 if-addrs = { version = "0.16", default-features = false }
+# Игра по интернету (src/far): туннель Cloudflare — это HTTP/2 поверх TLS, гость приходит по WebSocket.
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "io-util", "macros"] }
+h2 = "0.4"
+http = "1"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+webpki-roots = "1"
+# Шифр прямого пути. Эта же библиотека уже в игре под HTTPS для моделей.
+aws-lc-rs = { version = "1", default-features = false, features = ["prebuilt-nasm"] }
+base64 = "0.23"
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+serde_json.workspace = true
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 
 [features]

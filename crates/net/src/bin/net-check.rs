@@ -12,6 +12,8 @@
 //! --players сколько ждать, если создатель вы (на отдельном сервере это первый вошедший),
 //! --id постоянный номер игрока (для продолжения партии),
 //! --save файл, куда записать партию в конце, --load файл, с которого её продолжить, если создатель вы,
+//! --far файл: создателю — попросить код для входа через интернет и записать его сюда, --code код — войти по нему,
+//! --direct 0 не пробовать прямой путь мимо Cloudflare, --wait сколько секунд создателю ждать людей.
 //! --loss процент потерь, --lag задержка в одну сторону в мс.
 use net::*;
 use sim::{Game, Rules};
@@ -32,6 +34,10 @@ struct Args {
     save: Option<PathBuf>,
     load: Option<PathBuf>,
     faults: Faults,
+    far: Option<PathBuf>,
+    code: Option<String>,
+    route: far::Route,
+    wait: u64,
 }
 
 /// Записать партию, когда сервер закрывается.
@@ -56,7 +62,7 @@ fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let what = args.next().unwrap_or("find".into());
     let ticket = if what == "rejoin" { Some(args.next().ok_or("нужен пропуск")?.parse::<Ticket>()?) } else { None };
-    let mut a = Args { name: "Проверка".into(), secs: 60.0, seed: None, day: None, density: None, lobby: String::new(), at: None, players: 2, id: random(), save: None, load: None, faults: Faults::default() };
+    let mut a = Args { name: "Проверка".into(), secs: 60.0, seed: None, day: None, density: None, lobby: String::new(), at: None, players: 2, id: random(), save: None, load: None, faults: Faults::default(), far: None, code: None, route: far::Route::default(), wait: 120 };
     while let Some(k) = args.next() {
         let v = args.next().ok_or(format!("после {k} нужно значение"))?;
         let num = || v.parse::<f32>().map_err(|_| format!("{k}: {v} — не число"));
@@ -72,6 +78,10 @@ fn main() -> Result<(), String> {
             "--id" => a.id = v.parse().map_err(|_| format!("{v} — не номер"))?,
             "--save" => a.save = Some(v.into()),
             "--load" => a.load = Some(v.into()),
+            "--far" => a.far = Some(v.into()),
+            "--code" => a.code = Some(v),
+            "--direct" => a.route.direct = num()? > 0.0,
+            "--wait" => a.wait = num()? as u64,
             "--loss" => a.faults.loss = num()? / 100.0,
             "--lag" => {
                 a.faults.lag = Duration::from_secs_f32(num()?.max(0.0) / 1000.0);
@@ -98,8 +108,12 @@ fn main() -> Result<(), String> {
             a.players = 1;
             Client::solo(&a.name, hosting).map_err(io)?
         }
+        "join" if a.code.is_some() => call(&a, &a.code.as_deref().unwrap_or_default().parse()?, None)?,
         "join" => enter(&a, find(&a, 15.0)?.ok_or("подходящего лобби не слышно")?.addr, None)?,
-        "rejoin" => ticket.map_or(Err("нужен пропуск".into()), |t| enter(&a, t.addr, Some(t.token)))?,
+        "rejoin" => ticket.map_or(Err("нужен пропуск".into()), |t| match &t.to {
+            Place::Near(at) => enter(&a, *at, Some(t.token)),
+            Place::Far(c) => call(&a, c, Some(t.token)),
+        })?,
         _ => return Err("что делать: find, host, join, rejoin, solo".into()),
     };
     play(client.known_as(a.id), &a)
@@ -110,6 +124,11 @@ fn enter(a: &Args, addr: std::net::SocketAddr, token: Option<u64>) -> Result<Cli
     let f = a.faults;
     let wire: Box<dyn Wire> = if f.loss > 0.0 || !f.lag.is_zero() { Box::new(Noisy::new(Box::new(udp), f, 1)) } else { Box::new(udp) };
     Ok(Client::over(wire, addr, &a.name, Rules::standard(), token))
+}
+
+fn call(a: &Args, code: &far::Code, token: Option<u64>) -> Result<Client, String> {
+    println!("входим по коду {code}");
+    Ok(Client::through(far::Far::dial(code, a.route.clone()).map_err(|e| e.to_string())?, &a.name, Rules::standard(), token))
 }
 
 /// Печатает список лобби, когда он меняется; возвращает первое, куда можно войти.
@@ -140,6 +159,10 @@ fn play(mut c: Client, a: &Args) -> Result<(), String> {
     if let Some(p) = c.server_port().filter(|p| *p > 0) {
         println!("лобби создано, порт UDP {p}");
     }
+    if a.far.is_some() {
+        c.invite_by(a.route.clone());
+    }
+    let mut door = far::Door::Shut;
     loop {
         let dt = last.elapsed().as_secs_f32();
         last = Instant::now();
@@ -159,6 +182,17 @@ fn play(mut c: Client, a: &Args) -> Result<(), String> {
             phase = c.phase();
             println!("[{:4.1} с] {phase:?}", t0.elapsed().as_secs_f32());
         }
+        if c.door() != door {
+            door = c.door();
+            println!("[{:4.1} с] вход через интернет: {door:?}", t0.elapsed().as_secs_f32());
+            if let (far::Door::Open(code), Some(f)) = (&door, &a.far) {
+                println!("код {code}, ссылка {}", code.link());
+                std::fs::write(f, code.to_string()).map_err(|e| e.to_string())?;
+            }
+            if let far::Door::Broken(why) = &door {
+                return Err(why.clone());
+            }
+        }
         match phase {
             Phase::Lost(why) => return Err(why.to_string()),
             Phase::Lobby => {
@@ -171,8 +205,8 @@ fn play(mut c: Client, a: &Args) -> Result<(), String> {
                     c.start();
                     started = true;
                 }
-                if t0.elapsed().as_secs() > 120 {
-                    return Err("партия не началась за две минуты".into());
+                if t0.elapsed().as_secs() > a.wait {
+                    return Err(format!("партия не началась за {} с", a.wait));
                 }
             }
             Phase::Playing => {
@@ -204,6 +238,10 @@ fn play(mut c: Client, a: &Args) -> Result<(), String> {
                     v.others.iter().map(|o| world::dist(o.player.p, v.me.p)).fold(f32::INFINITY, f32::min),
                     n.rtt * 1e3, rate(n.got, before.got), rate(n.sent, before.sent), n.fixes, n.checks, n.worst
                 );
+                if let Some(e) = c.far() {
+                    let [straight, tunnel, skipped] = e.ways();
+                    println!("              {}: пакетов прямо {straight}, через туннель {tunnel}, пропущено {skipped}", if e.straight() { "связь прямая" } else { "связь через Cloudflare" });
+                }
                 if let Some(s) = c.server_stats() {
                     println!("              сервер: тик в среднем {:.2} мс, худший {:.1} мс, самая полная секунда {:.0} кбит", s.tick_avg.as_secs_f32() * 1e3, s.tick_max.as_secs_f32() * 1e3, s.peak as f32 * 8.0 / 1000.0);
                 }

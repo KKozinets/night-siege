@@ -1,5 +1,6 @@
 //! Клиентская сторона: опрашивается из кадра, ничего не ждёт. Держит связь, свою копию мира,
 //! предсказание своего движения и состояние для рисования.
+use crate::far::{Code, Dialed, Door, Eye, Far, Route};
 use crate::link::{Link, TIMEOUT};
 use crate::proto::*;
 use crate::server::{Hosting, Server, Stats, UDP, city_print};
@@ -51,15 +52,30 @@ pub enum News {
     Lost(Why),
 }
 
+/// Куда возвращаться: по адресу в своей сети или по коду через интернет.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Near(SocketAddr),
+    Far(Code),
+}
 /// Пропуск на своё место: сохрани строкой (`to_string`) и верни через `Client::rejoin`, если игра упала.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ticket {
-    pub addr: SocketAddr,
+    pub to: Place,
     pub token: u64,
+}
+impl Ticket {
+    /// Адрес в своей сети. None — пропуск через интернет.
+    pub fn near(&self) -> Option<SocketAddr> {
+        if let Place::Near(a) = self.to { Some(a) } else { None }
+    }
 }
 impl std::fmt::Display for Ticket {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{}/{:016x}", self.addr, self.token)
+        match &self.to {
+            Place::Near(a) => write!(f, "{a}/{:016x}", self.token),
+            Place::Far(c) => write!(f, "{c}/{:016x}", self.token),
+        }
     }
 }
 impl FromStr for Ticket {
@@ -67,7 +83,8 @@ impl FromStr for Ticket {
     fn from_str(s: &str) -> Result<Self, String> {
         let bad = || format!("не пропуск: {s}");
         let (a, t) = s.trim().split_once('/').ok_or_else(bad)?;
-        Ok(Ticket { addr: a.parse().map_err(|_| bad())?, token: u64::from_str_radix(t, 16).map_err(|_| bad())? })
+        let to = a.parse().map(Place::Near).or_else(|_| a.parse().map(Place::Far)).map_err(|_| bad())?;
+        Ok(Ticket { to, token: u64::from_str_radix(t, 16).map_err(|_| bad())? })
     }
 }
 
@@ -260,6 +277,8 @@ pub struct Client {
     wire: Box<dyn Wire>,
     /// Сервер в этой же программе: у создателя и в одиночной игре.
     server: Option<Server>,
+    /// Вошли по коду: что с этой связью.
+    far: Option<Eye>,
     /// Одиночная игра: готовность и старт сами.
     solo: bool,
     name: String,
@@ -346,9 +365,24 @@ impl Client {
     pub fn join(addr: SocketAddr, name: &str, rules: Rules) -> io::Result<Self> {
         Ok(Self::new(Box::new(Udp::bind([0])?), addr, name, rules, None))
     }
+    /// Войти по коду через интернет. Соединение поднимается само, до этого `phase` стоит на `Joining`.
+    pub fn call(code: &Code, name: &str, rules: Rules) -> io::Result<Self> {
+        Ok(Self::through(Far::dial(code, Route::default())?, name, rules, None))
+    }
+    /// То же по готовому проводу.
+    pub fn through(far: Far, name: &str, rules: Rules, token: Option<u64>) -> Self {
+        let eye = far.eye();
+        let mut c = Self::new(Box::new(far), HERE, name, rules, token);
+        c.far = Some(eye);
+        c
+    }
     /// Вернуться на своё место в идущей партии, например после падения игры.
     pub fn rejoin(ticket: &Ticket, name: &str, rules: Rules) -> io::Result<Self> {
-        Ok(Self::new(Box::new(Udp::bind([0])?), ticket.addr, name, rules, Some(ticket.token)))
+        let token = Some(ticket.token);
+        Ok(match &ticket.to {
+            Place::Near(a) => Self::new(Box::new(Udp::bind([0])?), *a, name, rules, token),
+            Place::Far(c) => Self::through(Far::dial(c, Route::default())?, name, rules, token),
+        })
     }
     /// Поверх своего провода: имитатор плохой сети (`Noisy`), другой транспорт.
     pub fn over(wire: Box<dyn Wire>, addr: SocketAddr, name: &str, rules: Rules, token: Option<u64>) -> Self {
@@ -361,6 +395,7 @@ impl Client {
         Client {
             wire,
             server: None,
+            far: None,
             solo: false,
             name: clean_name(name, "Игрок"),
             nonce: random(),
@@ -505,7 +540,28 @@ impl Client {
     }
     /// Пропуск для возвращения; None, пока не вошли или сервер в этой же программе.
     pub fn ticket(&self) -> Option<Ticket> {
-        self.token.filter(|_| self.server.is_none()).map(|token| Ticket { addr: self.to, token })
+        let to = self.far.as_ref().map_or(Place::Near(self.to), |f| Place::Far(f.code()));
+        self.token.filter(|_| self.server.is_none()).map(|token| Ticket { to, token })
+    }
+
+    // Интернет
+
+    /// Попросить у Cloudflare код, по которому входят через интернет. Может только создатель; что вышло, говорит `door`.
+    pub fn invite(&self) {
+        self.invite_by(Route::default());
+    }
+    pub fn invite_by(&self, route: Route) {
+        if let Some(s) = self.server.as_ref().filter(|_| !self.solo) {
+            s.gate().open(route);
+        }
+    }
+    /// Код создателя или почему его нет.
+    pub fn door(&self) -> Door {
+        self.server.as_ref().map_or(Door::Shut, |s| s.gate().door())
+    }
+    /// Вошли по коду через интернет.
+    pub fn far(&self) -> Option<&Eye> {
+        self.far.as_ref()
     }
 
     // Партия
@@ -671,6 +727,13 @@ impl Client {
             Some(l) if now.saturating_duration_since(l.seen) > TIMEOUT => self.dropped(now),
             Some(_) => {}
             None => {
+                if self.phase == Phase::Joining {
+                    match self.far.as_ref().map(Eye::state) {
+                        Some(Dialed::Trying) => self.since = now,
+                        Some(Dialed::Failed(f)) => return self.lose(Why::Code(f)),
+                        _ => {}
+                    }
+                }
                 let limit = if self.phase == Phase::Joining { KNOCK } else { RETURN };
                 if now - self.since > limit {
                     return self.lose(Why::Silent);
