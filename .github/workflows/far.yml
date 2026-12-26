@@ -4,9 +4,6 @@ name: Игра через интернет
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/project-thread-acwjre"]
-    paths: ["crates/net/**", ".github/workflows/far.yml"]
 
 permissions:
   contents: read
