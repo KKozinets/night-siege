@@ -207,7 +207,7 @@ fn busy_node(p: &mut ChildSpawnerCommands, f: &Fonts, node: Node) {
         });
         p.spawn((Node { width: percent(100), height: px(10), ..default() }, BackgroundColor(BONE.with_alpha(0.12)))).with_child((Busy::Bar, Node { width: percent(0), height: percent(100), ..default() }, BackgroundColor(RUST)));
         if !f.touch {
-            p.spawn((Busy::Note, text(f, "Стойте на месте, иначе прервётся", 22.0, DIM)));
+            p.spawn((Busy::Note, text(f, "Стойте на месте", 22.0, DIM)));
         }
     });
 }
@@ -431,7 +431,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
             // Рана есть, а лечить нечем: бирка не про неё, говорим, что искать.
             let need = wound.filter(|w| !tag.0.as_ref().is_some_and(|r| cures(w).contains(&r.item))).and_then(|w| cures(w).first()).map(|i| s.item_name(*i).to_lowercase());
             rebuild(Body::Tag, &mut |p| match (&need, &tag.0) {
-                (Some(n), _) => _ = p.spawn(text(&f, format!("Чтобы вылечить, нужен предмет: {n}"), TEXT, BONE)),
+                (Some(n), _) => _ = p.spawn(text(&f, format!("Нужно: {n}"), TEXT, BONE)),
                 (_, Some(r)) => label(p, &f, &icons, &set, r),
                 _ => _ = p.spawn(text(&f, "Сумка пуста", TEXT, BONE)),
             });
@@ -491,7 +491,7 @@ fn fill(mut commands: Commands, s: Res<Session>, screen: Res<Screen>, f: Res<Fon
             });
             rebuild(Body::Page, &mut |p| {
                 let Some(n) = notes.get(open) else {
-                    p.spawn(text(&f, "Пока ни одной. Записки лежат в ящиках и шкафах", TEXT, BONE));
+                    p.spawn(text(&f, "Пока ни одной", TEXT, BONE));
                     return;
                 };
                 p.spawn((Node { width: percent(100), min_height: px(f.pick(520.0, 460.0)), padding: f.pick(UiRect::axes(px(72), px(60)), UiRect::axes(px(56), px(48))), flex_shrink: 0.0, ..default() }, ImageNode { image: icons.paper.clone(), image_mode: NodeImageMode::Stretch, visual_box: VisualBox::BorderBox, ..default() })).with_child(written(&f, bare(&n.0), 42.0));
@@ -519,7 +519,7 @@ fn said(time: Res<Time>, l: Res<crate::lobby::Lobby>, s: Res<Session>, mut t: Si
     // Запись короче мгновения: держим слово, чтобы нажатие было заметно и во второй раз.
     *busy = if r.ask || r.save == Saved::Now { 0.6 } else { *busy - time.delta_secs() };
     let save = if *busy > 0.0 { Saved::Now.words() } else { r.save.words() };
-    let guest = if s.pausable() || s.can_gather() { "" } else { "Партию сохраняет создатель. Если выйдете, ваши вещи и место в ней останутся" };
+    let guest = if s.pausable() || s.can_gather() { "" } else { "Партию сохраняет создатель. Ваши вещи останутся в ней" };
     let all: Vec<&str> = [guest, save.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
     t.set_if_neq(Text(all.join("\n")));
 }

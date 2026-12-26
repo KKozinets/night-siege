@@ -186,7 +186,7 @@ fn police_armoury_asks_for_a_pick() {
             g.hint(0).unwrap_or_default()
         })
     }).collect();
-    assert!(hints.iter().any(|h| h.contains("Нужна отмычка, иначе только взрывчатка")), "{hints:?}");
+    assert!(hints.iter().any(|h| h.contains("Нужна отмычка или взрывчатка")), "{hints:?}");
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn iron_door_needs_a_key_a_pick_or_a_charge() {
     }
     let i = aim(&mut g, mid_of(door, 1.0));
     let hint = g.hint(0).unwrap();
-    assert!(hint.contains("Нужен ключ или отмычка") && hint.contains("взрывчатка"), "{hint}");
+    assert!(hint.contains("Нужен ключ, отмычка") && hint.contains("взрывчатка"), "{hint}");
     act(&mut g, Input { hold: true, ..i }, 15.0);
     assert_eq!(g.c.w.get(door), B::SteelLocked);
     g.players[0].put(Item::Pick, 1, None);

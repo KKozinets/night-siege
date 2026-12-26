@@ -36,13 +36,9 @@ impl Game {
                 me.prone = true;
                 me.crouch = true;
                 if self.hope() {
-                    // Своё у лежащего есть — товарищу не нужно искать.
+                    // Как подняться, говорит крупная строка на экране (`hud::fallen`).
+                    self.say(k, "Вы упали");
                     let own = self.kit(k);
-                    self.say(k, match own {
-                        Some(Item::Bandage) => "Вы упали. Вас могут поднять вашим бинтом",
-                        Some(_) => "Вы упали. Вас могут поднять вашей аптечкой",
-                        None => "Вы упали. Вас могут поднять с бинтом или аптечкой",
-                    });
                     let need = own.map_or("нужен бинт или аптечка".into(), |i| format!("{} есть у упавшего", self.rules.item(i).name.to_lowercase()));
                     for m in 0..self.players.len() {
                         if m != k && self.players[m].up() {
@@ -124,7 +120,7 @@ impl Game {
         }
         let p = me.p;
         self.fx.push((Fx::Loot, p));
-        self.say(m, "Вас подняли. Здоровья мало, отойдите от тел");
+        self.say(m, "Вас подняли. Здоровья мало");
         self.say(k, format!("Игрок {} на ногах", m + 1));
     }
 }

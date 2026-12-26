@@ -358,12 +358,12 @@ impl Game {
         let r = &self.rules.story;
         if let Some(g) = self.gap_at(k).filter(|&g| self.gaping(g)) {
             let what = if g == 0 { "ворота" } else { "пролом" };
-            return Some(if self.players[k].has(Item::Boards) > 0 { format!("B: заложить {what} досками, в осаду здесь не пройдут") } else { format!("Чтобы заложить {what}, нужны доски. Они лежат у самолёта") });
+            return Some(if self.players[k].has(Item::Boards) > 0 { format!("B: заложить {what} досками") } else { format!("Чтобы заложить {what}, нужны доски. Они у самолёта") });
         }
         Some(match self.spot(k)? {
             Spot::Junk(i) => format!("Держите E: {}", r.junk[&self.c.field.junk[i].kind].how),
             Spot::Lamps if self.story.lamps > 0.0 => "Прожекторы горят".into(),
-            Spot::Lamps => "Держите E: включить прожекторы. Ночью видно, кто идёт, но генератор слышно соседям".into(),
+            Spot::Lamps => "Держите E: включить прожекторы, будет шумно".into(),
             Spot::Plane => {
                 if let Some(n) = self.brings(k) {
                     return Some(format!("E: поставить {}", crate::item::whom(&self.rules.item(item_of(r.needs[n].0)).name.to_lowercase())));
@@ -371,11 +371,11 @@ impl Game {
                 match self.stage() {
                     Stage::Gather => {
                         let lack: Vec<String> = r.needs.iter().zip(&self.story.fitted).filter(|(n, have)| **have < n.1).map(|(n, have)| { let name = self.rules.item(item_of(n.0)).name.to_lowercase(); if n.1 > 1 { format!("{name} ({have} из {})", n.1) } else { name } }).collect();
-                        format!("Самолёту не хватает: {}. Места отмечены на карте", lack.join(", "))
+                        format!("Не хватает: {}", lack.join(", "))
                     }
-                    Stage::Clear => format!("На полосе ещё лежит хлам, вещей: {}. Уберите его, иначе не разбежаться", self.story.cleared.iter().filter(|c| !**c).count()),
-                    Stage::Ready => format!("Держите E: запустить мотор. Взлёт через {:.0} минут, на шум сойдутся зомби", r.motor.warm / 60.0),
-                    Stage::Siege => format!("До взлёта {:.0} с. Будьте здесь, самолёт уйдёт сам", (1.0 - self.story.warm) * r.motor.warm),
+                    Stage::Clear => format!("Сначала расчистите полосу, осталось: {}", self.story.cleared.iter().filter(|c| !**c).count()),
+                    Stage::Ready => format!("Держите E: запустить мотор. Взлёт через {:.0} минут, на шум придут зомби", r.motor.warm / 60.0),
+                    Stage::Siege => format!("До взлёта {:.0} с. Не отходите", (1.0 - self.story.warm) * r.motor.warm),
                     Stage::Board | Stage::Flown => return None,
                 }
             }
@@ -467,7 +467,7 @@ impl Game {
             Job::Ignite if self.stage() == Stage::Ready => {
                 self.story.motor = true;
                 self.fx.push((Fx::Engine, mid(self.c.field.plane.0)));
-                self.say_all(&format!("Мотор схватил, взлёт через {:.0} минут. Весь город идёт сюда: не давайте им облепить винт", self.rules.story.motor.warm / 60.0));
+                self.say_all(&format!("Мотор запущен, взлёт через {:.0} минут. Не подпускайте зомби к винту", self.rules.story.motor.warm / 60.0));
                 let at = self.c.field.stand;
                 self.events.push(Event::Motor { at, on: true });
             }
@@ -533,7 +533,7 @@ impl Game {
         }
         if self.story.choke >= 1.0 {
             (self.story.motor, self.story.choke, self.story.warm) = (false, 0.0, self.story.warm.min(1.0) * m.keep);
-            self.say_all("Мотор заглох: они облепили винт. Отгоните их и запустите снова");
+            self.say_all("Мотор заглох. Отгоните зомби и запустите снова");
             let at = self.c.field.stand;
             self.events.push(Event::Motor { at, on: false });
         }
@@ -541,7 +541,7 @@ impl Game {
     /// Тела добрались до генератора и порвали провода.
     pub(crate) fn blackout(&mut self) {
         self.story.lamps = 0.0;
-        self.say_all("Прожекторы погасли: они добрались до генератора. Включите его снова");
+        self.say_all("Прожекторы погасли: зомби у генератора. Включите его снова");
     }
     /// Последняя минута: каждый знает, сколько осталось и кого нет. В ноль самолёт уходит с теми, кто рядом с ним.
     fn count_down(&mut self, was: f32, now: f32) {
@@ -550,9 +550,9 @@ impl Game {
             if was > s && now <= s {
                 for k in 0..self.players.len() {
                     let text = match far.iter().find(|x| x.0 == k) {
-                        Some((_, d)) => format!("До взлёта {s:.0} с, до самолёта {d:.0} м. Ждать не будут"),
+                        Some((_, d)) => format!("До взлёта {s:.0} с, до самолёта {d:.0} м"),
                         None => match far.iter().map(|x| x.1).reduce(f32::max) {
-                            Some(d) => format!("До взлёта {s:.0} с. Не все здесь: до самого далёкого {d:.0} м"),
+                            Some(d) => format!("До взлёта {s:.0} с. Не все здесь, до дальнего {d:.0} м"),
                             None => format!("До взлёта {s:.0} с. Все здесь"),
                         },
                     };
@@ -568,7 +568,7 @@ impl Game {
                 self.depart(&here);
                 self.story.flown = here;
             } else if was > 0.0 {
-                self.say_all("Мотор прогрет, но у самолёта никого. Он взлетит, как только кто-то подойдёт");
+                self.say_all("Мотор прогрет. Подойдите к самолёту");
             }
         }
     }
