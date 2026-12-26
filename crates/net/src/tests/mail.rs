@@ -57,7 +57,7 @@ fn report_reaches_the_host() {
     cs[0].report(blob(1000));
     wait(&mut cs, "отчёт Ани", |cs| done(&mut cs[0]) == Some(Ok(())));
     assert_eq!(got.lock().unwrap().len(), 2);
-    assert_eq!(all_in(&cs, Phase::Playing), true);
+    assert!(all_in(&cs, Phase::Playing));
 }
 
 #[test]
