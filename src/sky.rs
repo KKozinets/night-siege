@@ -209,9 +209,9 @@ fn shadows(quality: Res<Quality>, mut map: ResMut<DirectionalLightShadowMap>, mu
         return;
     }
     beam.1.shadow_maps_enabled = quality.shadows().is_some();
-    if let Some((size, far)) = quality.shadows() {
+    if let Some((size, far, steps)) = quality.shadows() {
         map.size = size;
-        let config = CascadeShadowConfigBuilder { num_cascades: if size > 1024 { 4 } else { 2 }, first_cascade_far_bound: 9.0, maximum_distance: far, ..default() };
+        let config = CascadeShadowConfigBuilder { num_cascades: steps, first_cascade_far_bound: 9.0, maximum_distance: far, ..default() };
         commands.entity(beam.0).insert(config.build());
     }
 }
@@ -356,6 +356,8 @@ fn update(
     fog.directional_light_exponent = 14.0;
     fog.color = Color::linear_rgb(edge.x, edge.y, edge.z);
     let (start, end) = (reach * (0.10 + 0.14 * light), reach * (0.62 + 0.36 * light));
+    // Когда видно до холмов, даль всё равно светлеет с расстоянием, иначе лес на горизонте зелёный, как соседний двор.
+    let (start, end) = if reach > 1000.0 && film.reach.is_none() { (start.min(90.0 + 90.0 * light), end.min(1100.0 + 1500.0 * light)) } else { (start, end) };
     // С высоты утренняя дымка начинается сразу, иначе город внизу выглядит макетом.
     let start = if film.reach.is_some() { reach * 0.03 } else { start };
     // Дождь съедает даль, туман оставляет ближний двор: примерно столько же видят и тела.
