@@ -215,3 +215,8 @@ impl City {
         self.raise_draft(p, &Draft { low: None, floors: vec![OUT_GROUND, OUT_UPPER], look, kind: Kind::Hospital, floor: B::Tile, uses: &uses, ladder: Some((4, outpatient().1)) })
     }
 }
+
+#[cfg(test)]
+pub(crate) fn sheets() -> Vec<(&'static str, Vec<Sheet>)> {
+    vec![("больница", vec![WARDS_LOW, WARDS_GROUND, WARDS_UPPER, WARDS_TOP]), ("поликлиника", vec![OUT_GROUND, OUT_UPPER])]
+}

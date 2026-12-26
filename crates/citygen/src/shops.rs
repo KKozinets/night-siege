@@ -233,3 +233,8 @@ impl City {
         self.raise_draft(p, &Draft { low: None, floors: vec![HEAT_GROUND, HEAT_UPPER], look, kind: Kind::Factory, floor: B::Concrete, uses: &|_, _, _| Use::Machines, ladder: Some((9, 14)) });
     }
 }
+
+#[cfg(test)]
+pub(crate) fn heat_sheets() -> Vec<(&'static str, Vec<Sheet>)> {
+    vec![("котельная", vec![HEAT_GROUND, HEAT_UPPER])]
+}

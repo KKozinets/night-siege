@@ -430,3 +430,8 @@ impl City {
         self.raise_draft(p, &Draft { low: None, floors: vec![TOWN_GROUND, TOWN_HALL, TOWN_OFFICE, TOWN_ARCHIVE], look, kind: Kind::School, floor: B::Parquet, uses: &uses, ladder: Some((4, 14)) });
     }
 }
+
+#[cfg(test)]
+pub(crate) fn town_sheets() -> Vec<(&'static str, Vec<Sheet>)> {
+    vec![("ратуша", vec![TOWN_GROUND, TOWN_HALL, TOWN_OFFICE, TOWN_ARCHIVE])]
+}

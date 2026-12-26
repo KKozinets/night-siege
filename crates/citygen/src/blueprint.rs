@@ -392,7 +392,11 @@ impl City {
             }
             let what = (d.uses)(c, f, &mut self.r);
             let rm = self.traced(p, y, g, (u, v));
+            if matches!(what, Use::Suite | Use::Bunk) && d.kind == Kind::Flat {
+                self.tenant();
+            }
             self.equip(p, y, &rm, what, d.kind);
+            self.theme = Theme::Plain;
         }
     }
 
@@ -604,6 +608,42 @@ impl City {
                     _ => _ = self.arrange(p, y, rm, b, None),
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Чертёж без опечаток: стены снаружи без дыр, вещи не загораживают двери, у ступеней есть куда сойти.
+    pub(crate) fn whole(name: &str, floors: &[Sheet]) {
+        for (f, s) in floors.iter().enumerate() {
+            let g = Grid::new(s);
+            for (u, v) in g.all() {
+                let c = g.at(u, v);
+                let near = |c: &dyn Fn(char) -> bool| SIDES.iter().any(|d| c(g.at(u + d.0, v + d.1)));
+                assert!(c != '~' && !Grid::open(c) && c != ':' || !near(&|n| n == ' '), "{name}, этаж {f}: дыра в наружной стене у {u}, {v}");
+                assert!(thing(c).is_none() || !near(&Grid::gate), "{name}, этаж {f}: вещь {c} загораживает дверь у {u}, {v}");
+                if let Some(a) = rise(c) && rise(g.at(u + a.0, v + a.1)).is_none() {
+                    let up = floors.get(f + 1).map(|s| Grid::new(s).at(u + a.0, v + a.1));
+                    assert!(up.is_some_and(|c| c == '.' || c == ','), "{name}, этаж {f}: марш у {u}, {v} упирается в {up:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sheets_are_whole() {
+        use crate::{clinic, guard, learn::Learn, shops::Shop, stay};
+        for l in [Learn::School, Learn::Yard, Learn::Nursery, Learn::Trade, Learn::Uni] {
+            whole(&format!("{l:?}"), &l.floors());
+        }
+        for s in [Shop::Super, Shop::Grocer, Shop::Bazaar, Shop::Hardware, Shop::Pump] {
+            whole(&format!("{s:?}"), &s.floors());
+        }
+        for (name, floors) in clinic::sheets().into_iter().chain(guard::sheets()).chain(stay::sheets()).chain(crate::shops::heat_sheets()).chain(crate::learn::town_sheets()) {
+            whole(name, &floors);
         }
     }
 }

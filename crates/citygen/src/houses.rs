@@ -466,8 +466,8 @@ impl City {
         }
     }
 
-    /// Дверь квартиры: у неё есть жилец, номер и, бывает, замок.
-    pub(crate) fn home(&mut self, p: Pen, u: i32, y: i32, v: i32) {
+    /// Кто здесь жил: от хозяина зависит, что осталось в ящиках.
+    pub(crate) fn tenant(&mut self) {
         use Theme::*;
         // Охотников везде поровну: оружие от достатка не зависит.
         self.theme = self.r.pick(&match self.rich {
@@ -475,6 +475,12 @@ impl City {
             2 => [Rich, Rich, Rich, Rich, Rich, Hunter, Doctor, Doctor, Hoarder, Plain, Robbed, Robbed],
             _ => [Plain, Plain, Plain, Plain, Doctor, Hunter, Hoarder, Master, Drunk, Drunk, Robbed, Robbed],
         });
+    }
+
+    /// Дверь квартиры: у неё есть жилец, номер и, бывает, замок.
+    pub(crate) fn home(&mut self, p: Pen, u: i32, y: i32, v: i32) {
+        use Theme::*;
+        self.tenant();
         // Ценное чаще под замком, разграбленное всегда открыто.
         let lock = match self.theme {
             Robbed => 0.0,

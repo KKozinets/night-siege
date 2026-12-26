@@ -220,6 +220,10 @@ impl City {
                         role[i] = Some(Studio);
                     }
                 }
+                if !flat && left.is_empty() && let Some(i) = has(&role, &[Living, Study]).or_else(|| has(&role, &[Hall])) {
+                    // Наверху одна комната и санузел при ней: это спальня.
+                    role[i] = Some(Sleep);
+                }
                 let lone = left.len() == 1 && has(&role, &[Living, Salon]).is_none();
                 if flat && left.len() > 1 && has(&role, &[Living, Salon]).is_none() {
                     role[left.pop().unwrap_or(from)] = Some(Living);

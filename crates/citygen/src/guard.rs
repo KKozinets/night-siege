@@ -103,3 +103,8 @@ impl City {
         self.raise_draft(p, &Draft { low: None, floors: vec![POST], look, kind: Kind::Police, floor: B::Tile, uses: &uses, ladder: None })
     }
 }
+
+#[cfg(test)]
+pub(crate) fn sheets() -> Vec<(&'static str, Vec<Sheet>)> {
+    vec![("полиция", vec![MAIN_GROUND, MAIN_UPPER]), ("опорный пункт", vec![POST])]
+}
