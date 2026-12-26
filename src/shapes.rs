@@ -62,6 +62,8 @@ impl From<[f32; 3]> for Ink {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+// Блок копируют при лепке, а живут они доли секунды: место внутри дешевле отдельной памяти.
+#[allow(clippy::large_enum_variant)]
 enum Form {
     /// Брусок с фаской такой ширины.
     Bar(f32),
