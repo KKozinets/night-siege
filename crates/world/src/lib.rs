@@ -19,6 +19,19 @@ pub const G: i32 = 8;
 pub const FLOOR: i32 = 4;
 /// Четыре стороны: вперёд по Z, вправо по X и обратно.
 pub const TURNS: [Cell; 4] = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]];
+/// Как стоит дверь: true — стена с проёмом идёт вдоль X. Обе половины створки считаются вместе, даже если над
+/// соседней стеной уже окно. Решётка и забор держат створку наравне со стеной, соседняя створка и стекло слабее.
+pub fn leaf_along_x(c: Cell, get: &impl Fn(Cell) -> B) -> bool {
+    let at = |d: Cell, h: i32| get([c[0] + d[0], c[1] + d[1] + h, c[2] + d[2]]);
+    let half = [1, -1].into_iter().find(|h| at([0; 3], *h).door());
+    let hold = |b: B| match b {
+        b if b.partition() || b.bearing() || b.rail() || b.floor() || b == B::Bricked => 2,
+        b if b.door() || matches!(b, B::Glass | B::Grate | B::Planks | B::Sash) => 1,
+        _ => 0,
+    };
+    let n = |d: Cell| hold(at(d, 0)) + half.map_or(0, |h| hold(at(d, h)));
+    n(TURNS[1]) + n(TURNS[3]) >= n(TURNS[0]) + n(TURNS[2])
+}
 pub const FAR: u16 = u16::MAX;
 pub const NONE: u32 = u32::MAX;
 

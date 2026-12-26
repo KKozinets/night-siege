@@ -369,6 +369,8 @@ impl City {
                     '=' | '*' => B::Glass,
                     ':' => B::Wallpaper,
                     '!' => B::Iron,
+                    // Над дверью в решётке тоже решётка.
+                    '+' | '?' | '&' | '$' if h == 2 && SIDES.iter().any(|s| g.at(u + s.0, v + s.1) == '!') => B::Iron,
                     '+' | '?' | '&' | '$' | '%' if h == 2 => if outer { skin(h) } else { B::Wallpaper },
                     '+' => B::Door,
                     '?' => B::Door,

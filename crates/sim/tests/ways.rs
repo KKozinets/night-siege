@@ -171,6 +171,23 @@ fn keys_lie_in_boxes() {
     assert_eq!(seen.len(), 2, "проверены почта и тело: {seen:?}");
 }
 
+/// К оружейной в участке ключа нет, поэтому подсказка про него молчит.
+#[test]
+fn police_armoury_asks_for_a_pick() {
+    let mut g = game(5);
+    let r = g.c.police().expect("участок есть").r;
+    let door = (r.x0..=r.x1).flat_map(|x| (r.z0..=r.z1).map(move |z| [x, G + 1, z])).find(|c| g.c.w.get(*c) == B::SteelLocked).expect("оружейная заперта");
+    let hints: Vec<String> = world::TURNS.iter().filter_map(|t| {
+        let at = [door[0] + t[0], door[1], door[2] + t[2]];
+        g.c.w.stand(at).then(|| {
+            stand(&mut g, at);
+            aim(&mut g, mid_of(door, 1.0));
+            g.hint(0).unwrap_or_default()
+        })
+    }).collect();
+    assert!(hints.iter().any(|h| h.contains("Нужна отмычка, иначе только взрывчатка")), "{hints:?}");
+}
+
 #[test]
 fn iron_door_needs_a_key_a_pick_or_a_charge() {
     let mut g = game(5);
