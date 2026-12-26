@@ -62,7 +62,7 @@ pub use exits::*;
 pub use field::*;
 pub use flow::Chart;
 pub use locks::{Hiding, Locked};
-pub use rooms::Role;
+pub use rooms::{Role, Taste};
 pub use sense::oddities;
 pub use scenes::{SCENES, Scene};
 pub use signs::{SHOPS, Trade};

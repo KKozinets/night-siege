@@ -49,8 +49,8 @@ impl Room {
 }
 
 /// Чем живут хозяева: пол, набор мебели, порядок.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Taste {
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Taste {
     /// Стенка, ковёр, сервант.
     Soviet,
     Modern,
@@ -340,7 +340,6 @@ impl City {
 
     /// Полы, кровати и мебель комнат, которым уже назначено, чем быть.
     fn dress(&mut self, p: Pen, y: i32, area: Rect, more: &[Rect], rooms: &[Room], kind: Kind, sleep: bool) {
-        rooms.iter().for_each(|r| self.chart(p, y, r));
         let taste = self.r.pick(&match self.theme {
             Theme::Drunk => [Taste::Poor, Taste::Poor, Taste::Poor, Taste::Soviet, Taste::Soviet, Taste::Bare, Taste::Poor, Taste::Poor],
             Theme::Doctor => [Taste::Modern, Taste::Modern, Taste::Soviet, Taste::Soviet, Taste::Modern, Taste::Modern, Taste::Soviet, Taste::Modern],
@@ -349,6 +348,7 @@ impl City {
             _ if self.rich == 2 => [Taste::Modern, Taste::Modern, Taste::Modern, Taste::Modern, Taste::Luxe, Taste::Soviet, Taste::Soviet, Taste::Bare],
             _ => [Taste::Soviet, Taste::Soviet, Taste::Soviet, Taste::Modern, Taste::Modern, Taste::Modern, Taste::Poor, Taste::Bare],
         });
+        self.chart(p, y, rooms, taste);
         let base = match taste {
             Taste::Soviet => self.r.pick(&[B::Parquet, B::Floor, B::Lino]),
             Taste::Modern => self.r.pick(&[B::Parquet, B::Lino, B::Parquet]),

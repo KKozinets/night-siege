@@ -32,6 +32,10 @@ pub struct Chart {
     pub at: Cell,
     pub to: (i32, i32),
     pub role: Role,
+    /// Чем живут хозяева: по этому выбирают отделку и мебель. У всех комнат жилья одно.
+    pub taste: Taste,
+    /// Номер жилья: у комнат одной квартиры или этажа своего дома он общий.
+    pub home: u32,
 }
 impl Chart {
     pub fn has(&self, c: Cell) -> bool {
@@ -62,11 +66,18 @@ fn beyond(near: &[Vec<usize>], from: usize, shut: usize) -> Vec<usize> {
 impl City {
     /// Чем была комната, где стоит эта клетка. Санузел в углу большой комнаты меньше её, поэтому берётся меньшая.
     pub fn role_at(&self, c: Cell) -> Option<Role> {
-        self.rooms.iter().filter(|r| r.has(c)).min_by_key(|r| r.area()).map(|r| r.role)
+        self.room_at(c).map(|r| r.role)
     }
-    pub(crate) fn chart(&mut self, p: Pen, y: i32, rm: &Room) {
-        let q = p.rect((rm.r.x0, rm.r.z0), (rm.r.x1, rm.r.z1));
-        self.rooms.push(Chart { at: [q.x0, y, q.z0], to: (q.x1, q.z1), role: rm.role });
+    pub fn room_at(&self, c: Cell) -> Option<&Chart> {
+        self.rooms.iter().filter(|r| r.has(c)).min_by_key(|r| r.area())
+    }
+    /// Записывает комнаты одного жилья.
+    pub(crate) fn chart(&mut self, p: Pen, y: i32, rooms: &[Room], taste: Taste) {
+        let home = self.rooms.last().map_or(0, |r| r.home + 1);
+        for rm in rooms {
+            let q = p.rect((rm.r.x0, rm.r.z0), (rm.r.x1, rm.r.z1));
+            self.rooms.push(Chart { at: [q.x0, y, q.z0], to: (q.x1, q.z1), role: rm.role, taste, home });
+        }
     }
     /// То же в осях чертежа, пока дом строится: смотрит только на последние комнаты.
     pub(crate) fn wet_room(&self, p: Pen, u: i32, y: i32, v: i32) -> bool {
