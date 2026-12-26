@@ -34,7 +34,7 @@
     lairs: [
         (name: "больница", room: 45.0),
         (name: "поликлиника", room: 60.0),
-        (name: "полиция", room: 160.0, breed: Some(Police)),
+        (name: "полиция", room: 130.0, breed: Some(Police)),
         (name: "опорный пункт", room: 50.0, breed: Some(Police)),
         (name: "войсковая часть", room: 300.0, breed: Some(Soldier)),
         (name: "стадион", room: 60.0),
@@ -49,7 +49,7 @@
     // (0 — слепое), ears — дальность слуха, daze — сколько оглушения от удара доходит. Чего в строке нет, то обычное.
     breeds: (
         plain: (hp: 60.0, head: 1.0, torso: 1.0, bite: 9.0),
-        police: (hp: 65.0, head: 1.0, torso: 0.8, bite: 9.0),
+        police: (hp: 65.0, head: 1.0, torso: 0.8, bite: 10.0),
         soldier: (hp: 75.0, head: 0.75, torso: 0.7, bite: 11.0),
         // Уйти от него можно шагом, но бьёт оно как все.
         hurt: (hp: 42.0, head: 1.0, torso: 1.0, bite: 11.0, speed: 0.55, force: 0.7, eyes: 0.9),

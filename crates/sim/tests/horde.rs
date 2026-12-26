@@ -246,7 +246,7 @@ fn hospital_is_full_and_stays_so() {
         let (was, police) = (of(&g, "больница"), of(&g, "полиция"));
         println!("сид {seed}: больница {was}, полиция {police}, поликлиники {}, опорные пункты {}, часть {}, стадион {}, вокзал {}, всего тел {}", of(&g, "поликлиника"), of(&g, "опорный пункт"), of(&g, "войсковая часть"), of(&g, "стадион"), of(&g, "автовокзал"), g.horde.bodies.len());
         assert!((35..=140).contains(&was), "сид {seed}: в больнице {was}");
-        assert!((6..=40).contains(&police), "сид {seed}: в полиции {police}");
+        assert!((4..=40).contains(&police), "сид {seed}: в полиции {police}");
         let groups = &g.horde.groups;
         assert!(g.horde.bodies.iter().filter(|b| groups[b.group].lair).all(|b| dist(b.p, start) >= 39.0));
         for _ in 0..20 * 60 {

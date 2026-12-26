@@ -73,7 +73,7 @@ fn setup_limits() {
 fn size_changes_the_city() {
     let [small, usual, large] = SIZES.map(|size| start(Setup { size, ..setup(5) }));
     let packs = |g: &Game| g.horde.groups.iter().filter(|g| !g.lair).count();
-    assert_eq!([packs(&small), packs(&usual), packs(&large)], [36, 56, 81]);
+    assert_eq!([packs(&small), packs(&usual), packs(&large)], [26, 40, 58]);
     assert!(small.c.places.len() < usual.c.places.len() && usual.c.places.len() < large.c.places.len());
     assert!(small.origin != usual.origin && usual.origin != large.origin);
 }
@@ -86,22 +86,28 @@ fn density_changes_the_horde() {
     let many = start(Setup { density: r.modes.density.max, ..setup(4) });
     // Жильцы больниц и участков не в счёт.
     let packs = |g: &Game| g.horde.groups.iter().filter(|g| !g.lair).count();
-    assert_eq!(packs(&few), 14);
-    assert_eq!(packs(&many), 112);
+    assert_eq!(packs(&few), 10);
+    assert_eq!(packs(&many), 80);
     // Восемь стай разной величины — 54 тела.
-    assert_eq!(many.horde.bodies.iter().filter(|b| !many.horde.groups[b.group].lair).count(), 112 / 8 * 54);
+    assert_eq!(many.horde.bodies.iter().filter(|b| !many.horde.groups[b.group].lair).count(), 80 / 8 * 54);
 }
 
+/// Сложность меняет ум и внимательность зомби, а не вещи, урон и голод: просьба автора 26.12.2026.
 #[test]
-fn difficulty_scales_the_rules() {
-    let normal = start(setup(3));
-    let hard = start(Setup { difficulty: Difficulty::Hard, ..setup(3) });
-    let easy = start(Setup { difficulty: Difficulty::Easy, ..setup(3) });
-    let things = |g: &Game| g.loot.values().map(Vec::len).sum::<usize>();
-    assert!(things(&easy) > things(&normal) && things(&normal) > things(&hard));
-    assert!(hard.rules.needs.hunger > normal.rules.needs.hunger);
-    assert!(hard.rules.sound(Sound::Shot).radius > normal.rules.sound(Sound::Shot).radius);
-    assert!(easy.rules.level.bite < 1.0 && hard.rules.level.bite > 1.0);
+fn difficulty_changes_how_zombies_think() {
+    let [easy, normal, hard] = DIFFICULTIES.map(|difficulty| start(Setup { difficulty, ..setup(3) }));
+    for g in [&easy, &hard] {
+        assert_eq!(g.loot, normal.loot, "вещи одни и те же");
+        assert_eq!(g.horde.bodies.len(), normal.horde.bodies.len(), "зомби столько же");
+        assert_eq!((g.rules.needs.hunger, g.rules.needs.thirst), (normal.rules.needs.hunger, normal.rules.needs.thirst));
+        assert_eq!(g.rules.horde.breeds.plain.bite, normal.rules.horde.breeds.plain.bite);
+    }
+    for (less, more) in [(&easy, &normal), (&normal, &hard)] {
+        let (a, b) = (&less.rules, &more.rules);
+        assert!((1..=horde::TOP).all(|d| a.level.skill(d) <= b.level.skill(d)) && a.level.skill(3) < b.level.skill(3), "улей учится не быстрее");
+        assert!(a.horde.eyes.chase < b.horde.eyes.chase && a.horde.eyes.help < b.horde.eyes.help && a.horde.eyes.most < b.horde.eyes.most);
+        assert!(a.horde.reflex.bodies < b.horde.reflex.bodies && a.horde.minds[0] < b.horde.minds[0]);
+    }
 }
 
 #[test]

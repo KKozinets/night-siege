@@ -23,6 +23,6 @@
         Normal: (name: "Обычная", about: "На погоню сбегаются соседние зомби. Улей каждый день учится новому приёму",
             first: 1, learn: 1.0, minds: 1.0, crowd: 1.0, chase: 26.0, help: 8.0, most: 5, reflex: 3, notice: 1.0, hearing: 1.0),
         Hard: (name: "Тяжёлая", about: "Зомби с первого дня окружают и загоняют, долго держат след и сбегаются на шум толпой",
-            first: 2, learn: 1.0, minds: 1.5, crowd: 1.15, chase: 29.0, help: 10.0, most: 6, reflex: 4, notice: 1.05, hearing: 1.05),
+            first: 2, learn: 1.0, minds: 1.4, crowd: 1.1, chase: 28.0, help: 9.0, most: 6, reflex: 4, notice: 1.0, hearing: 1.0),
     },
 )
