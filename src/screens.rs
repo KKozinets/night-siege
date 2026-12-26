@@ -143,10 +143,12 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
     });
     commands.spawn(veil(Sheet::Pause, 4)).with_children(|p| {
         p.spawn(title(&f, "ПАУЗА"));
-        // Под пальцы пункты выше, и семь в один столбец не встают: по четыре, как в главном меню.
-        let tall = f.pick(auto(), px(4.0 * TAP + 26.0));
-        p.spawn(Node { flex_direction: FlexDirection::Column, height: tall, flex_wrap: f.pick(FlexWrap::NoWrap, FlexWrap::Wrap), align_content: AlignContent::FlexStart, column_gap: px(48), row_gap: px(f.pick(26.0, 8.0)), ..at(f.left(), f.body()) }).with_children(|p| {
+        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(f.pick(26.0, 8.0)), ..at(f.left(), f.body()) }).with_children(|p| {
             for (t, press) in [("Продолжить", Press::Resume), ("Управление", Press::Help), ("Настройки", Press::Settings), ("Сохранить", Press::Save), ("Сообщить об ошибке", Press::Report), ("в меню", Press::Leave), ("из игры", Press::Quit)] {
+                if f.touch && press == Press::Report {
+                    // Столбцу под пальцы хватает высоты на шесть пунктов, этот стоит справа.
+                    continue;
+                }
                 let exit = matches!(press, Press::Leave | Press::Quit);
                 let mut e = p.spawn(item(&f, if exit { "" } else { t }, ITEM, press));
                 if exit {
@@ -159,6 +161,9 @@ fn setup(mut commands: Commands, f: Res<Fonts>, icons: Res<Icons>) {
             // На телефоне под пунктами места нет, слова стоят справа от них.
             let node = f.pick(column(26.0), Node { width: px(600), flex_direction: FlexDirection::Column, row_gap: px(16), ..at(720.0, 24.0) });
             p.spawn(node).with_children(|p| {
+                if f.touch {
+                    p.spawn(item(&f, "Сообщить об ошибке", ITEM, Press::Report));
+                }
                 p.spawn((Said, text(&f, "", TEXT, DIM)));
                 // Код создателя: им возвращаются те, у кого игра закрылась.
                 p.spawn((Invite, Node { display: Display::None, ..column(f.pick(8.0, 2.0)) })).with_children(|p| {
