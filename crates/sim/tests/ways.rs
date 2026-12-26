@@ -333,6 +333,56 @@ fn walls_give_way() {
     panic!("несущей стены не нашлось");
 }
 
+/// Дверь, закрытая из проёма, не оказывается внутри человека: его сдвигает на ближнюю сторону. Другого в проёме она не зажимает.
+#[test]
+fn closing_a_door_never_traps() {
+    let mut g = game(5);
+    let (door, hall, home) = flat(&g, B::Door);
+    let d = [(home[0] - door[0]) as f32, (home[2] - door[2]) as f32];
+    let shift = |s: f32| [door[0] as f32 + 0.5 + d[0] * s, door[1] as f32, door[2] as f32 + 0.5 + d[1] * s];
+    let mut shut = 0;
+    for s in [-0.7, -0.3, 0.0, 0.3, 0.7] {
+        // Смотрит на створку сверху вниз и из проёма, и с порога.
+        for pitch in [-1.5, -1.2, -0.8, 0.0] {
+            for side in [1.0f32, -1.0] {
+                g.c.w.set_door(door, B::DoorOpen);
+                g.players[0].p = shift(s);
+                g.players[0].vy = 0.0;
+                let i = Input { yaw: math::atan2(-d[0] * side, -d[1] * side), pitch, ..Default::default() };
+                g.step(DT, &[i]);
+                g.step(DT, &[Input { press: true, ..i }]);
+                if g.c.w.get(door) != B::DoorOpen {
+                    shut += 1;
+                    let p = g.players[0].p;
+                    let off = ((p[0] - door[0] as f32 - 0.5) * d[0] + (p[2] - door[2] as f32 - 0.5) * d[1]).abs();
+                    assert!(off > 0.8, "закрылась на человеке: стоял {s}, теперь {off}");
+                    assert!(s == 0.0 || (off - s.abs()) < 0.7, "вытолкнуло не на ближнюю сторону: {s} -> {off}");
+                    // И он может уйти.
+                    let go = Input { yaw: math::atan2(-d[0] * s.signum(), -d[1] * s.signum()), go: [0.0, 1.0], ..Default::default() };
+                    (0..4).for_each(|_| g.step(DT, &[go]));
+                    assert!(dist(g.players[0].p, p) > 0.2, "застрял у двери: {s}");
+                }
+            }
+        }
+    }
+    assert!(shut >= 5, "из проёма дверь закрыть не удалось ни разу: {shut}");
+    // Товарищ в проёме: дверь остаётся открытой, а закрывающему сказано почему.
+    let mate = g.join().expect("место есть");
+    g.c.w.set_door(door, B::DoorOpen);
+    stand(&mut g, hall);
+    g.players[mate].p = shift(0.6);
+    let i = look(&g, mid_of(door, 1.0));
+    g.step(DT, &[i, Input::default()]);
+    g.step(DT, &[Input { press: true, ..i }, Input::default()]);
+    assert_eq!(g.c.w.get(door), B::DoorOpen, "дверь закрылась на товарище");
+    assert!(g.players[0].log.iter().any(|l| l.1.contains("в проёме стоят")), "{:?}", g.players[0].log);
+    stand(&mut g, hall);
+    g.players[mate].p = mid(home);
+    let i = aim(&mut g, mid_of(door, 1.0));
+    g.step(DT, &[Input { press: true, ..i }, Input::default()]);
+    assert_eq!(g.c.w.get(door), B::Door, "свободная дверь не закрылась");
+}
+
 /// Шкаф к двери: снаружи её не открыть, пока шкаф не сдвинут, изнутри он отходит легко. Тело его опрокидывает, но не сразу.
 #[test]
 fn wardrobe_holds_the_door() {
@@ -635,6 +685,32 @@ fn running_downstairs_keeps_to_the_steps() {
             stuck += i32::from(slow);
         }
     }
+    // С нижней ступени на пол сходят, а не подпрыгивают: ниже уже были — выше не поднимает.
+    let (mut toss, mut floors) = (0.0f32, 0);
+    for (c, d, n) in &tops {
+        // Дальше должен быть ровный свободный пол, иначе человек поднимается на следующую ступень или упирается.
+        if !(0..3).all(|k| w.stand([c[0] + d.0 * (n + k), c[1] - n + 1, c[2] + d.1 * (n + k)])) {
+            continue;
+        }
+        floors += 1;
+        for dt in [1.0 / 30.0, 1.0 / 60.0, 1.0 / 144.0] {
+            for run in [false, true] {
+                let mut me = Player::new(mid_of([c[0] + d.0 * (n - 2), c[1] + 3 - n, c[2] + d.1 * (n - 2)], 0.0), &rules);
+                let i = Input { yaw: math::atan2(-d.0 as f32, -d.1 as f32), go: [0.0, 1.0], run, ..Default::default() };
+                let mut low = f32::MAX;
+                while (me.p[0] - c[0] as f32 - 0.5) * d.0 as f32 + (me.p[2] - c[2] as f32 - 0.5) * d.1 as f32 <= *n as f32 + 1.0 {
+                    let was = me.p;
+                    walk(&mut me, w, &rules, dt, &i, &mut vec![]);
+                    low = low.min(me.p[1] + me.lift);
+                    toss = toss.max(me.p[1] + me.lift - low);
+                    if me.p == was {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    assert!(floors > 50 && toss < 0.03, "внизу лестницы подбрасывает на {toss}, лестниц {floors}");
     // Вверх глаза поднимаются по скату, а не рывком на блок.
     let mut hop = 0.0f32;
     for (c, d, n) in &tops {

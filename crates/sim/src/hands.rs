@@ -1,6 +1,11 @@
 //! Руки выжившего: двери, ящики, замки, машина, еда, оружие, бутылки.
 use crate::*;
 
+/// Задевает ли стоящий в точке p столб высотой h над клеткой c. Плечи — 0,3 в каждую сторону.
+fn overlaps(p: V3, c: Cell, h: f32) -> bool {
+    [0, 2].iter().all(|&a| (p[a] - c[a] as f32 - 0.5).abs() < 0.8) && p[1] < c[1] as f32 + h && p[1] + 1.75 > c[1] as f32
+}
+
 impl Game {
     /// Блок, на который смотрит игрок, в пределах руки.
     /// Лестницу рука не замечает: из шахты с лестницей иначе не открыть ни одной двери, взгляд упирается в свою же клетку.
@@ -24,6 +29,26 @@ impl Game {
     pub(crate) fn door_base(&self, c: Cell) -> Cell {
         let d = [c[0], c[1] - 1, c[2]];
         if self.c.w.get(d).door() { d } else { c }
+    }
+    /// Задевает ли кто-нибудь столб высотой h над клеткой c. Человек but не в счёт.
+    fn inside(&self, c: Cell, h: f32, but: Option<usize>) -> bool {
+        let men = self.players.iter().enumerate().filter(|(n, p)| Some(*n) != but && p.away.is_none()).map(|(_, p)| p.p);
+        men.chain(self.horde.bodies.iter().filter(|b| b.alive()).map(|b| b.p)).any(|p| overlaps(p, c, h))
+    }
+    /// Освободить проём двери, которую закрывает игрок k: его самого створка сдвигает на ближнюю сторону. Ложь — закрыть нельзя.
+    fn leave_doorway(&mut self, k: usize, c: Cell) -> bool {
+        if self.inside(c, 2.0, Some(k)) {
+            return false;
+        }
+        let me = &self.players[k];
+        if !overlaps(me.p, c, 2.0) {
+            return true;
+        }
+        let mut out: Vec<V3> = [0, 2].into_iter().flat_map(|a| [c[a] as f32 - 0.301, c[a] as f32 + 1.301].map(|v| { let mut p = me.p; p[a] = v; p })).collect();
+        out.sort_by(|a, b| dist(*a, me.p).total_cmp(&dist(*b, me.p)));
+        let Some(p) = out.into_iter().find(|p| crate::player::fits_at(&self.c.w, me, *p)) else { return false };
+        self.players[k].p = p;
+        true
     }
     pub(crate) fn corpse(&self, k: usize) -> Option<usize> {
         self.horde.corpse(self.players[k].p, 1.9)
@@ -174,6 +199,10 @@ impl Game {
                 }
                 Some((c, b)) if b.ajar() => {
                     let c = self.door_base(c);
+                    if !self.leave_doorway(k, c) {
+                        self.say(k, "Дверь не закрыть: в проёме стоят");
+                        return;
+                    }
                     // Со своим ключом дверь за собой запирают.
                     self.c.w.set_door(c, if self.players[k].keys.contains(&c) { b.bolted() } else { b.closed() });
                     self.horde.door_closed(c);
@@ -194,7 +223,7 @@ impl Game {
                     }
                 }
                 Some((c, B::Sash)) => {
-                    if let Some(at) = self.window_base(c).filter(|at| !self.blocked(*at)) {
+                    if let Some(at) = self.window_base(c).filter(|at| !self.blocked(*at) && !self.panes(*at).iter().any(|c| self.inside(*c, 1.0, None))) {
                         self.swing_sash(at, false);
                     }
                     return;

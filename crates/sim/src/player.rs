@@ -326,7 +326,10 @@ fn footing(w: &World, a: V3, b: V3) -> bool {
 
 /// Есть ли человеку место там, где он стоит или лежит.
 pub(crate) fn fits(w: &World, me: &Player) -> bool {
-    !hits(w, me, me.p)
+    fits_at(w, me, me.p)
+}
+pub(crate) fn fits_at(w: &World, me: &Player, p: V3) -> bool {
+    !hits(w, me, p)
 }
 
 /// На сколько блоков нарисованная земля может опуститься за один шаг человека.
@@ -339,7 +342,11 @@ fn tread(w: &World, p: V3, was: f32) -> Option<f32> {
         return Some(y);
     }
     let own = w.get(cell([p[0], p[1] - 0.5, p[2]])).solid();
-    ground::surface(&|c| w.get(c), p).filter(|s| own || was - s < CLIFF)
+    ground::surface(&|c| w.get(c), p).filter(|s| own || was - s < CLIFF).or_else(|| {
+        // Комнатный пол скатом не бывает, и surface его не знает. Сходя с нижней ступени, ноги уже на нём, а не на её верхе.
+        let c = cell([p[0], p[1] - 0.5, p[2]]);
+        (0..=2).map(|n| [c[0], c[1] - n, c[2]]).find(|c| w.get(*c).solid()).map(|c| (c[1] + 1) as f32).filter(|s| (was - s).abs() < CLIFF)
+    })
 }
 
 /// Поднимается ли человек на этот блок шагом, если идёт на него в сторону d. Блок стоит на уровне ног, над ним свободно.
