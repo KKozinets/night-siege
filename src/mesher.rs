@@ -109,7 +109,7 @@ impl Region {
         }
         let b = self.get(c);
         let low = add(c, [0, -1, 0]);
-        let c = if matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Mail) && self.get(low) == b { low } else { c };
+        let c = if matches!(b, B::Fridge | B::Wardrobe | B::Shelf | B::Mail | B::Locker) && self.get(low) == b { low } else { c };
         self.marks.iter().find(|m| m.0 == c).map_or(Mark::Shut, |m| m.1)
     }
     /// Блок по координатам мира. За запасом и над миром воздух.

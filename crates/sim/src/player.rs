@@ -328,6 +328,9 @@ const CLIFF: f32 = 0.6;
 /// Нарисованная земля, на которой стоит человек, раньше стоявший на высоте was. Если она далеко внизу под центром тела,
 /// это край крыши или машины, а ноги ещё на нём: склон и лестница так резко не уходят.
 fn tread(w: &World, p: V3, was: f32) -> Option<f32> {
+    if let Some(y) = ground::perch(&|c| w.get(c), p) {
+        return Some(y);
+    }
     let own = w.get(cell([p[0], p[1] - 0.5, p[2]])).solid();
     ground::surface(&|c| w.get(c), p).filter(|s| own || was - s < CLIFF)
 }

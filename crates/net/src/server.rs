@@ -964,6 +964,9 @@ fn enter(p: &mut Party, slots: &mut [Slot], k: usize) {
     let Some(c) = &mut slots[k].conn else { return };
     let l = &mut c.link;
     let me = &p.game.players[k];
+    // Связь та же, а партия новая: у клиента всё пусто, и прежнее не в счёт. Иначе письмо и сумка новой партии не дошли бы.
+    (c.hint, c.notes) = (None, 0);
+    (c.cells, c.drops, c.traps, c.fires, c.bodies) = (vec![], vec![], vec![], vec![], vec![]);
     l.push(&Msg::Begin { k: k as u8, names, look: [me.yaw, me.pitch] });
     let blocks: Vec<(u32, u8)> = p.game.c.w.edits.iter().map(|c| (idx(*c) as u32, p.game.c.w.get(*c) as u8)).collect();
     for part in blocks.chunks(MAX_BLOCKS) {

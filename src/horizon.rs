@@ -375,8 +375,9 @@ fn woods(rim: &Rim, plain: bool, out: &mut Parts) {
                 let far = |d: i32, a: f32| if d < 0 { a } else if d > 0 { 1.0 - a } else { 0.0 };
                 far(di, a).max(far(dj, b)) * LOT as f32
             });
+            // На слабом наборе деревьев перед опушкой мало, и стена леса была бы видна: полог там сходит к земле кустами.
             let edge = smooth(0.0, 15.0, to.fold(99.0, f32::min));
-            [x, rim.high(x, z) + canopy(x, z, wide, rim.salt + 20) * grow * (0.62 + 0.38 * edge), z]
+            [x, rim.high(x, z) + canopy(x, z, wide, rim.salt + 20) * grow * if plain { 0.14 + 0.86 * edge } else { 0.62 + 0.38 * edge }, z]
         };
         let point = |a: i32, b: i32| -> Dot {
             let (u, v) = (u0 + a as f32 * step, v0 + b as f32 * step);
@@ -436,7 +437,7 @@ fn woods(rim: &Rim, plain: bool, out: &mut Parts) {
 
 /// На слабом наборе ветками стоят только деревья у самой стены: мимо них смотрит камера в кадре с именами.
 fn plainer(d: f32) -> f32 {
-    if d < 150.0 { d.max(SHADED + 1.0) } else { d + BOUGHS }
+    if d < 240.0 { d.max(SHADED + 1.0) } else { d + BOUGHS }
 }
 
 /// Дерево ветками, как в городе вблизи.

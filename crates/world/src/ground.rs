@@ -149,8 +149,34 @@ pub fn under(get: &impl Fn(Cell) -> B, p: V3, deep: i32) -> Option<Cell> {
     (0..=deep).map(|n| [c[0], c[1] - n, c[2]]).find(|c| get(*c) != B::Air && get(*c) != B::Water).filter(|c| get(*c) == B::Stair || top(get, *c))
 }
 
-/// На сколько нарисованная земля в точке выше блоков под ней. На ровном месте 0, на лестнице до блока ниже.
+/// Верх мебели, которая нарисована ниже своего блока.
+fn seat(b: B) -> Option<f32> {
+    Some(match b {
+        B::Bed | B::Nightstand => 0.52,
+        B::Sofa | B::Armchair | B::Chair | B::Bench | B::Toilet => 0.45,
+        B::Table | B::Desk | B::PingPong => 0.76,
+        B::Vanity | B::Bath => 0.64,
+        _ => return None,
+    })
+}
+/// На чём стоит тело, если под ногами только низкая мебель: высота её нарисованного верха.
+pub fn perch(get: &impl Fn(Cell) -> B, p: V3) -> Option<f32> {
+    let y = (p[1] - 0.5).floor() as i32;
+    let mut top: Option<f32> = None;
+    for (x, z) in [(-0.29, -0.29), (0.29, -0.29), (-0.29, 0.29), (0.29, 0.29)] {
+        let b = get([(p[0] + x).floor() as i32, y, (p[2] + z).floor() as i32]);
+        if b.solid() {
+            top = Some(top.unwrap_or(0.0).max(seat(b)?));
+        }
+    }
+    top.map(|h| y as f32 + h)
+}
+
+/// На сколько нарисованная земля в точке выше блоков под ней. На ровном месте 0, на лестнице до блока ниже, на кровати до её матраса.
 pub fn lift(get: &impl Fn(Cell) -> B, p: V3) -> f32 {
+    if let Some(y) = perch(get, p) {
+        return y - p[1];
+    }
     under(get, p, 2).map_or(0.0, |c| rise(get, c, p))
 }
 /// Высота нарисованной земли под точкой, если ноги над ней невысоко.
@@ -222,6 +248,24 @@ mod tests {
             }
             assert_eq!(last, 24.0);
         }
+    }
+
+    /// Кровать и стол нарисованы ниже своего блока: стоящий на них опускается до матраса и столешницы.
+    /// У стены и на краю, где под ногой ещё и полный блок, его держит этот блок. С пола рядом никто никуда не сдвигается.
+    #[test]
+    fn furniture_holds_at_its_drawn_top() {
+        let get = |c: Cell| match c {
+            [_, ..=9, _] => B::Parquet,
+            [3 | 4, 10, 3] => B::Bed,
+            [6, 10, 3] => B::Table,
+            [7, 10, 3] => B::Wood,
+            _ => B::Air,
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(lift(&get, [4.0, 11.0, 3.5]), -0.48) && near(lift(&get, [4.9, 11.0, 3.5]), -0.48), "матрас один и тот же и на краю");
+        assert!(near(lift(&get, [6.5, 11.0, 3.5]), -0.24));
+        assert!(near(lift(&get, [6.9, 11.0, 3.5]), 0.0), "держит шкаф рядом");
+        assert!(near(lift(&get, [5.4, 10.0, 3.5]), 0.0), "на полу у кровати");
     }
 
     /// Угол, у которого сошлись три высоты, все четыре клетки видят одинаково.

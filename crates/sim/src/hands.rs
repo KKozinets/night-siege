@@ -80,7 +80,7 @@ impl Game {
                 b if b.loot() => {
                     let base = self.box_at(c)?;
                     let push = if b == B::Wardrobe && self.prop_spot(k).is_some() { ".  B: подпереть им дверь" } else { "" };
-                    return Some(if self.bare(base) { format!("Пусто{push}") } else if !self.opened.contains(&base) { format!("Держите E: обыскать {}{push}", b.name()) } else if self.loot[&base].is_empty() { format!("Пусто{push}") } else { format!("Держите E: взять оставшееся: {}{push}", self.names(&self.loot[&base])) });
+                    return Some(if self.bare(base) { format!("Пусто{push}") } else if !self.opened.contains(&base) { format!("Держите E: обыскать {}{push}", b.name()) } else if self.loot[&base].is_empty() { format!("Уже обыскано, пусто{push}") } else { format!("Держите E: взять оставшееся: {}{push}", self.names(&self.loot[&base])) });
                 }
                 _ => {}
             }

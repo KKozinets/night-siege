@@ -453,9 +453,9 @@ fn evening(shot: Shot) -> f32 {
         Shot::Side => 20.97,
         Shot::Wing | Shot::Fence => 21.0,
         Shot::Left | Shot::Door => 20.95,
-        Shot::Home | Shot::Yard => 20.9,
-        Shot::Wall => 20.93,
-        Shot::Names => 20.97,
+        Shot::Home | Shot::Yard => 21.0,
+        Shot::Wall => 21.12,
+        Shot::Names => 21.2,
     }
 }
 

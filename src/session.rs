@@ -395,6 +395,10 @@ impl Session {
     pub fn phase(&self) -> net::Phase {
         if let Source::Net(c) = &self.from { c.phase() } else { net::Phase::Playing }
     }
+    /// Создателя партии больше нет, гость досматривает финал и итог.
+    pub fn alone(&self) -> bool {
+        matches!(&self.from, Source::Net(c) if c.alone())
+    }
     /// Сколько секунд ещё ждать пропавшую связь.
     pub fn patience(&self) -> f32 {
         if let Source::Net(c) = &self.from { c.patience() } else { 0.0 }
