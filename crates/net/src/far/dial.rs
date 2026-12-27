@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::tungstenite::Error;
@@ -104,7 +104,10 @@ impl Wire for Far {
         self.mate.peer.send(data);
     }
     fn recv(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
-        self.mate.peer.recv().map(|b| (HERE, b))
+        self.recv_at().map(|p| (p.1, p.2))
+    }
+    fn recv_at(&mut self) -> Option<(Instant, SocketAddr, Vec<u8>)> {
+        self.mate.peer.recv().map(|(t, b)| (t, HERE, b))
     }
 }
 

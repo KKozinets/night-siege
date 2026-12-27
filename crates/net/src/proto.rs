@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 use world::*;
 
 /// Версия протокола. Поднимай при любом изменении типов этого файла.
-pub const PROTO: u16 = 16;
+pub const PROTO: u16 = 17;
 
 /// Самый большой пакет: проходит без разбиения через любую домашнюю сеть.
 pub const MTU: usize = 1200;
@@ -28,6 +28,8 @@ pub const PIECE: usize = 512;
 pub const MAX_PENDING: usize = 64;
 /// Долей тика в `Body::Moves::seen`.
 pub const SEEN: f64 = 8.0;
+/// Долей тика в `State::lead`.
+pub const EARLY: f32 = 16.0;
 /// Записей в одном сообщении об изменении мира.
 pub const MAX_BLOCKS: usize = 1000;
 /// Вещей в одном сообщении: каждая до 60 байт.
@@ -234,6 +236,10 @@ impl Move {
     pub fn once(&self) -> bool {
         self.keys & ONCE != 0 || self.item.is_some() || self.drop.is_some() || self.scrap.is_some() || self.slot.is_some() || self.shift.is_some()
     }
+    /// Стоит на месте.
+    pub fn rests(&self) -> bool {
+        self.go == [0, 0]
+    }
     /// Этот тик можно пропустить, если сразу за ним идёт next: ни одно нажатие не потеряется.
     pub fn idle(&self, next: &Move) -> bool {
         !self.once() && self.keys & ATTACK & !next.keys == 0
@@ -248,14 +254,21 @@ impl Move {
     }
 }
 
+/// Сколько шагов в начале очереди пропустить, если owed уже сделаны без ввода. Сервер и клиент считают одинаково.
+pub fn skips<'a>(owed: u8, queue: impl Iterator<Item = &'a Move> + Clone) -> usize {
+    queue.clone().zip(queue.skip(1)).take(owed as usize).take_while(|(m, next)| m.idle(next)).count()
+}
+
 /// Снимок для одного игрока.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct State {
     pub tick: u32,
     /// Последний исполненный тик ввода этого игрока.
     pub ack: u32,
-    /// Сколько его тиков ещё ждёт; меньше нуля — ввод опаздывает.
+    /// За сколько до своего тика пришёл исполненный ввод, в долях тика `EARLY`; меньше нуля — ввод опаздывает.
     pub lead: i8,
+    /// Сколько шагов сервер уже сделал за человека, пока ввода не было: столько из неисполненных он пропустит, см. `skips`.
+    pub owed: u8,
     pub time: f32,
     pub lived: f64,
     pub clock: f32,
@@ -801,7 +814,7 @@ mod tests {
         p.act = Some(Act { at: [1000, 60, 1000], job: Job::Use(Item::Siren), done: 1.0, need: 2.0 });
         p.asleep = Some(Sleep { t: 1.0, faint: true, rest: 1.0 });
         let f = Flight::new(p.p, [-150.0; 3], Item::Siren);
-        let s = State { tick: u32::MAX, ack: u32::MAX, lead: -1, time: 1e5, lived: 1e5, clock: 1.0, day: 300, sun: 1.0, visible: 1.0, air: [255; 3], me: Me::new(&p), mates: vec![MateState::new(3, &p, true); 3], bottles: vec![f; MAX_FLIGHTS], shafts: vec![f; MAX_FLIGHTS], bodies: vec![] };
+        let s = State { tick: u32::MAX, ack: u32::MAX, lead: -1, owed: 8, time: 1e5, lived: 1e5, clock: 1.0, day: 300, sun: 1.0, visible: 1.0, air: [255; 3], me: Me::new(&p), mates: vec![MateState::new(3, &p, true); 3], bottles: vec![f; MAX_FLIGHTS], shafts: vec![f; MAX_FLIGHTS], bodies: vec![] };
         let n = postcard::to_stdvec(&s).unwrap().len();
         println!("худший снимок без тел {n} байт");
         assert!(n + crate::link::HEAD + 100 < MTU, "{n} байт");

@@ -153,7 +153,7 @@ struct Direct {
 
 struct Inner {
     seal: Option<Seal>,
-    inbox: VecDeque<Vec<u8>>,
+    inbox: VecDeque<(Instant, Vec<u8>)>,
     /// Соединение через туннель: какое по счёту и куда ему писать.
     tube: Option<(u32, UnboundedSender<Vec<u8>>)>,
     count: u32,
@@ -243,7 +243,8 @@ impl Peer {
             _ = out.send(i.pipe.pack(now, data));
         }
     }
-    pub fn recv(&self) -> Option<Vec<u8>> {
+    /// Пакет и когда он пришёл.
+    pub fn recv(&self) -> Option<(Instant, Vec<u8>)> {
         lock(&self.inner).inbox.pop_front()
     }
 
@@ -403,9 +404,9 @@ impl Peer {
         lock(&self.inner).direct.is_some()
     }
 }
-fn put(q: &mut VecDeque<Vec<u8>>, b: Vec<u8>) {
+fn put(q: &mut VecDeque<(Instant, Vec<u8>)>, b: Vec<u8>) {
     if q.len() < BOX {
-        q.push_back(b);
+        q.push_back((Instant::now(), b));
     }
 }
 

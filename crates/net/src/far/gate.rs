@@ -127,9 +127,12 @@ impl Wire for GateWire {
         }
     }
     fn recv(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
+        self.recv_at().map(|p| (p.1, p.2))
+    }
+    fn recv_at(&mut self) -> Option<(Instant, SocketAddr, Vec<u8>)> {
         let mut g = lock(&self.0.0.guests);
         let k = g.iter().position(|g| g.peer.waiting())?;
-        let got = g[k].peer.recv().map(|b| (g[k].at, b));
+        let got = g[k].peer.recv().map(|(t, b)| (t, g[k].at, b));
         // Следующим отвечает другой: один болтливый гость не заслоняет остальных.
         g[k..].rotate_left(1);
         got

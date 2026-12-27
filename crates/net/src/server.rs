@@ -211,12 +211,16 @@ struct Conn {
     live: bool,
     /// Ввод: последний принятый номер, очередь, последний исполненный.
     got: u32,
-    queue: VecDeque<(u32, Move)>,
+    queue: VecDeque<(u32, Move, Instant)>,
     done: u32,
+    /// За сколько тиков до исполнения пришёл последний ввод.
+    early: f32,
     /// Время сервера на экране игрока минус номер его тика ввода, в тиках.
     behind: f64,
     last: Move,
     late: i8,
+    /// Сколько тиков человек шёл без ввода: столько опоздавших шагов уже сделано за него.
+    owed: u8,
     /// Отправленное, чтобы не повторять.
     hint: Option<String>,
     cells: Vec<Option<Pile>>,
@@ -250,9 +254,11 @@ impl Conn {
             got: 0,
             queue: VecDeque::new(),
             done: 0,
+            early: 0.0,
             behind: 0.0,
             last: Move::default(),
             late: 0,
+            owed: 0,
             hint: None,
             cells: vec![],
             drops: vec![],
@@ -265,30 +271,42 @@ impl Conn {
     }
 
     /// Новые тики ввода. Повторы отсеиваются по номеру.
-    fn moves(&mut self, first: u32, seen: u32, list: &[Move]) {
+    fn moves(&mut self, first: u32, seen: u32, list: &[Move], at: Instant) {
         self.behind = seen as f64 / SEEN - (first as f64 + list.len() as f64 - 1.0);
         for (i, m) in list.iter().take(MAX_PENDING).enumerate() {
             let n = first.saturating_add(i as u32);
             if n > self.got {
                 self.got = n;
-                self.queue.push_back((n, *m));
+                self.queue.push_back((n, *m, at));
             }
         }
     }
 
     /// Ввод на этот тик: ровно один шаг, сколько бы пакетов ни пришло, поэтому ускориться нельзя.
     fn input(&mut self) -> Input {
+        // Опоздавшие шаги, которые сервер уже сделал за него. Иначе он прошёл бы их дважды, а очередь так и осталась бы длинной. Нажатия не пропадают.
+        let extra = skips(self.owed, self.queue.iter().map(|m| &m.1));
+        if let Some(m) = self.queue.drain(..extra).next_back() {
+            self.done = m.0;
+        }
+        self.owed -= extra as u8;
         while self.queue.len() > QUEUE && (self.queue[0].1.idle(&self.queue[1].1) || self.queue.len() > MAX_PENDING) {
             self.done = self.queue[0].0;
             self.queue.pop_front();
         }
-        if let Some((n, m)) = self.queue.pop_front() {
+        if let Some((n, m, at)) = self.queue.pop_front() {
+            self.early = at.elapsed().as_secs_f32() / DT;
             self.done = n;
             self.last = m;
             self.late = 0;
+            if m.rests() {
+                // Стоит: догонять больше нечего.
+                self.owed = 0;
+            }
         } else {
             // Ввод опоздал: человек продолжает идти, но нажатия не повторяются.
             self.late = (self.late + 1).min(LOST);
+            self.owed = (self.owed + u8::from(self.late < LOST)).min(LOST as u8);
             self.last = if self.late < LOST { self.last.again() } else { self.last.still() };
         }
         self.last.input()
@@ -389,11 +407,12 @@ impl Host {
         let mut next = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             let now = Instant::now();
-            self.receive(now);
+            self.receive();
             self.mailed();
             self.silent(now);
             self.advance(now);
-            self.flush(now);
+            // Шаг партии — тоже ожидание: ответ должен знать, сколько пакет пролежал на самом деле.
+            self.flush(Instant::now());
             self.measure(now);
             self.call(now);
             next += TICK;
@@ -419,12 +438,12 @@ impl Host {
 
     // Приём
 
-    fn receive(&mut self, now: Instant) {
+    fn receive(&mut self) {
         for w in 0..self.wires.len() {
             // Поток мусора не должен останавливать партию: за тик разбирается не больше этого.
             for _ in 0..1024 {
-                let Some((addr, b)) = self.wires[w].recv() else { break };
-                self.packet((w, addr), &b, now);
+                let Some((at, addr, b)) = self.wires[w].recv_at() else { break };
+                self.packet((w, addr), &b, at);
             }
             if self.local && !self.slots.iter().any(|s| s.conn.as_ref().is_some_and(|c| c.from.0 == 0)) {
                 // Создатель входит первым.
@@ -544,7 +563,7 @@ impl Host {
         c.from = from;
         c.link.take(now, &d)?;
         if let Body::Moves { first, seen, list } = &d.body {
-            c.moves(*first, *seen, list);
+            c.moves(*first, *seen, list, now);
         }
         // Просьба может закрыть соединение, поэтому оно каждый раз берётся заново.
         while let Some(a) = self.slots.get_mut(k).and_then(|s| s.conn.as_mut()).map_or(Ok(None), |c| c.link.read::<Ask>(MAX_ASK))? {
@@ -1173,7 +1192,8 @@ impl Party {
         let mut s = State {
             tick: self.tick,
             ack: c.done,
-            lead: if c.late > 0 { -c.late } else { c.queue.len().min(100) as i8 },
+            lead: (if c.late > 0 { -f32::from(c.late) } else { c.early } * EARLY) as i8,
+            owed: c.owed,
             time: g.time,
             lived: g.lived,
             clock: g.clock,

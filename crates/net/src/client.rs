@@ -24,6 +24,14 @@ const KNOCK: Duration = Duration::from_secs(5);
 const RETURN: Duration = Duration::from_secs(120);
 /// Расхождение предсказания больше этого не сглаживается: игрока переставили.
 const JUMP: f32 = 2.0;
+/// Ввод приходит к серверу за столько тиков до исполнения.
+const AHEAD: f32 = 0.3;
+/// По стольким последним снимкам видно, насколько неровно идёт ввод.
+const LEADS: usize = 60;
+/// Больше этого чужие движения из-за рывков связи не задерживаем, секунды.
+const SPARE: f32 = 0.15;
+/// Столько снимков опоздало подряд — это уже не рывок, а новая задержка.
+const TARDY: u32 = 15;
 /// Байт потока рядом с вводом.
 const ROOM: usize = 200;
 /// Сколько сообщений хранить в `view().me.log`.
@@ -225,9 +233,13 @@ pub struct Traffic {
     pub got: u64,
     /// Задержка туда и обратно, секунды (с ожиданием тика).
     pub rtt: f32,
+    /// Сколько нажатие ждёт, пока его исполнят и ответ вернётся, секунды.
+    pub wait: f32,
     /// Сверок предсказания, из них с расхождением больше сантиметра, самое большое расхождение.
     pub checks: u32,
     pub fixes: u32,
+    /// Все расхождения вместе, метры.
+    pub slid: f32,
     pub worst: f32,
 }
 
@@ -324,7 +336,10 @@ pub struct Client {
     held: Input,
     moves: VecDeque<(u32, Move)>,
     next: u32,
-    lead: f32,
+    /// За сколько тиков до исполнения приходил к серверу недавний ввод, если пересчитать на нынешние часы.
+    leads: VecDeque<f32>,
+    /// Последний тик ввода, исполненный сервером.
+    acked: u32,
     paused: bool,
     /// Куда человек смотрит в начале партии: поворот и наклон.
     look: [f32; 2],
@@ -333,6 +348,11 @@ pub struct Client {
     epoch: Instant,
     /// Время сервера минус наше.
     shift: Option<f64>,
+    /// Насколько позже обычного показывать чужие движения из-за рывков связи, секунды: сколько нужно и сколько есть.
+    spare: f32,
+    hold: f32,
+    /// Сколько снимков подряд опоздало.
+    tardy: u32,
     mates: Vec<Track<MateState>>,
     ghosts: BTreeMap<u16, Ghost>,
     /// Брошенное и стрелы из последнего снимка.
@@ -437,12 +457,16 @@ impl Client {
             held: Input::default(),
             moves: VecDeque::new(),
             next: 1,
-            lead: 1.0,
+            leads: VecDeque::new(),
+            acked: 0,
             paused: false,
             look: [0.0; 2],
             tick: 0,
             epoch: now,
             shift: None,
+            spare: 0.0,
+            hold: 0.0,
+            tardy: 0,
             mates: vec![],
             ghosts: BTreeMap::new(),
             flights: [vec![], vec![]],
@@ -651,8 +675,8 @@ impl Client {
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.25) } else { 0.0 };
         let now = Instant::now();
         for _ in 0..1024 {
-            let Some((from, b)) = self.wire.recv() else { break };
-            self.packet(from, &b, now);
+            let Some((at, from, b)) = self.wire.recv_at() else { break };
+            self.packet(from, &b, at);
             if let Phase::Lost(_) = self.phase {
                 return;
             }
@@ -825,7 +849,7 @@ impl Client {
         }
         self.sent = now;
         let list: Vec<Move> = self.moves.iter().map(|m| m.1).collect();
-        let seen = self.shift.map_or(0.0, |s| (now - self.epoch).as_secs_f64() + s) / DT as f64 * SEEN;
+        let seen = self.shift.map_or(0.0, |s| (now - self.epoch).as_secs_f64() + s - self.hold as f64) / DT as f64 * SEEN;
         let body = self.moves.front().map_or(Body::None, |m| Body::Moves { first: m.0, seen: seen as u32, list });
         // Просьбы короткие, ввод за 64 тика тоже влезает рядом. Отчёт берёт место, которое ввод оставил.
         let room = self.report.as_mut().map_or(ROOM, |r| {
@@ -923,8 +947,9 @@ impl Client {
                 self.ghosts.clear();
                 self.flights = [vec![], vec![]];
                 self.shift = None;
+                (self.spare, self.hold) = (0.0, 0.0);
                 self.acc = 0.0;
-                self.lead = 1.0;
+                (self.leads, self.acked) = (VecDeque::new(), 0);
                 self.held = Input::default();
                 self.news.push(News::Began);
                 self.set(Phase::Playing, now);
@@ -1012,8 +1037,13 @@ impl Client {
         if self.tick == 0 {
             return false;
         }
-        // Часы клиента чуть ускоряются или замедляются, чтобы у сервера всегда ждал примерно один тик ввода.
-        self.acc += dt * (1.0 + ((1.0 - self.lead) * 0.02).clamp(-0.05, 0.05));
+        // Часы клиента чуть ускоряются или замедляются, чтобы ввод приходил к серверу перед самым тиком: лишнее ожидание
+        // видно на каждой двери и каждом ударе.
+        // Равняемся на худший из недавних: средний прятал бы пакеты, которые едва успели.
+        let worst = self.leads.iter().copied().reduce(f32::min).unwrap_or(AHEAD);
+        let push = dt * ((AHEAD - worst) * 0.05).clamp(-0.05, 0.05);
+        self.leads.iter_mut().for_each(|l| *l += push / DT);
+        self.acc += dt + push;
         let mut fresh = false;
         while self.acc >= DT {
             if self.moves.len() >= MAX_PENDING {
@@ -1051,12 +1081,29 @@ impl Client {
             return;
         }
         let first = self.tick == 0;
-        self.tick = s.tick;
+        // Сервер прожил тик без нашего ввода или выбросил лишний: запас у всех следующих изменился на столько же.
+        let slip = if self.acked == 0 { 0.0 } else { (s.tick - self.tick) as f32 - s.ack.saturating_sub(self.acked) as f32 };
+        self.leads.iter_mut().for_each(|l| *l += slip);
+        (self.tick, self.acked) = (s.tick, s.ack);
+        // Рывок связи сюда не входит: запас на него сделал бы медленными все нажатия, а не одно.
+        if s.lead >= 0 && s.ack > 0 {
+            self.leads.push_back(s.lead as f32 / EARLY);
+            if self.leads.len() > LEADS {
+                self.leads.pop_front();
+            }
+        }
         let local = (now - self.epoch).as_secs_f64();
         let shift = self.shift.get_or_insert(at - local);
         let miss = at - local - *shift;
-        *shift += if miss.abs() > 0.5 { miss } else { miss * 0.05 };
-        self.lead += (s.lead as f32 - self.lead) * 0.05;
+        // Часы идут по снимкам, которые пришли вовремя: пачка опоздавших отвела бы их назад, и все на экране замерли бы.
+        // Опаздывают все подряд — значит, такой теперь стала связь, и часы идут за ней.
+        self.tardy = if miss < -0.01 { self.tardy + 1 } else { 0 };
+        if miss.abs() > 0.5 {
+            *shift += miss;
+            self.spare = 0.0;
+        } else {
+            *shift += miss * if miss < 0.0 && self.tardy < TARDY { 0.005 } else { 0.05 };
+        }
         let v = &mut self.view;
         (v.time, v.lived, v.clock, v.day, v.sun, v.visible, v.air) = (s.time, s.lived, s.clock, s.day, s.sun, s.visible, s.weather());
         self.flights = [s.bottles.clone(), s.shafts.clone()];
@@ -1069,6 +1116,7 @@ impl Client {
         while self.moves.front().is_some_and(|m| m.0 <= s.ack) {
             self.moves.pop_front();
         }
+        self.traffic.wait += (self.moves.len() as f32 * DT + self.acc - self.traffic.wait) * 0.05;
         let (was, stood) = (self.pred.p, self.pred.lift);
         if self.came {
             self.pred.cells.clone_from(&self.cells);
@@ -1077,7 +1125,11 @@ impl Client {
         s.me.put(&mut self.pred, &self.rules);
         if let Some(b) = &self.built
             && self.view.summary.is_none() && self.view.flight.is_none() {
-                for (_, m) in &self.moves {
+                // Шаги, которые сервер сделал за нас, в ответе уже есть.
+                // За последним придёт такой же: сервер пропустит и его.
+                let next = self.moves.iter().chain(self.moves.back());
+                let done = skips(s.owed, next.map(|m| &m.1));
+                for (_, m) in self.moves.iter().skip(done) {
                     foresee(&mut self.pred, &b.city.w, &self.rules, DT, &m.input(), &mut vec![]);
                 }
             }
@@ -1097,6 +1149,7 @@ impl Client {
         if !first {
             self.traffic.checks += 1;
             self.traffic.fixes += (miss > 0.01) as u32;
+            self.traffic.slid += miss;
             self.traffic.worst = self.traffic.worst.max(miss);
         }
     }
@@ -1119,8 +1172,17 @@ impl Client {
         }
         let Some(shift) = self.shift else { return };
         let t = (now - self.epoch).as_secs_f64() + shift;
+        // Снимков нет дольше, чем прячет обычная задержка показа: чужие движения показываем позже, чтобы они не замирали.
+        // Связь наладилась — запас понемногу уходит. Своему серверу в этой же программе он не нужен.
+        if self.server.is_none() {
+            let need = (t - self.tick as f64 * DT as f64) as f32 - delay(0.0) + 0.01;
+            self.spare = (self.spare - dt * 0.01).max(need).clamp(0.0, SPARE);
+        }
+        self.hold += (self.spare - self.hold).clamp(-dt * 0.1, dt * 0.3);
+        // Время, которое сейчас на экране у чужих движений.
+        let shown = t - self.hold as f64;
         for (m, track) in v.others.iter_mut().zip(&mut self.mates) {
-            let Some((a, b, part)) = track.pick(t, delay(0.0), dt) else { continue };
+            let Some((a, b, part)) = track.pick(shown, delay(0.0), dt) else { continue };
             a.put(&mut m.player);
             let (from, yaw) = (m.player.p, m.player.yaw);
             m.here = b.put(&mut m.player);
@@ -1134,7 +1196,7 @@ impl Client {
             let d = dist(g.view.p, v.me.p);
             let lag = delay(d);
             let last = g.track.at.back().map(|b| b.1);
-            let (Some((a, b, part)), Some(last)) = (g.track.pick(t, lag, dt), last) else { continue };
+            let (Some((a, b, part)), Some(last)) = (g.track.pick(shown, lag, dt), last) else { continue };
             let p = mix(a.p, b.p, part);
             let moved = math::hypot(p[0] - g.view.p[0], p[2] - g.view.p[2]);
             let (mut walk, mut speed) = (g.view.walk, g.view.speed);

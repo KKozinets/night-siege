@@ -1,16 +1,22 @@
 //! Чем ходят пакеты: UDP, память (одиночная игра) и имитатор плохой сети поверх любого из них.
 use crate::proto::MTU;
 use std::collections::VecDeque;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
 use world::Rng;
 
 /// Ненадёжная доставка пакетов. Оба вызова не ждут. Пакеты могут пропасть, повториться и поменяться местами.
 pub trait Wire: Send + Sync {
     fn send(&mut self, to: SocketAddr, data: &[u8]);
     fn recv(&mut self) -> Option<(SocketAddr, Vec<u8>)>;
+    /// То же и когда пакет пришёл. Разбирают их раз в кадр или раз в тик, и без этого ожидание разбора считалось бы задержкой сети.
+    fn recv_at(&mut self) -> Option<(Instant, SocketAddr, Vec<u8>)> {
+        self.recv().map(|(a, b)| (Instant::now(), a, b))
+    }
 }
 
 /// Проверки слушают только свой компьютер: иначе брандмауэр Windows показывает окно на каждый новый файл теста.
@@ -20,8 +26,16 @@ pub fn only_here() -> bool {
     *ONLY.get_or_init(|| cfg!(test) || std::env::var_os("NIGHT_SIEGE_LOOPBACK").is_some())
 }
 
+/// Непрочитанных пакетов в памяти. Дальше новые пропадают, как в буфере системы.
+const INBOX: usize = 4096;
+type Inbox = Arc<Mutex<VecDeque<(Instant, SocketAddr, Vec<u8>)>>>;
+
+/// Принимает отдельный поток: он спит, пока пакетов нет, и сразу отмечает время каждого.
 pub struct Udp {
     sock: UdpSocket,
+    inbox: Inbox,
+    stop: Option<oneshot::Sender<()>>,
+    ear: Option<JoinHandle<()>>,
 }
 impl Udp {
     /// Первый свободный порт из списка, если все заняты — любой. Порт 0 — любой.
@@ -31,10 +45,51 @@ impl Udp {
         let sock = ports.into_iter().find_map(|p| UdpSocket::bind((ip, p)).ok()).map_or_else(|| UdpSocket::bind((ip, 0)), Ok)?;
         sock.set_nonblocking(true)?;
         sock.set_broadcast(true)?;
-        Ok(Udp { sock })
+        let inbox = Inbox::default();
+        let (stop, stopped) = oneshot::channel();
+        let (heard, put) = (sock.try_clone()?, inbox.clone());
+        let run = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let ear = std::thread::Builder::new().name("приём".into()).spawn(move || {
+            run.block_on(async {
+                let Ok(sock) = tokio::net::UdpSocket::from_std(heard) else { return };
+                tokio::select! {
+                    _ = stopped => {}
+                    () = listen(&sock, &put) => {}
+                }
+            });
+        })?;
+        Ok(Udp { sock, inbox, stop: Some(stop), ear: Some(ear) })
     }
     pub fn port(&self) -> io::Result<u16> {
         Ok(self.sock.local_addr()?.port())
+    }
+}
+impl Drop for Udp {
+    /// Порт свободен, как только провод выбросили: его сразу может занять следующий сервер.
+    fn drop(&mut self) {
+        if let Some(s) = self.stop.take() {
+            _ = s.send(());
+        }
+        if let Some(t) = self.ear.take() {
+            _ = t.join();
+        }
+    }
+}
+async fn listen(sock: &tokio::net::UdpSocket, put: &Inbox) {
+    let mut buf = [0; MTU + 1];
+    loop {
+        // Windows отвечает ошибкой ConnectionReset на приём, если прошлый пакет ушёл на закрытый порт,
+        // и ошибкой на пакет длиннее буфера. Это не конец: дальше в очереди лежат обычные пакеты.
+        match sock.recv_from(&mut buf).await {
+            Ok((n, from)) => {
+                let mut q = put.lock().unwrap_or_else(|e| e.into_inner());
+                if q.len() < INBOX {
+                    q.push_back((Instant::now(), from, buf[..n].to_vec()));
+                }
+            }
+            // Если карта пропала совсем, ошибки идут подряд: поток не должен крутиться вхолостую.
+            Err(_) => tokio::time::sleep(Duration::from_millis(1)).await,
+        }
     }
 }
 impl Wire for Udp {
@@ -43,21 +98,14 @@ impl Wire for Udp {
         let _ = self.sock.send_to(data, to);
     }
     fn recv(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
-        let mut buf = [0; MTU + 1];
-        // Windows отвечает ошибкой ConnectionReset на приём, если прошлый пакет ушёл на закрытый порт,
-        // и ошибкой на пакет длиннее буфера. Это не конец: дальше в очереди лежат обычные пакеты.
-        for _ in 0..256 {
-            match self.sock.recv_from(&mut buf) {
-                Ok((n, from)) => return Some((from, buf[..n].to_vec())),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => return None,
-                Err(_) => {}
-            }
-        }
-        None
+        self.recv_at().map(|p| (p.1, p.2))
+    }
+    fn recv_at(&mut self) -> Option<(Instant, SocketAddr, Vec<u8>)> {
+        self.inbox.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
     }
 }
 
-type Queue = Arc<Mutex<VecDeque<Vec<u8>>>>;
+type Queue = Arc<Mutex<VecDeque<(Instant, Vec<u8>)>>>;
 /// Конец трубы в памяти.
 pub struct Pipe {
     out: Queue,
@@ -77,11 +125,14 @@ impl Wire for Pipe {
     fn send(&mut self, _: SocketAddr, data: &[u8]) {
         let mut q = self.out.lock().unwrap_or_else(|e| e.into_inner());
         if q.len() < PIPE {
-            q.push_back(data.to_vec());
+            q.push_back((Instant::now(), data.to_vec()));
         }
     }
     fn recv(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
-        self.inb.lock().unwrap_or_else(|e| e.into_inner()).pop_front().map(|b| (HERE, b))
+        self.recv_at().map(|p| (p.1, p.2))
+    }
+    fn recv_at(&mut self) -> Option<(Instant, SocketAddr, Vec<u8>)> {
+        self.inb.lock().unwrap_or_else(|e| e.into_inner()).pop_front().map(|(t, b)| (t, HERE, b))
     }
 }
 
@@ -129,6 +180,9 @@ impl Wire for Noisy {
         self.flush();
     }
     fn recv(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
+        self.recv_at().map(|p| (p.1, p.2))
+    }
+    fn recv_at(&mut self) -> Option<(Instant, SocketAddr, Vec<u8>)> {
         self.flush();
         while let Some((from, b)) = self.inner.recv() {
             for t in self.fate() {
@@ -137,7 +191,6 @@ impl Wire for Noisy {
         }
         let now = Instant::now();
         let k = self.inb.iter().position(|p| p.0 <= now)?;
-        let (_, from, b) = self.inb.swap_remove(k);
-        Some((from, b))
+        Some(self.inb.swap_remove(k))
     }
 }
