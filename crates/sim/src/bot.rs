@@ -115,7 +115,7 @@ impl Bot {
             }
             if self.chest.is_none_or(|c| g.opened.contains(&c) || self.bad.contains(&c)) {
                 self.since = g.time;
-                self.chest = g.loot.keys().filter(|c| !g.opened.contains(*c) && !self.bad.contains(*c)).min_by_key(|c| ((dist(mid(**c), m.p) * 10.0) as i32, **c)).copied();
+                self.chest = g.loot.keys().filter(|c| !g.opened.contains(*c) && !g.bare(**c) && !self.bad.contains(*c)).min_by_key(|c| ((dist(mid(**c), m.p) * 10.0) as i32, **c)).copied();
             }
             return self.chest.map(|c| (c, false));
         }

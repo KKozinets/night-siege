@@ -244,7 +244,7 @@ impl Game {
                 Some((c, _)) if self.at_car(c) => self.car_ready().then_some((self.c.car, Job::StartCar, 18.0)),
                 Some((c, B::Boards)) => Some((self.door_base(c), Job::Unboard, 2.5)),
                 Some((_, B::Planks)) => self.window_at(k).map(|b| (b, Job::Unboard, 2.5)),
-                Some((c, b)) if b.loot() => self.box_at(c).filter(|b| !self.opened.contains(b) || !self.loot[b].is_empty()).map(|b| (b, Job::Search, self.rules.loot.search)),
+                Some((c, b)) if b.loot() => self.box_at(c).filter(|b| !self.bare(*b) && (!self.opened.contains(b) || !self.loot[b].is_empty())).map(|b| (b, Job::Search, self.rules.loot.search)),
                 Some((c, B::Gravel)) if self.players[k].has(Item::Stone) < 3 => Some((c, Job::Stone, 1.0)),
                 _ if self.mat_at(k).is_some() => self.mat_at(k).map(|c| (c, Job::Mat, self.rules.ways.mat)),
                 _ if self.water_job(k).is_some() => self.water_job(k),

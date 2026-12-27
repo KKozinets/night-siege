@@ -398,6 +398,27 @@ fn boxes_never_refill() {
     assert!(g.loot.values().all(Vec::is_empty));
 }
 
+/// Вынесенный до игроков ящик не обыскивают: полосы нет, шума и отметки тоже. Полный рядом обыскивается.
+#[test]
+fn empty_boxes_are_not_searched() {
+    for full in [false, true] {
+        let mut g = quiet();
+        let c = arena(&mut g);
+        let b = [c[0], c[1], c[2] - 1];
+        g.c.w.set(b, B::Crate);
+        g.loot.insert(b, if full { vec![Item::Can] } else { vec![] });
+        g.opened.remove(&b);
+        assert_eq!(g.bare(b), !full);
+        let i = Input { pitch: -0.9, hold: true, ..Default::default() };
+        run(&mut g, 0.3, i);
+        assert_eq!(g.hint(0).as_deref() == Some("Пусто"), !full, "{:?}", g.hint(0));
+        assert_eq!(g.players[0].act.is_some(), full);
+        let secs = g.rules.loot.search + 1.0;
+        run(&mut g, secs, i);
+        assert_eq!(g.opened.contains(&b), full);
+    }
+}
+
 /// Счётчики и вещи с состоянием не расходятся, что бы игрок ни делал.
 #[test]
 fn bag_and_things_agree() {

@@ -119,7 +119,7 @@ impl Pilot {
         let boxes = g.c.boxes.iter().filter(|b| b.1 == citygen::Kind::Army && matches!(g.c.w.get(b.0), B::Locker | B::Crate) && flat(core(b.0), core(door)) < 7.5);
         // Что осталось в открытом шкафу, он видел: за автоматом и патронами возвращается, когда выложит лишнее.
         let left = |c: &Cell| g.loot.get(c).is_some_and(|v| v.iter().any(|i| *i == Item::Rifle && me.has(Item::Rifle) == 0 || *i == Item::Ammo545));
-        boxes.map(|b| b.0).filter(|c| (!g.opened.contains(c) || left(c)) && !self.shut.contains(c)).min_by(|a, b| dist(mid(*a), me.p).total_cmp(&dist(mid(*b), me.p)))
+        boxes.map(|b| b.0).filter(|c| !g.bare(*c) && (!g.opened.contains(c) || left(c)) && !self.shut.contains(c)).min_by(|a, b| dist(mid(*a), me.p).total_cmp(&dist(mid(*b), me.p)))
     }
 
     /// Следующий шкаф главного участка. None — автомат и патроны есть или брать там больше нечего.
@@ -133,7 +133,7 @@ impl Pilot {
         let r = g.c.police()?.r;
         let left = |c: &Cell| g.loot.get(c).is_some_and(|v| v.iter().any(|i| *i == Item::Rifle && me.has(Item::Rifle) == 0 || matches!(i, Item::Ammo545 | Item::Vest)));
         let boxes = g.c.boxes.iter().map(|b| b.0).filter(|c| r.has(c[0], c[2]) && g.c.w.get(*c) == B::Locker);
-        boxes.filter(|c| (!g.opened.contains(c) || left(c)) && !self.shut.contains(c)).min_by(|a, b| dist(mid(*a), me.p).total_cmp(&dist(mid(*b), me.p)))
+        boxes.filter(|c| !g.bare(*c) && (!g.opened.contains(c) || left(c)) && !self.shut.contains(c)).min_by(|a, b| dist(mid(*a), me.p).total_cmp(&dist(mid(*b), me.p)))
     }
 
     /// Ближний ящик, где ещё лежит ключ от оружейной.
