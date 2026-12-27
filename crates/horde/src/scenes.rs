@@ -656,3 +656,25 @@ fn rush_has_no_way_back() {
     }
     assert!(!s.events.iter().any(|e| matches!(e, Event::Fled { .. })), "отошли, пока мотор греется");
 }
+
+/// Дороги в глухую коробку нет. Её ищет одно тело, а не каждый из толпы заново, и после пролома ищут сразу.
+#[test]
+fn hopeless_way_is_sought_once() {
+    let mut s = Stage::new(&[&["#####", "#...#", "#...#", "#...#", "#####"]], true, Crafts::NONE);
+    let (at, from) = (s.at(2, 2, 0), s.at(2, -6, 0));
+    // Граф не знает, что внутрь не войти: так бывает у места, отрезанного уже в партии.
+    s.links.fill(1);
+    s.pack(from, 10);
+    let (mut sought, mut was) = (0, 0);
+    for _ in 0..(10.0 / DT) as usize {
+        for b in &mut s.h.bodies {
+            (b.want, b.path) = (Some(at), vec![]);
+        }
+        s.step();
+        sought += s.h.vain.len().saturating_sub(was);
+        was = s.h.vain.len();
+    }
+    assert!((1..=3).contains(&sought), "дорогу искали {sought} раз");
+    s.h.new_paths();
+    assert!(s.h.vain.is_empty(), "после пролома помнят старое");
+}

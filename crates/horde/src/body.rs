@@ -22,6 +22,12 @@ pub(crate) const NODES: i32 = 14_000;
 /// Сколько из них должно остаться, чтобы дорогу начало искать тело, которое ни за кем не гонится. Не меньше `NODES` — и такие тела не пойдут никуда.
 const CALM: i32 = 10_000;
 const _: () = assert!(CALM < NODES);
+/// Столько секунд не ищут дорогу, которой не нашлось. Открылся проём — ищут сразу.
+const VAIN: f32 = 12.0;
+/// Отсюда и оттуда дорога одна и та же.
+fn beside(a: Cell, b: Cell) -> bool {
+    (a[0] - b[0]).abs() + (a[2] - b[2]).abs() <= 12 && (a[1] - b[1]).abs() <= 2
+}
 /// Раз в столько секунд тело, проверяющее место, идёт дальше.
 const SNOOP: f32 = 4.0;
 /// С такой уверенности тело без дела поворачивается туда, где ему кого-то видно.
@@ -399,8 +405,20 @@ impl Horde {
             // Погоня ищет дорогу сразу, остальные ждут шага, где поиск почти не тратили: на один выстрел сбегается дюжина тел.
             let spare = if self.bodies[i].mode == Mode::Chase { 0 } else { CALM };
             if self.budget > spare {
-                let shun = self.shuns(env, i);
-                let r = self.path(&env.city.w, env.nav, a, w, i as u32, shun);
+                // Кто-то рядом уже искал дорогу туда и не нашёл. Поиск по всему городу дорог, а толпа под крышей спрашивала бы об одном и том же.
+                self.vain.retain(|v| v.2 > env.time);
+                // Туда не дойти ни с одной улицы: остров на крыше, запертый двор.
+                let cut = |n: u32| env.links.get(n as usize) == Some(&FAR);
+                let r = if cut(w) && !cut(a) || self.vain.iter().any(|v| v.1 == w && beside(env.nav.cells[v.0 as usize], from)) {
+                    None
+                } else {
+                    let shun = self.shuns(env, i);
+                    let r = self.path(&env.city.w, env.nav, a, w, i as u32, shun);
+                    if r.is_none() {
+                        self.vain.push((a, w, env.time + VAIN));
+                    }
+                    r
+                };
                 let b = &mut self.bodies[i];
                 b.want = None;
                 if r.is_none() && b.mode == Mode::Chase {
