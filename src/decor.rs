@@ -179,6 +179,8 @@ enum What {
     Board(i32),
     Mail,
     Meter,
+    /// Труба мусоропровода в углу: справа ли от детали боковая стена.
+    Chute(bool),
     /// Выключатель у левого или правого края простенка.
     Switch(bool),
     Socket,
@@ -963,6 +965,10 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
             // Щиток и ящики есть только в подъезде, а не на лестнице коттеджа.
             let porch = cells.iter().any(|c| (0..NY).filter(|y| r.get([c[0], *y, c[2]]) == B::Stair).count() > 2);
             if porch {
+                if let Some((c, k, right)) = chute(r, cells) {
+                    take(&|a, b| (a, b) == (c, k));
+                    put(Some((c, k)), What::Chute(right));
+                }
                 put(take(&|c, _| low(c) == B::Air), What::Meter);
             }
             // Ящики, где может лежать ключ, стоят блоком: вторые рядом с ними не вешаем.
@@ -981,6 +987,23 @@ fn small(r: &Region, cells: &[Cell], lo: Cell, hi: Cell) -> Room {
         }
     }
     Room { style, items }
+}
+/// Угол подъезда жилого дома, где на всех этажах одна под другой две глухие стены и пусто: там идёт мусоропровод.
+/// Выбор не зависит от этажа, иначе труба разорвётся.
+fn chute(r: &Region, cells: &[Cell]) -> Option<(Cell, usize, bool)> {
+    let foot = |c: Cell, n: i32| [c[0], G + 1 + n * FLOOR, c[2]];
+    let top = cells.iter().flat_map(|c| (G + 1..NY).filter(|y| r.get([c[0], *y, c[2]]) == B::Stair)).max()?;
+    let floors = (top - G - 1) / FLOOR + 1;
+    // В домах ниже четырёх этажей его не ставили.
+    if floors < 3 || cells[0][1] <= G || !cells.iter().any(|c| (0..=floors).any(|n| TURNS.iter().any(|d| r.owner(add(foot(*c, n), [d[0] * 2, 0, d[2] * 2])).is_some()))) {
+        return None;
+    }
+    let wall = |c: Cell| (0..3).all(|h| full(r.get(up(c, h))));
+    let fits = |c: Cell, k: usize, s: i32| (0..=floors).all(|n| {
+        let c = foot(c, n);
+        (0..3).all(|h| r.get(up(c, h)) == B::Air) && wall(behind(c, k)) && wall(along(c, k, s))
+    });
+    cells.iter().flat_map(|c| (0..4).flat_map(move |k| [(*c, k, -1), (*c, k, 1)])).filter(|q| fits(q.0, q.1, q.2)).min_by_key(|q| (hash([q.0[0], 0, q.0[2]], 17), q.1, q.2)).map(|q| (q.0, q.1, q.2 > 0))
 }
 /// Самый длинный свободный кусок стены.
 fn free_run(cells: &[Cell], r: &Region, run: &dyn Fn(Cell, usize) -> i32) -> Option<(Cell, usize, i32)> {
@@ -1177,6 +1200,17 @@ fn draw(k: &mut Kit, i: &Item, s: &Style) {
                 }
             }
             k.rod([0.5, 1.9, 0.03], [0.5, 3.0, 0.03], 0.018, 5, Ink::Flat(BLACK));
+        }
+        What::Chute(right) => {
+            // Труба от пола до потолка, на стыках муфты, в поясе ковш с ручкой.
+            let x = if right { 0.85 } else { 0.15 };
+            let ink = Ink::Flat(GREY);
+            k.rod([x, 0.0, 0.15], [x, 3.0, 0.15], 0.125, 12, ink);
+            for y in [0.0, 1.5, 2.88] {
+                k.rod([x, y, 0.15], [x, y + 0.12, 0.15], 0.142, 12, ink);
+            }
+            k.slab([x - 0.13, 0.82, 0.15], [x + 0.13, 1.16, 0.31], Ink::Flat(SAFE), BACK);
+            k.slab([x - 0.06, 1.08, 0.31], [x + 0.06, 1.1, 0.345], Ink::Flat(BLACK), BACK);
         }
         What::Switch(right) => {
             let x = if right { 0.8 } else { 0.2 };
