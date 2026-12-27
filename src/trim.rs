@@ -42,8 +42,9 @@ impl Ctx<'_> {
     }
 }
 
-/// Полоса вдоль стены: низ, верх, вынос в долях блока и слой.
-type Belt = (i32, i32, i32, L);
+/// Полоса вдоль стены: низ, верх, вынос внизу и вверху в долях блока и слой.
+/// Под узкой ступенькой тень видна только вблизи, где карта теней подробная, и на ходу она то пропадает, то появляется. Поэтому вместо ступенек у пояса скос.
+type Belt = (i32, i32, i32, i32, L);
 
 /// Какие пояса идут по этой клетке стены со стороны dir.
 fn belts(x: &Ctx, c: Cell, dir: usize) -> &'static [Belt] {
@@ -58,10 +59,10 @@ fn belts(x: &Ctx, c: Cell, dir: usize) -> &'static [Belt] {
         return if !full(x.get(up(f, -1))) {
             &[]
         } else if x.get(c) == B::Granite {
-            &[(0, 40, 4, L::Granite)]
+            &[(0, 40, 4, 4, L::Granite)]
         } else {
             // Выступает дальше досок и рустов, которые в него упираются.
-            &[(0, 26, 4, L::Concrete)]
+            &[(0, 26, 4, 4, L::Concrete)]
         };
     }
     let (above, next) = (up(c, 1), up(c, 2));
@@ -69,11 +70,11 @@ fn belts(x: &Ctx, c: Cell, dir: usize) -> &'static [Belt] {
     let b = x.get(c);
     let belt = b != x.get(above) && b != x.get(up(c, -1)) && full(x.get(above));
     match s {
-        Style::Stucco | Style::Brick if crown => &[(34, 46, 5, L::Trim), (46, 56, 10, L::Trim), (56, 64, 16, L::Trim)],
-        Style::Stucco | Style::Brick if c[1] == G + FLOOR || belt => &[(44, 52, 4, L::Trim), (52, 58, 8, L::Trim)],
-        Style::Plain | Style::Panel if crown => &[(48, 64, 6, L::Concrete)],
-        Style::Plain if belt => &[(50, 58, 5, L::Trim)],
-        Style::Wood if crown || c[1] == G + FLOOR => &[(40, 56, 3, L::Trim)],
+        Style::Stucco | Style::Brick if crown => &[(34, 55, 3, 16, L::Trim), (55, 64, 16, 16, L::Trim)],
+        Style::Stucco | Style::Brick if c[1] == G + FLOOR || belt => &[(44, 53, 2, 8, L::Trim), (53, 58, 8, 8, L::Trim)],
+        Style::Plain | Style::Panel if crown => &[(48, 64, 6, 6, L::Concrete)],
+        Style::Plain if belt => &[(50, 58, 5, 5, L::Trim)],
+        Style::Wood if crown || c[1] == G + FLOOR => &[(40, 56, 3, 3, L::Trim)],
         _ => &[],
     }
 }
@@ -92,11 +93,19 @@ fn belt(x: &Ctx, c: Cell, dir: usize, out: &mut Out) {
         let meets = full(x.get(add(side, d))) || wrap || belts(x, side, dir) == list;
         (e[axis] > 0, wrap, !meets)
     });
-    for &(y0, y1, w, layer) in list {
+    for (k, &(y0, y1, foot, w, layer)) in list.iter().enumerate() {
         let base = c.map(|v| v * Q);
+        if foot != w {
+            slant(out, base, dir, (y0, y1), (foot, w), layer, g, ends);
+            continue;
+        }
         let (mut lo, mut hi) = ([base[0], base[1] + y0, base[2]], [base[0] + Q, base[1] + y1, base[2] + Q]);
         if dir.is_multiple_of(2) { (lo[n], hi[n]) = (hi[n], hi[n] + w) } else { (lo[n], hi[n]) = (lo[n] - w, lo[n]) }
         let mut skip = vec![dir ^ 1];
+        // Низ закрыт скосом под ним.
+        if k > 0 && list[k - 1].1 == y0 && list[k - 1].3 == w {
+            skip.push(3);
+        }
         for (front, wrap, cap) in ends {
             if wrap {
                 if front { hi[axis] += w } else { lo[axis] -= w }
@@ -109,6 +118,39 @@ fn belt(x: &Ctx, c: Cell, dir: usize, out: &mut Out) {
             skip.push(3);
         }
         out.bar(lo, hi, axis, layer, g, &skip);
+    }
+}
+
+/// Скошенная часть пояса: внизу вынос foot, вверху head. ends — концы вдоль стены: в какую сторону, огибает ли угол, закрыт ли торцом.
+fn slant(out: &mut Out, base: Cell, dir: usize, (y0, y1): (i32, i32), (foot, head): (i32, i32), layer: L, g: Glow, ends: [(bool, bool, bool); 2]) {
+    let (n, axis) = (dir / 2, 2 - dir / 2);
+    let out_of = |w: i32| if dir.is_multiple_of(2) { base[n] + Q + w } else { base[n] - w };
+    // Точка на t вдоль стены, на высоте y и с выносом w.
+    let at = |t: i32, y: i32, w: i32| {
+        let mut p = [0; 3];
+        (p[axis], p[1], p[n]) = (t, base[1] + y, out_of(w));
+        p
+    };
+    let pair = |p: Cell| [p[(axis + 1) % 3], p[(axis + 2) % 3]];
+    let way = DIRS[dir];
+    let (low, high, wall) = (at(0, y0, foot), at(0, y1, head), at(0, y0, 0));
+    let ab = (base[axis], base[axis] + Q);
+    // Скос смотрит наружу и вниз.
+    out.edge(axis, ab, pair(low), pair(high), pair([way[0], -1, way[2]]), layer, g, 205);
+    out.edge(axis, ab, pair(wall), pair(low), pair([0, -1, 0]), layer, g, 150);
+    for (front, wrap, cap) in ends {
+        let (end, s) = if front { (base[axis] + Q, 1) } else { (base[axis], -1) };
+        let mut side = [0.0; 3];
+        side[axis] = s as f32;
+        if wrap {
+            // На угле две стороны сходятся по косой.
+            let p = [at(end, y0, foot), at(end, y1, head), at(end + s * head, y1, head), at(end + s * foot, y0, foot)].map(real);
+            out.facing(p, [way[0] as f32, -1.0, way[2] as f32], layer, g, 205);
+            let p = [at(end, y0, 0), at(end, y0, foot), at(end + s * foot, y0, foot), at(end + s * foot, y0, 0)].map(real);
+            out.facing(p, [0.0, -1.0, 0.0], layer, g, 150);
+        } else if cap {
+            out.facing([at(end, y0, 0), at(end, y0, foot), at(end, y1, head), at(end, y1, 0)].map(real), side, layer, g, 235);
+        }
     }
 }
 

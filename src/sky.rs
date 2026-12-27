@@ -211,7 +211,8 @@ fn shadows(quality: Res<Quality>, mut map: ResMut<DirectionalLightShadowMap>, mu
     beam.1.shadow_maps_enabled = quality.shadows().is_some();
     if let Some((size, far, steps)) = quality.shadows() {
         map.size = size;
-        let config = CascadeShadowConfigBuilder { num_cascades: steps, first_cascade_far_bound: 9.0, maximum_distance: far, ..default() };
+        // Ступени перекрываются наполовину: граница едет вместе с игроком, и мелкие тени на ней тают постепенно, а не пропадают рывком.
+        let config = CascadeShadowConfigBuilder { num_cascades: steps, first_cascade_far_bound: if size > 2048 { 14.0 } else { 9.0 }, overlap_proportion: 0.5, maximum_distance: far, ..default() };
         commands.entity(beam.0).insert(config.build());
     }
 }
