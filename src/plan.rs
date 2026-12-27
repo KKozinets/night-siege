@@ -1,6 +1,6 @@
 //! План города для карты: вид сверху, нарисованный с самих блоков мира, и места для названий улиц.
 //! Ничего не знает о городе заранее: улицы, вода и дома видны по тому, что стоит в каждом столбце.
-use citygen::City;
+use citygen::{City, Way};
 use world::{B, G, NX, NY, NZ};
 
 /// Точек картинки на блок.
@@ -21,6 +21,7 @@ const TREE: Rgb = [134.0, 143.0, 101.0];
 const WATER: Rgb = [121.0, 146.0, 154.0];
 const WALK: Rgb = [214.0, 203.0, 176.0];
 const ROAD: Rgb = [235.0, 226.0, 203.0];
+const TRACK: Rgb = [226.0, 211.0, 176.0];
 const RAIL: Rgb = [92.0, 82.0, 66.0];
 const HOUSE: Rgb = [146.0, 121.0, 97.0];
 const TOWER: Rgb = [104.0, 80.0, 62.0];
@@ -63,6 +64,8 @@ struct Column {
     level: u8,
     height: u8,
     tree: bool,
+    /// Грунтовая дорога. По блокам её не отличить от голой земли.
+    track: bool,
 }
 
 fn column(c: &City, x: i32, z: i32) -> Column {
@@ -73,12 +76,12 @@ fn column(c: &City, x: i32, z: i32) -> Column {
             let height = top.map_or(0, |t| t - y);
             // Настил над водой — мост.
             if g == Ground::Water && height > 0 {
-                return Column { ground: Ground::Walk, level: G as u8, height: 0, tree };
+                return Column { ground: Ground::Walk, level: G as u8, height: 0, tree, track: false };
             }
             if crop && height == 0 {
                 g = Ground::Field;
             }
-            return Column { ground: g, level: y as u8, height: height as u8, tree: tree && height == 0 };
+            return Column { ground: g, level: y as u8, height: height as u8, tree: tree && height == 0, track: false };
         }
         tree |= matches!(b, B::Leaves | B::Pine);
         crop |= b == B::Crop;
@@ -86,7 +89,7 @@ fn column(c: &City, x: i32, z: i32) -> Column {
             top = Some(y);
         }
     }
-    Column { ground: Ground::Yard, level: G as u8, height: 0, tree }
+    Column { ground: Ground::Yard, level: G as u8, height: 0, tree, track: false }
 }
 
 /// Ниже этого — машина, скамейка, куча: на плане остаётся земля.
@@ -159,17 +162,23 @@ fn step(a: f32, b: f32, x: f32) -> f32 {
 /// План города: RGBA по рядам, `SIDE` на `SIDE` точек. Север сверху, как на компасе партии.
 pub fn draw(c: &City) -> Vec<u8> {
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let mut all = vec![Column { ground: Ground::Yard, level: 0, height: 0, tree: false }; N * N];
+    let mut all = vec![Column { ground: Ground::Yard, level: 0, height: 0, tree: false, track: false }; N * N];
     std::thread::scope(|s| {
         let rows = N.div_ceil(cores);
         for (k, part) in all.chunks_mut(rows * N).enumerate() {
             s.spawn(move || part.iter_mut().enumerate().for_each(|(i, to)| *to = column(c, (i % N) as i32, (k * rows + i / N) as i32)));
         }
     });
+    for p in c.roads().iter().filter(|r| r.way == Way::Dirt).flat_map(|r| &r.line) {
+        let (x, z) = (p[0] as usize, p[1] as usize);
+        for i in (z.max(1) - 1..=z + 1).flat_map(|z| (x.max(1) - 1..=x + 1).map(move |x| z * N + x)) {
+            all[i].track = !matches!(all[i].ground, Ground::Road | Ground::Rail);
+        }
+    }
     let all = &all[..];
     let house = houses(all);
     let is = |g: Ground| move |c: &Column| c.ground == g;
-    let (grass, field, tree, water, walk, road, rail) = std::thread::scope(|s| {
+    let (grass, field, tree, water, walk, road, rail, track) = std::thread::scope(|s| {
         let jobs = [
             s.spawn(|| soft(all, is(Ground::Grass))),
             s.spawn(|| soft(all, is(Ground::Field))),
@@ -178,6 +187,7 @@ pub fn draw(c: &City) -> Vec<u8> {
             s.spawn(|| soft(all, |c| matches!(c.ground, Ground::Walk | Ground::Road))),
             s.spawn(|| soft(all, is(Ground::Road))),
             s.spawn(|| soft(all, is(Ground::Rail))),
+            s.spawn(|| soft(all, |c| c.track)),
         ];
         jobs.map(|j| j.join().expect("план города")).into()
     });
@@ -203,6 +213,10 @@ pub fn draw(c: &City) -> Vec<u8> {
         k = mix(k, LINE, (1.0 - (wet - 0.5).abs() * 5.0).max(0.0) * 0.45);
         k = k.map(|v| v * sun);
         k = mix(k, WALK, on(&walk));
+        // Просёлок виден и под деревьями: светлая полоса с тонким краем.
+        let dirt = between(&track, x, z);
+        k = mix(k, LINE, (1.0 - (dirt - 0.42).abs() * 5.0).max(0.0) * 0.2);
+        k = mix(k, TRACK, step(0.4, 0.65, dirt));
         let drive = between(&road, x, z);
         k = mix(k, LINE, (1.0 - (drive - 0.42).abs() * 5.0).max(0.0) * 0.22);
         k = mix(k, ROAD, step(0.4, 0.65, drive));

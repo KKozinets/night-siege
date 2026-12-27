@@ -9,6 +9,7 @@
 //! `forms` и `towers` — дома непривычной формы, `sights` и `landmarks` ставят приметные места и занимают дворы,
 //! `civic` ставит вокзал, банк и другие особенные здания (чертежи в `station`, `trade` и `rare`),
 //! `autos` расставляет брошенные машины, `army` строит за городом войсковую часть, `field` её лётное поле с самолётом, `parks` разбивает парки и ставит всё, что вдоль улиц, `stories` раздаёт домам истории,
+//! `lanes` кладёт дороги от деревень в город и между ними,
 //! `events` ставит следы катастрофы, `clues` пишет истории, которые ведут из дома в дом, тексты лежат в `tales` и `letters`,
 //! `entries` добавляет домам вторые входы по счёту из `exits`, `halls` ставит мебель в пустые холлы и коридоры, `signs` раздаёт адреса и развешивает таблички, вывески и надписи, `locks` запирает двери и готовит места для ключей, `check` проверяет, что до всего можно добраться.
 mod army;
@@ -34,6 +35,7 @@ mod halls;
 mod houses;
 mod landmarks;
 mod learn;
+mod lanes;
 mod letters;
 mod locks;
 mod lots;
@@ -72,9 +74,10 @@ pub use locks::{Hiding, Locked};
 pub use rooms::{Role, Taste};
 pub use sense::oddities;
 pub use scenes::{SCENES, Scene};
+pub use lanes::{Exit, village_exits};
 pub use signs::{SHOPS, Trade};
 pub use roads::{Bridge, Road, Streets, WAYS, Way, streets};
 
 /// Версия генератора города. Поднимай, когда меняются эталоны в crates/citygen/tests/world.rs: тогда игрок
 /// со старой сборкой и старое сохранение получат понятный отказ сразу, а не после постройки мира.
-pub const GEN: u32 = 12;
+pub const GEN: u32 = 13;

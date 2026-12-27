@@ -254,6 +254,9 @@ impl Prints {
             let paint = title_paint(&w);
             s.sign(&mut p, w, (long, high), paint);
         }
+        for (_, w) in words(|f| matches!(f, Fitting::Village(_))) {
+            s.sign(&mut p, w, (5, 1), (CREAM, DARK));
+        }
         for (_, w) in words(|f| matches!(f, Fitting::Scrawl(..))) {
             s.scrawl(&mut p, w, 72.0 * scale);
         }
@@ -411,6 +414,10 @@ fn build(city: &City, p: &Prints, (bh, ph): (f32, f32)) -> Meshes {
                 let list = [(PLATE.x - NUMBER, at(&p.streets[street], bh)), (NUMBER, at(&p.numbers[no], bh))];
                 let y = if on_ledge(city, c, face, 2) { LEDGE } else { 0.04 };
                 slab(boards, foot(2, y), normal, PLATE, 0.1, &list, tin, light);
+            }
+            Fitting::Village(_) => {
+                let size = board(5, 1);
+                slab(boards, foot(5, (1.0 - size.y) / 2.0), normal, size, 0.08, &[(size.x, at(&p.signs[&(words, 5, 1)], bh))], tin, light);
             }
             Fitting::Shop(_, long) | Fitting::Title(_, long, _) => {
                 let high = if let Fitting::Title(_, _, h) = f { h } else { 1 };

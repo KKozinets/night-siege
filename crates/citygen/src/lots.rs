@@ -181,7 +181,9 @@ impl City {
     }
     fn back_shed(&mut self, l: &Lot, wall: B) {
         let s = l.p.rect((l.w - 5, l.d - 5), (l.w - 2, l.d - 2));
-        if l.d - l.house.z1 - 3 >= 4 && (s.z0..=s.z1).all(|z| (s.x0..=s.x1).all(|x| self.w.get([x, G + 1, z]).pass() && self.w.get([x, G + 3, z]) == B::Air)) {
+        // Перед дверью может стоять машина.
+        let step = l.p.at(l.w - 3, l.d - 6);
+        if self.w.get([step.0, G + 1, step.1]).pass() && l.d - l.house.z1 - 3 >= 4 && (s.z0..=s.z1).all(|z| (s.x0..=s.x1).all(|x| self.w.get([x, G + 1, z]).pass() && self.w.get([x, G + 3, z]) == B::Air)) {
             self.shed(s, l.face, wall, Kind::Yard);
         }
     }

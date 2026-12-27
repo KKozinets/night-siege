@@ -252,6 +252,8 @@ impl City {
         let wards: Vec<Rect> = self.places.iter().filter(|p| p.kind == Kind::Hospital).map(|p| p.r).collect();
         let light = |b: B| matches!(b, B::Air | B::Bench | B::Bin | B::Flowers | B::Crop | B::Hedge);
         let mut best: Option<(i32, Rect, u8)> = None;
+        // Дороги из деревень: лагерь поперёк такой её запрёт.
+        let lanes: Vec<(i32, i32)> = self.plan.roads.iter().filter(|r| r.way == Way::Dirt).flat_map(|r| r.line.iter()).map(|p| (p[0] as i32, p[1] as i32)).collect();
         let (lo, hi) = (self.size.lo() + 4, self.size.hi() - 24);
         for z in (lo..hi).step_by(2) {
             for x in (lo..hi).step_by(2) {
@@ -272,6 +274,7 @@ impl City {
                     if (r.z0 - 1..=r.z1 + 1).all(|z| (r.x0 - 1..=r.x1 + 1).all(|x| clear(x, z) && !self.pitted(x, z)))
                         && (r.z0 - 1..=r.z1 + 1).all(|z| (r.x0 - 1..=r.x1 + 1).all(|x| r.has(x, z) || self.w.stand([x, G + 1, z])))
                         && (r.z0..=r.z1).step_by(3).all(|z| (r.x0..=r.x1).step_by(3).all(|x| !self.by_door(x, G + 1, z, 3)))
+                        && !lanes.iter().any(|l| (r.x0 - 3..=r.x1 + 3).contains(&l.0) && (r.z0 - 3..=r.z1 + 3).contains(&l.1))
                     {
                         best = Some((cost, r, face));
                     }

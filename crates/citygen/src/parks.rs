@@ -444,7 +444,8 @@ impl City {
         }
         // Ряд поперёк дороги: из двух направлений берём то, где он целиком на асфальте.
         let ways: Vec<Vec<(i32, i32)>> = (0..2).map(|k| blocks.iter().skip(k).step_by(2).copied().collect()).collect();
-        let road = |c: &City, (x, z): (i32, i32)| c.roomy(x, z, 0) && matches!(c.plan.part(x, z), Part::Walk | Part::Axis | Part::Road) && !c.wet(x, z, 3);
+        // Пол автобуса тоже свободен, но блоки внутрь не ставят.
+        let road = |c: &City, (x, z): (i32, i32)| c.w.get([x, G, z]) != B::Lino && c.roomy(x, z, 0) && matches!(c.plan.part(x, z), Part::Walk | Part::Axis | Part::Road) && !c.wet(x, z, 3);
         let Some(row) = ways.into_iter().find(|w| w.iter().filter(|&&c| road(self, c)).count() >= 6) else { return false };
         for &(x, z) in row.iter().filter(|&&c| road(self, c)).collect::<Vec<_>>() {
             self.w.put(x, G + 1, z, B::Concrete);

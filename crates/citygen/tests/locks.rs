@@ -39,12 +39,15 @@ fn flats_come_in_every_state() {
         let inside = |d: &Cell| SIDES.iter().map(|(x, z)| [d[0] + x, d[1], d[2] + z]).collect::<Vec<_>>();
         let mut n: BTreeMap<&str, usize> = BTreeMap::new();
         for d in c.flats.keys() {
+            // Вода бывает и за запертой дверью.
+            let wet = inside(d).iter().any(|a| c.w.get(*a) == B::Puddle);
+            *n.entry("затоплена").or_insert(0) += usize::from(wet);
             let state = match c.w.get(*d) {
                 B::SteelLocked | B::Steel => "железная",
                 B::Boards => "заколочена",
                 B::Locked => "заперта",
                 _ if inside(d).iter().any(|a| c.w.get(*a) == B::Prop) => "подпёрта",
-                _ if inside(d).iter().any(|a| c.w.get(*a) == B::Puddle) => "затоплена",
+                _ if wet => continue,
                 _ => "открыта",
             };
             *n.entry(state).or_insert(0) += 1;

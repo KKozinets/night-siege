@@ -6,6 +6,7 @@
 //! `,` окно раздачи, `-` перила, `|` прилавок до пояса, `>` `<` `^` `_` ступени вверх вправо, влево, к улице и от неё.
 //! Большая буква — имя комнаты: чем её обставить, говорит `Use`. Малые буквы — вещи на своих местах (`thing`).
 //! Стены общие для всех городов, а обстановка, назначение части комнат, отделка и зеркало у каждого здания свои.
+use crate::autos::{Auto, Model, State};
 use crate::city::*;
 use crate::houses::*;
 use crate::rooms::*;
@@ -433,6 +434,29 @@ impl City {
             }
             self.equip(p, y, &rm, what, d.kind);
             self.theme = Theme::Plain;
+        }
+        // После мебели и своими числами: остальной город от машины не меняется.
+        for (u, v) in g.all().filter(|c| g.at(c.0, c.1) == '6') {
+            self.garaged(p, (u, v), d.kind);
+        }
+    }
+
+    /// Служебная машина в гараже, багажником к стене: от клетки чертежа четыре вправо и две вглубь.
+    fn garaged(&mut self, p: Pen, (u, v): (i32, i32), kind: Kind) {
+        let r = p.rect((u, v), (u + 3, v + 1));
+        let nose = p.at(u, v);
+        // Что стояло на её месте и вплотную, вынесли.
+        for z in r.z0 - 1..=r.z1 + 1 {
+            for x in r.x0 - 1..=r.x1 + 1 {
+                (1..4).for_each(|h| self.w.put(x, G + h, z, B::Air));
+                self.boxes.retain(|b| b.0 != [x, G + 1, z]);
+            }
+        }
+        let along = r.d() > r.w();
+        let state = self.apart(r.x0, r.z0, |c| c.r.pick(&[State::Whole, State::DoorOpen, State::Stripped]));
+        let car = Auto { at: [r.x0, G + 1, r.z0], model: Model::Police, state, paint: 4, along, flip: if along { nose.1 == r.z0 } else { nose.0 == r.x0 }, yaw: 0 };
+        if let Some(t) = self.stand_auto(car, true) {
+            self.boxes.push((t, kind, self.theme));
         }
     }
 

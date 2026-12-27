@@ -318,11 +318,11 @@ APK, который встанет поверх игры на телефоне, 
 
 **Недоделано, по темам:**
 
-- [left/check.md](left/check.md) — обысканный шкаф у второго игрока не повторён, весь сюжет ботами и баланс вдвоём не измерены;
-- [left/city.md](left/city.md) — здания, дороги из деревень, мусоропровод;
+- [left/check.md](left/check.md) — обысканный шкаф у второго игрока не повторён, сюжет ботами по сети не пройден;
+- [left/city.md](left/city.md) — здания;
 - [left/flats.md](left/flats.md) — мебель на «Низком» и телефоне, предметы без стиля;
 - [left/hands.md](left/hands.md) — руки, прицел, движения, лепка зомби;
-- [left/client.md](left/client.md) — следы, лужи на «Ультра», машины;
+- [left/client.md](left/client.md) — следы, дым, рывки на бегу;
 - [left/net.md](left/net.md) — игра через интернет и сохранение на ходу;
 - [left/report.md](left/report.md) — отчёт об ошибке;
 - [left/cells.md](left/cells.md), [left/steps.md](left/steps.md), [left/ray.md](left/ray.md), [left/air.md](left/air.md), [left/far.md](left/far.md), [left/art.md](left/art.md), [left/look.md](left/look.md), [left/fast.md](left/fast.md) — прежние списки: ячейки, шаги, лучи, небо, даль, материалы, скорость.
@@ -340,7 +340,6 @@ APK, который встанет поверх игры на телефоне, 
 | `claude/wip-build-speed` | `e0f6839` | Ускорение сборки: `lto = "thin"` сокращает самый долгий шаг с 13 минут до 7. Не известно, останется ли APK меньше 30 МБ. Числа и шаги — в её `docs/build-speed.md`, замеры — [51362550572](https://github.com/KKozinets/night-siege/actions/runs/51362550572) и [51356946329](https://github.com/KKozinets/night-siege/actions/runs/51356946329) |
 | `claude/wip-mali-check` | `dc0b0ce` | Стенд со сломанным нарочно драйвером, в игру не вливать |
 | `claude/siege-relief-vvnbc1` | `0978f5a` | Холмы и овраги, черновик. Меняет все города, старые партии не откроются |
-| `claude/siege-villages-oy23ld` | `675cdf2` | Дороги из деревень в город. На новом городе на сиде 11 не сходятся у двух деревень, см. `left/city.md` |
 | `claude/siege-lang-0m9p0c` | `39254ac` | Тексты в отдельных файлах, готова первая часть. С `main` расходится в 35 файлах |
 | `claude/siege-smooth-akrmhy` | `b5f104a` | Плавные формы домов, на паузе. Земля и берега влиты |
 | `claude/siege-finale-3i9a8z-wip` | `e466cf8` | Черновик начала финальной сцены. Не сверяли, есть ли в нём то, чего нет в `main` |

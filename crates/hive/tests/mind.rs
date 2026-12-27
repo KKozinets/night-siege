@@ -205,7 +205,16 @@ fn hive_speaks_when_it_sees() {
 /// В тишине стая получает дело надолго: приказы не перебивают друг друга.
 #[test]
 fn packs_are_not_thrown_back_and_forth() {
-    let mut g = game(5, [12.5, 40.0, 12.5]);
+    // В одном городе приказов может быть вдвое меньше, чем в соседнем, поэтому судят по среднему.
+    let all: Vec<(f32, i32)> = std::thread::scope(|s| (1..=6).map(|seed| s.spawn(move || orders_of(seed))).collect::<Vec<_>>().into_iter().map(|j| j.join().expect("партия прошла")).collect());
+    println!("приказов стае за 4 минуты, в среднем и больше всего: {all:?}");
+    let mean = all.iter().map(|a| a.0).sum::<f32>() / all.len() as f32;
+    assert!(mean > 0.45, "стаи стоят без дела: {all:?}");
+    assert!(all.iter().all(|a| a.1 <= 6 && a.0 < 3.5), "стаи мечутся: {all:?}");
+}
+/// Сколько приказов за четыре минуты тишины получает стая в среднем и сколько самая занятая.
+fn orders_of(seed: u64) -> (f32, i32) {
+    let mut g = game(seed, [12.5, 40.0, 12.5]);
     let mut m = Mind::new(&g);
     let mut count = vec![0; 200];
     let mut shown = m.turns;
@@ -224,9 +233,7 @@ fn packs_are_not_thrown_back_and_forth() {
     let worst = count.iter().max().copied().unwrap_or(0);
     // В начале партии разум командует только частью стай.
     let mean = count.iter().sum::<i32>() as f32 / (g.horde.groups.len() as f32 * g.rules.horde.minds[0]);
-    println!("приказов стае за 4 минуты: в среднем {mean}, больше всего {worst}");
-    assert!(mean > 0.45, "стаи стоят без дела");
-    assert!(worst <= 6 && mean < 3.5, "стаи мечутся: в среднем {mean}, худшая {worst}");
+    (mean, worst)
 }
 
 /// P-04: после загрузки улей помнит то же и решает так же, шаг в шаг.

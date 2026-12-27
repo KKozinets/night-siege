@@ -116,9 +116,9 @@ fn rain_and_thunder_cover_sounds() {
     g.c.w.set([400, Y + 5, 400], B::Concrete);
     assert!(g.hush(SPOT, true) > steps + 0.1);
 
-    // С какого расстояния тело слышит топот на улице.
+    // С какого расстояния тело слышит топот на улице. Тело отходит по прямой, стен на ней нет.
     let start = mid(g.nav.cells[g.nav.snap(g.c.start).unwrap() as usize]);
-    let at = g.nav.cells.iter().copied().find(|c| c[1] == G + 1 && g.links[g.nav.at(*c).unwrap() as usize] < 200 && open_sky(&g.c.w, *c) && dist(mid(*c), start) > 10.0).map(mid).unwrap();
+    let at = g.nav.cells.iter().copied().find(|c| c[1] == G + 1 && g.links[g.nav.at(*c).unwrap() as usize] < 200 && open_sky(&g.c.w, *c) && dist(mid(*c), start) > 10.0 && (1..=30).all(|d| g.nav.at([c[0] + d, c[1], c[2]]).is_some() && open_sky(&g.c.w, [c[0] + d, c[1], c[2]]))).map(mid).unwrap();
     let mut hears = |air: Air| {
         hold(&mut g, Sky::Rain, air);
         (1..60).take_while(|d| {
