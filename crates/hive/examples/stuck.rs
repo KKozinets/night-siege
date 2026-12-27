@@ -46,7 +46,8 @@ fn main() {
             g.step(DT, &[]);
             all.push(t.elapsed().as_secs_f32() * 1e3);
             chase += g.horde.hunted();
-            (g.events.clear(), g.fx.clear());
+            g.events.clear();
+            g.fx.clear();
         }
         let mean = all.iter().sum::<f32>() / all.len() as f32;
         all.sort_by(f32::total_cmp);
