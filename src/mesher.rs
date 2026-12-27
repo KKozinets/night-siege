@@ -1164,6 +1164,24 @@ fn bow([x, z]: [i32; 2], y: f32) -> [f32; 2] {
     let (a, b) = ((h & 255) as f32 / 40.0, (h >> 8 & 255) as f32 / 40.0);
     [((y * 0.42 + a).sin() + 0.4 * (y * 1.1 + b).sin()) * 0.075, ((y * 0.37 + b).sin() + 0.4 * (y * 1.3 + a).sin()) * 0.075]
 }
+/// Можно ли протянуть ветку от a до b (в координатах мира), не задев стену, окно или дверь.
+fn open_way(r: &Region, a: V3, b: V3) -> bool {
+    // Самая тонкая преграда занимает клетку, шаг втрое мельче её не перескочит.
+    let n = (dist(a, b) / 0.3).ceil().max(1.0);
+    (0..=n as i32).all(|k| {
+        !bars(r, std::array::from_fn(|i| (a[i] + (b[i] - a[i]) * k as f32 / n).floor() as i32))
+    })
+}
+/// Часть дома, за которую ветка не заходит. Земля и ствол дерева не в счёт.
+fn bars(r: &Region, c: Cell) -> bool {
+    match r.get(c) {
+        B::Grass | B::Dirt | B::Sand | B::Moss | B::Snow | B::Gravel | B::Hedge => false,
+        // Ствол стоит столбом, а в стене избы брёвна лежат рядами.
+        B::Log => DIRS.iter().filter(|d| d[1] == 0 && r.get(add(c, **d)) == B::Log).count() > 0,
+        b => full(b) || b.door() || matches!(b, B::Glass | B::Grate | B::Planks | B::Sash),
+    }
+}
+
 /// Ветки одной клетки кроны: свет на них общий, от всей кроны. На «Подробных» моделях веток больше, и они мельче.
 fn boughs(r: &Region, c: Cell, o: V3, tree: Option<&Tree>, pine: bool, inner: bool, (sky, lamp): (u8, u8), rnd: &mut Rng, m: &mut ChunkMesh) {
     let tau = std::f32::consts::TAU;
@@ -1203,11 +1221,14 @@ fn boughs(r: &Region, c: Cell, o: V3, tree: Option<&Tree>, pine: bool, inner: bo
             o[i] + 0.5 + (rnd.f() - 0.5) * if lush { 1.0 } else { 0.7 } + n[i] * push * wide * (1.0 - deep)
         });
         let mid = tree.map_or(mid, |t| { let p = t.warp(std::array::from_fn(|i| mid[i] - o[i] + c[i] as f32)); std::array::from_fn(|i| p[i] + o[i] - c[i] as f32) });
-        // Широкая крона у дома не лезет сквозь стену.
-        if lush && full(r.get(std::array::from_fn(|i| c[i] + (mid[i] - o[i]).floor() as i32))) {
+        // Ветка у дома не лезет сквозь стену и окно: сначала становится короче, а если и так не помещается, её нет.
+        let spread = |k: f32| [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(s, t)| -> V3 { std::array::from_fn(|i| mid[i] + (side[i] * s + up[i] * t) * k) });
+        let local = |q: V3| -> V3 { std::array::from_fn(|i| q[i] - o[i] + c[i] as f32) };
+        let heart = c.map(|v| v as f32 + 0.5);
+        if !open_way(r, heart, local(mid)) {
             continue;
         }
-        let p = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(s, t)| -> V3 { std::array::from_fn(|i| mid[i] + side[i] * s + up[i] * t) });
+        let Some(p) = [1.0, 0.6, 0.35].into_iter().map(spread).find(|p| p.iter().all(|q| open_way(r, local(mid), local(*q)))) else { continue };
         let own = 0.86 + 0.14 * rnd.f();
         let normal = p.map(|q| {
             let v: V3 = std::array::from_fn(|i| n[i] + (q[i] - mid[i]) / w * if lush { 0.7 } else { 0.42 });
@@ -1699,6 +1720,27 @@ pub(crate) mod tests {
             assert_eq!(far[0].1[k].pos, near[0].1[k].pos);
         }
         assert!(near[0].1.iter().chain([&near[0].0]).flat_map(|b| &b.pos).all(|p| p[1] < 9.0 + crate::chunks::TALL - 0.06));
+    }
+
+    /// Крона вплотную к стене с окном не выходит в комнату за ней, а с другой стороны ветки есть.
+    #[test]
+    fn branches_stay_outside() {
+        for wall in [B::Brick, B::Glass, B::Log] {
+            let tree = |c: Cell| match c {
+                [8, 9..=12, 8] => B::Log,
+                [5..=11, 13..=17, 5..=11] => B::Leaves,
+                [12, 9..=20, _] => wall,
+                [_, ..=8, _] => B::Dirt,
+                _ => B::Air,
+            };
+            for models in [false, true] {
+                let m = build(&Region { models, ..region(tree) }, Detail::Fine, Trim::None, true);
+                let far = |level: usize| m[level].cut.pos.iter().map(|p| p[0]).fold(0.0, f32::max);
+                let most = (0..m.len()).map(far).fold(0.0, f32::max);
+                assert!(m.iter().map(|m| m.cut.pos.len()).sum::<usize>() > 200);
+                assert!(most <= 12.01, "{wall:?}, модели {models}: ветка дошла до {most}");
+            }
+        }
     }
 
     /// Столб 0,0 с запасом: блоки задаёт f по координатам мира.

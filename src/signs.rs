@@ -374,6 +374,8 @@ fn slab(b: &mut Buf, foot: Vec3, out: Vec3, size: Vec2, deep: f32, face: &[(f32,
         b.quad(mid + right * (x + w / 2.0) + out * deep, right * w / 2.0, Vec3::Y * size.y / 2.0, uv, white);
         x += w;
     }
+    // Доска бывает выше парапета или шире стены, и тогда её видно сзади.
+    b.quad(mid, -right * size.x / 2.0, Vec3::Y * size.y / 2.0, tin, white);
     for s in [-1.0, 1.0] {
         b.quad(mid + right * s * size.x / 2.0 + out * deep / 2.0, -out * s * deep / 2.0, Vec3::Y * size.y / 2.0, tin, white);
         b.quad(mid + Vec3::Y * s * size.y / 2.0 + out * deep / 2.0, right * size.x / 2.0, -out * s * deep / 2.0, tin, white);
@@ -407,12 +409,13 @@ fn build(city: &City, p: &Prints, (bh, ph): (f32, f32)) -> Meshes {
             Fitting::Plate(_) => {
                 let Some((street, no)) = words.split_once('\n') else { continue };
                 let list = [(PLATE.x - NUMBER, at(&p.streets[street], bh)), (NUMBER, at(&p.numbers[no], bh))];
-                slab(boards, foot(2, 0.04), normal, PLATE, 0.1, &list, tin, light);
+                let y = if on_ledge(city, c, face, 2) { LEDGE } else { 0.04 };
+                slab(boards, foot(2, y), normal, PLATE, 0.1, &list, tin, light);
             }
             Fitting::Shop(_, long) | Fitting::Title(_, long, _) => {
                 let high = if let Fitting::Title(_, _, h) = f { h } else { 1 };
                 let size = board(long, high);
-                let y = (f32::from(high) - size.y) / 2.0;
+                let y = if high == 1 && on_ledge(city, c, face, long) { LEDGE } else { (f32::from(high) - size.y) / 2.0 };
                 slab(boards, foot(long, y), normal, size, 0.22, &[(size.x, at(&p.signs[&(words, long, high)], bh))], tin, light);
             }
             Fitting::Scrawl(n, _) => {
@@ -427,6 +430,17 @@ fn build(city: &City, p: &Prints, (bh, ph): (f32, f32)) -> Meshes {
     }
     out.retain(|_, b| b.iter().any(|b| !b.index.is_empty()));
     out
+}
+/// Низ тонкой плиты балкона и козырька в её клетке, см. `relief::plate`.
+const LEDGE: f32 = 0.75;
+/// Висит ли доска на краю плиты, а не на стене: под плитой и над ней кладки нет.
+fn on_ledge(city: &City, c: Cell, face: u8, long: u8) -> bool {
+    let normal = [Vec3::NEG_Z, Vec3::Z, Vec3::NEG_X, Vec3::X][face as usize];
+    let [x, y, z] = behind(c, normal);
+    (0..i32::from(long)).any(|k| {
+        let (x, z) = if face < 2 { (x + k, z) } else { (x, z + k) };
+        city.w.get([x, y - 1, z]) == B::Air && !crate::blocks::full(city.w.get([x, y + 1, z]))
+    })
 }
 /// Клетка стены за клеткой перед ней.
 fn behind(c: Cell, n: Vec3) -> Cell {
@@ -511,6 +525,40 @@ mod tests {
             let ink = (r[1]..r[3]).flat_map(|y| (r[0]..r[2]).map(move |x| (x, y))).filter(|(x, y)| p.boards.dots[y * WIDE + x][0] > 200).count();
             assert!(ink > 30, "пусто: {name}");
         }
+    }
+
+    /// У доски есть все шесть сторон, и каждая смотрит наружу.
+    #[test]
+    fn boards_are_closed() {
+        let mut b = Buf::default();
+        slab(&mut b, Vec3::ZERO, Vec3::X, Vec2::new(4.0, 1.0), 0.2, &[(4.0, [0.0; 4])], [0.0; 4], 1.0);
+        let mid = Vec3::new(0.1, 0.5, 0.0);
+        let mut seen = vec![];
+        for q in b.index.chunks(6) {
+            let p = |i: usize| Vec3::from(b.pos[q[i] as usize]);
+            let n = (p(1) - p(0)).cross(p(2) - p(0)).normalize();
+            assert!((p(0) - mid).dot(n) > 0.0, "сторона {n} вывернута");
+            seen.push(n.round().as_ivec3().to_array());
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), 6);
+    }
+
+    /// Табличка на краю балкона держится за плиту, а не висит под ней в воздухе.
+    #[test]
+    fn boards_touch_the_ledge() {
+        let city = City::new(309662);
+        let on = |f: &Fitting, at, face| match *f {
+            Fitting::Plate(_) => on_ledge(&city, at, face, 2),
+            Fitting::Shop(_, long) | Fitting::Title(_, long, 1) => on_ledge(&city, at, face, long),
+            _ => false,
+        };
+        let n = city.fittings.iter().filter(|(f, at, face)| on(f, *at, *face)).count();
+        let plates = city.fittings.iter().filter(|f| matches!(f.0, Fitting::Plate(_))).count();
+        assert!(n > 5 && n < plates / 3, "на плитах {n}, табличек всего {plates}");
+        // Табличка дома «Зелёная, 1» из отчёта об ошибке.
+        assert!(on_ledge(&city, [565, 12, 252], 3, 2));
     }
 
     #[test]
