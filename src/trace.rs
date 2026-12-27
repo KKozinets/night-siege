@@ -277,7 +277,7 @@ pub struct Rays {
     facts: Option<Vec<Vec4>>,
     last: Option<(SkyParams, Vec4)>,
     /// Какие слои карты облаков показывать и куда их снесло: по ним ложатся тени облаков.
-    drift: [Vec4; 3],
+    drift: [Vec4; 6],
     /// Небо последнего кадра без молнии.
     calm: Option<(SkyParams, Vec4)>,
     /// Который раз свет собирают заново и какой из них уже собран.
@@ -445,9 +445,9 @@ struct Mirror;
 struct Mail {
     out: Vec<Patch>,
     facts: Option<Vec<Vec4>>,
-    sky: Option<[Vec4; 12]>,
-    /// Сетка, таблица, отражённый свет, краски блоков.
-    images: Option<[Handle<Image>; 4]>,
+    sky: Option<[Vec4; 15]>,
+    /// Сетка, таблица, отражённый свет, краски блоков, карта облаков.
+    images: Option<[Handle<Image>; 5]>,
     /// Который раз собирать свет, с какого среза и кому сказать, что собран. 0 — не собирать.
     epoch: u32,
     seen: u32,
@@ -466,9 +466,9 @@ struct Mail {
 }
 
 fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
-    let colors = main.get_resource::<Looks>().map(|l| l.colors.clone());
+    let colors = main.get_resource::<Looks>().map(|l| l.colors.clone()).zip(main.get_resource::<Fabric>().map(|f| f.clouds.clone()));
     let Some(mut r) = main.get_resource_mut::<Rays>() else { return };
-    let images = r.images.clone().zip(colors).map(|([a, b, c], d)| [a, b, c, d]);
+    let images = r.images.clone().zip(colors).map(|([a, b, c], (d, e))| [a, b, c, d, e]);
     if images != mail.images {
         *mail = Mail { images, ..default() };
     }
@@ -489,7 +489,7 @@ fn pull(mut main: ResMut<MainWorld>, mut mail: ResMut<Mail>) {
         let [a, b, c, d, e, f] = s.rows();
         // Пока отражённый свет этой партии не собран целиком, блоки рисуются без него.
         let lit = r.first > 0 && r.lit.load(Ordering::Relaxed) >= r.first;
-        mail.sky = Some([a, b, c, d, e, f, *air, Vec4::splat(f32::from(u8::from(lit))), r.here.as_vec3().extend(f32::from(u8::from(r.laps() > 0))), r.drift[0], r.drift[1], r.drift[2]]);
+        mail.sky = Some([a, b, c, d, e, f, *air, Vec4::splat(f32::from(u8::from(lit))), r.here.as_vec3().extend(f32::from(u8::from(r.laps() > 0))), r.drift[0], r.drift[1], r.drift[2], r.drift[3], r.drift[4], r.drift[5]]);
     }
 }
 fn bytes(v: &[Vec4]) -> Vec<u8> {
@@ -557,6 +557,7 @@ fn init(mut commands: Commands, views: Res<MeshPipelineViewLayouts>, device: Res
                 (3, kind::uniform_buffer::<[Vec4; 3]>(false)),
                 (100, kind::texture_2d_array(TextureSampleType::Float { filterable: true })),
                 (101, kind::sampler(SamplerBindingType::Filtering)),
+                (108, kind::texture_2d_array(TextureSampleType::Float { filterable: true })),
                 (120, kind::texture_3d(TextureSampleType::Uint)),
                 (121, kind::texture_2d(TextureSampleType::Float { filterable: false })),
                 (122, kind::texture_3d(TextureSampleType::Float { filterable: true })),
@@ -631,7 +632,7 @@ fn prepare(mut commands: Commands, cache: Res<PipelineCache>, mut all: ResMut<Sp
 fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves), With<Mirror>>, mut mail: ResMut<Mail>, images: Res<RenderAssets<GpuImage>>, cache: Res<PipelineCache>, wet: Res<Wet>, mut ctx: RenderContext) {
     let (target, group, pipelines, Halves([rays, soft])) = view.into_inner();
     let [Some(gloss), Some(stretch), Some(last), Some(glow), Some(near)] = pipelines.0.map(|id| cache.get_render_pipeline(id)) else { return };
-    let Some([Some(cells), Some(facts), Some(light), Some(colors)]) = mail.images.as_ref().map(|i| i.each_ref().map(|h| images.get(h))) else { return };
+    let Some([Some(cells), Some(facts), Some(light), Some(colors), Some(clouds)]) = mail.images.as_ref().map(|i| i.each_ref().map(|h| images.get(h))) else { return };
     let post = target.post_process_write();
     let notes = ctx.diagnostic_recorder();
     let notes = notes.as_deref();
@@ -649,7 +650,7 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
             let own = ctx.render_device().create_bind_group(
                 "glow",
                 &cache.get_bind_group_layout(&wet.layout),
-                &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, &soft.default_view), (3, turn.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view), (122, &wet.none))),
+                &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, &soft.default_view), (3, turn.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (108, &clouds.texture_view), (120, &cells.texture_view), (121, &facts.texture_view), (122, &wet.none))),
             );
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("glow"),
@@ -691,7 +692,7 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
             let own = ctx.render_device().create_bind_group(
                 "near",
                 &cache.get_bind_group_layout(&wet.layout),
-                &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, &soft.default_view), (3, turn.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view), (122, &light.texture_view))),
+                &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, &soft.default_view), (3, turn.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (108, &clouds.texture_view), (120, &cells.texture_view), (121, &facts.texture_view), (122, &light.texture_view))),
             );
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("near"),
@@ -724,7 +725,7 @@ fn draw(view: ViewQuery<(&ViewTarget, &MeshViewBindGroup, &WetPipelines, &Halves
         let own = ctx.render_device().create_bind_group(
             "wet",
             &cache.get_bind_group_layout(&wet.layout),
-            &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, from), (3, plain.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (120, &cells.texture_view), (121, &facts.texture_view), (122, &wet.none))),
+            &BindGroupEntries::with_indices(((0, post.source), (1, &wet.sampler), (2, from), (3, plain.as_entire_binding()), (100, &colors.texture_view), (101, &colors.sampler), (108, &clouds.texture_view), (120, &cells.texture_view), (121, &facts.texture_view), (122, &wet.none))),
         );
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("wet"),

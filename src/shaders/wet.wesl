@@ -96,7 +96,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let pool = 1.0 - was.a / 0.3;
     let air = air_now();
     if air.z > 0.0 && far < 30.0 {
-        let slope = rings(p.xz, globals.time, air.z, 2) * 0.10 * (1.0 - smoothstep(10.0, 30.0, far));
+        let slope = rings(p.xz, globals.time, air.z, 2) * 0.30 * (1.0 - smoothstep(10.0, 30.0, far));
         n = normalize(n + vec3(-slope.x, 0.0, -slope.y));
     }
     // Вода на тёмном асфальте: зеркало заметнее, чем у глубокой воды, и под ногами.

@@ -23,6 +23,8 @@ pub enum Stuff {
     Face,
     Dead,
     Hair,
+    /// Ткань на живом: без грязи и глубоких заломов, которые шейдер рисует на мертвецах.
+    Neat,
 }
 
 /// Краска точки: цвет в линейном пространстве, вещество, шероховатость.
@@ -36,7 +38,7 @@ impl Ink {
     pub const fn new(color: [f32; 3], stuff: Stuff) -> Self {
         let rough = match stuff {
             Stuff::Paint => 0.62,
-            Stuff::Cloth => 0.95,
+            Stuff::Cloth | Stuff::Neat => 0.95,
             Stuff::Flesh => 0.6,
             Stuff::Steel => 0.38,
             Stuff::Wood => 0.68,

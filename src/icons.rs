@@ -162,7 +162,7 @@ fn grain(ink: &Ink, p: Vec3) -> ([f32; 3], f32, f32) {
     let noise = |f: f32, s: u32| fbm(p.x + p.z * 0.61, p.y + p.z * 0.37, f as i32, 3, s) - 0.5;
     let (k, shine) = match ink.stuff {
         // Нить основы и утка.
-        Stuff::Cloth => (1.0 + 0.07 * ((p.x + p.y * 0.3) * 1500.0).sin() * ((p.z + p.y * 0.7) * 1500.0).sin() + noise(26.0, 3) * 0.3, 0.03),
+        Stuff::Cloth | Stuff::Neat => (1.0 + 0.07 * ((p.x + p.y * 0.3) * 1500.0).sin() * ((p.z + p.y * 0.7) * 1500.0).sin() + noise(26.0, 3) * 0.3, 0.03),
         Stuff::Wood => (1.0 + 0.16 * ((p.z + p.y) * 420.0 + noise(5.0, 5) * 14.0).sin() + noise(40.0, 6) * 0.22, 0.1),
         Stuff::Steel => (1.0 + noise(60.0, 7) * 0.16, 0.95),
         Stuff::Rubber => (1.0, 0.16),

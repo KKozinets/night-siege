@@ -605,7 +605,14 @@ impl Shop {
         };
         face(y, self.paint, self.paint);
         if let Some(top) = window {
-            face([y[1], top], self.glass, self.glass);
+            // За открытой дверью улица, а не салон: вблизи стекло прозрачное.
+            let see = self.lod > Lod::Far && !self.burnt;
+            let glass = if see { Ink::Whole(L::Glass) } else { self.glass };
+            face([y[1], top], glass, glass);
+            if see {
+                let n = self.k.quads.len();
+                clear(&mut self.k.quads[n - 2..]);
+            }
         }
         if self.lod > Lod::Far {
             // Обшивка изнутри. На высокой створке рёбра и штанга замка, на двери водителя карман и подлокотник.

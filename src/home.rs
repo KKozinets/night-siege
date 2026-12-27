@@ -67,7 +67,8 @@ impl Doors {
         let h = self.h >> if right { 5 } else { 11 } & 15;
         // Мародёры бросали дверцы как попало.
         let a = match (self.room, self.mark) {
-            (false, _) => 20.0,
+            // Стул впритык: дверца не раскрыта, но темнота внутри видна и сбоку.
+            (false, _) => 28.0,
             (_, Mark::Bare) => 48.0 + h as f32 * 2.6,
             _ => 74.0 + h as f32,
         };
@@ -1618,7 +1619,7 @@ fn mail(k: &mut Kit, h: u32, o: Doors) {
             continue;
         }
         if open {
-            let (s, c) = f32::to_radians(if o.room { 105.0 } else { 20.0 }).sin_cos();
+            let (s, c) = f32::to_radians(if o.room { 105.0 } else { 28.0 }).sin_cos();
             k.hinge = Some([x, 0.262, s, c]);
         }
         k.soft([x, y, 0.258], [x1, y1, 0.270], 0.004, ink, if open { 0 } else { BACK });

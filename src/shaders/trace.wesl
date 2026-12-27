@@ -13,6 +13,7 @@ import bevy_pbr::render::{
 @if(SCENE && !WET) import bevy_pbr::render::mesh_view_bindings::{view_transmission_texture, view_transmission_sampler};
 import night_siege::shaders::heaven::{Air, Sky, dome, murk, overcast, veil};
 @if(GLOW) import night_siege::shaders::heaven::{HUB, adrift, chart};
+@if(WET) import night_siege::shaders::heaven::{HUB, Vault, aloft, laid};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var colors: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var colors_sampler: sampler;
@@ -41,7 +42,7 @@ const ROWS: i32 = 20;
 /// Ближний объём лежит в той же текстуре справа от дальнего: клетки по метру вокруг глаз, см. near.wesl.
 const NEAR_X: i32 = 64;
 /// Карта облаков из mist.rs, та же, что на небе.
-@if(GLOW) @group(constants::MATERIAL_BIND_GROUP) @binding(108) var clouds: texture_2d_array<f32>;
+@if(GLOW || WET) @group(constants::MATERIAL_BIND_GROUP) @binding(108) var clouds: texture_2d_array<f32>;
 const NEAR_Y: i32 = 24;
 /// Сколько кругов ближнего света помнит клетка. Их число лежит в непрозрачности: 0 — клетка в стене или ещё не считалась.
 const AGES: f32 = 64.0;
@@ -75,7 +76,21 @@ fn heaven(d: vec3<f32>) -> vec3<f32> {
     let sky = sky_now();
     let up = normalize(vec3(d.x, max(d.y, 0.0), d.z));
     let moon = max(dot(up, sky.moon.xyz), 0.0);
-    return overcast(dome(up, sky), up, sky, globals.time, 4) + vec3(0.75, 0.82, 0.95) * (smoothstep(0.99955, 0.9997, moon) * 1.4 + pow(moon, 300.0) * 0.12) * sky.moon.w;
+    var c = dome(up, sky);
+    var flat_clouds = true;
+    @if(WET) {
+        let beam = textureLoad(facts, vec2(14, 1), 0);
+        if beam.w > 0.0 {
+            // Объёмные облака с той же карты, что на небе.
+            flat_clouds = false;
+            let v = Vault(textureLoad(facts, vec2(9, 1), 0), textureLoad(facts, vec2(10, 1), 0), vec4(0.0), textureLoad(facts, vec2(11, 1), 0), textureLoad(facts, vec2(12, 1), 0), textureLoad(facts, vec2(13, 1), 0), beam, vec4(0.0));
+            c = laid(c, up, aloft(up, view.world_position.xz - HUB, v, clouds, frame_sampler, globals.time), sky, v);
+        }
+    }
+    if flat_clouds {
+        c = overcast(c, up, sky, globals.time, 4);
+    }
+    return c + vec3(0.75, 0.82, 0.95) * (smoothstep(0.99955, 0.9997, moon) * 1.4 + pow(moon, 300.0) * 0.12) * sky.moon.w;
 }
 
 /// Воздух «Ультра» лежит в полях обычного тумана: какое где, см. `Weave::fog` в mist.rs.

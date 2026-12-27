@@ -237,8 +237,15 @@ impl Dress {
         self.fill(&mut l, p, whole);
         l
     }
+    /// Одежда живого чистая: своё вещество для шейдера.
+    fn neat(&self, mut s: Solid) -> Solid {
+        if self.alive {
+            s.ink.iter_mut().filter(|i| i.stuff == Stuff::Cloth).for_each(|i| i.stuff = Stuff::Neat);
+        }
+        s
+    }
     fn fill(&self, l: &mut Lumps, p: Part, whole: bool) {
-        l.fold = if self.alive { 0.0035 } else { 0.0045 };
+        l.fold = if self.alive { 0.0024 } else { 0.0045 };
         match p {
             Part::Pelvis => self.pelvis(l),
             Part::Chest => self.chest(l),
@@ -960,13 +967,14 @@ pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
             if lod > 1 && matches!(p, Part::FootL | Part::FootR) {
                 return Solid::default();
             }
+            let neat = |s| d.neat(s);
             if lod == 3 {
                 // Дальше полусотни метров треугольник такого размера меньше точки экрана.
-                return d.part(p, true).mesh(match p {
+                return neat(d.part(p, true).mesh(match p {
                     Part::Head | Part::ForeL | Part::ForeR => 0.03,
                     Part::Pelvis | Part::Chest => 0.05,
                     _ => 0.04,
-                });
+                }));
             }
             let step = match p {
                 Part::Head => 0.0058,
@@ -977,7 +985,7 @@ pub fn body(set: usize) -> [[Solid; PARTS]; LODS] {
             if lod == 1 && crate::canvas::phone() {
                 return Solid::default();
             }
-            d.part(p, lod > 1).mesh(step * [1.0, 1.5, 2.3][lod])
+            neat(d.part(p, lod > 1).mesh(step * [1.0, 1.5, 2.3][lod]))
         })
     })
 }

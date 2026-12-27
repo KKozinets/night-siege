@@ -34,7 +34,7 @@ pub fn part(set: usize, p: Part) -> Solid {
     if p == Part::Head {
         d.strands(&mut solid);
     }
-    solid
+    d.neat(solid)
 }
 
 fn side(p: Part) -> f32 {
@@ -79,6 +79,8 @@ impl Dress {
                 }
             }
             Part::Chest => {
+                // На живом куртка сидит ровно, мнётся только у пояса и под мышкой.
+                let k = if self.alive { k * 0.55 } else { k };
                 ring([0.0, 0.015, 0.0], [-0.06, 1.0, 0.08], [1.0, 0.0, 0.0], 0.075, 0.011 * k, 0.058);
                 for s in [-1.0, 1.0] {
                     ring([s * 0.125, 0.235, -0.02], [s * 0.8, 0.65, 0.12], [0.0, -1.0, 0.0], 0.07, 0.010 * k, 0.050);

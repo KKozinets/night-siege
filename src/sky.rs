@@ -67,9 +67,9 @@ pub struct Vault {
     phase: Vec4,
 }
 impl Vault {
-    /// То, что нужно теням облаков: слои карты, ветер, сила туч.
-    pub fn drift(&self) -> [Vec4; 3] {
-        [self.band, self.wind, self.more]
+    /// То, что нужно теням облаков и отражениям в лужах: слои карты, ветер, сила туч, молния, зарница, свет. Без карты всё нули.
+    pub fn drift(&self) -> [Vec4; 6] {
+        [self.band, self.wind, self.more, self.bolt, self.sheet, self.beam]
     }
     pub fn near(&self, b: &Vault) -> bool {
         let all = |s: &Vault| [s.air, s.more, s.bolt, s.sheet, s.beam, s.phase];

@@ -192,11 +192,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var metal = 0.0;
     var h = 0.0;
     let spot = noise(q * 9.0 + seed);
-    if stuff == 1 {
+    if stuff == 1 || stuff == 10 {
+        // На живом одежда целая: заломы мельче, грязи нет.
+        let worn = select(1.0, 0.3, stuff == 10);
         // Ткань: плетение, выцветшие места, засаленность. Оттенок у каждого свой.
         let tint = vec3(hash(vec3(seed, 1.0, 2.0)), hash(vec3(seed, 3.0, 4.0)), hash(vec3(seed, 5.0, 6.0)));
         c *= mix(vec3(1.0), 0.65 + 0.7 * tint.x + 0.25 * (tint - 0.5), step(0.5, seed) * 0.8);
-        c *= 0.72 + 0.5 * spot;
+        c *= mix(0.97, 0.72 + 0.5 * spot, worn);
         if near > 0.0 {
             // Нити видно только вплотную, иначе по экрану идёт рябь.
             let w = q * 1500.0;
@@ -211,12 +213,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let crease = 1.0 - abs(noise(vec3(q.x * 21.0 + bend, q.y * 13.0 - bend, q.z * 21.0) + seed) * 2.0 - 1.0);
                 // Вплотную заломы вылеплены в самой сетке, рисованные только помогают.
                 let far = mix(0.40, 1.0, smoothstep(0.0015, 0.0050, wide));
-                h += crease * crease * 0.0085 * mid * far;
-                c *= mix(1.0, 0.60 + 0.52 * crease, mid * far);
+                h += crease * crease * 0.0085 * mid * far * worn;
+                c *= mix(1.0, 0.60 + 0.52 * crease, mid * far * worn);
                 let soil = smoothstep(0.50, 0.78, noise(q * 13.0 + seed * 2.3) * 0.65 + noise(q * 41.0) * 0.35);
-                c = mix(c, c * vec3(0.50, 0.43, 0.34) + vec3(0.006, 0.005, 0.003), soil * 0.75 * mid);
+                c = mix(c, c * vec3(0.50, 0.43, 0.34) + vec3(0.006, 0.005, 0.003), soil * 0.75 * mid * smoothstep(0.3, 1.0, worn));
                 // Засохшая кровь неровная: корка темнее, у краёв ткань просвечивает.
-                let blood = smoothstep(2.2, 4.0, in.color.r / (in.color.g + 0.002)) * mid;
+                let blood = smoothstep(2.2, 4.0, in.color.r / (in.color.g + 0.002)) * mid * smoothstep(0.3, 1.0, worn);
                 let crust = noise(q * 58.0 + seed) * 0.6 + noise(q * 170.0) * 0.4;
                 c *= mix(1.0, 0.45 + 1.1 * crust, blood);
                 rough = mix(rough, 0.50, blood * smoothstep(0.45, 0.75, noise(q * 15.0 + seed * 4.0)));
