@@ -141,6 +141,14 @@ jobs:
         run: |
           mkdir -p ~/.android
           base64 -d <<< "$KEYSTORE" > ~/.android/night-siege.keystore
+      # Последний шаг сборки (lto = "fat") не влезает в память машины GitHub, и она молча пропадает: 26 и 29.12.2026.
+      - name: Подкачка
+        run: |
+          sudo fallocate -l 12G /swap-build || sudo dd if=/dev/zero of=/swap-build bs=1M count=12288
+          sudo chmod 600 /swap-build
+          sudo mkswap /swap-build
+          sudo swapon /swap-build
+          free -m; df -h /
       - name: APK
         run: ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME} android/build.sh night-siege.apk
       - name: Размер
