@@ -29,7 +29,7 @@ struct Ground<'a> {
 }
 impl<'a> Ground<'a> {
     fn new(w: &World, nav: &'a Nav) -> Self {
-        Ground { nav, tolls: (0..nav.cells.len() as u32).map(|n| toll(w, nav, n)).collect() }
+        Ground { nav, tolls: (0..nav.cells.len() as u32).map(|n| toll(w, nav, n, None)).collect() }
     }
 }
 

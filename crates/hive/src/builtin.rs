@@ -101,7 +101,7 @@ pub(crate) struct Plan {
     order: Order,
     pub goal: Goal,
     value: f32,
-    since: f32,
+    pub since: f32,
     until: f32,
 }
 

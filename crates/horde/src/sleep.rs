@@ -106,6 +106,26 @@ impl Horde {
         }
     }
 
+    /// Рёв самолёта будит спящих вокруг, до far клеток от него: встают все, рядом люди или нет.
+    pub fn awaken(&mut self, env: &Env, at: V3, far: f32) {
+        let Some(dorm) = self.dorm else { return };
+        let nav = env.nav;
+        let mut up = vec![];
+        self.sleepers.retain(|s| {
+            let near = dist(mid(nav.cells[s.node as usize]), at) < far;
+            if near {
+                up.push(*s);
+            }
+            !near
+        });
+        for s in up {
+            let mut b = Body::new(mid(nav.cells[s.node as usize]), dorm, s.node, &mut Rng::new(s.node as u64)).of(s.breed, env.tune);
+            (b.yaw, b.turn) = (s.yaw, s.yaw);
+            self.bodies.push(b);
+        }
+        self.bodies.iter_mut().filter(|b| b.asleep && b.alive() && dist(b.p, at) < far).for_each(|b| b.asleep = false);
+    }
+
     /// Проснувшиеся расходятся по стаям.
     pub(crate) fn rouse(&mut self, env: &Env) {
         let Some(dorm) = self.dorm else { return };

@@ -52,6 +52,8 @@ pub(crate) const SPREAD: usize = 9;
 pub const TOP: u32 = 6;
 /// Не реже чем раз в столько секунд стая без приказа перебирается на соседнюю улицу.
 pub(crate) const DRIFT: f32 = 110.0;
+/// Кто стоит так близко к подстреленному в толпе у самолёта, тоже срывается с места.
+const BESIDE: f32 = 2.5;
 /// Сколько секунд тело стоит там, где упал человек.
 pub const WATCH: f32 = 25.0;
 
@@ -461,7 +463,16 @@ impl Horde {
         env.fx.push((Fx::Hit, at));
         let foe = b.target;
         // Засаду выдали выстрелом: прятаться больше незачем. Загонщики, получив отпор, бросаются.
-        self.groups[g].roused = 25.0;
+        if self.poised(i) {
+            // Толпа у самолёта ждёт своей минуты: на выстрел срываются тот, в кого попали, и кто стоит вплотную к нему.
+            for k in 0..self.bodies.len() {
+                if dist(self.bodies[k].p, at) < BESIDE && self.poised(k) {
+                    self.bodies[k].aware = 1.0;
+                }
+            }
+        } else {
+            self.groups[g].roused = 25.0;
+        }
         if dead {
             if let Some(k) = foe {
                 self.chase[k].fallen.push(env.time);

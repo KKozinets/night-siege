@@ -68,7 +68,7 @@ impl What {
             Battery => "Без него мотор не заведётся. Тяжёлый, далеко с ним не убежать",
             Fuel => "Канистры тяжёлые, носите по одной",
             Strip => "Оттащите хлам на обочину. Это шумно",
-            Engine => "Греется три минуты. На шум придут зомби со всего города",
+            Engine => "Греется две минуты. На шум придут зомби со всего города",
             Gate => "Чтобы зомби не прошли через ворота. Доски у самолёта",
             Breach => "Чтобы зомби не прошли через пролом. Доски у самолёта",
             Lamps => "Ночью осветят полосу. Горят 15 минут, генератор шумит",
@@ -575,7 +575,7 @@ mod tests {
         let (t, r) = (&CITY.field.letter, sim::Rules::standard());
         assert_eq!(r.story.needs, [(Need::Magneto, 1), (Need::Battery, 1), (Need::Fuel, 3)]);
         assert!(t.contains("Три канистры бензина") && t.contains("Магнето.") && t.contains("Аккумулятор.") && t.contains(citygen::UNIT));
-        assert_eq!((r.story.motor.warm, t.contains("три минуты")), (180.0, true));
+        assert_eq!((r.story.motor.warm, t.contains("две минуты")), (120.0, true));
         assert_eq!((r.story.lamps.lasts, Lamps.about().contains("15 минут")), (900.0, true));
         assert!(!t.contains('—'));
     }

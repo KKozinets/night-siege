@@ -124,7 +124,7 @@ impl Stage {
     }
     fn step(&mut self) -> Vec<(usize, f32)> {
         self.time += DT;
-        self.h.waves(&self.city.w, &self.nav);
+        self.h.waves(&self.city, &self.nav);
         let me = [self.me];
         let mut env = Env { city: &mut self.city, nav: &self.nav, links: &self.links, boards: &mut self.boards, rng: &mut self.rng, events: &mut self.events, fx: &mut self.fx, time: self.time, tune: &self.tune };
         let hits = self.h.step(&mut env, &me, DT);

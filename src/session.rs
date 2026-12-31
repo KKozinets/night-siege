@@ -267,12 +267,35 @@ pub struct Stage {
     pub strip: Option<f32>,
     /// Самолёт: 0 под чехлом, 1 всё поставлено, 2 холодный мотор, 3 прогрет, горят прожекторы.
     pub plane: Option<u8>,
+    /// Осада самолёта, которая идёт уже столько секунд.
+    pub siege: Option<f32>,
     /// Улей говорит эти слова.
     pub say: Option<String>,
     /// Насколько далеко зашёл побег, см. `quest::sample`.
     pub story: Option<u8>,
     /// Финальная сцена с этой секунды.
     pub film: Option<f32>,
+}
+
+/// Осада самолёта до этой секунды с настоящим разумом улья. Человек стоит на месте и невредим, а кто подошёл вплотную, тот падает:
+/// так снимок показывает толпу, какой её видит игрок, который держится.
+fn besiege(g: &mut Game, secs: f32) {
+    const DT: f32 = 1.0 / 30.0;
+    let (at, look, all) = (g.players[0].p, [g.players[0].yaw, g.players[0].pitch], g.rules.story.motor.warm);
+    g.story.fitted = g.rules.story.needs.iter().map(|n| n.1).collect();
+    g.story.cleared.iter_mut().for_each(|c| *c = true);
+    g.story.motor = true;
+    let mut mind = hive::Mind::new(g);
+    for n in 1..=(secs / DT) as u32 {
+        (g.story.motor, g.story.choke, g.story.warm) = (true, 0.0, (n as f32 * DT / all).min(0.99));
+        let p = &mut g.players[0];
+        (p.p, p.hp) = (at, 100.0);
+        [p.yaw, p.pitch] = look;
+        g.step(DT, &[]);
+        mind.tick(g);
+        (g.events, g.fx) = Default::default();
+        g.horde.bodies.iter_mut().filter(|b| b.alive() && world::dist(b.p, at) < 7.0).for_each(|b| b.mode = sim::Mode::Dead);
+    }
 }
 
 /// Откуда берётся партия.
@@ -678,6 +701,10 @@ impl Session {
         if let Some([x, y, z, yaw, pitch]) = s.at {
             (p.p, p.yaw, p.pitch) = ([x, y, z], yaw, pitch);
         }
+        if let Some(secs) = s.siege {
+            besiege(g, secs);
+        }
+        let p = &mut g.players[0];
         if s.kit {
             // Снимков за запуск бывает несколько: вещи не копятся.
             p.strip();

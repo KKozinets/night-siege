@@ -1,5 +1,6 @@
 //! Стаи и их задания: приказ, движение издалека, донесение о выполнении.
 use crate::*;
+use citygen::Rect;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -86,20 +87,27 @@ pub enum Order {
     Plan { g: usize, plan: Plan },
 }
 
+/// Место у самолёта, через которое не ходят те, кто собирается вокруг него.
+pub(crate) fn aside(city: &City) -> Rect {
+    const ASIDE: i32 = 22;
+    let p = city.field.plane.0;
+    Rect { x0: p[0] - ASIDE, z0: p[2] - ASIDE, x1: p[0] + ASIDE, z1: p[2] + ASIDE }
+}
 /// Шагов за вход в клетку: запертую дверь стая обходит.
-pub(crate) fn toll(w: &World, nav: &Nav, n: u32) -> u16 {
-    if shut(w.get(nav.cells[n as usize])) { 60 } else { 1 }
+pub(crate) fn toll(w: &World, nav: &Nav, n: u32, shun: Option<Rect>) -> u16 {
+    let c = nav.cells[n as usize];
+    if shut(w.get(c)) { 60 } else if shun.is_some_and(|r| r.has(c[0], c[2])) { 8 } else { 1 }
 }
 
 /// Один шаг обхода от цели: из клетки c в соседние. Так считают маршруты и `Horde::waves`, и сохранение, когда восстанавливает их.
-pub(crate) fn flood(w: &World, nav: &Nav, c: u32, flow: &mut [u16], wave: &mut VecDeque<u32>) {
+pub(crate) fn flood(w: &World, nav: &Nav, c: u32, shun: Option<Rect>, flow: &mut [u16], wave: &mut VecDeque<u32>) {
     let at = flow[c as usize];
     for n in nav.near[c as usize] {
         // Дешевле шага не войти: почти все соседи уже посчитаны, и смотреть, что там за блок, незачем.
         if n == NONE || flow.get(n as usize).is_none_or(|&v| v <= at.saturating_add(1)) {
             continue;
         }
-        let k = at.saturating_add(toll(w, nav, n));
+        let k = at.saturating_add(toll(w, nav, n, shun));
         // Через дом дошли раньше, а в обход вышло короче: шаги пересчитываются.
         if k < flow[n as usize] && leads(nav, n, c) {
             flow[n as usize] = k;
@@ -148,7 +156,10 @@ impl Horde {
         self.groups[g] = Group { left, ..Group::new(task, what, spots, place, false) };
         // Кто остался ждать в доме, того новый приказ не касается.
         self.bodies.iter_mut().filter(|b| b.group == g && !matches!(b.part, Role::Stay { .. })).for_each(|b| b.part = Role::Free);
-        for b in self.bodies.iter_mut().filter(|b| b.group == g && b.mode == Mode::Duty) {
+        // На зов мотора бросают и проверку шорохов: кто гонится, тот гонится дальше.
+        let all = self.rush;
+        for b in self.bodies.iter_mut().filter(|b| b.group == g && !b.asleep && (b.mode == Mode::Duty || all && matches!(b.mode, Mode::Look { .. }))) {
+            b.mode = Mode::Duty;
             b.path.clear();
             b.want = None;
             b.rest = rng.f() * 0.6;
@@ -307,8 +318,11 @@ impl Horde {
 
     /// Маршруты стай считаются понемногу, чтобы игра не дёргалась, и только до тех тел, которым они нужны. Вызывать в начале шага.
     /// Запертую дверь стая обходит, а ломает, только если другого пути нет или он длиннее на два квартала.
-    pub fn waves(&mut self, w: &World, nav: &Nav) {
+    pub fn waves(&mut self, city: &City, nav: &Nav) {
         let mut left = 30_000;
+        let w = &city.w;
+        // Кто идёт встать у самолёта, обходит его стороной.
+        let round = self.rush.then(|| aside(city));
         for g in self.groups.iter_mut().filter(|g| g.wait) {
             g.wait = left == 0;
             if g.wait || g.wave.is_empty() {
@@ -320,7 +334,7 @@ impl Horde {
                 let Some(c) = g.wave.pop_front() else { break };
                 left -= 1;
                 g.done += 1;
-                flood(w, nav, c, flow, &mut g.wave);
+                flood(w, nav, c, round.filter(|_| matches!(g.task, Task::Ambush)), flow, &mut g.wave);
             }
         }
     }

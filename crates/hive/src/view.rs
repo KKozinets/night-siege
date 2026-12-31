@@ -35,8 +35,12 @@ pub struct Engine {
     pub left: f32,
     /// Генератор прожекторов, пока они горят.
     pub lamps: Option<Cell>,
-    /// Больше тел сразу туда не ведут: в толпе они мешают друг другу.
+    /// Сколько тел в этой волне, секунд между волнами и за сколько до взлёта бросаются все.
     pub crowd: usize,
+    /// Больше стольких тел вокруг не собирают.
+    pub most: usize,
+    pub pause: f32,
+    pub last: f32,
 }
 
 /// Стая глазами улья.
@@ -56,8 +60,12 @@ impl<'a> View<'a> {
         let minds = &g.rules.horde.minds;
         let share = minds.get(skill as usize - 1).or(minds.last()).copied().unwrap_or(1.0);
         let (s, f) = (&g.story, &g.c.field);
-        let warm = g.rules.story.motor.warm;
-        let engine = s.motor.then(|| Engine { at: f.stand, left: (1.0 - s.warm).max(0.0) * warm, lamps: f.gen_set.first().copied().filter(|_| s.lamps > 0.0), crowd: (g.rules.story.motor.mob(skill, g.players.iter().filter(|p| p.up()).count()) as f32 * g.rules.level.crowd).round() as usize });
+        let (m, level) = (&g.rules.story.motor, &g.rules.level);
+        let engine = s.motor.then(|| {
+            let people = g.players.iter().filter(|p| p.up()).count();
+            let wave = m.mob(people) as f32 * (1.0 + (m.swell - 1.0) * s.warm.min(1.0));
+            Engine { at: f.stand, left: (1.0 - s.warm).max(0.0) * m.warm, lamps: f.gen_set.first().copied().filter(|_| s.lamps > 0.0), crowd: wave.round() as usize, most: m.most, pause: level.pause, last: level.charge(people) }
+        });
         View { share, engine, prize: g.prize(), skill, murk: g.weather.air.rain.max(g.weather.air.fog), c: &g.c, nav: &g.nav, horde: &g.horde, time: g.time, clock: g.clock, sun: g.sun(), taken: g.players.iter().map(|p| p.down).collect() }
     }
 
