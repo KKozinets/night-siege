@@ -8,6 +8,7 @@ use crate::{
     player::Eye,
     quality::Quality,
     mesher::{Buf, Detail, LEVELS, PAD, Region, S, VAST, build, home_of, vast},
+    film::{Shot, Spot},
     finale::Film,
     session::Session,
     taste::Tastes,
@@ -76,6 +77,10 @@ fn load(b: Buf) -> Option<(Load, Aabb)> {
     })
 }
 
+/// Столбы и плитки этого кадра на местах.
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Placed;
+
 /// Столб чанков: сущности по высоте и виду сетки.
 #[derive(Default)]
 struct Column {
@@ -83,6 +88,8 @@ struct Column {
     detail: Detail,
     trim: Trim,
     sod: u8,
+    /// Собран посреди плана финальной сцены: ждёт склейки, до неё на этом месте даль.
+    late: bool,
 }
 
 struct Job {
@@ -93,6 +100,8 @@ struct Job {
     task: Task<(Ready, Built)>,
     /// Собрано, но в этот кадр уже не поместилось.
     ready: Option<(Ready, Built)>,
+    /// Готово и ждёт склейки финальной сцены.
+    held: bool,
 }
 /// Цена одного столба: время сборки и число граней.
 struct Built {
@@ -110,6 +119,8 @@ struct Tile {
     old: bool,
     /// Столбы на этом месте нужны подробные.
     close: bool,
+    /// Но не сейчас: пока их прячет плитка.
+    spare: bool,
     shown: bool,
 }
 type Laid = [Option<(Load, Aabb)>; 3];
@@ -133,6 +144,10 @@ pub struct Chunks {
     far_quads: usize,
     jobs: Vec<Job>,
     stale: HashSet<Key>,
+    /// Какой план финальной сцены идёт.
+    shot: Option<Shot>,
+    /// К этой сцене город уже собран: дальше меняем его только на склейках.
+    ripe: bool,
     /// Для отчёта в журнал: сколько столбов собрано, сколько времени и граней.
     built: usize,
     secs: f32,
@@ -145,9 +160,17 @@ impl Chunks {
     pub fn has(&self, k: (i32, i32)) -> bool {
         self.done.contains_key(&k)
     }
+    /// Построен и показан.
+    pub fn shows(&self, k: (i32, i32)) -> bool {
+        self.done.get(&k).is_some_and(|c| !c.late)
+    }
+    /// Видят ли сейчас этот столб: он есть и не спрятан под плиткой дали.
+    fn seen(&self, k: Key) -> bool {
+        self.shows(k) && self.tiles.get(&tile_of(k)).is_none_or(|t| !t.shown)
+    }
     /// Всё в пределах видимости построено и нет ждущих перестройки.
     pub fn settled(&self) -> bool {
-        self.jobs.is_empty() && self.stale.is_empty() && !self.done.is_empty() && self.lack == 0
+        self.jobs.iter().all(|j| j.held) && self.stale.is_empty() && !self.done.is_empty() && self.lack == 0
     }
     pub fn report(&self) -> String {
         let n = self.built.max(1);
@@ -287,19 +310,52 @@ fn lay(commands: &mut Commands, looks: &Looks, t: &mut Tile, key: Key, laid: Lai
 
 fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMut<Session>, mut meshes: ResMut<Assets<Mesh>>, looks: Res<Looks>, quality: Res<Quality>, film: Res<Film>, mut rays: ResMut<crate::trace::Rays>) {
     let (c, reach) = (&mut *chunks, quality.reach());
+    // В финальной сцене камера летит быстро, и дома менялись бы на глазах. Поэтому всё новое готовится заранее, а на место встаёт
+    // на склейке, вместе с новым планом.
+    let shot = film.shot.map(|s| s.0).filter(|_| film.on);
+    // Первый план выходит из глаз игрока без склейки.
+    let cut = shot != c.shot && c.shot.is_some();
+    if c.shot.is_none() {
+        // Из боя всё вокруг уже стоит. А с сохранения сцена идёт с середины: пока город не собран, прятать нечего.
+        c.ripe = shot == Some(Shot::Wheel) && c.calm;
+    } else {
+        c.ripe |= c.settled();
+    }
+    c.shot = shot;
+    let hold = film.on && !cut && c.ripe;
+    if cut {
+        for (k, col) in c.done.iter_mut().filter(|c| c.1.late) {
+            col.late = false;
+            let under = c.tiles.get(&tile_of(*k)).is_some_and(|t| t.shown);
+            for e in col.parts.iter().flatten().flatten().filter(|_| !under) {
+                commands.entity(*e).insert(Visibility::Inherited);
+            }
+        }
+    }
     // Готовое: отправляем понемногу, ставим по нескольку столбов за кадр.
     let (mut placed, mut sent, most) = (0, 0, if c.calm { CALM } else { HASTE });
-    c.jobs.retain_mut(|j| {
-        if placed >= PER_FRAME || sent >= most {
+    let mut jobs = std::mem::take(&mut c.jobs);
+    jobs.retain_mut(|j| {
+        if placed >= PER_FRAME && !cut || sent >= most {
             return true;
         }
         if j.ready.is_none() {
             j.ready = check_ready(&mut j.task);
         }
-        let Some((ready, b)) = j.ready.take_if(|r| send(r.0.iter_mut().flatten().flatten(), &mut meshes, &mut sent, most)) else { return true };
+        let Some(r) = &mut j.ready else { return true };
+        // Видимый столб меняется только на склейке. В видеопамять он уходит сразу.
+        let gone = send(r.0.iter_mut().flatten().flatten(), &mut meshes, &mut sent, most);
+        j.held = gone && hold && c.seen(j.key);
+        if !gone || j.held {
+            return true;
+        }
+        let Some((ready, b)) = j.ready.take() else { return true };
+        let under = c.tiles.get(&tile_of(j.key)).is_some_and(|t| t.shown);
+        let late = hold && !c.has(j.key);
         let col = c.done.entry(j.key).or_default();
-        (col.detail, col.trim, col.sod) = (j.detail, j.trim, j.sod);
-        place(&mut commands, &looks, col, j.key, ready, c.tiles.get(&tile_of(j.key)).is_some_and(|t| t.shown));
+        (col.detail, col.trim, col.sod, col.late) = (j.detail, j.trim, j.sod, col.late || late);
+        let hide = under || col.late;
+        place(&mut commands, &looks, col, j.key, ready, hide);
         placed += 1;
         c.built += 1;
         c.secs += b.secs;
@@ -307,6 +363,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         c.quads += b.quads;
         false
     });
+    c.jobs = jobs;
     c.paving.retain_mut(|j| {
         if placed >= PER_FRAME || sent >= most {
             return true;
@@ -326,9 +383,16 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
 
     let me = session.now().people[session.me()].p;
     let here = ((me[0] as i32).div_euclid(S), (me[2] as i32).div_euclid(S));
+    let vast_on = reach >= VAST_FROM;
     // В финальной сцене город нужен там, где камера сейчас и где она скоро будет. Кругов бывает два, поэтому они меньше.
-    let foci: Vec<Key> = if film.on { film.foci.iter().map(|p| ((p.x as i32).div_euclid(S), (p.z as i32).div_euclid(S))).collect() } else { vec![here] };
-    let reach = if film.on { reach.min(6) } else { reach };
+    // С плитками дали виден и так весь город, а подробные места на всю сцену одни и те же.
+    let at = |p: &Vec3| ((p.x as i32).div_euclid(S), (p.z as i32).div_euclid(S));
+    let foci: Vec<Key> = match film.on {
+        true if vast_on => film.stay.iter().map(|s| at(&s.at)).collect(),
+        true => film.foci.iter().map(at).collect(),
+        false => vec![here],
+    };
+    let reach = if film.on && !vast_on { reach.min(6) } else { reach };
     let far = |k: &Key| foci.iter().map(|h| (k.0 - h.0).pow(2) + (k.1 - h.1).pow(2)).min().unwrap_or(i32::MAX);
     // Блок мог измениться, пока столб собирается: тогда он соберётся ещё раз.
     let dirty = session.take_dirty();
@@ -353,9 +417,10 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         }
     }
     // Далёкое убираем с запасом в чанк, чтобы на границе не строить туда-сюда.
-    let vast_on = !film.on && reach >= VAST_FROM;
-    tiles(&mut commands, c, me, vast_on.then_some(reach), quality.near());
-    let gone: Vec<Key> = c.done.keys().filter(|k| if vast_on { c.tiles.get(&tile_of(**k)).is_none_or(|t| t.shown && !t.close) } else { far(k) > (reach + 1).pow(2) }).copied().collect();
+    let spots = if film.on { film.stay.clone() } else { vec![Spot { at: me.into(), near: quality.near(), now: true }] };
+    let whole = if film.on { NX / S } else { reach };
+    tiles(&mut commands, c, me, &spots, vast_on.then_some(whole), hold);
+    let gone: Vec<Key> = c.done.keys().filter(|_| !hold).filter(|k| if vast_on { c.tiles.get(&tile_of(**k)).is_none_or(|t| t.shown && !t.close) } else { far(k) > (reach + 1).pow(2) }).copied().collect();
     for k in gone {
         for e in c.done.remove(&k).into_iter().flat_map(|c| c.parts).flatten().flatten() {
             commands.entity(e).despawn();
@@ -397,10 +462,10 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
 
     let on_map = |k: &Key| (0..NX / S).contains(&k.0) && (0..NZ / S).contains(&k.1);
     // Занавес поднимается, когда собрано всё, поэтому до тех пор спешим.
-    c.calm = (c.calm || c.settled()) && foci.iter().all(|h| (-BARE..=BARE).flat_map(|x| (-BARE..=BARE).map(move |z| (h.0 + x, h.1 + z))).all(|k| !on_map(&k) || c.done.contains_key(&k)));
+    c.calm = (c.calm || c.settled()) && (film.on || foci.iter().all(|h| (-BARE..=BARE).flat_map(|x| (-BARE..=BARE).map(move |z| (h.0 + x, h.1 + z))).all(|k| !on_map(&k) || c.done.contains_key(&k))));
 
     let pool = AsyncComputeTaskPool::get();
-    let free = (pool.thread_num() * 2).saturating_sub(c.jobs.len());
+    let free = (pool.thread_num() * 2).saturating_sub(c.jobs.iter().filter(|j| j.ready.is_none()).count());
     if free == 0 {
         return;
     }
@@ -444,7 +509,7 @@ fn update(mut commands: Commands, mut chunks: ResMut<Chunks>, mut session: ResMu
         r.sod = sod;
         let (detail, trim, rich) = (detail(d), trim(&key, d, 0.0), quality.whole());
         tell(Did::Asked, 1);
-        c.jobs.push(Job { key, detail, trim, sod, task: pool.spawn(async move { compute(r.fill(&w), detail, trim, rich) }), ready: None });
+        c.jobs.push(Job { key, detail, trim, sod, task: pool.spawn(async move { compute(r.fill(&w), detail, trim, rich) }), ready: None, held: false });
     }
     if spare == 0 || c.lack == 0 {
         return;
@@ -501,13 +566,14 @@ fn sink(chunks: Res<Chunks>, quality: Res<Quality>, eye: Single<&Transform, With
 impl Tile {
     /// Плитку пора собрать: на её месте даль, а сетки нет или она старая.
     fn lacks(&self) -> bool {
-        !self.close && (!self.built || self.old)
+        (!self.close || self.spare) && (!self.built || self.old)
     }
 }
 
 /// Какие места заняты столбами, а какие плитками. Смена происходит за один кадр, когда новое уже собрано целиком: ни дыр, ни двойных стен.
-/// reach — дальность в чанках, None — плиток нет вовсе.
-fn tiles(commands: &mut Commands, c: &mut Chunks, me: [f32; 3], reach: Option<i32>, near: f32) {
+/// spots — вокруг каких мест город подробный. reach — дальность в чанках, None — плиток нет вовсе.
+/// hold — ничего не менять там, где что-то уже видно.
+fn tiles(commands: &mut Commands, c: &mut Chunks, me: [f32; 3], spots: &[Spot], reach: Option<i32>, hold: bool) {
     let side = S * VAST;
     // На самой большой дальности виден весь город, из любого угла.
     let edge = reach.map_or(-1.0, |r| if r * S >= NX { f32::MAX } else { (r * S) as f32 });
@@ -528,10 +594,14 @@ fn tiles(commands: &mut Commands, c: &mut Chunks, me: [f32; 3], reach: Option<i3
             }
             return false;
         }
-        t.close = away < if t.close { near + S as f32 } else { near };
+        let slack = if t.close { S as f32 } else { 0.0 };
+        let within = |s: &Spot| span(s.at.into(), *k, side) < s.near + slack;
+        t.close = spots.iter().any(within);
+        let now = spots.iter().any(|s| s.now && within(s));
+        t.spare = t.close && !now;
         let full = columns(*k).all(|k| done.contains_key(&k));
-        let on = t.built && if t.close { !full } else { !(t.old && full) };
-        if on != t.shown {
+        let on = t.built && if now { !full } else if t.close { true } else { !(t.old && full) };
+        if on != t.shown && !(hold && if t.shown { t.built } else { full }) {
             t.shown = on;
             for e in t.parts.iter().flatten() {
                 commands.entity(*e).insert(if on { Visibility::Inherited } else { Visibility::Hidden });
@@ -561,7 +631,7 @@ fn clear(mut commands: Commands, mut chunks: ResMut<Chunks>) {
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Chunks>().add_systems(Update, (update, sink).chain().run_if(in_state(Phase::Play))).add_systems(OnExit(Phase::Play), clear);
+    app.init_resource::<Chunks>().add_systems(Update, (update, sink).chain().in_set(Placed).after(crate::finale::Directed).run_if(in_state(Phase::Play))).add_systems(OnExit(Phase::Play), clear);
 }
 
 #[cfg(test)]

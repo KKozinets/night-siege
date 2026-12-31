@@ -40,6 +40,9 @@ pub struct Film {
     pub haze: f32,
     /// Вокруг каких мест строить город.
     pub foci: Vec<Vec3>,
+    /// Где он подробный, когда даль стоит плитками, и на сколько метров вокруг. Готовятся эти места с начала сцены, а показаны
+    /// только в тех планах, где камера рядом: в остальных там плитка, и кадр легче.
+    pub stay: Vec<film::Spot>,
     pub cast: Option<Cast>,
 }
 /// Кого рисовать вместо людей и тел партии.
@@ -156,7 +159,7 @@ fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, parked: Query<En
     let sheet = sheet(&mut commands, &f, &s, &place, &flight);
     let fov = if let Projection::Perspective(p) = eye.1 { p.fov } else { 1.2 };
     let from = place.fly(Shot::Wheel, 0.0).at;
-    (afar.on, afar.coarse) = (true, !rich);
+    (afar.on, afar.coarse) = (quality.reach() < crate::chunks::VAST_FROM, !rich);
     film.on = true;
     film.t = flight.t;
     stage.0 = Some(Scene { place, flight, plane, motes, looks, sheet, crowd: vec![], at: None, many, fires, fov, rich, cut: eye.0.translation.distance(from) > 30.0, from: *eye.0, siege: s.now().bodies.iter().filter(|b| !b.dead).copied().collect() });
@@ -305,7 +308,7 @@ fn gather(c: &Scene, w: &World, shot: Shot) -> Vec<Extra> {
             .filter(|e| free(e) && (e.p - p.on(50.0 * p.strip.long / 150.0, 0.0, 0.0)).dot(p.strip.dir) > 0.0)
             .collect(),
         Shot::Yard => {
-            let f = p.frame(w, shot, 0.0).eye;
+            let f = p.frame(shot, 0.0).eye;
             let look = f.forward().with_y(0.0).normalize_or(Vec3::X);
             let side = f.right().with_y(0.0).normalize_or(Vec3::Z);
             (0..9)
@@ -486,7 +489,7 @@ fn drive(
     let t = film.t;
     let (shot, now) = film::cue(&c.flight, t);
     let w = s.world();
-    let Frame { plane: fly, eye: mut at, mut fov, clock, reach } = c.place.frame(w, shot, now);
+    let Frame { plane: fly, eye: mut at, mut fov, clock, reach } = c.place.frame(shot, now);
     // Первый план не начинается со склейки: камера выходит из глаз игрока. Час и погода в нём ещё те, что в партии.
     let first = shot == Shot::Wheel;
     // Кто далеко от самолёта, к тому камера через весь город не летит: у него сцена открывается из темноты.
@@ -513,6 +516,7 @@ fn drive(
         _ => 1.0,
     };
     (film.clock, film.reach, film.foci) = (Some(clock), reach, c.place.foci(&c.flight, t));
+    film.stay = c.place.stay(shot);
 
     // Толпа: новый план — новая расстановка, дальше шагами.
     let from = match c.at {

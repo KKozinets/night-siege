@@ -1017,9 +1017,9 @@ fn drive(
         m.turn = (m.turn + turns * dt * TAU) % TAU;
         m.roll = (m.roll + p.speed * dt) % 1000.0;
         let near = root.translation.distance_squared(eye.translation) < NEAR * NEAR;
-        // Холодный мотор трясёт машину.
+        // Холодный мотор трясёт машину, прогретый работает ровно.
         if m.power > 0.02 {
-            let shake = 0.0022 * m.power.min(0.5) * (1.6 - p.warm);
+            let shake = 0.0035 * m.power.min(0.5) * (1.0 - p.warm);
             let t = time.elapsed_secs();
             root.rotation *= Quat::from_euler(EulerRot::XYZ, shake * (t * 71.0).sin(), 0.0, shake * 1.6 * (t * 47.0).sin());
             if p.fumes {

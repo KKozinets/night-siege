@@ -1,5 +1,6 @@
 //! Город издалека: одни крыши, стены и земля крупными гранями, без комнат и мебели. С высоты он виден целиком, а
-//! подробные столбы построены только там, где стоит камера. Что за стеной, рисует `horizon`. Плитка прячется, как только на её месте готов столб.
+//! подробные столбы построены только там, где стоит камера. Что за стеной, рисует `horizon`. Плитка прячется, когда на её месте показан столб.
+//! Нужен только на малой дальности: на большой весь город и так стоит плитками `chunks`.
 use crate::{
     blocks::{L, face, full, leafy, pane},
     chunks::Chunks,
@@ -26,7 +27,7 @@ pub struct Afar {
 }
 impl Afar {
     pub fn ready(&self) -> bool {
-        self.next >= ((NX / S) * (NZ / S)) as usize
+        !self.on || self.next >= ((NX / S) * (NZ / S)) as usize
     }
 }
 
@@ -178,7 +179,7 @@ fn build(mut commands: Commands, mut a: ResMut<Afar>, s: Res<Session>, looks: Re
     }
     a.next = todo.end;
     for (t, mut v) in &mut tiles {
-        v.set_if_neq(if chunks.has(t.0) { Visibility::Hidden } else { Visibility::Visible });
+        v.set_if_neq(if chunks.shows(t.0) { Visibility::Hidden } else { Visibility::Visible });
     }
 }
 
@@ -189,7 +190,7 @@ pub fn clear(commands: &mut Commands, a: &mut Afar, all: &Query<Entity, With<Til
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Afar>().add_systems(Update, build.run_if(in_state(crate::Phase::Play)));
+    app.init_resource::<Afar>().add_systems(Update, build.after(crate::chunks::Placed).run_if(in_state(crate::Phase::Play)));
 }
 
 #[cfg(test)]
