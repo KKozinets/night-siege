@@ -154,6 +154,10 @@ fn murk(eye: vec3<f32>, p: vec3<f32>, a: Air, time: f32) -> f32 {
         if t1 > t0 {
             let s = (t1 - t0) / 5.0;
             for (var i = 0; i < 5; i++) {
+                // Уже ничего не видно.
+                if sum > 8.0 {
+                    break;
+                }
                 let t = t0 + (f32(i) + 0.5) * s;
                 let q = e.xz + d.xz * t;
                 let y = e.y + d.y * t;

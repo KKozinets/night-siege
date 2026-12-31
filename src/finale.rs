@@ -3,6 +3,7 @@
 use crate::{
     Phase,
     afar::{self, Afar},
+    dust::{Queued, SmokeMaterial, tag},
     airfield::{Directed as Taken, Parked},
     roar::{self, Desk, Mix},
     film::{self, Frame, Place, Shot, dice, land},
@@ -14,7 +15,7 @@ use crate::{
     weather::Painted,
     plane::{self, Plane, Pose},
 };
-use bevy::{light::NotShadowCaster, prelude::*, render::view::ColorGrading};
+use bevy::{light::NotShadowCaster, mesh::MeshTag, prelude::*, render::view::ColorGrading};
 use sim::{Breed, Item, Seat, Takeoff, span};
 use std::f32::consts::{PI, TAU};
 use world::World;
@@ -78,7 +79,6 @@ struct Scene {
     /// Тот же самолёт, что стоял на стоянке.
     plane: Entity,
     motes: Vec<Entity>,
-    looks: [Handle<StandardMaterial>; 3],
     sheet: Entity,
     crowd: Vec<Extra>,
     /// Для какого плана собрана толпа и до какой его секунды дошла.
@@ -136,7 +136,7 @@ fn names(s: &Session) -> Vec<String> {
     (0..v.people.len()).map(|k| if v.names.iter().all(|n| n.is_empty()) && v.people.len() == 1 { "Вы".into() } else { v.name(k) }).collect()
 }
 
-fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, parked: Query<Entity, With<Parked>>, f: Res<Fonts>, quality: Res<Quality>, mut mats: ResMut<Assets<StandardMaterial>>, mut stage: ResMut<Stage>, mut film: ResMut<Film>, mut afar: ResMut<Afar>, eye: Single<(&Transform, &Projection), With<Eye>>) {
+fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, parked: Query<Entity, With<Parked>>, f: Res<Fonts>, quality: Res<Quality>, mut mats: ResMut<Assets<SmokeMaterial>>, mut stage: ResMut<Stage>, mut film: ResMut<Film>, mut afar: ResMut<Afar>, eye: Single<(&Transform, &Projection), With<Eye>>) {
     let Some(flight) = s.now().flight else { return };
     if stage.0.is_some() {
         return;
@@ -147,11 +147,9 @@ fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, parked: Query<En
     let plane = parked.iter().next().unwrap_or_else(|| commands.spawn(Plane(pose(&place.fly(Shot::Wheel, 0.0), Shot::Wheel, 0.0))).id());
     commands.entity(plane).insert(Taken);
     // Пыль, копоть и дым над городом. Цвет им каждый кадр даёт заря.
-    let looks = [0.16, 0.20, 0.34].map(|alpha| {
-        mats.add(StandardMaterial { base_color: Color::linear_rgba(0.0, 0.0, 0.0, alpha), base_color_texture: Some(kit.soft.clone()), alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, ..default() })
-    });
+    let look = mats.add(SmokeMaterial { blot: kit.soft.clone() });
     let many = if rich { 130 } else { 50 };
-    let motes = (0..many * 2 + FIRES * PUFFS).map(|_| commands.spawn((Mote, Mesh3d(kit.puff.clone()), MeshMaterial3d(looks[0].clone()), Transform::default(), Visibility::Hidden, NotShadowCaster)).id()).collect();
+    let motes = (0..many * 2 + FIRES * PUFFS).map(|_| commands.spawn((Mote, Mesh3d(kit.puff.clone()), MeshMaterial3d(look.clone()), MeshTag::new(0), Queued::default(), Transform::default(), Visibility::Hidden, NotShadowCaster)).id()).collect();
     // Горит там, где дома: места одни и те же у всех.
     let city = s.city();
     let n = city.places.len() as i32;
@@ -162,7 +160,7 @@ fn open(mut commands: Commands, s: Res<Session>, kit: Res<Kit>, parked: Query<En
     (afar.on, afar.coarse) = (quality.reach() < crate::chunks::VAST_FROM, !rich);
     film.on = true;
     film.t = flight.t;
-    stage.0 = Some(Scene { place, flight, plane, motes, looks, sheet, crowd: vec![], at: None, many, fires, fov, rich, cut: eye.0.translation.distance(from) > 30.0, from: *eye.0, siege: s.now().bodies.iter().filter(|b| !b.dead).copied().collect() });
+    stage.0 = Some(Scene { place, flight, plane, motes, sheet, crowd: vec![], at: None, many, fires, fov, rich, cut: eye.0.translation.distance(from) > 30.0, from: *eye.0, siege: s.now().bodies.iter().filter(|b| !b.dead).copied().collect() });
 }
 
 /// Полосы кинокадра, подписи и имена.
@@ -472,12 +470,11 @@ fn drive(
     shots: Option<Res<Shots>>,
     mut stage: ResMut<Stage>,
     mut film: ResMut<Film>,
-    mut eye: Single<(&mut Transform, &mut Projection, &mut ColorGrading), With<Eye>>,
+    mut eye: Single<(&mut Transform, &mut Projection, &mut ColorGrading, &DistanceFog), With<Eye>>,
     (quality, mut desk): (Res<Quality>, ResMut<Desk>),
     mut planes: Query<&mut Plane>,
     mut places: Query<&mut Transform, Without<Eye>>,
-    mut motes: Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>), With<Mote>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut motes: Query<(&mut Visibility, &mut MeshTag), With<Mote>>,
 ) {
     let Some(c) = &mut stage.0 else { return };
     let Some(f) = s.now().flight else { return };
@@ -543,14 +540,8 @@ fn drive(
 
     // Заря красит пыль, ночью её почти не видно.
     let light = step(5.0, 6.2, clock).min(1.0 - step(20.3, 21.5, clock));
-    for (k, (day, night)) in [([0.46, 0.33, 0.24], [0.16, 0.11, 0.09]), ([0.05, 0.045, 0.045], [0.02, 0.018, 0.018]), ([0.15, 0.13, 0.13], [0.07, 0.06, 0.065])].into_iter().enumerate() {
-        if let Some(mut m) = mats.get_mut(&c.looks[k]) {
-            let v = Vec3::from(night).lerp(Vec3::from(day), light);
-            let v = v * if c.rich { 0.42 } else { 1.0 };
-            let a = m.base_color.alpha();
-            m.base_color = Color::linear_rgba(v.x, v.y, v.z, a);
-        }
-    }
+    let looks = [([0.46, 0.33, 0.24], [0.16, 0.11, 0.09], 0.16), ([0.05, 0.045, 0.045], [0.02, 0.018, 0.018], 0.20), ([0.15, 0.13, 0.13], [0.07, 0.06, 0.065], 0.34)]
+        .map(|(day, night, solid)| (Vec3::from(night).lerp(Vec3::from(day), light) * if c.rich { 0.42 } else { 1.0 }, solid));
     let mut puffs = dust(c, shot, now);
     puffs.truncate(c.motes.len());
     for (k, e) in c.motes.iter().enumerate() {
@@ -560,9 +551,8 @@ fn drive(
             continue;
         };
         seen.set_if_neq(Visibility::Visible);
-        if look.0 != c.looks[p.look] {
-            look.0 = c.looks[p.look].clone();
-        }
+        let (color, solid) = looks[p.look];
+        *look = tag(color, Vec3::ZERO, solid, p.at, at.translation, eye.3);
         if let Ok(mut t) = places.get_mut(*e) {
             *t = Transform::from_translation(p.at).with_rotation(at.rotation * Quat::from_rotation_z(dice(k as i32, 71) * TAU)).with_scale(Vec3::splat(p.size.max(0.001)));
         }

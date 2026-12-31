@@ -7,7 +7,7 @@ import bevy_pbr::render::{
 @if(TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
 
 import night_siege::shaders::heaven::{Sky, dome, overcast, hash2, noise2};
-@if(GRAND) import night_siege::shaders::heaven::{Air, HUB, Vault, veil, afar, aloft, laid};
+@if(GRAND) import night_siege::shaders::heaven::{Air, HUB, Vault, murk, afar, aloft, laid};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: Sky;
 
@@ -91,7 +91,17 @@ fn moon(d: vec3<f32>, c: vec3<f32>) -> vec3<f32> {
 @if(GRAND)
 fn grand(d: vec3<f32>) -> vec3<f32> {
     let time = globals.time;
-    var c = dome(d, sky);
+    let back = dome(d, sky);
+    if d.y < 0.0 {
+        return back;
+    }
+    // Туман у земли закрывает низ неба так же, как дома. Где закрыл совсем, облака и звёзды не считаем.
+    let eye = view.world_position.xyz;
+    let clear = exp(-murk(eye, eye + d * 4500.0, Air(vault.air.x, vault.air.y, vault.air.z, vault.air.w, 1.0e6), time));
+    if clear < 0.002 {
+        return back;
+    }
+    var c = back;
     let s = max(dot(d, sky.sun.xyz), 0.0);
     // Диск солнца меньше прежнего, зато с венцом.
     c += sky.glow.rgb * (smoothstep(0.99985, 0.99990, s) * 26.0 + pow(s, 2600.0) * 1.6 + pow(s, 420.0) * 0.35) * sky.sun.w;
@@ -119,13 +129,7 @@ fn grand(d: vec3<f32>) -> vec3<f32> {
         }
         c = laid(c, d, m, sky, vault);
     }
-    // Туман у земли закрывает низ неба так же, как дома.
-    let eye = view.world_position.xyz;
-    let air = Air(vault.air.x, vault.air.y, vault.air.z, vault.air.w, 1.0e6);
-    if d.y < 0.0 {
-        return dome(d, sky);
-    }
-    return veil(c, eye, eye + d * 4500.0, air, sky, time);
+    return mix(back, c, clear);
 }
 
 @fragment

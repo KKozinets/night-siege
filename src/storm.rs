@@ -154,7 +154,7 @@ fn bolts(mut commands: Commands, (q, g, news): (Res<Quality>, Res<Gloom>, Res<Ne
 /// Зарницы: в грозу раз в несколько секунд беззвучно светится туча за городом.
 fn sheets(q: Res<Quality>, time: Res<Time>, still: Option<Res<Shots>>, mut g: ResMut<Gloom>, mut next: Local<(f32, f32, Vec3)>, mut r: Local<Option<Rng>>) {
     let r = r.get_or_insert_with(|| Rng::new(77));
-    if !q.grand() || g.cloud < 0.6 || g.rain < 0.2 || still.is_some() {
+    if !q.grand() || g.cloud < 0.6 || g.rain < 0.2 || still.is_some_and(|s| !s.moving()) {
         g.sheet = Vec4::ZERO;
         return;
     }

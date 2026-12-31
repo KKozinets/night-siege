@@ -233,6 +233,10 @@ pub struct Stage {
     pub hour: Option<f32>,
     /// Погода, которая уже разошлась в полную силу.
     pub sky: Option<sim::Sky>,
+    /// Погода меняется с ясной на эту, и какая доля перемены прошла: у дождя сначала собираются тучи, потом льёт.
+    pub front: Option<(sim::Sky, f32)>,
+    /// Молния бьёт в стольких блоках впереди.
+    pub bolt: Option<f32>,
     /// Поставить тело на столько блоков впереди, второе рядом лежит.
     pub body: Option<f32>,
     /// Дать вещи, записки, раны и болезни, чтобы интерфейс был не пустым.
@@ -651,6 +655,14 @@ impl Session {
             (w.sky, w.power, w.left) = (sky, 1.0, 1e9);
             let (wet, fog) = (matches!(sky, sim::Sky::Rain | sim::Sky::Storm) as u8 as f32, (sky == sim::Sky::Fog) as u8 as f32);
             w.air = Air { cloud: wet, rain: wet, fog };
+        }
+        if let Some((sky, k)) = s.front {
+            let wet = f32::from(u8::from(matches!(sky, sim::Sky::Rain | sim::Sky::Storm)));
+            g.weather.air = Air { cloud: wet * (k * 2.0).min(1.0), rain: wet * (k * 2.0 - 1.0).max(0.0), fog: if sky == sim::Sky::Fog { k } else { 0.0 } };
+        }
+        if let Some(d) = s.bolt {
+            let p = &g.players[0];
+            g.fx.push((Fx::Thunder, [p.p[0] - p.yaw.sin() * d, p.p[1], p.p[2] - p.yaw.cos() * d]));
         }
         if let Some(n) = s.strip {
             for i in 0..g.story.cleared.len() {

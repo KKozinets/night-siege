@@ -7,8 +7,8 @@ import bevy_pbr::render::{
 };
 @if(!PLAIN) import bevy_pbr::render::mesh_view_bindings::{view, lights};
 @if(!PLAIN) import night_siege::shaders::heaven::rings;
-import night_siege::shaders::trace::{colors, colors_sampler, noise};
-@if(TRACE) import night_siege::shaders::trace::{cells, cone, facts, mirror as reflected};
+import night_siege::shaders::trace::{colors, colors_sampler, facts, noise};
+@if(TRACE) import night_siege::shaders::trace::{air_now, cells, clearness, cone, mirror as reflected};
 @if(GLOW) import night_siege::shaders::trace::{glow_at, indoors, near_at, shaded, sunlit};
 @if(TRACE) import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND};
 @if(PLAIN) import bevy_pbr::render::{
@@ -29,8 +29,19 @@ import night_siege::shaders::trace::{colors, colors_sampler, noise};
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> more: vec4<f32>;
 /// x: 0 — без пятен, потёков и зерна, для слабых видеокарт. y, z: светящиеся слои, пламя и слизь.
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> rich: vec4<f32>;
-/// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт, w: слой красок.
-@group(constants::MATERIAL_BIND_GROUP) @binding(107) var<uniform> air: vec4<f32>;
+/// x: слой красок.
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var<uniform> dyes: vec4<f32>;
+
+/// x: насколько мокро на улице, y: насколько небо закрыто тучами или туманом, z: насколько сильно льёт. Погода лежит в текстуре,
+/// а не в материале: правка материала заново готовит каждую сетку города, и кадр дёргается.
+@if(TRACE)
+fn weather() -> vec4<f32> {
+    return air_now();
+}
+@if(!TRACE)
+fn weather() -> vec4<f32> {
+    return textureLoad(facts, vec2(0, 0), 0);
+}
 
 /// Второй грунт в клетке: номер слоя и его доля лежат вместо развёртки. Числа те же, что в relief.rs.
 const MIXED: f32 = 4096.0;
@@ -58,14 +69,14 @@ fn ground(uv: vec2<f32>, layer: i32, p: vec3<f32>) -> Ground {
 }
 /// Краска белёсого слоя: её номер спрятан в целых повторах рисунка по v, 32 повтора на краску. Число то же, что `DYE` в kit.rs.
 fn dye(v: f32, layer: f32) -> vec3<f32> {
-    if layer < air.w + 0.5 || layer > more.x - 0.5 {
+    if layer < dyes.x + 0.5 || layer > more.x - 0.5 {
         return vec3(1.0);
     }
     let k = floor((v + 16.0) / 32.0) - 1.0;
     if k < 0.0 {
         return vec3(1.0);
     }
-    return textureSampleLevel(colors, colors_sampler, (vec2(k % 8.0, floor(k / 8.0)) + 0.5) / 8.0, i32(air.w), 2.0).rgb;
+    return textureSampleLevel(colors, colors_sampler, (vec2(k % 8.0, floor(k / 8.0)) + 0.5) / 8.0, i32(dyes.x), 2.0).rgb;
 }
 /// Где ниже: туда стекает вода. Шум повёрнут и сдвинут сам собой, иначе края луж идут по его клеткам, как по линейке.
 fn hollow(p: vec3<f32>) -> f32 {
@@ -157,6 +168,7 @@ fn direct(p: vec4<f32>, n: vec3<f32>, at: vec2<f32>, sky: f32) -> vec3<f32> {
 /// Простые текстуры: одна выборка, свет без бликов и рельефа. Тени и углы держатся на свете вершин.
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    let air = weather();
     let layer = round(in.color.a * 255.0);
     let water = abs(layer - special.x) < 0.5;
     var uv = in.uv;
@@ -213,6 +225,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(!PLAIN)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    let air = weather();
     var pbr = pbr_input_from_standard_material(in, is_front);
     var layer = i32(round(in.color.a * 255.0));
     let dx = dpdx(in.world_position.xz) * 0.25;
@@ -483,7 +496,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let edge = lights.directional_lights[0].cascades[max(lights.directional_lights[0].num_cascades, 1u) - 1u].far_bound;
         let l = lights.directional_lights[0].direction_to_light;
         var lit = shaded(p);
-        if -dot(vec4(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), in.world_position) > edge && dot(n, l) > 0.0 && sky > 0.4 {
+        if -dot(vec4(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), in.world_position) > edge && dot(n, l) > 0.0 && sky > 0.4 && clearness(p) > 0.02 {
             lit *= sunlit(p + n * 0.06, l, 300.0, 48);
         }
         if lit < 0.999 {
