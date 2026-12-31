@@ -18,8 +18,9 @@ use std::{
     time::Instant,
 };
 
-/// Микросекунд работы за последний кадр: партия и сцена, потом подготовка рисования.
-static WORK: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// Микросекунд работы за последний кадр: партия и сцена, всё рисование и та его часть, где готовят сетки и материалы.
+/// Последняя не ждёт видеокарту, поэтому годится и там, где видеокарты нет.
+static WORK: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// Что стройка города сделала с прошлого замеренного кадра: по нему видно, отчего кадр вышел долгим.
 #[derive(Clone, Copy)]
 pub enum Did {
@@ -78,7 +79,7 @@ pub struct Meter<'w, 's> {
     /// Кто попал в карты теней: солнца по ступеням и фонариков.
     sun: Query<'w, 's, &'static CascadesVisibleEntities>,
     spots: Query<'w, 's, &'static VisibleMeshEntities, With<SpotLight>>,
-    kept: Local<'s, Vec<[f32; 2]>>,
+    kept: Local<'s, Vec<[f32; 3]>>,
     /// Когда замерен кадр и что в нём построено.
     long: Local<'s, Vec<(Instant, [u64; 4])>>,
 }
@@ -86,19 +87,22 @@ impl Meter<'_, '_> {
     /// Запомнить кадр: сколько работал процессор.
     pub fn note(&mut self) {
         self.long.push((Instant::now(), std::array::from_fn(|k| DID[k].swap(0, Relaxed))));
-        self.kept.push([0, 1].map(|k| WORK[k].load(Relaxed) as f32 / 1000.0));
+        self.kept.push([0, 1, 2].map(|k| WORK[k].load(Relaxed) as f32 / 1000.0));
     }
     pub fn report(&mut self, eye: &Camera) -> String {
         let seen: Vec<_> = self.blocks.iter().filter(|b| b.1.get()).collect();
         // Одинаковые сетки рисуются одним вызовом, у чанков они все разные.
         let calls = seen.iter().map(|b| b.0.id()).collect::<HashSet<_>>().len();
         let columns = seen.iter().filter(|b| b.3).map(|b| (b.2.translation().x as i32, b.2.translation().z as i32)).collect::<HashSet<_>>().len();
-        let half = |k: usize, v: &[[f32; 2]]| {
+        let half = |k: usize, v: &[[f32; 3]]| {
             let mut v: Vec<f32> = v.iter().map(|v| v[k]).collect();
             v.sort_by(f32::total_cmp);
             v.get(v.len() / 2).copied().unwrap_or(0.0)
         };
-        let mut s = format!("замер: видно сеток {}, вызовов около {calls}, столбов {columns}; процессор: сцена {:.2} мс, рисование {:.2} мс", seen.len(), half(0, &self.kept), half(1, &self.kept));
+        let mut s = format!("замер: видно сеток {}, вызовов около {calls}, столбов {columns}; процессор: сцена {:.2} мс, рисование {:.2} мс, из него подготовка {:.2}", seen.len(), half(0, &self.kept), half(1, &self.kept), half(2, &self.kept));
+        let mut slow: Vec<f32> = self.kept.iter().map(|k| k[2]).collect();
+        slow.sort_by(|a, b| b.total_cmp(a));
+        s += &format!("\nзамер: самая долгая подготовка, мс: {:.1?}", &slow[..slow.len().min(30)]);
         // Работа кадра видна по длине этого же и следующего: рисование идёт на кадр позже.
         let mut long: Vec<_> = self.long.windows(2).enumerate().map(|(k, w)| ((w[1].0 - w[0].0).as_secs_f32() * 1000.0, k, w[0].1, w[1].1, self.kept.get(k + 1).copied().unwrap_or_default())).collect();
         long.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -190,7 +194,10 @@ pub fn plugin(app: &mut App) {
                 (|mut b: ResMut<Began>| b.0 = Instant::now()).after(ExtractCommands).before(PrepareAssets).before(PrepareMeshes),
                 (|b: Res<Began>, mut h: ResMut<Half>| h.0 = b.0.elapsed().as_micros() as u64).after(Specialize).before(PrepareViews),
                 (|mut b: ResMut<Began>| b.0 = Instant::now()).after(PrepareViews).before(Queue),
-                (|b: Res<Began>, h: Res<Half>| WORK[1].store(h.0 + b.0.elapsed().as_micros() as u64, Relaxed)).after(Cleanup).before(PostCleanup),
+                (|b: Res<Began>, h: Res<Half>| {
+                    WORK[1].store(h.0 + b.0.elapsed().as_micros() as u64, Relaxed);
+                    WORK[2].store(h.0, Relaxed);
+                }).after(Cleanup).before(PostCleanup),
             ),
         );
     }

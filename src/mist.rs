@@ -412,6 +412,7 @@ fn weave(
         return;
     };
     let now = time.elapsed_secs_wrapped();
+    let still = still.is_some_and(|s| !s.moving() || !vane.ready);
     // Под водой туман ставит `water`, и лучей там нет.
     let (FogFalloff::Atmospheric { extinction: air, .. }, true) = (&fog.falloff, *made) else {
         (m.p, m.job) = (default(), 0);
@@ -433,15 +434,15 @@ fn weave(
     if DONE.load(Relaxed) != vane.sent {
         return;
     }
-    let jump = !vane.ready || (vane.shot.air.x - g.cloud).abs() > 0.2 || vane.shot.sun.distance(want.sun) > if still.is_some() { 0.003 } else { 0.2 };
-    let mut due = jump && !(vane.busy && vane.whole) && (still.is_some() || !vane.ready || !vane.busy);
+    let jump = !vane.ready || (vane.shot.air.x - g.cloud).abs() > 0.2 || vane.shot.sun.distance(want.sun) > if still { 0.003 } else { 0.2 };
+    let mut due = jump && !(vane.busy && vane.whole) && (still || !vane.ready || !vane.busy);
     if vane.busy && vane.row >= PARTS {
         // Слой готов: он приходит, прежний уходит, самый старый пойдёт под новый счёт. После рывка старые слои не нужны.
         let [a, b, c] = vane.order;
         vane.order = if vane.whole { [c, c, (c + 1) % 3] } else { [b, c, a] };
         if !vane.ready {
             // Снимок ждать не должен.
-            vane.since = if still.is_some() { now - 10.0 } else { now };
+            vane.since = if still { now - 10.0 } else { now };
         }
         (vane.began, vane.ready, vane.busy) = (now, true, false);
     } else if !vane.busy && (now >= vane.began + FADE || now < vane.began) {
@@ -449,14 +450,14 @@ fn weave(
     }
     if due {
         // Одним куском — только пока показывать нечего: в игре вся карта разом заметно дёрнула бы кадр.
-        let whole = jump && (still.is_some() || !vane.ready);
+        let whole = jump && (still || !vane.ready);
         (vane.shot, vane.row, vane.busy, vane.whole) = (want, 0, true, whole);
         let k = vane.order[2] as usize;
         vane.taken[k] = now;
     }
     if vane.busy && vane.row < PARTS {
         // Вся карта сразу заняла бы видеокарту на полсекунды, и драйвер счёл бы её зависшей. Снимку нужно быстрее, чем игре.
-        let n = if !vane.whole { 1 } else if still.is_some() { 64 } else { 4 };
+        let n = if !vane.whole { 1 } else if still { 64 } else { 4 };
         m.cloud = CloudParams { job: UVec4::new(vane.order[2], vane.row / 2 * 8, vane.row % 2 * CHART / 2, CHART), ..vane.shot };
         m.parts = n;
         vane.row += n;

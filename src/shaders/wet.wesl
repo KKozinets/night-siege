@@ -14,6 +14,9 @@ import night_siege::shaders::{
 /// Половинный кадр с мутными отражениями, a — есть ли в точке мокрое.
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var half_texture: texture_2d<f32>;
 
+/// Доля отражения, которой в кадре уже не видно: такой луч не пускаем.
+const FAINT: f32 = 0.003;
+
 /// Точка города под этой точкой экрана.
 fn place(at: vec2<i32>) -> vec3<f32> {
     let uv = (vec2<f32>(at) + 0.5 - view.main_pass_viewport.xy) / view.main_pass_viewport.zw;
@@ -36,6 +39,10 @@ fn gloss(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let p = place(at);
     let eye = view.world_position.xyz - p;
     let far = length(eye);
+    // За пеленой дождя и в тумане отражения всё равно не видно, а луч туда самый длинный.
+    if (0.02 + 0.6 * pow(1.0 - saturate(eye.y / far), 4.0)) * clearness(p) < FAINT {
+        return vec4(0.0);
+    }
     var r = reflect(-eye / far, vec3(0.0, 1.0, 0.0));
     r.y = max(r.y, 0.004);
     return vec4(min(mirror(p + vec3(0.0, 0.03, 0.0), normalize(r), cone() * far * 2.0, 0.03, 64), vec3(8.0)), 1.0);
@@ -89,9 +96,13 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if was.a > 0.3 {
         // Краска и стекло машин.
         let shine = saturate((0.5 - was.a) / 0.2);
+        let part = (0.05 + 0.75 * pow(1.0 - nv, 4.0)) * shine * clear;
+        if part < FAINT {
+            return vec4(was.rgb, 1.0);
+        }
         let r = reflect(-v, n);
         let c = mirror(p + n * 0.06, r, cone() * far, 0.008, 56);
-        return vec4(mix(was.rgb, c, (0.05 + 0.75 * pow(1.0 - nv, 4.0)) * shine * clear), 1.0);
+        return vec4(mix(was.rgb, c, part), 1.0);
     }
     let pool = 1.0 - was.a / 0.3;
     let air = air_now();
@@ -101,6 +112,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     // Вода на тёмном асфальте: зеркало заметнее, чем у глубокой воды, и под ногами.
     let edge = (0.05 + 0.95 * pow(1.0 - max(dot(n, v), 0.0), 3.6)) * pool;
+    if edge * clear < FAINT {
+        return vec4(was.rgb, 1.0);
+    }
     var r = reflect(-v, n);
     r.y = max(r.y, 0.002);
     let c = mirror(p + vec3(0.0, 0.02, 0.0), normalize(r), cone() * far, 0.0, 80);

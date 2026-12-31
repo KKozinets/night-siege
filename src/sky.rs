@@ -44,6 +44,8 @@ pub struct Heaven {
     pub sky: SkyParams,
     /// Свет на ровной земле под открытым небом, в тех же единицах, что цвета неба.
     pub light: Vec3,
+    /// Свет солнца или луны на грани, повёрнутой прямо к ним, в тех же единицах.
+    pub beam: Vec3,
     /// Набор «Ультра»: сколько пыли в воздухе, насколько видны лучи и откуда светит солнце или луна.
     pub dust: f32,
     /// Насколько глаз привык к комнате, в ступенях экспозиции: в самой комнате при полном дне это `ROOM`.
@@ -332,6 +334,7 @@ fn update(
     ambient.brightness = if grand { 50.0 } else { 30.0 } + 1750.0 * light * veil + 650.0 * air.flash;
 
     // Доля рассеянного света та же, что в шейдерах блоков и воды.
+    heaven.beam = Vec3::new(color.x, color.y, color.z) * lux / PI * Exposure::default().exposure();
     heaven.light = (Vec3::new(color.x, color.y, color.z) * lux * to.y.max(0.0) / PI + Vec3::new(sky.x, sky.y, sky.z) / bright * ambient.brightness * 0.46) * Exposure::default().exposure();
 
     // Пыль в воздухе: гуще на заре, ночью её освещает только луна.

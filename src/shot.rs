@@ -6,7 +6,7 @@
 //! `--planks` (заколотить окна вокруг), `--ajar` (распахнуть их), `--hold Rifle` (что в руках), `--empty` (ничего, кулаки), `--attack` (держать кнопку удара все `--steps`), `--crawl`, `--sleep`, `--end`,
 //! `--pause`, `--help`, `--settings`, `--journal`, `--bag`, `--map`, `--letter`, `--list` (письмо и список побега), `--report` (отчёт об ошибке, ему нужно ещё `--wait 30`), `--story 1` (сколько уже сделано: 0 начало, 1 поиски, 2 аэродром, 3 мотор греется, 4 последняя минута), `--pick Fuel` (строка списка), `--find Fuel` (показать на карте), `--look` (держать клавишу осмотра), `--mates` (ещё трое в партии), `--steps 90` (шагов партии перед снимком), `--bare` (без интерфейса),
 //! `--point Bandage` (вещь под курсором в сумке), `--lift Pistol` (эту вещь держат над нижним рядом), `--state 36,80,15,90` (здоровье, еда, вода, силы), `--loot` (подобрать вещи), `--gore` (следы боя на земле),
-//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--turn 0.5` (и поворачиваться, радиан в секунду), `--trail` (сохранить каждый кадр замера: `путь-000.png` и дальше, чтобы увидеть мерцание и подмены на ходу), `--fight 40` (бой: вокруг столько живых тел, человек палит без остановки; `--steps` шагов до первого кадра, потом все кадры `--wait` и `--frames`; оружие даёт `--hold`), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0:0.11` (который из ударов этим оружием и секунда от его начала; у стреляющего — от выстрела), `--busy reload:0.4` (перезаряжает или перелезает, `vault`, на этой доле; с именем предмета, `Water:0.4`, использует его), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят, 6 и 7 вплотную, по четыре), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми; `lobby` открывает настоящее лобби, `--door opening|open|lost|«текст ошибки»` — вход через интернет в нём и на паузе).
+//! `--frames 100` (замерить столько кадров), `--go 12` (лететь вперёд во время замера, м/с при 60 кадрах в секунду), `--turn 0.5` (и поворачиваться, радиан в секунду), `--front storm` (за это время погода портится с ясной до этой, потом бьют молнии), `--trail` (сохранить каждый кадр замера: `путь-000.png` и дальше, чтобы увидеть мерцание и подмены на ходу), `--fight 40` (бой: вокруг столько живых тел, человек палит без остановки; `--steps` шагов до первого кадра, потом все кадры `--wait` и `--frames`; оружие даёт `--hold`), `--guide door` (подсказка новичку, имена в `guide.rs`), `--swing 0:0.11` (который из ударов этим оружием и секунда от его начала; у стреляющего — от выстрела), `--busy reload:0.4` (перезаряжает или перелезает, `vault`, на этой доле; с именем предмета, `Water:0.4`, использует его), `--parade` (все фигуры и движения рядами), `--dead` (то же, впереди мёртвые), `--kinds 2` (виды зомби в ряд: 0 стоят, 1 идут, 2 гонятся, 3 лезут в окно, 4 на лестнице, 5 спят, 6 и 7 вплотную, по четыре), `--strobe fresh,chase,90,1.0,0.07` (раскадровка: одно тело в десять мгновений; кто — вид или man, что — walk, chase, start, stop, turn, back, side, climb (на глаза по земле, как она есть), поворот к глазам в градусах, первая секунда, промежуток). `--menu home|new|saves|help|settings|net|lobby` (страница главного меню, такие снимки идут первыми; `lobby` открывает настоящее лобби, `--door opening|open|lost|«текст ошибки»` — вход через интернет в нём и на паузе).
 //! `--clip 30:2.5 --do 0.2:reload` — раскадровка движений рук по сценарию, см. `clip`.
 //! `--strip 5.5` (на полосе убрано пять вещей, шестая сдвинута наполовину), `--plane 0..3` (самолёт под чехлом, собран, холодный мотор, прогрет и горят прожекторы), `--siege 100` (осада самолёта идёт столько секунд, стаи ведёт настоящий разум), `--wait 60` (кадров на движение перед снимком).
 //! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`, `more` — графика с раскрытым «Дополнительно»), `--quality 0..3` — набор настроек графики,
@@ -71,6 +71,8 @@ pub struct Shot {
     go: f32,
     /// И поворачиваться, рад/с.
     turn: f32,
+    /// За время замера погода портится с ясной до этой, в грозу во второй половине бьют молнии.
+    front: Option<sim::Sky>,
     /// Сохранить каждый кадр замера.
     trail: bool,
     /// Сколько живых тел держать вокруг, пока идёт бой, см. `Session::brawl`.
@@ -113,6 +115,12 @@ pub struct Shots {
     wait: Option<u32>,
     asked: bool,
 }
+impl Shots {
+    /// Погода в этом снимке меняется на ходу, как в игре.
+    pub fn moving(&self) -> bool {
+        self.list.first().is_some_and(|s| s.front.is_some())
+    }
+}
 
 pub struct Args {
     pub seed: Option<u64>,
@@ -132,6 +140,15 @@ pub struct Args {
     pub shots: Vec<Shot>,
     /// Показать финальную сцену с этой секунды.
     pub reel: Option<f32>,
+}
+
+fn front(key: &str, v: &str) -> Result<sim::Sky, String> {
+    match v {
+        "rain" => Ok(sim::Sky::Rain),
+        "storm" => Ok(sim::Sky::Storm),
+        "fog" => Ok(sim::Sky::Fog),
+        _ => Err(format!("{key}: rain, storm или fog, а не {v}")),
+    }
 }
 
 /// Разбор командной строки. Ошибка — текст для человека.
@@ -214,13 +231,9 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--hour" => s.stage.hour = Some(num(value()?)?),
             "--weather" => {
-                s.stage.sky = Some(match value()?.as_str() {
-                    "rain" => sim::Sky::Rain,
-                    "storm" => sim::Sky::Storm,
-                    "fog" => sim::Sky::Fog,
-                    v => return Err(format!("--weather: rain, storm или fog, а не {v}")),
-                });
+                s.stage.sky = Some(front(&k, &value()?)?);
             }
+            "--front" => s.front = Some(front(&k, &value()?)?),
             "--body" => s.stage.body = Some(num(value()?)?),
             "--film" => s.stage.film = Some(num(value()?)?),
             "--steps" => s.steps = num(value()?)? as u32,
@@ -485,6 +498,12 @@ fn run(
             c.yaw = now;
             s.stage(&Stage { at: Some([x - yaw.sin() * way, y, z - yaw.cos() * way, now, pitch]), ..default() });
         }
+        if let Some(sky) = shot.front {
+            let (k, half) = (began.len() as u32 - 1, shot.frames / 2);
+            // Молния раз в секунду: у каждой свой разряд от начала до конца.
+            let bolt = (sky == sim::Sky::Storm && k > half && (k - half) % 60 == 30).then_some(120.0);
+            s.stage(&Stage { front: Some((sky, (k as f32 / (shot.frames as f32 * 0.75)).min(1.0))), bolt, ..default() });
+        }
         if let Some(t) = shot.stage.film.filter(|_| shot.go > 0.0) {
             s.stage(&Stage { film: Some(t + shot.go * (began.len() - 1) as f32 / 60.0), ..default() });
         }
@@ -515,7 +534,7 @@ pub fn plugin(shots: Vec<Shot>) -> impl Fn(&mut App) {
         if shots.iter().any(Shot::timed) {
             app.add_plugins(crate::measure::plugin);
         }
-        if shots.iter().any(|s| s.fight > 0 || s.trail) {
+        if shots.iter().any(|s| s.fight > 0 || s.trail || s.front.is_some()) {
             // Кадр боя длится одну шестидесятую, как бы долго его ни рисовали: иначе сборки сравнивались бы на разных боях.
             app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_micros(16_667)));
         }

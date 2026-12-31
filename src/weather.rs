@@ -3,7 +3,7 @@ use crate::{
     Phase,
     echo::{Clip, Room},
     effects::News,
-    look::{BlockMaterial, Looks},
+    look::Looks,
     player::Eye,
     quality::Quality,
     session::Session,
@@ -18,6 +18,13 @@ use bevy::{
     light::{NotShadowCaster, NotShadowReceiver},
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     prelude::*,
+    render::{
+        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+        render_asset::RenderAssets,
+        render_resource::{Extent3d, TexelCopyBufferLayout},
+        renderer::RenderQueue,
+        texture::GpuImage,
+    },
     tasks::futures::check_ready,
 };
 use std::{f32::consts::TAU, sync::Arc};
@@ -135,25 +142,16 @@ fn load(mut commands: Commands, mut peals: ResMut<Peals>, mut clips: ResMut<Asse
 }
 
 /// Погода из партии, отсвет молнии и то, как намокла улица.
-pub fn follow(mut commands: Commands, (s, film, q): (Res<Session>, Res<crate::finale::Film>, Res<Quality>), news: Res<News>, time: Res<Time>, still: Option<Res<Shots>>, eye: Single<&Transform, With<Eye>>, looks: Option<Res<Looks>>, mut mats: ResMut<Assets<BlockMaterial>>, mut g: ResMut<Gloom>) {
+pub fn follow(mut commands: Commands, (s, film, q): (Res<Session>, Res<crate::finale::Film>, Res<Quality>), news: Res<News>, time: Res<Time>, still: Option<Res<Shots>>, eye: Single<&Transform, With<Eye>>, mut g: ResMut<Gloom>) {
     // Самолёт уходит под чистым небом, на нём только редкие облака.
     let (dt, air) = (time.delta_secs(), if film.own_sky { sim::Air::default() } else { s.now().air });
-    let was = (g.wet, g.gloom, g.rain);
+    let still = still.is_some_and(|s| !s.moving());
     (g.cloud, g.rain, g.fog) = (air.cloud, air.rain, air.fog);
     g.gloom = air.cloud.max(air.fog);
     // На снимке улица сразу такая, какой станет.
-    g.wet = if still.is_some() { (air.rain * 2.0).min(1.0) } else if air.rain > 0.0 { (g.wet + dt / 45.0 * air.rain).min(1.0) } else { (g.wet - dt / 240.0).max(0.0) };
-    let step = |v: (f32, f32, f32)| <[f32; 3]>::from(v).map(|v| (v * 24.0).round() / 24.0);
-    let now = step((g.wet, g.gloom, g.rain));
-    if let Some(looks) = looks.filter(|l| step(was) != now || l.is_changed()) {
-        for h in [&looks.solid, &looks.cut, &looks.clear] {
-            if let Some(mut m) = mats.get_mut(h) {
-                m.extension.weather(now[0], now[1], now[2]);
-            }
-        }
-    }
+    g.wet = if still { (air.rain * 2.0).min(1.0) } else if air.rain > 0.0 { (g.wet + dt / 45.0 * air.rain).min(1.0) } else { (g.wet - dt / 240.0).max(0.0) };
     // Снимок застаёт молнию в самом начале.
-    g.since = if still.is_none() { g.since + dt } else if air.cloud > 0.0 { g.since } else { 9.0 };
+    g.since = if !still { g.since + dt } else if air.cloud > 0.0 { g.since } else { 9.0 };
     for &(_, at) in news.0.iter().filter(|f| f.0 == Fx::Thunder) {
         let way = Vec3::from(at) - eye.translation;
         let d = way.length();
@@ -280,6 +278,21 @@ fn hear(mut commands: Commands, s: Option<Res<Session>>, eye: Single<&Transform,
     }
 }
 
+/// Погода для блоков, когда у набора нет лучей: таблица `facts` тогда из одной точки, она здесь и лежит. С лучами её пишет `trace`.
+#[derive(Resource)]
+struct Slate(Handle<Image>, Vec4);
+fn pull(mut commands: Commands, g: Extract<Res<Gloom>>, looks: Extract<Option<Res<Looks>>>) {
+    if let Some(l) = looks.as_ref() {
+        commands.insert_resource(Slate(l.blank[1].clone(), Vec4::new(g.wet, g.gloom, g.rain, 0.0)));
+    }
+}
+fn send(slate: Option<Res<Slate>>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>) {
+    if let Some((s, to)) = slate.and_then(|s| images.get(&s.0).map(|i| (s.1, i))) {
+        let data: Vec<u8> = s.to_array().into_iter().flat_map(f32::to_le_bytes).collect();
+        queue.write_texture(to.texture.as_image_copy(), &data, TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(16), rows_per_image: None }, Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
+    }
+}
+
 fn leave(mut commands: Commands, mut g: ResMut<Gloom>, rolls: Query<Entity, With<Roll>>, mut shower: Single<&mut Visibility, With<Shower>>) {
     *g = Gloom { since: 9.0, ..default() };
     **shower = Visibility::Hidden;
@@ -292,6 +305,9 @@ pub fn plugin(app: &mut App) {
         .add_systems(OnExit(Phase::Play), leave)
         .add_systems(Update, (follow.after(crate::effects::drain).before(Painted), rain.after(Painted)).chain().after(crate::player::camera).run_if(in_state(Phase::Play)))
         .add_systems(Update, (hear, load.run_if(|p: Res<Peals>| p.coming.is_some())));
+    if let Some(r) = app.get_sub_app_mut(RenderApp) {
+        r.add_systems(ExtractSchedule, pull).add_systems(Render, send.in_set(RenderSystems::PrepareResources));
+    }
 }
 
 #[cfg(test)]

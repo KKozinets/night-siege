@@ -1,7 +1,7 @@
 //! Кто отбрасывает видимую тень. Bevy рисует в карту теней всё, что попало в квадрат вокруг взгляда: на дальней ступени это
 //! почти весь город, и три четверти его теней ложатся за спину. Здесь остаются те, чья тень может лечь в кадр.
 //! Листва режется ещё и по листу: границы видимого уходят в шейдер теней вместо сторон карты, см. `block_depth.wesl`.
-use crate::player::Eye;
+use crate::{drown, player::Eye};
 use bevy::{
     camera::{primitives::{Aabb, CascadesFrusta}, visibility::{CascadesVisibleEntities, VisibilitySystems}},
     light::{CascadeShadowConfig, SimulationLightSystems},
@@ -56,15 +56,24 @@ impl Reach {
     }
 }
 
-fn prune(eye: Single<(Entity, &GlobalTransform, &Projection), With<Eye>>, mut lights: Query<(&GlobalTransform, &CascadeShadowConfig, &mut CascadesVisibleEntities, &mut CascadesFrusta)>, all: Query<(&Aabb, &GlobalTransform)>) {
-    let (e, from, lens) = *eye;
-    for (light, steps, mut seen, mut frusta) in &mut lights {
+fn prune(eye: Single<(Entity, &GlobalTransform, &Projection, &DistanceFog), With<Eye>>, sky: Res<GlobalAmbientLight>, mut lights: Query<(&GlobalTransform, &DirectionalLight, &CascadeShadowConfig, &mut CascadesVisibleEntities, &mut CascadesFrusta)>, all: Query<(&Aabb, &GlobalTransform)>) {
+    let (e, from, lens, fog) = *eye;
+    for (light, sun, steps, mut seen, mut frusta) in &mut lights {
         let mut frusta = frusta.frusta.get_mut(&e);
         let Some(seen) = seen.entities.get_mut(&e) else { continue };
         let way = Vec3A::from(light.forward().as_vec3());
+        // Рассеянный свет в тех же единицах: 0,46 — столько его отдаёт шершавая поверхность.
+        let beam = sun.illuminance / std::f32::consts::PI;
+        let dusk = drown::dusk(from.translation().y, fog, beam / (beam + sky.brightness * 0.46).max(1e-3));
         let mut near = steps.minimum_distance;
         for (k, (list, far)) in seen.iter_mut().zip(&steps.bounds).enumerate() {
-            let reach = Reach::new(lens.get_frustum_corners(-near, -far).map(|c| from.affine().transform_point3a(c)), way);
+            // Эта ступень вся в тумане: тени на ней не видно, рисовать их некому.
+            if near >= dusk {
+                list.entities.clear();
+                near = far * (1.0 - steps.overlap_proportion);
+                continue;
+            }
+            let reach = Reach::new(lens.get_frustum_corners(-near, -far.min(dusk)).map(|c| from.affine().transform_point3a(c)), way);
             near = far * (1.0 - steps.overlap_proportion);
             if let Some(f) = frusta.as_mut().and_then(|f| f.get_mut(k)) {
                 f.half_spaces = reach.bounds();
