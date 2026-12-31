@@ -611,8 +611,13 @@ impl Shop {
         self.k.skin(&rows, Out::From([mid[0], b.belt, mid[2]]), paint);
     }
 
-    /// То, что видно сквозь стёкла закрытой машины: пол, обивка дверей, кресла, торпедо и руль.
+    /// То, что видно сквозь стёкла закрытой машины: пол, обивка дверей, кресла, торпедо и руль. Издали то же самое, но реже гранями.
     pub fn cockpit(&mut self, b: &Body, van: bool) {
+        self.k.far = match self.lod {
+            Lod::Rich => 0.0,
+            Lod::Far => 0.09,
+            _ => 0.018,
+        };
         let (cx, from) = (self.cx, self.k.quads.len());
         let (low, belt, wide, nose) = (b.mid()[1] + 0.1, b.belt, b.low[0] - 0.035, b.low[2]);
         let (board, cloth, trim, dark) = (self.inside(Ink::Flat(GREY)), self.inside(Ink::Tex(L::Sofa)), self.trim, self.inside(Ink::Flat(BLACK)));
@@ -677,17 +682,21 @@ impl Shop {
             let (s, c) = a.sin_cos();
             [hub[0] + c * r, hub[1] + s * r * 0.86, hub[2] + s * r * 0.5]
         };
-        for i in 0..16 {
-            self.k.rod(ring(i as f32 / 16.0 * TAU, 0.175), ring((i + 1) as f32 / 16.0 * TAU, 0.175), 0.013, 5, dark);
+        if self.lod > Lod::Far {
+            let n = if self.lod == Lod::Rich { 16 } else { 8 };
+            for i in 0..n {
+                self.k.rod(ring(i as f32 / n as f32 * TAU, 0.175), ring((i + 1) as f32 / n as f32 * TAU, 0.175), 0.013, 5, dark);
+            }
+            for a in [0.1, PI - 0.1, -PI / 2.0] {
+                self.k.rod(hub, ring(a, 0.17), 0.012, 4, dark);
+            }
+            self.k.rod(hub, [hub[0], hub[1] - 0.05, hub[2] + 0.12], 0.035, 7, dark);
+            // Рычаг передач.
+            self.k.rod([cx, low, front + 0.62], [cx, low + 0.3, front + 0.56], 0.012, 5, dark);
         }
-        for a in [0.1, PI - 0.1, -PI / 2.0] {
-            self.k.rod(hub, ring(a, 0.17), 0.012, 4, dark);
-        }
-        self.k.rod(hub, [hub[0], hub[1] - 0.05, hub[2] + 0.12], 0.035, 7, dark);
-        // Рычаг передач и зеркало в салоне.
-        self.k.rod([cx, low, front + 0.62], [cx, low + 0.3, front + 0.56], 0.012, 5, dark);
         self.k.soft([cx - 0.1, b.roof - 0.13, b.top[2] + 0.02], [cx + 0.1, b.roof - 0.07, b.top[2] + 0.045], 0.012, dark, 0);
         self.k.quads[from..].iter_mut().for_each(|q| q.gain = 0.95);
+        self.k.far = 0.0;
     }
 
     /// Колесо вблизи. x — наружная сторона шины, side ±1. alloy — литой диск со спицами, иначе штампованный с колпаком.

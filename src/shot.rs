@@ -12,6 +12,7 @@
 //! `--town 0..2` — размер города, `--touch` — кнопки для пальцев, как на телефоне, `--notch 90` — вырез камеры слева, точек, `--size 1920x1080` — размер окна, `--tab hands` — вкладка настроек (`sound`, `hands`, `graphic`, `more` — графика с раскрытым «Дополнительно»), `--quality 0..3` — набор настроек графики,
 //! `--phone` — как на телефоне: его набор настроек, кнопки и возможности видеокарты, для замеров на компьютере.
 //! `--film 31.5` — кадр финальной сцены на этой секунде. Без снимков `--finale` играет всю сцену, `--finale 31.5` — с этой секунды.
+//! Вместе с `--frames` ключ `--go 1` ведёт сцену дальше с обычной скоростью, `--go 6` — вшестеро быстрее.
 //! `--set shadows=0` — одна строка настроек графики, имя как в `graphics.txt`.
 use crate::{
     Phase, Quit,
@@ -482,6 +483,9 @@ fn run(
             let now = yaw + shot.turn * (began.len() - 1) as f32 / 60.0;
             c.yaw = now;
             s.stage(&Stage { at: Some([x - yaw.sin() * way, y, z - yaw.cos() * way, now, pitch]), ..default() });
+        }
+        if let Some(t) = shot.stage.film.filter(|_| shot.go > 0.0) {
+            s.stage(&Stage { film: Some(t + shot.go * (began.len() - 1) as f32 / 60.0), ..default() });
         }
         if shot.trail {
             let stem = shot.path.file_stem().unwrap_or_default().to_string_lossy();

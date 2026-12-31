@@ -962,13 +962,13 @@ fn shapes(r: &Region, l: &Light, k: &Shell, rooms: &Rooms, level: usize, detail:
 }
 
 /// Машины, чей угол стоит в этом чанке.
-fn autos(r: &Region, l: &Light, level: usize, lod: Lod, m: &mut ChunkMesh) {
+fn autos(r: &Region, l: &Light, level: usize, (lod, see): (Lod, bool), m: &mut ChunkMesh) {
     let o = [r.x, level as i32 * S, r.z];
     let mine = |a: &&Auto| (0..3).all(|k| (o[k]..o[k] + S).contains(&a.at[k]));
     for (a, up) in r.cars.iter().zip(&r.trunks).filter(|(a, _)| mine(a)) {
         // Свет берётся в клетке под каждой вершиной: длинная машина стоит и в тени, и под фонарём.
         let mut lit: Vec<(Cell, [V3; 8])> = vec![];
-        let quads = cars::car(a, *up, lod);
+        let quads = cars::car(a, *up, lod, see);
         // Свет внутрь идёт через открытые задние двери, а под крышку багажника сверху, и гаснет вглубь: в легковой быстрее.
         let rear = a.cell(a.model.wide() / 2, if a.model.profile()[0] == 1 { 0 } else { -1 }, 1);
         let fade = if cars::roomy(a.model) { 0.13 } else { 0.3 };
@@ -998,7 +998,7 @@ fn autos(r: &Region, l: &Light, level: usize, lod: Lod, m: &mut ChunkMesh) {
                 t[2] = (255.0 * (0.4 + 0.6 * (q.at[i][1] / 0.6).min(1.0))) as u8;
                 t
             });
-            // Сквозь окна автобуса виден салон, у остальных машин стёкла тёмные.
+            // Сквозь прозрачные стёкла виден салон.
             let buf = if q.layer == L::Glass { &mut m.clear } else { &mut m.solid };
             buf.patch(q.at.map(|p| std::array::from_fn(|k| p[k] + (a.at[k] - o[k]) as f32)), q.normal, q.uv, tint);
         }
@@ -1689,7 +1689,9 @@ pub(crate) fn exact(r: &Region, detail: Detail, trim: Trim, rich: bool) -> [Chun
         faces(r, &l, &k, &rooms, level, detail, &shut, |f| emit(&mut m, f));
         slime(r, &l, level, detail, &mut m);
         shapes(r, &l, &k, &rooms, level, detail, lite, &shut, &mut m);
-        autos(r, &l, level, if !fine { Lod::Far } else if r.models && matches!(trim, Trim::Full(_)) { Lod::Rich } else if rich { Lod::Full } else { Lod::Plain }, &mut m);
+        let lod = if !fine { Lod::Far } else if r.models && matches!(trim, Trim::Full(_)) { Lod::Rich } else if rich { Lod::Full } else { Lod::Plain };
+        // В плитках дали прозрачного нет вовсе, а окно машины там в две точки экрана.
+        autos(r, &l, level, (lod, r.models && detail != Detail::Vast), &mut m);
         relief::build(r, &l, &k, level, detail, rich, &mut m);
         shore::build(r, &l, level, detail, lite, &mut m);
         if detail > Detail::Far {
