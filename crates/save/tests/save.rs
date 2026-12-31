@@ -141,7 +141,11 @@ fn drifting_packs_keep_the_file_small() {
             let spots = around(&g.nav, at, 24, 3);
             g.horde.order(&mut g.rng, k, Task::Rest, String::new(), spots, None);
         }
-        t.play(&mut g, 60.0);
+        // Раненых держим на ногах: упавший окна не разобьёт.
+        for _ in 0..60 {
+            g.players.iter_mut().for_each(|p| p.hp = 100.0);
+            t.play(&mut g, 1.0);
+        }
         smash(&mut g);
         t.play(&mut g, 70.0);
         let kb = bytes(&g).len() / 1024;
@@ -332,7 +336,7 @@ fn story_survives_a_save_at_every_stage() {
         g.events.clear();
         g.horde.progress(&mut vec![], &g.nav);
     };
-    for _ in 0..(100.0 / DT) as usize {
+    for _ in 0..(60.0 / DT) as usize {
         step(&mut g);
     }
     assert_eq!(g.stage(), Stage::Siege);
