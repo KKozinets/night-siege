@@ -219,7 +219,8 @@ pub fn command(g: &mut Game, o: &Order) -> Result<String, String> {
             spots.retain(|n| seen.insert(*n));
             (Task::Surround, if spots.is_empty() { around(&g.nav, node, 24, 12) } else { spots })
         }
-        Act::Ambush if knows(Craft::Hush) => {
+        // У самолёта не прячутся: люди видят, сколько их собралось.
+        Act::Ambush if knows(Craft::Hush) && !g.horde.rush => {
             // Прячутся у входа, но так, чтобы с порога никого не увидеть. На улице — вокруг самого места.
             let from: Vec<u32> = if doors.is_empty() { vec![node] } else { doors.iter().map(|d| d.at).collect() };
             plan = Some(Plan::Lurk { watch: from[0] });
@@ -229,6 +230,17 @@ pub fn command(g: &mut Game, o: &Order) -> Result<String, String> {
             let p = place.ok_or("ловушку ставят только у здания")?;
             let (spots, hide) = snare(g, g.c.places[p].r, &ring(g, 3)).ok_or("напротив выходов негде спрятаться")?;
             (Task::Trap { hide }, spots)
+        }
+        Act::Ambush if g.horde.rush => {
+            // Стоят плотно и на виду, но не ближе, чем человек обходит самолёт: иначе вся толпа бросалась бы раньше времени.
+            let (plane, eye) = (mid(g.c.field.plane.0), |c: Cell| [c[0] as f32 + 0.5, c[1] as f32 + 1.6, c[2] as f32 + 0.5]);
+            let from = eye(g.c.field.stand);
+            let mut spots = around(&g.nav, node, 140, 3);
+            spots.retain(|n| {
+                let c = g.nav.cells[*n as usize];
+                dist(mid(c), plane) > CLEAR && g.c.w.sees(from, eye(c))
+            });
+            (Task::Ambush, if spots.is_empty() { vec![node] } else { spots })
         }
         Act::Ambush => (Task::Ambush, around(&g.nav, node, 24, 9)),
         Act::Guard => {
@@ -246,6 +258,8 @@ pub fn command(g: &mut Game, o: &Order) -> Result<String, String> {
     Ok(say)
 }
 
+/// Ближе этого к самолёту стаи приступа не ждут.
+const CLEAR: f32 = 33.0;
 /// На сколько клеток от свободного выхода прячется засада и насколько кольцо от него отступает.
 const HIDE: std::ops::Range<f32> = 11.0..32.0;
 const GAP: f32 = 15.0;

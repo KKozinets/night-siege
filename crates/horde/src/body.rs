@@ -372,7 +372,7 @@ impl Horde {
                     return;
                 }
                 let g = &self.groups[b.group];
-                if g.flee.is_some() { pace.chase } else if matches!(g.task, Task::Rest) || g.arrived && matches!(g.task, Task::Guard | Task::Go) { pace.roam } else { pace.march }
+                if g.flee.is_some() { pace.chase } else if self.rush && !g.arrived && !matches!(g.task, Task::Rest) { pace.storm } else if matches!(g.task, Task::Rest) || g.arrived && matches!(g.task, Task::Guard | Task::Go) { pace.roam } else { pace.march }
             }
             Mode::Dead => return,
         } * b.pace * legs * if b.mode == Mode::Duty || matches!(b.mode, Mode::Look { lost: false, .. }) { kind.speed.min(1.0) } else { kind.speed };
@@ -613,10 +613,13 @@ impl Horde {
                     Task::Trap { .. } => Some(spots[id / 2 % spots.len()]),
                     _ => None,
                 };
-                let s = if let Some(s) = hide { s } else if ring { spots[id % spots.len()] } else { spots[id * spots.len() / PER.max(size) % spots.len()] };
+                // У самолёта рядом ждут несколько стай: каждая занимает свою часть мест.
+                let shift = if self.rush && !ring { g * 7 } else { 0 };
+                let s = if let Some(s) = hide { s } else if ring { spots[id % spots.len()] } else { spots[(id * spots.len() / PER.max(size) + shift) % spots.len()] };
                 let c = env.nav.cells[s as usize];
                 let place = self.groups[g].place.map(|k| env.city.places[k].r);
                 let look = match place {
+                    _ if self.rush && !ring => yaw_to(mid(c), mid(env.city.field.plane.0)),
                     Some(r) if ring => yaw_to(mid(c), [(r.x0 + r.x1) as f32 / 2.0, 0.0, (r.z0 + r.z1) as f32 / 2.0]),
                     _ => match self.groups[g].plan {
                         // Засада смотрит на вход, а не по сторонам.

@@ -262,8 +262,8 @@ impl Pilot {
 
     pub fn drive(&mut self, g: &Game, k: usize, dt: f32, mates: &[Option<(Need, Cell)>]) -> Input {
         let ready = matches!(g.stage(), Stage::Siege | Stage::Board) || g.stage() == Stage::Ready && g.story.warm > 0.0 && g.horde.bodies.iter().any(|b| b.alive() && dist(b.p, g.players[k].p) < 12.0);
-        // Перед взлётом надо быть у двери: последние секунды идёт к ней напролом.
-        let soon = g.stage() == Stage::Board || g.stage() == Stage::Siege && (1.0 - g.story.warm) * g.rules.story.motor.warm < 10.0;
+        // Перед взлётом надо быть у двери. До последней секунды отбивается рядом с ней (`circle` сам держится корпуса), потом идёт напролом.
+        let soon = g.stage() == Stage::Board || g.stage() == Stage::Siege && (1.0 - g.story.warm) * g.rules.story.motor.warm < 1.5;
         if self.prep.circle && ready && !soon {
             let Some(p) = &mut self.scout.person else { return circle(g, k, &|_| true) };
             p.watch(g, k);
@@ -327,7 +327,7 @@ pub fn circle(g: &Game, k: usize, knows: &dyn Fn(usize) -> bool) -> Input {
     }
     let left = (1.0 - g.story.warm) * g.rules.story.motor.warm;
     // Пора лететь: к двери напролом.
-    let (ring, pull) = if left < 12.0 { (3.0, 2.5) } else { (16.0, 0.35) };
+    let (ring, pull) = if left < 12.0 { (3.0, 4.0) } else { (16.0, 0.35) };
     let free = |p: V3| (0..2).all(|y| !g.c.w.get(cell([p[0], p[1] + y as f32 + 0.1, p[2]])).solid()) && (1..=2).any(|y| g.c.w.get(cell([p[0], p[1] - y as f32 + 0.1, p[2]])).solid());
     let worth = |a: f32| {
         let (dx, dz) = (-math::sin(a), -math::cos(a));
@@ -344,7 +344,9 @@ pub fn circle(g: &Game, k: usize, knows: &dyn Fn(usize) -> bool) -> Input {
     };
     let best = (0..24).map(|n| n as f32 * std::f32::consts::TAU / 24.0).max_by(|a, b| worth(*a).total_cmp(&worth(*b))).expect("направления есть");
     // Стреляет в ближнего, а облепили винт — в того, кто у винта, пока до него самого не добежали.
-    let sees = |(n, b): &(usize, &horde::Body)| b.alive() && dist(b.p, me.p) < 25.0 && knows(*n) && g.c.w.sees(e, [b.p[0], b.p[1] + 1.5, b.p[2]]);
+    // Толпу, которая стоит поодаль и ждёт, не трогает: патроны нужны на тех, кто уже идёт.
+    let waits = |b: &horde::Body| g.stage() == Stage::Siege && b.speed < 0.4 && b.mode != Mode::Chase && g.to_plane(b.p) > 9.0 && dist(b.p, me.p) > 9.0;
+    let sees = |(n, b): &(usize, &horde::Body)| b.alive() && !waits(b) && dist(b.p, me.p) < 25.0 && knows(*n) && g.c.w.sees(e, [b.p[0], b.p[1] + 1.5, b.p[2]]);
     let at_hull = g.horde.bodies.iter().enumerate().filter(sees).map(|b| b.1).min_by(|a, b| {
         let far = |b: &horde::Body| dist(b.p, me.p) + if g.to_plane(b.p) < 2.5 { -12.0 } else { 0.0 };
         far(a).total_cmp(&far(b))
@@ -364,6 +366,13 @@ pub fn circle(g: &Game, k: usize, knows: &dyn Fn(usize) -> bool) -> Input {
         (i.yaw, i.pitch) = (math::atan2(-v[0], -v[2]), math::atan2(v[1], math::hypot(v[0], v[2])));
         i.attack = me.swing <= 0.0;
         i.go = [0.0, if near < 1.5 { -1.0 } else { 0.0 }];
+        return i;
+    }
+    // Строка цели говорит, что мотор глохнет: поворачивается к винту и идёт туда, где его видно.
+    if g.story.choke > 0.05 && near > 5.0 && !dry {
+        let c = mid(g.c.field.plane.0);
+        i.yaw = math::atan2(e[0] - c[0], e[2] - c[2]);
+        i.go = [0.0, if g.to_plane(me.p) > 7.0 { 1.0 } else { 0.0 }];
         return i;
     }
     i.yaw = best;

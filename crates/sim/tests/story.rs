@@ -351,6 +351,33 @@ fn motor_warms_chokes_and_flies() {
     assert_eq!((s.players[0].flown, s.players[1].flown), (true, false));
 }
 
+/// Мотор будит спящих вокруг и не трогает дальних. В последние секунды его уже не заглушить.
+#[test]
+fn motor_wakes_the_neighbours_and_cannot_be_choked_at_the_end() {
+    let mut g = Game::new(5);
+    ready(&mut g);
+    at_plane(&mut g, 0);
+    let (at, m) = (mid(g.c.field.stand), g.rules.story.motor.clone());
+    let near = |g: &Game| g.horde.sleepers.iter().filter(|s| dist(mid(g.nav.cells[s.node as usize]), at) < m.wake).count();
+    let (was, all, bodies) = (near(&g), g.horde.sleepers.len(), g.horde.bodies.len());
+    hold(&mut g, &[0], m.start + 0.2);
+    assert!(was > 10 && near(&g) == 0 && g.horde.sleepers.len() + was == all, "{was} из {all}");
+    assert!(g.horde.bodies.len() >= bodies + was);
+    // Тела висят на винте, но до взлёта секунды.
+    let n = g.nav.at(g.c.field.stand).unwrap();
+    g.horde.bodies.truncate(m.jam);
+    g.players[0].slime = 1e6;
+    g.story.warm = 1.0 - (m.sure - 1.0) / m.warm;
+    for _ in 0..((m.sure + 1.0) / DT) as usize {
+        for i in 0..g.horde.bodies.len() {
+            g.horde.put(i, at, n, 0);
+            g.horde.bodies[i].stun = 1.0;
+        }
+        hold(&mut g, &[], DT);
+    }
+    assert!(g.flight.is_some(), "{:?}", g.story);
+}
+
 /// Прогрелся, а у самолёта никого: он ждёт и уходит с первым, кто подошёл.
 #[test]
 fn plane_waits_for_the_first_one() {

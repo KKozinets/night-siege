@@ -107,6 +107,8 @@ const DIN: f32 = 9.0;
 const SLIP: f32 = 3.0;
 /// Раз в столько секунд удар в дверь.
 const THUMP: f32 = 0.8;
+/// Ждущие приступа у самолёта не подпускают человека ближе.
+const STARE: f32 = 9.0;
 /// Засада бросается, если человек не дальше этого и внутри.
 const POUNCE: f32 = 9.0;
 /// Так близко прятаться уже незачем.
@@ -445,13 +447,22 @@ impl Horde {
     pub fn silent(&self, i: usize) -> bool {
         self.bodies[i].path.is_empty() && self.hushed(i)
     }
+    /// Тело ждёт приступа на виду у самолёта: на шум не идёт, на людей смотрит, но не бросается, пока в него не попали.
+    pub(crate) fn poised(&self, i: usize) -> bool {
+        let b = &self.bodies[i];
+        let g = &self.groups[b.group];
+        self.rush && matches!(b.mode, Mode::Duty | Mode::Look { .. }) && !g.lair && !g.what.is_empty() && matches!(g.task, Task::Ambush)
+    }
     /// Телу не до шорохов и следов: оно в засаде, сторожит выход или уходит из драки.
     pub(crate) fn deaf(&self, i: usize) -> bool {
-        !self.crafts.is_empty() && (self.groups[self.bodies[i].group].flee.is_some() || self.bodies[i].part != Role::Free || self.hushed(i))
+        self.poised(i) || !self.crafts.is_empty() && (self.groups[self.bodies[i].group].flee.is_some() || self.bodies[i].part != Role::Free || self.hushed(i))
     }
 
     /// Тело узнало человека, но пока не бросается: засада ждёт, пока он зайдёт глубже, отступающие уходят, а кто гасит свет, тот гасит.
     pub(crate) fn holds(&mut self, env: &Env, h: &Human, i: usize) -> bool {
+        if self.poised(i) {
+            return self.bodies[i].aware < 0.99 && dist(self.bodies[i].p, h.p) > STARE;
+        }
         if self.crafts.is_empty() {
             return false;
         }
@@ -673,6 +684,9 @@ impl Horde {
 
     /// Дом, который тело обходит снаружи, пока штурм не начался или пока оно сторожит выход.
     pub(crate) fn shuns(&self, env: &Env, i: usize) -> Option<citygen::Rect> {
+        if self.poised(i) {
+            return Some(pack::aside(env.city));
+        }
         let b = &self.bodies[i];
         if b.mode != Mode::Duty || b.part == Role::Free || !matches!(self.groups[b.group].plan, Some(Plan::Storm { .. })) {
             return None;

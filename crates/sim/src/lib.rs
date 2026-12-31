@@ -354,7 +354,7 @@ impl Game {
         }
         self.pass(dt);
         self.weather_step(dt);
-        self.horde.waves(&self.c.w, &self.nav);
+        self.horde.waves(&self.c, &self.nav);
         for k in 0..self.players.len() {
             if !self.players[k].up() {
                 continue;

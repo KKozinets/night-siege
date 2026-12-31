@@ -39,19 +39,24 @@ pub struct Motor {
     pub keep: f32,
     pub cool: f32,
     pub every: f32,
-    /// Сколько тел улей держит у самолёта на каждого живого человека. Убитых сменяют следующие.
+    /// Последние столько секунд мотор уже не заглушить.
+    pub sure: f32,
+    /// Спящих не дальше этого мотор будит в миг запуска.
+    pub wake: f32,
+    /// Сколько тел в первой волне на одного человека. Остальные стоят вокруг и ждут своей.
     pub crowd: usize,
-    /// И ещё столько за каждую следующую ступень умения улья, до шестой.
-    pub more: usize,
+    /// Больше стольких тел вокруг не собирается.
+    pub most: usize,
+    /// Во сколько раз волны растут к концу прогрева.
+    pub swell: f32,
     /// Во сколько раз больше от этого прибавляет каждый следующий человек. Больше единицы: группа поднимает упавших и делит дела,
     /// и с прибавкой поровну ей было бы легче, чем одному.
     pub mates: f32,
 }
 impl Motor {
-    /// Сколько тел разом идёт к самолёту, когда улей на такой ступени, а людей столько.
-    pub fn mob(&self, skill: u32, people: usize) -> usize {
-        let one = (self.crowd + self.more * (skill.clamp(1, 6) as usize - 1)) as f32;
-        (one * (1.0 + self.mates * (people.max(1) - 1) as f32)).round() as usize
+    /// Сколько тел в первой волне, когда людей столько.
+    pub fn mob(&self, people: usize) -> usize {
+        (self.crowd as f32 * (1.0 + self.mates * (people.max(1) - 1) as f32)).round() as usize
     }
 }
 #[derive(Deserialize, Clone, Debug)]
@@ -486,6 +491,8 @@ impl Game {
                 self.say_all(&format!("Мотор запущен, взлёт через {}. Не подпускайте зомби к винту", minutes(self.rules.story.motor.warm)));
                 let at = self.c.field.stand;
                 self.events.push(Event::Motor { at, on: true });
+                let far = self.rules.story.motor.wake;
+                self.hive(|h, env| h.awaken(env, mid(at), far));
             }
             _ => {}
         }
@@ -539,7 +546,12 @@ impl Game {
             self.sound(at, Sound::Plane);
         }
         let near = self.horde.bodies.iter().filter(|b| b.alive() && self.c.field.near(cell(b.p), 0) && self.to_plane(b.p) < 1.9).count();
-        if near >= m.jam {
+        // Перед самым взлётом бросаются все, кто собрался вокруг.
+        let (left, last) = ((1.0 - self.story.warm) * m.warm, self.rules.level.charge(self.players.iter().filter(|p| p.up()).count()));
+        if left > last && left - dt <= last {
+            self.say_all("Зомби бросились все разом. Не отходите от самолёта");
+        }
+        if near >= m.jam && (1.0 - self.story.warm) * m.warm > m.sure {
             self.story.choke += dt / m.choke * (near as f32 / m.jam as f32).min(3.0);
         } else {
             self.story.choke = (self.story.choke - dt / m.choke).max(0.0);

@@ -1,4 +1,4 @@
-//! Последняя осада: мотор завели — улей без сценария бросает к самолёту всех, а как они идут, решает день.
+//! Последняя осада: мотор завели — стаи сходятся и встают вокруг самолёта, идут к нему волнами, а перед взлётом бросаются все.
 use hive::*;
 use sim::{Game, Health};
 use std::time::{Duration, Instant};
@@ -7,8 +7,8 @@ use world::*;
 const DT: f32 = 1.0 / 30.0;
 
 struct Siege {
-    /// Сколько тел не дальше 25 клеток от самолёта в конце каждой минуты.
-    near: Vec<usize>,
+    /// Сколько тел не дальше 25 и не дальше 75 клеток от самолёта по десятым прогрева, самое большое за каждую.
+    near: [[usize; 2]; 10],
     sent: usize,
     orders: Vec<String>,
     words: Vec<String>,
@@ -23,7 +23,7 @@ fn siege(seed: u64, day: u32, lamps: bool) -> Siege {
     let at = mid(g.c.field.stand);
     g.day = day;
     g.story.motor = true;
-    let mut s = Siege { near: vec![], sent: 0, orders: vec![], words: vec![], mind: Duration::ZERO, sides: [false; 4] };
+    let mut s = Siege { near: [[0; 2]; 10], sent: 0, orders: vec![], words: vec![], mind: Duration::ZERO, sides: [false; 4] };
     let steps = (g.rules.story.motor.warm / DT) as usize;
     for n in 1..=steps {
         // Человека никто не видит, а мотор не глохнет: смотрим только на то, как идёт улей.
@@ -43,8 +43,10 @@ fn siege(seed: u64, day: u32, lamps: bool) -> Siege {
                 s.sides[if d[0].abs() > d[1].abs() { usize::from(d[0] > 0.0) } else { 2 + usize::from(d[1] > 0.0) }] = true;
             }
         }
-        if n % 1800 == 0 {
-            s.near.push(g.horde.bodies.iter().filter(|b| b.alive() && flat(b.p, at) < 25.0).count());
+        if n % 30 == 0 {
+            let far = |d: f32| g.horde.bodies.iter().filter(|b| b.alive() && !b.asleep && flat(b.p, at) < d).count();
+            let t = &mut s.near[(n - 1) * 10 / steps];
+            *t = [t[0].max(far(25.0)), t[1].max(far(75.0))];
         }
     }
     s.sent = m.thought.len();
@@ -61,22 +63,20 @@ fn siege(seed: u64, day: u32, lamps: bool) -> Siege {
 }
 
 #[test]
-fn everyone_comes_to_the_plane_and_the_day_decides_how() {
+fn the_mass_gathers_in_sight_strikes_in_waves_and_charges_at_the_end() {
     let all: Vec<(u32, Siege)> = std::thread::scope(|s| {
         let jobs: Vec<_> = [1, 3, 6].map(|day| s.spawn(move || (day, siege(3, day, day > 3)))).into_iter().collect();
         jobs.into_iter().map(|j| j.join().expect("осада прошла")).collect()
     });
     for (day, s) in &all {
-        println!("день {day}: у самолёта по минутам {:?}, приказов {}, худшая мысль {:?}, стороны {:?}; {:?}", s.near, s.orders.len(), s.mind, s.sides, s.words);
-        // Никого не убивают, поэтому держится столько, сколько ведёт улей: стая приходит целиком, отсюда запас.
-        let mob = sim::Rules::standard().story.motor.mob(*day, 1);
-        // Кто умеет собираться, вторую минуту ещё ждёт отставших в темноте: приступ смотрят с третьей.
-        let from = if s.orders.iter().any(|o| o.contains("засада")) { 2 } else { 1 };
-        assert!(s.near[from..].iter().all(|n| (mob / 2..=mob * 2).contains(n)), "день {day}: к самолёту дошли {:?}, а должно быть около {mob}", s.near);
+        println!("день {day}: у самолёта и вокруг {:?}, приказов {}, худшая мысль {:?}, стороны {:?}; {:?}", s.near, s.orders.len(), s.mind, s.sides, s.words);
+        assert!(s.orders.iter().any(|o| o.contains("засада")), "день {day}: никто не собирался вокруг");
+        // К концу вокруг стоит толпа, а у самолёта до последнего броска только волны.
+        assert!(s.near[8][1] >= 40, "день {day}: собрались {:?}", s.near);
+        assert!(s.near[4][0] * 2 < s.near[8][1], "день {day}: бросились не волной: {:?}", s.near);
+        assert!(s.near[9][0] >= 25, "день {day}: последнего броска нет: {:?}", s.near);
         assert!(!s.words.is_empty());
     }
-    let waits = |s: &Siege| s.orders.iter().any(|o| o.contains("засада"));
-    assert!(!waits(&all[0].1), "в первый день ещё не умеют собираться");
-    assert!(waits(&all[1].1) && waits(&all[2].1));
-    assert!(all[2].1.sides.iter().filter(|s| **s).count() >= 3, "на шестой день идут не со всех сторон");
+    let sides = |s: &Siege| s.sides.iter().filter(|s| **s).count();
+    assert!(sides(&all[2].1) >= 3, "на шестой день идут не со всех сторон");
 }

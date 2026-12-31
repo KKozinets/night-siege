@@ -53,6 +53,39 @@ struct Row {
     warm: f32,
     left: String,
     broken: bool,
+    mob: Mob,
+}
+
+/// Кто пришёл к самолёту, пока грелся мотор.
+#[derive(Default)]
+struct Mob {
+    /// Номера тел, которые были не дальше 25 клеток от корпуса.
+    came: std::collections::HashSet<usize>,
+    /// Самое большое число живых разом не дальше 25 и не дальше 70 клеток.
+    close: usize,
+    wide: usize,
+    /// То же по десятым долям прогрева: сколько разом в 25 и в 70 клетках.
+    by: [[usize; 2]; 10],
+    /// Сколько убили люди с запуска мотора и сколько секунд мотор работал.
+    kills: u32,
+    secs: f32,
+}
+impl Mob {
+    fn look(&mut self, g: &Game) {
+        let at = mid(g.c.field.plane.0);
+        let (mut close, mut wide) = (0, 0);
+        for (i, b) in g.horde.bodies.iter().enumerate().filter(|(_, b)| b.alive() && !b.asleep) {
+            let d = math::hypot(b.p[0] - at[0], b.p[2] - at[2]);
+            wide += usize::from(d < 70.0);
+            if d < 25.0 {
+                close += 1;
+                self.came.insert(i);
+            }
+        }
+        (self.close, self.wide) = (self.close.max(close), self.wide.max(wide));
+        let by = &mut self.by[((g.story.warm * 10.0) as usize).min(9)];
+        *by = [by[0].max(close), by[1].max(wide)];
+    }
 }
 
 /// Всё собрано, полоса чистая: человек у самолёта с тем, что лежит в оружейной, утро такого дня.
@@ -126,7 +159,7 @@ fn play(seed: u64, a: &Args) -> Row {
     if a.person {
         bots.iter_mut().enumerate().for_each(|(k, b)| b.scout.person = Some(sim::person::Person::new(seed * 4 + k as u64)));
     }
-    let mut r = Row { seed, at: vec![(Stage::Gather, 0.0)], end: 0.0, flown: 0, stalls: 0, cause: None, place: String::new(), plan: String::new(), warm: 0.0, left: String::new(), broken: false };
+    let mut r = Row { seed, at: vec![(Stage::Gather, 0.0)], end: 0.0, flown: 0, stalls: 0, cause: None, place: String::new(), plan: String::new(), warm: 0.0, left: String::new(), broken: false, mob: Mob::default() };
     let (mut n, mut top) = (0u32, 0.0f32);
     // Где стоит первый и с какого времени: залез туда, куда толпе не добраться, и стоит там сутками.
     let mut perch = (cell(g.players[0].p), 0.0f32);
@@ -165,6 +198,15 @@ fn play(seed: u64, a: &Args) -> Row {
         g.fx.clear();
         let now = g.stage();
         top = top.max(g.story.warm);
+        if now == Stage::Siege {
+            if r.mob.secs == 0.0 {
+                r.mob.kills = g.kills();
+            }
+            r.mob.secs += DT;
+            if n.is_multiple_of(15) {
+                r.mob.look(&g);
+            }
+        }
         r.stalls += u32::from(was == Stage::Siege && now == Stage::Ready);
         if now != was && !r.at.iter().any(|x| x.0 == now) {
             r.at.push((now, g.time));
@@ -197,6 +239,9 @@ fn play(seed: u64, a: &Args) -> Row {
     r.cause = if r.flown == 0 { g.players[0].health.cause.filter(|_| g.end.is_some()) } else { None };
     r.warm = top;
     let v = g.story_view().expect("режим «Самолёт»");
+    if r.mob.secs > 0.0 {
+        r.mob.kills = g.kills() - r.mob.kills;
+    }
     r.left = format!("убито {}, патронов {}, поставлено {:?}, на полосе {}", g.kills(), g.players[0].has(Item::Ammo545), g.story.fitted, v.litter());
     r
 }
@@ -275,6 +320,14 @@ fn main() {
     for s in all {
         let t: Vec<f32> = rows.iter().filter_map(|r| r.at.iter().find(|x| x.0 == s).map(|x| x.1)).collect();
         println!("  до этапа «{}» дошли {}, обычно к {:.0} с", stage_name(s), t.len(), median(t));
+    }
+    let sieges: Vec<&Mob> = rows.iter().map(|r| &r.mob).filter(|m| m.secs > 0.0).collect();
+    if !sieges.is_empty() {
+        let mid = |f: &dyn Fn(&Mob) -> f32| median(sieges.iter().map(|m| f(m)).collect());
+        println!("осад {}: мотор работал {:.0} с, до самолёта дошло {:.0}, разом вплотную {:.0}, разом в 70 клетках {:.0}, убито {:.0}", sieges.len(), mid(&|m| m.secs), mid(&|m| m.came.len() as f32), mid(&|m| m.close as f32), mid(&|m| m.wide as f32), mid(&|m| m.kills as f32));
+        for (what, k) in [("в 25 клетках", 0), ("в 70 клетках", 1)] {
+            println!("  {what} по десятым прогрева: {}", (0..10).map(|n| format!("{:.0}", mid(&|m| m.by[n][k] as f32))).collect::<Vec<_>>().join(" "));
+        }
     }
     std::process::exit((calm && won < rows.len() || rows.iter().any(|r| r.broken)) as i32);
 }
